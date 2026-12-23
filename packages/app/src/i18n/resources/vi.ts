@@ -482,6 +482,7 @@ export const vi: TranslationResources = {
       failedToLoad: "Không tải được agent",
       reconnecting: "Đang kết nối lại",
       updating: "Đang cập nhật tin nhắn",
+      loadingReplySlow: "Đang tải câu trả lời. Kết nối chậm.",
       loadingAgent: "Đang tải agent",
       loadingHistory: "Đang tải lịch sử agent",
       timelineSyncFailed: "Không làm mới được lịch sử agent.",
@@ -3299,6 +3300,12 @@ export const vi: TranslationResources = {
     notLoaded: "{{label}} không nằm trong phần chat đã tải",
     copyAnswers: "Sao chép câu trả lời",
     copiedAnswers: "Đã sao chép",
+    draft: "Chưa viết xong, nên nút Gửi bỏ qua.",
+    useDraft: "Dùng",
+    sentWaiting: 'Bạn đã gửi: "{{text}}". Đang chờ agent.',
+    notConnected: "Chưa kết nối. Câu trả lời vẫn được giữ, hãy bấm Gửi lại.",
+    pillNotSent_one: "{{count}} câu trả lời chưa gửi",
+    pillNotSent_other: "{{count}} câu trả lời chưa gửi",
   },
   board: {
     title: "Bảng điều khiển",
@@ -3531,7 +3538,10 @@ export const vi: TranslationResources = {
       more_other: "Còn {{count}} đang chờ",
       openChat: "Mở chat ›",
       send: "Gửi",
+      notConnected: "Chưa kết nối. Chưa gửi gì cả, hãy thử lại.",
     },
+    loading: "Đang tải các chat của bạn…",
+    hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu chat ở đó.",
   },
   subagents: {
     parent: {
@@ -3846,6 +3856,8 @@ export const vi: TranslationResources = {
     hide: "Ẩn",
     thisChat: "chat này",
     closeTopic: "Đóng chủ đề",
+    topicClosed: "Đã đóng chủ đề",
+    undoClose: "Hoàn tác",
     newTopic: "Chủ đề mới",
     meta: {
       new: "Chủ đề mới sẽ hỏi một bản sao của {{chat}}. Bản sao chỉ đọc, không thay đổi gì.",

@@ -8,11 +8,11 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
-import { NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
+import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
 import { chatLabel, type HeldQuestionsChat } from "./model";
 import { OwnerTodosSection } from "./owner-todos";
 import { countAnswers, useAnswerFor } from "./send-every-chat";
-import { useHeldQuestionChats, useNeedsYouChats, useOwnerTodos } from "./use-needs-you";
+import { useAnswerableChats, useHeldQuestionChats, useOwnerTodos } from "./use-needs-you";
 import { WatchColumnShowButton } from "./watch-column";
 
 const watchColumnShowButton = <WatchColumnShowButton />;
@@ -29,7 +29,7 @@ export function NeedsYouScreen(): ReactElement {
 
 function NeedsYouScreenContent(): ReactElement {
   const { t } = useTranslation();
-  const chats = useNeedsYouChats();
+  const chats = useAnswerableChats();
   const todos = useOwnerTodos();
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
@@ -40,13 +40,10 @@ function NeedsYouScreenContent(): ReactElement {
     <View style={styles.container} testID="needs-you-screen">
       <MenuHeader title={t("needsYou.title")} rightContent={watchColumnShowButton} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        {empty ? (
-          <Text style={styles.empty} testID="needs-you-empty">
-            {t("needsYou.empty")}
-          </Text>
-        ) : (
-          <Text style={styles.subtitle}>{t("needsYou.subtitle")}</Text>
-        )}
+        {empty ? null : <Text style={styles.subtitle}>{t("needsYou.subtitle")}</Text>}
+        <View style={empty ? styles.emptyNotice : null}>
+          <ChatListNotice empty={empty} />
+        </View>
         {chats.map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} />
         ))}
@@ -126,10 +123,8 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
-  empty: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-    textAlign: "center",
+  emptyNotice: {
+    alignItems: "center",
     paddingTop: theme.spacing[8],
   },
   heldList: {

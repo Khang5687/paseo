@@ -5,6 +5,17 @@ import {
   formatAgentMessage,
   formatSystemNotificationPrompt,
 } from "./agent-messages/index.js";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  record as recordOf,
+  uniqueArray,
+} from "fast-check";
 import { expect, test, vi, onTestFinished } from "vitest";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -92,6 +103,7 @@ import type {
   ImportProviderSessionInput,
   ImportProviderSessionContext,
   ResolveAgentDefaultModeInput,
+  SteerResult,
 } from "./agent-sdk-types.js";
 import type { PaseoToolCatalog } from "./tools/types.js";
 import { buildProviderRegistry, type ProviderDefinition } from "./provider-registry.js";
@@ -2004,6 +2016,64 @@ test("orders a concurrent replacement after a pending accepted steer", async () 
       { text: "hello", clientMessageId: "hello-client" },
       { text: "replacement", clientMessageId: "replacement-client" },
     ]);
+  } finally {
+    release.resolve();
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a message the ended turn did not take starts its own turn", async () => {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  class HeldRefusedSteerSession extends SteeringTestSession {
+    override async steerActiveTurn(): Promise<SteerResult> {
+      this.steerCount += 1;
+      entered.resolve();
+      await release.promise;
+      return { status: "unavailable" };
+    }
+  }
+  const session = new HeldRefusedSteerSession({ provider: "codex", cwd: process.cwd() });
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-ended-turn-"));
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const initial = manager.streamAgent(agent.id, "initial");
+    const consumeInitial = (async () => {
+      for await (const _event of initial) {
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+    const steer = (text: string) =>
+      startAgentRun(manager, agent.id, text, logger, {
+        replaceRunning: true,
+        activeTurnBehavior: "steer",
+        runOptions: { clientMessageId: `${text}-client` },
+      });
+    const hello = steer("hello");
+    await entered.promise;
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: "active-turn-1" });
+    release.resolve();
+    await consumeInitial;
+
+    await expect(hello).resolves.toMatchObject({ disposition: "turn_started" });
+    expect(session.startPrompts).toEqual(["initial", "hello"]);
+    expect(session.interruptCount).toBe(0);
+    expect(
+      (await manager.getTimeline(agent.id)).filter(
+        (item) => item.type === "user_message" && item.clientMessageId === "hello-client",
+      ),
+    ).toHaveLength(1);
   } finally {
     release.resolve();
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
@@ -9127,6 +9197,114 @@ test("a ✅ line in the reply right after the owner's words closes the questions
   expect(bucket()).toBe("done");
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
+
+test("rule: a question asked in any reply of a turn stays open until I answer it or the agent closes it", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-reply-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const session = new (class extends SteeringTestSession {
+    turnStarted = Promise.withResolvers<void>();
+
+    override pushEvent(event: AgentStreamEvent): void {
+      super.pushEvent(event);
+      if (event.type === "turn_started") this.turnStarted.resolve();
+    }
+  })({ provider: "codex", cwd: workdir });
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(): Promise<AgentSession> {
+          return session;
+        }
+      })(),
+    },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000141",
+  });
+  const chat = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+
+  const QUESTIONS = 4;
+  const question = nat({ max: QUESTIONS - 1 });
+  // What the agent writes about its questions, then what I write before its next reply.
+  const exchange = recordOf({
+    reply: uniqueArray(
+      recordOf({ question, does: constantFrom("asks", "asks", "closes", "drops") }),
+      { maxLength: 3, selector: (line) => line.question },
+    ),
+    // An answer to one of them, or words about something else.
+    answers: oneof(constant(null), question),
+  });
+  const turns = array(array(exchange, { minLength: 1, maxLength: 4 }), {
+    minLength: 1,
+    maxLength: 2,
+  });
+  const linesFor = {
+    closes: (label: string) => `✅ ${label}: answered, blue`,
+    drops: (label: string) => `✖️ ${label}: dropped, no longer needed`,
+    asks: (label: string) => `❓ **${label}** - **Color**: blue or red`,
+  };
+  // The questions go last, as in a real reply: a question takes the lines under it.
+  const replyText = (
+    reply: { question: number; does: keyof typeof linesFor }[],
+    labels: string[],
+  ) =>
+    ["Noted.", ""]
+      .concat(
+        reply
+          .toSorted((a, b) => Number(a.does === "asks") - Number(b.does === "asks"))
+          .map((line) => linesFor[line.does](labels[line.question])),
+      )
+      .join("\n");
+  let sent = 0;
+  let firstLabel = 1;
+
+  try {
+    await assertProperty(
+      asyncProperty(turns, async (talk) => {
+        // New numbers each time, so an earlier chat never answers this one.
+        const labels = Array.from({ length: QUESTIONS }, (_, index) => `Q${firstLabel + index}`);
+        firstLabel += QUESTIONS;
+        const open = new Set<string>();
+        for (const exchanges of talk) {
+          session.turnStarted = Promise.withResolvers<void>();
+          const run = manager.runAgent(chat.id, "carry on", { clientMessageId: `m-${++sent}` });
+          await session.turnStarted.promise;
+          const turnId = `active-turn-${session.startCount}`;
+          for (const [index, { reply, answers }] of exchanges.entries()) {
+            session.pushEvent({
+              type: "timeline",
+              provider: "codex",
+              turnId,
+              item: { type: "assistant_message", text: replyText(reply, labels) },
+            });
+            for (const line of reply) {
+              if (line.does === "asks") open.add(labels[line.question]);
+              else open.delete(labels[line.question]);
+            }
+            if (index === exchanges.length - 1) continue;
+            const mine = answers === null ? "open fedex" : `${labels[answers]} blue`;
+            if (answers !== null) open.delete(labels[answers]);
+            await expect(
+              manager.steerAgentRun(chat.id, mine, { clientMessageId: `m-${++sent}` }),
+            ).resolves.toEqual({ status: "accepted" });
+          }
+          session.pushEvent({ type: "turn_completed", provider: "codex", turnId });
+          await run;
+          await manager.flush();
+        }
+        const shown = toAgentPayload(manager.getAgent(chat.id)!).openQuestions ?? [];
+        // Leaves nothing open for the next chat, also when this one fails.
+        await manager.closeOpenQuestions(chat.id, labels);
+        expect(shown.map((entry) => entry.id).sort()).toEqual([...open].sort());
+      }),
+    );
+  } finally {
+    await manager.closeAgent(chat.id).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+}, 180_000);
 
 test("every reply of a turn counts, also the ones before a message the owner sent mid-turn", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-questions-"));

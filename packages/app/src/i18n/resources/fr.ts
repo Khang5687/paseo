@@ -487,6 +487,7 @@ export const fr: TranslationResources = {
       failedToLoad: "Impossible de charger l’agent",
       reconnecting: "Reconnexion…",
       updating: "Mise à jour des messages…",
+      loadingReplySlow: "Chargement de la réponse. Connexion lente.",
       loadingAgent: "Chargement de l’agent",
       loadingHistory: "Chargement de l’historique de l’agent",
       timelineSyncFailed: "Impossible d’actualiser l’historique de l’agent.",
@@ -3361,6 +3362,12 @@ export const fr: TranslationResources = {
     notLoaded: "{{label}} n’est pas dans la conversation chargée",
     copyAnswers: "Copier les réponses",
     copiedAnswers: "Copié",
+    draft: "Pas terminée, donc Envoyer l’ignore.",
+    useDraft: "L’utiliser",
+    sentWaiting: "Vous avez envoyé : « {{text}} ». En attente de l’agent.",
+    notConnected: "Non connecté. Vos réponses sont gardées, touchez à nouveau Envoyer.",
+    pillNotSent_one: "{{count}} réponse non envoyée",
+    pillNotSent_other: "{{count}} réponses non envoyées",
   },
   board: {
     title: "Tableau",
@@ -3598,7 +3605,10 @@ export const fr: TranslationResources = {
       more_other: "{{count}} autres en attente",
       openChat: "Ouvrir le chat ›",
       send: "Envoyer",
+      notConnected: "Non connecté. Rien n’a été envoyé, réessayez.",
     },
+    loading: "Chargement de vos chats…",
+    hostsAway: "Non connecté : {{hosts}}. Des chats peuvent manquer ici.",
   },
   subagents: {
     parent: {
@@ -3917,6 +3927,8 @@ export const fr: TranslationResources = {
     hide: "Masquer",
     thisChat: "ce chat",
     closeTopic: "Fermer le sujet",
+    topicClosed: "Sujet fermé",
+    undoClose: "Annuler",
     newTopic: "Nouveau sujet",
     meta: {
       new: "Un nouveau sujet interroge une copie de {{chat}}. La copie peut lire, rien modifier.",

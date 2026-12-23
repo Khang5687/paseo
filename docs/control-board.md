@@ -397,8 +397,9 @@ from it.
   host's reason on its card, in Next up and on the phone's bar; a READY row's reply does the same.
   The next SEND clears the note (`sendFailures` in `place-store.ts`).
 - **Half answers are shared.** The board writes the same half answer as Needs you and the chat's
-  cards. Type on the board and Needs you shows it; the reverse too. Files stay on Needs you and in
-  the chat: board cards have no attach.
+  cards. Type on the board and Needs you shows it; the reverse too. Words left half-typed elsewhere
+  are a [draft](questions.md): the box shows them, SEND skips them, and Set or Enter finishes them.
+  Files stay on Needs you and in the chat: board cards have no attach.
 - **Toasts stay clear of the timer and SEND.** App toasts sit at the top. With a chat in the big
   area the board registers its head as toast chrome, so a toast drops to just under the head with
   the wait timer. SEND is at the bottom on every layout.

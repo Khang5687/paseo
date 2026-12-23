@@ -487,6 +487,7 @@ export const es: TranslationResources = {
       failedToLoad: "No se pudo cargar el agente",
       reconnecting: "Reconectando",
       updating: "Actualizando mensajes",
+      loadingReplySlow: "Cargando la respuesta. Conexión lenta.",
       loadingAgent: "Cargando agente",
       loadingHistory: "Cargando historial del agente",
       timelineSyncFailed: "No se pudo actualizar el historial del agente.",
@@ -3335,6 +3336,12 @@ export const es: TranslationResources = {
     notLoaded: "{{label}} no está en el chat cargado",
     copyAnswers: "Copiar respuestas",
     copiedAnswers: "Copiado",
+    draft: "Sin terminar, así que Enviar la omite.",
+    useDraft: "Usarlo",
+    sentWaiting: "Enviaste: «{{text}}». Esperando al agente.",
+    notConnected: "Sin conexión. Tus respuestas se conservan, toca Enviar otra vez.",
+    pillNotSent_one: "{{count}} respuesta sin enviar",
+    pillNotSent_other: "{{count}} respuestas sin enviar",
   },
   board: {
     title: "Tablero",
@@ -3568,7 +3575,10 @@ export const es: TranslationResources = {
       more_other: "{{count}} más esperando",
       openChat: "Abrir chat ›",
       send: "Enviar",
+      notConnected: "Sin conexión. No se envió nada, inténtalo de nuevo.",
     },
+    loading: "Cargando tus chats…",
+    hostsAway: "Sin conexión: {{hosts}}. Pueden faltar chats de ahí.",
   },
   subagents: {
     parent: {
@@ -3884,6 +3894,8 @@ export const es: TranslationResources = {
     hide: "Ocultar",
     thisChat: "este chat",
     closeTopic: "Cerrar tema",
+    topicClosed: "Tema cerrado",
+    undoClose: "Deshacer",
     newTopic: "Tema nuevo",
     meta: {
       new: "Un tema nuevo pregunta a una copia de {{chat}}. La copia puede leer, no cambiar nada.",

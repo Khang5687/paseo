@@ -25,11 +25,11 @@ import {
 import type { Theme } from "@/styles/theme";
 import { WindowChromeRegion } from "@/utils/desktop-window";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
-import { NeedsYouChatSection, NeedsYouFooter } from "../chat-cards";
-import { chatLabel, type NeedsYouChat } from "../model";
+import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "../chat-cards";
+import { chatLabel, openChatInput, type NeedsYouChat } from "../model";
 import { OwnerTodosSection } from "../owner-todos";
 import { countAnswers, useAnswerFor } from "../send-every-chat";
-import { useNeedsYouChats, useOwnerTodos, useWorkingChats } from "../use-needs-you";
+import { useAnswerableChats, useOwnerTodos, useWorkingChats } from "../use-needs-you";
 import {
   listWaitingTodos,
   splitOpenChat,
@@ -62,7 +62,8 @@ export function WatchColumn(): ReactElement | null {
 function WatchColumnContent(): ReactElement {
   const { t } = useTranslation();
   const openChatKey = useActiveWorkspaceRef()?.key ?? null;
-  const chats = useNeedsYouChats();
+  const chats = useAnswerableChats();
+  const waitingCount = chats.filter((chat) => !chat.kept).length;
   const todos = useOwnerTodos();
   const working = useWorkingChats();
   const answerFor = useAnswerFor();
@@ -82,8 +83,8 @@ function WatchColumnContent(): ReactElement {
     >
       <WatchHeader />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
-        <Text style={styles.heading}>{t("needsYou.watch.needsYou", { total: chats.length })}</Text>
-        {chats.length === 0 ? <Text style={styles.empty}>{t("needsYou.empty")}</Text> : null}
+        <Text style={styles.heading}>{t("needsYou.watch.needsYou", { total: waitingCount })}</Text>
+        <ChatListNotice empty={chats.length === 0} />
         {openChat ? <OpenChatLine chat={openChat} /> : null}
         {others.map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} inColumn />
@@ -179,16 +180,9 @@ export function WatchColumnShowButton(): ReactElement | null {
 
 function OpenChatLine({ chat }: { chat: NeedsYouChat }): ReactElement {
   const { t } = useTranslation();
-  // The chat can hold several agents; go to the one that asks.
-  const agentId = chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId ?? null;
-  const { serverId, workspaceId } = chat;
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({
-      serverId,
-      workspaceId,
-      ...(agentId ? { target: { kind: "agent" as const, agentId } } : {}),
-    });
-  }, [agentId, serverId, workspaceId]);
+    navigateToWorkspace(openChatInput(chat));
+  }, [chat]);
   return (
     <WatchRow
       dot="needsInput"
@@ -196,7 +190,7 @@ function OpenChatLine({ chat }: { chat: NeedsYouChat }): ReactElement {
       meta={t("needsYou.watch.openNow")}
       selected
       onPress={handleOpen}
-      testID={`watch-open-chat-${workspaceId}`}
+      testID={`watch-open-chat-${chat.workspaceId}`}
     />
   );
 }

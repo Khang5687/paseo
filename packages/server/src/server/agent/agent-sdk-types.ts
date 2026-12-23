@@ -279,6 +279,8 @@ export interface AgentSteerOptions extends AgentRunOptions {
 
 // providerMessageId names the steered message in the provider's own history, when the provider
 // mints one. Rewinding to the message needs it.
+// `unavailable` means the provider did not take the message: the caller sends it another way, so
+// answering it for a message the provider holds runs that message twice.
 export type SteerResult =
   | { status: "accepted"; providerMessageId?: string }
   | { status: "unavailable" };

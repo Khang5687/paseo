@@ -106,6 +106,12 @@ leave the chat on pre-rewind history while the new epoch streams.
 
 Initialization timeouts guard lack of catch-up progress, not the full multi-page sync. A successful page that queues the next `after` page refreshes the watchdog.
 
+A chat has one history request on the wire per direction. `fetchAgentTimelineOnce` is the only way
+the app asks: the same question joins the open request, and a different one waits for it. When the
+connection drops, the waiting ones fail with the open one, so a reconnect asks once instead of
+adding to a pile. The request may take `TIMELINE_FETCH_TIMEOUT_MS`. A shorter limit asked again for
+a page that was still on its way down a slow link, and the link then carried that page twice.
+
 Opening or resuming an agent fetches the latest available turns with a soft target of 40
 projected items. Backward pages and prompt-jump windows also include whole turns, including
 all currently available rows of an active run. There is no per-turn cap: a large run can
@@ -186,15 +192,23 @@ set when a check or catch-up becomes owed while the turn is open, or when cached
 painted that were saved while one was, and it is saved with those messages in the replica. It
 carries the turn's start time. While it is set and the agent reads idle, the chat keeps showing that
 running turn, with its loader and elapsed timer unchanged, and there is no separate catching-up
-footer. The commit that brings the chat current clears it, in the same store write as the rows, so
-the final messages and the completed footer land together. A `current` answer is that commit with no
-rows. A check in flight keeps the hold, and `behind` keeps it until the fetched rows land. A failed
+footer. Working dots under an idle agent would claim work that is over, so after
+`SLOW_MESSAGES_DELAY_MS` a quiet "Loading the reply. Slow connection." line takes their place, and
+the Updating messages toast steps aside for it. The commit that brings the chat current clears it,
+in the same store write as the rows, so the final messages and the completed footer land together.
+A `current` answer is that commit with no rows. A check in flight keeps the hold, and `behind` keeps it until the fetched rows land. A failed
 catch-up clears it too, and the footer takes the true status. Losing the connection is not a failed
 catch-up: none can run or fail until the host returns, so the running footer stays beside
 "Reconnecting to host" and the check on reconnect resolves it. Releasing it offline would put a
 completed footer under messages known to be behind. Surfaces outside the timeline (the sidebar,
-tabs, the composer's stop and send controls) read the true status and never see this state. Live
-delivery needs no hold because `applyStreamEvent` commits queued rows before it applies turn
+tabs, the composer's stop and send controls) read the true status and never see this state.
+
+A message the app sent keeps its turn open until the host has it. Its canonical row is one proof.
+The agent row is the other, and arrives first on a slow link: a `lastUserMessageAt` newer than the
+one the row held at the send means the host took the prompt, so the row's own status counts from
+there on. Without it, a finished agent kept its working dots and Stop button until the history came.
+
+Live delivery needs no hold because `applyStreamEvent` commits queued rows before it applies turn
 liveness. Queued prompts are published as canonical `user_message` rows before `turn_started` and
 before the queue store removes them, and the client commits accepted prompt rows synchronously so
 the prompt enters the transcript and leaves the queue tray in one store write. When a foreground

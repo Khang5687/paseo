@@ -495,6 +495,7 @@ export const ru: TranslationResources = {
       failedToLoad: "Не удалось загрузить агента",
       reconnecting: "Повторное подключение",
       updating: "Обновление сообщений",
+      loadingReplySlow: "Загрузка ответа. Медленное соединение.",
       loadingAgent: "Загрузка агента",
       loadingHistory: "Загрузка истории агента",
       timelineSyncFailed: "Не удалось обновить историю агента.",
@@ -3359,6 +3360,14 @@ export const ru: TranslationResources = {
     notLoaded: "{{label}} нет в загруженном чате",
     copyAnswers: "Копировать ответы",
     copiedAnswers: "Скопировано",
+    draft: "Не закончено, поэтому не будет отправлено.",
+    useDraft: "Использовать",
+    sentWaiting: "Вы отправили: «{{text}}». Ждём агента.",
+    notConnected: "Нет связи. Ответы сохранены, нажмите «Отправить» ещё раз.",
+    pillNotSent_one: "{{count}} ответ не отправлен",
+    pillNotSent_other: "Не отправлено ответов: {{count}}",
+    pillNotSent_few: "{{count}} ответа не отправлены",
+    pillNotSent_many: "{{count}} ответов не отправлено",
   },
   board: {
     title: "Пульт",
@@ -3618,7 +3627,10 @@ export const ru: TranslationResources = {
       more_many: "Ещё {{count}} ждут",
       openChat: "Открыть чат ›",
       send: "Отправить",
+      notConnected: "Нет связи. Ничего не отправлено, попробуйте ещё раз.",
     },
+    loading: "Загружаем ваши чаты…",
+    hostsAway: "Нет связи: {{hosts}}. Чаты оттуда могут здесь отсутствовать.",
   },
   subagents: {
     parent: {
@@ -3936,6 +3948,8 @@ export const ru: TranslationResources = {
     hide: "Скрыть",
     thisChat: "этот чат",
     closeTopic: "Закрыть тему",
+    topicClosed: "Тема закрыта",
+    undoClose: "Отменить",
     newTopic: "Новая тема",
     meta: {
       new: "Новая тема спрашивает копию {{chat}}. Копия может читать, но ничего не меняет.",

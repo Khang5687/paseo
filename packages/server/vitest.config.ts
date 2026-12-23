@@ -1,10 +1,12 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { propertyTests } from "../../vitest.property-tests";
 
 const isWindows = process.platform === "win32";
 const ciMaxWorkers = isWindows ? 2 : "100%";
 
 export default defineConfig({
+  plugins: [propertyTests()],
   resolve: {
     alias: {
       "@server": path.resolve(__dirname, "./src"),

@@ -1,3 +1,10 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  record as recordOf,
+} from "fast-check";
 import { buildStoredAgentPayload } from "./agent/agent-projections.js";
 import type { ManagedAgent } from "./agent/agent-manager.js";
 import { Session as InspectorSession } from "node:inspector/promises";
@@ -395,6 +402,65 @@ function createAgent(
     archivedAt: input.archivedAt ?? null,
   } satisfies AgentSnapshotPayload;
 }
+
+test("rule: a sidebar row shows what its main chat does, and counts the helpers that still work", async () => {
+  const main = constantFrom(
+    { shows: "running", state: { status: "running" as const } },
+    { shows: "settled", state: { status: "idle" as const } },
+    {
+      shows: "settled",
+      state: {
+        status: "idle" as const,
+        requiresAttention: true,
+        attentionReason: "finished" as const,
+      },
+    },
+    {
+      shows: "needs_input",
+      state: {
+        status: "idle" as const,
+        requiresAttention: true,
+        attentionReason: "finished" as const,
+        awaitingAnswer: true,
+      },
+    },
+    { shows: "needs_input", state: { status: "running" as const, pendingPermissionCount: 1 } },
+  );
+  const helpers = array(
+    recordOf({
+      kind: constantFrom("agent", "provider"),
+      status: constantFrom("running" as const, "idle" as const),
+    }),
+    { maxLength: 4 },
+  );
+  await assertProperty(
+    asyncProperty(main, helpers, async (chat, team) => {
+      const workspace = new WorkspaceStatus();
+      workspace.hasRootAgent({ id: "parent-agent", ...chat.state });
+      team.forEach(({ kind, status }, index) => {
+        if (kind === "agent") {
+          workspace.hasDelegatedAgent({ id: `helper-${index}`, status });
+          return;
+        }
+        workspace.hasProviderSubagent({
+          parentAgentId: "parent-agent",
+          status: status === "running" ? "running" : "completed",
+          updatedAt: "2026-03-01T12:01:00.000Z",
+        });
+      });
+      const row = await workspace.workspaceDescriptor();
+      const working = team.filter(({ status }) => status === "running").length;
+      expect(row.runningSubagentCount ?? 0).toBe(working);
+      if (chat.shows !== "settled") {
+        expect(row.status).toBe(chat.shows);
+        return;
+      }
+      // A chat whose turn ended never looks like it still writes.
+      const quiet = chat.state.requiresAttention ? "attention" : "done";
+      expect(row.status).toBe(working > 0 ? "waiting" : quiet);
+    }),
+  );
+});
 
 describe("WorkspaceDirectory", () => {
   test("treats background work as waiting without changing foreground status", async () => {

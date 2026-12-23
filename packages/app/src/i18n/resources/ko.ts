@@ -483,6 +483,7 @@ export const ko: TranslationResources = {
       failedToLoad: "에이전트를 불러오지 못했습니다",
       reconnecting: "다시 연결하는 중",
       updating: "메시지 업데이트 중",
+      loadingReplySlow: "답변을 불러오는 중입니다. 연결이 느립니다.",
       loadingAgent: "에이전트 불러오는 중",
       loadingHistory: "에이전트 기록 불러오는 중",
       timelineSyncFailed: "에이전트 기록을 새로고침할 수 없습니다.",
@@ -3295,6 +3296,12 @@ export const ko: TranslationResources = {
     notLoaded: "{{label}}이(가) 불러온 채팅에 없습니다",
     copyAnswers: "답변 복사",
     copiedAnswers: "복사됨",
+    draft: "아직 끝나지 않아 보내기에서 제외됩니다.",
+    useDraft: "사용",
+    sentWaiting: '보냄: "{{text}}". 에이전트를 기다리는 중입니다.',
+    notConnected: "연결되지 않았습니다. 답변은 보관됩니다. 보내기를 다시 누르세요.",
+    pillNotSent_one: "보내지 않은 답변 {{count}}개",
+    pillNotSent_other: "보내지 않은 답변 {{count}}개",
   },
   board: {
     title: "보드",
@@ -3527,7 +3534,10 @@ export const ko: TranslationResources = {
       more_other: "{{count}}개 더 기다리는 중",
       openChat: "채팅 열기 ›",
       send: "보내기",
+      notConnected: "연결되지 않았습니다. 아무것도 보내지 않았습니다. 다시 시도하세요.",
     },
+    loading: "채팅을 불러오는 중…",
+    hostsAway: "연결되지 않음: {{hosts}}. 그곳의 채팅이 빠져 있을 수 있습니다.",
   },
   subagents: {
     parent: {
@@ -3843,6 +3853,8 @@ export const ko: TranslationResources = {
     hide: "숨기기",
     thisChat: "이 채팅",
     closeTopic: "주제 닫기",
+    topicClosed: "주제를 닫았습니다",
+    undoClose: "실행 취소",
     newTopic: "새 주제",
     meta: {
       new: "새 주제는 {{chat}}의 복사본에 묻습니다. 복사본은 읽기만 하고 아무것도 바꾸지 않습니다.",

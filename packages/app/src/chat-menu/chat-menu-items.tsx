@@ -31,6 +31,8 @@ import {
   useChatSpendMenuSupported,
   type SpendMenuChat,
 } from "@/spend/chat-spend-menu-items";
+import { SideTopicsMenuItem } from "@/side-topics/menu-item";
+import { useHostSupportsSideTopics } from "@/side-topics/store";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -84,7 +86,10 @@ export interface ChatMenuArchive {
 }
 
 export interface ChatMenuItemsProps {
-  /** Null leaves out the rows that need one agent: Pause, Open task, Rename, Copy agent ID, Hide. */
+  /**
+   * Null leaves out the rows that need one agent: Pause, By the way, Open task, Rename, Copy agent
+   * ID, Hide.
+   */
   chat: ChatMenuChat | null;
   /** What Hide from agents' confirm calls the chat; its title when absent. */
   chatName?: string | null;
@@ -121,6 +126,7 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   const { t } = useTranslation();
   const { chat, testID } = props;
   const pauseSupported = useChatSpendMenuSupported(chat);
+  const sideTopicsSupported = useHostSupportsSideTopics(chat?.serverId);
   const taskUrl = useSessionStore((state) =>
     chat
       ? resolveAgentTaskUrl(state.sessions[chat.serverId]?.agents.get(chat.agentId)?.labels)
@@ -146,6 +152,7 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
 
   const offered: Record<ChatMenuItemId, boolean> = {
     pause: pauseSupported,
+    sideTopics: sideTopicsSupported,
     openTask: taskUrl !== null,
     markRead: Boolean(props.onMarkAsRead || props.onMarkAsUnread),
     pin: Boolean(props.pin),
@@ -172,6 +179,14 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   const { pin, archive, copyPath, openInFileManager, importSession } = props;
   const renderRow: Record<ChatMenuItemId, () => ReactNode> = {
     pause: () => (chat ? <ChatSpendMenuItems chat={chat} testID={testID} /> : null),
+    sideTopics: () =>
+      chat ? (
+        <SideTopicsMenuItem
+          serverId={chat.serverId}
+          agentId={chat.agentId}
+          testID={testID("by-the-way")}
+        />
+      ) : null,
     openTask: () => (
       <DropdownMenuItem
         testID={testID("open-task")}

@@ -34,6 +34,7 @@ describe("message submission transactions", () => {
         clientMessageId: "client-2",
         providerAcknowledged: false,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
     ]);
   });
@@ -47,6 +48,7 @@ describe("message submission transactions", () => {
         clientMessageId: "client-1",
         providerAcknowledged: false,
         rpcSettled: true,
+        hostPromptedAt: null,
       },
     ]);
     expect(getActiveMessageSubmissions(accepted).map((item) => item.clientMessageId)).toEqual([
@@ -84,11 +86,13 @@ describe("message submission transactions", () => {
         clientMessageId: "client-1",
         providerAcknowledged: true,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
       {
         clientMessageId: "client-2",
         providerAcknowledged: false,
         rpcSettled: false,
+        hostPromptedAt: null,
       },
     ]);
     expect(getSendingClientMessageIds(observed)).toEqual(["client-2"]);

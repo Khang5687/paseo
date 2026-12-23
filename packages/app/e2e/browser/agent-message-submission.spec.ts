@@ -1405,7 +1405,9 @@ test.describe("Agent message submission", () => {
     await replaySteeredSleepTurnInBrowser(page, testInfo, "codex");
   });
 
-  test("restores the draft when queueing loses the connection", async ({ page }, testInfo) => {
+  test("repeats a queued message that loses the connection, then restores the draft", async ({
+    page,
+  }, testInfo) => {
     test.setTimeout(120_000);
     const gate = await gateNextAgentMessage(page);
     const agent = await startRunningMockAgent(page, {
@@ -1417,9 +1419,17 @@ test.describe("Agent message submission", () => {
     try {
       await fillComposerDraft(page, prompt);
       await sendDraftToQueue(page);
-      await gate.waitForRequest();
+      const first = await gate.waitForRequest();
+      expect(first.messageId).toBeTruthy();
       await gate.disconnect();
+      // The host does not have it, so the app sends it again under the same id.
+      for (const count of [2, 3]) {
+        const repeat = await gate.waitForRequest(count);
+        expect(repeat).toMatchObject({ text: prompt, messageId: first.messageId });
+        await gate.disconnect();
+      }
       await expectFailedSubmissionRestored(page, prompt);
+      expect(gate.requestCount()).toBe(3);
     } finally {
       await agent.cleanup();
     }

@@ -482,6 +482,7 @@ export const zhCN: TranslationResources = {
       failedToLoad: "加载智能体失败",
       reconnecting: "正在重新连接",
       updating: "正在更新消息",
+      loadingReplySlow: "正在加载回复。连接较慢。",
       loadingAgent: "正在加载智能体",
       loadingHistory: "正在加载智能体历史记录",
       timelineSyncFailed: "无法刷新智能体历史记录。",
@@ -3238,6 +3239,12 @@ export const zhCN: TranslationResources = {
     notLoaded: "{{label}} 不在已加载的对话中",
     copyAnswers: "复制答案",
     copiedAnswers: "已复制",
+    draft: "尚未写完，发送时会跳过。",
+    useDraft: "使用",
+    sentWaiting: "你已发送：“{{text}}”。正在等待智能体。",
+    notConnected: "未连接。你的回答已保留，请再次点击发送。",
+    pillNotSent_one: "{{count}} 个回答未发送",
+    pillNotSent_other: "{{count}} 个回答未发送",
   },
   board: {
     title: "控制台",
@@ -3469,7 +3476,10 @@ export const zhCN: TranslationResources = {
       more_other: "还有 {{count}} 个在等待",
       openChat: "打开聊天 ›",
       send: "发送",
+      notConnected: "未连接。什么都没有发送，请重试。",
     },
+    loading: "正在加载你的对话…",
+    hostsAway: "未连接：{{hosts}}。那里的对话可能没有显示。",
   },
   subagents: {
     parent: {
@@ -3785,6 +3795,8 @@ export const zhCN: TranslationResources = {
     hide: "隐藏",
     thisChat: "此对话",
     closeTopic: "关闭话题",
+    topicClosed: "话题已关闭",
+    undoClose: "撤销",
     newTopic: "新话题",
     meta: {
       new: "新话题会询问 {{chat}} 的一个副本。副本只读，不会改动任何东西。",
