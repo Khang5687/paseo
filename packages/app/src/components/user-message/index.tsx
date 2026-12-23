@@ -141,7 +141,7 @@ export function MessageRelay({ relay, serverId }: { relay: OwnerRelay; serverId?
       variant="ghost"
       size="sm"
       leftIcon={renderRelayIcon}
-      style={styles.sender}
+      style={title === null ? styles.relayWithoutChat : styles.sender}
       textStyle={styles.senderText}
       numberOfLines={1}
       disabled={title === null}
@@ -203,6 +203,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   sender: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%" },
   senderText: { flexShrink: 1 },
+  // Nothing to open, but still a line to read: a disabled button fades it too far.
+  relayWithoutChat: { paddingRight: 0, borderRightWidth: 0, maxWidth: "100%", opacity: 1 },
   toggle: { alignSelf: "flex-start", paddingHorizontal: 0, minHeight: 0, borderWidth: 0 },
   expandedToggle: { marginTop: theme.spacing[2] },
   fade: { position: "absolute", bottom: 0, left: 0, right: 0, height: theme.spacing[12] },
