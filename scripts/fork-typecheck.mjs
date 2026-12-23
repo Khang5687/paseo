@@ -508,7 +508,13 @@ async function main() {
   const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log);
   const listing = visibleFiles(root);
   const packages = loadPackages(root);
-  if (!options.force) await readStatesUntil(listing, root, packages);
+  if (!options.force) {
+    if (packages.every((pkg) => !existsSync(path.join(root, pkg.dir, STATE_DIR)))) {
+      const { copyTypecheckState } = await import("./fork-worktree.mjs");
+      console.log(`first check here, saved state: ${copyTypecheckState(root, root)}`);
+    }
+    await readStatesUntil(listing, root, packages);
+  }
   const results = await new Checker(root, await listing, packages, options).checkAll();
   release();
   const failed = results.filter((result) => !result.ok).map((result) => result.pkg.dir);

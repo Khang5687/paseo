@@ -317,9 +317,9 @@ function createRepo(t) {
   spawnSync("git", ["init", "-q"], { cwd: root });
   const env = { ...process.env, HEAVY_HELD: "1" };
   delete env.GITHUB_ACTIONS;
-  const check = () => {
+  const check = (cwd = root) => {
     const result = spawnSync(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
-      cwd: root,
+      cwd,
       encoding: "utf8",
       env,
     });
@@ -370,6 +370,22 @@ test("a commit does not start another check of what passed", (t) => {
   assert.match(check().output, /passed: 1 checked, 1 unchanged/);
   git("add", ".");
   assert.match(check().output, /passed: 0 checked, 2 unchanged/);
+});
+
+test("the first check in another worktree starts from this one's state", (t) => {
+  const { root, check } = createRepo(t);
+  const git = (...args) =>
+    spawnSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd: root });
+  check();
+  git("add", ".");
+  git("commit", "-qm", "first");
+  const other = path.join(root, ".dev/other");
+  git("worktree", "add", "-q", other);
+  symlinkSync(path.join(scripts, "../node_modules"), path.join(other, "node_modules"));
+  assert.match(check(other).output, /passed: 0 checked, 2 unchanged/);
+  writeFileSync(path.join(other, "packages/protocol/src/file.ts"), "export interface File {}\n");
+  assert.match(check(other).output, /src\/use\.ts\(2,\d+\): error TS2339/);
+  assert.equal(check().ok, true);
 });
 
 test("deleting a file and adding one are both noticed", (t) => {

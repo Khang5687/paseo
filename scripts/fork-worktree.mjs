@@ -204,7 +204,7 @@ function whilePrepareWaits(checkout, work) {
  * Copies the typecheck state of the checkout whose commit is closest, so the first typecheck only
  * looks at what differs. fork-typecheck compares contents, so an old state costs time, not errors.
  */
-function copyTypecheckState(root, worktree) {
+export function copyTypecheckState(root, worktree) {
   const stateDirs = (checkout) =>
     git(checkout, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory")
       .split("\n")
