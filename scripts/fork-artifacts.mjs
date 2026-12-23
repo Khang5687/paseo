@@ -99,9 +99,10 @@ export async function applyDelta({ tar, base, delta, run }) {
 /**
  * On GitHub: writes `out`/whole, the artifact `app`: the `tars` packed, and `commit`. With `base`,
  * the run whose `app` the build host keeps, also `out`/delta, the artifact `<app>-from-<base>`. An
- * old artifact GitHub deleted only means there is no delta.
+ * old artifact GitHub deleted only means there is no delta. `difference({ tar, old, dir })` writes it
+ * from the first tar and that run's; by default it is zstd's.
  */
-export async function ship({ app, tars, commit, base, out, log }) {
+export async function ship({ app, tars, commit, base, out, log, difference }) {
   const run = runner(log);
   const whole = path.join(out, "whole");
   mkdirSync(whole, { recursive: true });
@@ -120,10 +121,13 @@ export async function ship({ app, tars, commit, base, out, log }) {
     await download({ artifact: artifacts[0], dir: work, run });
     const old = path.join(work, name);
     run("zstd", ["-q", "-d", `${old}.zst`, "-o", old]);
+    rmSync(`${old}.zst`);
     mkdirSync(delta);
-    await writeDelta({ tar, base: old, delta: path.join(delta, `${name}.delta`), run });
+    if (difference) await difference({ tar, old, dir: delta, run });
+    else await writeDelta({ tar, base: old, delta: path.join(delta, `${name}.delta`), run });
     writeFileSync(path.join(delta, "commit"), `${commit}\n`);
-    log(`difference to run ${base}: ${statSync(path.join(delta, `${name}.delta`)).size} bytes`);
+    const sizes = readdirSync(delta).map((file) => statSync(path.join(delta, file)).size);
+    log(`difference to run ${base}: ${sizes.reduce((sum, size) => sum + size)} bytes`);
   } catch (error) {
     rmSync(delta, { recursive: true, force: true });
     log(`no difference to run ${base}: ${error.message}`);
@@ -132,13 +136,16 @@ export async function ship({ app, tars, commit, base, out, log }) {
 
 /**
  * On the build host: waits for what run `runId` made of `app`, and downloads it into `dir`: the
- * difference to the kept one when there is one, else the whole. Returns `{ commit, bytes }`; the
- * tars are in `dir`, plain when `plain`, else packed as they came.
+ * difference to the kept one when there is one, else the whole. The tars are in `dir`, plain when
+ * `plain`, else packed as they came. An app this module does not keep comes as its difference to
+ * run `base` when there is one; the caller applies it. Returns `{ commit, whole }`.
  */
-export async function receive({ app, runId, dir, plain, timer, log, cache = defaultCache }) {
+export async function receive(options) {
+  const { app, runId, dir, plain, base = null, timer, log, cache = defaultCache } = options;
   const run = runner(log);
   const kept = plain ? readKept(app, cache) : null;
-  const names = [...(kept ? [deltaName(app, kept.run)] : []), app];
+  const from = kept?.run ?? base;
+  const names = [...(from ? [deltaName(app, from)] : []), app];
   const step = async (name, work, note) => {
     const started = Date.now();
     const value = await work();
@@ -156,7 +163,7 @@ export async function receive({ app, runId, dir, plain, timer, log, cache = defa
       (bytes) => `${(bytes / 1024 ** 2).toFixed(0)} MB`,
     );
   await fetchIt();
-  if (artifact.name !== app) {
+  if (kept && artifact.name !== app) {
     const delta = readdirSync(dir).find((name) => name.endsWith(".delta"));
     const tar = path.join(dir, delta.slice(0, -".delta".length));
     try {
@@ -175,7 +182,8 @@ export async function receive({ app, runId, dir, plain, timer, log, cache = defa
       run("zstd", ["-q", "-d", path.join(dir, name), "-o", path.join(dir, name.slice(0, -4))]);
     }
   }
-  return { commit: readFileSync(path.join(dir, "commit"), "utf8").trim() };
+  const commit = readFileSync(path.join(dir, "commit"), "utf8").trim();
+  return { commit, whole: artifact.name === app };
 }
 
 /** Waits for the first of `names` the run has; throws when the job `app` failed. */

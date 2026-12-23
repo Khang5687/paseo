@@ -52,9 +52,9 @@ jobs:
       matrix:
         app: ${{ fromJSON(inputs.apps) }}
     env:
-      # These two need every package as npm installs it: the build host runs what `daemon-full`
+      # These two need every package as npm installs it: the build host runs what `modules`
       # ships, and the check's saved node_modules has no native libraries of the phone app.
-      WHOLE: ${{ matrix.app == 'daemon-full' || matrix.app == 'apk' }}
+      WHOLE: ${{ matrix.app == 'modules' || matrix.app == 'apk' }}
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
@@ -104,6 +104,7 @@ jobs:
       # What Metro transformed before; it checks every file's hash itself, so an old cache is safe.
       # The first build of a day saves the next copy.
       - name: Metro cache
+        if: matrix.app != 'modules'
         uses: actions/cache@v4
         with:
           path: ~/.cache/paseo-fork-metro

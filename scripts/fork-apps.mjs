@@ -13,8 +13,8 @@
 //   node scripts/fork-apps.mjs plan
 //       says which jobs this checkout's commit needs, and why
 //
-// Apps: mac, daemon, daemon-full (with its node_modules, for a new lockfile), android and ios (only
-// the JavaScript), apk (the whole Android app).
+// Apps: mac, daemon, modules (the daemon's node_modules, for a new lockfile), android and ios (only
+// the JavaScript), apk (the whole Android app). `take daemon --modules` waits for both.
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -34,6 +34,7 @@ import { ANDROID_RELEASE_TAG, androidAssetName } from "./fork-android-publish.mj
 import { gh, ghJson, keep, keptRuns, receive, runner, ship } from "./fork-artifacts.mjs";
 import { IOS_RELEASE_TAG, iosAssetName } from "./fork-ios-publish.mjs";
 import { bundleApp } from "./fork-js-bundle.mjs";
+import { applyModulesDelta, modulesRun, packModules, writeModulesDelta } from "./fork-modules.mjs";
 import { MAC_RELEASE_TAG, macAssetName } from "./fork-mac-publish.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
 import { REPO } from "./fork-release-lib.mjs";
@@ -52,7 +53,8 @@ const APK_SECRETS = {
 };
 const UNSIGNED_MAC = "mac-unsigned.tar";
 const DAEMON_BUILT = "daemon-built.tar";
-const DAEMON_MODULES = "daemon-modules.tar";
+const MODULES = "modules.tar";
+const MODULES_CHANGED = "changed.tar";
 const PHONE_JS = "js.tar";
 const APK_SHELL = "shell.tar";
 // One file that changes a little each time, so the next one travels as its difference to this one.
@@ -79,34 +81,47 @@ function ask(root, script) {
   return { code: done.status, reason: line.replace(/^\[[^\]]+\] /, "") };
 }
 
-/** Whether a daemon folder on this machine was installed from the same lockfile and patches. */
-function hasDaemonModules(root) {
+/** The finished daemon folders on this machine. */
+function daemonReleases() {
   const releases = path.join(os.homedir(), "paseo-fork/releases");
+  return (existsSync(releases) ? readdirSync(releases) : [])
+    .map((name) => path.join(releases, name))
+    .filter((release) => existsSync(path.join(release, ".fork-built")));
+}
+
+/** Whether one of them was installed from the same lockfile and patches. */
+function hasDaemonModules(root) {
   const inputs = ["package-lock.json", "patches", "scripts/postinstall-patches.mjs"];
   const wanted = hashInputs(root, inputs);
-  return (existsSync(releases) ? readdirSync(releases) : []).some(
-    (name) =>
-      existsSync(path.join(releases, name, ".fork-built")) &&
-      hashInputs(path.join(releases, name), inputs) === wanted,
-  );
+  return daemonReleases().some((release) => hashInputs(release, inputs) === wanted);
+}
+
+/** One whose packages a run made, and that run: what the next ones can differ from. */
+function madeModules() {
+  const made = daemonReleases()
+    .map((release) => ({ release, run: modulesRun(release) }))
+    .filter(({ run: from }) => from !== null)
+    .toSorted((a, b) => b.run - a.run);
+  return made[0] ?? null;
 }
 
 /**
  * What GitHub builds for the commit in `root`, and what is left for here:
  * - `apps`: the workflow's jobs.
+ * - `daemon`: whether this machine runs one, `modules` whether it needs new packages.
  * - `android`: "android" swaps JavaScript, "apk" is a whole build on GitHub, "here" one on this
  *   machine, null none.
  * - `ios`: `{ code, reason }` of fork-ios-ipa.mjs --plan; only code 0 is made from a job.
  */
 export function planApps({ root, hosts, android = true, ios = true }) {
-  const plan = { android: null, daemon: null, ios: null };
+  const daemon = hosts.includes("local");
+  const plan = { android: null, ios: null, daemon, modules: daemon && !hasDaemonModules(root) };
   if (android) {
     const { code, reason } = ask(root, "fork-android-apk.mjs");
     if (code !== 0 && code !== 6) throw new Error(`fork-android-apk.mjs --plan: ${reason}`);
     plan.android = code === 0 ? "android" : apkPlace();
     plan.androidReason = reason;
   }
-  if (hosts.includes("local")) plan.daemon = hasDaemonModules(root) ? "daemon" : "daemon-full";
   if (ios) {
     plan.ios = ask(root, "fork-ios-ipa.mjs");
     if (![0, 5, 6].includes(plan.ios.code)) {
@@ -115,7 +130,8 @@ export function planApps({ root, hosts, android = true, ios = true }) {
   }
   plan.apps = [
     "mac",
-    ...(plan.daemon ? [plan.daemon] : []),
+    ...(plan.daemon ? ["daemon"] : []),
+    ...(plan.modules ? ["modules"] : []),
     ...(plan.android && plan.android !== "here" ? [plan.android] : []),
     ...(plan.ios?.code === 0 ? ["ios"] : []),
   ];
@@ -143,7 +159,9 @@ export async function startApps({ root, sha, id, apps, log, workflowRef = "main"
     return { problem: `push failed: ${dispatchFailureReason(push.stderr, APPS_WORKFLOW)}` };
   }
   const which = ["--repo", REPO, "--ref", workflowRef];
-  const bases = JSON.stringify(keptRuns({ apps: DELTA_APPS }));
+  const modules = madeModules();
+  const kept = { ...keptRuns({ apps: DELTA_APPS }), ...(modules && { modules: modules.run }) };
+  const bases = JSON.stringify(kept);
   const inputs = [`sha=${sha}`, `build=${id}`, `apps=${JSON.stringify(apps)}`, `bases=${bases}`];
   const dispatch = gh(
     "workflow",
@@ -195,20 +213,19 @@ export function appsResult(runId) {
  * whose code 5 or 6 means nothing was made here.
  */
 export function takeApps({ jobs, runId, id, plan, dir }) {
-  const finish = (name, app, options) =>
-    jobs.build(
-      name,
-      "node",
-      ["scripts/fork-apps.mjs", "take", app, "--run", String(runId), "--build", id, "--out", dir],
-      options,
-    );
+  const finish = (name, app, { extra = [], ...options } = {}) => {
+    const target = ["--run", String(runId), "--build", id, "--out", dir, ...extra];
+    return jobs.build(name, "node", ["scripts/fork-apps.mjs", "take", app, ...target], options);
+  };
   let iphone = null;
   if (plan.ios?.code === 0) iphone = finish("iphone", "ios", { notes: IPHONE_NOTES });
   else if (plan.ios) iphone = Promise.resolve({ name: "iphone", ok: false, ...plan.ios });
   return {
     desktop: finish("desktop", "mac"),
     android: plan.android && plan.android !== "here" ? finish("android", plan.android) : null,
-    daemon: plan.daemon ? finish("remote local", plan.daemon) : null,
+    daemon: plan.daemon
+      ? finish("remote local", "daemon", { extra: plan.modules ? ["--modules"] : [] })
+      : null,
     iphone,
   };
 }
@@ -231,8 +248,23 @@ const run = runner(log);
 
 async function make({ root, app, id, base, out }) {
   const made = mkdtempSync(path.join(os.tmpdir(), "fork-apps-made-"));
+  const commit = git(root, "rev-parse", "HEAD");
+  if (app === "modules") {
+    run("node", ["scripts/fork-prepare.mjs", "--install-only"], { cwd: root });
+    const tar = path.join(made, MODULES);
+    const files = packModules({ root, file: tar, run: Number(process.env.GITHUB_RUN_ID) });
+    const difference = ({ old: oldTar, dir }) => {
+      const old = path.join(made, "old");
+      mkdirSync(old);
+      run("tar", ["-xf", oldTar, "-C", old]);
+      const { changed, removed } = writeModulesDelta({ root, files, old, dir });
+      log(`${changed} files changed, ${removed} removed`);
+      run("zstd", ["-q", "-T0", "-3", "--rm", path.join(dir, MODULES_CHANGED)]);
+    };
+    return ship({ app, tars: [tar], commit, base, out, log, difference });
+  }
   const tars = build({ root, app, id, made }).map((name) => path.join(made, name));
-  await ship({ app, tars, commit: git(root, "rev-parse", "HEAD"), base, out, log });
+  await ship({ app, tars, commit, base, out, log });
 }
 
 /** Builds `app` into the folder `made` and returns the names of its tars there. */
@@ -250,7 +282,7 @@ function build({ root, app, id, made }) {
     return [UNSIGNED_MAC];
   }
   run("node", ["scripts/fork-prepare.mjs"], { cwd: root });
-  if (app === "daemon" || app === "daemon-full") {
+  if (app === "daemon") {
     run("npm", ["run", "build:daemon-web-ui", "--", "--deps-built"], {
       cwd: root,
       env: { ...env, TMPDIR: metroTmpDir(root) },
@@ -268,17 +300,7 @@ function build({ root, app, id, made }) {
       .split("\n")
       .filter((name) => /^packages\/(?!app\/|desktop\/)/.test(name) && !/node_modules/.test(name));
     pack(DAEMON_BUILT, root, ...built);
-    if (app === "daemon") return [DAEMON_BUILT];
-    // Half of it is the phone app's and the website's own, which no daemon loads. The stamp says
-    // "all installed", so it stays out too.
-    const modules = readdirSync(path.join(root, "packages"))
-      .filter((name) => name !== "app" && name !== "website")
-      .map((name) => `packages/${name}/node_modules`)
-      .filter((name) => existsSync(path.join(root, name)));
-    const without = ["node_modules/.fork-install-stamp", "node_modules/react-native-skia-*"];
-    const excludes = without.map((name) => `--exclude=${name}`);
-    pack(DAEMON_MODULES, root, ...excludes, "node_modules", ...modules);
-    return [DAEMON_BUILT, DAEMON_MODULES];
+    return [DAEMON_BUILT];
   }
   if (app === "apk") {
     const secrets = path.join(root, "packages/app/.secrets");
@@ -318,7 +340,37 @@ function build({ root, app, id, made }) {
 
 // ---- The build host's side -----------------------------------------------------------------------
 
-async function take({ root, app, runId, id, out }) {
+/**
+ * What fork-remote-daemon.sh takes the daemon's packages from: a folder with them all, made out of
+ * an earlier run's and the difference, or run `runId`'s whole tar.
+ */
+async function takeModules({ runId, head, work, timer }) {
+  const receiveInto = async (name, base) => {
+    const dir = path.join(work, name);
+    mkdirSync(dir);
+    const got = await receive({ app: "modules", runId, dir, base, timer, log });
+    if (got.commit !== head) throw new Error(`GitHub installed ${got.commit}, not ${head}`);
+    return { dir, whole: got.whole };
+  };
+  const made = madeModules();
+  const first = await receiveInto("modules", made?.run);
+  if (first.whole) return path.join(first.dir, `${MODULES}.zst`);
+  try {
+    const target = path.join(work, "modules-new");
+    mkdirSync(target);
+    run("zstd", ["-q", "-d", "--rm", path.join(first.dir, `${MODULES_CHANGED}.zst`)]);
+    timer.run("put the packages together", () =>
+      applyModulesDelta({ base: made.release, dir: first.dir, target }),
+    );
+    return target;
+  } catch (error) {
+    log(`taking all packages: ${error.message}`);
+    const { dir } = await receiveInto("modules-whole", null);
+    return path.join(dir, `${MODULES}.zst`);
+  }
+}
+
+async function take({ root, app, runId, id, out, modules }) {
   const timer = createTimer(log);
   mkdirSync(out, { recursive: true });
   const work = mkdtempSync(path.join(out, `take-${app}-`));
@@ -328,6 +380,8 @@ async function take({ root, app, runId, id, out }) {
   const { commit } = await receive({ app, runId, dir: work, plain, timer, log });
   const head = git(root, "rev-parse", "HEAD");
   if (commit !== head) throw new Error(`GitHub built ${commit}, this checkout is ${head}`);
+
+  const packages = modules ? [await takeModules({ runId, head, work, timer })] : [];
 
   const env = { ...process.env, PASEO_FORK_BUILD_ID: id };
   const files = appFiles(out);
@@ -348,8 +402,7 @@ async function take({ root, app, runId, id, out }) {
       "--out",
       out,
     ],
-    daemon: () => [...daemon, file(DAEMON_BUILT)],
-    "daemon-full": () => [...daemon, file(`${DAEMON_BUILT}.zst`), file(`${DAEMON_MODULES}.zst`)],
+    daemon: () => [...daemon, file(DAEMON_BUILT), ...packages],
     android: () => [...androidApk, "--js", unpacked(PHONE_JS)],
     apk: () => [...androidApk, "--shell", unpacked(`${APK_SHELL}.zst`)],
     ios: () => {
@@ -380,6 +433,7 @@ if (isMainModule(import.meta.url)) {
       build: { type: "string" },
       out: { type: "string" },
       base: { type: "string" },
+      modules: { type: "boolean", default: false },
     },
   });
   const [command, app] = positionals;
@@ -388,8 +442,9 @@ if (isMainModule(import.meta.url)) {
     await make({ root, app, id: args.build, base: args.base, out: path.resolve(args.out) });
   } else if (command === "take") {
     try {
-      const target = { runId: args.run, id: args.build, out: path.resolve(args.out) };
-      process.exitCode = await take({ root, app, ...target });
+      const { run: runId, build: id, modules } = args;
+      const out = path.resolve(args.out);
+      process.exitCode = await take({ root, app, runId, id, out, modules });
     } catch (error) {
       log(error.message);
       process.exitCode = 1;

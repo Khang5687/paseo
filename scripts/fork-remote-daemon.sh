@@ -412,7 +412,12 @@ seed_build() {
 unpack_build() {
   local release="$1"
   say "unpacking $sha, built on GitHub"
-  if [[ -n $modules ]]; then
+  local folder
+  if [[ -d $modules ]]; then
+    for folder in "$modules/node_modules" "$modules"/packages/*/node_modules; do
+      [[ -d $folder ]] && mv "$folder" "$release/${folder#"$modules/"}"
+    done
+  elif [[ -n $modules ]]; then
     tar -xf "$modules" -C "$release"
   else
     link_modules "$release" node_modules
