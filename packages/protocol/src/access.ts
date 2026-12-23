@@ -37,7 +37,7 @@ export type AccessPolicy = z.infer<typeof AccessPolicySchema>;
 export const AccessAccountSummarySchema = z.object({
   id: z.string(),
   /** Software rather than a person. What an account may do comes only from its permissions. */
-  service: z.boolean(),
+  service: z.boolean().optional(),
   label: z.string(),
   avatarRevision: z.string().nullable(),
 });
