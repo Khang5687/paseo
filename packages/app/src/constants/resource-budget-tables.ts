@@ -13,7 +13,7 @@ export interface PlatformResourceBudgets {
 // The open workspace and the last one, so going back and forth builds nothing. Each kept workspace
 // costs memory; low memory drops it, see `workspace-deck-memory.ts`.
 const MOBILE_RESOURCE_BUDGETS: PlatformResourceBudgets = {
-  workspaceDeckRetentionLimit: 2,
+  workspaceDeckRetentionLimit: 5,
   sourceFileBudgets: { highlighted: 1024 * 1024, plain: 10 * 1024 * 1024 },
 };
 
