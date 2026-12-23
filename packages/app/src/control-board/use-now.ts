@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useSyncExternalStore, type RefObject } from "react";
 import { Dimensions } from "react-native";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
+import { isNative } from "@/constants/platform";
 import { getIsAppVisible } from "@/utils/app-visibility";
 
 // One shared 1 s clock for every timer on the board. The board stays open for hours, and on a phone
@@ -10,6 +11,11 @@ import { getIsAppVisible } from "@/utils/app-visibility";
 
 export const MINUTE_MS = 60_000;
 
+// Each copied tree sits in native memory, and Hermes counts only its small handle: with no reason to
+// collect, the timers alone piled up 43 MB a minute. This much counted garbage per tick makes it
+// collect every minute or so.
+const TICK_WEIGHT_BYTES = 2 * 1024 * 1024;
+
 const listeners = new Set<() => void>();
 let now = Date.now();
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -18,6 +24,7 @@ function tick(): void {
   if (!getIsAppVisible()) return;
   now = Date.now();
   for (const notify of listeners) notify();
+  if (isNative) void new ArrayBuffer(TICK_WEIGHT_BYTES);
 }
 
 function subscribe(listener: () => void): () => void {

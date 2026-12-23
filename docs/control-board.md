@@ -403,6 +403,27 @@ host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 `navigation/host-runtime-bootstrap.ts`). While this is on, the board keeps the screen awake
 (`useBoardKeepAwake`, expo-keep-awake tag `paseo-control-board`).
 
+## Left open for hours
+
+On a phone or tablet every React render that changes something copies the views above the change, in
+native memory. Hermes frees a copy when it collects the small JS handle to it, and it does not see
+how much memory hangs on that handle. A board that rendered each second grew until Android killed it,
+though the views on screen stayed the same. So:
+
+- **Nothing renders by the clock unless its text changed.** The clock and the plan gauges take
+  `useNow(MINUTE_MS)`. A counting timer is an `ElapsedText`: a tick renders that text alone, not
+  while it is scrolled off or the app is in the background.
+- **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
+  platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
+- **Each tick makes 2 MB of garbage that Hermes does count** (`TICK_WEIGHT_BYTES` in `use-now.ts`),
+  so it collects about once a minute and the copies go with it. Fewer renders alone only make the
+  growth slower. Remove it when React Native tells Hermes the size of a copied tree; measure again
+  after that upgrade.
+
+Measured on the Android emulator, native heap, six timers on screen: a board that rendered by the
+clock grew 48 MB a minute, fewer renders without the garbage 43 MB a minute, both together stayed
+between 797 and 847 MB for 10 minutes, and a stopped clock stood still at 787 MB.
+
 ## Ways in
 
 The Board button in the sidebar's bottom bar, on every screen size (owner Q579): the 4th icon in
@@ -483,5 +504,9 @@ on the page record as `screen_board`.
   with a note, tap Send to agent: "Sent to <chat>" shows, the round comes back, and the chat has
   the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
   picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
+- Memory, on Android: leave the board open with chats that wait and run
+  `adb shell dumpsys meminfo <app id>` once a minute for 10 minutes. The "Native Heap" total goes up
+  and down in one band and does not climb. Turn developer mode off for it
+  (`expo start --no-dev --minify`). `ticks.browser.test.tsx` holds what one second may render.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180 and 390×844.
