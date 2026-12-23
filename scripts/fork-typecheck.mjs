@@ -29,6 +29,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
 import { acquireLock, gitRoot } from "./fork-build-lib.mjs";
 import { contentId, readAhead, TypeProgram, writeJson } from "./fork-typecheck-program.mjs";
@@ -52,10 +53,21 @@ const NO_CLEANUP = { GOGC: "off", GOMEMLIMIT: "2GiB" };
 const BIG = new Set(["packages/app", "packages/server"]);
 
 // Code generators whose result depends only on what one file imports and on the package's scripts.
-// Any other command of a typecheck script runs every time its package is checked.
 const GENERATOR_ENTRIES = {
   "node scripts/generate-validation-aot.mjs": "src/validation/ws-outbound-envelope.ts",
 };
+const GENERATOR_LOADER = path.join(import.meta.dirname, "fork-typecheck-generate.mjs");
+
+/**
+ * What decides whether an `npm install` in another folder has anything to do; undefined for other
+ * commands. A command that is neither this nor a generator runs whenever its package is checked.
+ */
+function installFiles(pkg, command) {
+  const folder = /^npm --prefix (\S+) install\b/.exec(command)?.[1];
+  return ["package.json", "package-lock.json", "node_modules/.package-lock.json"]
+    .filter(() => folder)
+    .map((name) => path.posix.join(pkg.dir, folder, name));
+}
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 const programDir = (pkg, config) => `${pkg.dir}/${STATE_DIR}/${path.basename(config, ".json")}`;
@@ -259,8 +271,8 @@ class Checker {
     return hash.digest("hex");
   }
 
-  /** What a generator read and wrote, as one hash. */
-  generatorKey(pkg, files) {
+  /** What a command read and wrote, as one hash. */
+  commandKey(pkg, files) {
     const hash = createHash("sha256");
     for (const input of [...SHARED_INPUTS, `${pkg.dir}/scripts/`, `${pkg.dir}/package.json`]) {
       hash.update(`${input}\0${this.idOf(input)}\0`);
@@ -382,15 +394,35 @@ class Checker {
     return { pkg, ok, output, seconds: (Date.now() - started) / 1000 };
   }
 
-  /** A step that is not tsgo. A generator is skipped when all it read and wrote is as it was. */
-  async runCommand(pkg, command, last) {
-    if (last && last.key === this.generatorKey(pkg, last.files)) {
-      return { ok: true, output: "", generated: last.files };
+  /**
+   * A step that is not tsgo; `files` in the result are what decides whether it runs next time.
+   * While a generator runs, `next`, the config after it, already checks the files it does not write.
+   */
+  async runCommand(pkg, { command, next, saved }) {
+    const last = saved?.commands?.[command];
+    if (last && last.key === this.commandKey(pkg, last.files)) {
+      return { ok: true, output: "", files: last.files };
     }
-    const result = await this.run(pkg, command, [], { shell: true });
+    const isGenerator = Object.hasOwn(GENERATOR_ENTRIES, command);
+    const program = isGenerator && last && next ? this.typeProgram(pkg, next) : null;
+    const isKnown = (file) => existsSync(path.join(this.root, file));
+    const checkRest =
+      program?.state && saved.files.every(isKnown) ? program.checkWithout(saved.files) : null;
+    const [result] = await Promise.all([
+      isGenerator ? this.generate(pkg, command) : this.run(pkg, command, [], { shell: true }),
+      checkRest?.(this.fileNames),
+    ]);
     if (!result.ok) return result;
     // It worked: its chatter is not an error report.
-    return { ok: true, output: "", generated: GENERATOR_ENTRIES[command] ? [] : undefined };
+    return { ok: true, output: "", files: installFiles(pkg, command) };
+  }
+
+  /** Runs a generator in half the time, or as it is written when that fails. */
+  async generate(pkg, command) {
+    const [, ...args] = command.split(" ");
+    const loader = ["--no-warnings", "--import", pathToFileURL(GENERATOR_LOADER).href];
+    const result = await this.run(pkg, process.execPath, [...loader, ...args]);
+    return result.ok ? result : this.run(pkg, command, [], { shell: true });
   }
 
   /** Runs what a package's typecheck script says; `state` is what the next check wants to know. */
@@ -399,20 +431,22 @@ class Checker {
     let output = "";
     const programFiles = new Set();
     const includes = [];
-    const generated = new Map();
-    for (const step of pkg.steps) {
+    const commandFiles = new Map();
+    for (const [index, step] of pkg.steps.entries()) {
       let result;
       if (step.command) {
-        result = await this.runCommand(pkg, step.command, saved?.generators?.[step.command]);
-        if (result.generated) generated.set(step.command, result.generated);
+        const next = pkg.steps[index + 1]?.config;
+        result = await this.runCommand(pkg, { command: step.command, next, saved });
+        if (result.ok) commandFiles.set(step.command, result.files);
       } else {
         const program = this.typeProgram(pkg, step.config);
         result = await program.check(this.fileNames);
         includes.push(...(program.state?.config.include ?? []));
         for (const file of program.programFiles) programFiles.add(file);
-        for (const command of generated.keys()) {
+        for (const command of commandFiles.keys()) {
+          if (!Object.hasOwn(GENERATOR_ENTRIES, command)) continue;
           const entry = path.posix.join(pkg.dir, GENERATOR_ENTRIES[command]);
-          if (program.state?.files[entry]) generated.set(command, program.importsOf([entry]));
+          if (program.state?.files[entry]) commandFiles.set(command, program.importsOf([entry]));
         }
         if (!pkg.typePaths) {
           pkg.typePaths = this.typePaths(pkg, program);
@@ -429,14 +463,14 @@ class Checker {
       packageDir: pkg.dir,
       isVisible: (file) => this.files.has(file),
     });
-    const generators = {};
-    for (const [command, imported] of generated) {
-      if (imported.length === 0) continue;
-      const files = [...new Set([...imported, ...outside.files])];
-      generators[command] = { files, key: this.generatorKey(pkg, files) };
+    const commands = {};
+    for (const [command, known] of commandFiles) {
+      if (!known?.length) continue;
+      const files = [...new Set([...known, ...outside.files])];
+      commands[command] = { files, key: this.commandKey(pkg, files) };
     }
     const { typesId, typePaths } = pkg;
-    return { ok, output, state: { key: null, ...outside, generators, typesId, typePaths } };
+    return { ok, output, state: { key: null, ...outside, commands, typesId, typePaths } };
   }
 
   async checkAll() {

@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
-import { ALL, changedParts, Declaration, usesChanged } from "./fork-typecheck-names.mjs";
-import { mentionedFiles } from "./fork-typecheck-program.mjs";
+import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
+import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
 
 const scripts = import.meta.dirname;
@@ -76,7 +76,7 @@ test("a declaration mentions only the imports its types need, and all of them wh
 const changedBetween = (before, after) => {
   const declaration = new Declaration(after);
   const own = changedParts(new Declaration(before).parts, declaration.parts);
-  return [...declaration.spread(own)].sort();
+  return [...declaration.spread(own, { isDiff: true })].sort();
 };
 
 test("a changed declaration changes the names made from it and no others", () => {
@@ -120,6 +120,41 @@ test("a name the same type written another way is not a change", () => {
   );
   isChange('export type T = "a | b";', 'export type T = "b | a";');
   isChange("export type T = { a: X | Y; b: Z };", "export type T = { a: X | Z; b: Y };");
+});
+
+test("a repeated type gets the name it has, and still changes everything it is part of", () => {
+  const object = (fields, indent) =>
+    `z.ZodObject<{\n${indent}    ${fields}\n${indent}}, z.core.$strip>`;
+  const long = (field) => `${field}: z.ZodString; type: z.ZodLiteral<"${"x".repeat(60_000)}">;`;
+  const file = (field, inner = `export declare const Inner: ${object(long(field), "")};`) =>
+    [
+      inner,
+      `export declare const Outer: z.ZodUnion<[${object(long(field), "    ")}, z.ZodPipe<z.ZodNull, (a: 1) => 2>]>;`,
+      "export type Out = z.infer<typeof Outer>;\n",
+    ].join("\n");
+  const short = (text) => shortened(new Declaration(text));
+  assert.match(
+    short(file("a")),
+    /const Outer: z\.ZodUnion<\[typeof\/\*\*\/Inner, z\.ZodPipe<z\.ZodNull, \(a: 1\) => 2>\]>;/,
+  );
+  assert.deepEqual(changedBetween(short(file("a")), short(file("b"))), ["Inner", "Out", "Outer"]);
+  // A name for a type that was there without one does not change that type.
+  assert.deepEqual(changedBetween(short(file("a", "")), short(file("a"))), ["Inner"]);
+  // A change that comes from another file is not in the parts.
+  const imports = 'import { z } from "zod";\nimport { Far } from "./far";\n';
+  const user = new Declaration(short(imports + file("b: Far; a")));
+  const changesOf = (specifier) => new Set(specifier === "./far" ? ["Far"] : []);
+  assert.deepEqual([...user.receive(changesOf)].sort(), ["Far", "Inner", "Out", "Outer"]);
+});
+
+test("the names a file exports keep their types when only a function body changes", () => {
+  const file = (body, parameter = "a: string", field = "x: 1") =>
+    `import { b } from "./b";\nconst own = ${body};\ntype T = {\n  ${field};\n};\nexport function f(${parameter}): T {\n  return ${body};\n}\nexport class C {\n  m(${parameter}): void {\n    b(${body});\n  }\n}\n`;
+  const isSame = (after) => surfaceOf(file("1")) === surfaceOf(after);
+  assert.equal(isSame(file("2")), true);
+  assert.equal(isSame(file("1", "a: number")), false);
+  assert.equal(isSame(file("1", "a: string", "x: 2")), false);
+  assert.equal(isSame(`${file("1")}export const z = 1;\n`), false);
 });
 
 test("a comment inside a declaration does not hide the names around it", () => {

@@ -40,6 +40,79 @@ export const withoutComments = (text) =>
 
 export const allWordsIn = (text) => new Set(withoutComments(text).match(WORDS));
 
+const CONSTANT = /^(?:export )?declare const ([\w$]+): /;
+/** How a shortened declaration names a type; `parts` already cover what is behind the name. */
+const NAMED_TYPE = "typeof/**/";
+const NAMED_TYPES = /typeof\/\*\*\/[\w$]+/g;
+/** Starts the last line of a shortened declaration, which holds the `parts` of the whole one. */
+const PARTS_LINE = "\n// parts ";
+const isArrow = (text, at) => text[at] === ">" && text[at - 1] === "=";
+
+/** Where the bracket at `at` starts, with the name in front of it: `z.ZodObject<`. */
+function startOfType(text, at, first) {
+  let start = at;
+  while (text[at] === "<" && start > first && /[\w$.]/.test(text[start - 1])) start -= 1;
+  return start;
+}
+
+/** A constant's type, with every part that is the whole type of another constant as `typeof` it. */
+function shortenConstant({ text, name, at: first, known, lengths }) {
+  const starts = [];
+  const edits = [];
+  for (let at = first; at < text.length; at += 1) {
+    const code = text.charCodeAt(at);
+    const meaning = code > 127 ? 0 : MEANING[code];
+    if (meaning === TEXT) at = endOfText(text, at);
+    else if (meaning === OPEN) starts.push(startOfType(text, at, first));
+    else if (meaning === CLOSE && !isArrow(text, at)) {
+      const start = starts.pop();
+      if (start === undefined) return text;
+      const other = lengths.has(at + 1 - start) && known.get(text.slice(start, at + 1));
+      if (!other || other === name) continue;
+      while (edits.length > 0 && edits.at(-1)[0] >= start) edits.pop();
+      edits.push([start, at + 1, NAMED_TYPE + other]);
+    }
+  }
+  let result = "";
+  let from = 0;
+  for (const [start, end, replacement] of edits) {
+    result += text.slice(from, start) + replacement;
+    from = end;
+  }
+  return result + text.slice(from);
+}
+
+/**
+ * The same declaration with fewer words. tsgo writes the type of a schema out in full, and again in
+ * every schema that holds it: messages.d.ts is 5.3 MB, and 0.6 MB when it names them instead.
+ * Reading it is the longest step of most small runs. Its `parts` stay those of the full text, since
+ * which types have a name to use can change without any type changing.
+ */
+export function shortened(declaration) {
+  const { text, statements } = declaration;
+  if (text.length < 50_000 || !statements || text.includes("/// <reference")) return text;
+  const known = new Map();
+  const lengths = new Set();
+  const constants = new Map();
+  for (const statement of statements) {
+    const match = CONSTANT.exec(statement.text);
+    if (!match || statement.names.length > 1 || statement.text.includes("`")) continue;
+    // The indentation differs with the depth. One space tells `type: x` from a new statement.
+    const lines = statement.text.replace(/\n */g, "\n ");
+    constants.set(statement, { text: lines, name: match[1], at: match[0].length });
+    const type = lines.slice(match[0].length).replace(/;$/, "");
+    if (type.length < 80 || known.has(type)) continue;
+    known.set(type, match[1]);
+    lengths.add(type.length);
+  }
+  const short = statements.map((statement) => {
+    const constant = constants.get(statement);
+    return constant ? shortenConstant({ ...constant, known, lengths }) : statement.text;
+  });
+  const result = `${short.join("\n")}${PARTS_LINE}${JSON.stringify(declaration.parts)}\n`;
+  return result.length < text.length * 0.8 ? result : text;
+}
+
 /** Cuts a declaration file at the lines a statement starts on; null for any other layout. */
 function splitStatements(text) {
   const blocks = [];
@@ -320,6 +393,8 @@ const hits = (changed, name) =>
 export class Declaration {
   constructor(text) {
     this.text = text;
+    const at = text.lastIndexOf(PARTS_LINE);
+    if (at !== -1) this.partIds = JSON.parse(text.slice(at + PARTS_LINE.length));
     const statements = splitStatements(text)?.map((statement) => {
       const parsed = parseStatement(statement);
       return parsed && Object.assign(parsed, { text: statement });
@@ -363,27 +438,38 @@ export class Declaration {
     );
   }
 
-  /** The names that change along with `seeds`, which are names of this file, imported ones too. */
-  spread(seeds) {
+  /**
+   * The names that change along with `seeds`, which are names of this file, imported ones too.
+   * `isDiff` says that they are what `changedParts` found, so a shortened type that names one of
+   * them is a seed itself, or did not change.
+   */
+  spread(seeds, { isDiff = false } = {}) {
     if (!this.statements) return new Set(seeds.size > 0 ? [ALL] : []);
     if (seeds.has(ALL)) return new Set([ALL]);
     if (!this.users) {
       this.users = new Map();
       for (const statement of this.statements) {
         if (statement.imports) continue;
-        for (const word of new Set(statement.text.match(WORDS))) {
-          const users = this.users.get(word);
-          if (users) users.push(statement);
-          else this.users.set(word, [statement]);
-        }
+        this.addUser(statement, statement.text.replace(NAMED_TYPES, "").match(WORDS));
+        const named = statement.text.match(NAMED_TYPES);
+        if (named) this.addUser(statement, named);
       }
     }
     const reached = new Set(seeds);
     for (const name of reached) {
-      for (const user of this.users.get(name) ?? [])
+      const named = isDiff && seeds.has(name) ? [] : (this.users.get(NAMED_TYPE + name) ?? []);
+      for (const user of [...(this.users.get(name) ?? []), ...named])
         for (const next of user.names) reached.add(next);
     }
     return reached;
+  }
+
+  addUser(statement, words) {
+    for (const word of new Set(words)) {
+      const users = this.users.get(word);
+      if (users) users.push(statement);
+      else this.users.set(word, [statement]);
+    }
   }
 
   /**

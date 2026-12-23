@@ -37,6 +37,7 @@ import {
   Declaration,
   GLOBAL,
   markPrivates,
+  shortened,
   PRIVATE,
   specifiersIn,
   usesChanged,
@@ -149,6 +150,16 @@ function referencesOf({ info, names }) {
   ];
 }
 
+/** The codes of what kept a file's declaration from being written, by file. */
+function inexactIn({ info, names }) {
+  return new Map(
+    (info.emitDiagnosticsPerFile ?? []).map(([id, list]) => [
+      names[id - 1],
+      new Set(list.map(({ code }) => String(code))),
+    ]),
+  );
+}
+
 /** The files among `references` that a declaration mentions. */
 export function mentionedFiles({ text, file, references, paths }) {
   if (text.includes("/// <reference path")) return references;
@@ -213,6 +224,33 @@ function globalsOf({ text, declared, isOwn, isGlobal }) {
   return extended ? { ambient: "block", extends: extended } : { ambient: "block" };
 }
 
+/**
+ * The part of a source that says what it exports: first lines, whole types, the members of classes
+ * and whole exported constants. Not function bodies, whose types can still leak out.
+ */
+export function surfaceOf(source) {
+  const lines = [];
+  let depth = 0;
+  for (const line of source.split("\n")) {
+    const indent = line.search(/\S/);
+    if (indent === 0 && /^[\w@]/.test(line)) {
+      if (/^(?:export\s+)?(?:default\s+)?(?:declare\s+)?(?:abstract\s+)?class\b/.test(line)) {
+        depth = 2;
+      } else if (/^(?:export\s+)?(?:declare\s+)?(?:interface|type|enum|const enum)\b/.test(line)) {
+        depth = Infinity;
+      } else if (/^export\b/.test(line)) {
+        depth = /\bfunction\b|=>\s*\{?$/.test(line) ? 0 : Infinity;
+      } else {
+        depth = line.startsWith("import") ? Infinity : -1;
+      }
+    }
+    if (indent !== -1 && indent <= depth) lines.push(line);
+  }
+  return lines.join("\n");
+}
+
+const surfaceId = (source) => sha1(surfaceOf(source)).slice(0, 12);
+
 const isModule = (text) => /^\s*(import|export)\b/m.test(text);
 
 /**
@@ -261,6 +299,7 @@ function reversed(files, edges) {
  *   hides    private members whose types its declaration drops
  *   exposed  another file reads one of those, so it counts as `source`
  *   broad    its declaration is only exact with the sources of everything it imports loaded
+ *   surface  a hash of the part of its source that says what it exports
  *   errors   what the last check of it said
  * }
  */
@@ -289,6 +328,8 @@ export class TypeProgram {
     this.changesFile = path.join(this.dir, "changes.json");
     /** Files whose entries differ from the ones in `stateFile`. */
     this.touched = new Set();
+    /** The texts of files that are being written, from before that. */
+    this.unfinished = new Map();
     this.state = existsSync(this.stateFile) ? this.load() : null;
     this.installed = this.state && new InstalledGlobals(this.state.globals);
   }
@@ -350,6 +391,24 @@ export class TypeProgram {
     if (!this.state) return this.checkWhole(rootNames);
     const { changed, reached } = this.findChanges(rootNames);
     return this.checkFiles(changed, reached);
+  }
+
+  /**
+   * Checks everything but `files`, which are being written meanwhile; the next `check` has the last
+   * word. Returns a function that does it, so that the texts are read before the writing starts.
+   */
+  checkWithout(files) {
+    this.unfinished = new Map(
+      files.map((file) => [file, readFileSync(path.join(this.root, file), "utf8")]),
+    );
+    return async (rootNames) => {
+      await this.check(rootNames);
+      this.unfinished = new Map();
+    };
+  }
+
+  sourceOf(file) {
+    return this.unfinished.get(file) ?? readFileSync(path.join(this.root, file), "utf8");
   }
 
   get programFiles() {
@@ -475,6 +534,7 @@ export class TypeProgram {
     this.state.otherTypesId = this.otherTypesId;
     for (const [file, entry] of Object.entries(files)) {
       if (sameOtherTypes && isOtherPackageType(file)) continue;
+      if (this.unfinished.has(file)) continue;
       const id = this.idOf(file);
       if (id === null) gone.push(file);
       else if (id !== entry.id) changed.add(file);
@@ -640,7 +700,7 @@ export class TypeProgram {
     for (const [file, names] of changed) {
       // A whole file is also what a deleted one counts as, which has no declaration to read.
       const isPart = files[file] && names.size > 0 && !names.has(ALL);
-      grow(file, isPart ? declarationOf(file).spread(names) : names);
+      grow(file, isPart ? declarationOf(file).spread(names, { isDiff: true }) : names);
     }
     /** Adds the users of the changed parts of a file's global blocks to `reached`. */
     const followGlobals = (file, names, reached) => {
@@ -681,7 +741,7 @@ export class TypeProgram {
     const added = (from) => new Set(modules.includes(additionsTo(from)) ? [ALL] : []);
     return Object.keys(this.state.files).filter((file) => {
       if (!SOURCE.test(file) || isOtherPackageType(file)) return false;
-      const text = readFileSync(path.join(this.root, file), "utf8");
+      const text = this.sourceOf(file);
       return (words.size > 0 && mention.test(text)) || usesChanged(text, added);
     });
   }
@@ -693,34 +753,42 @@ export class TypeProgram {
     for (const file of changes.keys()) {
       for (const next of importersOf.get(file) ?? []) {
         if (affected.has(next) || !SOURCE.test(next) || isOtherPackageType(next)) continue;
-        const text = readFileSync(path.join(this.root, next), "utf8");
-        if (usesChanged(text, this.changesSeenBy(next, changes))) affected.add(next);
+        if (usesChanged(this.sourceOf(next), this.changesSeenBy(next, changes))) affected.add(next);
       }
     }
     return [...affected];
+  }
+
+  /** A guess from the text. When it is wrong, the importers are checked in a run of their own. */
+  canHaveNewTypes(file) {
+    if (!SOURCE.test(file) || isOtherPackageType(file) || this.unfinished.has(file)) return true;
+    return surfaceId(this.sourceOf(file)) !== this.state.files[file]?.surface;
   }
 
   async checkFiles(changed, reached) {
     const { state } = this;
     const stillThere = state.pending.filter((file) => state.files[file]);
     const pending = new Set([...changed, ...reached, ...stillThere]);
+    const retyped = new Set([...changed].filter((file) => this.canHaveNewTypes(file)));
     const importers = Object.keys(state.files).filter((file) =>
-      state.files[file].refs.some((ref) => changed.has(ref)),
+      state.files[file].refs.some((ref) => retyped.has(ref)),
     );
     if (importers.length <= CHECK_WITH_CHANGE) for (const file of importers) pending.add(file);
     if (pending.size > 0) this.linkInstalls([...pending]);
-    while (pending.size > 0) {
+    const isLeft = (file) => !this.unfinished.has(file);
+    for (let left = [...pending].filter(isLeft); left.length > 0; ) {
       state.pending = [...pending];
       this.save();
-      const batch = state.pending.slice(0, BATCH_FILES);
+      const batch = left.slice(0, BATCH_FILES);
       const { failure, reshaped } = await this.checkBatch(batch);
       if (failure) return failure;
       for (const file of batch) pending.delete(file);
       const batched = new Set(batch);
       // Files in the same run already saw each other's new types.
       for (const file of this.affectedBy(reshaped)) if (!batched.has(file)) pending.add(file);
+      left = [...pending].filter(isLeft);
     }
-    state.pending = [];
+    state.pending = [...pending];
     this.save();
     return this.report();
   }
@@ -792,7 +860,13 @@ export class TypeProgram {
     };
     const info = readJson(buildInfo);
     const names = info.fileNames.map((name) => back(path.resolve(this.dir, name)));
-    if (!everything && (errors.length > 0 || this.lacksGlobals({ info, names, batch }))) {
+    const inexact = inexactIn({ info, names });
+    // A source that stands in for its declaration cannot be written out in the whole program either.
+    const tells = ({ file: at, code }) => {
+      const name = back(path.resolve(this.root, this.packageDir, at));
+      return batch.includes(name) || !inexact.get(name)?.has(code);
+    };
+    if (!everything && (errors.some(tells) || this.lacksGlobals({ info, names, batch }))) {
       this.cleanUp();
       return this.runPart(batch, true);
     }
@@ -1021,12 +1095,7 @@ export class TypeProgram {
     const { files } = this.state;
     const index = new Map(names.map((name, position) => [name, position]));
     const refsOf = referencesOf({ info, names });
-    const inexact = new Map(
-      (info.emitDiagnosticsPerFile ?? []).map(([id, list]) => [
-        names[id - 1],
-        new Set(list.map(({ code }) => String(code))),
-      ]),
-    );
+    const inexact = inexactIn({ info, names });
     const errorsOf = this.errorsByFile(errors, inexact);
     const reshaped = new Map();
     const wordsOf = () => JSON.stringify(checked.map((file) => files[file]?.words));
@@ -1065,12 +1134,14 @@ export class TypeProgram {
     const { paths } = this.state.config;
     const isText = !usesSource && SOURCE.test(file);
     const isOwn = isText && !DECLARATION.test(file);
-    const marked = isOwn ? markPrivates(text) : { hides: [] };
-    if (marked.hides.length > 0) {
-      text = marked.text;
+    const marked = isOwn ? markPrivates(text) : { text, hides: [] };
+    let declared = isText ? this.declarationIn(file, marked.text) : null;
+    const short = isOwn ? shortened(declared) : text;
+    if (short !== marked.text) declared = new Declaration(short);
+    if (short !== text) {
+      text = short;
       writeFileSync(declaration, text);
     }
-    const declared = isText ? this.declarationIn(file, text) : null;
     const entry = {
       id: this.idOf(file),
       parts: declared?.parts ?? { [ALL]: sha1(text) },
@@ -1078,6 +1149,7 @@ export class TypeProgram {
       sees: usesSource ? refs : mentionedFiles({ text, file, references: refs, paths }),
       ...globalsOf({ text, declared, isOwn, isGlobal }),
     };
+    if (isOwn) entry.surface = surfaceId(this.sourceOf(file));
     if (marked.hides.length > 0) entry.hides = marked.hides;
     if (SOURCE.test(file)) this.describeAsks(entry, file, { text, declared, packages, brings });
     if (exposed) entry.exposed = true;
