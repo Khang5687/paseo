@@ -174,7 +174,7 @@ function lockChanges({ before, after }) {
 
 // Fields of package.json no phone build reads. The lockfile says which versions the names below
 // mean, so of those only the names count: autolinking takes what the app asks for by name.
-const DEPENDENCIES = [
+export const DEPENDENCIES = [
   "dependencies",
   "devDependencies",
   "optionalDependencies",
@@ -222,7 +222,7 @@ function isNativePatch(name, file, platform) {
 }
 
 /** "patches/@a+b+1.2.3.patch" -> "@a/b"; a patch of a nested package names the innermost. */
-const patchedPackage = (file) =>
+export const patchedPackage = (file) =>
   path
     .basename(file, ".patch")
     .split("++")
