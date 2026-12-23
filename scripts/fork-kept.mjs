@@ -11,6 +11,7 @@
 //
 // Every tool that reads a kept folder checks the content of its inputs itself (Gradle's build
 // cache, ccache, Xcode's compilation cache, npm's stamp), so an old one is slow, never wrong.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -30,6 +31,17 @@ export function newestKept(artifacts, { branch = "main" } = {}) {
       return run.head_repository_id !== undefined && run.head_repository_id === run.repository_id;
     })
     .toSorted((a, b) => b.created_at.localeCompare(a.created_at))[0];
+}
+
+/** The files of the repo in the folder `cwd` that lie in `folders`. */
+export function trackedIn(folders, cwd = process.cwd()) {
+  const inside = folders.filter((folder) => !path.relative(cwd, folder).startsWith(".."));
+  if (inside.length === 0) return [];
+  const listed = execFileSync("git", ["ls-files", "-z", "--", ...inside], {
+    cwd,
+    encoding: "utf8",
+  });
+  return listed.split("\0").filter(Boolean);
 }
 
 async function restore(name, { log, run }) {
@@ -55,6 +67,9 @@ function pack(name, folders, { log, run }) {
   const found = folders
     .map((folder) => path.resolve(folder))
     .filter((folder) => existsSync(folder));
+  // Restoring would put an old commit's files over the checkout.
+  const tracked = trackedIn(found);
+  if (tracked.length > 0) throw new Error(`git tracks files in there: ${tracked[0]}`);
   for (const folder of found) run("du", ["-sh", folder]);
   const target = path.join(process.env.RUNNER_TEMP, `${name}.tar.zst`);
   const relative = found.map((folder) => folder.slice(1));
