@@ -52,9 +52,11 @@ Try a change to the workflow before it is on `main` by pushing it to a scratch b
 
 When native code changed, the compilers run again, on GitHub: the `apk` job for Android, `fork-ios-ipa.yml` for the iPhone. Each run keeps what they made and the next one starts from it (`scripts/fork-kept.mjs`), so only the changed files compile.
 
-- **What is kept.** `node_modules` with what Gradle built in there, the generated `android/` or `ios/` folder, Xcode's derived data, and the caches: Gradle's, ccache for the C++ part, CocoaPods', Xcode's compilation cache. Gradle and the caches look at a file's content. ninja and Xcode look at its time, and a checkout makes every file new, so `restore` gives the files that are still the same their old time back.
+- **What is kept, Android.** Gradle's downloads and build cache, and ccache for the C++ part. Both look at a file's content. Not the build folders: with them Gradle runs 64 tasks instead of about 1,080, and the APK is there no sooner, because fetching them takes longer and R8 and lint run either way.
+- **What is kept, iPhone.** `node_modules`, the generated `ios/` folder, Xcode's derived data and compilation cache, and CocoaPods' downloads. Xcode looks at a file's time, and a checkout makes every file new, so `restore` gives the files that are still the same their old time back.
 - **Where.** As artifacts of the run, 1.5 to 2.7 GB, for 30 days. The repo's 10 GB of Actions caches belong to the check. Only a run of the fork's own `main` is read, so no pull request can put compiled code into an app.
 - **Files git tracks are never kept.** Unpacking them would put an old commit's files over the checkout; `fork-kept.mjs` refuses.
+- **No Mac.** GitHub sometimes has none for minutes, looks again only every 5, and after 15 the job fails. So the `again` job starts the run anew when its Mac job still waits after 90 seconds, up to 6 times. When a newer build waits already, it only stops this one.
 - **R8 is what stays.** It reads the whole app every time: 3 of the APK's 12 minutes.
 
 ## Built before you ask
