@@ -977,6 +977,8 @@ async function bootOnce(film) {
     uncovered: js + seen.committed,
     drawn: js + seen.sinceLoad,
   });
+  const fresh = await ask("fresh");
+  if (fresh) steps.fresh = js + fresh;
   if (film) {
     await ended;
     adb("pull", "/sdcard/boot.mp4", film);
@@ -1218,6 +1220,7 @@ if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
     "message",
     "uncovered",
     "drawn",
+    "fresh",
   ];
   const table = [
     `| part | build | n | ${names.join(" | ")} |`,

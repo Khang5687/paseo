@@ -92,7 +92,8 @@ function count(fiber, parentRan, path) {
     counting.renders += 1;
     if (!before) counting.mounts += 1;
     add(counting.names, name, 1);
-    if (before && !parentRan) add(counting.causes, `${path} > ${name} [${reason(fiber, before)}]`, 1);
+    if (before && !parentRan)
+      add(counting.causes, `${path} > ${name} [${reason(fiber, before)}]`, 1);
   }
   if (fiber.tag === 5 && !before) counting.views += 1;
   let inside = 0;
@@ -103,7 +104,8 @@ function count(fiber, parentRan, path) {
       inside += child.actualDuration ?? 0;
     }
   }
-  if (name && (ran || fiber.tag === 5)) add(counting.self, name, (fiber.actualDuration ?? 0) - inside);
+  if (name && (ran || fiber.tag === 5))
+    add(counting.self, name, (fiber.actualDuration ?? 0) - inside);
 }
 const top = (table, size) =>
   Object.fromEntries(
@@ -138,7 +140,12 @@ function diffArrived(root, until) {
   if (!until.listedAt && changed(root.current, listed)) until.listedAt = performance.now();
   const before = until.files;
   changed(root.current, ({ memoizedProps: props }) => {
-    if (!props || !Array.isArray(props.files) || !("collapsedFilePaths" in props) || !("mode" in props))
+    if (
+      !props ||
+      !Array.isArray(props.files) ||
+      !("collapsedFilePaths" in props) ||
+      !("mode" in props)
+    )
       return false;
     until.files = props.files;
     return true;
@@ -146,7 +153,8 @@ function diffArrived(root, until) {
   const { files } = until;
   if (!files?.length) return false;
   if (files !== before) until.updates = (until.updates ?? 0) + 1;
-  const shown = (file) => file.hunks.length > 0 || file.status === "binary" || file.status === "too_large";
+  const shown = (file) =>
+    file.hunks.length > 0 || file.status === "binary" || file.status === "too_large";
   if (!until.firstAt && shown(files[0])) until.firstAt = performance.now();
   // The header and the lines of the top file are in the same picture.
   if (until.firstAt && until.listedAt && !until.topAt) {
@@ -177,14 +185,20 @@ function matches(root, until) {
       return false;
     });
     const { panel } = until;
-    if (!panel || !(hasMessage(panel) || (panel.alternate && hasMessage(panel.alternate)))) return false;
+    if (!panel || !(hasMessage(panel) || (panel.alternate && hasMessage(panel.alternate))))
+      return false;
     until.messageAt ??= performance.now();
     // The app covers the messages with a loading state until the list has placed them, and the
     // whole chat with a cover while the drawer slides.
-    const now = walk(root.current, (node) => testIdOf(node) === until.chat && node.memoizedProps.active === true);
+    const now = walk(
+      root.current,
+      (node) => testIdOf(node) === until.chat && node.memoizedProps.active === true,
+    );
     const covers = ["agent-initial-fill", "agent-history-overlay"];
     const isCovered =
-      !now || Boolean(walk(now.child, (node) => covers.includes(testIdOf(node)))) || isSwitchCoverUp();
+      !now ||
+      Boolean(walk(now.child, (node) => covers.includes(testIdOf(node)))) ||
+      isSwitchCoverUp();
     if (!isCovered) until.shownAt ??= performance.now();
     return !isCovered;
   }
@@ -269,7 +283,8 @@ const note = (direction, data) =>
 globalThis.WebSocket = class extends PlainWebSocket {
   constructor(url, ...rest) {
     super(url, ...rest);
-    if (!String(url).includes(":6900")) this.addEventListener("message", ({ data }) => note("<", data));
+    if (!String(url).includes(":6900"))
+      this.addEventListener("message", ({ data }) => note("<", data));
   }
   send(data) {
     note(">", data);
@@ -298,6 +313,7 @@ for (const kind of ["setInterval", "setTimeout"]) {
 const hostRuntime = () => require("./runtime/host-runtime").getHostRuntimeStore();
 const navigation = () => require("./stores/navigation-active-workspace-store");
 const commands = {
+  fresh: () => freshAt && freshAt - loaded,
   addHost: async ({ serverId, endpoint }) => {
     await hostRuntime().upsertDirectConnection({ serverId, endpoint, label: "Lab" });
   },
@@ -408,7 +424,11 @@ const commands = {
       };
       requestAnimationFrame(tick);
     });
-    return { worst: Math.max(...gaps), late: gaps.filter((gap) => gap > 25).length, all: gaps.length };
+    return {
+      worst: Math.max(...gaps),
+      late: gaps.filter((gap) => gap > 25).length,
+      all: gaps.length,
+    };
   },
 };
 
@@ -428,6 +448,15 @@ let moduleDone = 0;
 let firstCommitAt = 0;
 setTimeout(() => (moduleDone = performance.now()), 0);
 if (PROFILE) counting = newCounts();
+/** When the list of chats from the host itself was in, which is when nothing old is left on the screen. */
+let freshAt = 0;
+const freshTimer = setInterval(() => {
+  if (!moduleDone) return;
+  const { sessions } = require("./stores/session-store").useSessionStore.getState();
+  if (!Object.values(sessions).some((session) => session.hasHydratedAgents)) return;
+  freshAt = performance.now();
+  clearInterval(freshTimer);
+}, 25);
 const boot = { boot: true };
 const coldSeen = watch(boot);
 function connect() {
