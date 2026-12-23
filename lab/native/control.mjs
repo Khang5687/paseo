@@ -202,9 +202,10 @@ async function session(variant, count) {
       attempt(variant, part, async () => {
         await ask("go", { serverId, workspaceId });
         await sleep(5000);
-        const box = await ask("where", { testID: "message-input-root" });
-        shell(`input tap ${Math.round((box.x + box.width / 2) * 1.3125)} ${Math.round((box.y + 20) * 1.3125)}`);
+        // By place on the screen: a kept chat behind this one has a view with the same name.
+        shell("input tap 280 1070");
         await sleep(2500);
+        if (!shell("dumpsys input_method").includes("mInputShown=true")) throw new Error("the box has no focus");
         shell(`dumpsys gfxinfo ${APP} reset`);
         const before = threads();
         const typing = ask("typed", { ms: process.env.LABEL.includes("quiet") ? 8000 : 15_000, count });
@@ -231,7 +232,14 @@ async function session(variant, count) {
         console.log(variant, part, JSON.stringify({ took, js: plain, frames, cpu }));
         const picture = execFileSync("adb", ["exec-out", "screencap", "-p"]);
         writeFileSync(`${out}/${variant}-${part}.png`, picture);
+        if (variant.startsWith("prof")) {
+          await sampled(variant, `profile-${part}`, async () => {
+            for (const letter of letters) shell(`input text ${letter}`);
+            await sleep(6000);
+          });
+        }
         shell("input keyevent BACK");
+        await sleep(1000);
       });
     await type("type-idle", home.workspaceId);
     await type("type-long", big.workspaceId);
