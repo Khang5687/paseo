@@ -64,6 +64,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import {
   ANDROID_MIN_FREE_GB,
@@ -113,6 +114,9 @@ const stamp = new Date()
 const logDir = path.join(os.homedir(), ".paseo-fork-build", stamp);
 mkdirSync(logDir, { recursive: true });
 
+// tsc of the server and Metro need more than the 2 GB Node takes by itself on this machine.
+process.env.NODE_OPTIONS ??= "--max-old-space-size=6144";
+
 const summary = [];
 const merged = [];
 const skipped = [];
@@ -148,10 +152,10 @@ function git(gitArgs, { allowFail = false } = {}) {
 }
 
 // Runs a step in the foreground; its output goes to stderr so the integrator sees progress.
-function step(name, command, commandArgs) {
+function step(name, command, commandArgs, env = process.env) {
   log(`${name}: ${command} ${commandArgs.join(" ")}`);
   return timer.run(name, () =>
-    spawnSync(command, commandArgs, { cwd: root, stdio: ["ignore", 2, 2] }),
+    spawnSync(command, commandArgs, { cwd: root, env, stdio: ["ignore", 2, 2] }),
   ).status;
 }
 
@@ -436,7 +440,13 @@ if (dryRun) {
     : null;
   // The throwaway branch and a running check never outlive this process, whatever finish() does.
   if (githubStart?.kind === "started") process.on("exit", githubStart.handle.cleanup);
-  if (step("prepare", "node", ["scripts/fork-prepare.mjs"]) !== 0) {
+  // The check's typecheck covers these sources, so the package builds only write JavaScript.
+  const noCheck = pathToFileURL(path.join(root, "scripts/tsc-no-check.mjs"));
+  const prepareEnv = {
+    ...process.env,
+    NODE_OPTIONS: `${process.env.NODE_OPTIONS} --import ${noCheck}`,
+  };
+  if (step("prepare", "node", ["scripts/fork-prepare.mjs"], prepareEnv) !== 0) {
     summary.push("- Stopped: fork-prepare failed (see above). Nothing pushed.");
     finish(1);
   }
