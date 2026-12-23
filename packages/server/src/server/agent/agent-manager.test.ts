@@ -92,6 +92,7 @@ import type {
   ImportProviderSessionInput,
   ImportProviderSessionContext,
   ResolveAgentDefaultModeInput,
+  SteerResult,
 } from "./agent-sdk-types.js";
 import type { PaseoToolCatalog } from "./tools/types.js";
 import { buildProviderRegistry, type ProviderDefinition } from "./provider-registry.js";
@@ -2004,6 +2005,64 @@ test("orders a concurrent replacement after a pending accepted steer", async () 
       { text: "hello", clientMessageId: "hello-client" },
       { text: "replacement", clientMessageId: "replacement-client" },
     ]);
+  } finally {
+    release.resolve();
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a message the ended turn did not take starts its own turn", async () => {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  class HeldRefusedSteerSession extends SteeringTestSession {
+    override async steerActiveTurn(): Promise<SteerResult> {
+      this.steerCount += 1;
+      entered.resolve();
+      await release.promise;
+      return { status: "unavailable" };
+    }
+  }
+  const session = new HeldRefusedSteerSession({ provider: "codex", cwd: process.cwd() });
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-ended-turn-"));
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const initial = manager.streamAgent(agent.id, "initial");
+    const consumeInitial = (async () => {
+      for await (const _event of initial) {
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+    const steer = (text: string) =>
+      startAgentRun(manager, agent.id, text, logger, {
+        replaceRunning: true,
+        activeTurnBehavior: "steer",
+        runOptions: { clientMessageId: `${text}-client` },
+      });
+    const hello = steer("hello");
+    await entered.promise;
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: "active-turn-1" });
+    release.resolve();
+    await consumeInitial;
+
+    await expect(hello).resolves.toMatchObject({ disposition: "turn_started" });
+    expect(session.startPrompts).toEqual(["initial", "hello"]);
+    expect(session.interruptCount).toBe(0);
+    expect(
+      (await manager.getTimeline(agent.id)).filter(
+        (item) => item.type === "user_message" && item.clientMessageId === "hello-client",
+      ),
+    ).toHaveLength(1);
   } finally {
     release.resolve();
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);

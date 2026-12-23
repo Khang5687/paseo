@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { z } from "zod";
 import { writeJsonFileAtomic } from "../atomic-file.js";
@@ -16,6 +16,7 @@ interface SendMessageInput {
   /**
    * Delivers the message. It awaits `beforeDispatch` immediately before the provider can receive
    * the message; a failure before that call proves nothing was submitted and leaves no receipt.
+   * After it, only a `MessageNotSubmittedError` proves that.
    * Returning `"queued"` hands delivery ownership to the queue, so no completed receipt is written
    * until `complete` is called on dispatch.
    */
@@ -29,6 +30,9 @@ interface AcceptMessageInput {
   /** Saves the message with its new owner. */
   admit: () => Promise<void>;
 }
+
+/** The provider provably never took the message, so a retry with the same id sends it. */
+export class MessageNotSubmittedError extends Error {}
 
 /** The identity `send` and `accept` compare a retried request against. */
 export function fingerprintRequest(request: unknown): string {
@@ -97,10 +101,16 @@ export class MessageReceipts {
     if (await this.isDelivered(key, fingerprint)) return;
     const receipt = { fingerprint, agentId: input.agentId };
     let pending: Promise<void> | null = null;
-    const outcome = await input.send(() => {
-      pending ??= writeJsonFileAtomic(file, { ...receipt, state: "pending" });
-      return pending;
-    });
+    let outcome: "queued" | void;
+    try {
+      outcome = await input.send(() => {
+        pending ??= writeJsonFileAtomic(file, { ...receipt, state: "pending" });
+        return pending;
+      });
+    } catch (error) {
+      if (error instanceof MessageNotSubmittedError) await rm(file, { force: true });
+      throw error;
+    }
     if (outcome !== "queued") {
       await writeJsonFileAtomic(file, { ...receipt, state: "completed" });
     }

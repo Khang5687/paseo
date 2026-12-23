@@ -55,6 +55,8 @@ export interface PiRuntimeSession {
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
   ): Promise<void>;
   clearQueue(canRetire?: () => boolean): Promise<void>;
+  /** Empties Pi's queue and says whether a steer was still waiting in it. */
+  withdrawSteers(): Promise<boolean>;
   compact(customInstructions?: string): Promise<void>;
   setAutoCompaction(enabled: boolean): Promise<void>;
   abort(canRetire?: () => boolean): Promise<void>;

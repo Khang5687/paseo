@@ -71,6 +71,14 @@ export function toDeliveryCheckClient(client: DaemonClient, serverId: string): D
   };
 }
 
+/** The connected client to repeat a send with, when its host runs a message id only once. */
+export function getResendClient(serverId: string): DaemonClient | null {
+  const client = getHostRuntimeStore().getSnapshot(serverId)?.client ?? null;
+  // COMPAT(agentRequestReceipts): added in v0.8.0, remove gate after 2027-03-05.
+  const runsOnce = client?.getLastServerInfoMessage()?.features?.agentRequestReceipts === true;
+  return client?.isConnected && runsOnce ? client : null;
+}
+
 /** The end of the agent's history the app has now; a message sent next is recorded after it. */
 export function readDeliveryCursor(
   serverId: string,
