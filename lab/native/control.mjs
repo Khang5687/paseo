@@ -437,7 +437,7 @@ async function session(variant, count) {
           "shell",
           "screenrecord",
           "--time-limit",
-          "5",
+          "9",
           "/sdcard/changes.mp4",
         ]);
         const ended = new Promise((resolve) => film.on("exit", resolve));

@@ -109,6 +109,10 @@ function makeProject(name) {
   git("init", "-q", "-b", "main");
   git("add", ".");
   git("commit", "-qm", "init");
+  // Without a remote the host has no count of changed lines, and a real project has one.
+  git("init", "-q", "--bare", `${dir}/.git/lab-origin`);
+  git("remote", "add", "origin", `${dir}/.git/lab-origin`);
+  git("push", "-q", "-u", "origin", "main");
   write((line, i) => (i % 5 < 2 ? line.replace("old", "new") : line));
   return dir;
 }
