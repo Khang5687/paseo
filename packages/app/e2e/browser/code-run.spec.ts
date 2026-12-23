@@ -552,6 +552,15 @@ test.describe("send output to agent", () => {
       });
       await expect(chipOf(page, "C8")).toHaveCount(1);
       await expect(chipOf(page, "C8")).toContainText("C8 · exit 1");
+      // Three chips on a phone: every one still shows, with its ✕ in reach.
+      await expect(chipOf(phone, "C8")).toHaveCount(1, { timeout: 30_000 });
+      for (const label of ["ls no-such-folder", "sleep 300", "C8"]) {
+        await expect(
+          chipOf(phone, label).getByRole("button", { name: `Remove ${label} result`, exact: true }),
+        ).toBeInViewport({ ratio: 1 });
+      }
+      await expectWhole(chipOf(phone, "C8").getByText("C8", { exact: true }));
+      await shotEverySize(phone, "run-output-three");
 
       // ✕ on the phone gives the desktop card its button back.
       await chipOf(phone, "ls no-such-folder")

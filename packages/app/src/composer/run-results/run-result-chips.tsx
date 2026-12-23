@@ -26,13 +26,25 @@ const FAILED_LEAD = { type: "icon", icon: <RunIcon size={16} uniProps={failedCol
 const STOPPED_LEAD = { type: "icon", icon: <RunIcon size={16} uniProps={stoppedColor} /> } as const;
 /** Half a pixel: layout rounds widths to the pixel grid, so equal widths can differ by that much. */
 const FIT_TOLERANCE = 0.5;
+/** What a chip and its gap need to hold an ending beside the first letters of a long name. */
+const ROOM_WITH_ENDING = 158;
+
+/** `C41 · exit 0 · output ▸`, `C41 · exit 0`, or `C41` with the icon's colour for its ending. */
+type ChipForm = "full" | "short" | "name";
+
+function chipForm(count: number, lineWidth: number | null, fullWidth: number | null): ChipForm {
+  if (lineWidth === null || fullWidth === null) return "full";
+  if (fullWidth <= lineWidth + FIT_TOLERANCE) return "full";
+  return count * ROOM_WITH_ENDING <= lineWidth ? "short" : "name";
+}
 
 /**
  * The finished Runs that wait for the owner's next message, as chips above the composer's text
  * (owner decision Q606): a to-do's command by itself, any other once its output was sent here.
  * They belong to the chat on the host, so every device shows the same ones; the next message from
  * any device carries them and the host clears them. ✕ drops one everywhere. When the full
- * `C41 · exit 0 · output ▸` labels do not fit the line, every chip shortens to `C41 · exit 0`.
+ * `C41 · exit 0 · output ▸` labels do not fit the line, every chip shortens to `C41 · exit 0`, and
+ * to `C41` when there are too many for that, so none is pushed off the line.
  */
 export function ComposerRunResultChips({
   serverId,
@@ -83,14 +95,17 @@ function RunResultChipLine({
     [agentId, client, t, toast],
   );
   const fullEntries = useMemo(
-    () => results.map((result) => runResultEntry(result, { short: false, t, setOpenId, drop })),
+    () => results.map((result) => runResultEntry(result, { form: "full", t, setOpenId, drop })),
     [drop, results, t],
   );
-  const shortEntries = useMemo(
-    () => results.map((result) => runResultEntry(result, { short: true, t, setOpenId, drop })),
-    [drop, results, t],
+  const form = chipForm(results.length, lineWidth, fullWidth);
+  const shownEntries = useMemo(
+    () =>
+      form === "full"
+        ? fullEntries
+        : results.map((result) => runResultEntry(result, { form, t, setOpenId, drop })),
+    [drop, form, fullEntries, results, t],
   );
-  const short = lineWidth !== null && fullWidth !== null && fullWidth > lineWidth + FIT_TOLERANCE;
   const handleLineLayout = useCallback(
     (event: LayoutChangeEvent) => setLineWidth(event.nativeEvent.layout.width),
     [],
@@ -118,11 +133,7 @@ function RunResultChipLine({
         hidden
         onLayout={handleFullLayout}
       />
-      <AttachmentChips
-        entries={short ? shortEntries : fullEntries}
-        disabled={disabled}
-        onOpen={openEntry}
-      />
+      <AttachmentChips entries={shownEntries} disabled={disabled} onOpen={openEntry} />
       {opened ? <RunResultSheet result={opened} onClose={closeSheet} /> : null}
     </View>
   );
@@ -131,13 +142,13 @@ function RunResultChipLine({
 function runResultEntry(
   result: AgentTodoRunResult,
   options: {
-    short: boolean;
+    form: ChipForm;
     t: TFunction;
     setOpenId: (id: string) => void;
     drop: (runId: string) => void;
   },
 ): AttachmentEntry {
-  const { short, t, setOpenId, drop } = options;
+  const { form, t, setOpenId, drop } = options;
   const run = todoRunMessage(result);
   const failed = runFailed(run);
   let lead: AttachmentEntry["lead"] = failed ? FAILED_LEAD : OK_LEAD;
@@ -147,8 +158,8 @@ function runResultEntry(
     lead,
     title: result.label,
     // The space must hold at the start of its own text.
-    titleEnd: `\u00a0· ${runEnding(run, t)}`,
-    type: short ? "" : t("codeRun.todoRunChipType"),
+    titleEnd: form === "name" ? "" : `\u00a0· ${runEnding(run, t)}`,
+    type: form === "full" ? t("codeRun.todoRunChipType") : "",
     kind: { type: "other", name: result.label },
     open: { type: "call", run: () => setOpenId(result.id) },
     openLabel: t("codeRun.todoRunChipOpen", { label: result.label }),

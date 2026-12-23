@@ -35,13 +35,11 @@ export function AttachmentChip({
   const handleOpen = useCallback(() => onOpen(entry), [onOpen, entry]);
   const danger = entry.tone === "danger";
   const { titleEnd } = entry;
-  const chipStyle = useMemo(
-    () => [
-      danger ? styles.dangerChip : styles.chip,
-      titleEnd && entry.title.length > SHORT_NAME ? styles.longName : null,
-    ],
-    [danger, entry.title, titleEnd],
-  );
+  const chipStyle = useMemo(() => {
+    const base = danger ? styles.dangerChip : styles.chip;
+    if (titleEnd === undefined || entry.title.length <= SHORT_NAME) return base;
+    return [base, styles.longName, titleEnd ? styles.longNameWithEnd : null];
+  }, [danger, entry.title, titleEnd]);
   const titleStyle = danger ? styles.dangerTitle : styles.title;
   return (
     <View style={chipStyle} testID={hidden ? undefined : entry.testID}>
@@ -120,10 +118,10 @@ const styles = StyleSheet.create((theme) => {
     dangerChip: { ...chip, borderColor: theme.colors.statusDanger },
     title,
     dangerTitle: { ...title, color: theme.colors.statusDanger },
-    // Flex shrinks by weight, so a long name takes the squeeze until it is this narrow. The weight
-    // is this large so a short chip's share rounds to nothing: a tenth of a pixel less and the
-    // browser writes "C…" for "C7".
-    longName: { maxWidth: CHIP_MAX_WIDTH_WITH_END, minWidth: 150, flexShrink: 100_000 },
+    // Flex shrinks by weight, so a long name takes the squeeze. The weight is this large so a short
+    // chip's share rounds to nothing: a tenth of a pixel less and the browser writes "C…" for "C7".
+    longName: { flexShrink: 100_000 },
+    longNameWithEnd: { maxWidth: CHIP_MAX_WIDTH_WITH_END, minWidth: 150 },
     titleWithEnd: { flexShrink: 1, minWidth: 0, flexDirection: "row", alignItems: "center" },
     titleEnd: { ...title, flexShrink: 0 },
     dangerTitleEnd: { ...title, flexShrink: 0, color: theme.colors.statusDanger },

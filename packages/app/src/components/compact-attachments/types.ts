@@ -27,7 +27,10 @@ export interface AttachmentEntry {
   key: string;
   lead: AttachmentLead;
   title: string;
-  /** The end of the name, kept whole when a long `title` is cut, such as " · exit 0". */
+  /**
+   * The end of the name, kept whole when a long `title` is cut, such as " · exit 0". When it is set,
+   * even to "", a long name is cut before the short ones beside it.
+   */
   titleEnd?: string;
   /** Shown after the name, such as "CSV". Empty when the attachment has none. */
   type: string;

@@ -190,7 +190,8 @@ or send the message, and it is back. The card's own chat gets the chip, whicheve
   after your words. A send that fails puts them back. A message from another agent takes none.
 - ✕ calls `agent.run_result.drop.request`, which removes the chip on every device.
 - Tapping a chip opens the output, the exit code and the log's place, as the agent will get them.
-- When the full labels do not fit the composer's line, every chip shortens to `C19 · exit 0`.
+- When the full labels do not fit the composer's line, every chip shortens to `C19 · exit 0`, and
+  to `C19` alone when there are too many for that (three on a phone).
 - Waiting chips are enough to send: with nothing typed, Send and Enter work and the message is the
   results alone. While the agent works, Stop stays beside Send, because a chip can wait for hours.
   A staged provider switch does not carry results, so it still needs words.
