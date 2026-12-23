@@ -669,6 +669,36 @@ describe("agent MCP caller authorization policy", () => {
     });
   });
 
+  it("refuses an agent's answer to its own prompt, which stays open for others", async () => {
+    const h = await createHarness();
+    const asker = await h.spawn("claude", { modeId: "default" });
+    const other = await h.spawn("claude", { modeId: "default" });
+    const session = h.clients.claude.sessions[0]!;
+    session.requestPermission("perm-own");
+    await h.agentManager.flush();
+    const own = h.catalogFor(asker.id);
+    const answer = (agentId: string, behavior: "allow" | "deny") => ({
+      agentId,
+      requestId: "perm-own",
+      response: { behavior },
+    });
+
+    for (const args of [
+      answer(asker.id, "allow"),
+      answer(asker.id, "deny"),
+      // An id prefix names the same agent.
+      answer(asker.id.slice(0, 12), "allow"),
+    ]) {
+      await expect(own.executeTool("respond_to_permission", args)).rejects.toThrow(
+        "An agent cannot answer its own request",
+      );
+    }
+    expect(session.responded).toHaveLength(0);
+
+    await h.catalogFor(other.id).executeTool("respond_to_permission", answer(asker.id, "allow"));
+    expect(session.responded).toHaveLength(1);
+  });
+
   // Fork: upstream lets an agent see and answer its descendants' prompts only.
   it("lets any agent list and answer another agent's open prompts", async () => {
     const h = await createHarness();
