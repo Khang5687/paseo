@@ -64,7 +64,11 @@ const results = [];
 function record(variant, part, sample) {
   results.push({ variant, part, ...sample });
   const { react, sent, marks, uiFrames, ...rest } = sample;
-  console.log(variant, part, JSON.stringify({ ...rest, renders: react?.renders, mounts: react?.mounts }));
+  console.log(
+    variant,
+    part,
+    JSON.stringify({ ...rest, renders: react?.renders, mounts: react?.mounts }),
+  );
 }
 async function launch() {
   shell(`am force-stop ${APP}`);
@@ -98,7 +102,10 @@ async function attempt(variant, part, run) {
     await run();
   } catch (error) {
     console.log(variant, part, "FAILED", error.message.slice(0, 600));
-    writeFileSync(`${out}/${variant}-${part}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+    writeFileSync(
+      `${out}/${variant}-${part}.png`,
+      execFileSync("adb", ["exec-out", "screencap", "-p"]),
+    );
   }
 }
 
@@ -126,7 +133,10 @@ async function sampledNative(variant, part, run) {
   const data = `/data/local/tmp/${part}.data`;
   const recording = spawn(
     "adb",
-    ["shell", `${tool} record -t ${tid} -e cpu-clock -f 1000 --call-graph dwarf --duration 12 -o ${data}`],
+    [
+      "shell",
+      `${tool} record -t ${tid} -e cpu-clock -f 1000 --call-graph dwarf --duration 12 -o ${data}`,
+    ],
     { stdio: "inherit" },
   );
   const ended = new Promise((resolve) => recording.on("exit", resolve));
@@ -163,7 +173,8 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
-  if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing")) return bootSession(variant);
+  if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing"))
+    return bootSession(variant);
 
   await attempt(variant, "cold", async () => {
     for (let time = 0; time < (count ? 1 : 3); time += 1) {
@@ -202,6 +213,7 @@ async function session(variant, count) {
   if (process.env.LABEL.includes("typing")) {
     const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
     const letters = "thequickbrownfox";
+    let pictures = 0;
     // A tap on a word it does not know opens a menu that takes the letters.
     shell("settings put secure spell_checker_enabled 0");
     const type = (part, workspaceId) =>
@@ -211,10 +223,14 @@ async function session(variant, count) {
         // By place on the screen: a kept chat behind this one has a view with the same name.
         shell("input tap 280 1070");
         await sleep(2500);
-        if (!shell("dumpsys input_method").includes("mInputShown=true")) throw new Error("the box has no focus");
+        if (!shell("dumpsys input_method").includes("mInputShown=true"))
+          throw new Error("the box has no focus");
         shell(`logcat -c; dumpsys gfxinfo ${APP} reset`);
         const before = threads();
-        const typing = ask("typed", { ms: process.env.LABEL.includes("quiet") ? 8000 : 15_000, count });
+        const typing = ask("typed", {
+          ms: process.env.LABEL.includes("quiet") ? 8000 : 15_000,
+          count,
+        });
         const start = performance.now();
         for (const letter of letters) shell(`input text ${letter}`);
         const took = performance.now() - start;
@@ -234,13 +250,26 @@ async function session(variant, count) {
           p99: read("99th percentile"),
         };
         // Only an app built with boot/patch.mjs writes these.
-        const shown = [...shell("logcat -d -s SPEEDLETTER:I").matchAll(/SPEEDLETTER\s*: (\d+)/g)].map((match) => Number(match[1]));
-        if (js.commits < letters.length) throw new Error(`only ${js.commits} draws: the letters did not land`);
+        const shown = [
+          ...shell("logcat -d -s SPEEDLETTER:I").matchAll(/SPEEDLETTER\s*: (\d+)/g),
+        ].map((match) => Number(match[1]));
+        // Where the cursor stands, as Android knows it: draws say nothing, a streaming chat draws by itself.
+        const cursor = [...shell("dumpsys input_method").matchAll(/mCursorSelEnd=(\d+)/g)].map(
+          (match) => Number(match[1]),
+        );
+        const picture = execFileSync("adb", ["exec-out", "screencap", "-p"]);
+        writeFileSync(`${out}/${variant}-${part}-${pictures++}.png`, picture);
+        if (!cursor.includes(letters.length))
+          throw new Error(
+            `cursor at ${cursor.join("/") || "unknown"}: the letters did not land (${js.commits} draws)`,
+          );
         record(variant, part, { took, js, frames, cpu, letters: shown });
         const { react, ...plain } = js;
-        console.log(variant, part, JSON.stringify({ took, js: plain, frames, cpu, letters: shown }));
-        const picture = execFileSync("adb", ["exec-out", "screencap", "-p"]);
-        writeFileSync(`${out}/${variant}-${part}.png`, picture);
+        console.log(
+          variant,
+          part,
+          JSON.stringify({ took, js: plain, frames, cpu, letters: shown }),
+        );
         if (variant.startsWith("prof")) {
           await sampled(variant, `profile-${part}`, async () => {
             for (const letter of letters) shell(`input text ${letter}`);
@@ -306,7 +335,9 @@ async function session(variant, count) {
     const pool = chats.filter((chat) => listed.has(chat.workspaceId) && chat !== home);
     // A chat that ran moves up in its project, and the project hides the ones below its first few.
     const listedOne = async (visited) => {
-      const now = new Set((await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf));
+      const now = new Set(
+        (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf),
+      );
       const found = visited.find((chat) => now.has(chat.workspaceId));
       if (!found) throw new Error("none of these chats is in the list");
       return found;
@@ -393,14 +424,21 @@ async function session(variant, count) {
         await sleep(6000);
         await measure("changes", { testID: "workspace-explorer-toggle", until: { diff: true } });
         if (time > 0) return;
-        writeFileSync(`${out}/${variant}-changes.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+        writeFileSync(
+          `${out}/${variant}-changes.png`,
+          execFileSync("adb", ["exec-out", "screencap", "-p"]),
+        );
       });
     if (count)
       await attempt(variant, "changes-profile", async () => {
         await launch();
         await sleep(6000);
         await sampled(variant, "changes", () =>
-          ask("measure", { testID: "workspace-explorer-toggle", until: { diff: true }, count: false }),
+          ask("measure", {
+            testID: "workspace-explorer-toggle",
+            until: { diff: true },
+            count: false,
+          }),
         );
       });
     return;
@@ -408,14 +446,17 @@ async function session(variant, count) {
   // Real fingers: the driver's own press never sends touch events.
   if (process.env.LABEL.includes("touch")) {
     const scale = 210 / 160;
-    const built = async () => (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).length;
+    const built = async () =>
+      (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).length;
     for (let time = 0; time < 3; time += 1)
       await attempt(variant, "first-tap", async () => {
         await launch();
         await sleep(4500);
         await drawer();
         const before = await built();
-        const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+        const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(
+          rowOf,
+        );
         const target = rows.filter((id) => id !== home.workspaceId).at(2 + time);
         const box = await ask("where", { testID: `sidebar-workspace-row-${serverId}:${target}` });
         const at = `${Math.round((box.x + box.width / 3) * scale)} ${Math.round((box.y + box.height / 2) * scale)}`;
@@ -437,7 +478,15 @@ async function session(variant, count) {
         writeFileSync(`${out}/${variant}-fling-${looks}.png`, image);
         const soon = await built();
         await sleep(6000);
-        console.log(variant, "fling after", looks, "ms: rows just after", soon, "6 s later", await built());
+        console.log(
+          variant,
+          "fling after",
+          looks,
+          "ms: rows just after",
+          soon,
+          "6 s later",
+          await built(),
+        );
       });
     return;
   }
@@ -467,13 +516,25 @@ async function session(variant, count) {
       await drawer();
       const known = new Set(chats.map((chat) => chat.workspaceId));
       const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
-      const targets = rows.filter((id) => known.has(id) && !opened.includes(id) && id !== home.workspaceId).slice(0, 3);
+      const targets = rows
+        .filter((id) => known.has(id) && !opened.includes(id) && id !== home.workspaceId)
+        .slice(0, 3);
       for (const [index, workspaceId] of targets.entries()) {
         if (index > 0) await drawer();
-        const film = spawn("adb", ["shell", "screenrecord", "--time-limit", "7", "/sdcard/film.mp4"]);
+        const film = spawn("adb", [
+          "shell",
+          "screenrecord",
+          "--time-limit",
+          "7",
+          "/sdcard/film.mp4",
+        ]);
         const ended = new Promise((resolve) => film.on("exit", resolve));
         await sleep(1500);
-        await measured(variant, "filmed", { ...opening(workspaceId), until: deck(workspaceId), count });
+        await measured(variant, "filmed", {
+          ...opening(workspaceId),
+          until: deck(workspaceId),
+          count,
+        });
         await ended;
         adb("pull", "/sdcard/film.mp4", `${out}/${variant}-film-${index}-${Date.now()}.mp4`);
       }
@@ -499,7 +560,9 @@ async function session(variant, count) {
           .map(([name, ms]) => [name, ms - (before[name] ?? 0)])
           .filter(([, ms]) => ms >= 30),
       );
-      const frames = Number(/Total frames rendered: (\d+)/.exec(shell(`dumpsys gfxinfo ${APP}`))?.[1]);
+      const frames = Number(
+        /Total frames rendered: (\d+)/.exec(shell(`dumpsys gfxinfo ${APP}`))?.[1],
+      );
       record(variant, "idle", { ...idle, frames, cpu });
       console.log(variant, "idle", JSON.stringify({ ...idle, frames, cpu }));
     });
@@ -544,29 +607,33 @@ async function session(variant, count) {
       );
     });
   // The drawer has opened and closed several times by now: rows must still drag.
-  if (!isTablet) await attempt(variant, "drag", async () => {
-    await drawer();
-    const order = async () =>
-      (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
-    const before = await order();
-    const [, from, , to] = before;
-    const scale = 210 / 160;
-    const point = async (id) => {
-      const box = await ask("where", { testID: `sidebar-workspace-row-${serverId}:${id}` });
-      return `${Math.round((box.x + box.width / 2) * scale)} ${Math.round((box.y + box.height / 2) * scale)}`;
-    };
-    shell(`input draganddrop ${await point(from)} ${await point(to)} 1500`);
-    await sleep(1500);
-    const after = await order();
-    writeFileSync(`${out}/${variant}-drag.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
-    record(variant, "drag", {
-      built: before.length,
-      from: before.indexOf(from),
-      to: after.indexOf(from),
+  if (!isTablet)
+    await attempt(variant, "drag", async () => {
+      await drawer();
+      const order = async () =>
+        (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+      const before = await order();
+      const [, from, , to] = before;
+      const scale = 210 / 160;
+      const point = async (id) => {
+        const box = await ask("where", { testID: `sidebar-workspace-row-${serverId}:${id}` });
+        return `${Math.round((box.x + box.width / 2) * scale)} ${Math.round((box.y + box.height / 2) * scale)}`;
+      };
+      shell(`input draganddrop ${await point(from)} ${await point(to)} 1500`);
+      await sleep(1500);
+      const after = await order();
+      writeFileSync(
+        `${out}/${variant}-drag.png`,
+        execFileSync("adb", ["exec-out", "screencap", "-p"]),
+      );
+      record(variant, "drag", {
+        built: before.length,
+        from: before.indexOf(from),
+        to: after.indexOf(from),
+      });
+      shell("input keyevent BACK");
+      await sleep(1000);
     });
-    shell("input keyevent BACK");
-    await sleep(1000);
-  });
   await attempt(variant, "open-long", async () => {
     await measure("open-long", {
       go: { serverId, workspaceId: big.workspaceId },
@@ -597,14 +664,20 @@ async function session(variant, count) {
       }
       await measure("changes", { testID: "workspace-explorer-toggle", until: { diff: true } });
       if (time === 0 && !count)
-        writeFileSync(`${out}/${variant}-changes.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+        writeFileSync(
+          `${out}/${variant}-changes.png`,
+          execFileSync("adb", ["exec-out", "screencap", "-p"]),
+        );
     }
   });
   await launch();
   await sleep(6000);
   await attempt(variant, "search", async () => {
     await drawer();
-    await measure("search", { testID: "sidebar-search", until: { testID: "command-center-input" } });
+    await measure("search", {
+      testID: "sidebar-search",
+      until: { testID: "command-center-input" },
+    });
   });
   await launch();
   await sleep(6000);
@@ -628,11 +701,14 @@ const blank = "lab.blank/.MainActivity";
 function startSteps(component) {
   const steps = {};
   let zero = null;
-  for (const line of shell("logcat -d -v epoch -s ActivityTaskManager:I ActivityManager:I SPEEDMARK:I").split("\n")) {
+  for (const line of shell(
+    "logcat -d -v epoch -s ActivityTaskManager:I ActivityManager:I SPEEDMARK:I",
+  ).split("\n")) {
     const at = Number(/^\s*(\d+\.\d+)/.exec(line)?.[1]) * 1000;
     if (line.includes("START u0") && line.includes(component)) zero = at;
     if (zero === null) continue;
-    if (line.includes("Start proc") && line.includes(component.split("/")[0])) steps.process ??= at - zero;
+    if (line.includes("Start proc") && line.includes(component.split("/")[0]))
+      steps.process ??= at - zero;
     if (line.includes("Displayed") && line.includes(component)) steps.displayed ??= at - zero;
     const name = /SPEEDMARK\s*: (\S+)/.exec(line)?.[1];
     if (name) steps[name] ??= at - zero;
@@ -645,7 +721,13 @@ async function bootOnce(film) {
   shell("logcat -c");
   let ended = null;
   if (film) {
-    const recording = spawn("adb", ["shell", "screenrecord", "--time-limit", "9", "/sdcard/boot.mp4"]);
+    const recording = spawn("adb", [
+      "shell",
+      "screenrecord",
+      "--time-limit",
+      "9",
+      "/sdcard/boot.mp4",
+    ]);
     ended = new Promise((resolve) => recording.on("exit", resolve));
     await sleep(1500);
   }
@@ -669,7 +751,11 @@ async function bootOnce(film) {
     await ended;
     adb("pull", "/sdcard/boot.mp4", film);
   }
-  return { steps, cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 30)), load: before };
+  return {
+    steps,
+    cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 30)),
+    load: before,
+  };
 }
 const threadsOfSystem = () => shell("cat /proc/loadavg").trim();
 async function bootSession(variant) {
@@ -678,7 +764,9 @@ async function bootSession(variant) {
       await attempt(variant, part, async () => record(variant, part, await bootOnce(null)));
   };
   // The first one after an install is slower for reasons he meets once per update.
-  await attempt(variant, "boot-first", async () => record(variant, "boot-first", await bootOnce(null)));
+  await attempt(variant, "boot-first", async () =>
+    record(variant, "boot-first", await bootOnce(null)),
+  );
   await run("boot", 5);
   await attempt(variant, "boot-film", async () =>
     record(variant, "boot-film", await bootOnce(`${out}/${variant}-boot-${Date.now()}.mp4`)),
@@ -706,12 +794,16 @@ async function bootSession(variant) {
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
 for (let round = 0; round < Number(rounds); round += 1)
   for (const variant of variants.filter((name) => !name.startsWith("prof"))) {
-    await session(variant, false).catch((error) => console.log(variant, "SESSION FAILED", error.stack));
+    await session(variant, false).catch((error) =>
+      console.log(variant, "SESSION FAILED", error.stack),
+    );
     save();
   }
 const timed = [...results];
 for (const variant of variants.filter((name) => rounds === "0" || name.startsWith("prof"))) {
-  await session(variant, true).catch((error) => console.log(variant, "SESSION FAILED", error.stack));
+  await session(variant, true).catch((error) =>
+    console.log(variant, "SESSION FAILED", error.stack),
+  );
   save();
 }
 
@@ -720,12 +812,34 @@ const median = (list) => {
   return sorted.length ? Math.round(sorted[sorted.length >> 1]) : "-";
 };
 if (process.env.LABEL.includes("boot") && !process.env.LABEL.includes("typing")) {
-  const names = ["process", "app-create", "native-libraries", "app-created", "activity-create", "activity-created", "picture-drawn", "first-frame", "displayed", "js", "modules", "firstCommit", "message", "uncovered", "drawn"];
-  const table = [`| part | build | n | ${names.join(" | ")} |`, `|${"---|".repeat(names.length + 3)}`];
+  const names = [
+    "process",
+    "app-create",
+    "native-libraries",
+    "app-created",
+    "activity-create",
+    "activity-created",
+    "picture-drawn",
+    "first-frame",
+    "displayed",
+    "js",
+    "modules",
+    "firstCommit",
+    "message",
+    "uncovered",
+    "drawn",
+  ];
+  const table = [
+    `| part | build | n | ${names.join(" | ")} |`,
+    `|${"---|".repeat(names.length + 3)}`,
+  ];
   for (const part of new Set(results.map((row) => row.part)))
     for (const variant of [...variants, "blank"]) {
       const rows = results.filter((row) => row.part === part && row.variant === variant);
-      if (rows.length) table.push(`| ${part} | ${variant} | ${rows.length} | ${names.map((name) => median(rows.map((row) => row.steps[name]))).join(" | ")} |`);
+      if (rows.length)
+        table.push(
+          `| ${part} | ${variant} | ${rows.length} | ${names.map((name) => median(rows.map((row) => row.steps[name]))).join(" | ")} |`,
+        );
     }
   writeFileSync(`${out}/table.md`, `${table.join("\n")}\n`);
   console.log(table.join("\n"));
@@ -738,7 +852,9 @@ const lines = [
 for (const part of new Set(timed.map((row) => row.part)))
   for (const variant of variants) {
     const rows = timed.filter((row) => row.part === part && row.variant === variant);
-    const counted = results.slice(timed.length).filter((row) => row.part === part && row.variant === variant);
+    const counted = results
+      .slice(timed.length)
+      .filter((row) => row.part === part && row.variant === variant);
     if (rows.length + counted.length === 0) continue;
     const of = (read) => median(rows.map(read));
     const countOf = (key) => median(counted.map((row) => row.react?.[key] ?? NaN));
