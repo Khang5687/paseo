@@ -95,6 +95,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
+  /** The daemon shut down mid-turn; the next start tells the owner unless it resumes the turn. */
+  stoppedByRestart: z.boolean().optional(),
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),
@@ -330,8 +332,9 @@ function mergeStoredAgentSnapshot(
     record.previousSessions = previousSessions;
   }
   Object.assign(record, mergeSearchableMessages(existing ?? null, overrides.options?.messages));
-  record.resumeOnStartup =
-    Boolean(existing?.resumeOnStartup) && agent.lifecycle !== "idle" && agent.lifecycle !== "error";
+  const turnUnsettled = agent.lifecycle !== "idle" && agent.lifecycle !== "error";
+  record.resumeOnStartup = Boolean(existing?.resumeOnStartup) && turnUnsettled;
+  if (existing?.stoppedByRestart && turnUnsettled) record.stoppedByRestart = true;
   return record;
 }
 

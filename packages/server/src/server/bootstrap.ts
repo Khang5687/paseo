@@ -1325,6 +1325,8 @@ async function assemblePaseoDaemon({
         resumesTurn: true,
       });
     },
+    noteStopped: (agentId, message) =>
+      agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),
     report: (agentId, err) => logger.error({ agentId, err }, "Agent restart recovery failed"),
   });
   await restartRecovery.prepareStartup();

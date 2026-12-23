@@ -6064,7 +6064,8 @@ export class AgentManager {
 
   private async appendTimelineItemUnlocked(agentId: string, item: AgentTimelineItem) {
     const agent = this.agents.get(agentId);
-    const stored = !agent && item.type === "plugin" ? await this.registry?.get(agentId) : null;
+    const writesWithoutRuntime = item.type === "plugin" || item.type === "notification";
+    const stored = !agent && writesWithoutRuntime ? await this.registry?.get(agentId) : null;
     const provider = agent?.provider ?? stored?.provider;
     if (!provider || stored?.archivedAt || stored?.internal) {
       throw new Error(`Unknown agent '${agentId}'`);

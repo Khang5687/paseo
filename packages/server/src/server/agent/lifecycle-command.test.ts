@@ -1,18 +1,161 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  nat,
+  record as recordOf,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import { getParentAgentIdFromLabels, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 
+import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
-import type { StoredAgentRecord } from "./agent-storage.js";
+import { AgentManager } from "./agent-manager.js";
+import { AgentStorage, type StoredAgentRecord } from "./agent-storage.js";
 import {
   archiveAgentCommand,
   cancelAgentRunCommand,
   detachAgentCommand,
   setAgentModeCommand,
+  unarchiveAgentCommand,
+  type UnarchiveAgentDependencies,
   updateAgentCommand,
   type LifecycleAgentSnapshot,
   type LifecycleAgentManager,
   type LifecycleAgentStorage,
 } from "./lifecycle-command.js";
+
+const NO_WORKSPACES: Pick<
+  UnarchiveAgentDependencies,
+  "getWorkspace" | "restoreWorkspace" | "isDirectory"
+> = {
+  getWorkspace: async () => null,
+  restoreWorkspace: async () => {},
+  isDirectory: async () => true,
+};
+
+test("unarchiving a chat brings back the subagents its archive took along", async () => {
+  const logger = createTestLogger();
+  const storage = new AgentStorage(createTempDirSync("unarchive-subagents-"), logger);
+  const manager = new AgentManager({ clients: {}, registry: storage, logger });
+  await storage.upsert(storedAgent("main"));
+  await storage.upsert({
+    ...storedAgent("helper"),
+    labels: { [PARENT_AGENT_ID_LABEL]: "main" },
+  });
+  await storage.upsert({
+    ...storedAgent("helper-of-helper"),
+    labels: { [PARENT_AGENT_ID_LABEL]: "helper" },
+  });
+  await storage.upsert({
+    ...storedAgent("archived-before"),
+    labels: { [PARENT_AGENT_ID_LABEL]: "main" },
+    archivedAt: "2026-05-10T09:30:00.000Z",
+  });
+  await manager.archiveSnapshot("main", "2026-05-10T10:00:00.000Z");
+  expect((await storage.listActive()).map((agent) => agent.id)).toEqual([]);
+
+  await unarchiveAgentCommand(
+    { agentManager: manager, agentStorage: storage, ...NO_WORKSPACES },
+    "main",
+  );
+
+  expect((await storage.listActive()).map((agent) => agent.id).sort()).toEqual([
+    "helper",
+    "helper-of-helper",
+    "main",
+  ]);
+});
+
+interface ChatInTree {
+  /** Picks one earlier chat as the parent; 0 makes it a chat of its own. */
+  parent: number;
+  /** Whether the owner archived this chat himself, before the big archive. */
+  archivedBefore: boolean;
+  /** Whether it was still open when its parent was archived, so the cascade let it go on alone. */
+  detached: boolean;
+  /** The provider refuses to restore it. */
+  refuses: boolean;
+}
+
+test("rule: unarchiving a chat brings back every subagent its archive took, and only those", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(
+        recordOf<ChatInTree>({
+          parent: nat({ max: 6 }),
+          archivedBefore: constantFrom(false, false, true),
+          detached: constantFrom(false, false, true),
+          refuses: constantFrom(false, false, false, true),
+        }),
+        { minLength: 1, maxLength: 8 },
+      ),
+      boolean(),
+      async (chats, listNewestFirst) => {
+        const ARCHIVED_BEFORE = "2026-05-10T09:30:00.000Z";
+        const ARCHIVED_WITH_MAIN = "2026-05-10T10:00:00.000Z";
+        const wentWithMain = new Set(["main"]);
+        const refusing = new Set<string>();
+        const records: StoredAgentRecord[] = [
+          { ...storedAgent("main"), archivedAt: ARCHIVED_WITH_MAIN },
+        ];
+        for (const [index, chat] of chats.entries()) {
+          const id = `chat-${index}`;
+          const parent = records[chat.parent - 1] ?? null;
+          const stillLinked = parent && !chat.detached;
+          const went = stillLinked && !chat.archivedBefore && wentWithMain.has(parent.id);
+          if (went) wentWithMain.add(id);
+          if (went && chat.refuses) refusing.add(id);
+          let archivedAt: string | null = went ? ARCHIVED_WITH_MAIN : null;
+          if (chat.archivedBefore) archivedAt = ARCHIVED_BEFORE;
+          records.push({
+            ...storedAgent(id),
+            labels: stillLinked ? { [PARENT_AGENT_ID_LABEL]: parent.id } : {},
+            archivedAt,
+          });
+        }
+        const activeBefore = records.filter((record) => !record.archivedAt).map(({ id }) => id);
+        const byId = new Map(records.map((record) => [record.id, record]));
+
+        const result = await unarchiveAgentCommand(
+          {
+            agentManager: {
+              notifyAgentState: () => {},
+              unarchiveSnapshot: async (agentId) => {
+                if (refusing.has(agentId)) throw new Error("provider refused");
+                const record = byId.get(agentId)!;
+                if (!record.archivedAt) return false;
+                byId.set(agentId, { ...record, archivedAt: null });
+                return true;
+              },
+            },
+            agentStorage: {
+              get: async (agentId) => byId.get(agentId) ?? null,
+              listAll: async () => {
+                const all = [...byId.values()];
+                return listNewestFirst ? all.toReversed() : all;
+              },
+            },
+            ...NO_WORKSPACES,
+          },
+          "main",
+        );
+
+        const active = [...byId.values()].filter((record) => !record.archivedAt);
+        const expected = [...wentWithMain].filter((id) => !refusing.has(id));
+        expect(active.map((record) => record.id).sort()).toEqual(
+          [...activeBefore, ...expected].sort(),
+        );
+        expect(result.wasArchived).toBe(true);
+        // The caller hears about a subagent that stayed behind.
+        expect(result.warning !== null).toBe(refusing.size > 0);
+      },
+    ),
+    { numRuns: 100, seed: 20261223 },
+  );
+});
 
 class FakeLifecycleAgentStorage implements LifecycleAgentStorage {
   readonly records = new Map<string, StoredAgentRecord>();

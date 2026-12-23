@@ -1,4 +1,5 @@
 import { AgentStorage } from "../agent/agent-storage.js";
+import { STOPPED_BY_RESTART_MESSAGE } from "../agent/restart-recovery/index.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -318,6 +319,18 @@ test.each([undefined, false, true])(
       expect((await client.fetchAgent(idle.id))?.agent.status).toBe("closed");
       const restored = await storage.get(working.id);
       expect(restored?.persistence?.sessionId).toBe(original?.persistence?.sessionId);
+      // A turn nobody resumes says so in the chat, and the chat does not look finished.
+      const workingClient = client;
+      const readStopNotes = async () =>
+        (
+          await workingClient.fetchAgentTimeline(working.id, { projection: "canonical" })
+        ).entries.filter(
+          ({ item }) => item.type === "notification" && item.message === STOPPED_BY_RESTART_MESSAGE,
+        );
+      await expect.poll(readStopNotes, SETTLE).toHaveLength(enabled ? 0 : 1);
+      const attention = (await client.fetchAgent(working.id))?.agent.attentionReason;
+      expect(attention === "error").toBe(!enabled);
+      expect((await client.fetchAgent(idle.id))?.agent.attentionReason ?? null).toBeNull();
     } finally {
       await client?.close();
       for (const child of processes.toReversed()) await stopFixture(child, true);
