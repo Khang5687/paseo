@@ -374,7 +374,7 @@ export function recordTodoRun(
   if (!todo?.commands?.some((command) => command.label === label)) return null;
   if (todo.lastRun?.runId === run.runId) return null;
   const clean = run.exitCode === 0;
-  const commands = todo.commands.map((command) => {
+  const commands = todo.commands.map((command): AgentOwnerTodoCommand => {
     if (command.label !== label) return command;
     const { ranAt: _, ...rest } = command;
     return clean ? { ...rest, ranAt: run.at } : rest;
