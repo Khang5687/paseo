@@ -4,7 +4,7 @@
  */
 import type { Ref } from "react";
 import type { TerminalInputModeState } from "@getpaseo/protocol/terminal-input-mode";
-import type { InlinePathTarget } from "@/assistant-file-links";
+import type { InlinePathTarget } from "@/assistant-file-links/parse";
 import type { TerminalFile } from "../terminal/file-paste";
 import type { TerminalCharacterWidths } from "../terminal/character-widths";
 import type { PendingTerminalModifiers, TerminalDataInput } from "../utils/terminal-keys";

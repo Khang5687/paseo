@@ -48,7 +48,12 @@ describe("snapshot mutation ownership boundary", () => {
       title: string | null,
     ): Promise<void> {
       const live = agentManager.getAgent(agentId)!;
-      expect(await agentStorage.get(agentId)).toEqual({
+      // The chat's text for search comes from the timeline, not from the live agent.
+      expect({
+        ...(await agentStorage.get(agentId)),
+        firstUserMessage: undefined,
+        lastAssistantMessage: undefined,
+      }).toEqual({
         ...toStoredAgentRecord(live, { title, internal: live.internal }),
         resumeOnStartup: false,
       });

@@ -1196,7 +1196,11 @@ describe("AgentStorage", () => {
       scans[name] = queries.flatMap((query) => tableScans(queryPlan(database, query)));
     }
 
-    expect(scans).toEqual(Object.fromEntries(Object.keys(lookups).map((name) => [name, []])));
+    // Opening the store reads every row once for the ids hidden from agents (docs/hidden-chats.md).
+    expect(scans).toEqual({
+      ...Object.fromEntries(Object.keys(lookups).map((name) => [name, []])),
+      initialize: ["SCAN agents"],
+    });
 
     // The latest prompts come from the index alone, also while some agents are excluded.
     queries.length = 0;

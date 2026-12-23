@@ -646,7 +646,7 @@ describe("live agent settings sheet (state & races)", () => {
       expect(planRow.getAttribute("aria-checked")).toBe("true");
       expect(buildRow.getAttribute("aria-checked")).toBe("false");
       expect(fastSwitch.getAttribute("aria-checked")).toBe("true");
-      expect(fastPill.getAttribute("aria-selected")).toBe("true");
+      expect(fastPill.getAttribute("aria-pressed")).toBe("true");
       expect(highStop.getAttribute("aria-selected")).toBe("true");
 
       const hydrated = useSessionStore.getState().sessions[SERVER_ID]?.agents.get(AGENT_ID);
