@@ -1,0 +1,5 @@
+{
+  "pr": 478,
+  "title": "perf(scripts): type checks run on TypeScript 7.1.2",
+  "tests": ["scripts/fork-typecheck.test.mjs", "scripts/fork-worktree.test.mjs"]
+}
