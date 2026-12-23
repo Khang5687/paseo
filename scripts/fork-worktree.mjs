@@ -151,15 +151,15 @@ export function copyTree(from, to, entries, { link = false } = {}) {
   }
 }
 
-/** Links a store's node_modules into a checkout. Top-level dotfiles are rewritten in place: copies. */
-export function linkModules(store, checkout, dirs) {
-  copyTree(store, checkout, dirs, { link: true });
+/** Links node_modules folders into another place. Top-level dotfiles are rewritten in place: copies. */
+export function linkModules(from, to, dirs) {
+  copyTree(from, to, dirs, { link: true });
   for (const dir of dirs) {
-    for (const entry of readdirSync(path.join(store, dir), { withFileTypes: true })) {
+    for (const entry of readdirSync(path.join(from, dir), { withFileTypes: true })) {
       if (!entry.isFile() || !entry.name.startsWith(".")) continue;
-      const target = path.join(checkout, dir, entry.name);
+      const target = path.join(to, dir, entry.name);
       rmSync(target);
-      run("cp", ["--preserve=timestamps", path.join(store, dir, entry.name), target]);
+      run("cp", ["--preserve=timestamps", path.join(from, dir, entry.name), target]);
       run("chmod", ["u+w", target]);
     }
   }
@@ -192,7 +192,9 @@ export function touchAndPrune(entry, keep) {
 function storeModules(entry, source, { link }) {
   const dirs = moduleDirs(source);
   addToStore(entry, (partial) => {
-    copyTree(source, partial, dirs, { link });
+    // Everything here becomes read-only, and a linked file with it in `source`.
+    if (link) linkModules(source, partial, dirs);
+    else copyTree(source, partial, dirs);
     for (const dir of dirs) {
       for (const cache of TOOL_CACHES) {
         rmSync(path.join(partial, dir, cache), { recursive: true, force: true });
@@ -444,8 +446,9 @@ function takeFromStore(root, worktree, keys, timer) {
     // An older build, until this one's is there. Its stamp says so.
     const from = existsSync(outputs) ? outputs : built === "" && newestIn(path.dirname(outputs));
     if (from && built !== keys.packages && existsSync(path.join(worktree, "node_modules"))) {
+      // Forced: a stamp that an earlier version of this script stored is read-only.
       timer.run("copy built packages", () =>
-        run("cp", ["-a", "--reflink=auto", `${from}/.`, worktree]),
+        run("cp", ["-af", "--reflink=auto", `${from}/.`, worktree]),
       );
     }
     if (existsSync(modules)) touchAndPrune(modules, KEEP.modules);

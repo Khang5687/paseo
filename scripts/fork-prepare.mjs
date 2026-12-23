@@ -24,7 +24,7 @@
 // to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs). The install and the
 // builds stop when this script is stopped, or the process FORK_OWNER_PID names is gone.
 import { spawnSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -66,6 +66,12 @@ async function run(command, commandArgs) {
 
 const installStamp = path.join(root, "node_modules", ".fork-install-stamp");
 const packagesStamp = path.join(root, "node_modules", ".fork-packages-stamp");
+
+/** A new file: the old one can be read-only, or shared with the worktree store. */
+function writeStamp(stamp, key) {
+  rmSync(stamp, { force: true });
+  writeFileSync(stamp, key);
+}
 
 const npmVersion = spawnSync("npm", ["--version"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const installKey = timer.run("hash install inputs", () =>
@@ -118,7 +124,7 @@ if (installFresh) {
   await timer.run("npm ci", () =>
     run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
   );
-  writeFileSync(installStamp, installKey);
+  writeStamp(installStamp, installKey);
 }
 
 const packagesFresh = areBuilt();
@@ -137,7 +143,7 @@ if (args["install-only"]) {
     await run("npm", ["run", "build:server:clean"]);
     await run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
   });
-  writeFileSync(packagesStamp, packagesKey);
+  writeStamp(packagesStamp, packagesKey);
 }
 
 release();
