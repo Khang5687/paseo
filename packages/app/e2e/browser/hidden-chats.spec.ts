@@ -1,6 +1,9 @@
 import type { Page } from "@playwright/test";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test } from "../support/fixtures";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { getE2EDaemonPort, getE2EMcpRequestInit } from "../support/helpers/daemon-port";
 import { getActiveTabTestId } from "../support/helpers/launcher";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
@@ -16,6 +19,25 @@ interface OwnerClient {
 const FROM_COACH = "Finish the export page today, then tell me what is left.";
 const FROM_GONE = "Use the short names from the glossary.";
 
+/** Sends through the chat's own agent tools: the daemon takes a hidden chat's messages only there. */
+async function sendAs(hiddenId: string, agentId: string, prompt: string) {
+  const mcp = new Client({ name: "hidden-chats-e2e", version: "1" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(
+      new URL(
+        `http://127.0.0.1:${getE2EDaemonPort()}/_internal/mcp/agents?callerAgentId=${hiddenId}`,
+      ),
+      { requestInit: getE2EMcpRequestInit() },
+    ),
+  );
+  try {
+    const sent = await mcp.callTool({ name: "send_agent_prompt", arguments: { agentId, prompt } });
+    expect(sent, `send "${prompt}"`).not.toMatchObject({ isError: true });
+  } finally {
+    await mcp.close();
+  }
+}
+
 async function seedRelayedMessages() {
   const builder = await seedMockAgentWorkspace({
     repoPrefix: "hidden-chat-relay-",
@@ -30,7 +52,12 @@ async function seedRelayedMessages() {
       model: "e2e-fast-stream",
       hiddenFromAgents: true,
     });
-    await builder.client.sendAgentMessage(builder.agentId, text, { sourceAgentId: hidden.id });
+    await sendAs(hidden.id, builder.agentId, text);
+    await expect
+      .poll(async () => JSON.stringify(await builder.client.fetchAgentTimeline(builder.agentId)), {
+        timeout: 30_000,
+      })
+      .toContain(text);
     await builder.client.waitForFinish(builder.agentId, 30_000);
     return hidden.id;
   };
