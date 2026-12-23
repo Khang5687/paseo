@@ -3556,7 +3556,6 @@ export const ar: TranslationResources = {
     scriptEnded: "انتهى هذا السكربت. سجله باقٍ في محادثته.",
     runCommand: "تشغيل {{command}}",
     runAgain: "تشغيل {{command}} مرة أخرى",
-    commandsWaitingHere: "ينتظرك لتشغيل {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · صفحة المشروع",

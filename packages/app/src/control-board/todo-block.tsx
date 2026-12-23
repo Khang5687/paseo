@@ -12,14 +12,17 @@ import {
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
+import { PressHighlight } from "@/components/ui/press-highlight";
+import type { CommandStep } from "@/needs-you/command-steps";
 import { chatLabel } from "@/needs-you/model";
-import { TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
-import { TodoSkipPanel, useTodoSkip } from "@/needs-you/skip-todo";
+import { daysSinceListed, TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
+import { useTodoSkip, type TodoSkip } from "@/needs-you/skip-todo";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Engraved, HostChip, Lamp, Panel } from "./parts";
+import { BoardSkipPanel } from "./skip-panel";
 import { commandPreview, type BoardTodo } from "./todos";
 
 // The To do block on the rail and the run it opens in the big area (docs/control-board.md).
@@ -32,7 +35,8 @@ export interface TodoRunFocus {
   label: string;
 }
 
-function FailedLine({ todo }: { todo: BoardTodo }): ReactElement | null {
+/** "C35 ran, exit 1", until it runs clean. */
+export function FailedLine({ todo }: { todo: BoardTodo }): ReactElement | null {
   const { t } = useTranslation();
   if (!todo.failed) return null;
   return (
@@ -42,7 +46,15 @@ function FailedLine({ todo }: { todo: BoardTodo }): ReactElement | null {
   );
 }
 
-function DoneKey({ todo }: { todo: BoardTodo }): ReactElement {
+export function DoneKey({
+  todo,
+  style,
+  testID,
+}: {
+  todo: BoardTodo;
+  style?: StyleProp<ViewStyle>;
+  testID: string;
+}): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
   const client = useHostRuntimeClient(todo.row.serverId);
@@ -65,40 +77,88 @@ function DoneKey({ todo }: { todo: BoardTodo }): ReactElement {
     <Key
       label={t("needsYou.todos.done")}
       small
-      tone="dark"
+      tone={client ? "plain" : "dark"}
       disabled={!client || marking}
       onPress={handleDone}
-      testID={`board-todo-done-${todoId}`}
+      style={style}
+      testID={testID}
     />
   );
 }
 
+/** Opens the "Skip C4?" panel, then cancels it; nothing on an item that cannot be skipped. */
+export function SkipKey({
+  skip,
+  style,
+  testID,
+}: {
+  skip: TodoSkip;
+  style?: StyleProp<ViewStyle>;
+  testID: string;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  if (!skip.available) return null;
+  return (
+    <Key
+      label={t(skip.open ? "common.actions.cancel" : "needsYou.todos.skip")}
+      small
+      tone={skip.disabled ? "dark" : "plain"}
+      disabled={skip.disabled}
+      onPress={skip.toggle}
+      style={style}
+      accessibilityLabel={
+        skip.open ? undefined : t("needsYou.todos.skipLabel", { commands: skip.labels })
+      }
+      testID={testID}
+    />
+  );
+}
+
+/** The step to run next is lit, once the agent said what it does. An old one may be wrong by now. */
 function RunKey({
   todo,
-  label,
-  alone,
+  step,
   onRun,
 }: {
   todo: BoardTodo;
-  label: string;
-  alone: boolean;
+  step: CommandStep;
   onRun: (focus: TodoRunFocus) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const { label } = step.command;
+  const lit = step.current && step.title.kind === "said" && !todo.row.todo.old;
+  const text = step.current ? t("board.runCommand", { command: label }) : label;
   const handlePress = useCallback(
     () => onRun({ key: todo.row.key, label }),
     [label, onRun, todo.row.key],
   );
   return (
     <Key
-      label={alone ? t("codeRun.run") : label}
+      label={todo.steps.length === 1 ? t("codeRun.run") : text}
       small
-      lamp="on"
+      tone={lit ? "lit" : "plain"}
       onPress={handlePress}
-      style={styles.runKey}
+      style={styles.rowKey}
       accessibilityLabel={t("needsYou.todos.runLabel", { command: label })}
       testID={`board-todo-run-${todo.row.todo.id}-${label}`}
     />
+  );
+}
+
+/** What the next command does; the command itself when the agent did not say. */
+function NextStepLine({ step }: { step: CommandStep }): ReactElement {
+  const { command, title } = step;
+  if (title.kind === "said") {
+    return (
+      <Text style={styles.nextStep} numberOfLines={1}>
+        {`${command.label} · ${title.text}`}
+      </Text>
+    );
+  }
+  return (
+    <Text style={[styles.nextStep, styles.command]} numberOfLines={1}>
+      {`${command.label}  ${commandPreview(command.code)}`}
+    </Text>
   );
 }
 
@@ -116,11 +176,13 @@ function TodoRow({
 }): ReactElement {
   const { t } = useTranslation();
   const skip = useTodoSkip(todo.row);
+  const skipping = skip.available && skip.open;
   const panel = useRef<View>(null);
   const revealPanel = useCallback(() => {
     if (panel.current) reveal(panel.current);
   }, [reveal]);
-  const first = todo.commands[0];
+  const next = todo.steps.find((step) => step.current) ?? todo.steps.find((step) => step.run);
+  const chat = chatLabel(todo.row);
   return (
     <View style={styles.row} testID={`board-todo-row-${todo.row.todo.id}`}>
       <View style={styles.rowMain}>
@@ -131,44 +193,37 @@ function TodoRow({
           <View style={styles.rowSub}>
             <HostChip label={hostLabel} small />
             <Text style={styles.rowChat} numberOfLines={1}>
-              {chatLabel(todo.row)}
+              {todo.row.todo.old
+                ? `${t("needsYou.todos.daysOld", { total: daysSinceListed(todo.row.todo) })} · ${chat}`
+                : chat}
             </Text>
           </View>
-          {first ? (
-            <Text style={styles.command} numberOfLines={1}>
-              {`${first.command.label}  ${commandPreview(first.command.code)}`}
-            </Text>
-          ) : null}
+          {next ? <NextStepLine step={next} /> : null}
           <FailedLine todo={todo} />
         </View>
         <View style={styles.rowKeys}>
-          {todo.commands.map((entry) => (
-            <RunKey
-              key={entry.command.label}
+          {todo.steps.map((step) =>
+            step.run ? (
+              <RunKey key={step.command.label} todo={todo} step={step} onRun={onRun} />
+            ) : null,
+          )}
+          <SkipKey
+            skip={skip}
+            style={styles.rowKey}
+            testID={`board-todo-skip-${todo.row.todo.id}`}
+          />
+          {skipping ? null : (
+            <DoneKey
               todo={todo}
-              label={entry.command.label}
-              alone={todo.commands.length === 1}
-              onRun={onRun}
+              style={styles.rowKey}
+              testID={`board-todo-done-${todo.row.todo.id}`}
             />
-          ))}
-          {skip.available ? (
-            <Key
-              label={t("needsYou.todos.skip")}
-              small
-              tone="dark"
-              disabled={skip.disabled}
-              onPress={skip.toggle}
-              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
-              testID={`board-todo-skip-${todo.row.todo.id}`}
-            />
-          ) : null}
-          <DoneKey todo={todo} />
+          )}
         </View>
       </View>
-      {skip.available && skip.open ? (
-        // In the app's own theme, for the same reason as the Run card in TodoRunView.
+      {skipping ? (
         <View ref={panel} onLayout={revealPanel} collapsable={false}>
-          <TodoSkipPanel skip={skip} testID="board-todo-skip-panel" />
+          <BoardSkipPanel skip={skip} testID="board-todo-skip-panel" />
         </View>
       ) : null}
     </View>
@@ -219,6 +274,52 @@ function useRevealScroll(): {
   return { reveal, scrollRows };
 }
 
+/** To-dos no reply has listed for 7 days (docs/owner-todos.md, "Old asks"): closed until he opens it. */
+function OlderTodos({
+  count,
+  reveal,
+  children,
+}: {
+  count: number;
+  reveal: (opened: View) => void;
+  children: ReactNode;
+}): ReactElement {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const rows = useRef<View>(null);
+  const shown = useRef(false);
+  const toggle = useCallback(() => {
+    shown.current = false;
+    setOpen((value) => !value);
+  }, []);
+  // Once per opening: a row that grows later scrolls to what it opened itself.
+  const showRows = useCallback(() => {
+    if (shown.current || !rows.current) return;
+    shown.current = true;
+    reveal(rows.current);
+  }, [reveal]);
+  return (
+    <>
+      <PressHighlight
+        style={styles.older}
+        highlightStyle={styles.olderPressed}
+        onPress={toggle}
+        accessibilityRole="button"
+        aria-expanded={open}
+        testID="board-old-todos"
+      >
+        <Text style={[styles.olderArrow, open ? styles.olderArrowOpen : null]}>›</Text>
+        <Text style={styles.olderText}>{t("needsYou.todos.older", { total: count })}</Text>
+      </PressHighlight>
+      {open ? (
+        <View ref={rows} onLayout={showRows} style={styles.blockRows} collapsable={false}>
+          {children}
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 export function TodoBlock({
   todos,
   hostLabels,
@@ -235,20 +336,33 @@ export function TodoBlock({
   const { t } = useTranslation();
   const { reveal, scrollRows } = useRevealScroll();
   if (todos.length === 0) return null;
-  const rows = todos.map((todo) => (
-    <TodoRow
-      key={todo.row.key}
-      todo={todo}
-      hostLabel={hostLabels.get(todo.row.serverId) ?? todo.row.serverId}
-      onRun={onRun}
-      reveal={reveal}
-    />
-  ));
+  const list = (listed: readonly BoardTodo[]) =>
+    listed.map((todo) => (
+      <TodoRow
+        key={todo.row.key}
+        todo={todo}
+        hostLabel={hostLabels.get(todo.row.serverId) ?? todo.row.serverId}
+        onRun={onRun}
+        reveal={reveal}
+      />
+    ));
+  const current = todos.filter((todo) => !todo.row.todo.old);
+  const old = todos.filter((todo) => todo.row.todo.old);
+  const rows = (
+    <>
+      {list(current)}
+      {old.length > 0 ? (
+        <OlderTodos count={old.length} reveal={reveal}>
+          {list(old)}
+        </OlderTodos>
+      ) : null}
+    </>
+  );
   return (
     <Panel style={[styles.block, style]} testID="board-todos">
       <View style={styles.blockHead}>
         <Engraved>{t("board.toDo")}</Engraved>
-        <Text style={styles.blockCount}>{todos.length}</Text>
+        <Text style={styles.blockCount}>{current.length}</Text>
       </View>
       {scrolls ? scrollRows(rows) : <View style={styles.blockRows}>{rows}</View>}
     </Panel>
@@ -271,7 +385,7 @@ export function TodoRunView({
 }): ReactElement {
   const { t } = useTranslation();
   const scope = useTodoRunScope(todo.row);
-  const entry = todo.commands.find((command) => command.command.label === label);
+  const entry = todo.steps.find((step) => step.command.label === label)?.run;
   // In the app's own theme, not a dark ScopedTheme: on web a scoped theme reaches only what renders
   // with its parent, and the card re-renders alone as output streams, so half of it would switch.
   // Its own app-theme surface, so the card reads as it does in the chat on either theme.
@@ -354,13 +468,18 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.row,
     boxShadow: "inset 0 1px 3px rgba(0,0,0,0.7)",
   },
+  // The keys stand beside the text where they leave it room, else under it in one line.
   rowMain: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 10,
+    columnGap: 10,
+    rowGap: 8,
   },
   rowText: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 170,
     minWidth: 0,
     gap: 4,
   },
@@ -380,8 +499,11 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.muted,
     fontSize: 12,
   },
-  command: {
+  nextStep: {
     color: BOARD.tagText,
+    fontSize: 12.5,
+  },
+  command: {
     fontFamily: theme.fontFamily.mono,
     fontSize: 12,
   },
@@ -391,11 +513,38 @@ const styles = StyleSheet.create((theme) => ({
     fontWeight: "700",
   },
   rowKeys: {
-    alignItems: "stretch",
-    gap: 6,
+    flexDirection: "row",
+    flexWrap: "wrap",
+    maxWidth: "100%",
+    columnGap: 6,
+    rowGap: 4,
   },
-  runKey: {
-    minWidth: 84,
+  // Narrow, so three commands, Skip and Done stay in one line on the side of an iPad.
+  rowKey: {
+    minWidth: 44,
+    paddingHorizontal: 10,
+  },
+  older: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+  },
+  olderPressed: {
+    backgroundColor: BOARD.row,
+  },
+  olderArrow: {
+    color: BOARD.muted,
+    fontSize: 18,
+  },
+  olderArrowOpen: {
+    transform: [{ rotate: "90deg" }],
+  },
+  olderText: {
+    color: BOARD.muted,
+    fontSize: 13.5,
   },
   head: {
     flexDirection: "row",

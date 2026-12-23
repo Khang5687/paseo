@@ -3395,7 +3395,6 @@ export const zhCN: TranslationResources = {
     scriptEnded: "这个脚本已结束，日志仍在它的聊天里。",
     runCommand: "运行 {{command}}",
     runAgain: "再次运行 {{command}}",
-    commandsWaitingHere: "等你运行 {{commands}}。",
   },
   projectPage: {
     title: "{{project}} · 项目页面",

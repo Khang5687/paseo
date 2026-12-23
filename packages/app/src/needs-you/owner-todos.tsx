@@ -82,7 +82,8 @@ function OldTodos({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-function daysSinceListed(todo: OwnerTodoRow["todo"]): number {
+/** How old an old to-do is, for its "9 days old". */
+export function daysSinceListed(todo: OwnerTodoRow["todo"]): number {
   return Math.floor((Date.now() - Date.parse(todo.lastListedAt ?? todo.listedAt)) / DAY_MS);
 }
 

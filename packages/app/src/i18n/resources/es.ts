@@ -3494,7 +3494,6 @@ export const es: TranslationResources = {
     scriptEnded: "Este script terminó. Su registro sigue en su chat.",
     runCommand: "Ejecutar {{command}}",
     runAgain: "Ejecutar {{command}} otra vez",
-    commandsWaitingHere: "Espera que ejecutes {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · página del proyecto",
