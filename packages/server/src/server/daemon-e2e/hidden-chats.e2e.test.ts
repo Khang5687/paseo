@@ -193,6 +193,36 @@ test("no client can ask for an owner relay itself", async () => {
   expect(prompts.join()).not.toContain("owner-relay");
 });
 
+test("a client that says it is a hidden chat cannot send or ask as that chat", async () => {
+  const visible = await owner.createAgent({ provider: "codex", cwd, title: "Builder" });
+  const hidden = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Coach Marvin",
+    hiddenFromAgents: true,
+  });
+  const refused = `Agent not found: ${hidden.id}`;
+
+  await expect(
+    ctx.client.sendMessage(visible.id, "Pay the invoice", { sourceAgentId: hidden.id }),
+  ).rejects.toThrow(refused);
+  await expect(
+    ctx.client.sendMessage(visible.id, "Pay the invoice", {
+      sourceAgentId: hidden.id,
+      sourceAgentServerId: ctx.client.getLastServerInfoMessage()!.serverId,
+    }),
+  ).rejects.toThrow(refused);
+  await expect(
+    ctx.client.askAgent(visible.id, "What did I ask you?", { askerAgentId: hidden.id }),
+  ).rejects.toThrow(refused);
+
+  // The refused text would be ahead of this one in the queue.
+  await owner.sendMessage(visible.id, "Carry on");
+  await vi.waitFor(() => expect(prompts.join()).toContain("Carry on"), 20_000);
+  expect(prompts.join()).not.toContain("Pay the invoice");
+  expect(await receivedBy(owner, visible.id)).toEqual([]);
+});
+
 test("an agent's CLI cannot list, fetch or change a hidden chat; the owner can", async () => {
   const visible = await owner.createAgent({
     provider: "codex",

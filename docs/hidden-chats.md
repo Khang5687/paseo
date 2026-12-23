@@ -32,8 +32,10 @@ from agents" / "Show to agents", both behind a confirm). Only the owner's app ma
 Every `cli` socket counts as an agent, including the owner's own `paseo` in a terminal: the daemon
 cannot tell the owner's shell from an agent's. Use the app to reach a hidden chat.
 
-A CLI socket names no caller, so a hidden chat's own CLI does not see itself or its subagents
-either; its agent tools do.
+A CLI socket cannot prove which chat runs it, so a hidden chat's own CLI does not see itself or its
+subagents either; its agent tools do. For the same reason a message or an `agent.ask.request` that
+gives a hidden chat's id as its sender answers "not found" there. A hidden chat writes to other
+chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
 
 ## What an agent gets
 
@@ -50,6 +52,9 @@ Where it is enforced: tool inputs and outputs in `registerTool` (`agent/tools/pa
 `AgentDirectory`'s `view`, and the session's agent-facing view (`session.ts`, inbound guard and
 `messageForClient`). Text tool content (activity text, ask answers) is not scrubbed; only
 structured results are.
+
+A copy that a hidden chat questions with `ask_agent` reads "another agent" as the asker, with no title
+or id: the copy's session file keeps that prompt.
 
 Session delivery authorizes a message by object identity, and `emitForSource` projects a reply
 twice. So `scrubHiddenAgents` returns the same object when it removes nothing; a scrub that always
@@ -95,6 +100,11 @@ and no sender, so the hidden chat's id never leaves its host and the app there s
 chat". The receiving daemon takes the flag only from another daemon's agent tools
 (`AGENT_TOOLS_SOURCE_ID`); from any other client it means nothing. A host without
 `features.ownerRelay` gets nothing, and the tool says to update it.
+
+The other tools that reach another host leave the id out too. `ask_agent` gives that host a made-up
+id that stays the same for one chat (`hiddenAskerAlias`), because the host keeps the thread under it.
+An agent a hidden chat starts there has no parent link and is an ordinary visible agent on that host;
+the hidden chat still gets its notices. Archiving the hidden chat does not archive it.
 
 **Old owner drafts.** Until 2026-12-23 such a message waited in the visible chat's message box
 instead (`ownerDrafts` on the record). Nothing writes drafts any more. Saved ones still go into the
