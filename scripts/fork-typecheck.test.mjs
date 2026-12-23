@@ -1,9 +1,19 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
 import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
 import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
@@ -317,15 +327,12 @@ function createRepo(t) {
   spawnSync("git", ["init", "-q"], { cwd: root });
   const env = { ...process.env, HEAVY_HELD: "1" };
   delete env.GITHUB_ACTIONS;
-  const check = (cwd = root) => {
-    const result = spawnSync(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
-      cwd,
-      encoding: "utf8",
-      env,
-    });
+  const check = (cwd = root, ...args) => {
+    const script = path.join(scripts, "fork-typecheck.mjs");
+    const result = spawnSync(process.execPath, [script, ...args], { cwd, encoding: "utf8", env });
     return { ok: result.status === 0, output: result.stdout + result.stderr };
   };
-  return { root, write, check };
+  return { root, write, check, env };
 }
 
 test("a type change is caught in a file that only sees it through another package and file", (t) => {
@@ -418,6 +425,114 @@ test("the type of a private member is known where another file reads it", (t) =>
   assert.match(check().output, /src\/use\.ts\(2,\d+\): error TS2741/);
   write("packages/app/src/box.ts", box("{ x: number }"));
   assert.equal(check().ok, true);
+});
+
+test("another version of an installed package is checked where its types arrive", (t) => {
+  const { write, check } = createRepo(t);
+  const install = (version, type) => {
+    write("package-lock.json", {
+      packages: {
+        "packages/app": { version },
+        "packages/app/node_modules/lib": { version, dependencies: { inner: "*" } },
+        "packages/app/node_modules/inner": { version },
+      },
+    });
+    const own = "packages/app/node_modules";
+    write(`${own}/inner/package.json`, { name: "inner", types: "index.d.ts" });
+    write(`${own}/inner/index.d.ts`, `export interface Inner { ${type} }\n`);
+    write(`${own}/lib/package.json`, { name: "lib", types: "index.d.ts" });
+    write(`${own}/lib/index.d.ts`, 'import { Inner } from "inner";\nexport type Lib = Inner;\n');
+  };
+  install("1", "x: number");
+  const near = 'import type { Lib } from "lib";\nexport declare function lib(): Lib;\n';
+  write("packages/app/src/near.ts", near);
+  write("packages/app/src/far.ts", 'import { lib } from "./near";\nexport const x = lib().x;\n');
+  assert.equal(check().ok, true);
+  install("2", "y: number");
+  assert.match(check().output, /src\/far\.ts\(2,\d+\): error TS2339/);
+  install("3", "x: number");
+  assert.equal(check().ok, true);
+});
+
+test("a path a package newly exports is found, and one it no longer exports is missed", (t) => {
+  const { root, write, check } = createRepo(t);
+  const manifest = path.join(root, "packages/protocol/package.json");
+  const before = readFileSync(manifest, "utf8");
+  const user = 'import type { Extra } from "@x/protocol/deep/extra";\nexport type E = Extra;\n';
+  write("packages/app/src/extra.ts", user);
+  assert.match(check().output, /src\/extra\.ts\(1,\d+\): error TS2307/);
+  write("packages/protocol/src/extra.ts", "export interface Extra { x: number }\n");
+  const types = { "./*": "./dist/*.d.ts", "./deep/extra": "./dist/extra.d.ts" };
+  const exports = Object.entries(types).map(([name, file]) => [name, { types: file }]);
+  writeFileSync(
+    manifest,
+    JSON.stringify({ ...JSON.parse(before), exports: Object.fromEntries(exports) }),
+  );
+  const found = check();
+  assert.equal(found.ok, true, found.output);
+  writeFileSync(manifest, before);
+  assert.match(check().output, /src\/extra\.ts\(1,\d+\): error TS2307/);
+});
+
+test("--bail stops after the first errors and the next check finds the others", (t) => {
+  const { write, check } = createRepo(t);
+  assert.equal(check().ok, true);
+  for (let i = 0; i < 300; i++) {
+    write(`packages/app/src/many/${i}.ts`, "export const wrong: string = 1;\n");
+  }
+  const { ok, output } = check(undefined, "--bail");
+  assert.equal(ok, false);
+  assert.match(output, /stopped here, \d+ files not checked/);
+  assert.equal(check().output.match(/error TS2322/g).length, 300);
+});
+
+test("an edit during a check, undone after it, leaves no wrong answer", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  const file = "packages/app/src/other.ts";
+  const good = "export const other = 1;\n";
+  const wrong = "export const other: string = 1;\n";
+  assert.equal(check().ok, true);
+  for (const delay of [40, 80, 120, 160, 240, 320]) {
+    // So that this check has something to do.
+    write("packages/app/src/more.ts", `export const more = ${delay};\n`);
+    write(file, good);
+    const running = spawn(process.execPath, [path.join(scripts, "fork-typecheck.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+    });
+    const ended = once(running, "exit");
+    await sleep(delay);
+    write(file, wrong);
+    await ended;
+    write(file, good);
+    const after = check();
+    assert.equal(after.ok, true, `${delay} ms: ${after.output}`);
+    write(file, wrong);
+    assert.equal(check().ok, false, `${delay} ms`);
+    write(file, good);
+  }
+});
+
+test("after an edit everything is checked, so the check the agent runs has nothing to do", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  assert.equal(check().ok, true);
+  const lock = path.join(root, ".dev/after-edit.lock");
+  const edited = () =>
+    spawn(process.execPath, [path.join(scripts, "fork-after-edit.mjs")], {
+      cwd: root,
+      env: { ...env, HOME: root },
+      stdio: "ignore",
+    });
+  write("packages/app/src/other.ts", "export const other = 2;\n");
+  const worker = edited();
+  while (!existsSync(lock) && worker.exitCode === null) await sleep(20);
+  if (worker.exitCode !== null) return t.skip("not enough free memory");
+  write("packages/app/src/other.ts", "export const other = 3;\n");
+  await once(edited(), "exit");
+  await once(worker, "exit");
+  assert.equal(existsSync(lock), false);
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
 });
 
 test("declarations that cannot be written are not errors in a package that writes none", (t) => {

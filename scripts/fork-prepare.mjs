@@ -24,7 +24,16 @@ import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { acquireLock, createTimer, gitRoot, hashInputs, readStamp } from "./fork-build-lib.mjs";
+import {
+  acquireLock,
+  BUILT_PACKAGES,
+  createTimer,
+  gitRoot,
+  hashInputs,
+  INSTALL_INPUTS,
+  PACKAGE_INPUTS,
+  readStamp,
+} from "./fork-build-lib.mjs";
 
 const { values: args } = parseArgs({
   options: {
@@ -36,23 +45,6 @@ const { values: args } = parseArgs({
 const log = (message) => process.stderr.write(`[fork-prepare] ${message}\n`);
 const root = gitRoot();
 const timer = createTimer(log);
-
-const PACKAGES = {
-  highlight: "dist",
-  protocol: "dist",
-  client: "dist",
-  relay: "dist",
-  plugin: "dist",
-  server: "dist",
-  cli: "dist",
-  "expo-two-way-audio": "build",
-};
-const ROOT_BUILD_INPUTS = [
-  "package.json",
-  "tsconfig.base.json",
-  "tsconfig.json",
-  "scripts/clean-package-dist.mjs",
-];
 
 function run(command, commandArgs) {
   log(`${command} ${commandArgs.join(" ")}`);
@@ -86,18 +78,13 @@ const release =
 
 const npmVersion = spawnSync("npm", ["--version"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const installKey = timer.run("hash install inputs", () =>
-  hashInputs(
-    root,
-    ["package-lock.json", "patches", "scripts/postinstall-patches.mjs"],
-    [`node ${process.version} ${process.platform}-${process.arch}`, `npm ${npmVersion}`],
-  ),
+  hashInputs(root, INSTALL_INPUTS, [
+    `node ${process.version} ${process.platform}-${process.arch}`,
+    `npm ${npmVersion}`,
+  ]),
 );
 const packagesKey = timer.run("hash package sources", () =>
-  hashInputs(
-    root,
-    [...ROOT_BUILD_INPUTS, ...Object.keys(PACKAGES).map((name) => `packages/${name}`)],
-    [installKey],
-  ),
+  hashInputs(root, PACKAGE_INPUTS, [installKey]),
 );
 if (args.keys) {
   process.stdout.write(`install=${installKey}\npackages=${packagesKey}\n`);
@@ -115,7 +102,7 @@ if (installFresh) {
   writeFileSync(installStamp, installKey);
 }
 
-const missingOutputs = Object.entries(PACKAGES)
+const missingOutputs = Object.entries(BUILT_PACKAGES)
   .map(([name, out]) => `packages/${name}/${out}`)
   .filter((dir) => !existsSync(path.join(root, dir)));
 const packagesFresh = readStamp(packagesStamp) === packagesKey && missingOutputs.length === 0;

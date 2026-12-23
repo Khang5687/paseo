@@ -77,6 +77,28 @@ export function hashInputs(root, paths, extra = []) {
   return hash.digest("hex");
 }
 
+/** What decides a checkout's node_modules, besides Node and npm. */
+export const INSTALL_INPUTS = ["package-lock.json", "patches", "scripts/postinstall-patches.mjs"];
+/** The packages others use built, and where each build goes. */
+export const BUILT_PACKAGES = {
+  highlight: "dist",
+  protocol: "dist",
+  client: "dist",
+  relay: "dist",
+  plugin: "dist",
+  server: "dist",
+  cli: "dist",
+  "expo-two-way-audio": "build",
+};
+/** What decides those builds, besides the install. */
+export const PACKAGE_INPUTS = [
+  "package.json",
+  "tsconfig.base.json",
+  "tsconfig.json",
+  "scripts/clean-package-dist.mjs",
+  ...Object.keys(BUILT_PACKAGES).map((name) => `packages/${name}`),
+];
+
 export function readStamp(file) {
   try {
     return readFileSync(file, "utf8").trim();
@@ -97,7 +119,7 @@ function isAlive(pid) {
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
 /** Takes `lockPath`, waiting while a live process holds it. Returns the release function. */
-export function acquireLock(lockPath, log) {
+export function acquireLock(lockPath, log, { everyMs = 2000 } = {}) {
   let announced = false;
   for (;;) {
     try {
@@ -116,7 +138,7 @@ export function acquireLock(lockPath, log) {
     }
     if (!announced) log(`waiting for pid ${holder} (${lockPath})`);
     announced = true;
-    sleep(2000);
+    sleep(everyMs);
   }
   const release = () => {
     try {

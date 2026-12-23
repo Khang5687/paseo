@@ -31,6 +31,7 @@ function createRepo(t) {
   const env = {
     ...process.env,
     HOME: home,
+    HEAVY_HELD: "1",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@t",
@@ -107,6 +108,26 @@ test("a new worktree shares the install read-only and gets its own build and sta
   // The commit hook of a branch without the quick check is pointed at it, out of git's sight.
   assert.match(readFileSync(path.join(one, "lefthook-local.yml"), "utf8"), /fork-typecheck\.mjs/);
   assert.equal(git(one, "status", "--porcelain"), "");
+});
+
+test("a new worktree starts at the base when its spare is behind, and two adds get two spares", (t) => {
+  const { home, main, git, write, worktree } = createRepo(t);
+  const setBase = () => git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  setBase();
+  const spares = worktree("spare");
+  assert.ok(spares.ok, spares.output);
+  write(main, "readme.md", "newer\n");
+  git(main, "add", ".");
+  git(main, "commit", "-qm", "newer");
+  setBase();
+  for (const slug of ["one", "two"]) {
+    const added = worktree("add", slug, `feat/${slug}`, "upstream/main", "--no-refill");
+    assert.ok(added.ok, added.output);
+    assert.match(added.output, /take the spare/);
+    const dir = path.join(home, `paseo-${slug}`);
+    assert.equal(readFileSync(path.join(dir, "readme.md"), "utf8"), "newer\n");
+    assert.equal(readFileSync(path.join(dir, "node_modules/lib/index.js"), "utf8"), "installed\n");
+  }
 });
 
 test("a worktree with work that exists nowhere else is not removed", (t) => {
