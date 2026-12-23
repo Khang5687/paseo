@@ -79,6 +79,8 @@ const patchedPackages = [
   // instead of throwing and printing a full stack trace on the UI thread per tag per event.
   // Remove the Android hunk when the installed Reanimated is >= 4.7.1.
   // The web hunks take a fresh exit snapshot before moving children into the clone (#11459).
+  // The hook/utils hunks compare a style's lists by content, so a view with an unchanged transform
+  // is not written to: each written view is cloned again on every React commit.
   {
     nodeModulesPath: "node_modules/react-native-reanimated",
     patchPrefix: "react-native-reanimated+",
