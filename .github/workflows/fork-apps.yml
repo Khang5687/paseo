@@ -24,9 +24,16 @@ on:
         description: 'JSON list of the jobs, e.g. ["mac","daemon","android","ios"]'
         required: true
         type: string
+      bases:
+        description: 'JSON of the run each app was last taken from, e.g. {"mac":123}'
+        required: false
+        default: "{}"
+        type: string
 
 permissions:
   contents: read
+  # To read an older run's app, for the difference to it.
+  actions: read
 
 jobs:
   app:
@@ -103,18 +110,28 @@ jobs:
           if [[ "$APP" == apk ]]; then export JAVA_HOME="$JAVA_HOME_21_X64"; fi
           # Types are the check's to check; tsc and Metro need more memory than Node takes by itself.
           export NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs --max-old-space-size=6144"
-          node scripts/fork-apps.mjs make "$APP" --build "$BUILD" --out "$RUNNER_TEMP/out"
+          node scripts/fork-apps.mjs make "$APP" --build "$BUILD" --out "$RUNNER_TEMP/out" ${BASE:+--base "$BASE"}
         env:
           APP: ${{ matrix.app }}
           BUILD: ${{ inputs.build }}
+          BASE: ${{ fromJSON(inputs.bases)[matrix.app] }}
+          GH_TOKEN: ${{ github.token }}
           FORK_GOOGLE_SERVICES: ${{ matrix.app == 'apk' && secrets.FORK_GOOGLE_SERVICES || '' }}
           FORK_EAS_JSON: ${{ matrix.app == 'apk' && secrets.FORK_EAS_JSON || '' }}
 
+      # First the difference: who sees only the whole app knows there is no difference. Its name and
+      # the whole's are the ones fork-artifacts.mjs waits for. Both are packed already.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.app }}-from-${{ fromJSON(inputs.bases)[matrix.app] }}
+          path: ${{ runner.temp }}/out/delta
+          if-no-files-found: ignore
+          compression-level: 0
+          retention-days: 3
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.app }}
-          path: ${{ runner.temp }}/out
+          path: ${{ runner.temp }}/out/whole
           if-no-files-found: error
-          # Packed already.
           compression-level: 0
-          retention-days: 3
+          retention-days: 14

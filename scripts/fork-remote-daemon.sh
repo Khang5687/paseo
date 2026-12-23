@@ -375,12 +375,13 @@ wait_then_switch() {
 # Hardlinks node_modules into the fresh worktree $1 from the newest build with the same lockfile, if
 # there is one. That is safe between builds: npm ci deletes node_modules instead of writing into it,
 # and no build step writes there. A checkout's node_modules is never linked, since agents work in it.
+# $2 is a file the newest build must have.
 link_modules() {
-  local release="$1" from dir
+  local release="$1" needed="$2" from dir
   local install=(package-lock.json patches scripts/postinstall-patches.mjs)
   for from in $(ls -1dt "$root"/releases/*/ 2>/dev/null); do
     from="${from%/}"
-    [[ $from != "$release" && -f $from/.fork-built && -f $from/node_modules/.fork-install-stamp ]] || continue
+    [[ $from != "$release" && -f $from/.fork-built && -e $from/$needed ]] || continue
     git -C "$release" diff --quiet "$(basename "$from")" "$sha" -- "${install[@]}" 2>/dev/null || continue
     for dir in "$from/node_modules" "$from"/packages/*/node_modules; do
       [[ -d $dir && -d $(dirname "$release/${dir#"$from/"}") ]] || continue
@@ -397,7 +398,8 @@ link_modules() {
 # stamps hold hashes of what they were built from, so a wrong seed is only a slower build.
 seed_build() {
   local release="$1" name
-  link_modules "$release"
+  # A build GitHub made has only the daemon's packages, and no stamp.
+  link_modules "$release" node_modules/.fork-install-stamp
   [[ -d $release/node_modules && -f $checkout/node_modules/.fork-packages-stamp ]] || return 0
   # PACKAGES in fork-prepare.mjs.
   for name in {highlight,protocol,client,relay,plugin,server,cli}/dist expo-two-way-audio/build; do
@@ -411,12 +413,12 @@ unpack_build() {
   local release="$1"
   say "unpacking $sha, built on GitHub"
   if [[ -n $modules ]]; then
-    tar -I "zstd -d" -xf "$modules" -C "$release"
+    tar -xf "$modules" -C "$release"
   else
-    link_modules "$release"
+    link_modules "$release" node_modules
     [[ -d $release/node_modules ]] || { say "no build here has the packages of $sha"; exit 1; }
   fi
-  tar -I "zstd -d" -xf "$built" -C "$release"
+  tar -xf "$built" -C "$release"
   # The first program a switch runs from it.
   "$(cli_of "$release")" --version
 }

@@ -9,7 +9,7 @@
 //   PASEO_FORK_MAC_APP_OUT=<dir>  where the tarball goes (fork-build.mjs passes its log dir);
 //                                 default ~/.paseo-fork-build/<time>/
 //   PASEO_FORK_MAC_APP_UNSIGNED=<name>  on GitHub (fork-apps.mjs): stop before signing and write
-//                                 the app to <dir>/<name>, a tar.zst for fork-mac-sign.mjs
+//                                 the app to <dir>/<name>, a tar for fork-mac-sign.mjs
 //
 // The tarball holds Paseo.app and fork-smoke/, the smoke launch the Mac runs on the download before
 // it installs it (scripts/fork-mac-smoke.mjs).
@@ -295,7 +295,7 @@ const unsigned = process.env.PASEO_FORK_MAC_APP_UNSIGNED;
 if (unsigned) {
   mkdirSync(outDir, { recursive: true });
   const target = path.join(outDir, unsigned);
-  run("tar", "tar", ["-I", "zstd -T0 -3", "-cf", target, "-C", release, "Paseo.app", SMOKE_DIR]);
+  run("tar", "tar", ["-cf", target, "-C", release, "Paseo.app", SMOKE_DIR]);
 } else {
   await signAndPack({ root, release, outDir, timer, log });
 }

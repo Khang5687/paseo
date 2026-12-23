@@ -271,6 +271,11 @@ export async function stageNext({ root, next, open, log, workflowRef }) {
 
 /** Finishes the build of `state` when GitHub has made and checked it: "going", "failed" or "kept". */
 async function collectAhead({ root, state, log, workflowRef }) {
+  if (state.pid) {
+    // systemd stopped the last pass while it took the apps in, and would stop this one too.
+    log("not built ahead: the last pass did not get to its end");
+    return "failed";
+  }
   const passed = appsResult(state.runId);
   if (passed === null) return "going";
   if (!passed) {

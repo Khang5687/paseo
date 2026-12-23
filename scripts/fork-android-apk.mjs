@@ -295,6 +295,28 @@ function swapJavaScript() {
   }
 }
 
+/**
+ * Fails when GitHub's copies of the two secret files are not this machine's: the APK would install
+ * and never receive a push.
+ */
+function verifySecrets(apk) {
+  const [google, eas] = SECRETS.map((file) =>
+    JSON.parse(readFileSync(path.join(app, file), "utf8")),
+  );
+  const appId = google.client.find(
+    ({ client_info: info }) => info.android_client_info.package_name === PACKAGE_ID,
+  )?.client_info.mobilesdk_app_id;
+  const resources = execFileSync(buildTool("aapt2"), ["dump", "resources", apk], {
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  const built = /string\/google_app_id\n\s*\(\) "([^"]*)"/.exec(resources)?.[1];
+  const config = JSON.parse(readEntry(readFileSync(apk), "assets/app.config").toString("utf8"));
+  if (!appId || built !== appId || config.extra.eas?.projectId !== eas.projectId) {
+    fail("the APK's push credentials are not this machine's: update the repo secrets");
+  }
+}
+
 /** Checks the full build in `dir`, made on GitHub, and keeps it as the last one here. */
 function takeShell(dir) {
   const meta = JSON.parse(readFileSync(path.join(dir, "shell.json"), "utf8"));
@@ -305,6 +327,7 @@ function takeShell(dir) {
     ? JSON.parse(readFileSync(shellFile("shell.json"), "utf8")).signer
     : meta.signer;
   if (signer(apk) !== last) fail("signed with another key than the last full build");
+  verifySecrets(apk);
   verifyApk(apk, path.join(dir, "mapping.txt"));
   copyFileSync(apk, args.out);
   rmSync(shell, { recursive: true, force: true });

@@ -4,8 +4,9 @@
 // app; the parts that need a signing key, the kept APK or this machine's daemon folder happen here,
 // in seconds and with little memory. See "Built on GitHub" in docs/fork-updates.md.
 //
-//   node scripts/fork-apps.mjs make <app> --build <id> --out <dir>
-//       a workflow job: builds the app of this checkout, unsigned, into <dir>
+//   node scripts/fork-apps.mjs make <app> --build <id> --out <dir> [--base <run id>]
+//       a workflow job: builds the app of this checkout, unsigned, into <dir>/whole, and into
+//       <dir>/delta how it differs from the one that run made
 //   node scripts/fork-apps.mjs take <app> --run <run id> --build <id> --out <dir>
 //       on the build host, in a checkout of the same commit: waits for that job, downloads what it
 //       made, checks it, and finishes the app into <dir>
@@ -16,13 +17,10 @@
 // the JavaScript), apk (the whole Android app).
 import { execFileSync, spawnSync } from "node:child_process";
 import {
-  closeSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
-  openSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -33,12 +31,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { createTimer, dispatchFailureReason, gitRoot, hashInputs } from "./fork-build-lib.mjs";
 import { ANDROID_RELEASE_TAG, androidAssetName } from "./fork-android-publish.mjs";
+import { gh, ghJson, keep, keptRuns, receive, runner, ship } from "./fork-artifacts.mjs";
 import { IOS_RELEASE_TAG, iosAssetName } from "./fork-ios-publish.mjs";
 import { bundleApp } from "./fork-js-bundle.mjs";
 import { MAC_RELEASE_TAG, macAssetName } from "./fork-mac-publish.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
 import { REPO } from "./fork-release-lib.mjs";
-import { sha256File } from "./fork-updates-feed.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 export const APPS_WORKFLOW = "fork-apps.yml";
@@ -52,25 +50,16 @@ const APK_SECRETS = {
   FORK_GOOGLE_SERVICES: "google-services.debug.json",
   FORK_EAS_JSON: "eas.json",
 };
-const UNSIGNED_MAC = "Paseo-mac-unsigned.tar.zst";
-const DAEMON_BUILT = "daemon-built.tar.zst";
-const DAEMON_MODULES = "daemon-modules.tar.zst";
-const PHONE_JS = "js.tar.zst";
-const APK_SHELL = "shell.tar.zst";
+const UNSIGNED_MAC = "mac-unsigned.tar";
+const DAEMON_BUILT = "daemon-built.tar";
+const DAEMON_MODULES = "daemon-modules.tar";
+const PHONE_JS = "js.tar";
+const APK_SHELL = "shell.tar";
+// One file that changes a little each time, so the next one travels as its difference to this one.
+const DELTA_APPS = ["mac", "daemon", "android", "ios"];
 
 const appsBranch = (id) => `fork-apps/${id}`;
 const git = (cwd, ...gitArgs) => execFileSync("git", gitArgs, { cwd, encoding: "utf8" }).trim();
-
-function gh(...ghArgs) {
-  const done = spawnSync("gh", ghArgs, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  return { ok: done.status === 0, out: done.stdout ?? "", err: `${done.stderr ?? ""}` };
-}
-
-function ghJson(...ghArgs) {
-  const done = gh(...ghArgs);
-  if (!done.ok) throw new Error(`gh ${ghArgs[0]} ${ghArgs[1]}: ${done.err.trim()}`);
-  return JSON.parse(done.out);
-}
 
 /** The apps this build host makes out of one commit's files, by their place in `dir`. */
 export function appFiles(dir) {
@@ -154,7 +143,8 @@ export async function startApps({ root, sha, id, apps, log, workflowRef = "main"
     return { problem: `push failed: ${dispatchFailureReason(push.stderr, APPS_WORKFLOW)}` };
   }
   const which = ["--repo", REPO, "--ref", workflowRef];
-  const inputs = [`sha=${sha}`, `build=${id}`, `apps=${JSON.stringify(apps)}`];
+  const bases = JSON.stringify(keptRuns({ apps: DELTA_APPS }));
+  const inputs = [`sha=${sha}`, `build=${id}`, `apps=${JSON.stringify(apps)}`, `bases=${bases}`];
   const dispatch = gh(
     "workflow",
     "run",
@@ -237,19 +227,17 @@ export function uploadApps({ uploads, apps, wanted, id, dir }) {
 
 const log = (message) => process.stderr.write(`[fork-apps] ${message}\n`);
 
-function run(command, commandArgs, options = {}) {
-  log(`${command} ${commandArgs.join(" ")}`);
-  const done = spawnSync(command, commandArgs, { stdio: ["ignore", 2, 2], ...options });
-  if (done.status !== 0) throw new Error(`${command} ${commandArgs[0]} failed (${done.status})`);
+const run = runner(log);
+
+async function make({ root, app, id, base, out }) {
+  const made = mkdtempSync(path.join(os.tmpdir(), "fork-apps-made-"));
+  const tars = build({ root, app, id, made }).map((name) => path.join(made, name));
+  await ship({ app, tars, commit: git(root, "rev-parse", "HEAD"), base, out, log });
 }
 
-const pack = (file, cwd, ...what) =>
-  run("tar", ["-I", "zstd -T0 -3", "-cf", file, ...what], { cwd });
-const unpack = (file, cwd) => run("tar", ["-I", "zstd -d", "-xf", file, "-C", cwd]);
-
-function make({ root, app, id, out }) {
-  mkdirSync(out, { recursive: true });
-  writeFileSync(path.join(out, "commit"), `${git(root, "rev-parse", "HEAD")}\n`);
+/** Builds `app` into the folder `made` and returns the names of its tars there. */
+function build({ root, app, id, made }) {
+  const pack = (name, cwd, ...what) => run("tar", ["-cf", path.join(made, name), ...what], { cwd });
   const timer = createTimer(log);
   // The id sits in every app: the feed record it belongs to.
   const env = { ...process.env, PASEO_FORK_BUILD_ID: id };
@@ -257,9 +245,9 @@ function make({ root, app, id, out }) {
     // It prepares the checkout itself.
     run("scripts/fork-update.sh", ["--build-only"], {
       cwd: root,
-      env: { ...env, PASEO_FORK_MAC_APP_OUT: out, PASEO_FORK_MAC_APP_UNSIGNED: UNSIGNED_MAC },
+      env: { ...env, PASEO_FORK_MAC_APP_OUT: made, PASEO_FORK_MAC_APP_UNSIGNED: UNSIGNED_MAC },
     });
-    return;
+    return [UNSIGNED_MAC];
   }
   run("node", ["scripts/fork-prepare.mjs"], { cwd: root });
   if (app === "daemon" || app === "daemon-full") {
@@ -279,13 +267,18 @@ function make({ root, app, id, out }) {
     )
       .split("\n")
       .filter((name) => /^packages\/(?!app\/|desktop\/)/.test(name) && !/node_modules/.test(name));
-    pack(path.join(out, DAEMON_BUILT), root, ...built);
-    if (app === "daemon") return;
+    pack(DAEMON_BUILT, root, ...built);
+    if (app === "daemon") return [DAEMON_BUILT];
+    // Half of it is the phone app's and the website's own, which no daemon loads. The stamp says
+    // "all installed", so it stays out too.
     const modules = readdirSync(path.join(root, "packages"))
+      .filter((name) => name !== "app" && name !== "website")
       .map((name) => `packages/${name}/node_modules`)
       .filter((name) => existsSync(path.join(root, name)));
-    pack(path.join(out, DAEMON_MODULES), root, "node_modules", ...modules);
-    return;
+    const without = ["node_modules/.fork-install-stamp", "node_modules/react-native-skia-*"];
+    const excludes = without.map((name) => `--exclude=${name}`);
+    pack(DAEMON_MODULES, root, ...excludes, "node_modules", ...modules);
+    return [DAEMON_BUILT, DAEMON_MODULES];
   }
   if (app === "apk") {
     const secrets = path.join(root, "packages/app/.secrets");
@@ -297,18 +290,13 @@ function make({ root, app, id, out }) {
     const apk = path.join(os.tmpdir(), "whole.apk");
     run("node", ["scripts/fork-android-apk.mjs", "--full", "--out", apk], { cwd: root, env });
     // What the script keeps for JavaScript-only builds holds the APK and all that checks it.
-    pack(
-      path.join(out, APK_SHELL),
-      path.join(os.homedir(), ".cache/paseo-fork-shell/android"),
-      ".",
-    );
-    return;
+    pack(APK_SHELL, path.join(os.homedir(), ".cache/paseo-fork-shell/android"), ".");
+    return [APK_SHELL];
   }
-  const work = mkdtempSync(path.join(os.tmpdir(), "fork-apps-js-"));
-  const made = bundleApp({
+  const js = bundleApp({
     root,
     platform: app,
-    out: path.join(work, "made"),
+    out: path.join(made, "js"),
     env: {
       ...env,
       APP_VARIANT: "development",
@@ -318,70 +306,28 @@ function make({ root, app, id, out }) {
     timer,
     log,
   });
-  const ship = path.join(work, "ship");
-  mkdirSync(ship);
-  renameSync(made.bundle, path.join(ship, "bundle.hbc"));
-  renameSync(made.assets, path.join(ship, "assets"));
-  renameSync(made.appConfig, path.join(ship, "app.config"));
-  pack(path.join(out, PHONE_JS), ship, ".");
+  const parts = path.join(made, "parts");
+  mkdirSync(parts);
+  renameSync(js.bundle, path.join(parts, "bundle.hbc"));
+  renameSync(js.assets, path.join(parts, "assets"));
+  renameSync(js.appConfig, path.join(parts, "app.config"));
+  pack(PHONE_JS, parts, ".");
   log(`\n${timer.table()}`);
+  return [PHONE_JS];
 }
 
 // ---- The build host's side -----------------------------------------------------------------------
 
-/** Waits for the job's artifact and returns GitHub's record of it; throws when the job failed. */
-async function waitForArtifact({ runId, app }) {
-  const which = `repos/${REPO}/actions/runs/${runId}`;
-  const deadline = Date.now() + 60 * 60_000;
-  let failures = 0;
-  while (Date.now() < deadline) {
-    try {
-      const { artifacts } = ghJson("api", `${which}/artifacts?name=${app}`);
-      if (artifacts.length > 0) return artifacts[0];
-      const { jobs } = ghJson("api", `${which}/jobs?per_page=30`);
-      const job = jobs.find(({ name }) => name === app);
-      failures = 0;
-      if (job?.status === "completed" && job.conclusion !== "success") {
-        throw new Error(`the job ended ${job.conclusion}: ${job.html_url}`, { cause: "job" });
-      }
-    } catch (error) {
-      if (error.cause === "job" || (failures += 1) >= 30) throw error;
-      log(error.message);
-    }
-    await sleep(10_000);
-  }
-  throw new Error(`no ${app} after an hour`);
-}
-
-/** Downloads the artifact, checks GitHub's sha256 of it, and unpacks the zip into `dir`. */
-async function download(artifact, dir) {
-  const zip = path.join(dir, "artifact.zip");
-  const target = openSync(zip, "w");
-  const from = `repos/${REPO}/actions/artifacts/${artifact.id}/zip`;
-  const { status } = spawnSync("gh", ["api", from], { stdio: ["ignore", target, 2] });
-  closeSync(target);
-  if (status !== 0) throw new Error(`gh api ${from} failed (${status})`);
-  const sha256 = `sha256:${await sha256File(zip)}`;
-  if (sha256 !== artifact.digest) throw new Error(`${sha256}, but GitHub has ${artifact.digest}`);
-  run("unzip", ["-q", zip, "-d", dir]);
-  rmSync(zip);
-}
-
 async function take({ root, app, runId, id, out }) {
   const timer = createTimer(log);
-  const started = Date.now();
-  const artifact = await waitForArtifact({ runId, app });
-  timer.record("wait for GitHub", (Date.now() - started) / 1000);
   mkdirSync(out, { recursive: true });
   const work = mkdtempSync(path.join(out, `take-${app}-`));
   process.on("exit", () => rmSync(work, { recursive: true, force: true }));
-  const downloading = Date.now();
-  await download(artifact, work);
-  const megabytes = `${(artifact.size_in_bytes / 1024 ** 2).toFixed(0)} MB`;
-  timer.record("download", (Date.now() - downloading) / 1000, megabytes);
-  const made = readFileSync(path.join(work, "commit"), "utf8").trim();
+  for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1));
+  const plain = DELTA_APPS.includes(app);
+  const { commit } = await receive({ app, runId, dir: work, plain, timer, log });
   const head = git(root, "rev-parse", "HEAD");
-  if (made !== head) throw new Error(`GitHub built ${made}, this checkout is ${head}`);
+  if (commit !== head) throw new Error(`GitHub built ${commit}, this checkout is ${head}`);
 
   const env = { ...process.env, PASEO_FORK_BUILD_ID: id };
   const files = appFiles(out);
@@ -390,7 +336,7 @@ async function take({ root, app, runId, id, out }) {
   const unpacked = (name) => {
     const dir = file("files");
     mkdirSync(dir);
-    unpack(file(name), dir);
+    run("tar", ["-xf", file(name), "-C", dir]);
     return dir;
   };
   const finish = {
@@ -403,9 +349,9 @@ async function take({ root, app, runId, id, out }) {
       out,
     ],
     daemon: () => [...daemon, file(DAEMON_BUILT)],
-    "daemon-full": () => [...daemon, file(DAEMON_BUILT), file(DAEMON_MODULES)],
+    "daemon-full": () => [...daemon, file(`${DAEMON_BUILT}.zst`), file(`${DAEMON_MODULES}.zst`)],
     android: () => [...androidApk, "--js", unpacked(PHONE_JS)],
-    apk: () => [...androidApk, "--shell", unpacked(APK_SHELL)],
+    apk: () => [...androidApk, "--shell", unpacked(`${APK_SHELL}.zst`)],
     ios: () => {
       const iosIpa = ["node", "scripts/fork-ios-ipa.mjs", "--out", files.iphoneDir];
       return [...iosIpa, "--js", unpacked(PHONE_JS)];
@@ -417,6 +363,10 @@ async function take({ root, app, runId, id, out }) {
     log(`${command} ${commandArgs.join(" ")}`);
     return spawnSync(command, commandArgs, { cwd: root, env, stdio: ["ignore", 2, 2] }).status;
   });
+  if (plain) {
+    const tar = readdirSync(work).find((name) => name.endsWith(".tar"));
+    keep({ app, run: Number(runId), tar: file(tar) });
+  }
   // A script that stops says why in its last line, and fork-build.mjs reads the log's.
   if (status === 0) log(`\n${timer.table()}`);
   return status ?? 1;
@@ -425,12 +375,17 @@ async function take({ root, app, runId, id, out }) {
 if (isMainModule(import.meta.url)) {
   const { values: args, positionals } = parseArgs({
     allowPositionals: true,
-    options: { run: { type: "string" }, build: { type: "string" }, out: { type: "string" } },
+    options: {
+      run: { type: "string" },
+      build: { type: "string" },
+      out: { type: "string" },
+      base: { type: "string" },
+    },
   });
   const [command, app] = positionals;
   const root = gitRoot();
   if (command === "make") {
-    make({ root, app, id: args.build, out: path.resolve(args.out) });
+    await make({ root, app, id: args.build, base: args.base, out: path.resolve(args.out) });
   } else if (command === "take") {
     try {
       const target = { runId: args.run, id: args.build, out: path.resolve(args.out) };

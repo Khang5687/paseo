@@ -4,7 +4,7 @@
 // certificate, so it only ever runs on the build host: at the end of fork-mac-app.mjs there, or on
 // the unsigned app GitHub built (fork-apps.mjs). It needs no node_modules.
 //
-//   node scripts/fork-mac-sign.mjs --unsigned <tar.zst> --out <dir>
+//   node scripts/fork-mac-sign.mjs --unsigned <tar> --out <dir>
 //
 // Writes <dir>/Paseo-mac-arm64.tgz and then <dir>/Paseo-mac-arm64.json ({ sha, dirty, version,
 // sha256, ... }). The JSON is written last, so a JSON next to a tarball means the tarball is
@@ -223,9 +223,7 @@ if (isMainModule(import.meta.url)) {
     options: { unsigned: { type: "string" }, out: { type: "string" } },
   });
   if (!args.unsigned || !args.out) {
-    process.stderr.write(
-      "usage: node scripts/fork-mac-sign.mjs --unsigned <tar.zst> --out <dir>\n",
-    );
+    process.stderr.write("usage: node scripts/fork-mac-sign.mjs --unsigned <tar> --out <dir>\n");
     process.exit(2);
   }
   const log = (message) => process.stderr.write(`[fork-mac-sign] ${message}\n`);
@@ -234,7 +232,7 @@ if (isMainModule(import.meta.url)) {
   mkdirSync(outDir, { recursive: true });
   const release = mkdtempSync(path.join(outDir, "mac-unsigned-"));
   process.on("exit", () => rmSync(release, { recursive: true, force: true }));
-  const unpack = ["-I", "zstd -d", "-xf", path.resolve(args.unsigned), "-C", release];
+  const unpack = ["-xf", path.resolve(args.unsigned), "-C", release];
   stepRunner({ timer, log })("unpack", "tar", unpack);
   await signAndPack({ root: gitRoot(), release, outDir, timer, log });
   process.stderr.write(`${timer.table()}\n`);
