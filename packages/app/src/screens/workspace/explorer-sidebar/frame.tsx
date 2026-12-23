@@ -42,7 +42,7 @@ function ExplorerFrameBase({
     });
     return () => cancelIdleCallback(task);
   }, [overlay, previewReady]);
-  const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
+  const active = isWorkspaceActive && (overlay ? settledOpen || requested : dockOpen);
   const resizeEnabled = isWorkspaceActive && dockOpen && !reader;
   const { gesture, gestureRef } = useCloseFileExplorerGesture(isWorkspaceActive && overlay);
   const resize = useWorkspaceLayoutStore((state) => state.resizeExplorerSidebar);
