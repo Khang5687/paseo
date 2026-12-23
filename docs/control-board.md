@@ -23,7 +23,8 @@ The board keeps four promises; every part below follows them:
 ## What is on it
 
 - **Big area.** The chat in focus: its crumb, host, question lamps, how long it has waited, its
-  permission boxes, the commands sentence, or the "asks in its reply" line with a lit Open chat.
+  permission boxes, its [commands](#act-where-the-wait-is), or the "asks in its reply" line with a
+  lit Open chat.
   Then one card per open ❓ question: the agent's pick on a lit Take pick key, or your own words
   and Set. An answered card folds to one green line with Change.
 - **Footer of the big area.** All picks (this chat), All picks, all chats (a 1 s hold, so a brush
@@ -173,9 +174,20 @@ failed ones. The READY count opens all of them.
 
 ## Act where the wait is
 
-A chat in focus that waits only on commands (no question, no permission) shows each command as a
-big Run key under its crumb (`bigRunCommands` in `todos.ts`). Run opens the same Run card as To do;
-a command whose last run failed shows Run again. The running script on the strip is a key: it
+A chat in focus that waits only on commands (no question, no permission) shows each to-do as a card
+under its crumb (`CommandCard`, `bigCommandTodos` in `todos.ts`): the item's sentence in full, then
+its [steps](owner-todos.md#what-a-command-is-for) with what each does, its machine and "needs your
+password", then Skip and Done. A C-number alone says nothing, so it is only in the small line.
+
+- **One lit key in the big area:** Run on the first step not run yet, over all the chat's to-dos.
+  Every other key is quiet and works. The street gives that step its room, as it does a question.
+- **No words from the agent:** the step shows the command's first line, Open chat is lit and Run is
+  quiet. With the chat already beside the card it is Show command. The board does this also for asks
+  older than titles, where Needs you lights Run: here he decides without the chat in sight.
+- **A step that ran** shows a tick, and one whose last run failed shows Run again.
+- **Skip opens in place of the steps**, so its reasons are in sight on a short card.
+
+Run opens the same Run card as To do. The running script on the strip is a key: it
 opens the script's log in the big area (progress, start time, summary, log path and the last
 output). A script that ends while open says so instead of closing. No Stop key here either.
 
@@ -208,9 +220,10 @@ a script from its chat.
 ## To do
 
 The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
-[old](owner-todos.md#old-asks) ones last, which never get the big Run key. A row has
-the item, its host and chat, the first command's first line, and Run keys, one per command. Run
-keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
+[old](owner-todos.md#old-asks) ones last, in a closed "Older (4)" group that the block's number
+leaves out and the big area never shows. A row has the item, its host and chat, what the next
+command does, and its keys in one line: beside the text where there is room (a tall iPad), else
+under it. Run on the next step is lit once the agent said what it does. Run keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
 that ticks a row off. Skip shows on rows that name a command and opens its reasons
 [inside the row](owner-todos.md#skip). Done is always there.
 
@@ -467,7 +480,7 @@ on the page record as `screen_board`.
   the split's limits), `projects.test.ts` (membership by host and project id), `alert.test.ts` (which waits
   count as a new ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking
   and merging windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run,
-  when the big Run key shows), and the startup cases in
+  which to-dos and which lit step the big area shows), and the startup cases in
   `navigation/host-runtime-bootstrap.test.ts`. The street, in `scene/`: `street-model.test.ts`
   (0, 1, 15 and 100 projects against the board's counts, spots, seats, signs, what is sent),
   `street-size.test.ts` (when it makes room, his own size wins), `street-crew.test.ts` (managers,
@@ -485,6 +498,11 @@ on the page record as `screen_board`.
   project and its project page and back, one SEND. At 390×844 by tapping: the finished count
   opens READY, Mark read removes the row, a project opens, its project page's Back returns to
   the same chat with the typed answer.
+- Commands, e2e: `control-board-commands.spec.ts`. A chat with three commands, one with a long
+  sentence and one command, and one whose agent gave no words: at 1180×820 and 820×1180 with the
+  street on, the lit key is in view with no scroll. Then a clean run ticks its step, Open chat and
+  Show command, and Skip. At 390×844 by tapping: Run and Done. A chat 8 days old: its item is in the
+  closed Older group, opened it has its age and keys.
 - Chat beside the question, e2e: the describes in the same spec, each opening the chat with Open
   chat. 1180×820: a picture, a file and the changes open in the chat's half while the question is
   answered, Next chat moves both sides, the chat's own composer answers, Mark read, Close, SEND;

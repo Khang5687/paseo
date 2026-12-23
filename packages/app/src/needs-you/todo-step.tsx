@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Check from "lucide-react-native/icons/check";
@@ -12,41 +12,51 @@ import type { RunnableCommand } from "./todo-runs";
 
 const RanCheck = withUnistyles(Check, (theme) => ({ color: theme.colors.statusSuccess }));
 
-/** What the command does. */
-export function StepTitle({ step }: { step: CommandStep }): ReactElement {
+/** What the command does. `style` is for a screen with its own colours, here and below. */
+export function StepTitle({
+  step,
+  style,
+}: {
+  step: CommandStep;
+  style?: StyleProp<TextStyle>;
+}): ReactElement {
   const { t } = useTranslation();
   let text = t("needsYou.todos.unsaid");
   if (step.title.kind === "said") text = step.title.text;
   if (step.title.kind === "unknown") text = step.command.label;
-  return <Text style={styles.title}>{text}</Text>;
+  return <Text style={[styles.title, style]}>{text}</Text>;
 }
 
 /** The small line: its C-number, the machine it runs on, and whether it asks for his password. */
 export function StepMeta({
   step,
   scope,
+  style,
 }: {
   step: CommandStep;
   scope: CodeRunScope;
+  style?: StyleProp<TextStyle>;
 }): ReactElement {
-  if (step.run) return <RunStepMeta step={step} run={step.run} scope={scope} />;
-  return <Text style={styles.meta}>{step.command.label}</Text>;
+  if (step.run) return <RunStepMeta step={step} run={step.run} scope={scope} style={style} />;
+  return <Text style={[styles.meta, style]}>{step.command.label}</Text>;
 }
 
 function RunStepMeta({
   step,
   run,
   scope,
+  style,
 }: {
   step: CommandStep;
   run: RunnableCommand;
   scope: CodeRunScope;
+  style: StyleProp<TextStyle>;
 }): ReactElement {
   const { t } = useTranslation();
   const host = useTargetHostLabel(useCodeRunTarget(scope, run.request));
   const parts = [step.command.label, t("needsYou.todos.runsOn", { host })];
   if (step.needsPassword) parts.push(t("needsYou.todos.needsPassword"));
-  return <Text style={styles.meta}>{parts.join(" · ")}</Text>;
+  return <Text style={[styles.meta, style]}>{parts.join(" · ")}</Text>;
 }
 
 function useTargetHostLabel(target: CodeRunTarget): string {
@@ -58,9 +68,17 @@ function useTargetHostLabel(target: CodeRunTarget): string {
 }
 
 /** "1." before a step, a tick once it ran. */
-export function StepMark({ number, ran }: { number: number; ran: boolean }): ReactElement {
+export function StepMark({
+  number,
+  ran,
+  style,
+}: {
+  number: number;
+  ran: boolean;
+  style?: StyleProp<TextStyle>;
+}): ReactElement {
   const { t } = useTranslation();
-  if (!ran) return <Text style={[styles.mark, styles.number]}>{`${number}.`}</Text>;
+  if (!ran) return <Text style={[styles.mark, styles.number, style]}>{`${number}.`}</Text>;
   return (
     <View
       style={styles.mark}

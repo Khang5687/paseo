@@ -33,6 +33,7 @@ import {
 import { useAppSettings } from "@/hooks/use-settings";
 import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
+import { firstAndMore } from "@/needs-you/command-steps";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { isQuestionAnswered } from "@/questions/answer-message";
@@ -58,6 +59,7 @@ import type { CatchUpCounts, CatchUpKind } from "./catch-up";
 import { CatchUpLine } from "./catch-up-line";
 import { BoardChatPhone, BoardChatSplit, SheetQuestion } from "./chat-layout";
 import type { BoardChatTarget } from "./chat-side";
+import { CommandCard } from "./command-card";
 import { releaseBoardAudio, setBoardFeedbackSettings } from "./feedback";
 import { SegmentGauge, useBoardGauges } from "./gauge";
 import type { BoardGauge } from "./gauges";
@@ -111,7 +113,7 @@ import { BoardSettingsPanel } from "./settings-panel";
 import { useAskRoom, type AskRoomRefs } from "./scene/ask-room";
 import { StreetStack } from "./scene/street-stack";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
-import { bigRunCommands, buildBoardTodos, type BigRun, type BoardTodo } from "./todos";
+import { bigCommandTodos, buildBoardTodos, type BigTodo, type BoardTodo } from "./todos";
 import { describeAsk, describeQuestionBar } from "./question-bar";
 import { SendFailureNote } from "./send-failure-note";
 import { useBoardChats } from "./use-board-chats";
@@ -239,7 +241,7 @@ function findTodoRun(view: BoardView, todos: readonly BoardTodo[]) {
   const todo = todos.find(
     (entry) =>
       entry.row.key === view.key &&
-      entry.commands.some((command) => command.command.label === view.label),
+      entry.steps.some((step) => step.run && step.command.label === view.label),
   );
   return todo ? { todo, label: view.label } : null;
 }
@@ -1153,12 +1155,15 @@ function IdleView({
 function findFirstAsk(
   chat: NeedsYouChat,
   questions: readonly BoardQuestion[],
-  bigRuns: readonly BigRun[],
+  bigTodos: readonly BigTodo[],
   answerFor: AnswerFor,
 ): string | null {
   if (chat.permissions.length > 0) return chat.permissions[0].key;
-  if (bigRuns.length > 0) return `${chat.key} runs`;
-  if (questions.length === 0) return chat.waitingCommands.length > 0 ? null : `${chat.key} chat`;
+  if (questions.length === 0 && chat.waitingCommands.length > 0) {
+    const lit = bigTodos.find((big) => big.lit !== null)?.lit;
+    return lit ? `${chat.key} ${lit}` : null;
+  }
+  if (questions.length === 0) return `${chat.key} chat`;
   const open = questions.find(
     (entry) => !isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)),
   );
@@ -1209,8 +1214,8 @@ function RoundView({
     isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)),
   ).length;
   const handleOpenChat = useCallback(() => openRoundChat(chat), [chat]);
-  const bigRuns = useMemo(() => bigRunCommands(chat, todos), [chat, todos]);
-  const askKey = findFirstAsk(chat, questions, bigRuns, answerFor);
+  const bigTodos = useMemo(() => bigCommandTodos(chat, todos), [chat, todos]);
+  const askKey = findFirstAsk(chat, questions, bigTodos, answerFor);
   const room = useAskRoom(askKey);
   const body = (
     <RoundBody
@@ -1221,7 +1226,7 @@ function RoundView({
       chat={chat}
       questions={questions}
       answerFor={answerFor}
-      bigRuns={bigRuns}
+      bigTodos={bigTodos}
       onOpenChat={chatOpen ? null : handleOpenChat}
     />
   );
@@ -1329,24 +1334,6 @@ function takePicks(picks: readonly PickToTake[]): void {
   });
 }
 
-/** The Run key, big, for a chat that waits only on a command; the run opens in the big area. */
-function BigRunKey({ run }: { run: BigRun }): ReactElement {
-  const { t } = useTranslation();
-  const handlePress = useCallback(
-    () => runTodo({ key: run.todo.row.key, label: run.label }),
-    [run.label, run.todo.row.key],
-  );
-  return (
-    <Key
-      label={t(run.failed ? "board.runAgain" : "board.runCommand", { command: run.label })}
-      tone="lit"
-      onPress={handlePress}
-      style={styles.bigRun}
-      testID={`board-big-run-${run.label}`}
-    />
-  );
-}
-
 function RoundBody({
   room,
   askKey,
@@ -1355,7 +1342,7 @@ function RoundBody({
   chat,
   questions,
   answerFor,
-  bigRuns,
+  bigTodos,
   onOpenChat,
 }: {
   /** Tells the street how much of this has to show. */
@@ -1367,7 +1354,7 @@ function RoundBody({
   chat: NeedsYouChat;
   questions: ReturnType<typeof listBoardQuestions>;
   answerFor: AnswerFor;
-  bigRuns: readonly BigRun[];
+  bigTodos: readonly BigTodo[];
   /** Null while the chat already shows beside the question. */
   onOpenChat: (() => void) | null;
 }): ReactElement {
@@ -1395,25 +1382,23 @@ function RoundBody({
           </ScopedTheme>
         </View>
       ))}
-      {chat.waitingCommands.length > 0 ? (
+      {chat.waitingCommands.length > 0 && bigTodos.length === 0 ? (
         <Text style={[styles.notice, phone ? styles.noticePhone : null]}>
-          {t(bigRuns.length > 0 ? "board.commandsWaitingHere" : "needsYou.commandsWaiting", {
-            commands: chat.waitingCommands.join(", "),
+          {t("needsYou.commandsWaiting", {
+            commands: firstAndMore(t, chat.waitingCommandNames ?? chat.waitingCommands),
           })}
         </Text>
       ) : null}
-      {bigRuns.length > 0 ? (
-        <View
-          ref={askRef(`${chat.key} runs`)}
-          style={styles.bigRuns}
-          testID="board-big-runs"
-          collapsable={false}
-        >
-          {bigRuns.map((run) => (
-            <BigRunKey key={run.label} run={run} />
-          ))}
-        </View>
-      ) : null}
+      {bigTodos.map((big) => (
+        <CommandCard
+          key={big.todo.row.key}
+          big={big}
+          phone={phone}
+          ask={room.ask}
+          onOpenChat={onOpenChat}
+          onRun={runTodo}
+        />
+      ))}
       {!hasCards && chat.waitingCommands.length === 0 ? (
         <View ref={askRef(`${chat.key} chat`)} style={styles.proseAsk} collapsable={false}>
           <Text style={[styles.notice, phone ? styles.noticePhone : null]}>
@@ -2034,16 +2019,6 @@ const styles = StyleSheet.create((theme) => ({
     lineHeight: 17,
     fontWeight: "700",
     textShadow: `0 0 6px ${BOARD.lcdGlow}`,
-  },
-  bigRuns: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 12,
-    paddingHorizontal: 6,
-  },
-  bigRun: {
-    minHeight: 72,
-    minWidth: 220,
   },
   big: {
     paddingTop: 20,

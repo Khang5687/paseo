@@ -3470,7 +3470,6 @@ export const ptBR: TranslationResources = {
     scriptEnded: "Este script terminou. O log continua no chat.",
     runCommand: "Executar {{command}}",
     runAgain: "Executar {{command}} de novo",
-    commandsWaitingHere: "Esperando você executar {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · página do projeto",

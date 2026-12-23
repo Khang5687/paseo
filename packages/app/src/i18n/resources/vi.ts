@@ -3457,7 +3457,6 @@ export const vi: TranslationResources = {
     scriptEnded: "Script này đã xong. Nhật ký vẫn ở trong cuộc trò chuyện.",
     runCommand: "Chạy {{command}}",
     runAgain: "Chạy lại {{command}}",
-    commandsWaitingHere: "Đang chờ bạn chạy {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · trang dự án",

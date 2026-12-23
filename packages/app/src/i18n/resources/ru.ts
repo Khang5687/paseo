@@ -3538,7 +3538,6 @@ export const ru: TranslationResources = {
     scriptEnded: "Скрипт завершён. Журнал остаётся в его чате.",
     runCommand: "Запустить {{command}}",
     runAgain: "Запустить {{command}} снова",
-    commandsWaitingHere: "Ждёт, когда вы запустите {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · страница проекта",

@@ -3,6 +3,15 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { refuseNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { createSmallAssistantPng } from "../support/helpers/assistant-images";
+import {
+  boardButton,
+  expectNoKeyInKey,
+  expectStreetLive,
+  focusChat,
+  openBoard,
+  pickGraphics,
+  press,
+} from "../support/helpers/control-board";
 import { expect, test, type Page } from "../support/fixtures";
 import {
   openAgentRoute,
@@ -64,26 +73,6 @@ async function seedTwoWaitingChats(prefix: string): Promise<Seeded> {
   await alpha.client.waitForFinish(alpha.agentId, 30_000);
   await beta.client.waitForFinish(beta.agentId, 30_000);
   return { alpha, beta };
-}
-
-function press(locator: Locator, tap: boolean): Promise<void> {
-  return tap ? locator.tap() : locator.click();
-}
-
-/** A key inside a key is invalid HTML. React says so in development builds only; the page always can. */
-async function expectNoKeyInKey(page: Page): Promise<void> {
-  await expect(page.getByTestId("board-screen").locator("button button")).toHaveCount(0);
-}
-
-/** Brings a chat into the big area: it is there already, or its Next up row focuses it. */
-async function focusChat(page: Page, chat: MockAgentWorkspace, tap: boolean): Promise<Locator> {
-  const big = page.getByTestId(`board-chat-${chat.workspaceId}`);
-  const row = page.getByTestId(`board-next-${chat.workspaceId}`);
-  await expect(big.or(row)).toBeVisible({ timeout: 30_000 });
-  if (!(await big.isVisible())) await press(row, tap);
-  await expect(big).toBeVisible();
-  await expectNoKeyInKey(page);
-  return big;
 }
 
 /** On a phone the big area is above the list: a tapped row has to bring him up to its chat. */
@@ -189,18 +178,6 @@ function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
   });
 }
 
-async function openBoard(page: Page, from: MockAgentWorkspace): Promise<void> {
-  await openAgentRoute(page, from);
-  await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
-  await boardButton(page).click();
-  await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
-}
-
-/** The Board button in the sidebar's bottom bar: the phone's pill or the desktop footer. */
-function boardButton(page: Page): Locator {
-  return page.locator('[data-testid="sidebar-board"]:visible');
-}
-
 async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<void> {
   await openAgentRoute(page, from);
   // The menu button works once the chat has loaded; a tap during the spinner is lost.
@@ -208,19 +185,6 @@ async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<v
   await page.getByRole("button", { name: "Open menu", exact: true }).tap();
   await boardButton(page).tap();
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
-}
-
-/** The street (docs/control-board.md, "The street"). Auto leaves it off on a runner's software GPU. */
-async function pickGraphics(page: Page, level: "low" | "off", tap: boolean): Promise<void> {
-  await press(page.getByTestId("board-settings-key"), tap);
-  await press(page.getByTestId(`board-settings-graphics-${level}`), tap);
-  await press(page.getByTestId("board-settings-close"), tap);
-}
-
-async function expectStreetLive(page: Page): Promise<void> {
-  await expect(page.getByTestId("board-scene-view")).toHaveCSS("opacity", "1", {
-    timeout: 60_000,
-  });
 }
 
 async function expectNoStreet(page: Page): Promise<void> {
@@ -354,9 +318,9 @@ test.describe("iPad landscape", () => {
       await openBoard(page, idle);
       const todos = page.getByTestId("board-todos");
       await expect(todos).toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
-      // The row with a command comes first and shows it.
+      // The row with a command comes first and says what it does.
       await expect(todos.locator('[data-testid^="board-todo-row-"]').first()).toContainText(
-        "echo hello-from-board",
+        "C1 · prints a hello line",
       );
 
       await todos.getByTestId(/^board-todo-run-.+-C1$/).click();

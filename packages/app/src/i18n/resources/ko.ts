@@ -3453,7 +3453,6 @@ export const ko: TranslationResources = {
     scriptEnded: "이 스크립트는 끝났습니다. 로그는 채팅에 남아 있습니다.",
     runCommand: "{{command}} 실행",
     runAgain: "{{command}} 다시 실행",
-    commandsWaitingHere: "{{commands}} 실행을 기다립니다.",
   },
   projectPage: {
     title: "{{project}} · 프로젝트 페이지",

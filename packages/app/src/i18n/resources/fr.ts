@@ -3523,7 +3523,6 @@ export const fr: TranslationResources = {
     scriptEnded: "Ce script est terminé. Son journal reste dans sa discussion.",
     runCommand: "Lancer {{command}}",
     runAgain: "Relancer {{command}}",
-    commandsWaitingHere: "Attend que vous lanciez {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · page du projet",

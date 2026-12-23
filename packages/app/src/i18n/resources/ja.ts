@@ -3456,7 +3456,6 @@ export const ja: TranslationResources = {
     scriptEnded: "このスクリプトは終了しました。ログはチャットに残ります。",
     runCommand: "{{command}} を実行",
     runAgain: "{{command}} を再実行",
-    commandsWaitingHere: "{{commands}} の実行を待っています。",
   },
   projectPage: {
     title: "{{project}} · プロジェクトページ",
