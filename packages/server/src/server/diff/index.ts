@@ -27,6 +27,7 @@ import {
   type Compare,
   type Comparison,
   type ComparisonRevisions,
+  type ListedFile,
 } from "./git.js";
 import { DiffDependencyObserver, type DiffDependencySubscription } from "./dependencies.js";
 
@@ -139,6 +140,7 @@ export class DiffSubscriptions {
       compare.mergeBase,
       compare.ignoreWhitespace,
       compare.highlight,
+      compare.firstScreenOnly === true,
     ]);
     let target = this.targets.get(key);
     if (!target) {
@@ -289,7 +291,12 @@ export class DiffSubscriptions {
     await setImmediate();
   }
   private async replay(target: Target, listener: Listener): Promise<void> {
-    const entries = target.entries.map((entry) => ({ ...entry, body: entry.content !== "binary" }));
+    const entries = target.entries.map((entry) => ({
+      ...entry,
+      body: target.compare.firstScreenOnly
+        ? target.cache.has(entry.path)
+        : entry.content !== "binary",
+    }));
     await listener.emit({
       opcode: DiffOpcode.Begin,
       slot: 0,
@@ -343,11 +350,17 @@ export class DiffSubscriptions {
           mergeBaseSha: comparison.mergeBaseSha,
         };
         const tooManyFiles = comparison.files.length > 10000;
+        const wanted = target.compare.firstScreenOnly
+          ? firstScreen(comparison.sendOrder, target.cache)
+          : comparison.sendOrder;
+        const wantedPaths = new Set(wanted.map((file) => file.entry.path));
         const entries = comparison.files.map((file) => ({
           ...file.entry,
-          body: tooManyFiles
-            ? file.entry.content === "text"
-            : needsBody(target, file.entry, file.identity),
+          body:
+            wantedPaths.has(file.entry.path) &&
+            (tooManyFiles
+              ? file.entry.content === "text"
+              : needsBody(target, file.entry, file.identity)),
         }));
         await this.emit(target, {
           opcode: DiffOpcode.Begin,
@@ -361,7 +374,7 @@ export class DiffSubscriptions {
         const cache = new Map<string, RecordCache>();
         const omitted: string[] = [];
         const state = { cache, omitted, total: 0 };
-        const records = this.readBodies(target, comparison, entries, state);
+        const records = this.readBodies(target, comparison, wanted, entries, state);
         for await (const files of packBodies(records, revision)) {
           if (isInterrupted(target)) break;
           await this.emit(target, { opcode: DiffOpcode.Bodies, slot: 0, revision, files });
@@ -416,6 +429,7 @@ export class DiffSubscriptions {
   private async *readBodies(
     target: Target,
     comparison: Comparison,
+    wanted: ListedFile[],
     entries: DiffEntry[],
     state: { cache: Map<string, RecordCache>; omitted: string[]; total: number },
   ): AsyncGenerator<DiffBody> {
@@ -427,7 +441,7 @@ export class DiffSubscriptions {
       new Set(entries.filter((entry) => entry.body).map((entry) => entry.path)),
     );
     const entriesByPath = new Map(entries.map((entry) => [entry.path, entry]));
-    for (const file of comparison.sendOrder) {
+    for (const file of wanted) {
       if (isInterrupted(target)) return;
       const entry = entriesByPath.get(file.entry.path);
       if (!entry || entry.content === "binary") continue;
@@ -470,6 +484,27 @@ function isInterrupted(target: Target): boolean {
 }
 function exceedsBudget(total: number, bytes: number): boolean {
   return total + bytes > TOTAL_DIFF_MAX_BYTES;
+}
+/** Changed lines that fill the screen of a phone or tablet, with the lines around them left out. */
+const FIRST_SCREEN_LINES = 40;
+/** The title and range of a file take room too. */
+const FILE_HEADER_LINES = 2;
+/** A longer file is not worth its bytes to a reader who may never open the diff. */
+const FIRST_SCREEN_FILE_MAX_LINES = 500;
+
+/**
+ * The files a reader sees before scrolling. One that was sent stays, also once it has moved further
+ * down: the reader keeps its lines, so they have to stay current.
+ */
+function firstScreen(files: ListedFile[], sent: { has(path: string): boolean }): ListedFile[] {
+  let lines = 0;
+  return files.filter(({ entry }) => {
+    const changed = entry.additions + entry.deletions;
+    const isOnScreen = lines < FIRST_SCREEN_LINES && changed <= FIRST_SCREEN_FILE_MAX_LINES;
+    // Nothing after a file that is left out is on screen with what is before it.
+    lines = isOnScreen ? lines + changed + FILE_HEADER_LINES : Infinity;
+    return isOnScreen || sent.has(entry.path);
+  });
 }
 function needsBody(target: Target, entry: DiffEntry, identity: string): boolean {
   return (

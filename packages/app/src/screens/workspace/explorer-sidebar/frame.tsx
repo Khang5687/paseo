@@ -62,7 +62,7 @@ function ExplorerFrameBase({
     onResize,
   });
   return (
-    <RetainedPanelActivity active={active}>
+    <RetainedPanelActivity active={active} opensNext={isWorkspaceActive && overlay && previewReady}>
       <FileExplorerCloseGestureContext value={gestureRef}>
         <MobilePanelOverlay
           panel="file-explorer"

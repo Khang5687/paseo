@@ -22,14 +22,7 @@ export function shareCheckoutDiff(previous: unknown, incoming: unknown): DiffPay
   const next = incoming as DiffPayload;
   const old = previous as DiffPayload | undefined;
   if (!old || old === next) return next;
-  // A new subscription announces its entries before the bodies arrive. That is
-  // progress on the first load only: once a diff has settled it stays on screen
-  // until the next revision commits, so an unchanged diff never repaints. A load
-  // that starts over (the files changed, the connection came back) likewise
-  // waits until it has every file the old one showed.
-  if (isLoadingSnapshot(next) && (!isLoadingSnapshot(old) || wouldHideArrivedFile(old, next))) {
-    return old;
-  }
+  if (keepsShowing(old, next)) return old;
   const files = retainDiffFiles(old.files, next.files);
   const error = replaceEqualDeep(old.error, next.error);
   return files === old.files &&
@@ -40,6 +33,34 @@ export function shareCheckoutDiff(previous: unknown, incoming: unknown): DiffPay
     old.diffTooLarge === next.diffTooLarge
     ? old
     : { ...next, files, error };
+}
+
+/**
+ * A new subscription announces its entries before the bodies arrive. That is progress on the first
+ * load only: once a diff has settled it stays on screen until the next revision commits, so an
+ * unchanged diff never repaints. A load that starts over (the files changed, the connection came
+ * back) likewise waits until it has every file the old one showed. For a closed panel there is
+ * nothing to repaint, so there a settled diff that is out of date goes at once.
+ */
+function keepsShowing(old: DiffPayload, next: DiffPayload): boolean {
+  if (!isLoadingSnapshot(next)) return false;
+  if (isLoadingSnapshot(old)) return wouldHideArrivedFile(old, next);
+  return !next.isFirstScreenOnly || !isOutdated(old, next);
+}
+
+/** Whether the list, or a file that is here, says something else than a settled diff. */
+function isOutdated(settled: DiffPayload, ahead: DiffPayload): boolean {
+  return (
+    settled.files.length !== ahead.files.length ||
+    ahead.files.some((file, index) => {
+      const old = settled.files[index]!;
+      return file.isArriving
+        ? old.path !== file.path ||
+            old.additions !== file.additions ||
+            old.deletions !== file.deletions
+        : !equalFile(old, file);
+    })
+  );
 }
 
 function isLoadingSnapshot(payload: DiffPayload): boolean {
