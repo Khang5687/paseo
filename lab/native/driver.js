@@ -136,7 +136,7 @@ function diffArrived(root, until) {
   if (!until.listedAt && changed(root.current, listed)) until.listedAt = performance.now();
   const before = until.files;
   changed(root.current, ({ memoizedProps: props }) => {
-    if (!props || !Array.isArray(props.files) || !("collapsedFilePaths" in props) || !("focusPath" in props))
+    if (!props || !Array.isArray(props.files) || !("collapsedFilePaths" in props) || !("mode" in props))
       return false;
     until.files = props.files;
     return true;

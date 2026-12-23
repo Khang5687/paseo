@@ -188,6 +188,17 @@ async function session(variant, count) {
     await ask("quiet", { ms: 500 });
   };
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
+  if (process.env.LABEL.includes("arrive")) {
+    for (let time = 0; time < 4; time += 1)
+      await attempt(variant, "changes", async () => {
+        await launch();
+        await sleep(6000);
+        await measure("changes", { testID: "workspace-explorer-toggle", until: { diff: true } });
+        if (time > 0) return;
+        writeFileSync(`${out}/${variant}-changes.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+      });
+    return;
+  }
   // Real fingers: the driver's own press never sends touch events.
   if (process.env.LABEL.includes("touch")) {
     const scale = 210 / 160;
