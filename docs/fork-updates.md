@@ -56,7 +56,8 @@ When native code changed, the compilers run again, on GitHub: the `apk` job for 
 - **What is kept, iPhone.** `node_modules`, the generated `ios/` folder, Xcode's derived data and compilation cache, and CocoaPods' downloads. Xcode looks at a file's time, and a checkout makes every file new, so `restore` gives the files that are still the same their old time back.
 - **Where.** As artifacts of the run, 1.5 to 2.7 GB, for 30 days. The repo's 10 GB of Actions caches belong to the check. Only a run of the fork's own `main` is read, so no pull request can put compiled code into an app.
 - **Files git tracks are never kept.** Unpacking them would put an old commit's files over the checkout; `fork-kept.mjs` refuses.
-- **No Mac.** GitHub sometimes has none for minutes, looks again only every 5, and after 15 the job fails. So the `again` job starts the run anew when its Mac job still waits after 90 seconds, up to 6 times. When a newer build waits already, it only stops this one.
+- **No Mac.** GitHub sometimes has none for minutes, looks again only every 5, and after 15 the job fails. So `scripts/fork-ios-again.mjs` starts the run anew when its Mac job still waits after 90 seconds, up to 6 times. When a newer build waits already, it only stops this one.
+- **A failed iPhone build** starts once more without the kept folders, in case they are the reason: a file the pods write outside them once was.
 - **R8 is what stays.** It reads the whole app every time: 3 of the APK's 12 minutes.
 
 ## Built before you ask
