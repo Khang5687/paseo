@@ -1,0 +1,5 @@
+{
+  "pr": 441,
+  "title": "perf(app): parse the saved settings once, not once per component",
+  "tests": ["packages/app/src/hooks/use-settings/index.browser.test.tsx"]
+}
