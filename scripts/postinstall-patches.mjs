@@ -174,6 +174,12 @@ const patchedPackages = [
     nodeModulesPath: "node_modules/mermaid",
     patchPrefix: "mermaid+",
   },
+  // useTranslation subscribed again on every render and copied the i18n instance into every
+  // component. Remove when the app uses react-i18next 18, which fixed both.
+  {
+    nodeModulesPath: "node_modules/react-i18next",
+    patchPrefix: "react-i18next+",
+  },
   // Windows installer: the NSIS check for a running app counted a single matching process as none
   // in Windows PowerShell 5.1, so a silent update installed over the running app and failed
   // (getpaseo/paseo#13138). Wraps the process query in @(...).
