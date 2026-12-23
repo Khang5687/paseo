@@ -188,6 +188,66 @@ async function session(variant, count) {
     await ask("quiet", { ms: 500 });
   };
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
+  if (process.env.LABEL.includes("typing")) {
+    const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
+    const letters = "thequickbrownfox";
+    const type = (part, workspaceId) =>
+      attempt(variant, part, async () => {
+        await ask("go", { serverId, workspaceId });
+        await sleep(5000);
+        const box = await ask("where", { testID: "message-input-root" });
+        shell(`input tap ${Math.round((box.x + box.width / 2) * 1.3125)} ${Math.round((box.y + 20) * 1.3125)}`);
+        await sleep(2500);
+        shell(`dumpsys gfxinfo ${APP} reset`);
+        const before = threads();
+        const typing = ask("typed", { ms: 15_000, count });
+        const start = performance.now();
+        for (const letter of letters) shell(`input text ${letter}`);
+        const took = performance.now() - start;
+        const js = await typing;
+        const after = threads();
+        const info = shell(`dumpsys gfxinfo ${APP}`);
+        const read = (label) => Number(new RegExp(`${label}: (\\d+)`).exec(info)?.[1] ?? NaN);
+        const cpu = Object.fromEntries(
+          Object.entries(after)
+            .map(([name, ms]) => [name, ms - (before[name] ?? 0)])
+            .filter(([, ms]) => ms >= 30),
+        );
+        const frames = {
+          all: read("Total frames rendered"),
+          p50: read("50th percentile"),
+          p90: read("90th percentile"),
+          p99: read("99th percentile"),
+        };
+        record(variant, part, { took, js, frames, cpu });
+        const { react, ...plain } = js;
+        console.log(variant, part, JSON.stringify({ took, js: plain, frames, cpu }));
+        const picture = execFileSync("adb", ["exec-out", "screencap", "-p"]);
+        writeFileSync(`${out}/${variant}-${part}.png`, picture);
+        shell("input keyevent BACK");
+      });
+    await type("type-idle", home.workspaceId);
+    await type("type-long", big.workspaceId);
+    const client = new DaemonClient({
+      url: "ws://127.0.0.1:6812/ws",
+      clientId: `speed-${Date.now()}`,
+      clientType: "cli",
+      appVersion: "0.99.0",
+      reconnect: { enabled: false },
+    });
+    await client.connect();
+    try {
+      await Promise.all(
+        world.streaming.map((id) => client.sendAgentMessage(id, "Keep going until I stop you.")),
+      );
+      await type("type-streams", chats[7].workspaceId);
+      await type("type-in-stream", world.streams[0].workspaceId);
+    } finally {
+      await Promise.all(world.streaming.map((id) => client.cancelAgent(id).catch(() => {})));
+      await client.close();
+    }
+    return;
+  }
   if (process.env.LABEL.includes("arrive")) {
     for (let time = 0; time < 4; time += 1)
       await attempt(variant, "changes", async () => {

@@ -194,8 +194,9 @@ if (!hadLong) {
 await client.waitForFinish(big.agentId, 60_000);
 
 const streaming = [];
+const streams = [];
 for (let n = 0; n < 6; n += 1) {
-  const { agentId } = await chat({
+  const { agentId, workspaceId } = await chat({
     dir: dirs[n + 1],
     title: `Streams ${n}`,
     model: "thirty-minute-stream",
@@ -203,11 +204,12 @@ for (let n = 0; n < 6; n += 1) {
   });
   await client.waitForFinish(agentId, 60_000);
   streaming.push(agentId);
+  streams.push({ agentId, workspaceId });
 }
 
 const serverId = client.getLastServerInfoMessage()?.serverId;
 if (!serverId) throw new Error("the daemon did not say its server id");
-writeFileSync(args.world, JSON.stringify({ serverId, made, big, streaming }, null, 1));
+writeFileSync(args.world, JSON.stringify({ serverId, made, big, streaming, streams }, null, 1));
 console.log(`${made.length} chats, one long chat and ${streaming.length} streams on ${serverId}`);
 await client.close();
 process.exit(0);

@@ -338,6 +338,29 @@ const commands = {
     fired = null;
     return { commits: commits - firstCommit, timers };
   },
+  /** What the script does while letters come in. */
+  typed: async ({ ms, count: counts }) => {
+    counting = counts ? newCounts() : null;
+    const firstCommit = commits;
+    const until = performance.now() + ms;
+    const gaps = [];
+    let last = performance.now();
+    while (last < until) {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      const now = performance.now();
+      gaps.push(now - last);
+      last = now;
+    }
+    const react = counting && summary(counting);
+    counting = null;
+    return {
+      commits: commits - firstCommit,
+      worst: Math.max(...gaps),
+      late: gaps.filter((gap) => gap > 25).length,
+      all: gaps.length,
+      react,
+    };
+  },
   frames: async ({ ms }) => {
     const gaps = [];
     let last = performance.now();
