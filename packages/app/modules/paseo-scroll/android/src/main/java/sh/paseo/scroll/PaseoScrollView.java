@@ -181,6 +181,7 @@ final class PaseoScrollView extends ReactScrollView {
       int oldRight,
       int oldBottom) {
     if (visibleContentPosition == null) {
+      if (bottom > top) hasLaidOutContent = true;
       super.onLayoutChange(v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom);
       return;
     }
