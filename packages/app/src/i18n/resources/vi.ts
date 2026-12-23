@@ -482,6 +482,10 @@ export const vi: TranslationResources = {
       showDetails: "Xem chi tiết",
       hideDetails: "Ẩn chi tiết",
     },
+    pictureNotFound: {
+      named: "Không tìm thấy ảnh: {{label}}",
+      unnamed: "Không tìm thấy ảnh",
+    },
   },
   agentPanel: {
     states: {

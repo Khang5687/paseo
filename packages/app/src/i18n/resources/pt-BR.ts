@@ -485,6 +485,10 @@ export const ptBR: TranslationResources = {
       showDetails: "Mostrar detalhes",
       hideDetails: "Ocultar detalhes",
     },
+    pictureNotFound: {
+      named: "Imagem não encontrada: {{label}}",
+      unnamed: "Imagem não encontrada",
+    },
   },
   agentPanel: {
     states: {

@@ -480,6 +480,10 @@ export const en = {
       showDetails: "Show details",
       hideDetails: "Hide details",
     },
+    pictureNotFound: {
+      named: "Picture not found: {{label}}",
+      unnamed: "Picture not found",
+    },
   },
   agentPanel: {
     states: {

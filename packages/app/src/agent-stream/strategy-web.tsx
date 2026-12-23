@@ -1664,6 +1664,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       height: "100%",
       overflowX: "hidden",
       overflowY: scrollEnabled ? "auto" : "hidden",
+      // Nothing scrolls sideways here, so a long path or hash breaks instead of leaving the screen.
+      overflowWrap: "anywhere",
       overscrollBehaviorY: "contain",
       // The browser still anchors delayed image growth while following output.
       // Detached reading has one owner: reconcileReadingPosition.

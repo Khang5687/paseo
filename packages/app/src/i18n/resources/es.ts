@@ -487,6 +487,10 @@ export const es: TranslationResources = {
       showDetails: "Mostrar detalles",
       hideDetails: "Ocultar detalles",
     },
+    pictureNotFound: {
+      named: "Imagen no encontrada: {{label}}",
+      unnamed: "Imagen no encontrada",
+    },
   },
   agentPanel: {
     states: {

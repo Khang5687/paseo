@@ -1,6 +1,7 @@
 import type { MarkdownStyle } from "react-native-enriched-markdown";
 import type { Theme } from "@/styles/theme";
 import { isWeb } from "@/constants/platform";
+import { looksAlike } from "@/utils/color";
 
 // iOS Safari needs the prefix to override the gesture host's selection suppression.
 const WEB_CONTAINER = { userSelect: "text", WebkitUserSelect: "text" } as const;
@@ -23,6 +24,8 @@ export function createMarkdownStyles(
     color: muted ? theme.colors.foregroundMuted : theme.colors.foreground,
     ...block,
   };
+  // Zinc's bright accent is white, the color of the words around a link.
+  const underline = looksAlike(theme.colors.accentBright, paragraph.color);
   const heading = (scale: number) => ({
     ...paragraph,
     fontSize: Math.round(fontSize * scale),
@@ -64,10 +67,11 @@ export function createMarkdownStyles(
           caution: { color: theme.colors.statusDanger, backgroundColor: theme.colors.surface2 },
         },
       },
-      link: { color: theme.colors.accentBright, underline: false },
+      link: { color: theme.colors.accentBright, underline },
       linkVariants: {
         "^(?!https?://).+": {
           color: theme.colors.accentBright,
+          ...(underline ? { underline } : null),
         },
       },
       code: {

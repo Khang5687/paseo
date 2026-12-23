@@ -483,6 +483,10 @@ export const ko: TranslationResources = {
       showDetails: "자세히 보기",
       hideDetails: "자세히 숨기기",
     },
+    pictureNotFound: {
+      named: "이미지를 찾을 수 없음: {{label}}",
+      unnamed: "이미지를 찾을 수 없음",
+    },
   },
   agentPanel: {
     states: {
