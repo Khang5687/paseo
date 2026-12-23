@@ -306,6 +306,8 @@ Loop and noise controls:
   `send_agent_prompt` is dropped by archive/delete still receives an undelivered-message receipt.
 
 Permission requests are notification checkpoints, not the end of that subscription. The caller is notified again after a permission response when the child finishes, errors, or requests another permission.
+
+Any agent can answer another agent's request, but never its own: `respond_to_permission` refuses it, and so does `paseo permit` in that agent's shell. The CLI only knows its agent from `PASEO_AGENT_ID`, so there the check is a guard rail, not a boundary.
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
 A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.
 

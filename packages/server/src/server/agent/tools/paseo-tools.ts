@@ -177,6 +177,8 @@ import {
 
 /** Fork (docs/hidden-chats.md): a hidden chat's answer to a visible chat's prompt. */
 const OWNER_ONLY_ANSWER = "Only the owner can answer this";
+const SELF_ANSWER =
+  "An agent cannot answer its own request. The user, or another agent, has to answer it.";
 
 /**
  * The only Paseo tools an ask_agent copy may call: reads. Everything else is refused for copies.
@@ -5026,7 +5028,7 @@ function createToolCatalog(
     {
       title: "Respond to permission",
       description:
-        'Answer an agent\'s open question box or approval prompt, exactly as the user\'s tap would. Get agentId and requestId from list_pending_permissions or a <permission-request> notification. For a question box pass answers: one entry per question, keyed by its header, each a list of chosen option labels (or your own text when the question allows it). For approvals pass response: { behavior: "allow" } or { behavior: "deny", message }, and add selectedActionId to press one of request.actions. Approving runs real actions: only decide what the user asked you to decide, and ask the user when unsure.',
+        'Answer an agent\'s open question box or approval prompt, exactly as the user\'s tap would. Get agentId and requestId from list_pending_permissions or a <permission-request> notification. For a question box pass answers: one entry per question, keyed by its header, each a list of chosen option labels (or your own text when the question allows it). For approvals pass response: { behavior: "allow" } or { behavior: "deny", message }, and add selectedActionId to press one of request.actions. You cannot answer your own request. Approving runs real actions: only decide what the user asked you to decide, and ask the user when unsure.',
       inputSchema: {
         agentId: AGENT_ID_INPUT_SCHEMA,
         requestId: z.string(),
@@ -5042,6 +5044,7 @@ function createToolCatalog(
     },
     async ({ agentId: requestedAgentId, requestId, response, answers }) => {
       const agentId = await resolveToolAgentId(requestedAgentId);
+      if (agentId === callerAgentId) throw new PaseoToolInputError(SELF_ANSWER);
       // Fork (docs/hidden-chats.md): the owner's OK for a visible chat comes from the owner.
       if (callerIsHidden() && !agentStorage.isHiddenFromAgents(agentId)) {
         throw new PaseoToolInputError(OWNER_ONLY_ANSWER);
