@@ -1,7 +1,7 @@
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
-// The extension picks the phone's file; without it the browser gets the web one.
+// @ts-expect-error -- the extension picks the phone's file; without it the browser gets the web one
 import { NearRowsArea } from "./near-rows-area.tsx";
 import { useIsNearRow } from "./near-rows-context";
 import type { SidebarRowPlacement, SidebarSection } from "./types";
@@ -26,7 +26,7 @@ const SECTIONS: SidebarSection[] = [
       kind: "all",
       items: keys.map((key) => ({ key }) as SidebarRowPlacement),
       order: null,
-      listTestID: null,
+      listTestID: "rows",
     },
     body: [],
   },
