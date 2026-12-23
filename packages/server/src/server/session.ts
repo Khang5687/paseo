@@ -207,7 +207,7 @@ import {
   createSocketAgentView,
   HIDDEN_FROM_AGENTS,
   HiddenChatWaits,
-  hiddenAgentInRequest,
+  agentSocketRefusal,
   type SocketAgentView,
 } from "./hidden-chats/session-view.js";
 import type { SpendTracker } from "./spend/tracker.js";
@@ -3554,8 +3554,8 @@ export class Session {
         return;
       }
       // Fork (docs/hidden-chats.md): to an agent, a hidden chat's id names nothing.
-      const hiddenAgentId = hiddenAgentInRequest(msg, this.agentFacingView);
-      if (hiddenAgentId) {
+      const refusal = agentSocketRefusal(msg, this.agentFacingView);
+      if (refusal) {
         const requestId = sessionRequestId(msg);
         if (requestId) {
           this.emit({
@@ -3563,8 +3563,8 @@ export class Session {
             payload: {
               requestId,
               requestType: msg.type,
-              error: `Agent not found: ${hiddenAgentId}`,
-              code: "agent_not_found",
+              error: refusal.error,
+              code: refusal.code,
             },
           });
         }

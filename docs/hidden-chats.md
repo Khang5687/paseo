@@ -45,8 +45,7 @@ chats with `send_agent_prompt` and `ask_agent`, never with `paseo send`.
 - Links are cut: a child of a hidden parent shows no parent, and a label filter on the hidden
   parent's id finds nothing.
 - Agent-facing sockets hear no news about a hidden chat: `agent_update`, `agent_stream` and other
-  unrequested messages naming it are dropped. Replies to the socket's own request pass, so a hidden
-  chat's CLI that starts a subagent still gets its answer.
+  unrequested messages naming it are dropped.
 
 Where it is enforced: tool inputs and outputs in `registerTool` (`agent/tools/paseo-tools.ts`),
 `AgentDirectory`'s `view`, and the session's agent-facing view (`session.ts`, inbound guard and
@@ -62,9 +61,15 @@ copied would leave every reply to a CLI unsent.
 
 ## Hidden chats and their subagents
 
-Everything a hidden chat starts is hidden too: `create_agent`, a create over the socket with its
-`callerAgentId`, and forks of it (Fork, By the way's Make it a chat). A hidden chat sees its hidden
-parent and hidden children, so a hidden family keeps working.
+Everything a hidden chat starts with `create_agent` is hidden too, and so are forks of it (Fork, By
+the way's Make it a chat). A hidden chat sees its hidden parent and hidden children, so a hidden
+family keeps working.
+
+A chat starts hidden only from the owner's app or from a hidden chat's own tools. On an agent-facing
+socket `agentSocketRefusal` (`hidden-chats/session-view.ts`) refuses a create with
+`hiddenFromAgents`, or with a hidden chat as `callerAgentId`, alone or inside
+`workspace.create.request`. So `paseo run` from a hidden chat's shell fails and names the tool to use.
+A new way to create an agent over the socket needs the same check.
 
 ## Owner relay
 

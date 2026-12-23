@@ -2,6 +2,7 @@ import type pino from "pino";
 import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../messages.js";
 import type { AgentManager } from "../agent/agent-manager.js";
+import { OWNER_ONLY } from "./session-view.js";
 
 type HiddenSetRequest = Extract<SessionInboundMessage, { type: "agent.hidden.set.request" }>;
 type DraftsTakeRequest = Extract<
@@ -16,8 +17,6 @@ export interface HiddenChatsSessionDependencies {
   isAgentFacing: () => boolean;
   logger: pino.Logger;
 }
-
-const OWNER_ONLY = "Only the owner's app can do this";
 
 /**
  * The `agent.hidden.*` and `agent.owner_drafts.*` requests of one client session. Fork-only
