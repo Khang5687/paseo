@@ -7,6 +7,8 @@ import {
   type DeviceKeyStore,
 } from "@getpaseo/client";
 
+import { whenLaunched } from "@/native-splash";
+
 export const DEVICE_KEYPAIR_STORAGE_KEY = "@paseo:device-keypair-v1";
 
 export interface DeviceKeyStorage {
@@ -47,6 +49,7 @@ export function createAppDeviceKeyStore(deps: AppDeviceKeyStoreDeps): AppDeviceK
       }
 
       inFlight = (async () => {
+        await whenLaunched;
         const raw = await deps.storage.getItem(storageKey);
         if (raw !== null) {
           const parsed = parseDeviceKeypairJson(raw);

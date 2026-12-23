@@ -8,6 +8,10 @@ export { LaunchScreen } from "./internal/launch-surface";
 // conversation 2-4 s after the JS entry, so a shorter cap cuts in before it paints.
 const CAP_MS = 5_000;
 
+const { promise: launched, resolve: markLaunched } = Promise.withResolvers<void>();
+/** Trial: settles when the first screen is uncovered. */
+export const whenLaunched = launched;
+
 let controller: NativeSplashController | null = null;
 let releaseLaunch: (() => void) | null = null;
 
@@ -21,7 +25,10 @@ export function keepNativeSplash(): void {
   launchSurface.keep();
   controller = createNativeSplashController(
     {
-      hide: () => launchSurface.leave(),
+      hide: () => {
+        launchSurface.leave();
+        setTimeout(markLaunched, 500);
+      },
       afterNextFrame: (callback) => {
         requestAnimationFrame(() => callback());
       },
