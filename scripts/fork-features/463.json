@@ -1,0 +1,12 @@
+{
+  "pr": 463,
+  "title": "fix: keep a hidden chat's title and id out of asks and other hosts",
+  "tests": [
+    "packages/server/src/server/agent/agent-caller-policy.test.ts",
+    "packages/server/src/server/agent/ask-agent.test.ts",
+    "packages/server/src/server/agent/host-operations/index.test.ts",
+    "packages/server/src/server/connected-hosts/hosts.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts"
+  ],
+  "e2e": []
+}
