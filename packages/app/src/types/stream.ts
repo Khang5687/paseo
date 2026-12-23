@@ -387,13 +387,14 @@ export function upsertUserMessage(
 type UserMessagePresentationPolicy = "existing" | "incoming";
 
 /**
- * The host appended the to-do Run results that waited in the composer to the owner's words
- * (`features.runResultChips`), so the host's text says more than the local copy of the send.
+ * The host appended the run results that waited in the composer to the owner's words
+ * (`features.runResultChips`), so the host's text says more than the local copy of the send. A copy
+ * with no words shows the results this device knew, which can be fewer than the host sent.
  */
 function hostAddedRunResults(existingText: string, incomingText: string): boolean {
   if (existingText === incomingText) return false;
   const { text, runs } = splitTodoRunResults(incomingText);
-  return runs.length > 0 && text.trimEnd() === existingText.trimEnd();
+  return runs.length > 0 && text.trimEnd() === splitTodoRunResults(existingText).text.trimEnd();
 }
 
 interface UserMessageProductionResult {

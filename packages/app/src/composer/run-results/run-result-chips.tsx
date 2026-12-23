@@ -5,32 +5,34 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import type { AgentTodoRunResult } from "@getpaseo/protocol/messages";
+import { todoRunMessage } from "@getpaseo/protocol/owner-todo-commands";
+import { runEnding, runFailed, runTitle } from "@/code-run/run-title";
 import { AdaptiveModalSheet } from "@/components/adaptive-modal-sheet";
 import type { AttachmentEntry } from "@/components/compact-attachments";
 import { CHIP_HEIGHT } from "@/components/compact-attachments/chip";
 import { AttachmentChips } from "@/components/compact-attachments/chips";
 import { isWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
-import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { useSessionStore } from "@/stores/session-store";
+import type { Theme } from "@/styles/theme";
+import { useWaitingRunResults } from "./waiting";
 
-const OkIcon = withUnistyles(SquareTerminal, (theme) => ({ color: theme.colors.statusSuccess }));
-const FailedIcon = withUnistyles(SquareTerminal, (theme) => ({
-  color: theme.colors.statusDanger,
-}));
-const OK_LEAD = { type: "icon", icon: <OkIcon size={16} /> } as const;
-const FAILED_LEAD = { type: "icon", icon: <FailedIcon size={16} /> } as const;
-const NO_RESULTS: readonly AgentTodoRunResult[] = [];
+const RunIcon = withUnistyles(SquareTerminal);
+const okColor = (theme: Theme) => ({ color: theme.colors.statusSuccess });
+const failedColor = (theme: Theme) => ({ color: theme.colors.statusDanger });
+const stoppedColor = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
+const OK_LEAD = { type: "icon", icon: <RunIcon size={16} uniProps={okColor} /> } as const;
+const FAILED_LEAD = { type: "icon", icon: <RunIcon size={16} uniProps={failedColor} /> } as const;
+const STOPPED_LEAD = { type: "icon", icon: <RunIcon size={16} uniProps={stoppedColor} /> } as const;
 /** Half a pixel: layout rounds widths to the pixel grid, so equal widths can differ by that much. */
 const FIT_TOLERANCE = 0.5;
 
 /**
- * The to-do Runs that ended since the owner's last message, as chips above the composer's text
- * (owner decision Q606). They belong to the chat on the host, so every device shows the same ones;
- * the next message from any device carries them and the host clears them. ✕ drops one everywhere.
- * When the full `C41 · exit 0 · output ▸` labels do not fit the line, every chip shortens to
- * `C41 · exit 0`.
+ * The finished Runs that wait for the owner's next message, as chips above the composer's text
+ * (owner decision Q606): a to-do's command by itself, any other once its output was sent here.
+ * They belong to the chat on the host, so every device shows the same ones; the next message from
+ * any device carries them and the host clears them. ✕ drops one everywhere. When the full
+ * `C41 · exit 0 · output ▸` labels do not fit the line, every chip shortens to `C41 · exit 0`.
  */
 export function ComposerRunResultChips({
   serverId,
@@ -41,7 +43,7 @@ export function ComposerRunResultChips({
   agentId: string;
   disabled: boolean;
 }): ReactElement | null {
-  const results = useRunResults(serverId, agentId);
+  const results = useWaitingRunResults(serverId, agentId);
   if (results.length === 0) return null;
   return (
     <RunResultChipLine
@@ -51,14 +53,6 @@ export function ComposerRunResultChips({
       disabled={disabled}
     />
   );
-}
-
-function useRunResults(serverId: string, agentId: string): readonly AgentTodoRunResult[] {
-  const enabled = useHostFeature(serverId, "runResultChips");
-  const results = useSessionStore(
-    (state) => state.sessions[serverId]?.agents.get(agentId)?.runResults,
-  );
-  return enabled && results ? results : NO_RESULTS;
 }
 
 function RunResultChipLine({
@@ -144,11 +138,16 @@ function runResultEntry(
   },
 ): AttachmentEntry {
   const { short, t, setOpenId, drop } = options;
-  const failed = result.exitCode !== 0;
+  const run = todoRunMessage(result);
+  const failed = runFailed(run);
+  let lead: AttachmentEntry["lead"] = failed ? FAILED_LEAD : OK_LEAD;
+  if (run.exitCode === null) lead = STOPPED_LEAD;
   return {
     key: result.id,
-    lead: failed ? FAILED_LEAD : OK_LEAD,
-    title: runResultTitle(result),
+    lead,
+    title: result.label,
+    // The space must hold at the start of its own text.
+    titleEnd: `\u00a0· ${runEnding(run, t)}`,
     type: short ? "" : t("codeRun.todoRunChipType"),
     kind: { type: "other", name: result.label },
     open: { type: "call", run: () => setOpenId(result.id) },
@@ -160,14 +159,11 @@ function runResultEntry(
   };
 }
 
-function runResultTitle(result: AgentTodoRunResult): string {
-  return `${result.label} · exit ${result.exitCode}`;
-}
-
-/** The end of one run's output and where its full log is, as the agent will get it. */
+/** One run as the agent will get it: the command, the end of its output and the full log's place. */
 function RunResultSheet({ result, onClose }: { result: AgentTodoRunResult; onClose: () => void }) {
   const { t } = useTranslation();
-  const header = useMemo(() => ({ title: runResultTitle(result) }), [result]);
+  const run = useMemo(() => todoRunMessage(result), [result]);
+  const header = useMemo(() => ({ title: runTitle(run, t) }), [run, t]);
   const output = useMemo(() => result.lines.join("\n"), [result.lines]);
   return (
     <AdaptiveModalSheet
@@ -178,6 +174,11 @@ function RunResultSheet({ result, onClose }: { result: AgentTodoRunResult; onClo
       testID="run-result-sheet"
     >
       <View style={styles.sheetBody}>
+        {result.command === undefined ? null : (
+          <Text selectable style={styles.command} testID="run-result-command">
+            {result.command}
+          </Text>
+        )}
         {result.lines.length > 0 ? (
           <View style={styles.outputBox}>
             <Text selectable style={styles.output} testID="run-result-output">
@@ -187,9 +188,9 @@ function RunResultSheet({ result, onClose }: { result: AgentTodoRunResult; onClo
         ) : (
           <Text style={styles.muted}>{t("codeRun.todoRunNoOutput")}</Text>
         )}
-        <Text style={result.exitCode === 0 ? styles.muted : styles.failed}>
-          {`[exit ${result.exitCode}]`}
-        </Text>
+        <Text
+          style={runFailed(run) ? styles.failed : styles.muted}
+        >{`[${runEnding(run, t)}]`}</Text>
         {result.log ? (
           <Text selectable style={styles.muted}>
             {t("codeRun.todoRunLog", { host: result.log.host, path: result.log.path })}
@@ -200,36 +201,42 @@ function RunResultSheet({ result, onClose }: { result: AgentTodoRunResult; onClo
   );
 }
 
-const styles = StyleSheet.create((theme) => ({
-  line: {
-    height: CHIP_HEIGHT,
-    flexDirection: "row",
-    alignItems: "flex-start",
-    overflow: "hidden",
-    minWidth: 0,
-  },
-  sheetBody: {
-    gap: theme.spacing[2],
-  },
-  outputBox: {
-    backgroundColor: theme.colors.surface2,
-    borderRadius: theme.borderRadius.md,
-  },
-  output: {
+const styles = StyleSheet.create((theme) => {
+  const code = {
     fontFamily: theme.fontFamily.mono,
     fontSize: theme.fontSize.code,
     lineHeight: Math.round(theme.fontSize.code * 1.45),
     color: theme.colors.foreground,
-    padding: theme.spacing[2],
     ...(isWeb ? { overflowWrap: "anywhere" as const, whiteSpace: "pre-wrap" as const } : {}),
-  },
-  muted: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-    ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
-  },
-  failed: {
-    color: theme.colors.statusDanger,
-    fontSize: theme.fontSize.sm,
-  },
-}));
+  };
+  return {
+    line: {
+      height: CHIP_HEIGHT,
+      flexDirection: "row",
+      alignItems: "flex-start",
+      overflow: "hidden",
+      minWidth: 0,
+    },
+    sheetBody: {
+      gap: theme.spacing[2],
+    },
+    command: code,
+    outputBox: {
+      backgroundColor: theme.colors.surface2,
+      borderRadius: theme.borderRadius.md,
+    },
+    output: {
+      ...code,
+      padding: theme.spacing[2],
+    },
+    muted: {
+      color: theme.colors.foregroundMuted,
+      fontSize: theme.fontSize.sm,
+      ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
+    },
+    failed: {
+      color: theme.colors.statusDanger,
+      fontSize: theme.fontSize.sm,
+    },
+  };
+});

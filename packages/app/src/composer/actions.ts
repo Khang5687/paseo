@@ -2,6 +2,7 @@ import type { SelectedFile } from "@/attachments/selected-file";
 import { prepareImageAttachmentsForSend, withRetainedAttachments } from "@/attachments/service";
 import { fileTooLargeMessage, getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
 import type { AgentProvider, ProviderOptions } from "@getpaseo/protocol/agent-types";
+import { appendTodoRunResults, type TodoRunMessage } from "@getpaseo/protocol/owner-todo-commands";
 import { optimisticEnqueueAgentMessage } from "@/agent-queue";
 import { agentMessageText } from "@/composer/spoken-text";
 import type { SyncClient } from "@/sync";
@@ -290,6 +291,11 @@ export interface DispatchComposerAgentMessageInput {
   resendClient?: () => ComposerSendClient | null;
   /** Sends a message with photos through the phone's to-send list. Without it: inline, once. */
   outbox?: ComposerOutbox;
+  /**
+   * The runs that wait on the chat. The host adds them to the message, so one with no words of its
+   * own shows them from the start instead of an empty bubble.
+   */
+  runResults?: readonly TodoRunMessage[];
 }
 
 /** The phone's to-send list as a send sees it (composer/outbox, docs/send-in-background.md). */
@@ -381,7 +387,7 @@ export async function dispatchComposerAgentMessage(
   const sent = separateUploadedImages(wirePayload.attachments);
   const userMessage = createUserMessage({
     clientMessageId,
-    text,
+    text: text || appendTodoRunResults("", input.runResults ?? []),
     timestamp,
     images: [...wirePayload.images, ...sent.images],
     attachments: sent.attachments,
@@ -553,8 +559,9 @@ export async function enqueueComposerAgentMessage(
   > & { onProviderSwitchQueued?: () => void },
 ): Promise<void> {
   const trimmed = input.text.trim();
-  if (!trimmed && input.attachments.length === 0) return;
   const text = agentMessageText(trimmed, input.spoken);
+  const shownText = text || appendTodoRunResults("", input.runResults ?? []);
+  if (!shownText && input.attachments.length === 0) return;
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
@@ -565,7 +572,7 @@ export async function enqueueComposerAgentMessage(
         input.agentId,
         buildOptimisticQueueItem({
           messageId,
-          text,
+          text: shownText,
           wirePayload,
           stagedProviderSwitch: input.stagedProviderSwitch,
           canSwitchProvider: Boolean(input.client.switchAgentProvider),

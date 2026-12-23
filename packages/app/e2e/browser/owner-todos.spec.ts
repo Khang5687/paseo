@@ -273,8 +273,12 @@ test.describe("waiting on you line in the chat", () => {
       await expect(pill).toHaveCount(0, { timeout: 30_000 });
       // ✕ drops the result: nothing reaches the chat, and the next message goes alone.
       const chip = await expectRunChip(page);
+      const send = page.getByRole("button", { name: "Send message", exact: true });
+      // The chip alone is something to send; without it an empty message is not.
+      await expect(send).toBeEnabled();
       await chip.getByRole("button", { name: "Remove C1 result", exact: true }).click();
       await expect(chip).toHaveCount(0, { timeout: 30_000 });
+      await expect(send).toHaveCount(0);
       await fillComposerDraft(page, "no result here");
       await page.getByRole("button", { name: "Send message", exact: true }).click();
       await expect(page.getByText("no result here", { exact: true })).toBeVisible({

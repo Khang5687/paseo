@@ -179,6 +179,11 @@ Nothing when the run ends (owner decisions Q606, Q607): a message then would sta
 not ask for. The result waits in the composer as a chip, `C19 · exit 0 · output ▸`, red when the
 exit code is not 0, and goes with your next message from any device.
 
+A to-do's run puts its chip there by itself. A finished Run card of any other command does it when
+you tap "Send output to agent" (`agent.run_result.add.request`, `features.runResultAdd`). The button
+then reads "Added to your message" and rests while the chip waits, on every device. Remove the chip
+or send the message, and it is back. The card's own chat gets the chip, whichever chat has focus.
+
 - The results live on the chat's host as the agent snapshot's `runResults`, like `ownerTodos`:
   persisted, and the same on every device. The newest 20 wait; older ones drop.
 - Sending a message takes them all (`takeRunResults` in `agent-manager.ts`) and appends each one
@@ -186,16 +191,28 @@ exit code is not 0, and goes with your next message from any device.
 - ✕ calls `agent.run_result.drop.request`, which removes the chip on every device.
 - Tapping a chip opens the output, the exit code and the log's place, as the agent will get them.
 - When the full labels do not fit the composer's line, every chip shortens to `C19 · exit 0`.
-- You need to type something to send: the chips go with a message, never alone.
+- Waiting chips are enough to send: with nothing typed, Send and Enter work and the message is the
+  results alone. While the agent works, Stop stays beside Send, because a chip can wait for hours.
+  A staged provider switch does not carry results, so it still needs words.
+- When two devices send the same chips with no words, the host refuses the second message.
 
 Each result reads `ran C19, exit 0`, then the end of the output in a fence, then
 `full log on <host>: <path>` (owner decision Q585), so the agent sees what happened without you
-pasting it. The agent's context is why it is the end and not the whole output.
+pasting it. The agent's context is why it is the end and not the whole output. When the chat never
+gave the command a C-number, the agent would not know what ran, so the result opens with
+`ran this command, exit 0:` and the whole command in a fence.
 
+- The host finds the C-number by matching the command against the chat's replies, newest first. A
+  command you edited in the card matches none.
+- A command without a number goes by its program and first word on the chip and in the bubble:
+  `/opt/scripts/type-login shop --code` is `type-login shop` (`runCommandLabel`). A long name is cut
+  so the ending stays in view; the opened chip and the opened bubble show the whole command.
+- A run you stopped says `stopped`, in a neutral colour, and never an exit code. The stored
+  `exitCode` is then -1, because apps from before `stopped` need a number.
 - The tail is the last 30 lines the Run card read, ANSI and control codes removed, at most 4 KB,
   cut from the front so the end stays whole. The chat's host trims and cleans it
   (`packages/server/src/server/todo-run-message.ts`), so a client cannot flood the chat.
-- The full output goes to `$PASEO_HOME/command-runs/<C-number>-<nonce>.log` on the host the command
+- The full output goes to `$PASEO_HOME/command-runs/<name>-<nonce>.log` on the host the command
   ran on, which with a `host=` block is not the chat's host. Before reporting, the app asks that
   host for it (`terminal.run_log.save.request`, `features.commandRunLogs`); the host captures the
   run's terminal and writes the lines between the run's start and exit lines. The name ends in
@@ -205,10 +222,14 @@ pasting it. The agent's context is why it is the end and not the whole output.
 - A run that printed nothing gives the short line alone.
 - In the sent bubble each result starts folded to `C19 · exit 0 · 30 lines` under your words; a tap
   opens it. The app finds the results at the end of the message by their exact shape
-  (`splitTodoRunResults` in `packages/protocol/src/owner-todo-commands.ts`).
+  (`splitTodoRunResults` in `packages/protocol/src/owner-todo-commands.ts`): it folds them only when
+  writing them out again gives the same text, letter for letter. Change the shape and messages
+  already in a history stop folding.
 - The app shows chips only on a host with `features.runResultChips`. An older host sends each
   result as its own message when the run ends, which the bubble folds the same way. An older app
-  on a new host shows no chips, and its next message still carries them.
+  on a new host shows no chips, and its next message still carries them. It shows a result with a
+  written-out command as plain text. On a host without `features.runResultAdd`, "Send output to
+  agent" pastes the command and its output into the text.
 
 ## Check it again
 
@@ -231,6 +252,12 @@ pasting it. The agent's context is why it is the end and not the whole output.
 6. Type a message and send it. The chip goes, and the sent bubble shows your words and the folded
    line `C1 · exit 0 · 1 line`. Run again and tap ✕ on the chip instead: it goes on every device and
    the next message carries nothing.
+   Then run a command with no C-number from its block in the chat, and tap "Send output to agent".
+   The button reads "Added to your message" and the chip names the program. Tap Send with nothing
+   typed: the bubble is the folded line alone, and opening it shows the whole command.
+   `packages/app/e2e/browser/code-run.spec.ts` ("send output to agent") does this at 390×844 by tap,
+   with a failed run, a stopped run, a second device and a second host, and saves
+   `run-output-*.png` at 390, 820 and 1440 wide, light and dark.
 7. Tap Done on another row: the toast says "Done on all your devices · chat told", the row goes,
    and the chat shows `done: <item>`.
 8. Give a command a `Skip C2 if: a; b` line and list it. Tap Skip in its row, in the chat's panel,
