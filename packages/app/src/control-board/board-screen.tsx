@@ -6,6 +6,7 @@ import {
   useState,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import {
   ScrollView,
@@ -36,6 +37,7 @@ import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
+import { KeyboardRoom } from "@/keyboard/shift";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
@@ -43,7 +45,13 @@ import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-
 import { useSessionStore } from "@/stores/session-store";
 import { buildHostRootRoute, buildNewWorkspaceRoute } from "@/utils/host-routes";
 import { AlertEdge, useBoardAlert, WashLayer } from "./alert-view";
-import { afterTyping, AnswerScrollView, useTypingInLittleRoom } from "./answer-typing";
+import {
+  afterTyping,
+  AnswerScrollView,
+  AnswerTypingArea,
+  useTypedCardInView,
+  useTypingInLittleRoom,
+} from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
@@ -516,20 +524,18 @@ function BoardContent(): ReactElement {
 
   const stripGauges = bigIdle ? NO_GAUGES : gauges;
   const stripJobs = bigIdle ? NO_JOBS : jobs;
-  const pageOf = (contentStyle: StyleProp<ViewStyle>) => (
-    <KeptScrollView
-      area={PAGE_SCROLL}
-      scrollRef={scrollRef}
-      style={styles.flex}
-      contentContainerStyle={contentStyle}
-    >
+  const pageOf = (
+    contentStyle: StyleProp<ViewStyle>,
+    keyboard: { below: number; covered: number },
+  ) => (
+    <BoardPage scrollRef={scrollRef} contentStyle={contentStyle} {...keyboard}>
       {big}
       {counts}
       <PageInfo gauges={stripGauges} jobs={stripJobs} />
       {todoBlock}
       {nextUp}
       {running}
-    </KeptScrollView>
+    </BoardPage>
   );
 
   let layout: ReactElement;
@@ -580,7 +586,12 @@ function BoardContent(): ReactElement {
           {settingsKey}
           <ClockReadout style={styles.topClock} />
         </View>
-        {underStreet(pageOf([styles.phoneContent, { paddingBottom: 96 + insets.bottom }]))}
+        {underStreet(
+          pageOf([styles.phoneContent, { paddingBottom: 96 + insets.bottom }], {
+            below: 0,
+            covered: insets.bottom,
+          }),
+        )}
         <Panel style={[styles.bottomBar, { paddingBottom: 8 + insets.bottom }]}>
           {newChatKey}
           {sendKey}
@@ -591,7 +602,7 @@ function BoardContent(): ReactElement {
   } else {
     const padding = {
       paddingTop: (low ? 6 : 12) + insets.top,
-      paddingBottom: (low ? 4 : BOARD_BOTTOM) + insets.bottom,
+      paddingBottom: (low ? LOW_BOTTOM : BOARD_BOTTOM) + insets.bottom,
       paddingLeft: 14 + insets.left,
       paddingRight: 14 + insets.right,
     };
@@ -610,7 +621,10 @@ function BoardContent(): ReactElement {
     );
     let main: ReactElement;
     if (low) {
-      main = pageOf(styles.lowContent);
+      main = pageOf(styles.lowContent, {
+        below: stripHeight + LOW_GAP + LOW_BOTTOM,
+        covered: 0,
+      });
     } else if (side) {
       main = (
         <>
@@ -676,10 +690,55 @@ const PAGE_SCROLL = "page";
 const PHONE_BAR = 76;
 const BOARD_GAP = 12;
 const BOARD_BOTTOM = 10;
+const LOW_GAP = 6;
+const LOW_BOTTOM = 4;
 // With the chat on top, its head is the one toasts have to clear.
 const ignoreHeadBottom = () => {};
 const NO_GAUGES: readonly BoardGauge[] = [];
 const NO_JOBS: readonly BoardScriptJob[] = [];
+
+interface BoardPageProps {
+  scrollRef: RefObject<ScrollView | null>;
+  contentStyle: StyleProp<ViewStyle>;
+  /** From the page's bottom to the bottom safe area: keys the keyboard covers first. */
+  below: number;
+  /** The page's own foot in the bottom safe area, which stays under the keyboard. */
+  covered: number;
+  children: ReactNode;
+}
+
+/** The board as one page: it ends at the keyboard and brings the card typed in into view. */
+function BoardPage({ below, ...page }: BoardPageProps): ReactElement {
+  return (
+    <AnswerTypingArea below={below}>
+      <View style={styles.flex}>
+        <PageScroll {...page} />
+        <KeyboardRoom below={below} />
+      </View>
+    </AnswerTypingArea>
+  );
+}
+
+function PageScroll({
+  scrollRef,
+  contentStyle,
+  covered,
+  children,
+}: Omit<BoardPageProps, "below">): ReactElement {
+  const { contentRef, onLayout, onContentLayout } = useTypedCardInView(scrollRef, covered);
+  return (
+    <KeptScrollView
+      area={PAGE_SCROLL}
+      scrollRef={scrollRef}
+      style={styles.flex}
+      onLayout={onLayout}
+    >
+      <View ref={contentRef} onLayout={onContentLayout} style={contentStyle} collapsable={false}>
+        {children}
+      </View>
+    </KeptScrollView>
+  );
+}
 
 /** On a one-page board the gauges and the running script are a panel of their own. */
 function PageInfo({
@@ -1782,7 +1841,7 @@ const styles = StyleSheet.create((theme) => ({
     gap: 12,
   },
   lowGap: {
-    gap: 6,
+    gap: LOW_GAP,
   },
   wideRow: {
     flex: 1,

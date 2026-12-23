@@ -224,7 +224,8 @@ export function BoardQuestionCard({
             testID={`${testId}-pick`}
           />
         ) : null}
-        {/* The field takes the dark theme so its text, caret and placeholder read on the board. */}
+        {/* The field takes the dark theme so its text, caret and placeholder read on the board.
+            Android otherwise covers a phone on its side with a typing page of its own. */}
         <ScopedTheme name="dark">
           <FormTextInput
             ref={field.box}
@@ -236,6 +237,7 @@ export function BoardQuestionCard({
             onBlur={handleBlur}
             placeholder={t("board.ownWords")}
             returnKeyType="done"
+            disableFullscreenUI
             size="md"
             frameStyle={[styles.field, isCompact ? styles.fieldCompact : null]}
             inputStyle={styles.fieldText}

@@ -86,7 +86,10 @@ Rules:
 - **Typing an answer takes the whole question side.** On an iPad the soft keyboard leaves about
   330 points, so the question's head, the picks and Next chat step aside until it closes, and the
   card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
-  the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it.
+  the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it. On a
+  phone's one-page board nothing steps aside: the page ends at the keyboard and scrolls to the card.
+  The boxes set `disableFullscreenUI`: Android else covers a phone on its side with a white typing
+  page of its own.
 - **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
   the next one on screen, the chat's message box, and the next words land in the chat. Every key
   that takes an answer box away goes through `afterTyping` (`typing-gate.ts`).
@@ -489,7 +492,8 @@ on the page record as `screen_board`.
   Copy, and paste the line to the agent. On Android open the full street, then Settings, and press
   Back three times: Settings closes, the street goes to the size before, the board closes. Turn a
   phone on its side: the question and Take pick show without scrolling; type in "Or your own words"
-  and see the box above the keyboard. Leave for a chat and come back: the street is there at once.
+  and see the box above the keyboard, with no white typing page over the board; the same with the
+  phone upright. Leave for a chat and come back: the street is there at once.
   Turn on the system's Reduce Motion: the camera stands still.
 - Street, the page alone: open `runtime/html.gen.ts`'s HTML in an iframe that answers `bridgeReady`
   with an `init` message. Headless Chromium needs `--use-angle=gl-egl --ignore-gpu-blocklist` to

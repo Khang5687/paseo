@@ -227,6 +227,7 @@ function ReplyBox({ chat }: { chat: ReadyChat }): ReactElement | null {
           onChangeText={handleChange}
           placeholder={t("board.replyPlaceholder")}
           multiline
+          disableFullscreenUI
           size="md"
           frameStyle={styles.field}
           inputStyle={styles.fieldText}
