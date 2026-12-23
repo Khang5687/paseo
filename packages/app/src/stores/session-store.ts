@@ -878,6 +878,7 @@ interface SessionStoreActions {
       acknowledgedClientMessageIds?: readonly string[];
       deliveredQueueMessageIds?: readonly string[];
       taskSnapshot?: TodoEntry[];
+      cursor?: AgentTimelineCursorState;
     },
   ) => void;
   beginAgentMessageSubmission: (
@@ -1528,6 +1529,7 @@ export const useSessionStore = create<SessionStore>()(
           const changedDelivered = observedDeliveredQueueIds !== session.observedDeliveredQueueIds;
 
           if (
+            !state.cursor &&
             !changedTail &&
             !changedHead &&
             !changedSubmissions &&
@@ -1558,6 +1560,9 @@ export const useSessionStore = create<SessionStore>()(
                 agentTasks,
                 messageSubmissions,
                 observedDeliveredQueueIds,
+                agentTimelineCursor: state.cursor
+                  ? new Map(session.agentTimelineCursor).set(agentId, state.cursor)
+                  : session.agentTimelineCursor,
               },
             },
           };
