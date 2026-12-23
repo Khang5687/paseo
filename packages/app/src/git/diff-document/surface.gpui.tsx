@@ -475,7 +475,7 @@ const FileBody = memo(function FileBody({
     return (
       <View style={[statusStyle, styles.status]} testID="diff-status">
         <ColoredText color={palette.foregroundMuted} fontFamily={code.fontFamily}>
-          {label}
+          {label ?? ""}
         </ColoredText>
       </View>
     );

@@ -340,6 +340,7 @@ async function mountSwitchNavigationHarness(options?: {
     dismissKeyboard: () => Keyboard.dismiss(),
     closeWorkspaceSidebar: () => usePanelStore.getState().closeWorkspaceSidebar(),
     workspaceExists: () => true,
+    isWorkspaceBuilt: () => false,
     navigateToWorkspace: (dest) => navigateToWorkspace(dest),
   });
 

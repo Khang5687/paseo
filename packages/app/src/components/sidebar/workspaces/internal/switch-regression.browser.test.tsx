@@ -1489,7 +1489,7 @@ describe("a long list", () => {
     vi.stubGlobal("requestIdleCallback", (step: IdleRequestCallback) => idleSteps.push(step));
     vi.stubGlobal("cancelIdleCallback", () => {});
     const timeouts = vi.spyOn(window, "setTimeout");
-    const count = 150;
+    const count = 200;
     const container = await mountSidebarWithCommand({
       compact: false,
       hosts: [

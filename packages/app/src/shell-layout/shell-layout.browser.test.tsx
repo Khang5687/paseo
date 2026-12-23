@@ -578,10 +578,10 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     const plugin = "sample-footer";
     const queryClient = new QueryClient();
     recordedPluginRoutes.length = 0;
-    // 230px with 28px pointer controls and 8px padding -> 7 slots (6 inline + caret):
-    // all 6 core icons (add-project, hosts, schedules, archived, help, settings) stay inline while plugin icons overflow.
+    // 258px with 28px pointer controls and 8px padding -> 8 slots (Board, 6 inline and the caret):
+    // the core icons stay inline while plugin icons overflow.
     const narrowIntent = makeIntent({
-      leadingPreferredWidth: 230,
+      leadingPreferredWidth: 258,
       touchPrimaryPointer: false,
     });
     const bundle = `(function(require) {
@@ -661,7 +661,7 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
       await expect.element(page.getByText("Overflow popover")).toBeVisible();
 
       // When Help also overflows alongside plugin icons, plugin icons stay before Help in row order.
-      const tighterIntent = makeIntent({ leadingPreferredWidth: 185, touchPrimaryPointer: false });
+      const tighterIntent = makeIntent({ leadingPreferredWidth: 213, touchPrimaryPointer: false });
       await act(async () => {
         root.render(
           <SidebarFooterHarness key="tighter" queryClient={queryClient} intent={tighterIntent} />,
