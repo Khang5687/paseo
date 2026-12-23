@@ -5362,7 +5362,7 @@ export const es: TranslationResources = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Reanudar agentes tras reiniciar",
-          info: "Vuelve a abrir los agentes que estaban trabajando cuando se detuvo el host y envía el mensaje de reanudación. Se aplica tras reinicios normales y fallos.",
+          info: "Vuelve a abrir los agentes que estaban trabajando cuando se detuvo el host y envía el mensaje de reanudación. Se aplica tras reinicios normales y fallos.\n\nActivado de forma predeterminada. Si lo desactivas, esos agentes siguen detenidos hasta que envíes un mensaje.",
           hint: "Continuar automáticamente el trabajo interrumpido.",
           prompt: "Mensaje de reanudación",
           edit: "Editar",

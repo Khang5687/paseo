@@ -5337,7 +5337,7 @@ export const ptBR: TranslationResources = {
         unavailable: "Conecte-se a este host para gerenciar agentes",
         resumeOnStartup: {
           title: "Retomar agentes após reiniciar",
-          info: "Reabre os agentes que estavam trabalhando quando o host parou e envia a mensagem de retomada. Aplica-se após reinicializações normais e falhas.",
+          info: "Reabre os agentes que estavam trabalhando quando o host parou e envia a mensagem de retomada. Aplica-se após reinicializações normais e falhas.\n\nAtivado por padrão. Se você desativar, esses agentes ficam parados até você enviar uma mensagem.",
           hint: "Continuar automaticamente o trabalho interrompido.",
           prompt: "Mensagem de retomada",
           edit: "Editar",

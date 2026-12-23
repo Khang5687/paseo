@@ -14,10 +14,11 @@ Each live agent in `AgentManager` carries a `lastStatus` of `initializing`, `idl
 
 ## Daemon restart recovery
 
-Restart recovery is off by default. Enable `agents.resumeOnStartup` in host config or
-Settings → Host → Daemon to resume interrupted agents after graceful shutdown or a crash. The daemon
-reopens the saved provider conversation and settings, then sends `Resume working.`. Customize
-the prompt with `agents.resumePrompt` or the same settings page.
+Restart recovery is on by default: interrupted agents resume after a graceful shutdown or a crash.
+The daemon reopens the saved provider conversation and settings, then sends `Resume working.`.
+Turn it off with `agents.resumeOnStartup: false` in host config or in Settings → Host → Daemon;
+a host that already has `false` there stays off. Customize the prompt with `agents.resumePrompt` or
+the same settings page.
 Disabling recovery consumes pending intent; enabling it later does not revive old work.
 
 A turn the restart cut off and nothing resumed never reads as finished. The chat gets the error

@@ -75,7 +75,7 @@ nav: 配置
 | ---------------------------------------- | ------------------------------------------------------------------------ | ------------------- | ------------------------------------------------------------------------------------------ |
 | `agents.providers`                       | `Record<string, ProviderOverride>`                                       | —                   | 内置 Provider 覆盖项与自定义 Provider 定义。见[自定义 Provider](/docs/providers/custom)。  |
 | `agents.idleRuntimeCleanup`              | `boolean`                                                                | `true`              | 在可恢复的 Agent 空闲 1 小时后释放其运行时进程。                                           |
-| `agents.resumeOnStartup`                 | `boolean`                                                                | `false`             | daemon 启动时自动恢复被中断的 Agent。                                                      |
+| `agents.resumeOnStartup`                 | `boolean`                                                                | `true`              | daemon 启动时自动恢复被中断的 Agent。                                                      |
 | `agents.resumePrompt`                    | `string`                                                                 | `"Resume working."` | 由 `agents.resumeOnStartup` 恢复 Agent 时发送的提示词。                                    |
 | `agents.catalogRefreshTimeoutMs`         | `number`                                                                 | Provider 默认值     | 刷新 Provider 模型目录的超时时间（毫秒，正整数，最大 `2147483647`）。                      |
 | `agents.metadataGeneration.providers`    | `Array<{ provider: string, model?: string, thinkingOptionId?: string }>` | `[]`（自动模式）    | 用于生成工作区标题、分支名、提交信息和 PR 文案的模型优先级列表。为空或省略时使用自动模式。 |

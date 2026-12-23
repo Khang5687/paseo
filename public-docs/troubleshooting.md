@@ -109,7 +109,7 @@ paseo reload
 
 `paseo reload` applies runtime-safe settings immediately and lists any changed keys that require a daemon restart (see [Apply configuration changes](/docs/configuration#apply-changes)). If the file contains invalid JSON or fails schema validation, Paseo applies nothing and prints the error so you can fix it and run `paseo reload` again. If a launch environment variable or CLI flag overrides a setting, reload reports that separately.
 
-Restart the daemon only when `paseo reload` asks for it. Run `paseo daemon restart`, or open **Settings → Host → Daemon** in the app and select **Restart daemon**. A restart stops agents that are working. They continue by themselves only when **Resume agents after restart** is on in the same settings. Terminals stay open and clients reconnect automatically.
+Restart the daemon only when `paseo reload` asks for it. Run `paseo daemon restart`, or open **Settings → Host → Daemon** in the app and select **Restart daemon**. A restart stops agents that are working. They continue by themselves afterwards, unless **Resume agents after restart** is off in the same settings. Terminals stay open and clients reconnect automatically.
 
 ## Further help
 

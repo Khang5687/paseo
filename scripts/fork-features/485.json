@@ -13,12 +13,14 @@
     "packages/app/src/workspace-tabs/close/internal/command.test.ts",
     "packages/app/src/workspace/archive-undo/internal/undo-window.test.ts",
     "packages/server/src/server/agent/lifecycle-command.test.ts",
-    "packages/server/src/server/agent/restart-recovery/index.test.ts"
+    "packages/server/src/server/agent/restart-recovery/index.test.ts",
+    "packages/server/src/server/config.test.ts"
   ],
   "e2e": [
     "packages/app/e2e/browser/agent-message-rewind.spec.ts",
     "packages/app/e2e/browser/destructive-confirmations.spec.ts",
     "packages/app/e2e/browser/provider-switching.spec.ts",
+    "packages/app/e2e/browser/settings-host-page.spec.ts",
     "packages/app/e2e/browser/subagent-detach.spec.ts"
   ]
 }

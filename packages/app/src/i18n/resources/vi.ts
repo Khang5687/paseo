@@ -5350,7 +5350,7 @@ export const vi: TranslationResources = {
         unavailable: "Kết nối tới máy chủ này để quản lý agent",
         resumeOnStartup: {
           title: "Tiếp tục agent sau khi khởi động lại",
-          info: "Mở lại các agent đang làm việc khi máy chủ dừng và gửi prompt tiếp tục. Áp dụng sau khi khởi động lại bình thường và khi bị crash.",
+          info: "Mở lại các agent đang làm việc khi máy chủ dừng và gửi prompt tiếp tục. Áp dụng sau khi khởi động lại bình thường và khi bị crash.\n\nBật theo mặc định. Khi tắt, các agent đó dừng cho đến khi bạn gửi tin nhắn.",
           hint: "Tự động tiếp tục công việc bị gián đoạn.",
           prompt: "Prompt tiếp tục",
           edit: "Sửa",

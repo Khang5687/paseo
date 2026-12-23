@@ -5452,7 +5452,7 @@ export const fr: TranslationResources = {
         unavailable: "Connectez-vous à cet hôte pour gérer les agents",
         resumeOnStartup: {
           title: "Reprendre les agents après un redémarrage",
-          info: "Rouvre les agents qui travaillaient lorsque l’hôte s’est arrêté et envoie le message de reprise. S’applique après un redémarrage normal ou un plantage.",
+          info: "Rouvre les agents qui travaillaient lorsque l’hôte s’est arrêté et envoie le message de reprise. S’applique après un redémarrage normal ou un plantage.\n\nActivé par défaut. Si vous le désactivez, ces agents restent arrêtés jusqu’à ce que vous envoyiez un message.",
           hint: "Continuer automatiquement le travail interrompu.",
           prompt: "Message de reprise",
           edit: "Modifier",

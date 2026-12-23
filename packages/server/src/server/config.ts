@@ -925,9 +925,10 @@ function resolveAgentRuntimeConfig(agents: PersistedConfig["agents"]) {
   };
 }
 
+/** Agents cut off by a restart go on by themselves unless the owner turned it off. */
 function resolveRestartRecoveryConfig(agents: PersistedConfig["agents"]) {
   return {
-    resumeOnStartup: agents?.resumeOnStartup ?? false,
+    resumeOnStartup: agents?.resumeOnStartup ?? true,
     resumePrompt: agents?.resumePrompt ?? "Resume working.",
   };
 }
