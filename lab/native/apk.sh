@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The Android app once, for the emulator's processor. Only its JS differs between variants (bundle.sh).
+# The Android app once, from the last variant (native changes go there), for the emulator's processor. Only its JS differs between variants (bundle.sh).
 set -euo pipefail
-first=${VARIANTS%% *}
+first=${VARIANTS##* }
 sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
 df -h / | tail -1
 git switch --quiet --detach --force "${first#*=}"
