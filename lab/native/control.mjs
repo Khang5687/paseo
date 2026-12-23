@@ -260,6 +260,21 @@ async function session(variant, count) {
       });
     }
   });
+  if (process.env.LABEL.includes("keep"))
+    await attempt(variant, "idle", async () => {
+      await sleep(5000);
+      shell(`dumpsys gfxinfo ${APP} reset`);
+      const before = threads();
+      const idle = await ask("idle", { ms: 20_000 });
+      const cpu = Object.fromEntries(
+        Object.entries(threads())
+          .map(([name, ms]) => [name, ms - (before[name] ?? 0)])
+          .filter(([, ms]) => ms >= 30),
+      );
+      const frames = Number(/Total frames rendered: (\d+)/.exec(shell(`dumpsys gfxinfo ${APP}`))?.[1]);
+      record(variant, "idle", { ...idle, frames, cpu });
+      console.log(variant, "idle", JSON.stringify({ ...idle, frames, cpu }));
+    });
   if (count)
     await attempt(variant, "switch-profile", async () => {
       await drawer();

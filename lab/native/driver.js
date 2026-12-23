@@ -251,6 +251,24 @@ globalThis.WebSocket = class extends PlainWebSocket {
   }
 };
 
+// Which timers fire while nothing happens on screen.
+let fired = null;
+for (const kind of ["setInterval", "setTimeout"]) {
+  const plain = globalThis[kind];
+  globalThis[kind] = (run, ms, ...rest) =>
+    plain(
+      (...args) => {
+        if (fired) {
+          const key = `${kind} ${ms ?? 0} ${run.name}`;
+          fired[key] = (fired[key] ?? 0) + 1;
+        }
+        return run(...args);
+      },
+      ms,
+      ...rest,
+    );
+}
+
 const hostRuntime = () => require("./runtime/host-runtime").getHostRuntimeStore();
 const navigation = () => require("./stores/navigation-active-workspace-store");
 const commands = {
@@ -311,6 +329,14 @@ const commands = {
       uiFrames,
       react,
     };
+  },
+  idle: async ({ ms }) => {
+    const firstCommit = commits;
+    fired = {};
+    await wait(ms);
+    const timers = fired;
+    fired = null;
+    return { commits: commits - firstCommit, timers };
   },
   frames: async ({ ms }) => {
     const gaps = [];
