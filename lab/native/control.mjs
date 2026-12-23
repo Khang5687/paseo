@@ -284,7 +284,7 @@ async function againSession(variant, { measure, drawer }) {
 }
 
 async function session(variant, count) {
-  if (process.env.LABEL.includes("warm") && variant.endsWith("-empty")) {
+  if (/warm|claim/.test(process.env.LABEL) && variant.endsWith("-empty")) {
     shell(`pm uninstall ${APP} || true`);
     adb("install", "-g", `/tmp/apk/${variant}.apk`);
     return plainStarts(variant, APP);
