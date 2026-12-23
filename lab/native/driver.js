@@ -130,7 +130,26 @@ function changed(fiber, visit) {
 }
 const hasMessage = (fiber) =>
   Boolean(fiber.child && walk(fiber.child, (node) => testIdOf(node) === "assistant-message"));
+/** Marks when the list, the first file's lines and every file's lines were on screen, and how many updates it took. */
+function diffArrived(root, until) {
+  const listed = (fiber) => String(testIdOf(fiber) ?? "").startsWith("diff-file-");
+  if (!until.listedAt && changed(root.current, listed)) until.listedAt = performance.now();
+  const before = until.files;
+  changed(root.current, ({ memoizedProps: props }) => {
+    if (!props || !Array.isArray(props.files) || !("collapsedFilePaths" in props) || !("focusPath" in props))
+      return false;
+    until.files = props.files;
+    return true;
+  });
+  const { files } = until;
+  if (!files?.length) return false;
+  if (files !== before) until.updates = (until.updates ?? 0) + 1;
+  const shown = (file) => file.hunks.length > 0 || file.status === "binary" || file.status === "too_large";
+  if (!until.firstAt && shown(files[0])) until.firstAt = performance.now();
+  return files.every(shown);
+}
 function matches(root, until) {
+  if (until.diff) return diffArrived(root, until);
   if (until.chat) {
     // The panel of the chat is the one on screen, and it has a message in it.
     changed(root.current, (fiber) => {
@@ -282,6 +301,9 @@ const commands = {
       handled,
       sent,
       panel: until.panelAt && until.panelAt - start,
+      listed: until.listedAt && until.listedAt - start,
+      first: until.firstAt && until.firstAt - start,
+      updates: until.updates,
       committed: committed - start,
       drawn: drawn - start,
       quiet: lastCommit - start,

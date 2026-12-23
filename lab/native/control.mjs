@@ -290,7 +290,15 @@ async function session(variant, count) {
     });
   });
   await attempt(variant, "changes", async () => {
-    await measure("changes", { testID: "workspace-explorer-toggle", until: { testID: "diff-file-" } });
+    for (let time = 0; time < (count ? 1 : 3); time += 1) {
+      if (time > 0) {
+        await launch();
+        await sleep(6000);
+      }
+      await measure("changes", { testID: "workspace-explorer-toggle", until: { diff: true } });
+      if (time === 0 && !count)
+        writeFileSync(`${out}/${variant}-changes.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+    }
   });
   await launch();
   await sleep(6000);
@@ -347,6 +355,15 @@ for (const part of new Set(timed.map((row) => row.part)))
       `| ${part} | ${variant} | ${rows.length} | ${of((row) => row.drawn ?? NaN)} | ${of((row) => row.committed ?? NaN)} | ${of((row) => row.handled ?? NaN)} | ${of((row) => row.quiet ?? NaN)} | ${of(jsThread)} | ${of((row) => row.cpu?.main ?? NaN)} | ${of((row) => row.memory ?? NaN)} | ${countOf("renders")} | ${countOf("mounts")} | ${countOf("views")} |`,
     );
   }
+for (const variant of variants) {
+  const rows = timed.filter((row) => row.part === "changes" && row.variant === variant);
+  const of = (key) => median(rows.map((row) => row[key] ?? NaN));
+  if (rows.length > 0)
+    lines.push(
+      "",
+      `changes, ${variant}, n ${rows.length}: list ${of("listed")} ms, first file ${of("first")} ms, all files ${of("committed")} ms, updates ${of("updates")}`,
+    );
+}
 writeFileSync(`${out}/table.md`, `${lines.join("\n")}\n`);
 console.log(lines.join("\n"));
 process.exit(0);
