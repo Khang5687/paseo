@@ -125,6 +125,7 @@ import type { ElevenLabsSttSiteConfigs } from "./speech/providers/elevenlabs/stt
 import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
 import { createSpeechSettingsOwner } from "./speech/speech-settings.js";
+import { createOmpAuthGateway, resolveOmpExecutable } from "./session/voice/omp-auth-gateway.js";
 import { AgentManager } from "./agent/agent-manager.js";
 import { AskAgentThreads, type AskThreadSettings } from "./agent/ask-agent.js";
 import {
@@ -773,13 +774,22 @@ async function assemblePaseoDaemon({
       speechConfig: config.speech,
     });
   logger.info({ elapsed: elapsed() }, "Speech service created");
+  const startupEnv = resolveReloadEnv(config);
+  const ompExecutable = await resolveOmpExecutable(startupEnv);
+  const ompAuthGateway = createOmpAuthGateway({
+    paseoHome: config.paseoHome,
+    env: startupEnv,
+    resolveCommand: async () => ompExecutable,
+    logger: logger.child({ component: "omp-auth-gateway" }),
+  });
   const daemonConfigStore = new DaemonConfigStore(config.paseoHome, initialMutableConfig, logger, {
     relayEnabledMutable: config.relayEnabledMutable ?? true,
     startupPersisted: config.configReload?.startupPersisted,
     speech: createSpeechSettingsOwner({
       paseoHome: config.paseoHome,
-      env: resolveReloadEnv(config),
+      env: startupEnv,
       speechService,
+      cleanupAvailable: ompExecutable !== null,
     }),
     reloadSource: {
       resolve: (persisted) => {
@@ -2500,6 +2510,7 @@ async function assemblePaseoDaemon({
                 fileDevices,
                 workspaceFileObserver,
                 projectConfigStore,
+                ompAuthGateway,
               },
               workspaceAutoName,
               workspaceRuntimeStore,

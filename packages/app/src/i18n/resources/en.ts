@@ -4609,7 +4609,7 @@ export const en = {
         cleanupHint:
           "Removes filler words and keeps only what you meant when you correct yourself, before your spoken words reach the agent. Voice mode and the message box mic. Uses Mistral.",
         cleanupNoKeyHint:
-          "Removes filler words and spoken corrections before your words reach the agent. Needs MISTRAL_VIBE_API_KEY on this host; until then your words go as heard.",
+          "Removes filler words and spoken corrections before your words reach the agent. Needs OMP on this host; until then your words go as heard.",
         traceAudio: "Keep turn audio",
         traceAudioHint:
           "Saves what the mic heard for each turn next to the voice trace on this host, so a missed turn can be checked later. Kept 14 days, at most 5 GB. Never uploaded.",

@@ -28,7 +28,7 @@ import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-  VOICE_CLEANUP_KEY_ENV,
+  VOICE_CLEANUP_PROVIDER,
 } from "../session/voice/voice-cleanup.js";
 
 // Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
@@ -39,15 +39,19 @@ const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
 
 type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
 
-/** "Clean up my words", stored or its default; on unless turned off. */
-function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS.ProcessEnv) {
+/**
+ * "Clean up my words", stored or its default; on unless turned off. The wire field `hasApiKey`
+ * predates the OMP route: it now reports whether the daemon found the OMP executable. OMP owns
+ * the Mistral subscription login, so no key or login state is readable here.
+ */
+function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, cleanupAvailable: boolean) {
   const cleanup = voiceMode?.cleanup;
   return {
     enabled: cleanup?.enabled ?? true,
-    provider: cleanup?.provider ?? "mistral",
+    provider: cleanup?.provider ?? VOICE_CLEANUP_PROVIDER,
     model: cleanup?.model ?? DEFAULT_VOICE_CLEANUP_MODEL,
     timeoutMs: cleanup?.timeoutMs ?? DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-    hasApiKey: Boolean(firstString(env[VOICE_CLEANUP_KEY_ENV])),
+    hasApiKey: cleanupAvailable,
   };
 }
 
@@ -90,10 +94,12 @@ export function createSpeechSettingsOwner(params: {
   paseoHome: string;
   env: NodeJS.ProcessEnv;
   speechService: Pick<SpeechService, "reconfigure">;
+  /** Production passes whether OMP was found at daemon startup; standalone reads stay permissive. */
+  cleanupAvailable?: boolean;
 }): SpeechSettingsOwner {
-  const { paseoHome, env, speechService } = params;
+  const { paseoHome, env, speechService, cleanupAvailable } = params;
   return {
-    read: (persisted) => readSpeechSettings(persisted, env),
+    read: (persisted) => readSpeechSettings(persisted, env, { cleanupAvailable }),
     apply: (persisted) => {
       const resolved = resolveSpeechConfig({ paseoHome, env, persisted });
       speechService.reconfigure({ openaiConfig: resolved.openai, speechConfig: resolved.speech });
@@ -130,7 +136,11 @@ export function resolveSpeechSpeed(persisted: PersistedConfig, env: NodeJS.Proce
   return Math.min(MAX_SPEECH_SPEED, Math.max(MIN_SPEECH_SPEED, speed));
 }
 
-export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.ProcessEnv): SpeechRead {
+export function readSpeechSettings(
+  persisted: PersistedConfig,
+  env: NodeJS.ProcessEnv,
+  options: { cleanupAvailable?: boolean } = {},
+): SpeechRead {
   const dictation = persisted.features?.dictation;
   const voiceMode = persisted.features?.voiceMode;
   const providers = resolveRequestedSpeechProviders({ persisted, env });
@@ -221,7 +231,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
         ...readVoiceModeChoices(voiceMode),
         speechSpeed: resolveSpeechSpeed(persisted, env),
         sideHelperModel: voiceMode?.sideHelperModel ?? DEFAULT_SIDE_HELPER_MODEL,
-        cleanup: readVoiceCleanup(voiceMode, env),
+        cleanup: readVoiceCleanup(voiceMode, options.cleanupAvailable ?? true),
         ...(voiceMode?.llm ? { llm: voiceMode.llm } : {}),
         ...(voiceMode?.turnDetection
           ? {
@@ -307,7 +317,13 @@ export function mergeSpeechSettingsPatch(
   if (patch.voiceMode) {
     const { stt, tts, llm, turnDetection, cleanup, ...rest } = patch.voiceMode;
     const next = mergeFields(features.voiceMode, rest);
-    if (cleanup) next.cleanup = mergeFields(features.voiceMode?.cleanup, cleanup);
+    if (cleanup)
+      next.cleanup = mergeFields(features.voiceMode?.cleanup, cleanup) as {
+        enabled?: boolean;
+        provider?: string;
+        model?: string;
+        timeoutMs?: number;
+      };
     if (stt) next.stt = mergeSite(features.voiceMode?.stt, stt, "stt");
     if (tts) next.tts = mergeSite(features.voiceMode?.tts, tts, "tts");
     if (llm) next.llm = mergeFields(features.voiceMode?.llm, llm);

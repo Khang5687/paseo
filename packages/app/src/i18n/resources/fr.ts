@@ -4599,7 +4599,7 @@ export const fr: TranslationResources = {
         cleanupHint:
           "Retire les mots de remplissage et ne garde que ce que vous vouliez dire quand vous vous corrigez, avant que vos paroles n'arrivent à l'agent. Mode vocal et micro de la zone de message. Utilise Mistral.",
         cleanupNoKeyHint:
-          "Retire les mots de remplissage et les corrections dites à voix haute avant que vos paroles n'arrivent à l'agent. Nécessite MISTRAL_VIBE_API_KEY sur cet hôte ; d'ici là vos paroles partent telles qu'entendues.",
+          "Retire les mots de remplissage et les corrections dites à voix haute avant que vos paroles n'arrivent à l'agent. Nécessite OMP sur cet hôte ; d'ici là vos paroles partent telles qu'entendues.",
         traceAudio: "Garder l'audio de chaque tour",
         traceAudioHint:
           "Enregistre ce que le micro a entendu à chaque tour, à côté du journal vocal sur cet hôte, pour vérifier plus tard un tour manqué. Gardé 14 jours, 5 Go au plus. Jamais envoyé.",

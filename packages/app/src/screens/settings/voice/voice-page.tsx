@@ -384,7 +384,7 @@ function WakeWordRow({
 
 /**
  * "Clean up my words": voice mode and the message box mic. Hidden on hosts that predate it; the
- * hint says when the host has no Mistral key, since the words then go as heard.
+ * hint says when the host has no OMP executable, since the words then go as heard.
  */
 function CleanupRow({
   serverId,

@@ -1,20 +1,21 @@
-// Cleanup of spoken words before they reach the agent: one Mistral chat call drops fillers, keeps
-// only the final version of a spoken self-correction ("John, no wait, Mary"), and fixes
-// punctuation and misspelled names. It never answers or acts on the words. Voice mode and the
-// message-box mic both use it; typed text never does. Any failure sends the raw words, and the
-// voice trace keeps both (docs/realtime-voice.md "Cleanup").
+// Cleanup of spoken words before they reach the agent: one model call through OMP's auth gateway
+// drops fillers, keeps only the final version of a spoken self-correction ("John, no wait, Mary"),
+// and fixes punctuation and misspelled names. It never answers or acts on the words. Voice mode
+// and the message-box mic both use it; typed text never does. Any failure sends the raw words, and
+// the voice trace keeps both (docs/realtime-voice.md "Cleanup").
 
 import type pino from "pino";
 
+import type { OmpAuthGateway } from "./omp-auth-gateway.js";
 import type { VoiceTrace } from "./voice-trace.js";
 
-export const MISTRAL_API_BASE_URL = "https://api.mistral.ai";
-/** The env var the daemon reads the Mistral key from; nothing else holds it. */
-export const VOICE_CLEANUP_KEY_ENV = "MISTRAL_VIBE_API_KEY";
-// Picked in a 44-case bake-off (2026-12-16): 42/44 passed, p50 514 ms, p95 1051 ms. The small
-// models missed self-corrections, shortened long turns, or broke Vietnamese.
-export const DEFAULT_VOICE_CLEANUP_MODEL = "mistral-medium-2604";
-/** Fixed, so Mistral reuses its cached copy of the system prompt across calls. */
+/** OMP's provider route for the owner's Mistral subscription. */
+export const VOICE_CLEANUP_PROVIDER = "mistral-subscription";
+// Picked in a 44-case bake-off (2026-12-23): no reasoning override passed 43/44 (p50 731 ms).
+// Forced reasoning_effort "none" passed 41/44 and 43/44; Medium passed 41-42/44. GLM's one miss
+// ("let it work" -> "let it keep working") keeps the meaning.
+export const DEFAULT_VOICE_CLEANUP_MODEL = "mistral-subscription/zai-glm-5-3";
+/** Fixed, so OMP can reuse its cached copy of the system prompt across calls. */
 export const VOICE_CLEANUP_PROMPT_CACHE_KEY = "paseo-voice-cleanup-v1";
 export const DEFAULT_VOICE_CLEANUP_TIMEOUT_MS = 5000;
 /** Cap on the spelling list sent with each call, in characters. */
@@ -26,10 +27,16 @@ const GROWTH_SLACK_CHARS = 10;
 /** `EMPTY` for more words than this is the model dropping a message, not filler. */
 const MAX_EMPTY_WORDS = 12;
 /**
- * Models that think before answering unless told not to. Thinking only adds time here; the
- * bake-off ran them with `reasoning_effort: "none"`. Other models may reject the field.
+ * Legacy direct-Mistral Medium/Small models think unless told not to. GLM ran without this
+ * override in the 2026-12-23 bake-off; forcing "none" did not improve it. The provider prefix is
+ * ignored so a qualified legacy model keeps its old behavior.
  */
 const REASONING_MODEL_PREFIXES = ["mistral-medium", "mistral-small"];
+
+/** Stored models from the direct-Mistral setup gain the OMP subscription prefix. */
+export function qualifyVoiceCleanupModel(model: string): string {
+  return model.includes("/") ? model : `${VOICE_CLEANUP_PROVIDER}/${model}`;
+}
 
 // Adapted from FreeFlow's default prompt (MIT, (c) 2026 Zach Latta,
 // https://github.com/zachlatta/freeflow Sources/PostProcessingService.swift, defaultSystemPrompt
@@ -111,7 +118,8 @@ export interface VoiceCleanupContext {
 /** Cleans spoken text; `""` means the speech had no words. Never throws. */
 export interface SpokenTextCleaner {
   clean(input: { text: string; context: VoiceCleanupContext; trace: VoiceTrace }): Promise<string>;
-  /** How long a clean can take now: 0 when cleanup is off or has no key. */
+  /** How long a clean can take now: 0 when cleanup is off. An enabled cleanup reserves its
+   * timeout even when the OMP route later fails, since the raw words wait for the outcome. */
   budgetMs(): number;
 }
 
@@ -183,30 +191,27 @@ class CleanupFailure extends Error {}
 
 export class MistralVoiceCleanup implements SpokenTextCleaner {
   private readonly settings: () => VoiceCleanupSettings;
-  private readonly apiKey: () => string | undefined;
+  private readonly gateway: OmpAuthGateway;
   private readonly keyterms: () => readonly string[];
-  private readonly baseUrl: string;
   private readonly logger: pino.Logger;
-  private loggedNoKey = false;
 
   constructor(options: {
     /** Read at every message, so a settings change applies at once. */
     settings: () => VoiceCleanupSettings;
-    apiKey: () => string | undefined;
+    gateway: OmpAuthGateway;
     keyterms?: () => readonly string[];
-    baseUrl?: string;
     logger: pino.Logger;
   }) {
     this.settings = options.settings;
-    this.apiKey = options.apiKey;
+    this.gateway = options.gateway;
     this.keyterms = options.keyterms ?? (() => []);
-    this.baseUrl = (options.baseUrl ?? MISTRAL_API_BASE_URL).replace(/\/+$/, "");
     this.logger = options.logger;
   }
 
+  /** An enabled cleanup reserves its timeout even when the OMP route later fails. */
   budgetMs(): number {
     const settings = this.settings();
-    return settings.enabled && this.apiKey()?.trim() ? settings.timeoutMs : 0;
+    return settings.enabled ? settings.timeoutMs : 0;
   }
 
   async clean(input: {
@@ -220,21 +225,10 @@ export class MistralVoiceCleanup implements SpokenTextCleaner {
       trace.event("cleanup.skipped", { reason: "off" });
       return text;
     }
-    const apiKey = this.apiKey()?.trim();
-    if (!apiKey) {
-      if (!this.loggedNoKey) {
-        this.loggedNoKey = true;
-        this.logger.warn(
-          `Voice cleanup is on but ${VOICE_CLEANUP_KEY_ENV} is not set; sending raw words`,
-        );
-      }
-      trace.event("cleanup.skipped", { reason: "no key" });
-      return text;
-    }
     const startedAt = Date.now();
     try {
       const vocabulary = buildVoiceCleanupVocabulary(input.context, this.keyterms());
-      const output = await this.request(apiKey, settings, text, vocabulary);
+      const output = await this.request(settings, text, vocabulary);
       const cleaned = output.trim() === "EMPTY" ? "" : output.trim();
       const rejected = checkCleanedText(text, cleaned);
       if (rejected) throw new CleanupFailure(rejected);
@@ -261,42 +255,33 @@ export class MistralVoiceCleanup implements SpokenTextCleaner {
   }
 
   private async request(
-    apiKey: string,
     settings: VoiceCleanupSettings,
     text: string,
     vocabulary: string[],
   ): Promise<string> {
-    const abort = new AbortController();
-    const timer = setTimeout(() => abort.abort(), settings.timeoutMs);
-    try {
-      const response = await fetch(`${this.baseUrl}/v1/chat/completions`, {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({
-          model: settings.model,
-          temperature: 0,
-          // Room for the whole text and some punctuation; the length guard catches the rest.
-          max_tokens: Math.max(256, text.length),
-          prompt_cache_key: VOICE_CLEANUP_PROMPT_CACHE_KEY,
-          ...(REASONING_MODEL_PREFIXES.some((prefix) => settings.model.startsWith(prefix))
-            ? { reasoning_effort: "none" }
-            : {}),
-          messages: [
-            { role: "system", content: VOICE_CLEANUP_SYSTEM_PROMPT },
-            { role: "user", content: buildVoiceCleanupUserPrompt(text, vocabulary) },
-          ],
-        }),
-        signal: abort.signal,
-      });
-      if (!response.ok) throw new CleanupFailure(`http ${response.status}`);
-      const output = readCompletionText(await response.json());
-      if (output === null) throw new CleanupFailure("no text in the reply");
-      return output;
-    } catch (error) {
-      if (abort.signal.aborted) throw new CleanupFailure(`timeout after ${settings.timeoutMs} ms`);
-      throw error;
-    } finally {
-      clearTimeout(timer);
+    const model = qualifyVoiceCleanupModel(settings.model);
+    const response = await this.gateway.request(
+      {
+        model,
+        temperature: 0,
+        // Room for the whole text and some punctuation; the length guard catches the rest.
+        max_tokens: Math.max(256, text.length),
+        prompt_cache_key: VOICE_CLEANUP_PROMPT_CACHE_KEY,
+        ...(REASONING_MODEL_PREFIXES.some((prefix) => model.split("/").at(-1)?.startsWith(prefix))
+          ? { reasoning_effort: "none" }
+          : {}),
+        messages: [
+          { role: "system", content: VOICE_CLEANUP_SYSTEM_PROMPT },
+          { role: "user", content: buildVoiceCleanupUserPrompt(text, vocabulary) },
+        ],
+      },
+      { timeoutMs: settings.timeoutMs },
+    );
+    if (response.status < 200 || response.status >= 300) {
+      throw new CleanupFailure(`http ${response.status}`);
     }
+    const output = readCompletionText(response.body);
+    if (output === null) throw new CleanupFailure("no text in the reply");
+    return output;
   }
 }
