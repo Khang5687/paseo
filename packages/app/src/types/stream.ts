@@ -1175,6 +1175,8 @@ export interface TurnSummaryItem {
    */
   hostId: string;
   expanded: boolean;
+  /** Replies folded with the work, so the line says there was text to read. */
+  messageCount: number;
   tools: OverviewSummary;
 }
 

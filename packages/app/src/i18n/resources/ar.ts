@@ -3791,6 +3791,10 @@ export const ar: TranslationResources = {
     sentByAnotherAgent: "أرسلها وكيل آخر",
     showMore: "عرض المزيد",
     showLess: "عرض أقل",
+    messages: {
+      one: "رسالة واحدة",
+      other: "{{count}} رسائل",
+    },
   },
   toolCallGroup: {
     thought: "فكّر",
@@ -3819,6 +3823,12 @@ export const ar: TranslationResources = {
       other: "استدعى Paseo {{count}} مرات",
     },
     and: "و",
+    state: {
+      running: "قيد التشغيل",
+      completed: "تم",
+      failed: "فشل",
+      canceled: "أُوقف",
+    },
   },
   renameModal: {
     rename: "إعادة تسمية",

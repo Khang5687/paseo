@@ -3681,6 +3681,10 @@ export const ja: TranslationResources = {
     sentByAnotherAgent: "別のエージェントから送信",
     showMore: "もっと見る",
     showLess: "折りたたむ",
+    messages: {
+      one: "メッセージ{{count}}件",
+      other: "メッセージ{{count}}件",
+    },
   },
   toolCallGroup: {
     thought: "思考",
@@ -3709,6 +3713,12 @@ export const ja: TranslationResources = {
       other: "Paseoを{{count}}回呼び出し",
     },
     and: "および",
+    state: {
+      running: "実行中",
+      completed: "完了",
+      failed: "失敗",
+      canceled: "停止",
+    },
   },
   renameModal: {
     rename: "名前を変更",

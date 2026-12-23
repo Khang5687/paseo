@@ -3676,6 +3676,10 @@ export const ko: TranslationResources = {
     sentByAnotherAgent: "다른 에이전트가 보냄",
     showMore: "더 보기",
     showLess: "접기",
+    messages: {
+      one: "메시지 {{count}}개",
+      other: "메시지 {{count}}개",
+    },
   },
   toolCallGroup: {
     thought: "생각함",
@@ -3704,6 +3708,12 @@ export const ko: TranslationResources = {
       other: "Paseo를 {{count}}회 호출함",
     },
     and: "그리고",
+    state: {
+      running: "실행 중",
+      completed: "완료",
+      failed: "실패",
+      canceled: "중지됨",
+    },
   },
   renameModal: {
     rename: "이름 변경",

@@ -3693,6 +3693,10 @@ export const ptBR: TranslationResources = {
     sentByAnotherAgent: "Enviado por outro agente",
     showMore: "Mostrar mais",
     showLess: "Mostrar menos",
+    messages: {
+      one: "{{count}} mensagem",
+      other: "{{count}} mensagens",
+    },
   },
   toolCallGroup: {
     thought: "Pensou",
@@ -3721,6 +3725,12 @@ export const ptBR: TranslationResources = {
       other: "chamou o Paseo {{count}} vezes",
     },
     and: "e",
+    state: {
+      running: "Em execução",
+      completed: "Concluído",
+      failed: "Falhou",
+      canceled: "Parado",
+    },
   },
   renameModal: {
     rename: "Renomear",

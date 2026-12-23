@@ -3676,6 +3676,10 @@ export const en = {
     sentByAnotherAgent: "Sent by another agent",
     showMore: "Show more",
     showLess: "Show less",
+    messages: {
+      one: "{{count}} message",
+      other: "{{count}} messages",
+    },
   },
   toolCallGroup: {
     thought: "Thought",
@@ -3704,6 +3708,12 @@ export const en = {
       other: "called Paseo {{count}} times",
     },
     and: "and",
+    state: {
+      running: "Running",
+      completed: "Done",
+      failed: "Failed",
+      canceled: "Stopped",
+    },
   },
   renameModal: {
     rename: "Rename",

@@ -85,6 +85,13 @@ import {
   ToolCallRunRow,
 } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
+import {
+  createTurnDisclosure,
+  getUnfoldedHostIds,
+  returnToEnd,
+  setTurnExpanded,
+  syncLiveTurn,
+} from "./turn-collapse/disclosure";
 import type { LiveTurnInfo } from "./turn-collapse/model";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "./model";
@@ -344,69 +351,47 @@ function resolveCodeRunWorkspaceId(input: {
 }
 
 /**
- * Owns the reader's turn disclosure. `expandedTurnHostIds` holds the turns the reader opened.
- * `unfoldedTurnHostIds` holds turns that ended while the reader had a tool call or group open
- * inside them: they stay as they ran, since folding would move the rows being read. Scroll
- * position never keeps a finished turn open; the reading anchor absorbs the fold.
+ * Owns the reader's turn disclosure; `turn-collapse/disclosure.ts` holds the rules. A turn that
+ * ends while the reader is away from the end folds once they are back at it.
  */
 function useTurnCollapseControl(input: {
   agentId: string;
   toolCallExpansion: ReturnType<typeof useAgentToolCallExpansion>;
 }) {
-  const [expandedTurnHostIds, setExpandedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [unfoldedTurnHostIds, setUnfoldedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [trackedAgentId, setTrackedAgentId] = useState(input.agentId);
-  const [trackedLiveTurn, setTrackedLiveTurn] = useState<LiveTurnInfo | null>(null);
+  const { agentId, toolCallExpansion } = input;
+  const followingEnd = useNearBottom(agentId);
+  const [disclosure, setDisclosure] = useState(() => createTurnDisclosure(agentId));
 
-  const syncLiveTurn = useCallback(
-    (nextLiveTurn: LiveTurnInfo | null) => {
-      if (trackedAgentId !== input.agentId) {
-        setTrackedAgentId(input.agentId);
-        setTrackedLiveTurn(nextLiveTurn);
-        if (expandedTurnHostIds.size > 0) setExpandedTurnHostIds(new Set());
-        if (unfoldedTurnHostIds.size > 0) setUnfoldedTurnHostIds(new Set());
-        return;
-      }
-      if (trackedLiveTurn?.hostId !== nextLiveTurn?.hostId) {
-        if (
-          trackedLiveTurn &&
-          !unfoldedTurnHostIds.has(trackedLiveTurn.hostId) &&
-          input.toolCallExpansion.hasOpenDisclosure(trackedLiveTurn.callIds)
-        ) {
-          setUnfoldedTurnHostIds(new Set(unfoldedTurnHostIds).add(trackedLiveTurn.hostId));
-        }
-        setTrackedLiveTurn(nextLiveTurn);
-        return;
-      }
-      if (
-        trackedLiveTurn &&
-        nextLiveTurn &&
-        trackedLiveTurn.callIds.length !== nextLiveTurn.callIds.length
-      ) {
-        setTrackedLiveTurn(nextLiveTurn);
-      }
-    },
-    [
-      expandedTurnHostIds,
-      input.agentId,
-      input.toolCallExpansion,
-      trackedAgentId,
-      trackedLiveTurn,
-      unfoldedTurnHostIds,
-    ],
+  useEffect(
+    () =>
+      followingEnd.subscribe(() => {
+        if (!followingEnd.get()) return;
+        setDisclosure((previous) => returnToEnd(previous, toolCallExpansion.hasOpenDisclosure));
+      }),
+    [followingEnd, toolCallExpansion],
   );
 
-  const setTurnExpanded = useCallback((hostId: string, expanded: boolean) => {
-    setExpandedTurnHostIds((previous) => {
-      if (previous.has(hostId) === expanded) return previous;
-      const next = new Set(previous);
-      if (expanded) next.add(hostId);
-      else next.delete(hostId);
-      return next;
+  const syncTurn = (liveTurn: LiveTurnInfo | null) => {
+    const next = syncLiveTurn(disclosure, {
+      agentId,
+      liveTurn,
+      hasOpenDisclosure: toolCallExpansion.hasOpenDisclosure,
+      isFollowingEnd: followingEnd.get(),
     });
+    if (next !== disclosure) setDisclosure(next);
+  };
+
+  const expandTurn = useCallback((hostId: string, expanded: boolean) => {
+    setDisclosure((previous) => setTurnExpanded(previous, hostId, expanded));
   }, []);
 
-  return { expandedTurnHostIds, unfoldedTurnHostIds, syncLiveTurn, setTurnExpanded };
+  return {
+    expandedTurnHostIds: disclosure.expandedHostIds,
+    unfoldedTurnHostIds: useMemo(() => getUnfoldedHostIds(disclosure), [disclosure]),
+    followingEnd,
+    syncLiveTurn: syncTurn,
+    setTurnExpanded: expandTurn,
+  };
 }
 
 // Keep entry/exit animations off on Android due to RN dispatchDraw crashes
@@ -901,12 +886,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     // The summary line holds its row around this; chat find opens a turn without a hold.
-    const { setTurnExpanded } = turnCollapse;
+    const { setTurnExpanded: expandTurn } = turnCollapse;
     // Chat find reveals a match inside a collapsed turn by opening the turn first.
     const revealLoadedMessage = useStableEvent((messageId: string): boolean => {
       const hostId = presentation.turns.hostIdByFoldedMessageId.get(messageId);
       if (hostId && !expandedTurnHostIds.has(hostId)) {
-        setTurnExpanded(hostId, true);
+        expandTurn(hostId, true);
         return true;
       }
       return revealLoadedHistory(messageId);
@@ -1210,7 +1195,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             return renderToolCallItem(layoutItem, item);
 
           case "turn_summary":
-            return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
+            return <TurnSummaryLine item={item} onExpandedChange={expandTurn} />;
 
           case "notification":
             return <Notification level={item.level} message={item.message} />;
@@ -1253,7 +1238,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
-        setTurnExpanded,
+        expandTurn,
         resolvedServerId,
       ],
     );
@@ -1501,7 +1486,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           serverId={resolvedServerId}
           agentId={agentId}
         >
-          <ToolCallSheetProvider>
+          <ToolCallSheetProvider tail={effectiveStreamItems} head={effectiveStreamHead}>
             <AssistantSelectionCopySurface style={stylesheet.container}>
               <MessageOuterSpacingProvider disableOuterSpacing>
                 <ToolCallExpansionContext.Provider value={toolCallExpansion}>
@@ -1523,6 +1508,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       revealInitialHistory,
                       onInitialHistoryVisibilityChange,
                       onNearBottomChange: nearBottom.set,
+                      onFollowingEndChange: turnCollapse.followingEnd.set,
                       onReadingPositionChange: handleReadingPositionChange,
                       onNearHistoryStart: loadOlder,
                       isLoadingOlderHistory: isLoadingOlder,

@@ -31,7 +31,7 @@ interface PresentationInput {
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
-  /** User messages whose turn ended with a tool call or group open and stays as it ran. */
+  /** User messages whose turn is over but stays as it ran; see turn-collapse/disclosure.ts. */
   unfoldedTurnHostIds?: ReadonlySet<string>;
   isTurnActive: boolean;
   activeTurnId?: string | null;

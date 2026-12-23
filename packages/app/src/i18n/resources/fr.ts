@@ -3748,6 +3748,10 @@ export const fr: TranslationResources = {
     sentByAnotherAgent: "Envoyé par un autre agent",
     showMore: "Afficher plus",
     showLess: "Afficher moins",
+    messages: {
+      one: "{{count}} message",
+      other: "{{count}} messages",
+    },
   },
   toolCallGroup: {
     thought: "Réfléchi",
@@ -3776,6 +3780,12 @@ export const fr: TranslationResources = {
       other: "{{count}} appels à Paseo",
     },
     and: "et",
+    state: {
+      running: "En cours",
+      completed: "Terminé",
+      failed: "Échec",
+      canceled: "Arrêté",
+    },
   },
   renameModal: {
     rename: "Renommer",

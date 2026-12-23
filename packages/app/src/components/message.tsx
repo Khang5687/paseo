@@ -2389,14 +2389,10 @@ export const ToolCall = memo(function ToolCall({
   const handleToggle = useCallback(() => {
     if (!shouldRenderInline) {
       openToolCall({
-        toolName,
-        mcp,
-        displayName: presentation.displayName,
-        summary: presentation.summary,
-        detail: presentation.detail,
-        errorText: presentation.errorText,
-        icon: presentation.icon,
-        showLoadingSkeleton: presentation.isLoadingDetails,
+        itemId,
+        cwd,
+        serverId,
+        call: { toolName, mcp, status, error, detail: effectiveDetail, metadata },
       });
     } else {
       hold(toggleExpanded);
@@ -2406,14 +2402,15 @@ export const ToolCall = memo(function ToolCall({
     shouldRenderInline,
     toggleExpanded,
     openToolCall,
+    itemId,
+    cwd,
+    serverId,
     toolName,
     mcp,
-    presentation.detail,
-    presentation.displayName,
-    presentation.summary,
-    presentation.errorText,
-    presentation.icon,
-    presentation.isLoadingDetails,
+    status,
+    error,
+    effectiveDetail,
+    metadata,
   ]);
 
   useEffect(() => {
