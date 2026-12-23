@@ -3,19 +3,23 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { router, type Href } from "expo-router";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { Button } from "@/components/ui/button";
 import { MenuTextField } from "@/components/ui/menu";
 import { resolveSendNowBehavior } from "@/composer/input/state";
+import { isTransientSendError } from "@/composer/outbox/model";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
+import { questionHeading } from "@/questions/question-card";
 import { sendQuestionAnswers } from "@/questions/send-answers";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { recordTap } from "@/usage-store/taps";
-import { chatLabel, type NeedsYouChat } from "./model";
+import { firstAndMore } from "./command-steps";
+import { chatLabel, openChatInput, type NeedsYouChat } from "./model";
 import { useNeedsYouChats } from "./use-needs-you";
 
 /** One host's copy of a sidebar project. */
@@ -75,7 +79,7 @@ export function ProjectPeek({
   const more = chats.filter((entry) => entry.workspaceId !== chat?.workspaceId).length;
   const handleSending = useCallback(() => setHeldChat(chat ?? null), [chat]);
   const handleOpen = useCallback(() => {
-    if (chat) navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
+    if (chat) navigateToWorkspace(openChatInput(chat));
   }, [chat]);
   // Cast like project-strip.tsx: a generated router.d.ts older than /needs-you rejects the literal.
   const handleMore = useCallback(() => router.push(buildNeedsYouRoute() as Href), []);
@@ -153,10 +157,10 @@ function PeekBody({
     );
   }
   if (permission) return <PermissionRequestCard permission={permission} client={client} />;
-  if (chat.waitingCommands.length > 0) {
+  if (chat.waitingCommandNames) {
     return (
       <Text style={styles.meta}>
-        {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+        {t("needsYou.commandsWaiting", { commands: firstAndMore(t, chat.waitingCommandNames) })}
       </Text>
     );
   }
@@ -181,12 +185,16 @@ function PeekQuestion({
   const typedRef = useRef("");
   const [typed, setTyped] = useState(false);
   const [sending, setSending] = useState(false);
-  const heading = question.label ? `${question.label} · ${question.title}` : question.title;
+  const heading = questionHeading(question);
+  const pickText = question.pick ? stripMarkdownToText(question.pick).trim() : null;
 
   const send = useCallback(
     (answer: Omit<AgentQuestionAnswer, "updatedAt">, shown: string) => {
       const client = getHostRuntimeStore().getClient(chat.serverId);
-      if (!client) return;
+      if (!client) {
+        toast.error(t("needsYou.peek.notConnected"));
+        return;
+      }
       recordTap("needs_you_answer");
       setSending(true);
       onSending();
@@ -203,14 +211,20 @@ function PeekQuestion({
           if (sent) onSent(shown);
           return sent;
         })
-        .catch(() => toast.error(t("needsYou.sendFailed", { title: chat.title })))
+        .catch((error: unknown) =>
+          toast.error(
+            isTransientSendError(error)
+              ? t("needsYou.peek.notConnected")
+              : t("needsYou.sendFailed", { title: chat.title }),
+          ),
+        )
         .finally(() => setSending(false));
     },
     [agentId, chat.serverId, chat.title, onSending, onSent, question, settings, t, toast],
   );
   const handlePick = useCallback(
-    () => send({ pick: true, text: "", files: [] }, question.pick ?? t("questions.yes")),
-    [question.pick, send, t],
+    () => send({ pick: true, text: "", files: [] }, pickText ?? t("questions.yes")),
+    [pickText, send, t],
   );
   const handleChangeText = useCallback((text: string) => {
     typedRef.current = text;
@@ -226,10 +240,10 @@ function PeekQuestion({
       <Text style={styles.title}>{heading}</Text>
       {question.body ? (
         <Text style={styles.body} numberOfLines={6}>
-          {question.body}
+          {stripMarkdownToText(question.body)}
         </Text>
       ) : null}
-      {question.pick ? (
+      {pickText ? (
         <Button
           variant="secondary"
           size="sm"
@@ -237,7 +251,7 @@ function PeekQuestion({
           onPress={handlePick}
           testID={`${testID}-pick`}
         >
-          {`➡️ ${question.pick}`}
+          {`➡️ ${pickText}`}
         </Button>
       ) : null}
       <View style={styles.ownRow}>

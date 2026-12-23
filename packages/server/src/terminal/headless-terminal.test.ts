@@ -277,6 +277,24 @@ describe.each(["ghostty", "xterm"] as const)("the %s engine", (engine) => {
     }
   });
 
+  it("joins the rows the screen wrapped when a capture asks for it", async () => {
+    const terminal = await createEmulator([], engine);
+    try {
+      // The emulator is 20 columns wide. The space at the wrap belongs to the text.
+      const url = `https://example.com/${"a".repeat(30)}?b=1`;
+      const sentence = "press the button now to go on";
+      await writeAndWait(terminal, `${url}\r\n${sentence}\r\n  end`);
+
+      const wrapped = terminal.captureLines();
+      expect(wrapped.lines).not.toContain(url);
+      const joined = terminal.captureLines({ joinWrapped: true });
+      expect(joined.lines.filter((line) => line !== "")).toEqual([url, sentence, "  end"]);
+      expect(joined.totalLines).toBe(wrapped.totalLines);
+    } finally {
+      terminal.dispose();
+    }
+  });
+
   it("returns the last logical output lines without blank lines around them", async () => {
     const terminal = await createEmulator([], engine);
     try {

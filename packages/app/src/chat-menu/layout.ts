@@ -8,6 +8,7 @@ export const CHAT_MENU_GROUPS = [
     id: "chat",
     items: [
       "pause",
+      "sideTopics",
       "openTask",
       "markRead",
       "pin",

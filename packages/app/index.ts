@@ -25,10 +25,13 @@ import { pluginExecutionApprovals } from "./src/plugins/execution-approval";
 import { pluginListQueryKey } from "./src/plugins/plugin-list";
 import { pluginRegistry } from "./src/plugins/registry";
 import { startSendOutbox } from "./src/composer/outbox";
+import { startAnswerSync } from "./src/questions/answer-store";
 
 startWatchdog();
 // Sends photos left unsent when the app last closed; registers the Android sending service's task.
 startSendOutbox();
+// Answers to open questions given while a host was away reach it when it is back.
+startAnswerSync();
 startPluginCatalogSync({
   hosts: getHostRuntimeStore(),
   features: {

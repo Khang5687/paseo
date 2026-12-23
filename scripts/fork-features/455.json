@@ -1,0 +1,16 @@
+{
+  "pr": 455,
+  "title": "fix(app): stop a finished chat looking busy on a slow link",
+  "tests": [
+    "packages/app/src/agent-stream/turn-footer.browser.test.tsx",
+    "packages/app/src/composer/submission/delivery.test.ts",
+    "packages/app/src/composer/submission/model.test.ts",
+    "packages/app/src/plugins/chat-footer-items/index.browser.test.tsx",
+    "packages/app/src/stores/session-store.test.ts",
+    "packages/app/src/timeline/fetch-agent-timeline-once.test.ts",
+    "packages/app/src/timeline/replica.test.ts",
+    "packages/app/src/timeline/turn-liveness.test.ts",
+    "packages/app/src/utils/agent-directory-sync.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/agent-turn-end.spec.ts"]
+}

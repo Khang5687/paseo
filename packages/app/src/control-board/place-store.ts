@@ -72,7 +72,7 @@ interface BoardPlaceState {
   leftFor: string | null;
   /** Questions the last SEND answered, hidden until the host closes them. */
   sent: ReadonlySet<string>;
-  /** Scroll offsets by scroll area ("phone", "ready", "project:<viewKey>", ...). */
+  /** Scroll offsets by scroll area ("page", "ready", "project:<viewKey>", ...). */
   scroll: Record<string, number>;
   /** READY rows opened to their whole last reply, and rows with the reply box open. */
   expanded: ReadonlySet<string>;

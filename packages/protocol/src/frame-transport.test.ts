@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_FRAME_COMPRESSION_MIN_BYTES,
   FRAME_CODEC_DEFLATE_RAW,
@@ -765,5 +765,139 @@ describe("createNodeDeflateRawCodec sync/async threshold", () => {
     await expect(webCodec!.decode(bombDeflated, 64 * 1024)).rejects.toThrow(/exceeded limit/);
     expect(writeCount).toBeGreaterThan(0);
     expect(maxSingleWriteBytes).toBeLessThanOrEqual(1024);
+  });
+});
+
+const KB = 1024;
+
+/**
+ * A daemon and its client over a link that hides its backlog: the daemon's writes finish at once,
+ * as they do into kernel, tunnel and relay buffers, while the bytes leave at the link's own rate.
+ */
+function slowLink(options: {
+  bytesPerSecond: number;
+  roundTripMs: number;
+  frameBytes?: number;
+  background?: boolean;
+}) {
+  const arrived: Array<{ frame: string | Uint8Array; atMs: number }> = [];
+  const wire: Array<string | Uint8Array> = [];
+  const startedAt = Date.now();
+  let linkFreeAt = startedAt;
+  const frameBytes = options.frameBytes ?? 64 * KB;
+  const daemon = new FrameTransport({
+    frameBytes,
+    supportsConcurrentWrites: true,
+    send: (frame) => {
+      wire.push(frame);
+      linkFreeAt =
+        Math.max(linkFreeAt, Date.now()) + (frame.length / options.bytesPerSecond) * 1000;
+      const arrivesInMs = linkFreeAt - Date.now() + options.roundTripMs / 2;
+      setTimeout(() => void client.receive(frame), arrivesInMs);
+    },
+    deliver: () => {},
+  });
+  const client = new FrameTransport({
+    frameBytes,
+    send: (frame) => {
+      setTimeout(() => void daemon.receive(frame), options.roundTripMs / 2);
+    },
+    deliver: (frame) => {
+      arrived.push({ frame, atMs: Date.now() - startedAt });
+    },
+  });
+  daemon.enabled = client.enabled = true;
+  daemon.background = client.background = options.background ?? true;
+  return { daemon, client, arrived, wire };
+}
+
+// A deep equality check walks a file byte by byte; comparing text does not.
+function asText(frame: string | Uint8Array): string {
+  return typeof frame === "string" ? frame : Buffer.from(frame).toString("latin1");
+}
+
+describe("background output on a slow link", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("lets a chat reply pass a big file within seconds", async () => {
+    const link = slowLink({ bytesPerSecond: 100 * KB, roundTripMs: 1000 });
+    const file = randomBytes(4 * 1024 * KB);
+    void link.daemon.send(file, { background: true });
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(link.arrived).toEqual([]);
+
+    void link.daemon.send("the reply");
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(link.arrived.map(({ frame }) => frame)).toEqual(["the reply"]);
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(link.arrived).toHaveLength(2);
+    expect(asText(link.arrived[1]!.frame) === asText(file)).toBe(true);
+  });
+
+  it("uses most of a slow link when nothing else needs it", async () => {
+    const link = slowLink({ bytesPerSecond: 100 * KB, roundTripMs: 1000 });
+    void link.daemon.send(randomBytes(4 * 1024 * KB), { background: true });
+    await vi.runAllTimersAsync();
+    // The bytes alone take 41 seconds.
+    expect(link.arrived[0]!.atMs).toBeLessThan(55_000);
+  });
+
+  it("opens up on a fast link", async () => {
+    const link = slowLink({ bytesPerSecond: 5 * 1024 * KB, roundTripMs: 200 });
+    void link.daemon.send(randomBytes(10 * 1024 * KB), { background: true });
+    await vi.runAllTimersAsync();
+    // The bytes alone take 2 seconds.
+    expect(link.arrived[0]!.atMs).toBeLessThan(4000);
+  });
+
+  it("keeps background output in order and whole around a chunked message", async () => {
+    const link = slowLink({ bytesPerSecond: 100 * KB, roundTripMs: 200, frameBytes: 8 * KB });
+    const first = randomBytes(400 * KB);
+    const second = randomBytes(50 * KB);
+    const chat = "a long reply ".repeat(4 * KB);
+    void link.daemon.send(first, { background: true });
+    void link.daemon.send(second, { background: true });
+    await vi.advanceTimersByTimeAsync(300);
+    void link.daemon.send(chat);
+    await vi.runAllTimersAsync();
+    expect(link.arrived.map(({ frame }) => asText(frame))).toEqual(
+      [chat, first, second].map(asText),
+    );
+  });
+
+  it("sends in order, as before, to a client that cannot read background pieces", async () => {
+    const link = slowLink({ bytesPerSecond: 100 * KB, roundTripMs: 200, background: false });
+    const file = randomBytes(200 * KB);
+    void link.daemon.send(file, { background: true });
+    void link.daemon.send("the reply");
+    await vi.runAllTimersAsync();
+    expect(link.arrived.map(({ frame }) => asText(frame))).toEqual([asText(file), "the reply"]);
+    const chunks = link.wire.filter((frame) => typeof frame !== "string");
+    expect(chunks.map((chunk) => chunk[3])).toEqual([1, 0, 0, 2]);
+  });
+
+  it("fails the output still waiting when the link closes", async () => {
+    const link = slowLink({ bytesPerSecond: 100 * KB, roundTripMs: 1000 });
+    const sends = Promise.allSettled([
+      link.daemon.send(randomBytes(1024 * KB), { background: true }),
+      link.daemon.send(randomBytes(KB), { background: true }),
+    ]);
+    await vi.advanceTimersByTimeAsync(500);
+    link.daemon.close();
+    link.client.close();
+    expect((await sends).map(({ status }) => status)).toEqual(["rejected", "rejected"]);
+  });
+
+  it("rejects a receipt for a piece that was never sent", () => {
+    const link = slowLink({ bytesPerSecond: 100 * KB, roundTripMs: 1000 });
+    expect(() => link.daemon.receive(new Uint8Array([0x31, 1, 2, 0]))).toThrow(
+      FrameTransportProtocolError,
+    );
   });
 });

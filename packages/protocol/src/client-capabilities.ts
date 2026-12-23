@@ -4,6 +4,10 @@ export const CLIENT_CAPS = {
   // COMPAT(frameCodecs): added in v0.20.0, keep negotiation for codec evolvability; remove
   // uncompressed-only peer assumptions only after client/daemon floor >= v0.20.0 (2027-06-05).
   frameCodecs: "frame_codecs",
+  // COMPAT(backgroundOutput): added in v0.23.0, remove gate after 2027-06-23 once client floor >= v0.23.0.
+  // Clients with it read bulky output in confirmed pieces that chat frames may overtake; others
+  // get every frame in the order it was sent.
+  backgroundOutput: "background_output",
   helloRejection: "hello_rejection",
   // COMPAT(evolvableHelloRejection): added in v0.20.0, remove after 2027-06-03 once client floor >= v0.20.0.
   // Clients advertising this accept open hello.rejected reason/accepts/message payloads; older

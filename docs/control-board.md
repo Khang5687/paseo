@@ -40,6 +40,12 @@ The board keeps four promises; every part below follows them:
   and the gauges and script take a row under it. A phone puts Back, Settings and the clock in a
   top bar, the gauges and script in a panel under the counts, and New chat, the legend and SEND in
   the bottom bar.
+- **A phone on its side** (wider than high, under 500 px high) has no room for side lists. The
+  question starts right under one thin row (project, chat, wait timer, Open chat, Next chat), so
+  its Take pick shows without scrolling. The counts, gauges, To do, Next up and Running now follow
+  further down the same page. The strip stays at the bottom, thinner and without gauges. The chat
+  beside the question and the Mark up pad keep their own layouts there, since each needs the whole
+  height.
 - **Lists in the big area.** The review, READY, a project, a to-do's Run card and a script's log
   open in the big area in place of the round, each with a Close key that returns to it. The rail
   and SEND stay where they are.
@@ -76,11 +82,15 @@ Rules:
   open as a page over the chat with Back to chat. The Changes key shows when the chat changed code.
 - **Full chat** opens the chat's own screen, with tabs, terminal and files. Its header shows a
   Board key (on the phone an arrow and the board's icon, so the title has room), only for the chat
-  the board sent you to, that comes back to the same round.
+  the board sent you to, that comes back to the same round. Android's Back does the same there,
+  after whatever is open over the chat (a sheet, the sidebar, the explorer) has closed.
 - **Typing an answer takes the whole question side.** On an iPad the soft keyboard leaves about
   330 points, so the question's head, the picks and Next chat step aside until it closes, and the
   card scrolls until the whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under
-  the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it.
+  the keyboard. Each part gives way only for what the keyboard takes beyond the keys under it. On a
+  phone's one-page board nothing steps aside: the page ends at the keyboard and scrolls to the card.
+  The boxes set `disableFullscreenUI`: Android else covers a phone on its side with a white typing
+  page of its own.
 - **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
   the next one on screen, the chat's message box, and the next words land in the chat. Every key
   that takes an answer box away goes through `afterTyping` (`typing-gate.ts`).
@@ -197,10 +207,12 @@ a script from its chat.
 
 ## To do
 
-The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first. A row has
+The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
+[old](owner-todos.md#old-asks) ones last, which never get the big Run key. A row has
 the item, its host and chat, the first command's first line, and Run keys, one per command. Run
 keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
-that ticks a row off. Done is always there.
+that ticks a row off. Skip shows on rows that name a command and opens its reasons
+[inside the row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card in the big area (`TodoRunView`); its output streams there. A
 clean run ticks the row off on every device and the big area goes back to the round. A run that
@@ -246,7 +258,8 @@ tick with `expo-haptics` (selection), behind `supportsTouchHaptics`.
 
 ## Board settings
 
-The Settings key opens a panel. Saved per device in app settings (`controlBoard`):
+The Settings key opens a panel. Android's Back and Escape close it before they do anything else
+(`step-back.ts`). Saved per device in app settings (`controlBoard`):
 
 | Setting         | Values                       | Default |
 | --------------- | ---------------------------- | ------- |
@@ -303,8 +316,15 @@ it). It does that once for each question, so nothing moves while you read; a tur
 again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
 strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
 the question, or you draw on a picture, and comes back after. A size you pick during that stays.
+Android's Back and Escape take the full street to the size it had before (`step-back.ts`); the next
+Back leaves the board, Escape never does. After a touch on the street its page has the keyboard, so
+the page sends its Escape to the app.
 While a soft keyboard is up, and in a wide board with under 560 px of room (a low window, a phone on
 its side), the street is not there at all.
+
+**Camera.** `wideView` in `street.js`. A street much wider than it is high looks from closer, down
+to where the first floors fill it, and centers on the shops with a project as long as all of them
+fit. The frame stops where the houses stop. With more projects it steps back until they fit.
 
 **Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
 (`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
@@ -379,8 +399,9 @@ from it.
   host's reason on its card, in Next up and on the phone's bar; a READY row's reply does the same.
   The next SEND clears the note (`sendFailures` in `place-store.ts`).
 - **Half answers are shared.** The board writes the same half answer as Needs you and the chat's
-  cards. Type on the board and Needs you shows it; the reverse too. Files stay on Needs you and in
-  the chat: board cards have no attach.
+  cards. Type on the board and Needs you shows it; the reverse too. Words left half-typed elsewhere
+  are a [draft](questions.md): the box shows them, SEND skips them, and Set or Enter finishes them.
+  Files stay on Needs you and in the chat: board cards have no attach.
 - **Toasts stay clear of the timer and SEND.** App toasts sit at the top. With a chat in the big
   area the board registers its head as toast chrome, so a toast drops to just under the head with
   the wait timer. SEND is at the bottom on every layout.
@@ -390,9 +411,10 @@ from it.
   opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
   lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card does not: on web a scoped
-  theme reaches only what renders together with it, and the card re-renders alone as its output
-  streams, so part of it would fall back to the app theme. It shows in the app's own theme.
+  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card and Skip panel do not: on web
+  a scoped theme reaches only what renders together with it, and part of them re-renders alone (the
+  card as its output streams, the panel's field on focus), so that part would fall back to the app
+  theme. They show in the app's own theme.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a
   raw `Pressable` with a lint exception; haptics only behind `supportsTouchHaptics`.
 
@@ -402,6 +424,28 @@ Settings → General → "Start in board mode" (`startInBoard`). On start, once 
 host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 `navigation/host-runtime-bootstrap.ts`). While this is on, the board keeps the screen awake
 (`useBoardKeepAwake`, expo-keep-awake tag `paseo-control-board`).
+
+## Left open for hours
+
+On a phone or tablet every React render that changes something copies the views above the change, in
+native memory. Hermes frees a copy when it collects the small JS handle to it, and it does not see
+how much memory hangs on that handle. A board that rendered each second grew until Android killed it,
+though the views on screen stayed the same. So nothing on the board renders each second:
+
+- **One timer counts seconds:** that of the chat in the big area (`ElapsedText`). On a phone or
+  tablet its ten digits are all there, and a tick tells the native animation driver which one shows.
+  In a browser it is a plain text.
+- **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
+  "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
+  for all of them. The big timer's minutes turn at their own second and cost one more.
+- **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
+  platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
+
+This slows the growth and does not end it. On the Android emulator an untouched board still gains 2
+to 5 MB a minute, where it gained 48 to 120 before. Not known yet: whether that is a leak or copies
+that Hermes collects late. A forced collection tells them apart (check route, "Memory, on Android").
+Making Hermes collect sooner with a 2 MB buffer per tick did not hold: with the buffer dropped at
+once, memory climbed 67 MB a minute.
 
 ## Ways in
 
@@ -434,7 +478,7 @@ on the page record as `screen_board`.
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
   the board from the rail, at 390×844 from the pill's Board button, by tapping. It takes a pick in
   one chat, types words in the other, sends once, then checks each chat got only its own lines. Two
-  more cases at 1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to
+  more cases at 1180×820: one to-do's Run and another's Skip tick their rows off; a chat that starts to
   wait while the board is open washes it and flashes Need you, and a click ends it. The round case at
   1180×820 is the whole loop: ten answers in three chats, a big Run key, the review with Take out
   and Change, READY with a failed and two finished chats, a reply, Open and back to READY, a
@@ -463,15 +507,21 @@ on the page record as `screen_board`.
   off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
   pick in view (also at 1280×744, a 1280×800 tablet less its system bars; the web shares out width
   differently from Android, so look there too), half by the size key stays over the next question,
-  a tapped person opens their question, the first answer makes it small, the size key wins, a tap
-  from full comes back down, the 20 s test and Copy, Off. At 390×844 by tapping: the strip, full,
-  a tap, away and back, Off.
+  a tapped person opens their question, the first answer makes it small, the size key wins, Escape
+  from full closes an open Settings first, then goes to the size before (from the app and from
+  inside the page), a tap from full comes back down, the 20 s test and Copy, Off. A phone on its
+  side (844×390, 844×345 for one with system bars, 667×375): the question, its Take pick, Next chat
+  and SEND all in view, no street. At 390×844 by tapping: the strip, full, a tap, away and back, Off.
 - Street, on a device: open the board with chats that wait, work and finished. Tap a waiting
   person: their question opens under the street. Tap a shop: its project opens. Drag the handle;
   answer a question and see the street go small, then SEND and see it come back. Type in "Or your
   own words": the street is gone while the keyboard is up. Settings → Test 20 s, wait, Settings →
-  Copy, and paste the line to the agent. Leave for a chat and come back: the street is there at
-  once. Turn on the system's Reduce Motion: the camera stands still.
+  Copy, and paste the line to the agent. On Android open the full street, then Settings, and press
+  Back three times: Settings closes, the street goes to the size before, the board closes. Turn a
+  phone on its side: the question and Take pick show without scrolling; type in "Or your own words"
+  and see the box above the keyboard, with no white typing page over the board; the same with the
+  phone upright. Leave for a chat and come back: the street is there at once.
+  Turn on the system's Reduce Motion: the camera stands still.
 - Street, the page alone: open `runtime/html.gen.ts`'s HTML in an iframe that answers `bridgeReady`
   with an `init` message. Headless Chromium needs `--use-angle=gl-egl --ignore-gpu-blocklist` to
   draw on the real GPU.
@@ -483,5 +533,11 @@ on the page record as `screen_board`.
   with a note, tap Send to agent: "Sent to <chat>" shows, the round comes back, and the chat has
   the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
   picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
+- Memory, on Android: leave the board open with chats that wait and run
+  `adb shell dumpsys meminfo <app id>` once a minute for 30 minutes, with developer mode off
+  (`expo start --no-dev --minify`). The "Native Heap" total gains less than 5 MB a minute. To tell a
+  leak from late collection, run `adb shell am send-trim-memory <app id> RUNNING_CRITICAL` twice
+  before and after an untouched stretch; logcat says "running a GC". The same total after both means
+  no leak. `ticks.browser.test.tsx` holds what one second may render.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
-- By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180 and 390×844.
+- By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180, 390×844 and 844×390.

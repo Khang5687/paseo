@@ -38,11 +38,8 @@ import {
   type UserMessageItem,
 } from "@/types/stream";
 import type { MessageSubmissionRejectionOutcome } from "@/composer/submission/model";
-import {
-  isQueuedDeliveryResult,
-  isUnknownDeliveryOutcome,
-  type MessageDelivery,
-} from "@/composer/submission/delivery";
+import { isQueuedDeliveryResult, type MessageDelivery } from "@/composer/submission/delivery";
+import { sendAndConfirm } from "@/composer/submission/send-and-confirm";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { toOutboxAttachments, type OutboxEntry } from "@/composer/outbox/model";
@@ -289,6 +286,8 @@ export interface DispatchComposerAgentMessageInput {
    * it such a send fails like any other.
    */
   checkDelivery?: (clientMessageId: string) => Promise<MessageDelivery>;
+  /** The client to send such a message again with, once the host answered it does not have it. */
+  resendClient?: () => ComposerSendClient | null;
   /** Sends a message with photos through the phone's to-send list. Without it: inline, once. */
   outbox?: ComposerOutbox;
 }
@@ -369,26 +368,6 @@ function buildPendingProviderSwitch(
   });
 }
 
-/**
- * Sends and says whether the host ran the message or queued it. A send that lost its answer
- * after it left (dropped connection, no reply in time) may have run on the host, so it asks the
- * host before failing: handing the text back would get the same message sent twice.
- */
-async function sendAndConfirm(
-  send: () => Promise<unknown>,
-  checkDelivery: DispatchComposerAgentMessageInput["checkDelivery"],
-  clientMessageId: string,
-): Promise<"delivered" | "queued"> {
-  try {
-    return isQueuedDeliveryResult(await send()) ? "queued" : "delivered";
-  } catch (error) {
-    if (!checkDelivery || !isUnknownDeliveryOutcome(error)) throw error;
-    const delivery = await checkDelivery(clientMessageId);
-    if (delivery === "missing") throw error;
-    return delivery;
-  }
-}
-
 // oxlint-disable-next-line complexity
 export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
@@ -451,9 +430,16 @@ export async function dispatchComposerAgentMessage(
       await input.onProviderSwitchCommitted?.(result.agent);
       return;
     }
-    const delivery = await sendAndConfirm(
-      () =>
-        input.client.sendAgentMessage(input.agentId, text, {
+    const delivery = await sendAndConfirm({
+      agentId: input.agentId,
+      clientMessageId,
+      text,
+      attachments: input.attachments,
+      client: input.client,
+      checkDelivery: input.checkDelivery,
+      resendClient: input.resendClient,
+      send: (client) =>
+        client.sendAgentMessage(input.agentId, text, {
           messageId: clientMessageId,
           ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
           ...(imagePayload.images ? { images: imagePayload.images } : {}),
@@ -464,9 +450,7 @@ export async function dispatchComposerAgentMessage(
             attachmentOffset: wirePayload.attachments.length,
           }),
         }),
-      input.checkDelivery,
-      clientMessageId,
-    );
+    });
     if (delivery === "queued") {
       input.submission.reject(input.agentId, clientMessageId);
       return;
@@ -617,9 +601,16 @@ export async function enqueueComposerAgentMessage(
       input.onProviderSwitchQueued?.();
       return;
     }
-    await sendAndConfirm(
-      () =>
-        input.client.sendAgentMessage(input.agentId, text, {
+    await sendAndConfirm({
+      agentId: input.agentId,
+      clientMessageId: messageId,
+      text,
+      attachments: input.attachments,
+      client: input.client,
+      checkDelivery: input.checkDelivery,
+      resendClient: input.resendClient,
+      send: (client) =>
+        client.sendAgentMessage(input.agentId, text, {
           ...queued,
           attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
             uploadedCount: imagePayload.attachments?.length ?? 0,
@@ -627,9 +618,7 @@ export async function enqueueComposerAgentMessage(
             attachmentOffset: wirePayload.attachments.length,
           }),
         }),
-      input.checkDelivery,
-      messageId,
-    );
+    });
     optimistic?.commit();
   } catch (error) {
     optimistic?.rollback();

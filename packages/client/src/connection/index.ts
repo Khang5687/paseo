@@ -134,6 +134,7 @@ export const DEFAULT_CLIENT_CAPABILITIES = {
   [CLIENT_CAPS.agentActiveTurnBehaviors]: true,
   [CLIENT_CAPS.terminalChunkedReplay]: true,
   [CLIENT_CAPS.binaryChunkingV1]: true,
+  [CLIENT_CAPS.backgroundOutput]: true,
   [CLIENT_CAPS.helloRejection]: true,
   [CLIENT_CAPS.evolvableHelloRejection]: true,
   [CLIENT_CAPS.ownedSubscriptions]: true,

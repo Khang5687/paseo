@@ -125,7 +125,14 @@ import {
   setQuestionAnswer,
   type QuestionChatStep,
 } from "./text-questions.js";
-import { applyReplyTodos, markTodoDone, recordTodoRun, type TodoRunResult } from "./owner-todos.js";
+import {
+  applyReplyTodos,
+  foldOldTodos,
+  isTodoSkipMessage,
+  markTodoDone,
+  recordTodoRun,
+  type TodoRunResult,
+} from "./owner-todos.js";
 import type {
   AgentOpenQuestion,
   AgentOwnerTodo,
@@ -269,8 +276,15 @@ function applyHiddenChatPatch<
   return target;
 }
 
-// Messages other agents send arrive as user messages too; only the user's own words answer.
+// How the owner's scripts (agent-home's watchdog and wake-last hook) open what they send with
+// `paseo send`. It reaches the daemon as the user's own message.
+const SCRIPT_MESSAGE = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b)/;
+
+// Messages other agents send arrive as user messages too; only the user's own words answer. A
+// skipped command's message can carry the agent's own reason, so it answers nothing either, and
+// neither does a script's.
 function ownerWords(text: string): string | null {
+  if (isTodoSkipMessage(text) || SCRIPT_MESSAGE.test(text)) return null;
   const message = text.startsWith("<paseo-system") ? parseAgentMessage(text) : null;
   if (message?.source) return null;
   return message?.text ?? text;
@@ -5505,6 +5519,18 @@ export class AgentManager {
   }
 
   /**
+   * Folds away every chat's to-dos that no reply has listed for 7 days (owner decision Q643). They
+   * stop making the chat wait on every device, with no new message.
+   */
+  async foldOldOwnerTodos(now = Date.now()): Promise<void> {
+    const stored = await this.requireRegistry().listActive();
+    const agentIds = new Set([...this.agents.keys(), ...stored.map((record) => record.id)]);
+    for (const agentId of agentIds) {
+      await this.changeOwnerTodos(agentId, (todos) => foldOldTodos(todos, now));
+    }
+  }
+
+  /**
    * Keeps a finished to-do Run on the chat until the owner's next message
    * (`features.runResultChips`), so every device shows its chip. The newest
    * `MAX_WAITING_RUN_RESULTS` stay. False when the chat is gone or the run is already there.
@@ -6783,8 +6809,12 @@ export class AgentManager {
       return { status: "inactive" };
     }
 
-    const result = agent.session.steerActiveTurn
-      ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
+    // The turn ended before the provider took the message: the message starts its own turn.
+    const turnIsOver = () => agent.activeTurnId === null && !this.hasInFlightRun(agent.id);
+    let result: SteerResult = { status: "unavailable" };
+    if (agent.session.steerActiveTurn) {
+      try {
+        result = await this.runSteerAdmission(agent, expectedTurnId, async () => {
           const admission = await agent.session.steerActiveTurn!(prompt, {
             ...toProviderSteerOptions(options),
             expectedTurnId,
@@ -6806,11 +6836,16 @@ export class AgentManager {
             );
           }
           return admission;
-        })
-      : { status: "unavailable" as const };
+        });
+      } catch (error) {
+        if (error instanceof AgentTurnChangedError && turnIsOver()) return { status: "inactive" };
+        throw error;
+      }
+    }
     if (result.status === "accepted") {
       return { status: "steered" };
     }
+    if (turnIsOver()) return { status: "inactive" };
 
     // Providers without autonomous steering keep their existing dispatch behavior. The shared
     // admission may recognize the turn, but only an accepted steer can own it without replacement.

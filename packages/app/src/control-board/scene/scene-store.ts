@@ -101,3 +101,17 @@ export function onSceneTap(handler: (tap: SceneTap) => void): () => void {
 export function sendSceneTap(tap: SceneTap): void {
   tapHandler?.(tap);
 }
+
+let escapeHandler: (() => void) | null = null;
+
+/** Takes the Escape pressed while the street's page has the keyboard; returns how to stop. */
+export function onSceneEscape(handler: () => void): () => void {
+  escapeHandler = handler;
+  return () => {
+    if (escapeHandler === handler) escapeHandler = null;
+  };
+}
+
+export function sendSceneEscape(): void {
+  escapeHandler?.();
+}
