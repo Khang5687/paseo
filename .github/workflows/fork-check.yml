@@ -110,7 +110,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/apk
-          key: speed-lab-apk-2
+          key: speed-lab-apk-3
       - if: steps.apk.outputs.cache-hit != 'true'
         run: bash /tmp/lab/native/apk.sh
         env:
@@ -119,7 +119,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/apk
-          key: speed-lab-apk-2
+          key: speed-lab-apk-3
       - run: bash /tmp/lab/native/bundle.sh
         env:
           VARIANTS: ${{ inputs.sha }}
