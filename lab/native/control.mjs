@@ -1060,7 +1060,7 @@ function startSteps(component) {
   }
   return { zero, steps };
 }
-async function bootOnce(film) {
+async function bootOnce(film, onChat = () => {}) {
   shell("input keyevent HOME");
   await sleep(2500);
   shell("logcat -c");
@@ -1080,6 +1080,7 @@ async function bootOnce(film) {
   const { cold } = await launch();
   const seen = await Promise.race([cold, sleep(60_000)]);
   if (!seen) throw new Error("no chat after a cold start");
+  onChat();
   shell(`touch ${FILES}/picture-off; chmod 777 ${FILES}/picture-off`);
   await sleep(2500);
   const { zero, steps } = startSteps(`${APP}/.MainActivity`);
@@ -1231,6 +1232,26 @@ async function bootSession(variant) {
   await attempt(variant, "boot-film", async () =>
     record(variant, "boot-film", await bootOnce(`${out}/${variant}-boot-${Date.now()}.mp4`)),
   );
+  if (process.env.LABEL.includes("menu")) {
+    for (let time = 0; time < 3; time += 1)
+      await attempt(variant, "boot-menu", async () =>
+        record(
+          variant,
+          "boot-menu",
+          await bootOnce(`${out}/${variant}-menu-${Date.now()}.mp4`, () =>
+            spawn("adb", ["shell", "input tap 45 85"]),
+          ),
+        ),
+      );
+    for (let time = 0; time < 3; time += 1)
+      await attempt(variant, "boot-nothing-saved", async () => {
+        shell(`am force-stop ${APP}`);
+        if (time === 0) console.log(shell(`find ${FILES} -name '*.db*'`));
+        shell(`find ${FILES} -name 'paseo*.db*' -delete`);
+        record(variant, "boot-nothing-saved", await bootOnce(null));
+        await sleep(5000);
+      });
+  }
   // What Android does by itself at night after some days of use: machine code for the whole app.
   shell(`cmd package compile -m speed -f ${APP}`);
   await run("boot-compiled", 5);
