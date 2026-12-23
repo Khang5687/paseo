@@ -50,6 +50,7 @@ export type WorkspaceTabMenuEntry =
         | "arrow-right-to-line"
         | "copy-x"
         | "pencil"
+        | "archive"
         | "x";
       hint?: string;
       tooltip?: string;
@@ -317,7 +318,7 @@ export function buildWorkspaceTabMenuEntries(
     kind: "item",
     key: "close",
     label: input.closeArchivesChat ? labels.archiveChat : labels.close,
-    icon: "x",
+    icon: input.closeArchivesChat ? "archive" : "x",
     testID: `${menuTestIDBase}-close`,
     onSelect: () => {
       void onCloseTab(tab.tabId);

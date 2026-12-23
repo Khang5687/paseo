@@ -282,7 +282,6 @@ export function HostConnectionError({ serverId }: { serverId: string }) {
         <View style={styles.connectionError}>
           <InlineAlert
             size="sm"
-            variant="info"
             title={t("consequences.restart.inProgress")}
             testID="host-connection-restarting"
           />
