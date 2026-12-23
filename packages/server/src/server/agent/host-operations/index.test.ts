@@ -108,6 +108,7 @@ async function askHost(features: Record<string, boolean>) {
     }),
   });
   return {
+    client,
     socket,
     ask: (args: Record<string, unknown>) =>
       resolver.use("srv_ask", (host) => host.askAgent(args, {} as never)),
@@ -459,6 +460,38 @@ const visibleCodexCaller: Caller = {
   provider: "codex",
   currentModeId: "full-access",
 };
+
+test("a hidden caller's message to a host that cannot take owner relays is refused before sending", async () => {
+  const { client, socket } = await askHost({ agentAsk: true });
+  const sent: unknown[] = [];
+  socket.send = ((send) => (data: string) => {
+    sent.push(JSON.parse(data));
+    send(data);
+  })(socket.send.bind(socket));
+  const resolver = createHostResolver({
+    serverId: "origin",
+    callerAgentId: "caller-1",
+    callerIsHidden: () => true,
+    caller: () => null,
+    local: {} as HostOperations,
+    hosts: () => ({
+      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      use: (_serverId, action) =>
+        action(
+          Object.assign(client, {
+            fetchAgent: async () => ({ agent: { id: "agent-9" } }) as never,
+          }),
+        ),
+    }),
+  });
+
+  await expect(
+    resolver.use("srv_ask", (host) =>
+      host.sendPrompt({ agentId: "agent-9", prompt: "Ship it" }, {} as never),
+    ),
+  ).rejects.toThrow("Ask the owner to update that host");
+  expect(sent).toEqual([]);
+});
 
 const createArgs = {
   workspaceId: workspace.id,

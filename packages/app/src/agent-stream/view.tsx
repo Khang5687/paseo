@@ -956,6 +956,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   message={item.text}
                   findMark={findMark}
                   sender={item.sender}
+                  ownerRelay={item.ownerRelay}
                   author={attribution.author}
                   images={item.images}
                   attachments={item.attachments}

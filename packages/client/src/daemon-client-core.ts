@@ -819,6 +819,11 @@ export interface AgentMessageReceipt {
 export interface SendMessageOptions {
   sourceAgentId?: string;
   sourceAgentServerId?: string;
+  /**
+   * The owner's ask, passed on by a hidden chat of the calling daemon (docs/hidden-chats.md). Only
+   * a daemon's own agent tools may set it. Needs `features.ownerRelay`.
+   */
+  ownerRelay?: boolean;
   sessionMode?: string;
   messageId?: string;
   /**
@@ -6498,6 +6503,7 @@ export class DaemonClientCore {
       text,
       sourceAgentId: options.sourceAgentId,
       sourceAgentServerId: options.sourceAgentServerId,
+      ...(options.ownerRelay ? { ownerRelay: true } : {}),
       sessionMode: options.sessionMode,
       ...(messageId ? { messageId } : {}),
       activeTurnBehavior,

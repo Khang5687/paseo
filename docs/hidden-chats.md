@@ -5,9 +5,9 @@ runs, agent-home's scripts, and MCP Server clients. The owner still sees and use
 the app. Use it for a coach chat that reads other chats while no agent can find, message or archive
 it. Fork-only.
 
-Code: `packages/server/src/server/hidden-chats/` (view, delivery guard, owner drafts, RPC session),
+Code: `packages/server/src/server/hidden-chats/` (view, delivery guard, RPC session),
 `packages/protocol/src/hidden-chats/schemas.ts`. The app side lives with the chat menus, the sidebar
-row and the New chat form; search for `hiddenFromAgents`.
+row and the New chat form; search for `hiddenFromAgents`, and `ownerRelay` for messages.
 
 ## The flag
 
@@ -61,21 +61,45 @@ Everything a hidden chat starts is hidden too: `create_agent`, a create over the
 `callerAgentId`, and forks of it (Fork, By the way's Make it a chat). A hidden chat sees its hidden
 parent and hidden children, so a hidden family keeps working.
 
-## Owner drafts
+## Owner relay
 
-A hidden chat's message to a visible chat never reaches that chat's agent (owner decision Q467).
-`send_agent_prompt` and `respond_to_permission` from a hidden caller to a visible chat add an
-owner draft (`ownerDrafts` on the target's record, oldest first) and answer that it was left for
-the owner. The app puts every draft into that chat's message box when it opens, then sends
-`agent.owner_drafts.take.request` with their ids. The daemon keeps a draft until taken, so none is
-lost.
+A hidden chat's message to a visible chat goes through the normal queue and reads there as the
+owner's ask, passed on by a helper (owner decision Q640). The text ends in a marker with
+`kind="owner-relay"`, a message id and a `note` that says in plain words how to take it. The marker
+names no chat, because the provider's session file keeps it and any agent can read that file.
 
-`guardHiddenChatDelivery` (`hidden-chats/delivery-guard.ts`) wraps the agent message queue as the
-last gate: any other route that queues a hidden chat's message for a visible chat makes a draft,
-and finish or permission notifications from a hidden chat to a visible subscriber are dropped.
+**Who makes one.** `guardHiddenChatDelivery` (`hidden-chats/delivery-guard.ts`) wraps the queue and
+turns an agent message into a relay when its sender is hidden and its recipient is not. That is the
+only place on a host that makes one, so a visible agent, the CLI or an MCP client cannot ask for it.
+A marker copied into a message body stays text. Inside a hidden family messages stay ordinary agent
+messages.
 
-A hidden caller cannot message a chat on another host: the tool refuses, since the other host
-cannot hold a draft yet.
+**What it is not.** The owner did not type it. The timeline row is an `agent_message` tool call, not
+a `user_message`, so everything that reads the owner's words skips it: questions, to-dos, Needs you.
+agent-home's hooks go by the marker. A relay always goes out in a prompt of its own, because those
+hooks take a whole prompt for the owner's when its last message is. `respond_to_permission` from a
+hidden chat to a visible one answers "Only the owner can answer this".
+
+**Who sees the sender.** The row and the queue entry carry `ownerRelay.agentId`, the hidden chat, for
+the owner's app only. `scrubHiddenAgents` empties it for every agent-facing reader, also after the
+chat is shown again. The app draws a normal bubble with "Sent by your hidden chat <title>" under it;
+a tap opens the chat. A chat that is gone reads "Sent by a hidden chat". Providers echo prompts
+back; the daemon drops a relay's echo, which would wipe the sender from the row.
+
+**Notices.** A hidden chat's finish, error and permission notices to a visible subscriber are
+dropped. The other way round works: a hidden chat may subscribe to a visible one, and no tool or
+socket shows the visible one that it did.
+
+**Other hosts.** A hidden caller's `send_agent_prompt` to a connected host sends `ownerRelay: true`
+and no sender, so the hidden chat's id never leaves its host and the app there says "Sent by a hidden
+chat". The receiving daemon takes the flag only from another daemon's agent tools
+(`AGENT_TOOLS_SOURCE_ID`); from any other client it means nothing. A host without
+`features.ownerRelay` gets nothing, and the tool says to update it.
+
+**Old owner drafts.** Until 2026-12-23 such a message waited in the visible chat's message box
+instead (`ownerDrafts` on the record). Nothing writes drafts any more. Saved ones still go into the
+box once, then the app sends `agent.owner_drafts.take.request`. The reading side is tagged
+`COMPAT(ownerDrafts)`.
 
 ## Hiding a chat agents already follow
 
@@ -112,5 +136,12 @@ remove would name them), so the remove from hiding is the only one an agent sock
    found".
 5. Open the same menu again, tap "Show to agents", confirm. `paseo ls` lists it with its old id
    and parent.
-6. Tests: `npx vitest run src/server/hidden-chats/ src/server/daemon-e2e/hidden-chats.e2e.test.ts`
-   in `packages/server`.
+6. In the hidden chat, ask its agent to send a message to a visible chat. Open the visible chat: the
+   message is there at once, with "Sent by your hidden chat <title>" under it, and a tap opens the
+   hidden chat. The visible chat's open ❓ questions stay open.
+7. From a terminal: `npm run cli -- logs <visible id>` shows the message and neither the hidden
+   chat's id nor its title.
+8. Tests: `npx vitest run src/server/hidden-chats/ src/server/daemon-e2e/hidden-chats.e2e.test.ts`
+   in `packages/server`; `src/server/connected-hosts/hosts.e2e.test.ts -t "never names the chat"` for
+   another host; `e2e/browser/hidden-chats.spec.ts` in `packages/app` for the line, at 390 px and
+   wide.

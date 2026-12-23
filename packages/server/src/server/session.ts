@@ -6,7 +6,12 @@ import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/inde
 import { DiffSession } from "./diff/index.js";
 import pLimit from "p-limit";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
+import type {
+  AgentMessageBehavior,
+  AgentMessageDelivery,
+  AgentPromptSource,
+} from "./agent/agent-messages/index.js";
+import { AGENT_TOOLS_SOURCE_ID } from "./agent/host-operations/index.js";
 import type { MessageSearch } from "./agent/message-search/index.js";
 import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import {
@@ -1000,11 +1005,15 @@ export class Session {
     return this.hostSourceId;
   }
   private hostSourceId: string;
-  // The daemon on the far end of a routed connected-host link; null for direct clients.
-  private producerServerId: string | null = null;
-  setHostSource(sourceId: string, producerServerId: string | null = null): void {
+  // The daemon on the far end of a routed connected-host link, and what on it opened the route;
+  // null for direct clients.
+  private producer: { serverId: string; sourceId: string } | null = null;
+  setHostSource(
+    sourceId: string,
+    producer: { serverId: string; sourceId: string } | null = null,
+  ): void {
     this.hostSourceId = sourceId;
-    this.producerServerId = producerServerId;
+    this.producer = producer;
     this.connectedHostSession?.setSource(sourceId);
   }
   setRouted(routed: boolean): void {
@@ -1020,7 +1029,7 @@ export class Session {
         emit: (msg, source) => this.emitForSource(msg, source),
         emitBinary: (frame, source) => this.emitBinaryReply(frame, source),
         hasBinaryChannel: () => this.onBinaryMessage !== null,
-        producerServerId: () => (this.routed ? this.producerServerId : null),
+        producerServerId: () => (this.routed ? (this.producer?.serverId ?? null) : null),
       },
       fileCopies,
       paseoHome,
@@ -11903,7 +11912,7 @@ export class Session {
   /** The source of a pushed search copy: only a connected host, named by its routed link. */
   private requireCopySource(): { search: MessageSearch; sourceServerId: string } {
     if (!this.messageSearch) throw new Error("Search is not available on this host");
-    const sourceServerId = this.routed ? this.producerServerId : null;
+    const sourceServerId = this.routed ? this.producer?.serverId : null;
     if (!sourceServerId) throw new Error("Only a connected host can send a search copy");
     return { search: this.messageSearch, sourceServerId };
   }
@@ -13171,6 +13180,25 @@ export class Session {
     });
   }
 
+  /** The agent behind a sent message; undefined for a person's. */
+  private agentSourceOf(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ): AgentPromptSource | undefined {
+    // Fork (docs/hidden-chats.md): only another daemon's agent tools vouch for an owner relay;
+    // they set it for a hidden caller alone. From anyone else the field means nothing.
+    if (msg.ownerRelay && this.routed && this.producer?.sourceId === AGENT_TOOLS_SOURCE_ID)
+      return { kind: "owner-relay" };
+    if (!msg.sourceAgentId) return undefined;
+    return {
+      kind: "agent-message",
+      agentId: msg.sourceAgentId,
+      serverId: msg.sourceAgentServerId,
+      title: !msg.sourceAgentServerId
+        ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
+        : undefined,
+    };
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -13215,6 +13243,7 @@ export class Session {
         "agent.session.send_agent_message",
       );
       const requested = msg.activeTurnBehavior;
+      const agentSource = this.agentSourceOf(msg);
       // The caller's input, not the resolved prompt: saving pasted images names each copy
       // by a counter, so a retry's prompt differs from the first one's.
       const request = {
@@ -13224,17 +13253,18 @@ export class Session {
         attachmentRefs: msg.attachmentRefs,
         sourceAgentId: msg.sourceAgentId,
         sourceAgentServerId: msg.sourceAgentServerId,
+        ...(agentSource?.kind === "owner-relay" ? { ownerRelay: true } : {}),
         sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+        activeTurnBehavior: msg.activeTurnBehavior ?? (agentSource ? "steer" : "interrupt"),
       };
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
-      const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
+      const author = agentSource ? undefined : this.accessSession?.promptAuthor();
       let queuedReceipt:
         | { messageId: string; activeTurnBehavior: AgentMessageBehavior; guidance: string }
         | undefined;
       const prepareOwnerMessage = async () => {
-        if (msg.sourceAgentId) return;
+        if (agentSource) return;
         await this.prepareAgentMessage(agentId, msg.text);
         await this.resumePausedForOwner(agentId);
         carriedRunResults = await this.agentManager.takeRunResults(agentId);
@@ -13249,19 +13279,8 @@ export class Session {
           attachments,
           attachmentRefs,
           ...(author ? { author } : {}),
-          ...(msg.sourceAgentId
-            ? {
-                source: {
-                  kind: "agent-message" as const,
-                  agentId: msg.sourceAgentId,
-                  serverId: msg.sourceAgentServerId,
-                  title: !msg.sourceAgentServerId
-                    ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
-                    : undefined,
-                },
-              }
-            : {}),
-          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          ...(agentSource ? { source: agentSource } : {}),
+          activeTurnBehavior: agentSource ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: false,
         });
@@ -13310,7 +13329,7 @@ export class Session {
           );
         }
       };
-      if (msg.sourceAgentId || requested === "queue") {
+      if (agentSource || requested === "queue") {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (messageId)
           await this.messageReceipts.accept({

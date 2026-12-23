@@ -1,4 +1,4 @@
-import { AgentMessageSchema } from "./agent-message.js";
+import { AgentMessageSchema, OwnerRelaySchema } from "./agent-message.js";
 import {
   AgentQueueCollection,
   ArchivedAgentHead,
@@ -1465,8 +1465,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
   // agent (docs/hidden-chats.md). Absent = visible.
   hiddenFromAgents: z.boolean().optional(),
-  // COMPAT(hiddenChats): fork. Messages hidden chats left for the owner to send here, oldest
-  // first. The app puts them into the chat's message box. Absent = none.
+  // COMPAT(ownerDrafts): no longer written since 2026-12-23, remove after 2027-06-23. Messages
+  // hidden chats left for the owner to send here, oldest first. The app puts them into the chat's
+  // message box. Absent = none.
   ownerDrafts: z.array(AgentOwnerDraftSchema).optional(),
   // Private helper marker, retained for exact-ID snapshots and older wire messages.
   internal: z.boolean().optional(),
@@ -2339,6 +2340,12 @@ export const SendAgentMessageRequestSchema = z.object({
   /** Opaque sender identity for agent-originated prompts. */
   sourceAgentId: z.string().min(1).optional(),
   sourceAgentServerId: z.string().min(1).optional(),
+  /**
+   * COMPAT(ownerRelay): fork, sent only to hosts with `features.ownerRelay`. A hidden chat on the
+   * calling daemon passes on the owner's ask; its id stays there. Ignored unless a connected host's
+   * agent tools send it.
+   */
+  ownerRelay: z.boolean().optional(),
   sessionMode: z.string().optional(),
   messageId: z.string().optional(), // Client-provided ID for deduplication
   /** Non-agent senders default to interrupt; agent senders default to queue. */
@@ -3103,6 +3110,8 @@ export const QueuedMessageSenderSchema = z.discriminatedUnion("kind", [
     agentId: z.string(),
     serverId: z.string().optional(),
     title: z.string().optional(),
+    // COMPAT(ownerRelay): fork. The owner's ask, passed on by a hidden chat.
+    ownerRelay: OwnerRelaySchema.optional(),
   }),
   z.object({
     kind: z.literal("agent_notification"),
@@ -6341,8 +6350,11 @@ export const ServerInfoStatusPayloadSchema = z
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
         // COMPAT(hiddenChats): fork. Chats hidden from agents (agent.hidden.set,
-        // hiddenFromAgents) and owner drafts from hidden chats (agent.owner_drafts.take).
+        // hiddenFromAgents) and old owner drafts (agent.owner_drafts.take).
         hiddenChats: z.boolean().optional(),
+        // COMPAT(ownerRelay): fork. Takes the owner's ask passed on by a hidden chat of a connected
+        // host (send_agent_message_request.ownerRelay).
+        ownerRelay: z.boolean().optional(),
         // COMPAT(usageStore): fork. Daemon reads the usage store (usage_store.get_report) for the
         // Agent usage page. Sent only while the store file exists on the host.
         usageStore: z.boolean().optional(),

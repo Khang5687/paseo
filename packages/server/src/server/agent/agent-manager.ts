@@ -195,7 +195,10 @@ import {
   getNotificationOnlySourceAgentIds,
   parseAgentMessage,
   projectAgentMessages,
+  queuedMessageSender,
+  withRelaySender,
   type AgentPromptSource,
+  type MessageStamp,
 } from "./agent-messages/index.js";
 import { splitInlineRefNotes } from "./prompt-attachments.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
@@ -831,8 +834,8 @@ export interface AgentPromptSubmissionOptions extends AgentRunOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
 }
 
 export interface AgentPromptSteerOptions extends AgentSteerOptions {
@@ -840,8 +843,8 @@ export interface AgentPromptSteerOptions extends AgentSteerOptions {
   uploadedImages?: readonly UploadedImage[];
   /** Per-message uploaded images for multi-row queued batches so images never leak across rows. */
   uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message, keyed by message id; recorded on its timeline row. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each message, keyed by message id; recorded on its timeline row. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   /** Whether unavailable/rejected mid-turn steering may cancel and replace the running turn. */
   allowReplace?: boolean;
 }
@@ -859,13 +862,14 @@ function formatSubmittedTimelineItem(input: {
   clientMessageId: string;
   messageId: string | undefined;
   perMessageImages: ReadonlyMap<string, readonly UploadedImage[]> | undefined;
-  authorsByMessageId: ReadonlyMap<string, UserMessageAuthor> | undefined;
+  authorsByMessageId: ReadonlyMap<string, MessageStamp> | undefined;
 }): AgentTimelineItem {
   const { item, clientMessageId, messageId, perMessageImages, authorsByMessageId } = input;
-  if (item.type !== "user_message") return item;
+  if (item.type !== "user_message") return withRelaySender(item, authorsByMessageId);
   const rowClientMessageId = item.clientMessageId ?? messageId ?? clientMessageId;
   const rowImages = perMessageImages ? [...(perMessageImages.get(rowClientMessageId) ?? [])] : null;
-  const author = authorsByMessageId?.get(rowClientMessageId);
+  const stamp = authorsByMessageId?.get(rowClientMessageId);
+  const author = stamp && "accountId" in stamp ? stamp : undefined;
   return {
     ...item,
     ...(messageId ? { messageId: item.clientMessageId ?? messageId } : {}),
@@ -1670,7 +1674,7 @@ export class AgentManager {
       agentId: string;
       displayText: string;
       providerPromptText: string;
-      authorsByMessageId: ReadonlyMap<string, UserMessageAuthor> | undefined;
+      authorsByMessageId: ReadonlyMap<string, MessageStamp> | undefined;
     }
   >();
   private readonly agentStreamCoalescer: AgentStreamCoalescer;
@@ -4448,9 +4452,8 @@ export class AgentManager {
     const hasAnyQueue = pendingSources.length > 0 || pendingIdCount > 0;
     const queuedMessageSenders = new Set<string>();
     for (const source of pendingSources) {
-      if (source?.kind === "agent-message") {
-        queuedMessageSenders.add(source.agentId);
-      }
+      const sender = queuedMessageSender(source);
+      if (sender) queuedMessageSenders.add(sender.agentId);
     }
     return {
       wasActive: hasOwnNonQueueWork || hasAnyQueue,
@@ -5173,23 +5176,9 @@ export class AgentManager {
   }
 
   /**
-   * Leaves text for the owner to send to this chat (docs/hidden-chats.md): it waits on the
-   * agent until the app puts it into the chat's message box. Drafts pile up oldest first; none
-   * replaces another. Returns the new draft.
+   * COMPAT(ownerDrafts): drafts are no longer written since 2026-12-23, remove after 2027-06-23.
+   * Forgets drafts the app put into the message box. Unknown ids are ignored.
    */
-  async addOwnerDraft(agentId: string, text: string): Promise<AgentOwnerDraft> {
-    const draft: AgentOwnerDraft = {
-      id: randomUUID(),
-      text,
-      createdAt: new Date().toISOString(),
-    };
-    await this.updateHiddenChatFields(agentId, (current) => ({
-      ownerDrafts: [...(current.ownerDrafts ?? []), draft],
-    }));
-    return draft;
-  }
-
-  /** Forgets drafts the app put into the message box. Unknown ids are ignored. */
   async takeOwnerDrafts(agentId: string, draftIds: readonly string[]): Promise<boolean> {
     const taken = new Set(draftIds);
     return await this.updateHiddenChatFields(agentId, (current) => {
@@ -6179,8 +6168,8 @@ export class AgentManager {
   ): UserMessageAuthor | undefined {
     for (const pending of this.pendingSubmittedPrompts.values()) {
       if (pending.agentId !== agentId) continue;
-      const author = pending.authorsByMessageId?.get(clientMessageId);
-      if (author) return author;
+      const stamp = pending.authorsByMessageId?.get(clientMessageId);
+      if (stamp && "accountId" in stamp) return stamp;
     }
     return undefined;
   }
@@ -7010,7 +6999,7 @@ export class AgentManager {
     providerMessageId: string | undefined,
     uploadedImages?: readonly UploadedImage[],
     uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>,
-    authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>,
+    authorsByMessageId?: ReadonlyMap<string, MessageStamp>,
   ): Promise<void> {
     if (!clientMessageId) {
       return;
@@ -9365,6 +9354,11 @@ export class AgentManager {
       )
         continue;
 
+      // The daemon records an owner relay when the provider takes it, with the hidden chat behind
+      // it. The provider's echo knows no hidden chat and would wipe it from the row.
+      if (!options?.fromHistory && item.type === "tool_call" && item.agentMessage?.ownerRelay)
+        continue;
+
       if (options?.fromHistory) {
         await this.timeline.append({ agentId: agent.id }, [toTimelineEntry({ ...event, item })]);
         continue;
@@ -9832,7 +9826,7 @@ export class AgentManager {
       turnId?: string;
       uploadedImages?: readonly UploadedImage[];
       uploadedImagesByMessageId?: ReadonlyMap<string, readonly UploadedImage[]>;
-      authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+      authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
     },
   ): Promise<void> {
     const images = options?.uploadedImages ? [...options.uploadedImages] : [];

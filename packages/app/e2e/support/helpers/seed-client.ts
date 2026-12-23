@@ -155,6 +155,7 @@ export interface SeedDaemonClient {
     initialPrompt?: string;
     labels?: Record<string, string>;
     background?: boolean;
+    hiddenFromAgents?: boolean;
   }): Promise<{ id: string; status: string }>;
   fetchAgents(options?: { scope?: "active" }): Promise<{
     entries: Array<{

@@ -24,8 +24,13 @@ import {
   prepareAgentMessage,
   prepareAuthoredMessage,
   type AgentPromptSource,
+  type MessageStamp,
 } from "./envelope.js";
-import { describeAgentMessage, type AgentMessageBehavior } from "./guidance.js";
+import {
+  describeAgentMessage,
+  OWNER_RELAY_GUIDANCE,
+  type AgentMessageBehavior,
+} from "./guidance.js";
 import { findSubmitted } from "./internal/submitted.js";
 import type {
   AgentMessageQueueStore,
@@ -135,8 +140,8 @@ interface DispatchRequest {
   uploadedImages: readonly UploadedImage[];
   /** Per-message uploaded images so multi-row batches keep each image on the row that owns it. */
   uploadedImagesByMessageId: ReadonlyMap<string, readonly UploadedImage[]>;
-  /** The account behind each person's message in the batch, so every row keeps its own author. */
-  authorsByMessageId: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind each person's message or owner relay in the batch, so every row keeps its own. */
+  authorsByMessageId: ReadonlyMap<string, MessageStamp>;
   activeTurnBehavior: "steer" | "interrupt";
   idleOnly: boolean;
   /** True when this batch may interrupt/replace an active turn if steering is unavailable. */
@@ -410,12 +415,17 @@ const uploadedImagesByMessageIdOf = (
   batch: Ready[],
 ): ReadonlyMap<string, readonly UploadedImage[]> =>
   new Map(batch.map(({ message, resolved }) => [message.id, resolved.uploadedImages]));
-const authorsByMessageIdOf = (batch: Ready[]): ReadonlyMap<string, UserMessageAuthor> =>
+function stampOf({ source, author }: Admitted): MessageStamp | undefined {
+  if (source?.kind === "owner-relay" && source.agentId) return { relayedBy: source.agentId };
+  // An agent's message never reads as a person's, whatever else it carries.
+  return source ? undefined : author;
+}
+const authorsByMessageIdOf = (batch: Ready[]): ReadonlyMap<string, MessageStamp> =>
   new Map(
-    batch.flatMap(({ message }) =>
-      // An agent's message never reads as a person's, whatever else it carries.
-      message.author && !message.source ? [[message.id, message.author] as const] : [],
-    ),
+    batch.flatMap(({ message }) => {
+      const stamp = stampOf(message);
+      return stamp ? [[message.id, stamp] as const] : [];
+    }),
   );
 const messagesOf = (batch: Ready[]): Admitted[] => batch.map(({ message }) => message);
 const idsOf = (messages: Admitted[]): string[] => messages.map((message) => message.id);
@@ -434,6 +444,9 @@ interface DispatchBoundary {
 }
 
 function travelsAlone(entry: DispatchBoundary): boolean {
+  // An owner relay beside the owner's own message would read as the owner's words too: agent-home
+  // takes a whole prompt for the owner's unless its last marker says otherwise.
+  if (entry.source?.kind === "owner-relay") return true;
   return Boolean(entry.providerSwitch) || (!entry.source && isCommand(entry.prompt));
 }
 
@@ -1255,14 +1268,15 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     activeTurnBehavior: AgentMessageBehavior,
     source: AgentPromptSource | null,
   ): Pick<AgentMessageReceipt, "activeTurnBehavior" | "guidance"> {
+    const guidance = describeAgentMessage({
+      activeTurnBehavior,
+      running: isRunning(recipientId),
+      canSteer: canSteer(recipientId),
+      immediateWhenIdle: !source,
+    });
     return {
       activeTurnBehavior,
-      guidance: describeAgentMessage({
-        activeTurnBehavior,
-        running: isRunning(recipientId),
-        canSteer: canSteer(recipientId),
-        immediateWhenIdle: !source,
-      }),
+      guidance: source?.kind === "owner-relay" ? `${guidance} ${OWNER_RELAY_GUIDANCE}` : guidance,
     };
   }
 

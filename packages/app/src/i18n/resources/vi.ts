@@ -4155,6 +4155,8 @@ export const vi: TranslationResources = {
     newChatSwitch: "Ẩn khỏi agent",
     newChatSwitchHint: "Agent không thể liệt kê, đọc hay nhắn cho nó.",
     draftsFailed: "Không thêm được các tin nhắn đang chờ vào chat này: {{message}}",
+    relayedBy: "Gửi bởi chat ẩn {{name}} của bạn",
+    relayedByUnknown: "Gửi bởi một chat ẩn",
   },
   spend: {
     title: "Chi phí",

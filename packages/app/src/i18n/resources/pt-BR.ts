@@ -4170,6 +4170,8 @@ export const ptBR: TranslationResources = {
     newChatSwitch: "Oculto dos agentes",
     newChatSwitchHint: "Os agentes não podem listá-lo, lê-lo nem enviar mensagens a ele.",
     draftsFailed: "Não foi possível adicionar as mensagens pendentes a este chat: {{message}}",
+    relayedBy: "Enviado pelo seu chat oculto {{name}}",
+    relayedByUnknown: "Enviado por um chat oculto",
   },
   spend: {
     title: "Gastos",

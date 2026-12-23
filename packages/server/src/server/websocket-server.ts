@@ -1290,11 +1290,10 @@ export class VoiceAssistantWebSocketServer {
           "Agent message delivery failed",
         ),
     });
-    // Fork (docs/hidden-chats.md): hidden chats reach visible ones only as owner drafts.
+    // Fork (docs/hidden-chats.md): hidden chats reach visible ones only as owner relays.
     this.agentMessages = guardHiddenChatDelivery(deliveryCore, {
       serverId,
       isHidden: (agentId) => agentStorage.isHiddenFromAgents(agentId),
-      addOwnerDraft: (recipientId, text) => agentManager.addOwnerDraft(recipientId, text),
     });
     agentManager.setQueuedFollowUpHook({
       hasReadyFollowUp: (agentId) => this.agentMessages.hasReadyFollowUp(agentId),
@@ -3367,7 +3366,7 @@ export class VoiceAssistantWebSocketServer {
     const sourceId = producer
       ? `route:${[principalId, producer.serverId, producer.sourceId].map(encodeURIComponent).join(":")}`
       : principalId;
-    connection.session.setHostSource(sourceId, producer?.serverId ?? null);
+    connection.session.setHostSource(sourceId, producer ?? null);
   }
 
   private resolveCurrentAccountPayload(
@@ -3494,6 +3493,8 @@ export class VoiceAssistantWebSocketServer {
         spend: true,
         // COMPAT(hiddenChats): fork-only, chats hidden from agents (docs/hidden-chats.md).
         hiddenChats: true,
+        // COMPAT(ownerRelay): fork-only, the owner's ask from a hidden chat of a connected host.
+        ownerRelay: true,
         // COMPAT(usageStore): fork-only, the Agent usage page (docs/usage-page.md). True only
         // while the store file exists, so hosts without it never show the page.
         usageStore: this.usageStore.available,

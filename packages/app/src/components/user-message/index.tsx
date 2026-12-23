@@ -2,7 +2,8 @@ import { useState, useCallback, useLayoutEffect, useMemo, useRef, type ReactNode
 import { Text, View, type LayoutChangeEvent, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import EyeOff from "lucide-react-native/icons/eye-off";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import { HostAccountAvatar } from "@/accounts";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
@@ -113,6 +114,43 @@ export function MessageSender({
       {senderName
         ? t("turnSummary.sentBy", { name: senderName })
         : t("turnSummary.sentByAnotherAgent")}
+    </Button>
+  );
+}
+
+const renderRelayIcon = (color: string) => <EyeOff size={14} color={color} />;
+
+/**
+ * The line under a message a hidden chat passed on for the owner (docs/hidden-chats.md). Only the
+ * owner's app gets the chat behind it; one that is gone, or on another host, has no name here.
+ */
+export function MessageRelay({ relay, serverId }: { relay: OwnerRelay; serverId?: string }) {
+  const { t } = useTranslation();
+  const { agentId } = relay;
+  const title = useSessionStore((state) => {
+    const session = serverId ? state.sessions[serverId] : undefined;
+    if (!session || !agentId) return null;
+    const chat = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+    return chat ? (chat.title ?? "") : null;
+  });
+  const openChat = useCallback(() => {
+    if (serverId && agentId) navigateToAgent({ serverId, agentId });
+  }, [agentId, serverId]);
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      leftIcon={renderRelayIcon}
+      style={styles.sender}
+      textStyle={styles.senderText}
+      numberOfLines={1}
+      disabled={title === null}
+      onPress={openChat}
+      testID="user-message-relay"
+    >
+      {title === null
+        ? t("hiddenChats.relayedByUnknown")
+        : t("hiddenChats.relayedBy", { name: title }).trim()}
     </Button>
   );
 }

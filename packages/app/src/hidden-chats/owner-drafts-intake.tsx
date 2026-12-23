@@ -20,6 +20,8 @@ const intake = new OwnerDraftIntake();
  *
  * `ready` is the composer's draft having been read in: the composer shows the saved draft once it
  * is, and text put in before that is overwritten on screen.
+ *
+ * COMPAT(ownerDrafts): hosts no longer write drafts since 2026-12-23, remove after 2027-06-23.
  */
 export function OwnerDraftsIntake({
   serverId,

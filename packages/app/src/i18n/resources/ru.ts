@@ -4268,6 +4268,8 @@ export const ru: TranslationResources = {
     newChatSwitch: "Скрыт от агентов",
     newChatSwitchHint: "Агенты не могут видеть его в списке, читать и писать в него.",
     draftsFailed: "Не удалось добавить ожидающие сообщения в этот чат: {{message}}",
+    relayedBy: "Отправлено вашим скрытым чатом {{name}}",
+    relayedByUnknown: "Отправлено скрытым чатом",
   },
   spend: {
     title: "Расходы",

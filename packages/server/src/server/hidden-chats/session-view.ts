@@ -22,7 +22,7 @@ export interface SocketAgentView extends AgentView {
   isAgentFacing(): boolean;
   /** An outbound message this socket must not get at all (see isNewsAboutHiddenChat). */
   isHiddenNews(msg: SessionOutboundMessage): boolean;
-  /** An outbound message with hidden chats left out of its lists and links. */
+  /** An outbound message with hidden chats left out of its lists, links and owner relays. */
   visible(msg: SessionOutboundMessage): SessionOutboundMessage;
 }
 
@@ -30,13 +30,13 @@ export function createSocketAgentView(
   storage: { isHiddenFromAgents(agentId: string): boolean; hasHiddenChats(): boolean },
   isAgentFacing: () => boolean = () => false,
 ): SocketAgentView {
-  // Checked per message: hiding nothing costs one Set size check.
-  const filtering = () => isAgentFacing() && storage.hasHiddenChats();
   const view: SocketAgentView = {
     isAgentFacing,
     hides: (agentId) => isAgentFacing() && storage.isHiddenFromAgents(agentId),
-    isHiddenNews: (msg) => filtering() && isNewsAboutHiddenChat(msg, view),
-    visible: (msg) => (filtering() ? scrubHiddenChats(msg, view) : msg),
+    isHiddenNews: (msg) =>
+      isAgentFacing() && storage.hasHiddenChats() && isNewsAboutHiddenChat(msg, view),
+    // Also with no hidden chat left: an owner relay still names the chat it came from.
+    visible: (msg) => (isAgentFacing() ? scrubHiddenChats(msg, view) : msg),
   };
   return view;
 }

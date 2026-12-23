@@ -17,6 +17,10 @@ interface Admission {
 export const TOP_LEVEL_QUEUED_PROMPT_GUIDANCE =
   "Accepted into the queue. Ordinary prompts wait for an active turn to end. Some provider commands can run alongside an active turn. A separate steer or interrupt sends its own prompt and leaves this prompt queued.";
 
+/** Fork (docs/hidden-chats.md): what a hidden chat learns when it writes to a visible one. */
+export const OWNER_RELAY_GUIDANCE =
+  "The agent reads it as an ask from the owner, passed on by a helper, and never learns about you. Paying, deleting, sudo and the owner's own words still need the owner there.";
+
 const DO_NOT_REPEAT =
   "The follow-up carries this message ahead of it, so do not send this message again.";
 

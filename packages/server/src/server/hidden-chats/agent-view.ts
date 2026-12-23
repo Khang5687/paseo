@@ -74,11 +74,14 @@ function namesHiddenAgent(value: unknown, view: AgentView): boolean {
   return named || ("agent" in value && namesHiddenAgent(value.agent, view));
 }
 
+const NO_RELAY_SENDER = {};
+
 /**
  * Removes hidden chats from a structured result: list items that name one are dropped, links to
- * one (parent labels, `parentAgentId`) are cut. Returns `value` itself when nothing changed, and
- * shares every unchanged part: session delivery authorizes a message by object identity, so a
- * second pass over a scrubbed message must hand back the same object.
+ * one (parent labels, `parentAgentId`) are cut, and an owner relay (`ownerRelay` on a message)
+ * loses the chat behind it, even one shown to agents since. Returns `value` itself when nothing
+ * changed, and shares every unchanged part: session delivery authorizes a message by object
+ * identity, so a second pass over a scrubbed message must hand back the same object.
  */
 export function scrubHiddenAgents(value: unknown, view: AgentView): unknown {
   if (Array.isArray(value)) {
@@ -107,15 +110,19 @@ export function scrubHiddenAgents(value: unknown, view: AgentView): unknown {
       changed = true;
       continue;
     }
-    let scrubbed: unknown;
-    if (key === "labels" && isStringRecord(child)) scrubbed = visibleLabels(child, view);
-    else if (key.endsWith("AgentIds") && Array.isArray(child))
-      scrubbed = withoutHiddenIds(child, view);
-    else scrubbed = scrubHiddenAgents(child, view);
+    const scrubbed = scrubField(key, child, view);
     if (scrubbed !== child) changed = true;
     out[key] = scrubbed;
   }
   return changed ? out : value;
+}
+
+function scrubField(key: string, child: unknown, view: AgentView): unknown {
+  if (key === "ownerRelay" && child && typeof child === "object")
+    return "agentId" in child ? NO_RELAY_SENDER : child;
+  if (key === "labels" && isStringRecord(child)) return visibleLabels(child, view);
+  if (key.endsWith("AgentIds") && Array.isArray(child)) return withoutHiddenIds(child, view);
+  return scrubHiddenAgents(child, view);
 }
 
 /** An id list (`archivedAgentIds`...) without hidden chats' ids. */
