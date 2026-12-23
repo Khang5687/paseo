@@ -507,6 +507,7 @@ describe("6-cell unified sidebar row and workspace switch regression", () => {
             return revision;
           },
           workspaceExists: (dest) => hasWorkspaceInHosts(fixture.hosts, dest),
+          isWorkspaceBuilt: () => false,
           navigateToWorkspace: (dest) => {
             events.push(`direct:${dest.serverId}:${dest.workspaceId}`);
           },
