@@ -3947,6 +3947,8 @@ export const ru: TranslationResources = {
     hide: "Скрыть",
     thisChat: "этот чат",
     closeTopic: "Закрыть тему",
+    topicClosed: "Тема закрыта",
+    undoClose: "Отменить",
     newTopic: "Новая тема",
     meta: {
       new: "Новая тема спрашивает копию {{chat}}. Копия может читать, но ничего не меняет.",

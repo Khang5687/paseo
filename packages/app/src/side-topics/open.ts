@@ -2,6 +2,7 @@ import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
 import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
 import { openWorkspaceTargetBeside } from "@/workspace-tabs/open-beside";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { sideTopicsController, useSideTopicSelectionStore } from "./store";
 
 /**
@@ -35,4 +36,22 @@ export async function openSideTopics(input: {
     target: { kind: "btw", agentId },
     parentTabId: input.parentTabId,
   });
+}
+
+/**
+ * Shows a chat's panel from outside the chat, such as its menu in the sidebar: goes to the chat
+ * first, so the panel opens beside it or over it.
+ */
+export async function openSideTopicsOfChat({
+  serverId,
+  agentId,
+}: {
+  serverId: string;
+  agentId: string;
+}): Promise<void> {
+  const session = useSessionStore.getState().sessions[serverId];
+  const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+  if (!agent?.workspaceId) throw new Error("This agent has no workspace");
+  navigateToAgent({ serverId, agentId });
+  await openSideTopics({ serverId, workspaceId: agent.workspaceId, agentId });
 }

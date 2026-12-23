@@ -160,7 +160,9 @@ describe("establishOmpProtocol", () => {
     expect(await Promise.race([outcome, Promise.resolve("pending")])).toBe("pending");
 
     await vi.advanceTimersByTimeAsync(1);
-    await expect(outcome).resolves.toBe("Timed out waiting for OMP to become ready");
+    await expect(outcome).resolves.toBe(
+      "OMP did not start within 20 seconds, so nothing was sent to it",
+    );
     expect(harness.closeSubscribed()).toBe(false);
   });
 

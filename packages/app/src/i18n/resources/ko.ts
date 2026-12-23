@@ -3852,6 +3852,8 @@ export const ko: TranslationResources = {
     hide: "숨기기",
     thisChat: "이 채팅",
     closeTopic: "주제 닫기",
+    topicClosed: "주제를 닫았습니다",
+    undoClose: "실행 취소",
     newTopic: "새 주제",
     meta: {
       new: "새 주제는 {{chat}}의 복사본에 묻습니다. 복사본은 읽기만 하고 아무것도 바꾸지 않습니다.",

@@ -28,6 +28,7 @@ import type { SceneGraphics, SceneRuntimeMessage } from "./runtime/messages";
 import { SceneView } from "./scene-view";
 import {
   recordSceneEntry,
+  sendSceneEscape,
   sendSceneTap,
   updateSceneNumbers,
   useSceneStore,
@@ -221,6 +222,9 @@ function handleRuntimeMessage(
       return;
     case "tap":
       sendSceneTap({ target: message.target, id: message.id });
+      return;
+    case "escape":
+      sendSceneEscape();
       return;
     case "failed":
       useSceneStore.setState({ blocked: message.reason });

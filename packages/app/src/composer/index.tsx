@@ -174,7 +174,10 @@ import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
-import { createMessageDeliveryCheck } from "@/composer/submission/host-delivery-check";
+import {
+  createMessageDeliveryCheck,
+  getResendClient,
+} from "@/composer/submission/host-delivery-check";
 import { createComposerOutbox, type OutboxEntry } from "@/composer/outbox";
 import { useChatOutbox } from "@/composer/outbox/use-chat-outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
@@ -1575,6 +1578,7 @@ function ComposerContentImpl({
           }),
           submission: createMessageSubmissionWriter(serverId),
           checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
+          resendClient: () => getResendClient(serverId),
           ...(sendPhotosInBackground
             ? { outbox: createComposerOutbox(serverId, targetAgentId) }
             : {}),
@@ -1677,6 +1681,7 @@ function ComposerContentImpl({
         }),
         stagedProviderSwitch: sent?.snapshot,
         checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
+        resendClient: () => getResendClient(serverId),
         ...(sendPhotosInBackground
           ? { outbox: createComposerOutbox(serverId, targetAgentId) }
           : {}),

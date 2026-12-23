@@ -3855,6 +3855,8 @@ export const vi: TranslationResources = {
     hide: "Ẩn",
     thisChat: "chat này",
     closeTopic: "Đóng chủ đề",
+    topicClosed: "Đã đóng chủ đề",
+    undoClose: "Hoàn tác",
     newTopic: "Chủ đề mới",
     meta: {
       new: "Chủ đề mới sẽ hỏi một bản sao của {{chat}}. Bản sao chỉ đọc, không thay đổi gì.",

@@ -60,6 +60,8 @@ const RuntimeMessage = z.discriminatedUnion("type", [
     target: z.enum(["chat", "shop"]),
     id: z.string().min(1).max(500),
   }),
+  /** Escape, pressed while the page has the keyboard. */
+  z.object({ type: z.literal("escape") }),
   /** The page gives up: no WebGL2, a GPU made of software, or too slow even at Low. */
   z.object({ type: z.literal("failed"), reason: z.enum(["no-webgl2", "software", "slow"]) }),
 ]);

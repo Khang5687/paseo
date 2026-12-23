@@ -6783,8 +6783,12 @@ export class AgentManager {
       return { status: "inactive" };
     }
 
-    const result = agent.session.steerActiveTurn
-      ? await this.runSteerAdmission(agent, expectedTurnId, async () => {
+    // The turn ended before the provider took the message: the message starts its own turn.
+    const turnIsOver = () => agent.activeTurnId === null && !this.hasInFlightRun(agent.id);
+    let result: SteerResult = { status: "unavailable" };
+    if (agent.session.steerActiveTurn) {
+      try {
+        result = await this.runSteerAdmission(agent, expectedTurnId, async () => {
           const admission = await agent.session.steerActiveTurn!(prompt, {
             ...toProviderSteerOptions(options),
             expectedTurnId,
@@ -6806,11 +6810,16 @@ export class AgentManager {
             );
           }
           return admission;
-        })
-      : { status: "unavailable" as const };
+        });
+      } catch (error) {
+        if (error instanceof AgentTurnChangedError && turnIsOver()) return { status: "inactive" };
+        throw error;
+      }
+    }
     if (result.status === "accepted") {
       return { status: "steered" };
     }
+    if (turnIsOver()) return { status: "inactive" };
 
     // Providers without autonomous steering keep their existing dispatch behavior. The shared
     // admission may recognize the turn, but only an accepted steer can own it without replacement.

@@ -1,5 +1,5 @@
 import { createReadStream, createWriteStream } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
@@ -60,6 +60,12 @@ async function collectCompressibleFiles(dir, out = []) {
 export async function precompressAssets(dir, options = {}) {
   const files = await collectCompressibleFiles(dir);
   if (files.length === 0) return;
+  // Largest first: the app bundle alone takes longer than everything else together, so it must not
+  // start last.
+  const sizes = new Map(
+    await Promise.all(files.map(async (file) => [file, (await stat(file)).size])),
+  );
+  files.sort((a, b) => sizes.get(b) - sizes.get(a));
 
   const defaultConcurrency =
     typeof os.availableParallelism === "function" ? os.availableParallelism() : 4;
@@ -86,6 +92,8 @@ if (isMainModule(import.meta.url)) {
     process.exit(2);
   }
   const started = Date.now();
+  // Node compresses on libuv's thread pool, 4 threads unless this is set before its first use.
+  process.env.UV_THREADPOOL_SIZE ??= String(os.availableParallelism());
   try {
     const brotliQuality = parseBrotliQualityEnv(process.env.PASEO_PRECOMPRESS_BROTLI_QUALITY);
     await precompressAssets(path.resolve(dir), { brotliQuality });
