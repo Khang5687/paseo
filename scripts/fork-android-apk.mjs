@@ -7,6 +7,10 @@
 //   node scripts/fork-android-apk.mjs --dry-run  say what would run; change nothing
 //   --out <path>   copy the APK there instead
 //   --full         compile the app even when only JavaScript changed
+//   --plan         only say which it would be: exit 0 JavaScript alone, 6 a full build
+//   --js <dir>     the JavaScript GitHub made from this commit (fork-apps.mjs) into the last full
+//                  build; exit 6 when that needs a full build after all
+//   --shell <dir>  the full build GitHub made from this commit: check it and keep it as the last one
 //
 // Only JavaScript changed since the last full build (fork-native-key.mjs): the new bundle goes into
 // that build's APK, kept in ~/.cache/paseo-fork-shell/android, and Gradle never starts. The result
@@ -46,13 +50,16 @@ import { checkApk } from "./fork-android-r8.mjs";
 import { bundleApp, hermesVersion, treeHash } from "./fork-js-bundle.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
 import { nativeChanges, nativeKey as treeKey, uncommitted } from "./fork-native-key.mjs";
-import { rewriteZip } from "./fork-zip.mjs";
+import { readEntry, rewriteZip } from "./fork-zip.mjs";
 
 const { values: args } = parseArgs({
   options: {
     "dry-run": { type: "boolean", default: false },
     out: { type: "string", default: path.join(os.homedir(), "Downloads", "paseo-fork-main.apk") },
     full: { type: "boolean", default: false },
+    plan: { type: "boolean", default: false },
+    js: { type: "string" },
+    shell: { type: "string" },
   },
 });
 const dryRun = args["dry-run"];
@@ -218,19 +225,37 @@ function fullBuildReason() {
     : "the toolchain, the variant or a secret file changed";
 }
 
+/**
+ * The JavaScript in `dir`, made on GitHub. app.config holds values of the .secrets files, which
+ * GitHub does not have, so it is the kept APK's: every other input of it is a native one, and the
+ * build's own id, commit and time go in here.
+ */
+function readJavaScript(dir) {
+  const kept = readEntry(readFileSync(shellFile("app.apk")), "assets/app.config");
+  const config = JSON.parse(kept.toString("utf8"));
+  config.extra.forkBuild = {
+    id: env.PASEO_FORK_BUILD_ID || null,
+    sha: env.PASEO_FORK_BUILD_SHA,
+    builtAt: env.PASEO_FORK_BUILD_TIME,
+  };
+  return {
+    bundle: path.join(dir, "bundle.hbc"),
+    assets: path.join(dir, "assets"),
+    appConfig: Buffer.from(JSON.stringify(config)),
+  };
+}
+
 /** Puts this commit's JavaScript into the kept APK. Throws when the result would not fit. */
 function swapJavaScript() {
   const meta = JSON.parse(readFileSync(shellFile("shell.json"), "utf8"));
   const work = mkdtempSync(path.join(os.tmpdir(), "fork-android-swap-"));
+  const bundleHere = () => {
+    const out = path.join(work, "js");
+    const made = bundleApp({ root, platform: "android", out, env, timer, log });
+    return { ...made, appConfig: readFileSync(made.appConfig) };
+  };
   try {
-    const made = bundleApp({
-      root,
-      platform: "android",
-      out: path.join(work, "js"),
-      env,
-      timer,
-      log,
-    });
+    const made = args.js ? readJavaScript(args.js) : bundleHere();
     // Android compiles images into its resource table, so a new or changed one needs Gradle.
     if (treeHash(made.assets) !== meta.images) throw new Error("the bundle's images changed");
     const bundle = readFileSync(made.bundle);
@@ -244,7 +269,7 @@ function swapJavaScript() {
         drop: () => false,
         add: [
           { name: "assets/index.android.bundle", data: bundle, stored: true },
-          { name: "assets/app.config", data: readFileSync(made.appConfig) },
+          { name: "assets/app.config", data: made.appConfig },
         ],
       });
       // The scheme Gradle signs this app with: v2 alone (minSdk 29). apksigner also aligns the
@@ -268,6 +293,73 @@ function swapJavaScript() {
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+/**
+ * Fails when GitHub's copies of the two secret files are not this machine's: the APK would install
+ * and never receive a push.
+ */
+function verifySecrets(apk) {
+  const [google, eas] = SECRETS.map((file) =>
+    JSON.parse(readFileSync(path.join(app, file), "utf8")),
+  );
+  const appId = google.client.find(
+    ({ client_info: info }) => info.android_client_info.package_name === PACKAGE_ID,
+  )?.client_info.mobilesdk_app_id;
+  const resources = execFileSync(buildTool("aapt2"), ["dump", "resources", apk], {
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  });
+  const built = /string\/google_app_id\n\s*\(\) "([^"]*)"/.exec(resources)?.[1];
+  const config = JSON.parse(readEntry(readFileSync(apk), "assets/app.config").toString("utf8"));
+  if (!appId || built !== appId || config.extra.eas?.projectId !== eas.projectId) {
+    fail("the APK's push credentials are not this machine's: update the repo secrets");
+  }
+}
+
+/** Checks the full build in `dir`, made on GitHub, and keeps it as the last one here. */
+function takeShell(dir) {
+  const meta = JSON.parse(readFileSync(path.join(dir, "shell.json"), "utf8"));
+  if (meta.sha !== env.PASEO_FORK_BUILD_SHA) fail(`the full build is of ${meta.sha}`);
+  const apk = path.join(dir, "app.apk");
+  // Android installs an update only when the same key signed it.
+  const last = existsSync(shellFile("shell.json"))
+    ? JSON.parse(readFileSync(shellFile("shell.json"), "utf8")).signer
+    : meta.signer;
+  if (signer(apk) !== last) fail("signed with another key than the last full build");
+  verifySecrets(apk);
+  verifyApk(apk, path.join(dir, "mapping.txt"));
+  copyFileSync(apk, args.out);
+  rmSync(shell, { recursive: true, force: true });
+  mkdirSync(shell, { recursive: true });
+  for (const name of ["app.apk", "mapping.txt", "debug.keystore"]) {
+    if (existsSync(path.join(dir, name))) copyFileSync(path.join(dir, name), shellFile(name));
+  }
+  // The key holds this machine's toolchain and secret files, so it is this machine's to write.
+  const kept = `${JSON.stringify({ ...meta, key: appKey() }, null, 2)}\n`;
+  writeFileSync(shellFile("shell.json"), kept);
+}
+
+if (args.plan) {
+  const reason = fullBuildReason();
+  fail(reason ?? "only JavaScript changed since the last full build", reason ? 6 : 0);
+}
+if (args.shell) {
+  takeShell(args.shell);
+  process.exit(0);
+}
+if (args.js) {
+  const reason = fullBuildReason();
+  if (reason) fail(`full build: ${reason}`, 6);
+  try {
+    swapJavaScript();
+  } catch (error) {
+    fail(`full build: ${error.message}`, 6);
+  }
+  verifyApk(args.out, shellFile("mapping.txt"));
+  log("only JavaScript changed: swapped into the last full build");
+  process.stderr.write(`${timer.table()}\n`);
+  process.exit(0);
 }
 
 const free = freeGb();

@@ -6,6 +6,7 @@
 // runs it after the feed record with an APK is written. See "Phone" in docs/fork-updates.md.
 //
 //   node scripts/fork-android-publish.mjs --build <id>   publish that build (an id in updates.json)
+//   --uploaded  the APK is on the release already (fork-build.mjs --stage sent it ahead)
 //   --dry-run   print the gh commands; create, upload and record nothing
 //
 // 1. Create the release once if it is missing: a prerelease that is never Latest, with a tag
@@ -70,7 +71,14 @@ function releaseAssets(gh) {
  * keeps downloading through the daemon). With `dryRun` only read-only gh calls run and `log` gets
  * every write command.
  */
-export function publishAndroid({ feedPath, id, gh = runGh, dryRun = false, log = () => {} }) {
+export function publishAndroid({
+  feedPath,
+  id,
+  uploaded = false,
+  gh = runGh,
+  dryRun = false,
+  log = () => {},
+}) {
   const record = readFeed(feedPath).builds.find((build) => build.id === id);
   if (!record) throw new Error(`build ${id} is not in ${feedPath}`);
   if (!record.phone) return { published: false, reason: "this build offers no APK" };
@@ -113,7 +121,9 @@ export function publishAndroid({ feedPath, id, gh = runGh, dryRun = false, log =
         NOTES,
       ]);
     }
-    write(["release", "upload", ANDROID_RELEASE_TAG, apk, "--repo", REPO, "--clobber"]);
+    if (!uploaded || !existing?.includes(name)) {
+      write(["release", "upload", ANDROID_RELEASE_TAG, apk, "--repo", REPO, "--clobber"]);
+    }
     if (dryRun) log(`feed: phone.url of ${id} = ${url}`);
     else if (!setPhoneUrl(feedPath, id, url)) throw new Error(`build ${id} left the feed`);
 
@@ -138,6 +148,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { values } = parseArgs({
     options: {
       build: { type: "string" },
+      uploaded: { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
     },
   });
@@ -149,6 +160,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const result = publishAndroid({
       feedPath: defaultFeedPath(os.homedir()),
       id: values.build,
+      uploaded: values.uploaded,
       dryRun: values["dry-run"],
       log: (message) => process.stderr.write(`[fork-android-publish] ${message}\n`),
     });

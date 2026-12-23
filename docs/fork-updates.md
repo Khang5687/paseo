@@ -17,13 +17,49 @@ Most builds change only JavaScript. Then the native part of the phone apps is th
 
 - **When it is allowed.** `scripts/fork-native-key.mjs` hashes every tracked file that can change the native part, from git alone. It lists what does _not_ count (JavaScript in `src`, tests, docs, the desktop, server, CLI and website packages); everything else counts, so a new file or folder means a full build until someone adds it there. The key of Android also holds the Java, SDK and secrets the build used. An unknown key, uncommitted files, or a check that fails means a full build, and the log names the reason.
 - **Android.** A full Gradle build leaves its APK, R8 mapping and signing key in `~/.cache/paseo-fork-shell/android/`. A swap exports the bundle and the images, compiles Hermes bytecode with the flags Gradle uses, replaces `assets/index.android.bundle` and `assets/app.config`, and signs with the same key. Images are resources with ids that Gradle's step assigns, so a changed, added or removed image is a full build. Both kinds pass the same `aapt2`, R8 and certificate checks. `--full` forces Gradle.
-- **iPhone.** The base is the newest IPA on the `ios-updates` release, and the comparison is between its commit and this one. The IPA is unsigned, so replacing `main.jsbundle`, `assets/` and the app config is enough. When native files changed, or the workflow is already building, `fork-build.mjs` starts the workflow as before.
+- **iPhone.** The base is the newest IPA on the `ios-updates` release, and the comparison is between its commit and this one. The IPA is unsigned, so replacing `main.jsbundle`, `assets/` and the app config is enough. When native files changed, or the workflow is already building, `fork-build.mjs` starts the workflow.
 - **Metro's cache.** Fork builds keep it in `~/.cache/paseo-fork-metro/` through `scripts/fork-metro-cache.mjs`. In the shared temp directory it never survived: React Native's Gradle task always passes `--reset-cache`, which emptied it for the web bundles running beside it. `CI=1` makes Expo ignore that flag. The web app is still bundled twice, for Electron and for the browser, because the two resolve different files.
-- **The Omen's daemon** starts from the newest release with the same lockfile: `scripts/fork-remote-daemon.sh` hardlinks its `node_modules` and copies the packages `fork-prepare.mjs` built in the checkout.
-
-`fork-build.mjs` starts all of these while GitHub checks the merged commit. What they make stays in the build's log folder, and the daemon build stays out of `next`, until the check is green and `main` is pushed. A red check stops them and deletes what they made.
+- **The Omen's daemon** starts from the newest release with the same lockfile: `scripts/fork-remote-daemon.sh` hardlinks its `node_modules`.
 
 To compare a swapped app with a full one, build the same commit both ways (`node scripts/fork-android-apk.mjs --out <file>`, then again with `--full`), and compare every file in the two zips. Only `assets/app.config` may differ, by the build time and id.
+
+## Built on GitHub
+
+The compilers need 5 GB of memory each, which the build host does not have beside its agents. So `.github/workflows/fork-apps.yml` builds the apps, one machine per app, and the build host only downloads and finishes them. `scripts/fork-apps.mjs` is both sides: `make` is what a job runs, `take` waits for a job, checks the download against GitHub's sha256 and its commit against this checkout, and finishes the app.
+
+| Job           | GitHub makes                                                               | The build host does                                         |
+| ------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `mac`         | the whole app, unsigned                                                    | signs and packs it (`scripts/fork-mac-sign.mjs`)            |
+| `daemon`      | the built packages and web app                                             | adds the `node_modules` of a release with the same lockfile |
+| `daemon-full` | the same and the daemon's part of a clean `npm ci`, when no release has it | unpacks both                                                |
+| `android`     | bytecode and images                                                        | puts them into the last whole APK and signs it              |
+| `ios`         | bytecode and images                                                        | puts them into the last IPA                                 |
+| `apk`         | the whole APK, when native code changed and it may (below)                 | checks it and keeps it for the next swaps                   |
+
+- **No signing key leaves the build host.** Artifacts of a public repo can be downloaded by anyone signed in to GitHub. They hold what the public source makes.
+- **Who builds a whole APK.** It needs `google-services.debug.json` and `eas.json`, which are not in the repo. With both as repo secrets, `FORK_GOOGLE_SERVICES` and `FORK_EAS_JSON`, GitHub builds it. Without them the build host does, one at a time and never beside an emulator. Setting or deleting the secrets is the whole switch. Values other than the build host's own two files fail the build, because that APK would never receive a push.
+- **The way here is the slow part.** GitHub's artifact storage gave the build host 0.4 MB/s per connection (2026-12-23), and 4 MB/s over 64. So `scripts/fork-artifacts.mjs` downloads in 64 parts, and an app that was taken before travels as its difference to that one, made with `zstd --patch-from`: 11 MB instead of 224 MB for the Mac app. The build host keeps the last file of each app in `~/.cache/paseo-fork-apps/` and tells the run which one it has. No kept file, one GitHub deleted (14 days), or a wrong sha256 after putting it together means the whole app is downloaded.
+- **Caches.** The jobs read the check's `node_modules` and built packages and never write them. Each keeps Metro's transforms in a cache of its own, saved once a day.
+- **When a job starts.** The run shares GitHub's machines with the check, so a job can wait minutes in the queue; `wait for GitHub` in an app's log holds the queue and the job.
+
+`fork-build.mjs` starts the run while GitHub checks the merged commit. Each app stays in the build's folder, and the daemon stays out of `next`, until the check is green and `main` is pushed. A red check stops the run and deletes what was made. `--no-github` builds everything on the build host.
+
+Try a change to the workflow before it is on `main` by pushing it to a scratch branch with `on: push`; a dispatch always runs the file from `main`.
+
+## Built before you ask
+
+All of that can happen before anyone asks. Every pass of `scripts/fork-check-ahead.mjs` ([The check](fork-integrator.md#the-check)) also starts the apps of the merge it checks, and once both are green it takes the apps in (`stageNext` in `scripts/fork-stage-lib.mjs`). It works in `~/git/paseo-stage`, a worktree without `node_modules`, and pushes nothing to `main`, offers nothing to a device and switches no daemon. "Build it" with the same PRs then only moves `main` to that commit, pushes, and publishes.
+
+- **The same PRs** means the same `main`, the same PRs in the same order, and the same branch heads and titles (`stageKey`). `fork-build-bg.mjs --checked` asks for the build that is done, so it always finds it; a PR that turned ready since waits for the next build. Any other list is a different build: the one made ahead is thrown away and everything runs as before.
+- **What is on GitHub early.** Each big file goes to its release as soon as it is finished, because uploading takes a minute. A plain "build it" does the same. No feed names the files until the build is published. A build that is thrown away deletes its files there too.
+- **When the list or upstream changes**, the run on GitHub is stopped and a new one starts. The last finished build stays until the new one is done or `main` moves.
+- **"Build it" too early.** While GitHub still builds these PRs, "build it" takes that run over. While GitHub builds others, it stops that run first.
+- **It keeps out of the way.** It does nothing beside a fork build. A list that failed is not tried again: "build it" then runs in full and reports the failure.
+- **Native changes.** A whole APK that only the build host can make is left for "build it".
+
+When native code changed, the iPhone app is built ahead on GitHub's Mac, which takes about half an hour, so it can still be running when you ask. The run uploads the IPA and then looks whether `main` has the commit. "Build it" pushes and then looks for the IPA. Whichever comes second publishes it.
+
+To check it, set two PRs to `ready`, wait for "built ahead" in `~/.paseo-fork-build/ahead/ahead.log`, and run `node scripts/fork-build-bg.mjs --notify <agent> --checked --dry-run`: the summary says "Built ahead".
 
 ## Which build an app is
 
