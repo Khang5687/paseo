@@ -1,6 +1,6 @@
 {
   "pr": 432,
-  "title": "perf(app): build the sidebar's far rows after the first paint",
+  "title": "perf(app): build the sidebar rows off screen after the open chat has loaded",
   "tests": [
     "packages/app/src/components/sidebar/workspaces/internal/near-rows.test.ts",
     "packages/app/src/components/sidebar/workspaces/internal/near-rows-phone.browser.test.tsx",
