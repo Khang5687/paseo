@@ -21,12 +21,23 @@
 //           Stamp: node_modules/.fork-packages-stamp.
 //
 // A per-checkout lock makes a second caller wait instead of reinstalling under the first. With work
-// to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs).
+// to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs). The install and the
+// builds stop when this script is stopped, or the process FORK_OWNER_PID names is gone.
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { acquireLock, createTimer, gitRoot, hashInputs, readStamp } from "./fork-build-lib.mjs";
+import {
+  acquireLock,
+  BUILT_PACKAGES,
+  createTimer,
+  gitRoot,
+  hashInputs,
+  INSTALL_INPUTS,
+  PACKAGE_INPUTS,
+  readStamp,
+  runForOwner,
+} from "./fork-build-lib.mjs";
 import { waitForTurn } from "./fork-heavy.mjs";
 
 const { values: args } = parseArgs({
@@ -41,29 +52,14 @@ const log = (message) => process.stderr.write(`[fork-prepare] ${message}\n`);
 const root = gitRoot();
 const timer = createTimer(log);
 
-const PACKAGES = {
-  highlight: "dist",
-  protocol: "dist",
-  client: "dist",
-  relay: "dist",
-  plugin: "dist",
-  server: "dist",
-  cli: "dist",
-  "expo-two-way-audio": "build",
-};
-const ROOT_BUILD_INPUTS = [
-  "package.json",
-  "tsconfig.base.json",
-  "tsconfig.json",
-  "scripts/clean-package-dist.mjs",
-];
-
-function run(command, commandArgs) {
+async function run(command, commandArgs) {
   log(`${command} ${commandArgs.join(" ")}`);
+  const owner = Number(process.env.FORK_OWNER_PID);
   // Build output goes to stderr so callers' stdout stays theirs.
-  const result = spawnSync(command, commandArgs, { cwd: root, stdio: ["ignore", 2, 2] });
-  if (result.status !== 0) {
-    log(`${command} ${commandArgs.join(" ")} failed (exit ${result.status})`);
+  const options = { owner, cwd: root, stdio: ["ignore", 2, 2] };
+  const status = await runForOwner(command, commandArgs, options);
+  if (status !== 0) {
+    log(`${command} ${commandArgs.join(" ")} failed (exit ${status})`);
     process.exit(1);
   }
 }
@@ -73,31 +69,29 @@ const packagesStamp = path.join(root, "node_modules", ".fork-packages-stamp");
 
 const npmVersion = spawnSync("npm", ["--version"], { cwd: root, encoding: "utf8" }).stdout.trim();
 const installKey = timer.run("hash install inputs", () =>
-  hashInputs(
-    root,
-    ["package-lock.json", "patches", "scripts/postinstall-patches.mjs"],
-    [`node ${process.version} ${process.platform}-${process.arch}`, `npm ${npmVersion}`],
-  ),
+  hashInputs(root, INSTALL_INPUTS, [
+    `node ${process.version} ${process.platform}-${process.arch}`,
+    `npm ${npmVersion}`,
+  ]),
 );
 const packagesKey = timer.run("hash package sources", () =>
-  hashInputs(
-    root,
-    [...ROOT_BUILD_INPUTS, ...Object.keys(PACKAGES).map((name) => `packages/${name}`)],
-    [installKey],
-  ),
+  hashInputs(root, PACKAGE_INPUTS, [installKey]),
 );
 if (args.keys) {
   process.stdout.write(`install=${installKey}\npackages=${packagesKey}\n`);
   process.exit(0);
 }
 const missingOutputs = () =>
-  Object.entries(PACKAGES)
+  Object.entries(BUILT_PACKAGES)
     .map(([name, out]) => `packages/${name}/${out}`)
     .filter((dir) => !existsSync(path.join(root, dir)));
 const isInstalled = () => readStamp(installStamp) === installKey;
 const areBuilt = () => readStamp(packagesStamp) === packagesKey && missingOutputs().length === 0;
 
-if (!args["dry-run"] && !(isInstalled() && (args["install-only"] || areBuilt()))) waitForTurn();
+if (!args["dry-run"] && !(isInstalled() && (args["install-only"] || areBuilt()))) {
+  process.env.FORK_OWNER_PID ??= String(process.pid);
+  waitForTurn();
+}
 
 const release = args["dry-run"]
   ? () => {}
@@ -121,7 +115,7 @@ if (installFresh) {
 } else if (args["dry-run"]) {
   timer.record("npm ci", 0, "would run");
 } else {
-  timer.run("npm ci", () =>
+  await timer.run("npm ci", () =>
     run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
   );
   writeFileSync(installStamp, installKey);
@@ -139,9 +133,9 @@ if (args["install-only"]) {
     `would run${missingOutputs().length > 0 ? ` (missing ${missingOutputs().join(", ")})` : ""}`,
   );
 } else {
-  timer.run("build packages", () => {
-    run("npm", ["run", "build:server:clean"]);
-    run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
+  await timer.run("build packages", async () => {
+    await run("npm", ["run", "build:server:clean"]);
+    await run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
   });
   writeFileSync(packagesStamp, packagesKey);
 }

@@ -6,6 +6,7 @@
 //   node scripts/fork-typecheck.mjs --force  forget the saved state and check everything
 //   node scripts/fork-typecheck.mjs --light  never start a big check: name the packages that need
 //                                            one and fail, so GitHub's check has to answer for them
+//   node scripts/fork-typecheck.mjs --bail   stop soon after the first error (the commit hook)
 //
 // On GitHub Actions it runs `npm run typecheck:full`, the plain per-workspace commands, so GitHub's
 // answer never depends on the code below. (Agents' shells set CI too, so CI alone does not tell.)
@@ -26,24 +27,27 @@
 // can copy it to a new worktree). Deleting it is always safe.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { acquireLock, gitRoot } from "./fork-build-lib.mjs";
-import { contentId, readAhead, TypeProgram, writeJson } from "./fork-typecheck-program.mjs";
+import { acquireLock, gitRoot, readStamp } from "./fork-build-lib.mjs";
+import { installInputs } from "./fork-typecheck-installs.mjs";
+import {
+  contentId,
+  readAhead,
+  SCRIPTS_FILE,
+  TypeProgram,
+  typecheckScripts,
+  writeJson,
+} from "./fork-typecheck-program.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const STATE_DIR = ".dev/typecheck";
 // Inputs of every package.
-const SHARED_INPUTS = [
-  "package-lock.json",
-  "patches/",
-  "scripts/postinstall-patches.mjs",
-  "tsconfig.base.json",
-  "tsconfig.json",
-];
+const SHARED_SETTINGS = ["scripts/postinstall-patches.mjs", "tsconfig.base.json", "tsconfig.json"];
+const SHARED_INPUTS = ["package-lock.json", "patches/", ...SHARED_SETTINGS];
 // Two checkers beat the default four on a busy 12-core machine (36 s against 45 s for a cold app
 // check) and use 1.2 GB less, because each checker holds its own copy of the types.
 const CHECKERS = "2";
@@ -216,12 +220,15 @@ export function outsideInputs({ programFiles, includes, packageDir, isVisible })
 }
 
 class Checker {
-  constructor(root, files, packages, { force, light }) {
+  constructor(root, files, packages, { force, light, bail, started }) {
     this.root = root;
+    this.started = started;
     this.packages = packages;
     this.force = force;
     this.light = light;
+    this.bail = bail;
     this.files = files;
+    this.installs = installInputs(files);
     /** The same files by folder: `packages/app/`, `docs/`, or the name of a file in the root. */
     this.folders = new Map();
     for (const [file, id] of files) {
@@ -240,9 +247,7 @@ class Checker {
     const native = `node_modules/@typescript/native-preview-${process.platform}-${process.arch}`;
     this.tsgo = [path.join(root, native, "lib/tsgo"), path.join(this.bin, "tsgo")].find(existsSync);
     // A worktree of a branch without this script is checked with another checkout's.
-    this.scriptId = ["", "-program", "-names", "-globals"]
-      .map((part) => contentId(path.join(import.meta.dirname, `fork-typecheck${part}.mjs`)))
-      .join();
+    this.scriptId = typecheckScripts(import.meta.dirname);
   }
 
   statePath(pkg, ...rest) {
@@ -270,7 +275,9 @@ class Checker {
       hash.update(`${input}\0${this.idOf(input)}\0`);
     }
     for (const file of files) hash.update(`${file}\0${contentId(path.join(this.root, file))}\0`);
-    for (const dep of pkg.deps) hash.update(`${dep.dir}\0${dep.typesId}\0`);
+    for (const dep of pkg.deps) {
+      hash.update(`${dep.dir}\0${dep.typesId}\0${JSON.stringify(dep.typePaths)}\0`);
+    }
     return hash.digest("hex");
   }
 
@@ -293,13 +300,13 @@ class Checker {
     for (const dep of [...pkg.deps, ...(pkg.typePaths ? [pkg] : [])]) {
       for (const [specifier, file] of Object.entries(dep.typePaths)) otherPaths[specifier] = [file];
     }
-    const settings = createHash("sha1").update(this.scriptId).update(JSON.stringify(otherPaths));
-    for (const input of SHARED_INPUTS) settings.update(`${input}\0${this.idOf(input)}\0`);
+    const settings = createHash("sha1").update(this.scriptId);
+    for (const input of SHARED_SETTINGS) settings.update(`${input}\0${this.idOf(input)}\0`);
     for (const [file, id] of this.folders.get(`${pkg.dir}/`) ?? this.files) {
       if (path.posix.dirname(file) !== pkg.dir) continue;
       if (/^tsconfig.*\.json$/.test(path.basename(file))) settings.update(`${file}\0${id}\0`);
     }
-    // What decides how imports are found. A dependency also changes the lockfile.
+    // What decides how imports are found. Dependencies are in the lockfile.
     const deciding = ["name", "type", "main", "types", "exports", "imports"];
     settings.update(JSON.stringify(deciding.map((field) => pkg.manifest[field])));
     return new TypeProgram({
@@ -308,6 +315,9 @@ class Checker {
       config,
       stateDir: programDir(pkg, config),
       otherPaths,
+      installs: this.installs,
+      started: this.started,
+      bail: this.bail,
       otherTypesId: [...pkg.deps].map((dep) => dep.typesId).join(),
       configKey: settings.digest("hex"),
       idOf: (file) => this.files.get(file) ?? contentId(path.join(this.root, file)),
@@ -392,8 +402,8 @@ class Checker {
     mkdirSync(this.statePath(pkg), { recursive: true });
     writeJson(stateFile, { ...saved, key: null });
 
-    const { ok, output, state } = await this.runSteps(pkg, saved);
-    if (ok) state.key = this.inputKey(pkg, state);
+    const { ok, output, state, hasEdits } = await this.runSteps(pkg, saved);
+    if (ok && !hasEdits) state.key = this.inputKey(pkg, state);
     writeJson(stateFile, state);
     return { pkg, ok, output, seconds: (Date.now() - started) / 1000 };
   }
@@ -433,6 +443,7 @@ class Checker {
   async runSteps(pkg, saved) {
     let ok = true;
     let output = "";
+    let hasEdits = false;
     const programFiles = new Set();
     const includes = [];
     const commandFiles = new Map();
@@ -445,6 +456,7 @@ class Checker {
       } else {
         const program = this.typeProgram(pkg, step.config);
         result = await program.check(this.fileNames);
+        hasEdits ||= program.hasEdits;
         includes.push(...(program.state?.config.include ?? []));
         for (const file of program.programFiles) programFiles.add(file);
         for (const command of commandFiles.keys()) {
@@ -474,7 +486,7 @@ class Checker {
       commands[command] = { files, key: this.commandKey(pkg, files) };
     }
     const { typesId, typePaths } = pkg;
-    return { ok, output, state: { key: null, ...outside, commands, typesId, typePaths } };
+    return { ok, output, hasEdits, state: { key: null, ...outside, commands, typesId, typePaths } };
   }
 
   async checkAll() {
@@ -485,6 +497,10 @@ class Checker {
       if (result.skipped) continue;
       console.log(`${pkg.dir}: ${result.ok ? "ok" : "FAILED"} (${result.seconds.toFixed(1)}s)`);
       if (!result.ok) console.log(result.output.trimEnd() || "no output: it crashed or was killed");
+      if (!result.ok && this.bail && pkg !== this.packages.at(-1)) {
+        console.log("stopped here: the packages after it were not checked");
+        break;
+      }
     }
     return results;
   }
@@ -495,6 +511,7 @@ async function main() {
     options: {
       force: { type: "boolean", default: false },
       light: { type: "boolean", default: false },
+      bail: { type: "boolean", default: false },
     },
   });
   const root = gitRoot();
@@ -505,17 +522,21 @@ async function main() {
   }
   const started = Date.now();
   mkdirSync(path.join(root, STATE_DIR), { recursive: true });
-  const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log);
+  const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log, { everyMs: 50 });
+  const listed = Date.now();
   const listing = visibleFiles(root);
   const packages = loadPackages(root);
   if (!options.force) {
-    if (packages.every((pkg) => !existsSync(path.join(root, pkg.dir, STATE_DIR)))) {
+    if (readStamp(path.join(root, SCRIPTS_FILE)) !== typecheckScripts(import.meta.dirname)) {
       const { copyTypecheckState } = await import("./fork-worktree.mjs");
       console.log(`first check here, saved state: ${copyTypecheckState(root, root)}`);
     }
     await readStatesUntil(listing, root, packages);
   }
-  const results = await new Checker(root, await listing, packages, options).checkAll();
+  const files = await listing;
+  const checker = new Checker(root, files, packages, { ...options, started: listed });
+  writeFileSync(path.join(root, SCRIPTS_FILE), checker.scriptId);
+  const results = await checker.checkAll();
   release();
   const failed = results.filter((result) => !result.ok).map((result) => result.pkg.dir);
   const skipped = results.filter((result) => result.skipped).length;

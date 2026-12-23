@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -14,7 +16,10 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { addToStore, parseKeys, touchAndPrune } from "./fork-worktree.mjs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { isAlive } from "./fork-build-lib.mjs";
+import { SCRIPTS_FILE, typecheckScripts } from "./fork-typecheck-program.mjs";
+import { addToStore, copyTypecheckState, parseKeys, touchAndPrune } from "./fork-worktree.mjs";
 
 const scripts = import.meta.dirname;
 
@@ -31,6 +36,9 @@ function createRepo(t) {
   const env = {
     ...process.env,
     HOME: home,
+    HEAVY_HELD: "1",
+    // With it, the quick type check of a spare is the full one, which saves nothing.
+    GITHUB_ACTIONS: "",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@t",
@@ -58,6 +66,7 @@ function createRepo(t) {
   write(main, "package-lock.json", "{}");
   write(main, "patches/a.patch", "");
   write(main, "scripts/postinstall-patches.mjs", "");
+  write(main, "packages/protocol/package.json", JSON.stringify({ name: "@x/protocol" }));
   write(main, "packages/protocol/src/index.ts", "export const a = 1;\n");
   write(main, ".gitignore", "node_modules/\ndist/\n.dev/\n");
   git(main, "add", ".");
@@ -73,9 +82,32 @@ function createRepo(t) {
   write(main, "node_modules/.fork-install-stamp", keys.install);
   write(main, "node_modules/.fork-packages-stamp", keys.packages);
   write(main, "packages/protocol/dist/index.js", "built\n");
-  const worktree = (...args) =>
-    run(main, process.execPath, path.join(scripts, "fork-worktree.mjs"), ...args);
-  return { home, main, git, write, worktree };
+  const script = path.join(scripts, "fork-worktree.mjs");
+  const worktree = (...args) => run(main, process.execPath, script, ...args);
+  /** Starts the script without waiting for it; `extra` is added to its environment. */
+  const start = (args, extra) =>
+    spawn(process.execPath, [script, ...args], {
+      cwd: main,
+      env: { ...env, ...extra },
+      stdio: "ignore",
+    });
+  return { home, main, env, git, write, worktree, start };
+}
+
+/** Puts a program called `name` first on the PATH and returns that PATH. */
+function fakeProgram({ home, env, write }, name, script) {
+  const real = spawnSync("sh", ["-c", `command -v ${name}`], { env, encoding: "utf8" }).stdout;
+  write(home, `bin/${name}`, `#!/bin/sh\n${script.replaceAll("REAL", real.trim())}\n`);
+  chmodSync(path.join(home, "bin", name), 0o755);
+  return `${path.join(home, "bin")}${path.delimiter}${env.PATH}`;
+}
+
+async function until(what, isTrue) {
+  const end = Date.now() + 20_000;
+  while (!isTrue()) {
+    assert.ok(Date.now() < end, `waited 20 s until ${what}`);
+    await sleep(50);
+  }
 }
 
 test("a new worktree shares the install read-only and gets its own build and stamps", (t) => {
@@ -107,6 +139,138 @@ test("a new worktree shares the install read-only and gets its own build and sta
   // The commit hook of a branch without the quick check is pointed at it, out of git's sight.
   assert.match(readFileSync(path.join(one, "lefthook-local.yml"), "utf8"), /fork-typecheck\.mjs/);
   assert.equal(git(one, "status", "--porcelain"), "");
+});
+
+test("a new worktree starts at the base when its spare is behind, and two adds get two spares", (t) => {
+  const { home, main, git, write, worktree } = createRepo(t);
+  const setBase = () => git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  setBase();
+  assert.ok(worktree("spare").ok);
+  const scriptsFile = path.join(home, ".paseo-spare-upstream-main", SCRIPTS_FILE);
+  mkdirSync(path.dirname(scriptsFile), { recursive: true });
+  writeFileSync(scriptsFile, "older scripts");
+  const spares = worktree("spare");
+  assert.ok(spares.ok, spares.output);
+  assert.notEqual(readFileSync(scriptsFile, "utf8"), "older scripts");
+  write(main, "readme.md", "newer\n");
+  git(main, "add", ".");
+  git(main, "commit", "-qm", "newer");
+  setBase();
+  for (const slug of ["one", "two"]) {
+    const added = worktree("add", slug, `feat/${slug}`, "upstream/main", "--no-refill");
+    assert.ok(added.ok, added.output);
+    assert.match(added.output, /take the spare/);
+    const dir = path.join(home, `paseo-${slug}`);
+    assert.equal(readFileSync(path.join(dir, "readme.md"), "utf8"), "newer\n");
+    assert.equal(readFileSync(path.join(dir, "node_modules/lib/index.js"), "utf8"), "installed\n");
+  }
+});
+
+test("a spare that waits for its turn in `heavy` holds up no new worktree", async (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, worktree, start } = repo;
+  const upstream = () => git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  assert.ok(worktree("add", "zero", "feat/zero", "origin/main", "--no-refill").ok);
+  write(main, "packages/protocol/src/index.ts", "export const a = 2;\n");
+  git(main, "commit", "-qam", "nobody built this yet");
+  upstream();
+  const PATH = fakeProgram(
+    repo,
+    "heavy",
+    `echo x >> "$HOME/waiting"\nwhile [ ! -e "$HOME/go" ]; do sleep 0.05; done\nHEAVY_HELD=1 exec "$@"`,
+  );
+  fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) exec REAL --version ;; esac\necho new > packages/protocol/dist/index.js
+for name in highlight client relay plugin server cli; do mkdir -p packages/$name/dist; done
+mkdir -p packages/expo-two-way-audio/build`,
+  );
+  const inLine = { PATH, HEAVY_HELD: "" };
+  const spare = start(["spare"], inLine);
+  const ended = once(spare, "exit");
+  const waiting = path.join(home, "waiting");
+  await until("the spare waits", () => existsSync(waiting));
+
+  const built = (slug) =>
+    readFileSync(path.join(home, `paseo-${slug}/packages/protocol/dist/index.js`), "utf8");
+  for (const [slug, base] of [
+    ["one", "origin/main"],
+    ["two", "upstream/main"],
+  ]) {
+    const added = start(["add", slug, `feat/${slug}`, base, "--no-refill"], inLine);
+    const [code] = await Promise.race([
+      once(added, "exit"),
+      sleep(15_000, ["still waiting"], { ref: false }),
+    ]);
+    assert.equal(code, 0, slug);
+    assert.ok(existsSync(path.join(home, `paseo-${slug}/node_modules/lib/index.js`)));
+    assert.equal(built(slug), "built\n");
+  }
+  assert.equal(spare.exitCode, null);
+
+  // The second one's packages are built once it is their turn.
+  await until("its build waits", () => readFileSync(waiting, "utf8").length >= 4);
+  writeFileSync(path.join(home, "go"), "");
+  await until("its packages are built", () => built("two") === "new\n");
+  await ended;
+  await until("nothing builds there", () => {
+    const { stdout } = spawnSync("ps", ["-A", "-o", "args="], { encoding: "utf8" });
+    return !stdout.includes(`${path.join(scripts, "fork-worktree.mjs")} fill`);
+  });
+});
+
+test("a new worktree that is cancelled stops its install", async (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, start } = repo;
+  write(main, "package-lock.json", '{ "new": true }');
+  write(main, "scripts/npm-retry.mjs", readFileSync(path.join(scripts, "npm-retry.mjs"), "utf8"));
+  git(main, "add", ".");
+  git(main, "commit", "-qm", "another lockfile");
+  git(main, "push", "-q", "origin", "main");
+  const PATH = fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) exec REAL --version ;; esac\necho $$ >> "$HOME/installs"\nsleep 300 &\necho $! >> "$HOME/installs"\nwait`,
+  );
+  const pids = () =>
+    existsSync(path.join(home, "installs"))
+      ? readFileSync(path.join(home, "installs"), "utf8").trim().split("\n").map(Number)
+      : [];
+  let started = 0;
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    const added = start(["add", signal, `feat/${signal}`, "origin/main", "--no-refill"], { PATH });
+    await until("the install runs", () => pids().length === started + 2);
+    started += 2;
+    added.kill(signal);
+    await until("the install has stopped", () => !pids().some(isAlive));
+  }
+  // npm-retry.mjs would start another one.
+  await sleep(1500);
+  assert.equal(pids().length, started);
+});
+
+test("the typecheck state comes from a checkout with the same scripts, a killed check or not", (t) => {
+  const { home, main, git, write } = createRepo(t);
+  const state = "packages/protocol/.dev/typecheck/state.json";
+  for (const slug of ["same", "other", "new"]) {
+    git(main, "worktree", "add", "-q", "--detach", path.join(home, slug));
+  }
+  write(path.join(home, "other"), state, "other");
+  write(path.join(home, "other"), SCRIPTS_FILE, "older scripts");
+  const target = path.join(home, "new");
+  assert.match(copyTypecheckState(main, target), /none to copy/);
+  write(path.join(home, "same"), state, "same");
+  write(path.join(home, "same"), SCRIPTS_FILE, typecheckScripts(scripts));
+  // What older scripts saved there goes.
+  write(target, state, "older");
+  write(target, "packages/protocol/.dev/typecheck/older.json", "older");
+  const { pid } = spawnSync("true");
+  write(path.join(home, "same"), ".dev/typecheck/lock", String(pid));
+  assert.equal(copyTypecheckState(main, target), "from same");
+  assert.equal(readFileSync(path.join(target, state), "utf8"), "same");
+  assert.deepEqual(readdirSync(path.dirname(path.join(target, state))), ["state.json"]);
+  assert.equal(readFileSync(path.join(target, SCRIPTS_FILE), "utf8"), typecheckScripts(scripts));
 });
 
 test("a worktree with work that exists nowhere else is not removed", (t) => {
