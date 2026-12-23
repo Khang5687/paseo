@@ -68,6 +68,7 @@ async function launch() {
   const hello = new Promise((resolve) => (onHello = resolve));
   const cold = new Promise((resolve) => (onCold = (at, detail) => resolve({ at, ...detail })));
   const start = performance.now();
+  shell("cmd statusbar collapse");
   shell(`am start -n ${APP}/.MainActivity`);
   const helloAt = await Promise.race([hello, sleep(90_000)]);
   if (!helloAt) throw new Error("the app never said hello");
@@ -249,6 +250,9 @@ async function session(variant, count) {
     return;
   }
   if (process.env.LABEL.includes("arrive")) {
+    // Its project is the one with the 30 changed files.
+    await ask("go", { serverId, workspaceId: big.workspaceId });
+    await sleep(8000);
     for (let time = 0; time < 4; time += 1)
       await attempt(variant, "changes", async () => {
         await launch();
@@ -279,18 +283,20 @@ async function session(variant, count) {
         await open;
         console.log(variant, "tap: rows before", before, "after", await built());
       });
-    await attempt(variant, "fling", async () => {
-      await launch();
-      await sleep(4500);
-      await drawer();
-      const before = await built();
-      shell("input swipe 200 950 200 250 90");
-      const image = execFileSync("adb", ["exec-out", "screencap", "-p"]);
-      writeFileSync(`${out}/${variant}-fling.png`, image);
-      const soon = await built();
-      await sleep(6000);
-      console.log(variant, "fling: rows before", before, "just after", soon, "6 s later", await built());
-    });
+    // How long he looks at the open list before he flings it.
+    for (const looks of [0, 300, 1000])
+      await attempt(variant, "fling", async () => {
+        await launch();
+        await sleep(4500);
+        await drawer();
+        await sleep(looks);
+        shell("input swipe 200 950 200 250 90");
+        const image = execFileSync("adb", ["exec-out", "screencap", "-p"]);
+        writeFileSync(`${out}/${variant}-fling-${looks}.png`, image);
+        const soon = await built();
+        await sleep(6000);
+        console.log(variant, "fling after", looks, "ms: rows just after", soon, "6 s later", await built());
+      });
     return;
   }
   const opened = [];
