@@ -1,8 +1,8 @@
-import React from "react";
+import React, { useEffect } from "react";
 import { Redirect } from "expo-router";
 import { useRouteLocationSelector } from "@/navigation/route-location";
 import { StartupSplashScreen } from "@/screens/startup-splash-screen";
-import { useSavedScreenNeedsHost } from "@/native-splash";
+import { letHostsIn } from "@/native-splash";
 import { useEarliestOnlineHostServerId, useHostRuntimeBootstrapState } from "@/app/_layout";
 import {
   resolveStartupRoute,
@@ -55,7 +55,10 @@ export default function Index() {
 
   const isStorageRead =
     hostRegistryStatus === "ready" && isWorkspaceSelectionLoaded && !isSettingsLoading;
-  useSavedScreenNeedsHost(isStorageRead && startupRoute.kind !== "redirect");
+  const isNothingSaved = isStorageRead && startupRoute.kind !== "redirect";
+  useEffect(() => {
+    if (isNothingSaved) letHostsIn();
+  }, [isNothingSaved]);
 
   const splash = <StartupSplashScreen bootstrapState={isDesktop ? bootstrapState : undefined} />;
   if (startupRoute.kind === "redirect") {
