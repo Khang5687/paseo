@@ -308,13 +308,17 @@ const SIZES = [
   { width: 1440, height: 900 },
 ];
 
-/** The same moment at phone, tablet and desktop width, light and dark. */
-async function shotEverySize(page: Page, name: string) {
+/**
+ * The same moment at phone, tablet and desktop width, light and dark. A new layout mounts the chat
+ * again, so `reopen` brings back what only that mount had open.
+ */
+async function shotEverySize(page: Page, name: string, reopen = async () => {}) {
   const viewport = page.viewportSize();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     for (const size of SIZES) {
       await page.setViewportSize(size);
+      await reopen();
       // The chips measure themselves again after the window changes.
       await page.evaluate(
         () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
@@ -326,6 +330,30 @@ async function shotEverySize(page: Page, name: string) {
   }
   await page.emulateMedia({ colorScheme: "light" });
   if (viewport) await page.setViewportSize(viewport);
+  await reopen();
+}
+
+/** A card found again after a remount is folded to its status line. */
+async function unfold(card: Locator) {
+  const send = card.getByTestId("code-run-send");
+  await expect(async () => {
+    if (!(await send.isVisible())) {
+      await card.getByTestId("code-run-status").click({ timeout: 2_000 });
+    }
+    await expect(send).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+}
+
+async function openChip(page: Page, label: string) {
+  const command = page.getByTestId("run-result-command");
+  await expect(async () => {
+    if (!(await command.isVisible())) {
+      await chipOf(page, label)
+        .getByRole("button", { name: `Open ${label} output`, exact: true })
+        .click({ timeout: 2_000 });
+    }
+    await expect(command).toBeInViewport({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
 }
 
 async function expectWhole(text: Locator) {
@@ -350,100 +378,104 @@ async function openCommandsChat(page: Page, repoPrefix: string, reply: string[],
 }
 
 /** Runs the first block that has no card yet; returns its card. */
-async function runNext(page: Page, index: number, press: "tap" | "click") {
+async function runNext(page: Page, index: number, press: "tap" | "click", command?: string) {
+  // With a mouse the button shows only over its block.
+  if (command) await page.getByText(command, { exact: true }).first().hover();
   await page.getByTestId("code-block-run").first()[press]();
   const card = page.getByTestId("code-run-card").nth(index);
   await card.getByTestId("code-run-confirm")[press]();
   return card;
 }
 
+test.describe("send output to agent on a phone", () => {
+  test.describe.configure({ timeout: 180_000 });
+  test.use({ viewport: PHONE, isMobile: true, hasTouch: true });
+
+  test("waits as a chip beside a C chip, opens, and goes with no words typed", async ({ page }) => {
+    const folder = await mkdtemp(path.join(tmpdir(), "run-output-"));
+    const program = path.join(folder, "type-login-for-the-control-room-shop");
+    await writeFile(program, 'echo "signed in as $1"\n', { mode: 0o755 });
+    const command = `${program} agentvault --mode=code`;
+    const label = "type-login-for-the-control-room-shop ag…";
+    const agent = await openCommandsChat(page, "run-output-phone-", [
+      "C7: prints a hello line",
+      "```bash",
+      "echo hello-from-c7",
+      "```",
+      "",
+      "Then sign in:",
+      "",
+      "```bash",
+      command,
+      "```",
+    ]);
+    try {
+      const first = await runNext(page, 0, "tap");
+      await expect(first.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+      const send = first.getByTestId("code-run-send");
+      await expect(send).toHaveText("Send output to agent");
+      await shotEverySize(page, "run-output-card-before", () => unfold(first));
+      await send.tap();
+      // The chat gave this command a number, so it goes by it.
+      await expect(chipOf(page, "C7")).toContainText("C7 · exit 0");
+      await expect(send).toHaveText("Added to your message");
+      await expect(send).toBeDisabled();
+      await expectComposerText(page, "");
+      await expect(composerLocator(page)).not.toBeFocused();
+
+      const second = await runNext(page, 1, "tap");
+      await expect(second.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+      await second.getByTestId("code-run-send").tap();
+      const chip = chipOf(page, label);
+      await expect(chip).toContainText("· exit 0");
+      // The name is cut, the ending is not, and the C chip beside it stays whole.
+      for (const ending of [
+        chip.getByText("· exit 0"),
+        chipOf(page, "C7").getByText("· exit 0"),
+        chipOf(page, "C7").getByText("C7", { exact: true }),
+      ]) {
+        await expectWhole(ending);
+      }
+      await shotEverySize(page, "run-output-chips", async () => {
+        await unfold(first);
+        await unfold(second);
+      });
+
+      await chip.getByRole("button", { name: `Open ${label} output`, exact: true }).tap();
+      await expect(page.getByTestId("run-result-command")).toHaveText(command);
+      await expect(page.getByTestId("run-result-output")).toHaveText("signed in as agentvault");
+      await expect(page.getByTestId("run-result-output")).toBeInViewport();
+      await shotEverySize(page, "run-output-sheet", () => openChip(page, label));
+      await page.keyboard.press("Escape");
+      await expect(page.getByTestId("run-result-sheet")).toHaveCount(0);
+      await unfold(first);
+      await unfold(second);
+
+      // ✕ gives the card its button back.
+      await chipOf(page, "C7").getByRole("button", { name: "Remove C7 result", exact: true }).tap();
+      await expect(chipOf(page, "C7")).toHaveCount(0, { timeout: 30_000 });
+      await expect(send).toHaveText("Send output to agent");
+
+      await page.getByRole("button", { name: "Send message", exact: true }).tap();
+      await expect(chip).toHaveCount(0, { timeout: 30_000 });
+      await expect(second.getByTestId("code-run-send")).toHaveText("Send output to agent");
+      const toggle = page.getByTestId("todo-run-output-toggle");
+      await expect(toggle).toHaveText(`${label} · exit 0 · 1 line`, { timeout: 30_000 });
+      await expect(page.getByTestId("todo-run-command")).toHaveCount(0);
+      await shotEverySize(page, "run-output-bubble");
+      await toggle.tap();
+      await expect(page.getByTestId("todo-run-command")).toHaveText(command);
+      await expect(page.getByTestId("todo-run-output")).toHaveText("signed in as agentvault");
+      await shotEverySize(page, "run-output-bubble-open");
+    } finally {
+      await agent.cleanup();
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+});
+
 test.describe("send output to agent", () => {
   test.describe.configure({ timeout: 180_000 });
-
-  test.describe("phone", () => {
-    test.use({ viewport: PHONE, isMobile: true, hasTouch: true });
-
-    test("waits as a chip beside a C chip, opens, and goes with no words typed", async ({
-      page,
-    }) => {
-      const folder = await mkdtemp(path.join(tmpdir(), "run-output-"));
-      const program = path.join(folder, "type-login-for-the-control-room-shop");
-      await writeFile(program, 'echo "signed in as $1"\n', { mode: 0o755 });
-      const command = `${program} agentvault --mode=code`;
-      const label = "type-login-for-the-control-room-shop ag…";
-      const agent = await openCommandsChat(page, "run-output-phone-", [
-        "C7: prints a hello line",
-        "```bash",
-        "echo hello-from-c7",
-        "```",
-        "",
-        "Then sign in:",
-        "",
-        "```bash",
-        command,
-        "```",
-      ]);
-      try {
-        const first = await runNext(page, 0, "tap");
-        await expect(first.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
-        const send = first.getByTestId("code-run-send");
-        await expect(send).toHaveText("Send output to agent");
-        await shotEverySize(page, "run-output-card-before");
-        await send.tap();
-        // The chat gave this command a number, so it goes by it.
-        await expect(chipOf(page, "C7")).toContainText("C7 · exit 0");
-        await expect(send).toHaveText("Added to your message");
-        await expect(send).toBeDisabled();
-        await expectComposerText(page, "");
-        await expect(composerLocator(page)).not.toBeFocused();
-
-        const second = await runNext(page, 1, "tap");
-        await expect(second.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
-        await second.getByTestId("code-run-send").tap();
-        const chip = chipOf(page, label);
-        await expect(chip).toContainText("· exit 0");
-        // The name is cut, the ending is not, and the C chip beside it stays whole.
-        for (const ending of [
-          chip.getByText("· exit 0"),
-          chipOf(page, "C7").getByText("· exit 0"),
-          chipOf(page, "C7").getByText("C7", { exact: true }),
-        ]) {
-          await expectWhole(ending);
-        }
-        await shotEverySize(page, "run-output-chips");
-
-        await chip.getByRole("button", { name: `Open ${label} output`, exact: true }).tap();
-        await expect(page.getByTestId("run-result-command")).toHaveText(command);
-        await expect(page.getByTestId("run-result-output")).toHaveText("signed in as agentvault");
-        await expect(page.getByTestId("run-result-output")).toBeInViewport();
-        await shotEverySize(page, "run-output-sheet");
-        await page.keyboard.press("Escape");
-        await expect(page.getByTestId("run-result-sheet")).toHaveCount(0);
-
-        // ✕ gives the card its button back.
-        await chipOf(page, "C7")
-          .getByRole("button", { name: "Remove C7 result", exact: true })
-          .tap();
-        await expect(chipOf(page, "C7")).toHaveCount(0, { timeout: 30_000 });
-        await expect(send).toHaveText("Send output to agent");
-
-        await page.getByRole("button", { name: "Send message", exact: true }).tap();
-        await expect(chip).toHaveCount(0, { timeout: 30_000 });
-        await expect(second.getByTestId("code-run-send")).toHaveText("Send output to agent");
-        const toggle = page.getByTestId("todo-run-output-toggle");
-        await expect(toggle).toHaveText(`${label} · exit 0 · 1 line`, { timeout: 30_000 });
-        await expect(page.getByTestId("todo-run-command")).toHaveCount(0);
-        await shotEverySize(page, "run-output-bubble");
-        await toggle.tap();
-        await expect(page.getByTestId("todo-run-command")).toHaveText(command);
-        await expect(page.getByTestId("todo-run-output")).toHaveText("signed in as agentvault");
-        await shotEverySize(page, "run-output-bubble-open");
-      } finally {
-        await agent.cleanup();
-        await rm(folder, { recursive: true, force: true });
-      }
-    });
-  });
 
   test("shows failed and stopped runs on two devices, and Enter sends them", async ({ page }) => {
     const agent = await openCommandsChat(
@@ -460,7 +492,7 @@ test.describe("send output to agent", () => {
         "",
         "C8: prints a line",
         "```bash",
-        "echo eight; exit 4",
+        "echo eight; false",
         "```",
         "",
         "Left to do:",
@@ -473,27 +505,30 @@ test.describe("send output to agent", () => {
       await phone.setViewportSize(PHONE);
       await openAgentRoute(phone, agent);
 
-      const failed = await runNext(page, 0, "click");
+      const failed = await runNext(page, 0, "click", "ls /no-such-folder");
       await expect(failed.getByText(/exit 2/)).toBeVisible({ timeout: 20_000 });
       await failed.getByTestId("code-run-send").click();
-      const stopped = await runNext(page, 1, "click");
+      const stopped = await runNext(page, 1, "click", "sleep 300");
       await stopped.getByTestId("code-run-stop").click();
       await stopped.getByTestId("code-run-send").click({ timeout: 20_000 });
       for (const screen of [page, phone]) {
         await expect(chipOf(screen, "ls no-such-folder")).toContainText("· exit 2", {
           timeout: 30_000,
         });
-        await expect(chipOf(screen, "sleep 300")).toContainText("· ", { timeout: 30_000 });
+        await expect(chipOf(screen, "sleep 300")).toContainText("· stopped", { timeout: 30_000 });
       }
-      await shotEverySize(page, "run-output-failed-stopped");
+      await shotEverySize(page, "run-output-failed-stopped", async () => {
+        await unfold(failed);
+        await unfold(stopped);
+      });
 
       // A to-do's run puts its own chip there, so its card needs no tap and adds no second one.
-      const todo = await runNext(page, 2, "click");
+      const todo = await runNext(page, 2, "click", "echo eight; false");
       await expect(todo.getByTestId("code-run-send")).toHaveText("Added to your message", {
         timeout: 30_000,
       });
       await expect(chipOf(page, "C8")).toHaveCount(1);
-      await expect(chipOf(page, "C8")).toContainText("C8 · exit 4");
+      await expect(chipOf(page, "C8")).toContainText("C8 · exit 1");
 
       // ✕ on the phone gives the desktop card its button back.
       await chipOf(phone, "ls no-such-folder")
@@ -510,7 +545,7 @@ test.describe("send output to agent", () => {
         });
       }
       await expect(page.getByTestId("todo-run-output-toggle").last()).toHaveText(
-        "C8 · exit 4 · 1 line",
+        "C8 · exit 1 · 1 line",
       );
       await shotEverySize(page, "run-output-bubble-failed");
     } finally {
@@ -539,7 +574,7 @@ test.describe("send output to agent", () => {
     try {
       await add("uptime");
       await expect(chipOf(page, "uptime")).toContainText("uptime · exit 0", { timeout: 30_000 });
-      const send = page.getByRole("button", { name: "Send message", exact: true });
+      const send = page.getByRole("button", { name: /^Send and (steer|interrupt)$/ });
       await expect(send).toBeEnabled();
       await expect(agentStopButton(page).first()).toBeVisible();
       await shotEverySize(page, "run-output-busy");
@@ -547,7 +582,7 @@ test.describe("send output to agent", () => {
       await expect(agentStopButton(page)).toHaveCount(0);
       await fillComposerDraft(page, "");
 
-      // Without a keyboard modifier Send joins the running turn; this one waits in the queue.
+      // Send goes to the running turn; this one waits in the queue.
       await page.setViewportSize({ width: 1280, height: 900 });
       await composerLocator(page).press("Control+Enter");
       await expect(chipOf(page, "uptime")).toHaveCount(0, { timeout: 30_000 });
@@ -601,7 +636,9 @@ test.describe("send output to agent", () => {
         .getByRole("button", { name: "Open pwd output", exact: true })
         .click();
       await expect(page.getByTestId("run-result-output")).toHaveText(folder);
-      await expect(page.getByTestId("run-result-sheet")).toContainText(host.paseoHome);
+      await expect(page.getByText(/^Full log on /)).toContainText(
+        path.join(host.paseoHome, "command-runs", "pwd-"),
+      );
     } finally {
       await agent.cleanup();
       await host.close();
