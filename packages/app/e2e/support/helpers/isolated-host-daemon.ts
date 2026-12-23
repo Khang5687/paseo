@@ -39,7 +39,7 @@ export interface IsolatedHostDaemon {
   paseoHome: string;
   getPid(): number | undefined;
   /** `whileStopped` runs between the stop and the start, to change the files in `paseoHome`. */
-  restart(whileStopped?: () => Promise<void>): Promise<void>;
+  restart(whileStopped?: () => void | Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 

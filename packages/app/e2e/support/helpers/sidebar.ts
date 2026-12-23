@@ -182,7 +182,7 @@ export async function expectWorkspaceContextMenuActions(
   const menu = page.getByTestId(`sidebar-workspace-context-menu-${workspaceKey}`);
   await expect(menu.getByRole("menuitem", { name: "Copy path" })).toBeVisible();
   await expect(menu.getByRole("menuitem", { name: "Rename workspace" })).toBeVisible();
-  await expect(menu.getByRole("menuitem", { name: "Archive" })).toBeVisible();
+  await expect(menu.getByRole("menuitem", { name: "Archive", exact: true })).toBeVisible();
 }
 
 export async function openProjectContextMenu(page: Page, projectViewKey: string): Promise<void> {

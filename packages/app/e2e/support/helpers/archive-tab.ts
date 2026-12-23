@@ -48,18 +48,14 @@ export interface IdleAgentSeedClient {
   ): Promise<{ status: string }>;
 }
 
-async function seedIdleAgent(
+export async function createMockIdleAgent(
   client: IdleAgentSeedClient,
   input: { cwd: string; workspaceId: string; title: string },
-  provider: {
-    provider: string;
-    model: string;
-    modeId: string;
-    featureValues?: Record<string, unknown>;
-  },
 ): Promise<ArchiveTabAgent> {
   const created = await client.createAgent({
-    ...provider,
+    provider: "mock",
+    model: "e2e-fast-stream",
+    modeId: "load-test",
     cwd: input.cwd,
     workspaceId: input.workspaceId,
     title: input.title,
@@ -80,31 +76,8 @@ async function seedIdleAgent(
   };
 }
 
-export async function createIdleAgent(
-  client: IdleAgentSeedClient,
-  input: { cwd: string; workspaceId: string; title: string },
-): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
-    provider: "opencode",
-    model: "opencode/gpt-5-nano",
-    // OpenCode has no "bypassPermissions" mode (that's Claude's). Use build with
-    // auto_accept for unattended full access — mode validation now rejects modes
-    // the provider doesn't define.
-    modeId: "build",
-    featureValues: { auto_accept: true },
-  });
-}
-
-export async function createMockIdleAgent(
-  client: IdleAgentSeedClient,
-  input: { cwd: string; workspaceId: string; title: string },
-): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
-    provider: "mock",
-    model: "e2e-fast-stream",
-    modeId: "load-test",
-  });
-}
+/** Upstream seeds these with OpenCode; the fork's browser jobs have no OpenCode, so they use the mock. */
+export const createIdleAgent = createMockIdleAgent;
 
 export async function archiveAgentFromDaemon(
   client: { archiveAgent(agentId: string): Promise<{ archivedAt: string }> },

@@ -672,6 +672,12 @@ async function runRowIdentityAndHoverJourney(page: Page): Promise<void> {
 
         await focusWorkspaceRowWithKeyboard(page, gitProject.workspaceId);
         await expectWorkspaceHoverCardOpen(page);
+        // The row's own drag grip is the next stop, then focus leaves the row.
+        await page.keyboard.press("Tab");
+        await expect(
+          page.getByTestId(`sidebar-workspace-grip-${getServerId()}:${gitProject.workspaceId}`),
+        ).toBeFocused();
+        await expectWorkspaceHoverCardOpen(page);
         await page.keyboard.press("Tab");
         await expectWorkspaceHoverCardClosed(page);
       });

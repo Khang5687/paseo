@@ -854,9 +854,9 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         await enterComposerFullscreen(page);
         expect(await pasteComposerTestImage(page)).toBe(true);
         await exitComposerFullscreen(page);
-        await expect(page.getByTestId("attachment-summary")).toContainText("2 attachments");
+        await expect(attachmentSummary).toContainText("2 attachments");
         expect(await pasteComposerTestImage(page)).toBe(true);
-        await expect(page.getByTestId("attachment-summary")).toContainText("3 attachments");
+        await expect(attachmentSummary).toContainText("3 attachments");
         await sendComposerWithButton(page);
         await expectComposerText(page, "");
       });

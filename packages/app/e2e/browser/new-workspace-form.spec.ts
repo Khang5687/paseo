@@ -644,7 +644,8 @@ test.describe("New workspace form", () => {
         await expectComposerText(page, "");
         await expect(composer).toBeEditable();
         expect(creation.agentRequests).toHaveLength(1);
-        await resizeComposerViewport(page, "landscape");
+        // A landscape phone beside its open sidebar has no room for the project in the header.
+        await page.setViewportSize({ width: 1280, height: 720 });
         await expectNewWorktreeOpened(page, project);
       });
 
