@@ -757,14 +757,12 @@ It checks the files your change can reach and nothing else, so run it after ever
 - `npm run typecheck -- --light` fails instead of starting a big first check. Use it where memory is short.
 - `npm run lint -- <files>` remembers the files that passed until something in the checkout changes. Run typecheck and lint before you commit, and the hook has nothing left to do.
 
-In an Oh My Pi chat both start by themselves after each edit, at the lowest priority (`.omp/extensions/after-edit.ts`), so your own run finds them done or goes on where they are. They stay quiet with less than 4 GB of free memory. `touch ~/.paseo-fork-build/after-edit-off` turns them off.
-
 The saved state is in `packages/*/.dev/typecheck`. The first check in a worktree starts from a copy of the closest worktree's state. If you think an answer is wrong, compare it with `typecheck:full` and report the edit that showed it; `--force` hides the evidence.
 
 The quick check checks one file against the declarations of the others. It can miss an error only in three cases: a type is inferred in a circle through several files; a private member's type changes and another file reads it through a longer path such as `Parameters<typeof f>[0]["member"]`; an installed package lists all members of a global type, such as `keyof Window`, and the file that adds one is not loaded. GitHub's full check catches all three.
 
 ## Worktrees for fork work
 
-`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once. A new branch always starts at the base as your checkout knows it, so fetch first. When the base has moved since that worktree was made, the packages are built again in the background. Typecheck, lint and commit do not need the builds, but a test of one package that uses another does; the command prints how to wait for them. `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
+`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once. A new branch always starts at the base as your checkout knows it, so fetch first. When nobody has built that base's packages yet, they are built in the background, and the worktree has an older build until then. Typecheck, lint and commit do not need the builds, but a test of one package that uses another does; the command prints how to wait for them. Only a new lockfile makes `add` wait for an install. Stop the command and its install stops too. `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
 
 Every worktree hardlinks its `node_modules` from one read-only store. `npm ci` and `npm install` are safe, because npm replaces files. To try an edit inside a dependency, make that file your own first: `cp <file> <file>.own && mv -f <file>.own <file> && chmod u+w <file>`.

@@ -1,5 +1,5 @@
 {
   "pr": 449,
-  "title": "Agents' loop: check after each edit, worktrees that start at the base",
+  "title": "Agents' loop: a waiting spare holds up no new worktree, quick typecheck forgets nothing",
   "tests": ["scripts/fork-typecheck.test.mjs", "scripts/fork-worktree.test.mjs"]
 }

@@ -21,7 +21,8 @@
 //           Stamp: node_modules/.fork-packages-stamp.
 //
 // A per-checkout lock makes a second caller wait instead of reinstalling under the first. With work
-// to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs).
+// to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs). The install and the
+// builds stop when this script is stopped, or the process FORK_OWNER_PID names is gone.
 import { spawnSync } from "node:child_process";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -35,6 +36,7 @@ import {
   INSTALL_INPUTS,
   PACKAGE_INPUTS,
   readStamp,
+  runForOwner,
 } from "./fork-build-lib.mjs";
 import { waitForTurn } from "./fork-heavy.mjs";
 
@@ -50,12 +52,14 @@ const log = (message) => process.stderr.write(`[fork-prepare] ${message}\n`);
 const root = gitRoot();
 const timer = createTimer(log);
 
-function run(command, commandArgs) {
+async function run(command, commandArgs) {
   log(`${command} ${commandArgs.join(" ")}`);
+  const owner = Number(process.env.FORK_OWNER_PID);
   // Build output goes to stderr so callers' stdout stays theirs.
-  const result = spawnSync(command, commandArgs, { cwd: root, stdio: ["ignore", 2, 2] });
-  if (result.status !== 0) {
-    log(`${command} ${commandArgs.join(" ")} failed (exit ${result.status})`);
+  const options = { owner, cwd: root, stdio: ["ignore", 2, 2] };
+  const status = await runForOwner(command, commandArgs, options);
+  if (status !== 0) {
+    log(`${command} ${commandArgs.join(" ")} failed (exit ${status})`);
     process.exit(1);
   }
 }
@@ -84,7 +88,10 @@ const missingOutputs = () =>
 const isInstalled = () => readStamp(installStamp) === installKey;
 const areBuilt = () => readStamp(packagesStamp) === packagesKey && missingOutputs().length === 0;
 
-if (!args["dry-run"] && !(isInstalled() && (args["install-only"] || areBuilt()))) waitForTurn();
+if (!args["dry-run"] && !(isInstalled() && (args["install-only"] || areBuilt()))) {
+  process.env.FORK_OWNER_PID ??= String(process.pid);
+  waitForTurn();
+}
 
 const release = args["dry-run"]
   ? () => {}
@@ -108,7 +115,7 @@ if (installFresh) {
 } else if (args["dry-run"]) {
   timer.record("npm ci", 0, "would run");
 } else {
-  timer.run("npm ci", () =>
+  await timer.run("npm ci", () =>
     run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
   );
   writeFileSync(installStamp, installKey);
@@ -126,9 +133,9 @@ if (args["install-only"]) {
     `would run${missingOutputs().length > 0 ? ` (missing ${missingOutputs().join(", ")})` : ""}`,
   );
 } else {
-  timer.run("build packages", () => {
-    run("npm", ["run", "build:server:clean"]);
-    run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
+  await timer.run("build packages", async () => {
+    await run("npm", ["run", "build:server:clean"]);
+    await run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
   });
   writeFileSync(packagesStamp, packagesKey);
 }

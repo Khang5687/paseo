@@ -2,7 +2,7 @@
 // Helpers shared by the fork build scripts (fork-prepare, fork-android-apk, fork-build,
 // fork-sync): input hashes for skip-when-unchanged stamps, free disk space, a per-checkout lock,
 // and step timing.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -118,6 +118,56 @@ export function isAlive(pid) {
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/** `pid` and every process it started, directly or not. */
+function processTree(pid) {
+  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  const rows = stdout.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (const parent of tree) {
+    for (const [child, startedBy] of rows) if (startedBy === parent) tree.push(child);
+  }
+  return tree;
+}
+
+function signalAll(pids, signal) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // It has ended.
+    }
+  }
+}
+
+/**
+ * Runs a command and returns its exit code. When this script is told to stop, or the process
+ * `owner` is gone, everything the command started stops too and the script exits: `npm ci` goes on
+ * without the process that started it, and `heavy` runs a job where no signal to its caller arrives.
+ */
+export async function runForOwner(command, args, { owner, ...options }) {
+  if (owner && !isAlive(owner)) process.exit(1);
+  const child = spawn(command, args, options);
+  const stop = () => {
+    const tree = processTree(child.pid);
+    signalAll(tree, "SIGTERM");
+    sleep(1000);
+    signalAll(tree, "SIGKILL");
+    process.exit(1);
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) process.on(signal, stop);
+  const watch = setInterval(() => owner && !isAlive(owner) && stop(), 1000);
+  try {
+    return await new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve(code ?? 1));
+    });
+  } finally {
+    clearInterval(watch);
+    for (const signal of signals) process.off(signal, stop);
+  }
+}
+
 /** Takes `lockPath`, waiting while a live process holds it. Returns the release function. */
 export function acquireLock(lockPath, log, { everyMs = 2000 } = {}) {
   let announced = false;
@@ -166,11 +216,14 @@ export function createTimer(log) {
     record,
     run(name, fn) {
       const t = Date.now();
+      const end = () => record(name, (Date.now() - t) / 1000);
+      let result;
       try {
-        return fn();
+        result = fn();
       } finally {
-        record(name, (Date.now() - t) / 1000);
+        if (!(result instanceof Promise)) end();
       }
+      return result instanceof Promise ? result.finally(end) : result;
     },
     table() {
       const width = Math.max(5, ...rows.map((row) => row.name.length));

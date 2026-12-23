@@ -9,14 +9,16 @@
 //                                                                spare afterwards
 //   node scripts/fork-worktree.mjs remove <slug>                 refuses with work left in it
 //   node scripts/fork-worktree.mjs spare                         make or refresh the spares
-//   node scripts/fork-worktree.mjs install | uninstall           refresh the spares whenever a base
-//                                                                moves (a systemd user unit)
+//   node scripts/fork-worktree.mjs fill [--store]                `add` and `spare` call it: install
+//                                                                and build this checkout in the
+//                                                                `heavy` line; --store keeps the
+//                                                                result for other worktrees
 //
 // `add` takes a spare: a finished worktree of the same base, made ahead of time at the lowest
 // priority, renamed and switched to the branch. Then it starts the next spare in the background.
-// A new branch always starts at the base. When the spare is behind it and a package's sources moved
-// on, the packages are built again in the background; with another lockfile `add` installs first.
-// Without a spare that fits, `add` does the same work while you wait.
+// A new branch always starts at the base. When nothing built its packages yet, that happens in the
+// background, and the worktree has an older build until then. Only a lockfile that nothing installed
+// yet makes `add` wait for an install.
 //
 // The slow parts of a new worktree are `npm ci` and the package builds. Both are kept in a store,
 // ~/.paseo-fork-build/worktree-store, under the hash fork-prepare.mjs gives their inputs, so a
@@ -27,7 +29,8 @@
 //   outputs/<packages key>  built packages, copied, because builds rewrite them in place
 //
 // A key the store lacks is filled from the main checkout when its last fork-prepare matches, else by
-// running fork-prepare in the new worktree. That is the slow path, once per key.
+// running fork-prepare in the new worktree. That is the slow path, once per key. It waits in the
+// `heavy` line, up to an hour, so nothing holds the store's lock meanwhile.
 //
 // Hardlinked files are one file on disk: an edit in place would change every worktree. The store's
 // files are therefore read-only. npm replaces files instead of editing them, so `npm ci` and
@@ -56,9 +59,12 @@ import {
   createTimer,
   gitRoot,
   INSTALL_INPUTS,
+  isAlive,
   PACKAGE_INPUTS,
   readStamp,
 } from "./fork-build-lib.mjs";
+import { heavy, waitForTurn } from "./fork-heavy.mjs";
+import { SCRIPTS_FILE, typecheckScripts } from "./fork-typecheck-program.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const INSTALL_STAMP = "node_modules/.fork-install-stamp";
@@ -76,7 +82,6 @@ const SPARES = [
 ];
 // Marks a spare whose install and build outputs are complete.
 const SPARE_READY = ".dev/spare-ready";
-const UNIT = path.join(os.homedir(), ".config/systemd/user/paseo-fork-spares");
 
 const log = (message) => process.stderr.write(`[fork-worktree] ${message}\n`);
 
@@ -205,10 +210,8 @@ function storeOutputs(entry, source) {
   );
 }
 
-/** Runs `work` while no fork-prepare can change `checkout`. */
-function whilePrepareWaits(checkout, work) {
-  const gitDir = path.resolve(checkout, git(checkout, "rev-parse", "--git-dir"));
-  const release = acquireLock(path.join(gitDir, "fork-prepare.lock"), log);
+function withLock(lock, work) {
+  const release = acquireLock(lock, log);
   try {
     return work();
   } finally {
@@ -216,9 +219,19 @@ function whilePrepareWaits(checkout, work) {
   }
 }
 
+/** Only for copies, never for something that waits: every `add` needs this lock. */
+const withStore = (work) => withLock(path.join(STORE, "lock"), work);
+
+/** Runs `work` while no fork-prepare can change `checkout`. */
+function whilePrepareWaits(checkout, work) {
+  const gitDir = path.resolve(checkout, git(checkout, "rev-parse", "--git-dir"));
+  return withLock(path.join(gitDir, "fork-prepare.lock"), work);
+}
+
 /**
  * Copies the typecheck state of the checkout whose commit is closest, so the first typecheck only
  * looks at what differs. fork-typecheck compares contents, so an old state costs time, not errors.
+ * A state that other versions of the scripts wrote would be thrown away.
  */
 export function copyTypecheckState(root, worktree) {
   const stateDirs = (checkout) =>
@@ -227,9 +240,18 @@ export function copyTypecheckState(root, worktree) {
       .filter((dir) => dir.endsWith("/.dev/"))
       .map((dir) => path.join(dir, "typecheck"))
       .filter((dir) => existsSync(path.join(checkout, dir, "state.json")));
-  const busy = (checkout) => existsSync(path.join(checkout, TYPECHECK_STATE, "lock"));
+  // The lock of a check that was killed stays behind.
+  const busy = (checkout) => {
+    const holder = Number(readStamp(path.join(checkout, TYPECHECK_STATE, "lock")));
+    return holder > 0 && isAlive(holder);
+  };
+  const ownScripts = path.join(worktree, "scripts");
+  const hasOwn = existsSync(path.join(ownScripts, "fork-typecheck.mjs"));
+  const wanted = typecheckScripts(hasOwn ? ownScripts : import.meta.dirname);
+  const fits = (checkout) => readStamp(path.join(checkout, SCRIPTS_FILE)) === wanted;
   const closest = checkouts(root)
-    .filter((checkout) => checkout !== worktree && existsSync(checkout) && !busy(checkout))
+    .filter((checkout) => checkout !== worktree && existsSync(checkout))
+    .filter((checkout) => fits(checkout) && !busy(checkout))
     .map((checkout) => ({ checkout, dirs: stateDirs(checkout) }))
     .filter(({ dirs }) => dirs.length > 0)
     .map(({ checkout, dirs }) => ({
@@ -262,8 +284,6 @@ const sparesOf = (main) =>
 // A worktree cut from upstream lacks the fork's scripts: always use this checkout's.
 const PREPARE = path.join(import.meta.dirname, "fork-prepare.mjs");
 const TYPECHECK = path.join(import.meta.dirname, "fork-typecheck.mjs");
-const heavyCommand = () =>
-  spawnSync("sh", ["-c", "command -v heavy"]).status === 0 ? ["heavy"] : [];
 const keysOf = (worktree) =>
   parseKeys(run(process.execPath, [PREPARE, "--keys"], { cwd: worktree }));
 const isPrepared = (worktree, keys) =>
@@ -273,7 +293,9 @@ const isPrepared = (worktree, keys) =>
 /** Runs one of the fork's scripts in a checkout at the lowest priority, without waiting for it. */
 function runLater(script, args, cwd) {
   const command = ["-n", "19", process.execPath, script, ...args];
-  spawn("nice", command, { cwd, detached: true, stdio: "ignore" }).unref();
+  // It outlives this script, so it is its own owner.
+  const { FORK_OWNER_PID: _, ...env } = process.env;
+  spawn("nice", command, { cwd, env, detached: true, stdio: "ignore" }).unref();
 }
 
 /** The spare with the least to do for `base`, taken so that a second `add` cannot take it too. */
@@ -292,11 +314,10 @@ function takeSpare(root, main, base) {
   return null;
 }
 
-/** Whether an install or a build is needed after a finished checkout moved on from `commit`. */
+/** Whether an install or a build can be needed after a finished checkout moved on from `commit`. */
 function changedInputs(worktree, commit) {
-  const hasChanges = (inputs) =>
-    git(worktree, "diff", "--name-only", commit, "HEAD", "--", ...inputs) !== "";
-  return { install: hasChanges(INSTALL_INPUTS), packages: hasChanges(PACKAGE_INPUTS) };
+  const inputs = [...INSTALL_INPUTS, ...PACKAGE_INPUTS];
+  return git(worktree, "diff", "--name-only", commit, "HEAD", "--", ...inputs) !== "";
 }
 
 function add(root, { slug, branch, base = "upstream/main", refill }) {
@@ -315,13 +336,13 @@ function add(root, { slug, branch, base = "upstream/main", refill }) {
   const isNew = known.status !== 0;
 
   const spare = takeSpare(root, main, base);
-  let changed = { install: true, packages: true };
+  let isChanged = true;
   if (spare) {
     timer.run("take the spare", () => {
       const commit = git(spare, "rev-parse", "HEAD");
       git(root, "worktree", "move", spare, worktree);
       git(worktree, "switch", "-q", ...(isNew ? ["--no-track", "-c", branch, base] : [branch]));
-      changed = changedInputs(worktree, commit);
+      isChanged = changedInputs(worktree, commit);
     });
   } else {
     timer.run("git worktree add", () => {
@@ -329,16 +350,8 @@ function add(root, { slug, branch, base = "upstream/main", refill }) {
       git(root, "worktree", "add", "-q", ...target);
     });
   }
-  if (changed.install) {
-    const keys = timer.run("hash install and package inputs", () => keysOf(worktree));
-    if (!isPrepared(worktree, keys)) prepareCheckout(root, worktree, keys, timer);
-  } else if (changed.packages) {
-    // Type checks, lint and commits read the sources. Tests of a package that uses another one
-    // read its build.
-    runLater(PREPARE, [], worktree);
-    log(`building the packages in the background; to wait for it: node ${PREPARE}`);
-  }
-  installQuickChecks(worktree);
+  if (isChanged) prepareCheckout(root, worktree, timer, { canBuildLater: true });
+  installQuickHook(worktree);
   process.stderr.write(`${timer.table()}\n`);
   console.log(worktree);
   if (refill) runLater(import.meta.filename, ["spare"], main);
@@ -362,15 +375,14 @@ function refresh(root, { base, dir }) {
   if (!existsSync(dir)) git(root, "worktree", "add", "-q", "--detach", dir, base);
   rmSync(path.join(dir, SPARE_READY), { force: true });
   git(dir, "switch", "-q", "--detach", base);
-  const keys = keysOf(dir);
-  if (!isPrepared(dir, keys)) prepareCheckout(root, dir, keys, timer);
+  prepareCheckout(root, dir, timer, { canBuildLater: false });
   // The first check in the new worktree then only looks at what its own change touches.
   // A base with type errors still makes a good spare: the state holds them.
   const typecheck = (command, ...args) =>
     spawnSync(command, args, { cwd: dir, stdio: ["ignore", 2, 2] }).status === 0;
   timer.run("typecheck", () => {
     if (typecheck(process.execPath, TYPECHECK, "--light")) return;
-    const [command, ...args] = [...heavyCommand(), process.execPath, TYPECHECK];
+    const [command, args] = heavy(process.execPath, [TYPECHECK]);
     typecheck(command, ...args);
   });
   // Git hashes every file of a fresh checkout once; let it write down the result now.
@@ -379,98 +391,103 @@ function refresh(root, { base, dir }) {
   process.stderr.write(`${timer.table()}\n`);
 }
 
-const systemctl = (...args) => run("systemctl", ["--user", ...args]);
+const storeEntries = (keys) => ({
+  modules: path.join(STORE, "modules", keys.install),
+  outputs: path.join(STORE, "outputs", keys.packages),
+});
 
-/** Refreshes the spares whenever a fetch moves one of their bases. */
-function installUnit(root) {
-  const main = checkouts(root)[0];
-  const refs = [...new Set(SPARES.map(({ base }) => base))];
-  const units = {
-    service: {
-      Unit: ["Description=Paseo fork: bring the spare worktrees up to their base"],
-      Service: [
-        "Type=oneshot",
-        "TimeoutStartSec=30min",
-        "Nice=19",
-        "Environment=SHELL=/bin/bash",
-        `WorkingDirectory=${main}`,
-        "ExecStart=/bin/bash -lc 'exec mise exec -- node scripts/fork-worktree.mjs spare'",
-        "StandardOutput=append:%h/.paseo-fork-build/spares.log",
-        "StandardError=append:%h/.paseo-fork-build/spares.log",
-      ],
-    },
-    path: {
-      Unit: ["Description=Paseo fork: a base of the spare worktrees moved"],
-      Path: refs.map((ref) => `PathChanged=${path.join(main, ".git/refs/remotes", ref)}`),
-      Install: ["WantedBy=default.target"],
-    },
-  };
-  mkdirSync(path.dirname(UNIT), { recursive: true });
-  for (const [kind, sections] of Object.entries(units)) {
-    const text = Object.entries(sections).map(
-      ([name, lines]) => `[${name}]\n${lines.join("\n")}\n`,
-    );
-    const header = `# Written by scripts/fork-worktree.mjs ("uninstall" removes it).`;
-    writeFileSync(`${UNIT}.${kind}`, `${header}\n${text.join("\n")}`);
+/** Stores what `source` has of `keys` and the store lacks. */
+function addMissing(source, keys, { link }) {
+  const { modules, outputs } = storeEntries(keys);
+  const has = (stamp, key) => readStamp(path.join(source, stamp)) === key;
+  if (!existsSync(modules) && has(INSTALL_STAMP, keys.install)) {
+    storeModules(modules, source, { link });
   }
-  systemctl("daemon-reload");
-  systemctl("enable", "--now", `${path.basename(UNIT)}.path`);
-  log(`installed for ${main}`);
+  if (!existsSync(outputs) && has(PACKAGES_STAMP, keys.packages)) storeOutputs(outputs, source);
 }
 
-function uninstallUnit() {
-  systemctl("disable", "--now", `${path.basename(UNIT)}.path`);
-  for (const kind of ["service", "path"]) rmSync(`${UNIT}.${kind}`, { force: true });
-  systemctl("daemon-reload");
-  log("removed");
+/** Gives a checkout what the store, or else the main checkout, has of its install and builds. */
+function takeFromStore(root, worktree, keys, timer) {
+  const main = checkouts(root)[0];
+  const { modules, outputs } = storeEntries(keys);
+  mkdirSync(STORE, { recursive: true });
+  const mainHasMore =
+    (!existsSync(modules) && readStamp(path.join(main, INSTALL_STAMP)) === keys.install) ||
+    (!existsSync(outputs) && readStamp(path.join(main, PACKAGES_STAMP)) === keys.packages);
+  if (mainHasMore) {
+    // The main checkout's lock first: a fork-prepare there can hold it for minutes.
+    timer.run("store what the main checkout has (once per lockfile or build)", () =>
+      whilePrepareWaits(main, () => withStore(() => addMissing(main, keys, { link: false }))),
+    );
+  }
+  withStore(() => {
+    if (existsSync(modules) && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
+      timer.run("link node_modules", () => {
+        for (const dir of moduleDirs(worktree)) {
+          rmSync(path.join(worktree, dir), { recursive: true, force: true });
+        }
+        linkModules(modules, worktree, moduleDirsOf(modules));
+      });
+    }
+    const built = readStamp(path.join(worktree, PACKAGES_STAMP));
+    // An older build, until this one's is there. Its stamp says so.
+    const from = existsSync(outputs) ? outputs : built === "" && newestIn(path.dirname(outputs));
+    if (from && built !== keys.packages && existsSync(path.join(worktree, "node_modules"))) {
+      timer.run("copy built packages", () =>
+        run("cp", ["-a", "--reflink=auto", `${from}/.`, worktree]),
+      );
+    }
+    if (existsSync(modules)) touchAndPrune(modules, KEEP.modules);
+    if (existsSync(outputs)) touchAndPrune(outputs, KEEP.outputs);
+  });
+}
+
+/** The entry of a store folder that was used last. */
+function newestIn(folder) {
+  if (!existsSync(folder)) return null;
+  const entries = readdirSync(folder)
+    .filter((name) => !name.includes(".partial-"))
+    .map((name) => path.join(folder, name));
+  return entries.sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0] ?? null;
+}
+
+/**
+ * Installs and builds the checkout in the `heavy` line. While it waited there, another worktree may
+ * have stored the same. Only a checkout nobody edits yet may store its result.
+ */
+function installAndBuild(root, { store }) {
+  process.env.FORK_OWNER_PID ??= String(process.pid);
+  waitForTurn();
+  const timer = createTimer(log);
+  const keys = keysOf(root);
+  takeFromStore(root, root, keys, timer);
+  if (isPrepared(root, keys)) return;
+  run(process.execPath, [PREPARE], { cwd: root, stdio: ["ignore", 2, 2] });
+  if (store) withStore(() => addMissing(root, keys, { link: true }));
 }
 
 /** Gives a checkout its install, built packages and typecheck state. */
-function prepareCheckout(root, worktree, keys, timer) {
-  const main = checkouts(root)[0];
-  const modules = path.join(STORE, "modules", keys.install);
-  const outputs = path.join(STORE, "outputs", keys.packages);
-  mkdirSync(STORE, { recursive: true });
-  const release = acquireLock(path.join(STORE, "lock"), log);
-  const mainHas = (stamp, key) => readStamp(path.join(main, stamp)) === key;
-
-  if (!existsSync(modules) || !existsSync(outputs)) {
-    whilePrepareWaits(main, () => {
-      if (!existsSync(modules) && mainHas(INSTALL_STAMP, keys.install)) {
-        timer.run("store node_modules (once per lockfile)", () =>
-          storeModules(modules, main, { link: false }),
-        );
-      }
-      if (!existsSync(outputs) && mainHas(PACKAGES_STAMP, keys.packages)) {
-        timer.run("store built packages", () => storeOutputs(outputs, main));
-      }
-    });
+function prepareCheckout(root, worktree, timer, { canBuildLater }) {
+  const keys = timer.run("hash install and package inputs", () => keysOf(worktree));
+  if (!isPrepared(worktree, keys)) takeFromStore(root, worktree, keys, timer);
+  if (!isPrepared(worktree, keys)) {
+    const isInstalled = readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install;
+    if (canBuildLater && isInstalled) {
+      // Type checks, lint and commits read the sources. Tests of a package that uses another one
+      // read its build.
+      runLater(import.meta.filename, ["fill"], worktree);
+      log(`building the packages in the background; to wait for it: node ${PREPARE}`);
+    } else {
+      const env = { ...process.env, FORK_OWNER_PID: String(process.pid) };
+      timer.run("install and build (nothing in the store matches)", () =>
+        run(process.execPath, [import.meta.filename, "fill", "--store"], {
+          cwd: worktree,
+          env,
+          stdio: ["ignore", 2, 2],
+        }),
+      );
+    }
   }
-  const prepared = existsSync(modules) && existsSync(outputs);
-  if (existsSync(modules) && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
-    timer.run("link node_modules", () => {
-      for (const dir of moduleDirs(worktree)) {
-        rmSync(path.join(worktree, dir), { recursive: true, force: true });
-      }
-      linkModules(modules, worktree, moduleDirsOf(modules));
-    });
-  }
-  if (existsSync(outputs)) {
-    timer.run("copy built packages", () =>
-      run("cp", ["-a", "--reflink=auto", `${outputs}/.`, worktree]),
-    );
-  }
-  if (!prepared) {
-    const [command, ...args] = [...heavyCommand(), process.execPath, PREPARE];
-    timer.run("fork-prepare (nothing in the store matches)", () =>
-      run(command, args, { cwd: worktree, stdio: ["ignore", 2, 2] }),
-    );
-    if (!existsSync(modules)) storeModules(modules, worktree, { link: true });
-    if (!existsSync(outputs)) storeOutputs(outputs, worktree);
-  }
-  touchAndPrune(modules, KEEP.modules);
-  touchAndPrune(outputs, KEEP.outputs);
-  release();
 
   if (existsSync(path.join(worktree, "packages/app", TYPECHECK_STATE))) return;
   const started = Date.now();
@@ -484,32 +501,24 @@ function moduleDirsOf(entry) {
 }
 
 /**
- * A branch cut from upstream has upstream's commit hook, which checks every package from nothing,
- * and no check after an edit. Two files that git ignores bring the fork's: one lefthook reads on top
- * of the branch's own, and one for chats that start in the worktree.
+ * A branch cut from upstream has upstream's commit hook, which checks every package from nothing.
+ * This file, which lefthook reads on top of it, makes the hook run the fork's jobs instead.
  */
-function installQuickChecks(worktree) {
+function installQuickHook(worktree) {
   if (existsSync(path.join(worktree, "scripts/fork-typecheck.mjs"))) return;
-  const extension = ".omp/extensions/after-edit.ts";
-  const here = path.join(import.meta.dirname, "..");
-  const jobs = readFileSync(path.join(here, "lefthook.yml"), "utf8");
-  const files = {
-    "lefthook-local.yml": jobs.replace(/scripts\/(fork-[\w-]+\.mjs)/g, (_, name) =>
-      JSON.stringify(path.join(import.meta.dirname, name)),
-    ),
-    [extension]: `export { default } from ${JSON.stringify(path.join(here, extension))};\n`,
-  };
   const exclude = path.resolve(worktree, git(worktree, "rev-parse", "--git-path", "info/exclude"));
   const excluded = existsSync(exclude) ? readFileSync(exclude, "utf8") : "";
-  const missing = Object.keys(files).filter((name) => !excluded.split("\n").includes(name));
-  if (missing.length > 0) {
+  if (!excluded.split("\n").includes("lefthook-local.yml")) {
     mkdirSync(path.dirname(exclude), { recursive: true });
-    writeFileSync(exclude, `${excluded.replace(/(?<!\n)$/, "\n")}${missing.join("\n")}\n`);
+    writeFileSync(exclude, `${excluded.replace(/(?<!\n)$/, "\n")}lefthook-local.yml\n`);
   }
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(path.dirname(path.join(worktree, name)), { recursive: true });
-    writeFileSync(path.join(worktree, name), text);
-  }
+  const jobs = readFileSync(path.join(import.meta.dirname, "../lefthook.yml"), "utf8");
+  writeFileSync(
+    path.join(worktree, "lefthook-local.yml"),
+    jobs.replace(/scripts\/(fork-[\w-]+\.mjs)/g, (_, name) =>
+      JSON.stringify(path.join(import.meta.dirname, name)),
+    ),
+  );
 }
 
 /** Processes whose working folder is in `dir`. */
@@ -548,7 +557,10 @@ function remove(root, slug) {
 if (isMainModule(import.meta.url)) {
   const { positionals, values } = parseArgs({
     allowPositionals: true,
-    options: { "no-refill": { type: "boolean", default: false } },
+    options: {
+      "no-refill": { type: "boolean", default: false },
+      store: { type: "boolean", default: false },
+    },
   });
   const [action, slug, branch, base] = positionals;
   const root = gitRoot();
@@ -557,11 +569,10 @@ if (isMainModule(import.meta.url)) {
       add(root, { slug, branch, base, refill: !values["no-refill"] });
     } else if (action === "remove" && slug) remove(root, slug);
     else if (action === "spare") makeSpares(root);
-    else if (action === "install") installUnit(root);
-    else if (action === "uninstall") uninstallUnit();
+    else if (action === "fill") installAndBuild(root, values);
     else {
       throw new Error(
-        "Usage: fork-worktree.mjs add <slug> <branch> [<base>] | remove <slug> | spare | install",
+        "Usage: fork-worktree.mjs add <slug> <branch> [<base>] | remove <slug> | spare",
       );
     }
   } catch (error) {

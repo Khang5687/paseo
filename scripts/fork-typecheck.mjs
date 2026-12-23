@@ -27,15 +27,21 @@
 // can copy it to a new worktree). Deleting it is always safe.
 import { execFile, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
-import { stopAfterEdit } from "./fork-after-edit.mjs";
 import { acquireLock, gitRoot } from "./fork-build-lib.mjs";
 import { installInputs } from "./fork-typecheck-installs.mjs";
-import { contentId, readAhead, TypeProgram, writeJson } from "./fork-typecheck-program.mjs";
+import {
+  contentId,
+  readAhead,
+  SCRIPTS_FILE,
+  TypeProgram,
+  typecheckScripts,
+  writeJson,
+} from "./fork-typecheck-program.mjs";
 import { isMainModule } from "./is-main-module.mjs";
 
 const STATE_DIR = ".dev/typecheck";
@@ -241,9 +247,7 @@ class Checker {
     const native = `node_modules/@typescript/native-preview-${process.platform}-${process.arch}`;
     this.tsgo = [path.join(root, native, "lib/tsgo"), path.join(this.bin, "tsgo")].find(existsSync);
     // A worktree of a branch without this script is checked with another checkout's.
-    this.scriptId = ["", "-program", "-names", "-globals", "-installs"]
-      .map((part) => contentId(path.join(import.meta.dirname, `fork-typecheck${part}.mjs`)))
-      .join();
+    this.scriptId = typecheckScripts(import.meta.dirname);
   }
 
   statePath(pkg, ...rest) {
@@ -518,8 +522,6 @@ async function main() {
   }
   const started = Date.now();
   mkdirSync(path.join(root, STATE_DIR), { recursive: true });
-  // The check after an edit has the lowest priority. This one goes on where it is.
-  if (!process.env.PASEO_AFTER_EDIT) stopAfterEdit(root);
   const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log, { everyMs: 50 });
   const listed = Date.now();
   const listing = visibleFiles(root);
@@ -533,6 +535,7 @@ async function main() {
   }
   const files = await listing;
   const checker = new Checker(root, files, packages, { ...options, started: listed });
+  writeFileSync(path.join(root, SCRIPTS_FILE), checker.scriptId);
   const results = await checker.checkAll();
   release();
   const failed = results.filter((result) => !result.ok).map((result) => result.pkg.dir);

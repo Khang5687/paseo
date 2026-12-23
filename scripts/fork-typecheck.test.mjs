@@ -1,15 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import {
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  symlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -545,27 +537,6 @@ test("an edit during a check, undone after it, leaves no wrong answer", async (t
     assert.equal(check().ok, false, `${delay} ms`);
     write(file, good);
   }
-});
-
-test("after an edit everything is checked, so the check the agent runs has nothing to do", async (t) => {
-  const { root, write, check, env } = createRepo(t);
-  assert.equal(check().ok, true);
-  const lock = path.join(root, ".dev/after-edit.lock");
-  const edited = () =>
-    spawn(process.execPath, [path.join(scripts, "fork-after-edit.mjs")], {
-      cwd: root,
-      env: { ...env, HOME: root },
-      stdio: "ignore",
-    });
-  write("packages/app/src/other.ts", "export const other = 2;\n");
-  const worker = edited();
-  while (!existsSync(lock) && worker.exitCode === null) await sleep(20);
-  if (worker.exitCode !== null) return t.skip("not enough free memory");
-  write("packages/app/src/other.ts", "export const other = 3;\n");
-  await once(edited(), "exit");
-  await once(worker, "exit");
-  assert.equal(existsSync(lock), false);
-  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
 });
 
 test("declarations that cannot be written are not errors in a package that writes none", (t) => {

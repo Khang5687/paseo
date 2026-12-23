@@ -91,6 +91,16 @@ export function contentId(file) {
   }
 }
 
+/** Holds, in a checkout, which scripts wrote the saved state there. */
+export const SCRIPTS_FILE = ".dev/typecheck/scripts";
+
+/** One id for the typecheck scripts in a folder. Other scripts cannot use what these saved. */
+export function typecheckScripts(dir) {
+  return ["", "-program", "-names", "-globals", "-installs"]
+    .map((part) => contentId(path.join(dir, `fork-typecheck${part}.mjs`)))
+    .join();
+}
+
 /** A module's path without what a specifier leaves out: extension, platform suffix, `/index`. */
 function moduleName(file) {
   return file
