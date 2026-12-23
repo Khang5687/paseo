@@ -18,7 +18,7 @@ const SPLASH_BACKGROUND = { dark: "#000000", light: "#ffffff" } as const;
 const ICON_CIRCLE_SIZE = 192;
 // The splash icon's glyph is 135dp wide, which the logo's glyph reaches at this SVG size.
 const LOGO_SIZE = 182;
-const EXIT_MS = 200;
+const EXIT_MS = 0;
 
 let launchDone = false;
 const listeners = new Set<() => void>();
@@ -37,7 +37,7 @@ export const launchSurface = {
   keep(): void {
     void SplashScreen.preventAutoHideAsync().catch(() => undefined);
     // The system's copy of the splash fades over this screen, which looks the same.
-    SplashScreen.setOptions({ duration: 150, fade: true });
+    SplashScreen.setOptions({ duration: 0, fade: false });
   },
   leave(): void {
     if (launchDone) return;
