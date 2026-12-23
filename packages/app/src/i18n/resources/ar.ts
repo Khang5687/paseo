@@ -4705,6 +4705,10 @@ export const ar: TranslationResources = {
           "يسمعك Mistral Voxtral في السحابة، بالإنجليزية أو الفيتنامية. إذا فشل أو تأخر في الرد، يسمع النموذج المحلي ذلك الدور بدلاً منه. ضع الكلمات الإضافية المتوقعة في config.json تحت keyterms.",
         sttMissingKeyHint:
           "عيّن MISTRAL_VIBE_API_KEY في بيئة المضيف. حتى ذلك الحين يسمع النموذج المحلي.",
+        ttsHint:
+          "يتحدث Mistral Voxtral من السحابة. صوت واحد يقرأ كل اللغات. إذا تعطّل أو تأخر في الرد، يقرأ الصوت المحلي بدلًا منه.",
+        ttsMissingKeyHint:
+          "اضبط MISTRAL_VIBE_API_KEY في بيئة المضيف. إلى ذلك الحين يقرأ الصوت المحلي.",
       },
       elevenlabs: {
         hint: "يقرأ ElevenLabs مفتاح API من ELEVENLABS_API_KEY، أو من OPENROUTER_API_KEY للوصول إليه عبر OpenRouter، في بيئة المضيف. إذا تعذّر الوصول إلى ElevenLabs، يقرأ الصوت المحلي بدلاً منه.",

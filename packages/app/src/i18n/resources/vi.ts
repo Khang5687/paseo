@@ -4561,6 +4561,10 @@ export const vi: TranslationResources = {
           "Mistral Voxtral nghe bạn trên đám mây, bằng tiếng Anh hoặc tiếng Việt. Nếu nó lỗi hoặc trả lời quá chậm, model cục bộ sẽ nghe lượt đó thay. Các từ cần chờ thêm đặt trong config.json, mục keyterms.",
         sttMissingKeyHint:
           "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, model cục bộ sẽ nghe.",
+        ttsHint:
+          "Mistral Voxtral đọc từ đám mây. Một giọng đọc mọi ngôn ngữ. Nếu nó lỗi hoặc trả lời quá chậm, giọng cục bộ sẽ đọc thay.",
+        ttsMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, giọng cục bộ sẽ đọc.",
       },
       elevenlabs: {
         hint: "ElevenLabs đọc API key từ ELEVENLABS_API_KEY, hoặc OPENROUTER_API_KEY để kết nối qua OpenRouter, trong môi trường của máy chủ. Nếu không kết nối được ElevenLabs, giọng cục bộ sẽ đọc thay.",

@@ -1,6 +1,6 @@
 // Waveform-similarity overlap-add (WSOLA) time stretch for mono PCM16. Changes the length of
-// speech without changing its pitch. ElevenLabs accepts a speed of 0.7 to 1.2 only, so the part
-// of the read-back speed beyond that range is applied here.
+// speech without changing its pitch. ElevenLabs accepts a speed of 0.7 to 1.2 only and Voxtral
+// takes none, so the part of the read-back speed a cloud voice cannot do is applied here.
 
 const WINDOW_MS = 40;
 const SEARCH_MS = 10;

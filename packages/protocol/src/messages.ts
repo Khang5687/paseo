@@ -6069,6 +6069,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it accept "mistral" as the same two providers (Voxtral realtime, local
         // model behind it).
         voiceMistralStt: z.boolean().optional(),
+        // COMPAT(voiceMistralTts): added after v0.21.5, remove gate after 2027-12-24.
+        // Hosts with it accept `features.voiceMode.tts.provider: "mistral"` (Voxtral speaks,
+        // local voice behind it).
+        voiceMistralTts: z.boolean().optional(),
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it accept `features.dictation.stt.provider: "voice"` (dictation uses voice
         // mode's speech-to-text, the default when unset) and report `sttFollowsVoiceMode`.
