@@ -10,6 +10,7 @@ import {
 } from "react";
 import {
   Dimensions,
+  Platform,
   View,
   type LayoutChangeEvent,
   type NativeScrollEvent,
@@ -469,10 +470,15 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     () => (isEndPinned ? false : { data: true, size: true, shouldRestorePosition }),
     [isEndPinned, shouldRestorePosition],
   );
+  // Android reveals the rows without waiting for the scroll to the end to arrive. When rows mount after
+  // that scroll ran, the pin is what carries the offset to their end in the same frame.
+  const mountsEndPin = isEndPinned && (isListPlaced || Platform.OS === "android");
   // A new identity re-renders LegendList's scroll component, which is how the pin follows the mode.
   const renderScrollComponent = useCallback(
-    (scrollProps: ScrollViewProps) => <EndPinnedScrollView {...scrollProps} pinEnd={pinsEnd} />,
-    [pinsEnd],
+    (scrollProps: ScrollViewProps) => (
+      <EndPinnedScrollView {...scrollProps} pinEnd={mountsEndPin} />
+    ),
+    [mountsEndPin],
   );
   const topOverlayInset = useStreamTopOverlayInset();
   // No keyboard inset: one committed after the keyboard settles moves every row when the end pin is
