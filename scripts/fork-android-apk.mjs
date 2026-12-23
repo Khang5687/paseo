@@ -6,8 +6,15 @@
 //   node scripts/fork-android-apk.mjs            build, copy to ~/Downloads/paseo-fork-main.apk
 //   node scripts/fork-android-apk.mjs --dry-run  say what would run; change nothing
 //   --out <path>   copy the APK there instead
+//   --full         compile the app even when only JavaScript changed
 //
-// Incremental: packages/app/android and its build directory are kept between builds.
+// Only JavaScript changed since the last full build (fork-native-key.mjs): the new bundle goes into
+// that build's APK, kept in ~/.cache/paseo-fork-shell/android, and Gradle never starts. The result
+// has the files a full build would have; see "JavaScript-only builds" in docs/fork-updates.md. Any
+// doubt (uncommitted changes, another native input, other images, another bytecode version, a
+// failed step) is a full build.
+//
+// A full build is incremental: packages/app/android and its build directory are kept.
 // `expo prebuild --clean` runs only when the native config changed (app.config.js, the app's
 // package.json, config plugins, local module plugins, image assets, patches/, versions of native
 // dependencies, the .secrets files, the variant env), or android/ is missing. Gradle runs with its
@@ -16,6 +23,8 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
+  mkdirSync,
+  mkdtempSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -34,11 +43,16 @@ import {
   readStamp,
 } from "./fork-build-lib.mjs";
 import { checkApk } from "./fork-android-r8.mjs";
+import { bundleApp, hermesVersion, treeHash } from "./fork-js-bundle.mjs";
+import { metroTmpDir } from "./fork-metro-cache.mjs";
+import { nativeChanges, nativeKey as treeKey, uncommitted } from "./fork-native-key.mjs";
+import { rewriteZip } from "./fork-zip.mjs";
 
 const { values: args } = parseArgs({
   options: {
     "dry-run": { type: "boolean", default: false },
     out: { type: "string", default: path.join(os.homedir(), "Downloads", "paseo-fork-main.apk") },
+    full: { type: "boolean", default: false },
   },
 });
 const dryRun = args["dry-run"];
@@ -108,6 +122,154 @@ if (linux && !existsSync(path.join(env.ANDROID_HOME, "licenses"))) {
   log(`${message} (dry run continues)`);
 }
 
+const secretStamps = SECRETS.map((file) => readStamp(path.join(app, file)));
+const variant = ["APP_VARIANT", "PASEO_FDROID_BUILD", "PASEO_WATCHDOG_BUILD", "PASEO_PROFILE_BUILD"]
+  .map((name) => `${name}=${env[name] ?? ""}`)
+  .join(" ");
+
+function buildTool(name) {
+  const dir = path.join(env.ANDROID_HOME, "build-tools");
+  const newest = (existsSync(dir) ? readdirSync(dir) : [])
+    .filter((version) => existsSync(path.join(dir, version, name)))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .at(-1);
+  if (!newest) throw new Error(`no ${name} under ${dir}`);
+  return path.join(dir, newest, name);
+}
+const toolOutput = (name, toolArgs) =>
+  execFileSync(buildTool(name), toolArgs, { env, encoding: "utf8" });
+
+// Every APK passes this, swapped or compiled: package and version, and R8 must keep what native
+// libraries find by name, or the app aborts at first use (docs/realtime-voice.md, Hey Jarvis). No
+// mapping means the build was not minified.
+function verifyApk(apk, mappingPath) {
+  const badging = toolOutput("aapt2", ["dump", "badging", apk]);
+  const found = /^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/m.exec(badging);
+  const { getNativeReleaseVersion } = createRequire(import.meta.url)(
+    path.join(app, "native-release-version.js"),
+  );
+  const pkgVersion = JSON.parse(readFileSync(path.join(app, "package.json"), "utf8")).version;
+  const expected = getNativeReleaseVersion(pkgVersion);
+  const actual = found ? `${found[1]} ${found[3]} (${found[2]})` : "unreadable badging";
+  const want = `${PACKAGE_ID} ${expected.appVersion} (${expected.androidVersionCode})`;
+  if (actual !== want) fail(`APK is ${actual}, expected ${want}`);
+  log(`${apk}: ${actual}`);
+  if (existsSync(mappingPath)) {
+    const problems = checkApk(apk, readFileSync(mappingPath, "utf8"));
+    for (const problem of problems) log(`R8: ${problem}`);
+    if (problems.length > 0) {
+      fail("R8 stripped classes a native library finds by name; add a keep rule");
+    }
+    log("R8: every class a native library names is kept");
+  } else {
+    log("R8: no mapping.txt (build not minified), JNI keep check skipped");
+  }
+}
+
+// The last full build, kept for the builds that change only JavaScript: its APK, R8's mapping, the
+// key it was signed with, and shell.json, written last so a half-made one is never used.
+const shell = path.join(os.homedir(), ".cache", "paseo-fork-shell", "android");
+const shellFile = (name) => path.join(shell, name);
+const KEYSTORE = ["--ks-pass", "pass:android", "--ks-key-alias", "androiddebugkey"];
+const signer = (apk) =>
+  /certificate SHA-256 digest: (\w+)/.exec(
+    toolOutput("apksigner", ["verify", "--print-certs", apk]),
+  )?.[1];
+const appKey = () =>
+  treeKey(root, "HEAD", [variant, env.JAVA_HOME, env.ANDROID_HOME, ...secretStamps]);
+
+function saveShell(apk, mappingPath) {
+  rmSync(shell, { recursive: true, force: true });
+  if (uncommitted(root)) return log("uncommitted changes: this APK is not kept for later builds");
+  mkdirSync(shell, { recursive: true });
+  copyFileSync(apk, shellFile("app.apk"));
+  if (existsSync(mappingPath)) copyFileSync(mappingPath, shellFile("mapping.txt"));
+  copyFileSync(path.join(android, "app/debug.keystore"), shellFile("debug.keystore"));
+  const bundle = path.join(
+    android,
+    "app/build/generated/assets/react/release/index.android.bundle",
+  );
+  const meta = {
+    key: appKey(),
+    sha: env.PASEO_FORK_BUILD_SHA,
+    images: treeHash(path.join(android, "app/build/generated/res/react/release")),
+    hermes: hermesVersion(readFileSync(bundle)),
+    signer: signer(apk),
+  };
+  writeFileSync(shellFile("shell.json"), `${JSON.stringify(meta, null, 2)}\n`);
+}
+
+/** Why this build must compile the app, or null when the last full build's APK fits. */
+function fullBuildReason() {
+  if (args.full) return "--full";
+  if (!existsSync(shellFile("shell.json"))) return "no earlier full build is kept";
+  if (uncommitted(root)) return "uncommitted changes";
+  const meta = JSON.parse(readFileSync(shellFile("shell.json"), "utf8"));
+  if (meta.key === appKey()) return null;
+  let changed = [];
+  try {
+    changed = nativeChanges(root, meta.sha, "HEAD");
+  } catch {
+    // The commit is gone from this clone; the key alone decides.
+  }
+  const shown = changed.slice(0, 5).join(", ");
+  return changed.length > 0
+    ? `${changed.length} native input(s) changed since ${meta.sha.slice(0, 9)}: ${shown}`
+    : "the toolchain, the variant or a secret file changed";
+}
+
+/** Puts this commit's JavaScript into the kept APK. Throws when the result would not fit. */
+function swapJavaScript() {
+  const meta = JSON.parse(readFileSync(shellFile("shell.json"), "utf8"));
+  const work = mkdtempSync(path.join(os.tmpdir(), "fork-android-swap-"));
+  try {
+    const made = bundleApp({
+      root,
+      platform: "android",
+      out: path.join(work, "js"),
+      env,
+      timer,
+      log,
+    });
+    // Android compiles images into its resource table, so a new or changed one needs Gradle.
+    if (treeHash(made.assets) !== meta.images) throw new Error("the bundle's images changed");
+    const bundle = readFileSync(made.bundle);
+    if (hermesVersion(bundle) !== meta.hermes) throw new Error("the bytecode version changed");
+    timer.run("swap and sign", () => {
+      const unsigned = path.join(work, "unsigned.apk");
+      const signed = path.join(work, "signed.apk");
+      rewriteZip({
+        source: shellFile("app.apk"),
+        target: unsigned,
+        drop: () => false,
+        add: [
+          { name: "assets/index.android.bundle", data: bundle, stored: true },
+          { name: "assets/app.config", data: readFileSync(made.appConfig) },
+        ],
+      });
+      // The scheme Gradle signs this app with: v2 alone (minSdk 29). apksigner also aligns the
+      // entries as it writes them, native libraries to 16 KB pages.
+      toolOutput("apksigner", [
+        "sign",
+        "--ks",
+        shellFile("debug.keystore"),
+        ...KEYSTORE,
+        "--v1-signing-enabled=false",
+        "--v3-signing-enabled=false",
+        "--v4-signing-enabled=false",
+        "--out",
+        signed,
+        unsigned,
+      ]);
+      toolOutput("zipalign", ["-c", "-P", "16", "4", signed]);
+      if (signer(signed) !== meta.signer) throw new Error("signed with another key");
+      copyFileSync(signed, args.out);
+    });
+  } finally {
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
 const free = freeGb();
 if (free < ANDROID_MIN_FREE_GB) {
   const message = `${free.toFixed(1)} GB free; the APK build needs ${ANDROID_MIN_FREE_GB} GB`;
@@ -130,6 +292,31 @@ timer.run("prepare", () => {
   const result = spawnSync("node", prepare, { cwd: root, stdio: ["ignore", 2, 2] });
   if (result.status !== 0) fail(`prepare failed (exit ${result.status})`);
 });
+
+const fullReason = fullBuildReason();
+if (fullReason === null) {
+  if (dryRun) {
+    timer.record("JavaScript swap", 0, "would run");
+    process.stderr.write(`${timer.table()}\n`);
+    process.exit(0);
+  }
+  try {
+    swapJavaScript();
+    verifyApk(args.out, shellFile("mapping.txt"));
+    log("only JavaScript changed: swapped into the last full build");
+    process.stderr.write(`${timer.table()}\n`);
+    process.exit(0);
+  } catch (error) {
+    log(`full build: the swap did not work: ${error.message}`);
+  }
+} else {
+  log(`full build: ${fullReason}`);
+}
+
+// Gradle bundles the app with --reset-cache, which the Expo CLI ignores only under CI. The
+// cache's own folder keys what Metro does not (fork-metro-cache.mjs).
+env.CI = "1";
+if (!dryRun) env.TMPDIR = metroTmpDir(root);
 
 // Prebuild bakes config plugins, icons, google-services.json and the version into android/.
 // Autolinking and native sources are Gradle inputs and need no prebuild.
@@ -155,15 +342,6 @@ const nativeKey = timer.run("hash native config", () => {
       (file) => `packages/app/modules/${name}/${file}`,
     ),
   );
-  const secrets = SECRETS.map((file) => readStamp(path.join(app, file)));
-  const variant = [
-    "APP_VARIANT",
-    "PASEO_FDROID_BUILD",
-    "PASEO_WATCHDOG_BUILD",
-    "PASEO_PROFILE_BUILD",
-  ]
-    .map((name) => `${name}=${env[name] ?? ""}`)
-    .join(" ");
   return hashInputs(
     root,
     [
@@ -175,7 +353,7 @@ const nativeKey = timer.run("hash native config", () => {
       "patches",
       ...modulePlugins,
     ],
-    [variant, ...secrets, ...nativeDependencyVersions()],
+    [variant, ...secretStamps, ...nativeDependencyVersions()],
   );
 });
 const prebuildStamp = path.join(android, ".fork-prebuild-stamp");
@@ -214,42 +392,9 @@ run(
 
 if (!dryRun) {
   copyFileSync(path.join(android, "app/build/outputs/apk/release/app-release.apk"), args.out);
-  const buildTools = path.join(env.ANDROID_HOME, "build-tools");
-  const newest = readdirSync(buildTools)
-    .filter((name) => existsSync(path.join(buildTools, name, "aapt2")))
-    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
-    .at(-1);
-  if (!newest) fail(`no aapt2 under ${buildTools}`);
-  const badging = execFileSync(
-    path.join(buildTools, newest, "aapt2"),
-    ["dump", "badging", args.out],
-    {
-      encoding: "utf8",
-    },
-  );
-  const found = /^package: name='([^']+)' versionCode='(\d+)' versionName='([^']+)'/m.exec(badging);
-  const { getNativeReleaseVersion } = createRequire(import.meta.url)(
-    path.join(app, "native-release-version.js"),
-  );
-  const pkgVersion = JSON.parse(readFileSync(path.join(app, "package.json"), "utf8")).version;
-  const expected = getNativeReleaseVersion(pkgVersion);
-  const actual = found ? `${found[1]} ${found[3]} (${found[2]})` : "unreadable badging";
-  const want = `${PACKAGE_ID} ${expected.appVersion} (${expected.androidVersionCode})`;
-  if (actual !== want) fail(`APK is ${actual}, expected ${want}`);
-  log(`${args.out}: ${actual}`);
-  // R8 must keep what native libraries find by name, or the app aborts at first use
-  // (docs/realtime-voice.md, Hey Jarvis). No mapping means the build was not minified.
   const mappingPath = path.join(android, "app/build/outputs/mapping/release/mapping.txt");
-  if (existsSync(mappingPath)) {
-    const problems = checkApk(args.out, readFileSync(mappingPath, "utf8"));
-    for (const problem of problems) log(`R8: ${problem}`);
-    if (problems.length > 0) {
-      fail("R8 stripped classes a native library finds by name; add a keep rule");
-    }
-    log("R8: every class a native library names is kept");
-  } else {
-    log("R8: no mapping.txt (build not minified), JNI keep check skipped");
-  }
+  verifyApk(args.out, mappingPath);
+  timer.run("keep for JavaScript-only builds", () => saveShell(args.out, mappingPath));
   const size = spawnSync("du", ["-sh", path.join(android, "app/build")], { encoding: "utf8" });
   log(`android build dir: ${size.stdout.split("\t")[0]}`);
 }

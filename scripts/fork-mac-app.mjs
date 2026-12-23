@@ -2,8 +2,8 @@
 // Fork-only (Khang5687/paseo); never upstreamed.
 // Packages the fork's macOS desktop app (arm64) on Linux, signs it, and writes it as a tarball
 // the Mac installs with `scripts/fork-update.sh --install`. See "Build it" in CLAUDE.md.
-// Run it through `scripts/fork-update.sh --build-only` on Linux, which first runs the shared
-// steps (fork-prepare, expo export, desktop build:main) this script packages.
+// Run it through `scripts/fork-update.sh --build-only` on Linux, which first runs fork-prepare and
+// checks that upstream's `build:desktop` steps are still the ones this script runs.
 //
 //   PASEO_FORK_MAC_APP_OUT=<dir>  where the tarball goes (fork-build.mjs passes its log dir);
 //                                 default ~/.paseo-fork-build/<time>/
@@ -28,7 +28,7 @@
 //   `rcodesign verify` refuses bundles, so the Mac checks the signature with codesign before
 //   installing.
 // - tar, never zip: zip on Linux breaks the frameworks' Versions/Current symlinks.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   copyFileSync,
@@ -50,6 +50,7 @@ import os from "node:os";
 import path from "node:path";
 import { createTimer, gitRoot } from "./fork-build-lib.mjs";
 import { MAC_FEED_URL } from "./fork-mac-publish.mjs";
+import { metroTmpDir } from "./fork-metro-cache.mjs";
 import { buildSmokeDriver, SMOKE_DIR } from "./fork-mac-smoke.mjs";
 import {
   bundleString,
@@ -104,6 +105,25 @@ function run(name, command, commandArgs, options = {}) {
     const result = spawnSync(command, commandArgs, { stdio: ["ignore", 2, 2], ...options });
     if (result.status !== 0) fail(`${name} failed (exit ${result.status})`);
   });
+}
+
+/** The same, without holding up the steps beside it. A step still running when another fails ends. */
+async function runBeside(name, command, commandArgs, options) {
+  const started = Date.now();
+  log(`${command} ${commandArgs.join(" ")}`);
+  const child = spawn(command, commandArgs, { stdio: ["ignore", 2, 2], ...options });
+  const stop = () => child.kill();
+  process.on("exit", stop);
+  const status = await new Promise((resolve) => {
+    child.on("error", (error) => {
+      log(error.message);
+      resolve(127);
+    });
+    child.on("close", resolve);
+  });
+  process.off("exit", stop);
+  timer.record(name, (Date.now() - started) / 1000);
+  if (status !== 0) fail(`${name} failed (exit ${status})`);
 }
 
 function git(gitArgs) {
@@ -166,31 +186,67 @@ for (const key of DARWIN_PACKAGES) {
   ]);
 }
 
-// 2. electron-builder, signing off (it cannot sign on Linux). The mac icon is an Icon Composer
-//    document that only Xcode's actool compiles, so the cross-build uses the .icns built from it.
+// 2. The web app and the bundle around it, side by side: electron-builder only copies the web app
+//    (`app-dist`) in, so its config here leaves that out and the copy happens after both are done.
 const release = path.join(desktop, "release", "mac-arm64");
-rmSync(release, { recursive: true, force: true });
-run(
-  "electron-builder",
-  "npx",
-  [
-    "electron-builder",
-    "--config",
-    "electron-builder.yml",
-    "--mac",
-    "--dir",
-    "--arm64",
-    "-c.mac.identity=null",
-    "-c.mac.hardenedRuntime=false",
-    "-c.mac.notarize=false",
-    "-c.mac.icon=assets/icon.icns",
-  ],
-  {
-    cwd: desktop,
-    env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false", PASEO_DESKTOP_SMOKE: "" },
-  },
-);
 const app = path.join(release, "Paseo.app");
+const webApp = path.join(root, "packages/app/dist");
+rmSync(release, { recursive: true, force: true });
+
+async function buildWebApp() {
+  await runBeside("expo export web", "npx", ["expo", "export", "--platform", "web"], {
+    cwd: path.join(root, "packages/app"),
+    env: { ...process.env, TMPDIR: metroTmpDir(root), PASEO_WEB_PLATFORM: "electron" },
+  });
+  await runBeside(
+    "precompress web assets",
+    "node",
+    ["scripts/precompress-assets.mjs", "packages/app/dist"],
+    { cwd: root },
+  );
+}
+
+async function buildBundle() {
+  const config = readFileSync(path.join(desktop, "electron-builder.yml"), "utf8");
+  const parts = config.split("  - from: ../app/dist\n    to: app-dist\n");
+  if (parts.length !== 2) {
+    fail("electron-builder.yml copies the web app another way now; update buildBundle()");
+  }
+  const configFile = path.join(desktop, "release", "electron-builder.yml");
+  mkdirSync(path.dirname(configFile), { recursive: true });
+  writeFileSync(configFile, parts.join(""));
+  await runBeside(
+    "desktop build:main",
+    "npm",
+    ["run", "build:main", "--workspace=@getpaseo/desktop"],
+    { cwd: root },
+  );
+  // Signing off (it cannot sign on Linux). The mac icon is an Icon Composer document that only
+  // Xcode's actool compiles, so the cross-build uses the .icns built from it.
+  await runBeside(
+    "electron-builder",
+    "npx",
+    [
+      "electron-builder",
+      "--config",
+      configFile,
+      "--mac",
+      "--dir",
+      "--arm64",
+      "-c.mac.identity=null",
+      "-c.mac.hardenedRuntime=false",
+      "-c.mac.notarize=false",
+      "-c.mac.icon=assets/icon.icns",
+    ],
+    {
+      cwd: desktop,
+      env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false", PASEO_DESKTOP_SMOKE: "" },
+    },
+  );
+}
+
+await Promise.all([buildWebApp(), buildBundle()]);
+run("copy the web app in", "cp", ["-a", webApp, path.join(app, "Contents/Resources/app-dist")]);
 const unpacked = path.join(app, "Contents/Resources/app.asar.unpacked");
 
 function walk(dir, visit) {
@@ -365,7 +421,17 @@ timer.record("smoke driver", (Date.now() - smokeStarted) / 1000);
 mkdirSync(outDir, { recursive: true });
 const tarball = path.join(outDir, TARBALL);
 const partial = path.join(outDir, `.${TARBALL}.partial`);
-run("tar", "tar", ["czf", partial, "-C", release, "Paseo.app", SMOKE_DIR]);
+// pigz is gzip on every core; its output is a plain .tgz.
+const pigz = spawnSync("pigz", ["--version"]).status === 0;
+run("tar", "tar", [
+  ...(pigz ? ["-I", "pigz"] : ["-z"]),
+  "-cf",
+  partial,
+  "-C",
+  release,
+  "Paseo.app",
+  SMOKE_DIR,
+]);
 renameSync(partial, tarball);
 const sha256 = await new Promise((resolve, reject) => {
   const hash = createHash("sha256");
