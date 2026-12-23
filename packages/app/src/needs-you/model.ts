@@ -1,14 +1,18 @@
 import type {
   AgentOpenQuestion,
   AgentOwnerTodo,
+  AgentOwnerTodoCommand,
   AgentQuestionAnswer,
 } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { hostSupportsFeature } from "@/runtime/host-features";
+import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
+import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
 import { deriveEffectiveWorkspaceStatus } from "@/workspace-status";
+import { commandName, pendingCommands } from "./command-steps";
 
 /** The parts of a host's session Needs you reads. */
 export type NeedsYouSessionInput = Pick<
@@ -46,6 +50,12 @@ export interface NeedsYouChat {
    * They are run from "Your to-dos", not from a card here.
    */
   waitingCommands: string[];
+  /** What each of `waitingCommands` does, or its C-number; absent when it waits on none. */
+  waitingCommandNames?: string[];
+  /** He is typing here, or a card holds words he has not sent: the chat keeps its place. */
+  inHand?: true;
+  /** It stopped waiting (its agent went to work) and is listed only because it is in his hand. */
+  kept?: true;
 }
 
 /** A chat whose agent holds questions for later: one gray line at the bottom of Needs you. */
@@ -70,6 +80,22 @@ export type AnswerFor = (
 /** Names one question across hosts and agents: `serverId:agentId:questionId`. */
 export function questionKey(serverId: string, agentId: string, questionId: string): string {
   return `${serverId}:${agentId}:${questionId}`;
+}
+
+/**
+ * Where "Open chat" goes: a chat can hold several agents, so to the one that asks, at the end of
+ * its chat, where the question is.
+ */
+export function openChatInput(
+  chat: Pick<NeedsYouChat, "serverId" | "workspaceId" | "questionGroups" | "permissions">,
+): NavigateToWorkspaceInput {
+  const agentId = chat.questionGroups[0]?.agentId ?? chat.permissions[0]?.agentId;
+  return {
+    serverId: chat.serverId,
+    workspaceId: chat.workspaceId,
+    latest: true,
+    ...(agentId ? { target: { kind: "agent", agentId } } : {}),
+  };
 }
 
 /** "Project › chat"; a chat in no project shows its title alone. */
@@ -126,6 +152,20 @@ export function listOwnerTodos(
 }
 
 /**
+ * The to-dos in play, and the old ones, which no reply has listed for 7 days and which every list
+ * folds away at its bottom (owner decision Q643). The host decides which are old.
+ */
+export function splitOldTodos(rows: readonly OwnerTodoRow[]): {
+  current: OwnerTodoRow[];
+  old: OwnerTodoRow[];
+} {
+  return {
+    current: rows.filter((row) => !row.todo.old),
+    old: rows.filter((row) => row.todo.old),
+  };
+}
+
+/**
  * The to-dos one chat waits on you to run (owner decision Q577): the ones that name a command, by
  * the same rule the host uses to turn the chat's dot purple. Shown on the chat's "Waiting on you"
  * line; plain to-dos never make a chat wait, so they stay on Needs you only.
@@ -168,13 +208,6 @@ function toOwnerTodoRow(input: {
   };
 }
 
-/** The C-numbers the rows name, in list order, each once: "C35", "C36". */
-export function waitingCommandLabels(rows: readonly OwnerTodoRow[]): string[] {
-  return [
-    ...new Set(rows.flatMap((row) => (row.todo.commands ?? []).map((command) => command.label))),
-  ];
-}
-
 function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
   const workspace = session.workspaces.get(workspaceId);
   if (!workspace || workspace.background || workspace.archivingAt) return false;
@@ -183,7 +216,47 @@ function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId:
     workspace,
     workspaceAgentActivity: session.workspaceAgentActivity,
   }).status;
-  return status === "needs_input";
+  if (status === "needs_input") return true;
+  // A chat has one status, and an unread error wins over open questions there: its dot is red.
+  // What it asks waits on him all the same.
+  return (
+    status === "failed" &&
+    (openQuestionGroups(session, workspaceId).length > 0 ||
+      waitingCommandsOf(session, workspaceId).length > 0)
+  );
+}
+
+function openQuestionGroups(
+  session: NeedsYouSessionInput,
+  workspaceId: string,
+): NeedsYouQuestionGroup[] {
+  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) => {
+    const questions = (session.agents.get(agentId)?.openQuestions ?? []).filter(
+      (question) => !isQuestionHeld(question),
+    );
+    return questions.length > 0 ? [{ agentId, questions }] : [];
+  });
+}
+
+function waitingCommandsOf(
+  session: NeedsYouSessionInput,
+  workspaceId: string,
+): AgentOwnerTodoCommand[] {
+  if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return [];
+  return pendingCommands(
+    (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap(
+      (agentId) => session.agents.get(agentId)?.ownerTodos ?? [],
+    ),
+  );
+}
+
+/** When the newest of the questions was asked, in ms. */
+function lastAskedAt(groups: readonly NeedsYouQuestionGroup[]): number | null {
+  const times = groups.flatMap((group) =>
+    group.questions.map((question) => Date.parse(question.askedAt)),
+  );
+  const newest = Math.max(...times.filter((time) => !Number.isNaN(time)));
+  return Number.isFinite(newest) ? newest : null;
 }
 
 /** How many chats wait on the owner, across every host. Cheap enough for the rail's number. */
@@ -203,18 +276,29 @@ export function countNeedsYouChats(
  * Every chat waiting on the owner, on every host, the one that waited longest first (owner
  * decision Q91). A chat waits when its sidebar row is `needs_input`: a pending permission or
  * question box, open ❓ questions, a to-do with a command to run (Q532), or a reply that ends in a
- * question. Each entry carries the cards it can be answered with; a chat with none is answered in
- * the chat itself.
+ * question; or when it failed with questions or commands still open. Each entry carries the cards
+ * it can be answered with; a chat with none is answered in the chat itself.
+ *
+ * With `isInHand`, a chat whose agent went back to work stays listed (`kept`) while he is busy
+ * with one of its open questions, so the card he types in never leaves under his fingers.
  */
 export function listNeedsYouChats(
   sessions: Readonly<Record<string, NeedsYouSessionInput>>,
+  isInHand?: (serverId: string, agentId: string, question: AgentOpenQuestion) => boolean,
 ): NeedsYouChat[] {
   const chats: NeedsYouChat[] = [];
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const [workspaceId, workspace] of session.workspaces) {
-      if (!isWaiting(serverId, session, workspaceId)) continue;
-      const agentIds = session.threadAgents.get(workspaceId)?.agentIds ?? [];
-      const inChat = new Set(agentIds);
+      if (workspace.background || workspace.archivingAt) continue;
+      const waiting = isWaiting(serverId, session, workspaceId);
+      if (!waiting && !isInHand) continue;
+      const questionGroups = openQuestionGroups(session, workspaceId);
+      const inHand = questionGroups.some((group) =>
+        group.questions.some((question) => isInHand?.(serverId, group.agentId, question)),
+      );
+      if (!waiting && !inHand) continue;
+      const inChat = new Set(session.threadAgents.get(workspaceId)?.agentIds ?? []);
+      const commands = waitingCommandsOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
         serverId,
@@ -222,31 +306,75 @@ export function listNeedsYouChats(
         projectId: workspace.projectId,
         projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
-        waitingSince: workspace.statusEnteredAt?.getTime() ?? null,
-        questionGroups: agentIds.flatMap((agentId) => {
-          const questions = (session.agents.get(agentId)?.openQuestions ?? []).filter(
-            (question) => !isQuestionHeld(question),
-          );
-          return questions.length > 0 ? [{ agentId, questions }] : [];
-        }),
+        waitingSince: waiting
+          ? (workspace.statusEnteredAt?.getTime() ?? null)
+          : lastAskedAt(questionGroups),
+        questionGroups,
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
         ),
-        waitingCommands: hostSupportsFeature(session.serverInfo, "ownerTodoCommands")
-          ? [
-              ...new Set(
-                agentIds.flatMap((agentId) =>
-                  waitingCommandTodos(session.agents.get(agentId)?.ownerTodos).flatMap((todo) =>
-                    (todo.commands ?? []).map((command) => command.label),
-                  ),
-                ),
-              ),
-            ]
-          : [],
+        waitingCommands: commands.map((command) => command.label),
+        ...(commands.length > 0 ? { waitingCommandNames: commands.map(commandName) } : {}),
+        ...(inHand ? { inHand } : {}),
+        ...(waiting ? {} : { kept: true }),
       });
     }
   }
   return chats.sort(compareWaitingSince);
+}
+
+/** Since when each shown chat waits, as the page last placed it. */
+export type ChatPlaces = ReadonlyMap<string, number | null>;
+
+/**
+ * Keeps the chat he is answering where it is: a new question or a new turn moves its "waiting
+ * since", which would slide the card away under his finger. It takes its new place once he sends
+ * or clears his words. Returns the list to show and the places to pass in next time.
+ */
+export function holdPlaces(
+  chats: readonly NeedsYouChat[],
+  places: ChatPlaces,
+): { chats: NeedsYouChat[]; places: ChatPlaces } {
+  const held = chats.map((chat) => {
+    const since = chat.inHand ? places.get(chat.key) : undefined;
+    return since === undefined || since === chat.waitingSince
+      ? chat
+      : { ...chat, waitingSince: since };
+  });
+  held.sort(compareWaitingSince);
+  return { chats: held, places: new Map(held.map((chat) => [chat.key, chat.waitingSince])) };
+}
+
+/** One host as the chat list sees it. */
+export interface ListedHost {
+  label: string;
+  status: HostRuntimeConnectionStatus;
+  /** Its first connection since the app opened has not ended yet, well or badly. */
+  connectingFirst: boolean;
+  /** Its chats arrived on this connection. */
+  listed: boolean;
+}
+
+export interface ChatListState {
+  /** What an empty list says; null when it cannot say more than which hosts are away. */
+  whenEmpty: "loading" | "nothingWaits" | null;
+  /** Hosts whose chats may be missing or old. */
+  away: string[];
+}
+
+/** An empty list means "nothing waits on you" only once every host sent its chats. */
+export function chatListState(
+  hosts: readonly ListedHost[],
+  hostListLoaded: boolean,
+): ChatListState {
+  const loading =
+    !hostListLoaded ||
+    hosts.some((host) => host.connectingFirst || (host.status === "online" && !host.listed));
+  const away = hosts
+    .filter((host) => !host.connectingFirst && host.status !== "online")
+    .map((host) => host.label);
+  if (loading) return { whenEmpty: "loading", away };
+  return { whenEmpty: away.length === 0 ? "nothingWaits" : null, away };
 }
 
 /**

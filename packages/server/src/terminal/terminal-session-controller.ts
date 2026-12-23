@@ -720,6 +720,7 @@ export class TerminalSessionController {
     try {
       const capture = await this.terminalManager.captureTerminal(msg.terminalId, {
         stripAnsi: true,
+        joinWrapped: true,
       });
       const path = await saveRunLog({
         dir,
@@ -964,6 +965,7 @@ export class TerminalSessionController {
         start: msg.start,
         end: msg.end,
         stripAnsi: msg.stripAnsi,
+        joinWrapped: msg.joinWrapped,
       });
       this.emit({
         type: "capture_terminal_response",

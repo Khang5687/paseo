@@ -79,6 +79,8 @@ const patchedPackages = [
   // instead of throwing and printing a full stack trace on the UI thread per tag per event.
   // Remove the Android hunk when the installed Reanimated is >= 4.7.1.
   // The web hunks take a fresh exit snapshot before moving children into the clone (#11459).
+  // The hook/utils hunks compare a style's lists by content, so a view with an unchanged transform
+  // is not written to: each written view is cloned again on every React commit.
   {
     nodeModulesPath: "node_modules/react-native-reanimated",
     patchPrefix: "react-native-reanimated+",
@@ -136,6 +138,16 @@ const patchedPackages = [
   {
     nodeModulesPath: "packages/app/node_modules/react-native-svg",
     patchPrefix: "react-native-svg+",
+    cwd: "packages/app",
+  },
+  // Android cold start: backport of
+  // https://github.com/software-mansion/react-native-screens/pull/4637 (4.28.0), so two threads
+  // never create the screen removal listener twice and leave React Native a freed pointer (#8825).
+  // The app's nested 4.26.2 is the copy Android builds; the root copy is newer and has the fix.
+  // Remove when the app's react-native-screens is >= 4.28.0.
+  {
+    nodeModulesPath: "packages/app/node_modules/react-native-screens",
+    patchPrefix: "react-native-screens+",
     cwd: "packages/app",
   },
   // Exports the package's context module as lucide-react-native/context so the app imports

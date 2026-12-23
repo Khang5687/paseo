@@ -72,7 +72,10 @@ const SEATS = 8,
 const STATE = { work: 1, ask: 2, done: 3, fail: 4 };
 const IDLE_MS = 120000,
   IDLE_FPS = 30, // nobody touched it and nothing happened for this long: fewer frames
-  SOFTWARE_FPS = 2; // a GPU made of software takes the processor from the board's own keys
+  SOFTWARE_FPS = 2, // a GPU made of software takes the processor from the board's own keys,
+  SOFTWARE_HELD_MS = 100, // and where one frame holds the screen up for longer than this,
+  SOFTWARE_REST = 3, // the street then rests that many times as long,
+  SOFTWARE_HAND_MS = 1000; // but not this soon after a hand on it
 const SHUT = 0.28; // the light a closed shop leaves on its wall and pavement
 
 // oxlint-disable-next-line complexity -- the street-2 demo's scene, kept whole in one function so the page can make it again.
@@ -2309,6 +2312,7 @@ void main(){
     uLP: sharedU.uLP,
     uLC: sharedU.uLC,
     uFocus: { value: new THREE.Vector3() },
+    uLens: { value: new THREE.Vector2(0.35, 1) }, // half the frame's height at 1 m, and its shape
     uAmt: { value: 0.5 },
     uFlash: sharedU.uFlash,
   };
@@ -2318,17 +2322,21 @@ void main(){
     blending: THREE.AdditiveBlending,
     uniforms: rainU,
     vertexShader: `
-attribute vec4 iSeed; uniform float uTime, uWind, uAmt, uFlash; uniform vec3 uFocus; uniform vec4 uLP[${NL}], uLC[${NL}];
+attribute vec4 iSeed; uniform float uTime, uWind, uAmt, uFlash; uniform vec2 uLens; uniform vec3 uFocus; uniform vec4 uLP[${NL}], uLC[${NL}];
 varying float vA; varying vec3 vC;
 void main(){
   if (iSeed.w > uAmt) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float z = -1. + iSeed.z * max(uFocus.z - 5., 3.);
-  float span = (uFocus.z - z) * 1.3 + 4.;
-  float H = 22.; float sp = 9. + iSeed.w * 3.;
-  float y = uFocus.y + 12. - mod(uTime * sp + iSeed.y * H * 5., H);
-  float x = uFocus.x + (iSeed.x - .5) * span + y * uWind * .3;
-  float len = .45 + iSeed.w * .3;
-  vec3 p = vec3(x + position.x * .022 - position.y * len * uWind * .5, y + position.y * len, z);
+  // the rain fills the frame at each drop's own depth. Further off it falls further, faster and in longer
+  // streaks, so a pinch never makes the drops jump
+  float dist = uFocus.z - z; float hh = dist * uLens.x;
+  float H = max(22., hh * 2.2 + 5.); float grow = H / 22.;
+  float fall = H * (.54 - fract(uTime * (9. + iSeed.w * 3.) / 22. + iSeed.y * 5.));
+  float y = uFocus.y + fall;
+  float span = max(dist * 1.3 + 4., hh * uLens.y * 2.2 + H * uWind * .3 + 1.);
+  float x = uFocus.x + (iSeed.x - .5) * span + fall * uWind * .3;
+  float len = (.45 + iSeed.w * .3) * grow;
+  vec3 p = vec3(x + position.x * .022 * grow - position.y * len * uWind * .5, y + position.y * len, z);
   vec3 c = vec3(.025, .04, .05) + vec3(.4, .5, .7) * uFlash * .3;
   for (int i = 0; i < ${NL}; i++) { if (mod(uLC[i].w, 2.) < .5) continue; vec3 d = uLP[i].xyz - p; float att = max(0., 1. - length(d) / (uLP[i].w * 1.3)); c += uLC[i].rgb * att * att * .2; }
   vC = c; vA = .4 * smoothstep(3., 9., uFocus.z - z);
@@ -2345,13 +2353,13 @@ void main(){
     blending: THREE.AdditiveBlending,
     uniforms: rainU,
     vertexShader: `
-attribute vec4 iSeed; uniform float uTime, uAmt; uniform vec3 uFocus; uniform vec4 uLP[${NL}], uLC[${NL}];
+attribute vec4 iSeed; uniform float uTime, uAmt; uniform vec2 uLens; uniform vec3 uFocus; uniform vec4 uLP[${NL}], uLC[${NL}];
 varying vec2 vQ; varying float vL; varying vec3 vC;
 float h(float x){ return fract(sin(x * 127.1) * 43758.5); }
 void main(){
   if (iSeed.w > uAmt) { gl_Position = vec4(2., 2., 2., 1.); return; }
   float rate = 1.6 + iSeed.y; float k = uTime * rate + iSeed.x * 10.; float cyc = floor(k); float l = fract(k);
-  float x = uFocus.x + (h(cyc + iSeed.z * 50.) - .5) * 40.; float z = -0.3 + h(cyc * 1.7 + iSeed.x * 9.) * 14.;
+  float x = uFocus.x + (h(cyc + iSeed.z * 50.) - .5) * max(40., uFocus.z * uLens.x * uLens.y * 2.2); float z = -0.3 + h(cyc * 1.7 + iSeed.x * 9.) * 14.;
   float y = (z < 3. || z > 7.) ? ${PAVE_Y} + .01 : .01;
   float s = .05 + l * .22;
   vec3 p = vec3(x + (position.x - .5) * s, y, z + (position.y - .5) * s * .9);
@@ -2635,6 +2643,7 @@ void main(){
       strip = cssH < STRIP;
     }
     if (!userMoved && !test.on) Object.assign(view, wide);
+    undrawn = true;
     if (auto) auto.settle(performance.now());
   }
   // while his handle moves, the last size is stretched over the window; new buffers are made once it stands still
@@ -3214,9 +3223,26 @@ void main(){
     last = 0;
     if (auto) autoSays(auto.probed(now, idle, fps));
   }
+  let restUntil = 0,
+    undrawn = false; // the canvas has a new size and nothing on it
+  /** A frame of a software GPU shows as a late tick, its own or the next one's. */
+  function resting(now, tick) {
+    if (tick > SOFTWARE_HELD_MS) restUntil = now + tick * SOFTWARE_REST;
+    return now < restUntil && now - touched > SOFTWARE_HAND_MS;
+  }
   function frameRate() {
     if (hooks.software) return SOFTWARE_FPS;
     return calm ? Math.min(IDLE_FPS, QUALITY[qName].fps) : QUALITY[qName].fps;
+  }
+  function drawsNow(now, tick) {
+    const rests = hooks.software && resting(now, tick);
+    if (undrawn) {
+      undrawn = false;
+      return true;
+    }
+    if (rests) return false;
+    if (tick < 60) tickAvg += (tick - tickAvg) * 0.05;
+    return paced(now, frameRate());
   }
   function loop(now) {
     raf = 0;
@@ -3235,8 +3261,7 @@ void main(){
       stepProbe(now, tick);
       return;
     }
-    if (tick < 60) tickAvg += (tick - tickAvg) * 0.05;
-    if (!paced(now, frameRate())) return;
+    if (!drawsNow(now, tick)) return;
     const fresh = !last,
       dt = fresh ? 16.7 : now - last;
     last = now;
@@ -3287,6 +3312,7 @@ void main(){
     applyView(drifted(t * 1000, dt));
     U.uCamPos.value.copy(camera.position);
     rainU.uFocus.value.set(view.x, view.y, camera.position.z);
+    rainU.uLens.value.set(Math.tan((camera.fov * Math.PI) / 360), camera.aspect);
     skyMat.uniforms.uInvVP.value
       .copy(camera.projectionMatrix)
       .multiply(camera.matrixWorldInverse)

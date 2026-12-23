@@ -21,6 +21,8 @@ import {
   resolveWorkspaceDeckEntries,
   shouldKeepWorkspaceDeckEntryMounted,
 } from "@/screens/workspace/workspace-deck-retention";
+import { setBuiltWorkspaces } from "@/screens/workspace/built-workspaces";
+import { subscribeWorkspaceDeckMemory } from "@/screens/workspace/workspace-deck-memory";
 import { workspaceDeckRetentionLimit } from "@/constants/resource-budget";
 import { parseWorkspaceOpenIntent, type WorkspaceOpenIntent } from "@/utils/host-routes";
 import type { WorkspaceRef } from "@/workspace/ref";
@@ -149,6 +151,14 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
     );
   }, []);
 
+  const unmountInactiveWorkspaces = useCallback(() => {
+    setRetainedSelections((current) => current.filter((entry) => entry.inactiveSince === null));
+  }, []);
+  useEffect(
+    () => subscribeWorkspaceDeckMemory(unmountInactiveWorkspaces),
+    [unmountInactiveWorkspaces],
+  );
+
   const reconciliationNow = Date.now();
   const nextRetainedSelections = useMemo(
     () =>
@@ -176,8 +186,11 @@ function WorkspaceDeck({ activeSelection }: { activeSelection: WorkspaceRef | nu
     if (!areRetainedWorkspaceSelectionListsEqual(retainedSelections, nextRetainedSelections)) {
       setRetainedSelections(nextRetainedSelections);
     }
-    models.retain(new Set(nextRetainedSelections.map((entry) => entry.selection.key)));
+    const keys = new Set(nextRetainedSelections.map((entry) => entry.selection.key));
+    models.retain(keys);
+    setBuiltWorkspaces(keys);
   }, [models, nextRetainedSelections, retainedSelections]);
+  useLayoutEffect(() => () => setBuiltWorkspaces(new Set()), []);
 
   useEffect(() => {
     const expirationDelay = getNextWorkspaceDeckExpirationDelay({

@@ -108,6 +108,7 @@ async function askHost(features: Record<string, boolean>) {
     }),
   });
   return {
+    client,
     socket,
     ask: (args: Record<string, unknown>) =>
       resolver.use("srv_ask", (host) => host.askAgent(args, {} as never)),
@@ -459,6 +460,65 @@ const visibleCodexCaller: Caller = {
   provider: "codex",
   currentModeId: "full-access",
 };
+
+test("a hidden caller's message to a host that cannot take owner relays is refused before sending", async () => {
+  const { client, socket } = await askHost({ agentAsk: true });
+  const sent: unknown[] = [];
+  socket.send = ((send) => (data: string) => {
+    sent.push(JSON.parse(data));
+    send(data);
+  })(socket.send.bind(socket));
+  const resolver = createHostResolver({
+    serverId: "origin",
+    callerAgentId: "caller-1",
+    callerIsHidden: () => true,
+    caller: () => null,
+    local: {} as HostOperations,
+    hosts: () => ({
+      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      use: (_serverId, action) =>
+        action(
+          Object.assign(client, {
+            fetchAgent: async () => ({ agent: { id: "agent-9" } }) as never,
+          }),
+        ),
+    }),
+  });
+
+  await expect(
+    resolver.use("srv_ask", (host) =>
+      host.sendPrompt({ agentId: "agent-9", prompt: "Ship it" }, {} as never),
+    ),
+  ).rejects.toThrow("Ask the owner to update that host");
+  expect(sent).toEqual([]);
+});
+
+test("a hidden caller's ask keeps one thread on the other host, which hears neither its title nor its id", async () => {
+  const { client, socket } = await askHost({ agentAsk: true, agentAskThreads: true });
+  const resolver = createHostResolver({
+    serverId: "origin",
+    callerAgentId: "caller-1",
+    callerIsHidden: () => true,
+    callerTitle: () => "Coach Marvin",
+    caller: () => null,
+    local: {} as HostOperations,
+    hosts: () => ({
+      directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
+      use: (_serverId, action) => action(client),
+    }),
+  });
+  const ask = (question: string) =>
+    resolver.use("srv_ask", (host) => host.askAgent({ agentId: "agent-9", question }, {} as never));
+
+  await ask("Why?");
+  await ask("And then?");
+
+  expect(socket.asks).toHaveLength(2);
+  expect(socket.asks[0]!.askerAgentId).toBeTruthy();
+  expect(socket.asks[1]!.askerAgentId).toBe(socket.asks[0]!.askerAgentId);
+  expect(JSON.stringify(socket.asks)).not.toContain("caller-1");
+  expect(JSON.stringify(socket.asks)).not.toContain("Coach Marvin");
+});
 
 const createArgs = {
   workspaceId: workspace.id,

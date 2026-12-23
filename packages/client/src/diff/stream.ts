@@ -2,15 +2,21 @@ import {
   DiffOpcode,
   materializeDiffFile,
   type DiffBegin,
-  type DiffBody,
   type DiffFrame,
 } from "@getpaseo/protocol/binary-frames/diff";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
-import type { DiffState } from "./index.js";
+import type { DiffEntry, DiffState } from "./index.js";
 
-/** Owns revision assembly. End, rather than a local body count, commits the snapshot. */
+/**
+ * Owns revision assembly. End, rather than a local body count, commits the snapshot. Until the
+ * first commit the files are published as they arrive; a later revision stays private to its End.
+ */
 export class DiffStream {
-  private pending: { begin: DiffBegin; bodies: Map<string, DiffBody> } | null = null;
+  private pending: {
+    begin: DiffBegin;
+    announced: DiffEntry[];
+    files: Map<string, ParsedDiffFile>;
+  } | null = null;
   private committed: Extract<DiffState, { phase: "ready" }> | null = null;
   constructor(private publish: (state: DiffState) => void) {}
   receive(frame: DiffFrame): void {
@@ -19,24 +25,24 @@ export class DiffStream {
         throw new Error("Unknown diff base revision");
       if (new Set(frame.entries.map((entry) => entry.path)).size !== frame.entries.length)
         throw new Error("Duplicate diff entry");
-      this.pending = { begin: frame, bodies: new Map() };
-      if (!this.committed)
-        this.publish({
-          phase: "loading",
-          revision: frame.revision,
-          entries: frame.entries.map(({ body: _body, ...entry }) => entry),
-        });
+      this.pending = {
+        begin: frame,
+        announced: frame.entries.map(({ body: _body, ...entry }) => entry),
+        files: new Map(),
+      };
+      this.publishArrivals();
       return;
     }
     const pending = this.pending;
     if (!pending || frame.revision !== pending.begin.revision) return;
     if (frame.opcode === DiffOpcode.Bodies) {
       for (const body of frame.files) {
-        if (pending.bodies.has(body.path)) throw new Error("Duplicate diff body");
+        if (pending.files.has(body.path)) throw new Error("Duplicate diff body");
         const entry = pending.begin.entries.find((candidate) => candidate.path === body.path);
         if (!entry?.body) throw new Error("Unexpected diff body");
-        pending.bodies.set(body.path, body);
+        pending.files.set(body.path, materializeDiffFile(entry, body, false));
       }
+      this.publishArrivals();
       return;
     }
     this.pending = null;
@@ -52,8 +58,8 @@ export class DiffStream {
         throw new Error("Unknown omitted diff path");
     const files = pending.begin.entries.map((entry) => {
       const old = previous.get(entry.path);
-      const body = pending.bodies.get(entry.path);
-      if (entry.content === "text" && !omitted.has(entry.path) && entry.body && !body)
+      const arrived = omitted.has(entry.path) ? undefined : pending.files.get(entry.path);
+      if (entry.content === "text" && !omitted.has(entry.path) && entry.body && !arrived)
         throw new Error(`Missing diff body: ${entry.path}`);
       if (
         entry.content === "text" &&
@@ -62,7 +68,7 @@ export class DiffStream {
         (!old || pending.begin.baseRevision === 0)
       )
         throw new Error(`Missing inherited diff: ${entry.path}`);
-      let file = materializeDiffFile(entry, body ?? null, omitted.has(entry.path));
+      let file = arrived ?? materializeDiffFile(entry, null, omitted.has(entry.path));
       if (entry.content === "text" && !entry.body && !omitted.has(entry.path) && old)
         file = { ...file, hunks: old.hunks, status: old.status };
       return old && sameFile(old, file) ? old : file;
@@ -76,6 +82,15 @@ export class DiffStream {
       diffTooLarge: frame.diffTooLarge,
     };
     this.publish(this.committed);
+  }
+  private publishArrivals(): void {
+    if (this.committed || !this.pending) return;
+    this.publish({
+      phase: "loading",
+      revision: this.pending.begin.revision,
+      entries: this.pending.announced,
+      files: [...this.pending.files.values()],
+    });
   }
 }
 function sameFile(a: ParsedDiffFile, b: ParsedDiffFile): boolean {

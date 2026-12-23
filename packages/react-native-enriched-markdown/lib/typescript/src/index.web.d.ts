@@ -1,4 +1,4 @@
-export type { MarkdownRenderers, CodeBlockRendererProps, BlockquoteRendererProps, LinkRendererProps, } from './types/MarkdownRenderers';
+export type { MarkdownRenderers, CodeBlockRendererProps, BlockquoteRendererProps, ImageRendererProps, LinkRendererProps, } from './types/MarkdownRenderers';
 export { EnrichedMarkdownText, default } from './web/EnrichedMarkdownText';
 export { isMarkdownParserReady, preloadMarkdownParser } from './web/parseMarkdown';
 export { getLoadedKaTeX, registerKaTeXStyleLoader, type KaTeXInstance, type KaTeXRenderOptions } from './web/katex';

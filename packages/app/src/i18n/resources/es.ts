@@ -480,6 +480,17 @@ export const es: TranslationResources = {
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
     },
+    failure: {
+      stopped: "El agente se detuvo: {{reason}}",
+      retry: "Reintentar",
+      retryFailed: "No se pudo enviar el mensaje de nuevo",
+      showDetails: "Mostrar detalles",
+      hideDetails: "Ocultar detalles",
+    },
+    pictureNotFound: {
+      named: "Imagen no encontrada: {{label}}",
+      unnamed: "Imagen no encontrada",
+    },
   },
   agentPanel: {
     states: {
@@ -487,6 +498,7 @@ export const es: TranslationResources = {
       failedToLoad: "No se pudo cargar el agente",
       reconnecting: "Reconectando",
       updating: "Actualizando mensajes",
+      loadingReplySlow: "Cargando la respuesta. Conexión lenta.",
       loadingAgent: "Cargando agente",
       loadingHistory: "Cargando historial del agente",
       timelineSyncFailed: "No se pudo actualizar el historial del agente.",
@@ -3335,6 +3347,12 @@ export const es: TranslationResources = {
     notLoaded: "{{label}} no está en el chat cargado",
     copyAnswers: "Copiar respuestas",
     copiedAnswers: "Copiado",
+    draft: "Sin terminar, así que Enviar la omite.",
+    useDraft: "Usarlo",
+    sentWaiting: "Enviaste: «{{text}}». Esperando al agente.",
+    notConnected: "Sin conexión. Tus respuestas se conservan, toca Enviar otra vez.",
+    pillNotSent_one: "{{count}} respuesta sin enviar",
+    pillNotSent_other: "{{count}} respuestas sin enviar",
   },
   board: {
     title: "Tablero",
@@ -3487,7 +3505,6 @@ export const es: TranslationResources = {
     scriptEnded: "Este script terminó. Su registro sigue en su chat.",
     runCommand: "Ejecutar {{command}}",
     runAgain: "Ejecutar {{command}} otra vez",
-    commandsWaitingHere: "Espera que ejecutes {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · página del proyecto",
@@ -3531,7 +3548,7 @@ export const es: TranslationResources = {
     heldReason: "En espera: {{chat}} · {{count}} · {{reason}}",
     openChat: "Abrir chat",
     answerInChat: "Pregunta en su respuesta. Abre el chat para responder.",
-    commandsWaiting: "Espera que ejecutes {{commands}}. Ejecútalo en Tus pendientes.",
+    commandsWaiting: "Esperando por ti: {{commands}}. Ejecútalo en Tus pendientes.",
     summary: "{{answered}} de {{total}} respondidas · las omitidas siguen abiertas",
     send_one: "Enviar {{count}} respuesta",
     send_other: "Enviar {{count}} respuestas",
@@ -3548,6 +3565,20 @@ export const es: TranslationResources = {
       doneFailed: "No se pudo marcar como hecho",
       runLabel: "Ejecutar {{command}}",
       ranFailed: "{{command}} se ejecutó, salida {{code}}",
+      skip: "Omitir",
+      skipLabel: "Omitir {{commands}}",
+      skipTitle: "¿Omitir {{commands}}?",
+      skipReason: "Motivo (opcional)",
+      skipToast: "Omitido en todos tus dispositivos · chat avisado",
+      skipFailed: "No se pudo omitir",
+      unsaid: "El agente no dijo qué hace esto",
+      runsOn: "Se ejecuta en {{host}}",
+      needsPassword: "necesita tu contraseña",
+      showCommand: "Mostrar comando",
+      hideCommand: "Ocultar comando",
+      older: "Anteriores ({{total}})",
+      daysOld: "hace {{total}} días",
+      more: "+{{total}} más",
       waitingPill: "Esperando por ti: {{commands}}",
       waitingTitle: "Esperando por ti",
     },
@@ -3568,7 +3599,10 @@ export const es: TranslationResources = {
       more_other: "{{count}} más esperando",
       openChat: "Abrir chat ›",
       send: "Enviar",
+      notConnected: "Sin conexión. No se envió nada, inténtalo de nuevo.",
     },
+    loading: "Cargando tus chats…",
+    hostsAway: "Sin conexión: {{hosts}}. Pueden faltar chats de ahí.",
   },
   subagents: {
     parent: {
@@ -3717,6 +3751,10 @@ export const es: TranslationResources = {
     sentByAnotherAgent: "Enviado por otro agente",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",
+    messages: {
+      one: "{{count}} mensaje",
+      other: "{{count}} mensajes",
+    },
   },
   toolCallGroup: {
     thought: "Razonó",
@@ -3745,6 +3783,12 @@ export const es: TranslationResources = {
       other: "llamó a Paseo {{count}} veces",
     },
     and: "y",
+    state: {
+      running: "En curso",
+      completed: "Terminado",
+      failed: "Falló",
+      canceled: "Detenido",
+    },
   },
   renameModal: {
     rename: "Rebautizar",
@@ -3884,6 +3928,8 @@ export const es: TranslationResources = {
     hide: "Ocultar",
     thisChat: "este chat",
     closeTopic: "Cerrar tema",
+    topicClosed: "Tema cerrado",
+    undoClose: "Deshacer",
     newTopic: "Tema nuevo",
     meta: {
       new: "Un tema nuevo pregunta a una copia de {{chat}}. La copia puede leer, no cambiar nada.",
@@ -4158,6 +4204,7 @@ export const es: TranslationResources = {
     thisChat: "Este chat",
     workspace: "Espacio de trabajo",
     tabsAndTools: "Pestañas y herramientas",
+    find: "Buscar en este chat",
   },
   hiddenChats: {
     hide: "Ocultar a los agentes",
@@ -4176,6 +4223,8 @@ export const es: TranslationResources = {
     newChatSwitch: "Oculto a los agentes",
     newChatSwitchHint: "Los agentes no pueden listarlo, leerlo ni escribirle.",
     draftsFailed: "No se pudieron añadir los mensajes pendientes a este chat: {{message}}",
+    relayedBy: "Enviado por tu chat oculto {{name}}",
+    relayedByUnknown: "Enviado por un chat oculto",
   },
   spend: {
     title: "Gasto",

@@ -475,6 +475,17 @@ export const zhCN: TranslationResources = {
       question: "你想如何继续？",
       proposedPlan: "建议计划",
     },
+    failure: {
+      stopped: "代理已停止：{{reason}}",
+      retry: "重试",
+      retryFailed: "无法重新发送消息",
+      showDetails: "显示详情",
+      hideDetails: "隐藏详情",
+    },
+    pictureNotFound: {
+      named: "找不到图片：{{label}}",
+      unnamed: "找不到图片",
+    },
   },
   agentPanel: {
     states: {
@@ -482,6 +493,7 @@ export const zhCN: TranslationResources = {
       failedToLoad: "加载智能体失败",
       reconnecting: "正在重新连接",
       updating: "正在更新消息",
+      loadingReplySlow: "正在加载回复。连接较慢。",
       loadingAgent: "正在加载智能体",
       loadingHistory: "正在加载智能体历史记录",
       timelineSyncFailed: "无法刷新智能体历史记录。",
@@ -3238,6 +3250,12 @@ export const zhCN: TranslationResources = {
     notLoaded: "{{label}} 不在已加载的对话中",
     copyAnswers: "复制答案",
     copiedAnswers: "已复制",
+    draft: "尚未写完，发送时会跳过。",
+    useDraft: "使用",
+    sentWaiting: "你已发送：“{{text}}”。正在等待智能体。",
+    notConnected: "未连接。你的回答已保留，请再次点击发送。",
+    pillNotSent_one: "{{count}} 个回答未发送",
+    pillNotSent_other: "{{count}} 个回答未发送",
   },
   board: {
     title: "控制台",
@@ -3388,7 +3406,6 @@ export const zhCN: TranslationResources = {
     scriptEnded: "这个脚本已结束，日志仍在它的聊天里。",
     runCommand: "运行 {{command}}",
     runAgain: "再次运行 {{command}}",
-    commandsWaitingHere: "等你运行 {{commands}}。",
   },
   projectPage: {
     title: "{{project}} · 项目页面",
@@ -3432,7 +3449,7 @@ export const zhCN: TranslationResources = {
     heldReason: "已搁置：{{chat}} · {{count}} · {{reason}}",
     openChat: "打开对话",
     answerInChat: "问题在它的回复里。打开对话来回答。",
-    commandsWaiting: "等你运行 {{commands}}。在你的待办里运行。",
+    commandsWaiting: "等你处理：{{commands}}。在你的待办里运行。",
     summary: "已回答 {{answered}}/{{total}} · 跳过的问题保留",
     send_one: "发送 {{count}} 个回答",
     send_other: "发送 {{count}} 个回答",
@@ -3449,6 +3466,20 @@ export const zhCN: TranslationResources = {
       doneFailed: "无法标记为完成",
       runLabel: "运行 {{command}}",
       ranFailed: "已运行 {{command}}，退出码 {{code}}",
+      skip: "跳过",
+      skipLabel: "跳过 {{commands}}",
+      skipTitle: "跳过 {{commands}}？",
+      skipReason: "原因（可选）",
+      skipToast: "已在所有设备上跳过 · 已告知对话",
+      skipFailed: "无法跳过",
+      unsaid: "智能体没有说明这条命令的作用",
+      runsOn: "在 {{host}} 上运行",
+      needsPassword: "需要你的密码",
+      showCommand: "显示命令",
+      hideCommand: "隐藏命令",
+      older: "较早 ({{total}})",
+      daysOld: "{{total}} 天前",
+      more: "另有 {{total}} 条",
       waitingPill: "等你处理：{{commands}}",
       waitingTitle: "等你处理",
     },
@@ -3469,7 +3500,10 @@ export const zhCN: TranslationResources = {
       more_other: "还有 {{count}} 个在等待",
       openChat: "打开聊天 ›",
       send: "发送",
+      notConnected: "未连接。什么都没有发送，请重试。",
     },
+    loading: "正在加载你的对话…",
+    hostsAway: "未连接：{{hosts}}。那里的对话可能没有显示。",
   },
   subagents: {
     parent: {
@@ -3618,6 +3652,10 @@ export const zhCN: TranslationResources = {
     sentByAnotherAgent: "由另一个智能体发送",
     showMore: "展开",
     showLess: "收起",
+    messages: {
+      one: "{{count}} 条消息",
+      other: "{{count}} 条消息",
+    },
   },
   toolCallGroup: {
     thought: "已思考",
@@ -3646,6 +3684,12 @@ export const zhCN: TranslationResources = {
       other: "调用了 Paseo {{count}} 次",
     },
     and: "并",
+    state: {
+      running: "运行中",
+      completed: "已完成",
+      failed: "失败",
+      canceled: "已停止",
+    },
   },
   renameModal: {
     rename: "重命名",
@@ -3785,6 +3829,8 @@ export const zhCN: TranslationResources = {
     hide: "隐藏",
     thisChat: "此对话",
     closeTopic: "关闭话题",
+    topicClosed: "话题已关闭",
+    undoClose: "撤销",
     newTopic: "新话题",
     meta: {
       new: "新话题会询问 {{chat}} 的一个副本。副本只读，不会改动任何东西。",
@@ -4058,6 +4104,7 @@ export const zhCN: TranslationResources = {
     thisChat: "此聊天",
     workspace: "工作区",
     tabsAndTools: "标签页和工具",
+    find: "在此聊天中查找",
   },
   hiddenChats: {
     hide: "对智能体隐藏",
@@ -4076,6 +4123,8 @@ export const zhCN: TranslationResources = {
     newChatSwitch: "对智能体隐藏",
     newChatSwitchHint: "智能体无法列出、读取它或向它发送消息。",
     draftsFailed: "无法将等待中的消息添加到此对话：{{message}}",
+    relayedBy: "由你的隐藏对话 {{name}} 发送",
+    relayedByUnknown: "由隐藏对话发送",
   },
   spend: {
     title: "花费",

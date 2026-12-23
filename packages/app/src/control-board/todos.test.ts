@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
-import { bigRunCommands, buildBoardTodos, commandPreview } from "./todos";
+import { bigCommandTodos, buildBoardTodos, commandPreview } from "./todos";
 
 function row(todo: Partial<AgentOwnerTodo> & { id: string }, serverId = "host-a"): OwnerTodoRow {
   return {
@@ -30,9 +30,21 @@ describe("buildBoardTodos", () => {
       allHosts,
     );
     expect(todos.map((todo) => todo.row.todo.id)).toEqual(["cmd-1", "cmd-2", "plain-1", "plain-2"]);
-    expect(todos[0]?.commands.map((entry) => [entry.command.label, entry.shell])).toEqual([
+    expect(todos[0]?.steps.map((step) => [step.command.label, step.run?.shell])).toEqual([
       ["C1", "echo one"],
     ]);
+  });
+
+  it("puts old ones last, even one with a command", () => {
+    const todos = buildBoardTodos(
+      [
+        row({ id: "old", old: true, commands: [{ label: "C1", code: "ls", info: "bash" }] }),
+        row({ id: "plain" }),
+        row({ id: "cmd", commands: [{ label: "C2", code: "ls", info: "bash" }] }),
+      ],
+      allHosts,
+    );
+    expect(todos.map((todo) => todo.row.todo.id)).toEqual(["cmd", "plain", "old"]);
   });
 
   it("shows a failed run from lastRun", () => {
@@ -47,7 +59,7 @@ describe("buildBoardTodos", () => {
       allHosts,
     );
     expect(todo?.failed).toEqual({ label: "C35", exitCode: 1 });
-    expect(todo?.commands).toHaveLength(1);
+    expect(todo?.steps).toHaveLength(1);
   });
 
   it("has no Run keys for a host that cannot take run reports", () => {
@@ -55,58 +67,108 @@ describe("buildBoardTodos", () => {
       [row({ id: "old", commands: [{ label: "C3", code: "ls", info: "bash" }] }, "old-host")],
       (serverId) => serverId !== "old-host",
     );
-    expect(todo?.commands).toEqual([]);
+    expect(todo?.steps).toEqual([]);
     expect(todo?.failed).toBeNull();
   });
 
-  it("leaves out a command Run cannot start, such as a non-shell block", () => {
-    const [todo] = buildBoardTodos(
-      [row({ id: "py", commands: [{ label: "C4", code: "print(1)", info: "python" }] })],
+  it("lists a command Run cannot start, such as a non-shell block, behind those it can", () => {
+    const todos = buildBoardTodos(
+      [
+        row({ id: "py", commands: [{ label: "C4", code: "print(1)", info: "python" }] }),
+        row({ id: "sh", commands: [{ label: "C5", code: "ls", info: "bash" }] }),
+      ],
       allHosts,
     );
-    expect(todo?.commands).toEqual([]);
+    expect(todos.map((todo) => todo.row.todo.id)).toEqual(["sh", "py"]);
+    expect(todos[1]?.steps[0]?.run).toBeNull();
   });
 });
 
-describe("bigRunCommands", () => {
-  const todos = buildBoardTodos(
-    [
-      row({
-        id: "build",
-        commands: [
-          { label: "C1", code: "npm run build", info: "bash" },
-          { label: "C2", code: "exit 1", info: "bash" },
-        ],
-        lastRun: { label: "C2", exitCode: 1, runId: "run-1", at: "2026-01-01T00:01:00.000Z" },
-      }),
-      row({ id: "other", commands: [{ label: "C9", code: "ls", info: "bash" }] }),
-    ],
-    allHosts,
-  );
+describe("bigCommandTodos", () => {
+  /** A to-do of the focused chat. */
+  function mine(todo: Partial<AgentOwnerTodo> & { id: string }): OwnerTodoRow {
+    return { ...row(todo), workspaceId: "ws-chat" };
+  }
+  const todosOf = (...rows: OwnerTodoRow[]) =>
+    buildBoardTodos([...rows, row({ id: "elsewhere", commands: [C9] })], allHosts);
+  const C4 = { label: "C4", code: "agent-broker token new", info: "bash", title: "make the token" };
+  const C5 = {
+    label: "C5",
+    code: "sudo systemctl restart link",
+    info: "bash",
+    title: "restart it",
+  };
+  const C6 = { label: "C6", code: "curl -s localhost", info: "bash", title: "" };
+  const C9 = { label: "C9", code: "ls", info: "bash" };
+  const ranAt = "2026-01-01T00:01:00.000Z";
+
   function chat(overrides: Partial<NeedsYouChat> = {}): NeedsYouChat {
     return {
-      key: "host-a:ws-build",
+      key: "host-a:ws-chat",
       serverId: "host-a",
-      workspaceId: "ws-build",
+      workspaceId: "ws-chat",
       projectId: "paseo",
       projectName: "paseo",
       title: "Chat",
       waitingSince: 0,
       questionGroups: [],
       permissions: [],
-      waitingCommands: ["C1", "C2"],
+      waitingCommands: ["C4", "C5", "C6"],
       ...overrides,
     };
   }
+  const shown = (todos: ReturnType<typeof todosOf>, overrides?: Partial<NeedsYouChat>) =>
+    bigCommandTodos(chat(overrides), todos).map((big) => [big.todo.row.todo.id, big.lit]);
 
-  it("shows the chat's own commands big when it waits only on them, a failed one as run again", () => {
-    expect(bigRunCommands(chat(), todos).map((run) => [run.label, run.failed])).toEqual([
-      ["C1", false],
-      ["C2", true],
+  it("groups the commands by their to-do and lights only the first step", () => {
+    const todos = todosOf(
+      mine({ id: "token", commands: [C4, C5] }),
+      mine({ id: "check", commands: [C6] }),
+    );
+    expect(shown(todos)).toEqual([
+      ["token", "C4"],
+      ["check", null],
     ]);
   });
 
+  it("moves the lit key past what ran, also into the next to-do, and leaves a failed step lit", () => {
+    const ran = todosOf(
+      mine({ id: "token", commands: [{ ...C4, ranAt }, C5] }),
+      mine({ id: "check", commands: [C6] }),
+    );
+    expect(shown(ran)).toEqual([
+      ["token", "C5"],
+      ["check", null],
+    ]);
+    const allRan = todosOf(
+      mine({ id: "token", commands: [{ ...C4, ranAt }] }),
+      mine({ id: "check", commands: [C6] }),
+    );
+    expect(shown(allRan)).toEqual([
+      ["token", null],
+      ["check", "C6"],
+    ]);
+    const failed = todosOf(
+      mine({
+        id: "token",
+        commands: [C4, C5],
+        lastRun: { label: "C4", exitCode: 1, runId: "run-1", at: ranAt },
+      }),
+    );
+    expect(shown(failed)).toEqual([["token", "C4"]]);
+  });
+
+  it("keeps old ones, plain ones and other chats' ones off the card", () => {
+    const todos = todosOf(
+      mine({ id: "old", old: true, commands: [C4] }),
+      mine({ id: "plain" }),
+      mine({ id: "now", commands: [C5] }),
+    );
+    expect(shown(todos)).toEqual([["now", "C5"]]);
+  });
+
   it("shows nothing big while the chat also asks a question or a permission, or waits on no command", () => {
+    const todos = todosOf(mine({ id: "token", commands: [C4] }));
     const question = {
       id: "Q1",
       label: "Q1",
@@ -116,20 +178,12 @@ describe("bigRunCommands", () => {
       askedAt: "2026-01-01",
     };
     expect(
-      bigRunCommands(
-        chat({ questionGroups: [{ agentId: "agent-build", questions: [question] }] }),
-        todos,
-      ),
+      shown(todos, { questionGroups: [{ agentId: "agent-token", questions: [question] }] }),
     ).toEqual([]);
     expect(
-      bigRunCommands(
-        chat({ permissions: [{ key: "p" } as NeedsYouChat["permissions"][number]] }),
-        todos,
-      ),
+      shown(todos, { permissions: [{ key: "p" } as NeedsYouChat["permissions"][number]] }),
     ).toEqual([]);
-    expect(bigRunCommands(chat({ waitingCommands: [] }), todos)).toEqual([]);
-    // Another chat's to-do never shows here.
-    expect(bigRunCommands(chat({ workspaceId: "ws-elsewhere" }), todos)).toEqual([]);
+    expect(shown(todos, { waitingCommands: [] })).toEqual([]);
   });
 });
 

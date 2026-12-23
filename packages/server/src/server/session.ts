@@ -1,11 +1,17 @@
 import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { dispatchAgentDraftMessage } from "./agent-draft/agent-draft-session.js";
 import { promptWithRunResults, todoRunResult, withRunResults } from "./todo-run-message.js";
+import { formatTodoSkip } from "./agent/owner-todos.js";
 import { findCheckoutMatchingWorkspace } from "./session/workspace-checkout/index.js";
 import { DiffSession } from "./diff/index.js";
 import pLimit from "p-limit";
 import { type WorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import type { AgentMessageBehavior, AgentMessageDelivery } from "./agent/agent-messages/index.js";
+import type {
+  AgentMessageBehavior,
+  AgentMessageDelivery,
+  AgentPromptSource,
+} from "./agent/agent-messages/index.js";
+import { AGENT_TOOLS_SOURCE_ID } from "./agent/host-operations/index.js";
 import type { MessageSearch } from "./agent/message-search/index.js";
 import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import {
@@ -30,7 +36,7 @@ import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
 } from "./session/workspace-base-branch/service.js";
-import type { WorkspaceBaseBranchSetRequest } from "@getpaseo/protocol/messages";
+import type { AgentOwnerTodo, WorkspaceBaseBranchSetRequest } from "@getpaseo/protocol/messages";
 import {
   AuthenticationSession,
   createAuthenticationSession,
@@ -201,7 +207,7 @@ import {
   createSocketAgentView,
   HIDDEN_FROM_AGENTS,
   HiddenChatWaits,
-  hiddenAgentInRequest,
+  agentSocketRefusal,
   type SocketAgentView,
 } from "./hidden-chats/session-view.js";
 import type { SpendTracker } from "./spend/tracker.js";
@@ -999,11 +1005,15 @@ export class Session {
     return this.hostSourceId;
   }
   private hostSourceId: string;
-  // The daemon on the far end of a routed connected-host link; null for direct clients.
-  private producerServerId: string | null = null;
-  setHostSource(sourceId: string, producerServerId: string | null = null): void {
+  // The daemon on the far end of a routed connected-host link, and what on it opened the route;
+  // null for direct clients.
+  private producer: { serverId: string; sourceId: string } | null = null;
+  setHostSource(
+    sourceId: string,
+    producer: { serverId: string; sourceId: string } | null = null,
+  ): void {
     this.hostSourceId = sourceId;
-    this.producerServerId = producerServerId;
+    this.producer = producer;
     this.connectedHostSession?.setSource(sourceId);
   }
   setRouted(routed: boolean): void {
@@ -1019,7 +1029,7 @@ export class Session {
         emit: (msg, source) => this.emitForSource(msg, source),
         emitBinary: (frame, source) => this.emitBinaryReply(frame, source),
         hasBinaryChannel: () => this.onBinaryMessage !== null,
-        producerServerId: () => (this.routed ? this.producerServerId : null),
+        producerServerId: () => (this.routed ? (this.producer?.serverId ?? null) : null),
       },
       fileCopies,
       paseoHome,
@@ -1666,6 +1676,8 @@ export class Session {
     this.scheduleSession = new ScheduleSession({
       host: { emit: (msg) => this.emit(msg) },
       scheduleService,
+      view: this.agentFacingView,
+      findAgent: (agentId) => this.resolveAgentIdentifier(agentId),
       logger: this.sessionLogger,
     });
     this.providerCatalogSession = new ProviderCatalogSession({
@@ -3544,8 +3556,8 @@ export class Session {
         return;
       }
       // Fork (docs/hidden-chats.md): to an agent, a hidden chat's id names nothing.
-      const hiddenAgentId = hiddenAgentInRequest(msg, this.agentFacingView);
-      if (hiddenAgentId) {
+      const refusal = agentSocketRefusal(msg, this.agentFacingView);
+      if (refusal) {
         const requestId = sessionRequestId(msg);
         if (requestId) {
           this.emit({
@@ -3553,8 +3565,8 @@ export class Session {
             payload: {
               requestId,
               requestType: msg.type,
-              error: `Agent not found: ${hiddenAgentId}`,
-              code: "agent_not_found",
+              error: refusal.error,
+              code: refusal.code,
             },
           });
         }
@@ -4543,6 +4555,8 @@ export class Session {
         return this.handleAgentQuestionCloseRequest(msg);
       case "agent.todo.done.request":
         return this.handleAgentTodoDoneRequest(msg);
+      case "agent.todo.skip.request":
+        return this.handleAgentTodoSkipRequest(msg);
       case "agent.todo.ran.request":
         return this.handleAgentTodoRanRequest(msg);
       case "agent.run_result.drop.request":
@@ -11900,7 +11914,7 @@ export class Session {
   /** The source of a pushed search copy: only a connected host, named by its routed link. */
   private requireCopySource(): { search: MessageSearch; sourceServerId: string } {
     if (!this.messageSearch) throw new Error("Search is not available on this host");
-    const sourceServerId = this.routed ? this.producerServerId : null;
+    const sourceServerId = this.routed ? this.producer?.serverId : null;
     if (!sourceServerId) throw new Error("Only a connected host can send a search copy");
     return { search: this.messageSearch, sourceServerId };
   }
@@ -12790,32 +12804,42 @@ export class Session {
     }
   }
 
-  // Done ticks the to-do off first, so every device drops it at once, then tells the chat
-  // `done: <text>` the way a queued user message goes: now when idle, after the turn when running.
   private async handleAgentTodoDoneRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
   ): Promise<void> {
-    const respond = (agentId: string, accepted: boolean, error: string | null) =>
-      this.emit({
-        type: "agent.todo.done.response",
-        payload: { requestId: msg.requestId, agentId, todoId: msg.todoId, accepted, error },
-      });
-    const resolved = await this.resolveAgentIdentifier(msg.agentId);
-    if (!resolved.ok) {
-      respond(msg.agentId, false, resolved.error);
-      return;
-    }
+    const result = await this.closeOwnerTodo(msg, (todo) => `done: ${todo.text}`);
+    this.emit({
+      type: "agent.todo.done.response",
+      payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
+    });
+  }
+
+  private async handleAgentTodoSkipRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.todo.skip.request" }>,
+  ): Promise<void> {
+    const result = await this.closeOwnerTodo(msg, (todo) => formatTodoSkip(todo, msg.reason));
+    this.emit({
+      type: "agent.todo.skip.response",
+      payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
+    });
+  }
+
+  // Ticks the to-do off first, so every device drops it at once, then tells the chat `message`
+  // the way a queued user message goes: now when idle, after the turn when running.
+  private async closeOwnerTodo(
+    request: { agentId: string; todoId: string },
+    message: (todo: AgentOwnerTodo) => string,
+  ): Promise<{ agentId: string; accepted: boolean; error: string | null }> {
+    const resolved = await this.resolveAgentIdentifier(request.agentId);
+    if (!resolved.ok) return { agentId: request.agentId, accepted: false, error: resolved.error };
     const agentId = resolved.agentId;
     try {
-      const todo = await this.agentManager.markOwnerTodoDone(agentId, msg.todoId);
-      if (!todo) {
-        respond(agentId, false, null);
-        return;
-      }
-      await this.queueTodoMessage(agentId, `done: ${todo.text}`);
-      respond(agentId, true, null);
+      const todo = await this.agentManager.markOwnerTodoDone(agentId, request.todoId);
+      if (todo) await this.queueTodoMessage(agentId, message(todo));
+      return { agentId, accepted: todo !== null, error: null };
     } catch (error) {
-      respond(agentId, false, error instanceof Error ? error.message : String(error));
+      const reason = error instanceof Error ? error.message : String(error);
+      return { agentId, accepted: false, error: reason };
     }
   }
 
@@ -13158,6 +13182,25 @@ export class Session {
     });
   }
 
+  /** The agent behind a sent message; undefined for a person's. */
+  private agentSourceOf(
+    msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
+  ): AgentPromptSource | undefined {
+    // Fork (docs/hidden-chats.md): only another daemon's agent tools vouch for an owner relay;
+    // they set it for a hidden caller alone. From anyone else the field means nothing.
+    if (msg.ownerRelay && this.routed && this.producer?.sourceId === AGENT_TOOLS_SOURCE_ID)
+      return { kind: "owner-relay" };
+    if (!msg.sourceAgentId) return undefined;
+    return {
+      kind: "agent-message",
+      agentId: msg.sourceAgentId,
+      serverId: msg.sourceAgentServerId,
+      title: !msg.sourceAgentServerId
+        ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
+        : undefined,
+    };
+  }
+
   private async handleSendAgentMessageRequest(
     msg: Extract<SessionInboundMessage, { type: "send_agent_message_request" }>,
   ): Promise<void> {
@@ -13202,6 +13245,7 @@ export class Session {
         "agent.session.send_agent_message",
       );
       const requested = msg.activeTurnBehavior;
+      const agentSource = this.agentSourceOf(msg);
       // The caller's input, not the resolved prompt: saving pasted images names each copy
       // by a counter, so a retry's prompt differs from the first one's.
       const request = {
@@ -13211,17 +13255,18 @@ export class Session {
         attachmentRefs: msg.attachmentRefs,
         sourceAgentId: msg.sourceAgentId,
         sourceAgentServerId: msg.sourceAgentServerId,
+        ...(agentSource?.kind === "owner-relay" ? { ownerRelay: true } : {}),
         sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (msg.sourceAgentId ? "steer" : "interrupt"),
+        activeTurnBehavior: msg.activeTurnBehavior ?? (agentSource ? "steer" : "interrupt"),
       };
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
-      const author = msg.sourceAgentId ? undefined : this.accessSession?.promptAuthor();
+      const author = agentSource ? undefined : this.accessSession?.promptAuthor();
       let queuedReceipt:
         | { messageId: string; activeTurnBehavior: AgentMessageBehavior; guidance: string }
         | undefined;
       const prepareOwnerMessage = async () => {
-        if (msg.sourceAgentId) return;
+        if (agentSource) return;
         await this.prepareAgentMessage(agentId, msg.text);
         await this.resumePausedForOwner(agentId);
         carriedRunResults = await this.agentManager.takeRunResults(agentId);
@@ -13236,19 +13281,8 @@ export class Session {
           attachments,
           attachmentRefs,
           ...(author ? { author } : {}),
-          ...(msg.sourceAgentId
-            ? {
-                source: {
-                  kind: "agent-message" as const,
-                  agentId: msg.sourceAgentId,
-                  serverId: msg.sourceAgentServerId,
-                  title: !msg.sourceAgentServerId
-                    ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
-                    : undefined,
-                },
-              }
-            : {}),
-          activeTurnBehavior: msg.sourceAgentId ? this.agentSenderBehavior(requested) : "queue",
+          ...(agentSource ? { source: agentSource } : {}),
+          activeTurnBehavior: agentSource ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: false,
         });
@@ -13297,7 +13331,7 @@ export class Session {
           );
         }
       };
-      if (msg.sourceAgentId || requested === "queue") {
+      if (agentSource || requested === "queue") {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (messageId)
           await this.messageReceipts.accept({

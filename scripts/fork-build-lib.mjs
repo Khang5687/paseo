@@ -2,7 +2,7 @@
 // Helpers shared by the fork build scripts (fork-prepare, fork-android-apk, fork-build,
 // fork-sync): input hashes for skip-when-unchanged stamps, free disk space, a per-checkout lock,
 // and step timing.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -77,6 +77,28 @@ export function hashInputs(root, paths, extra = []) {
   return hash.digest("hex");
 }
 
+/** What decides a checkout's node_modules, besides Node and npm. */
+export const INSTALL_INPUTS = ["package-lock.json", "patches", "scripts/postinstall-patches.mjs"];
+/** The packages others use built, and where each build goes. */
+export const BUILT_PACKAGES = {
+  highlight: "dist",
+  protocol: "dist",
+  client: "dist",
+  relay: "dist",
+  plugin: "dist",
+  server: "dist",
+  cli: "dist",
+  "expo-two-way-audio": "build",
+};
+/** What decides those builds, besides the install. */
+export const PACKAGE_INPUTS = [
+  "package.json",
+  "tsconfig.base.json",
+  "tsconfig.json",
+  "scripts/clean-package-dist.mjs",
+  ...Object.keys(BUILT_PACKAGES).map((name) => `packages/${name}`),
+];
+
 export function readStamp(file) {
   try {
     return readFileSync(file, "utf8").trim();
@@ -85,7 +107,7 @@ export function readStamp(file) {
   }
 }
 
-function isAlive(pid) {
+export function isAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -96,8 +118,58 @@ function isAlive(pid) {
 
 const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/** `pid` and every process it started, directly or not. */
+function processTree(pid) {
+  const { stdout } = spawnSync("ps", ["-A", "-o", "pid=,ppid="], { encoding: "utf8" });
+  const rows = stdout.split("\n").map((line) => line.trim().split(/\s+/).map(Number));
+  const tree = [pid];
+  for (const parent of tree) {
+    for (const [child, startedBy] of rows) if (startedBy === parent) tree.push(child);
+  }
+  return tree;
+}
+
+function signalAll(pids, signal) {
+  for (const pid of pids) {
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // It has ended.
+    }
+  }
+}
+
+/**
+ * Runs a command and returns its exit code. When this script is told to stop, or the process
+ * `owner` is gone, everything the command started stops too and the script exits: `npm ci` goes on
+ * without the process that started it, and `heavy` runs a job where no signal to its caller arrives.
+ */
+export async function runForOwner(command, args, { owner, ...options }) {
+  if (owner && !isAlive(owner)) process.exit(1);
+  const child = spawn(command, args, options);
+  const stop = () => {
+    const tree = processTree(child.pid);
+    signalAll(tree, "SIGTERM");
+    sleep(1000);
+    signalAll(tree, "SIGKILL");
+    process.exit(1);
+  };
+  const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+  for (const signal of signals) process.on(signal, stop);
+  const watch = setInterval(() => owner && !isAlive(owner) && stop(), 1000);
+  try {
+    return await new Promise((resolve, reject) => {
+      child.on("error", reject);
+      child.on("close", (code) => resolve(code ?? 1));
+    });
+  } finally {
+    clearInterval(watch);
+    for (const signal of signals) process.off(signal, stop);
+  }
+}
+
 /** Takes `lockPath`, waiting while a live process holds it. Returns the release function. */
-export function acquireLock(lockPath, log) {
+export function acquireLock(lockPath, log, { everyMs = 2000 } = {}) {
   let announced = false;
   for (;;) {
     try {
@@ -116,7 +188,7 @@ export function acquireLock(lockPath, log) {
     }
     if (!announced) log(`waiting for pid ${holder} (${lockPath})`);
     announced = true;
-    sleep(2000);
+    sleep(everyMs);
   }
   const release = () => {
     try {
@@ -144,11 +216,14 @@ export function createTimer(log) {
     record,
     run(name, fn) {
       const t = Date.now();
+      const end = () => record(name, (Date.now() - t) / 1000);
+      let result;
       try {
-        return fn();
+        result = fn();
       } finally {
-        record(name, (Date.now() - t) / 1000);
+        if (!(result instanceof Promise)) end();
       }
+      return result instanceof Promise ? result.finally(end) : result;
     },
     table() {
       const width = Math.max(5, ...rows.map((row) => row.name.length));
@@ -553,17 +628,37 @@ export function checksByTurn(runs) {
 }
 
 /**
- * The PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md) says `ready`, by number: what
- * the next "build it" merges.
+ * What the next "build it" merges: the PRs whose handoff entry (`## Open` in ~/git/paseo-HANDOFF.md)
+ * says `ready`, in merge order: by number, but a PR comes after the ones its entry names in
+ * "stacked on: #N" or "merge after #N". A PR stacked on one that is open and not ready is left out.
  */
 export function readyPrs(handoff) {
   const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(handoff)?.[1] ?? "";
-  return open
-    .split(/^(?=### )/m)
-    .filter((entry) => /^- status: *ready\s*$/m.test(entry))
-    .flatMap((entry) => /^### #(\d+) /.exec(entry)?.[1] ?? [])
-    .map(Number)
-    .sort((a, b) => a - b);
+  const entries = new Map();
+  for (const entry of open.split(/^(?=### )/m)) {
+    const pr = Number(/^### #(\d+) /.exec(entry)?.[1]);
+    if (!pr) continue;
+    const stacked = /^- stacked on: *#(\d+)/im.exec(entry)?.[1];
+    entries.set(pr, {
+      ready: /^- status: *ready *$/m.test(entry),
+      stacked: stacked ? Number(stacked) : null,
+      after: [...entry.matchAll(/merge after #(\d+)/gi)].map((match) => Number(match[1])),
+    });
+  }
+  const order = [];
+  const visit = (pr, seen) => {
+    const entry = entries.get(pr);
+    if (!entry) return true; // Merged already, or never listed.
+    if (!entry.ready || seen.includes(pr)) return false;
+    if (order.includes(pr)) return true;
+    const above = [...seen, pr];
+    for (const other of entry.after) visit(other, above);
+    if (entry.stacked !== null && !visit(entry.stacked, above)) return false;
+    order.push(pr);
+    return true;
+  };
+  for (const pr of [...entries.keys()].toSorted((a, b) => a - b)) visit(pr, []);
+  return order;
 }
 
 // GitHub takes 65,535 characters of dispatch inputs in all.

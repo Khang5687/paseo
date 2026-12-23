@@ -10,7 +10,10 @@ import {
   type TerminalActivityTransition,
   type TerminalSession,
 } from "./terminal.js";
-import { type CaptureTerminalLinesResult } from "./terminal-capture.js";
+import {
+  type CaptureTerminalLinesOptions,
+  type CaptureTerminalLinesResult,
+} from "./terminal-capture.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { resolve, sep } from "node:path";
 import { assertAbsolutePath, isSameOrDescendantPath } from "../server/path-utils.js";
@@ -120,7 +123,7 @@ export interface TerminalManager {
   ): Promise<void>;
   captureTerminal(
     id: string,
-    options?: { start?: number; end?: number; stripAnsi?: boolean },
+    options?: CaptureTerminalLinesOptions,
   ): Promise<CaptureTerminalLinesResult>;
   listDirectories(): string[];
   killAll(): void;
@@ -534,7 +537,7 @@ export function createTerminalManager(
 
     async captureTerminal(
       id: string,
-      options?: { start?: number; end?: number; stripAnsi?: boolean },
+      options?: CaptureTerminalLinesOptions,
     ): Promise<CaptureTerminalLinesResult> {
       const session = terminalsById.get(id);
       if (!session) {

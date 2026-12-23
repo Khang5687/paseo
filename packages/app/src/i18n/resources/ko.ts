@@ -476,6 +476,17 @@ export const ko: TranslationResources = {
       question: "어떻게 진행할까요?",
       proposedPlan: "제안된 계획",
     },
+    failure: {
+      stopped: "에이전트가 중단되었습니다: {{reason}}",
+      retry: "다시 시도",
+      retryFailed: "메시지를 다시 보내지 못했습니다",
+      showDetails: "자세히 보기",
+      hideDetails: "자세히 숨기기",
+    },
+    pictureNotFound: {
+      named: "이미지를 찾을 수 없음: {{label}}",
+      unnamed: "이미지를 찾을 수 없음",
+    },
   },
   agentPanel: {
     states: {
@@ -483,6 +494,7 @@ export const ko: TranslationResources = {
       failedToLoad: "에이전트를 불러오지 못했습니다",
       reconnecting: "다시 연결하는 중",
       updating: "메시지 업데이트 중",
+      loadingReplySlow: "답변을 불러오는 중입니다. 연결이 느립니다.",
       loadingAgent: "에이전트 불러오는 중",
       loadingHistory: "에이전트 기록 불러오는 중",
       timelineSyncFailed: "에이전트 기록을 새로고침할 수 없습니다.",
@@ -3295,6 +3307,12 @@ export const ko: TranslationResources = {
     notLoaded: "{{label}}이(가) 불러온 채팅에 없습니다",
     copyAnswers: "답변 복사",
     copiedAnswers: "복사됨",
+    draft: "아직 끝나지 않아 보내기에서 제외됩니다.",
+    useDraft: "사용",
+    sentWaiting: '보냄: "{{text}}". 에이전트를 기다리는 중입니다.',
+    notConnected: "연결되지 않았습니다. 답변은 보관됩니다. 보내기를 다시 누르세요.",
+    pillNotSent_one: "보내지 않은 답변 {{count}}개",
+    pillNotSent_other: "보내지 않은 답변 {{count}}개",
   },
   board: {
     title: "보드",
@@ -3446,7 +3464,6 @@ export const ko: TranslationResources = {
     scriptEnded: "이 스크립트는 끝났습니다. 로그는 채팅에 남아 있습니다.",
     runCommand: "{{command}} 실행",
     runAgain: "{{command}} 다시 실행",
-    commandsWaitingHere: "{{commands}} 실행을 기다립니다.",
   },
   projectPage: {
     title: "{{project}} · 프로젝트 페이지",
@@ -3490,7 +3507,7 @@ export const ko: TranslationResources = {
     heldReason: "보류 중: {{chat}} · {{count}} · {{reason}}",
     openChat: "채팅 열기",
     answerInChat: "답변 안에서 묻고 있습니다. 채팅을 열어 답하세요.",
-    commandsWaiting: "{{commands}} 실행을 기다립니다. 할 일에서 실행하세요.",
+    commandsWaiting: "내 차례: {{commands}}. 할 일에서 실행하세요.",
     summary: "{{total}}개 중 {{answered}}개 답변 · 건너뛴 질문은 남습니다",
     send_one: "답변 {{count}}개 보내기",
     send_other: "답변 {{count}}개 보내기",
@@ -3507,6 +3524,20 @@ export const ko: TranslationResources = {
       doneFailed: "완료로 표시하지 못했습니다",
       runLabel: "{{command}} 실행",
       ranFailed: "{{command}} 실행됨, 종료 코드 {{code}}",
+      skip: "건너뛰기",
+      skipLabel: "{{commands}} 건너뛰기",
+      skipTitle: "{{commands}}을(를) 건너뛸까요?",
+      skipReason: "이유(선택 사항)",
+      skipToast: "모든 기기에서 건너뜀 · 채팅에 알림",
+      skipFailed: "건너뛰지 못했습니다",
+      unsaid: "에이전트가 이 명령이 무엇을 하는지 말하지 않았습니다",
+      runsOn: "{{host}}에서 실행",
+      needsPassword: "비밀번호 필요",
+      showCommand: "명령 보기",
+      hideCommand: "명령 숨기기",
+      older: "이전 항목 ({{total}})",
+      daysOld: "{{total}}일 전",
+      more: "외 {{total}}개",
       waitingPill: "내 차례: {{commands}}",
       waitingTitle: "내 차례",
     },
@@ -3527,7 +3558,10 @@ export const ko: TranslationResources = {
       more_other: "{{count}}개 더 기다리는 중",
       openChat: "채팅 열기 ›",
       send: "보내기",
+      notConnected: "연결되지 않았습니다. 아무것도 보내지 않았습니다. 다시 시도하세요.",
     },
+    loading: "채팅을 불러오는 중…",
+    hostsAway: "연결되지 않음: {{hosts}}. 그곳의 채팅이 빠져 있을 수 있습니다.",
   },
   subagents: {
     parent: {
@@ -3676,6 +3710,10 @@ export const ko: TranslationResources = {
     sentByAnotherAgent: "다른 에이전트가 보냄",
     showMore: "더 보기",
     showLess: "접기",
+    messages: {
+      one: "메시지 {{count}}개",
+      other: "메시지 {{count}}개",
+    },
   },
   toolCallGroup: {
     thought: "생각함",
@@ -3704,6 +3742,12 @@ export const ko: TranslationResources = {
       other: "Paseo를 {{count}}회 호출함",
     },
     and: "그리고",
+    state: {
+      running: "실행 중",
+      completed: "완료",
+      failed: "실패",
+      canceled: "중지됨",
+    },
   },
   renameModal: {
     rename: "이름 변경",
@@ -3843,6 +3887,8 @@ export const ko: TranslationResources = {
     hide: "숨기기",
     thisChat: "이 채팅",
     closeTopic: "주제 닫기",
+    topicClosed: "주제를 닫았습니다",
+    undoClose: "실행 취소",
     newTopic: "새 주제",
     meta: {
       new: "새 주제는 {{chat}}의 복사본에 묻습니다. 복사본은 읽기만 하고 아무것도 바꾸지 않습니다.",
@@ -4117,6 +4163,7 @@ export const ko: TranslationResources = {
     thisChat: "이 채팅",
     workspace: "워크스페이스",
     tabsAndTools: "탭 및 도구",
+    find: "이 채팅에서 찾기",
   },
   hiddenChats: {
     hide: "에이전트에게서 숨기기",
@@ -4135,6 +4182,8 @@ export const ko: TranslationResources = {
     newChatSwitch: "에이전트에게서 숨김",
     newChatSwitchHint: "에이전트가 목록에서 보거나, 읽거나, 메시지를 보낼 수 없습니다.",
     draftsFailed: "대기 중인 메시지를 이 채팅에 추가하지 못했습니다: {{message}}",
+    relayedBy: "내 숨긴 채팅 {{name}}이(가) 보냄",
+    relayedByUnknown: "숨긴 채팅이 보냄",
   },
   spend: {
     title: "지출",

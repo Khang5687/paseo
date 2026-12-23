@@ -3,6 +3,15 @@ import { writeFile } from "node:fs/promises";
 import path from "node:path";
 import { refuseNextAgentMessage } from "../support/helpers/agent-message-gate";
 import { createSmallAssistantPng } from "../support/helpers/assistant-images";
+import {
+  boardButton,
+  expectNoKeyInKey,
+  expectStreetLive,
+  focusChat,
+  openBoard,
+  pickGraphics,
+  press,
+} from "../support/helpers/control-board";
 import { expect, test, type Page } from "../support/fixtures";
 import {
   openAgentRoute,
@@ -64,26 +73,6 @@ async function seedTwoWaitingChats(prefix: string): Promise<Seeded> {
   await alpha.client.waitForFinish(alpha.agentId, 30_000);
   await beta.client.waitForFinish(beta.agentId, 30_000);
   return { alpha, beta };
-}
-
-function press(locator: Locator, tap: boolean): Promise<void> {
-  return tap ? locator.tap() : locator.click();
-}
-
-/** A key inside a key is invalid HTML. React says so in development builds only; the page always can. */
-async function expectNoKeyInKey(page: Page): Promise<void> {
-  await expect(page.getByTestId("board-screen").locator("button button")).toHaveCount(0);
-}
-
-/** Brings a chat into the big area: it is there already, or its Next up row focuses it. */
-async function focusChat(page: Page, chat: MockAgentWorkspace, tap: boolean): Promise<Locator> {
-  const big = page.getByTestId(`board-chat-${chat.workspaceId}`);
-  const row = page.getByTestId(`board-next-${chat.workspaceId}`);
-  await expect(big.or(row)).toBeVisible({ timeout: 30_000 });
-  if (!(await big.isVisible())) await press(row, tap);
-  await expect(big).toBeVisible();
-  await expectNoKeyInKey(page);
-  return big;
 }
 
 /** On a phone the big area is above the list: a tapped row has to bring him up to its chat. */
@@ -168,6 +157,17 @@ const TODO_REPLY = [
   "- **Me:** start the build.",
 ].join("\n");
 
+// The same with a second command, and the agent's reason not to run it.
+const TWO_COMMANDS_REPLY = [
+  "C2: clears the old cache",
+  "```bash",
+  "echo cleared",
+  "```",
+  "Skip C2 if: the cache is new",
+  "",
+  TODO_REPLY.replace("- **Me:**", "- **You:** run C2 (clears the old cache);\n- **Me:**"),
+].join("\n");
+
 /** A chat that waits on nothing. */
 function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
   return seedMockAgentWorkspace({
@@ -178,18 +178,6 @@ function seedIdleChat(prefix: string): Promise<MockAgentWorkspace> {
   });
 }
 
-async function openBoard(page: Page, from: MockAgentWorkspace): Promise<void> {
-  await openAgentRoute(page, from);
-  await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
-  await boardButton(page).click();
-  await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
-}
-
-/** The Board button in the sidebar's bottom bar: the phone's pill or the desktop footer. */
-function boardButton(page: Page): Locator {
-  return page.locator('[data-testid="sidebar-board"]:visible');
-}
-
 async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<void> {
   await openAgentRoute(page, from);
   // The menu button works once the chat has loaded; a tap during the spinner is lost.
@@ -197,19 +185,6 @@ async function openBoardOnPhone(page: Page, from: MockAgentWorkspace): Promise<v
   await page.getByRole("button", { name: "Open menu", exact: true }).tap();
   await boardButton(page).tap();
   await expect(page.getByTestId("board-screen")).toBeVisible({ timeout: 30_000 });
-}
-
-/** The street (docs/control-board.md, "The street"). Auto leaves it off on a runner's software GPU. */
-async function pickGraphics(page: Page, level: "low" | "off", tap: boolean): Promise<void> {
-  await press(page.getByTestId("board-settings-key"), tap);
-  await press(page.getByTestId(`board-settings-graphics-${level}`), tap);
-  await press(page.getByTestId("board-settings-close"), tap);
-}
-
-async function expectStreetLive(page: Page): Promise<void> {
-  await expect(page.getByTestId("board-scene-view")).toHaveCSS("opacity", "1", {
-    timeout: 60_000,
-  });
 }
 
 async function expectNoStreet(page: Page): Promise<void> {
@@ -328,22 +303,24 @@ async function takeEveryPick(page: Page, chat: MockAgentWorkspace, labels: strin
 test.describe("iPad landscape", () => {
   test.use({ viewport: { width: 1180, height: 820 } });
 
-  test("a to-do with a command runs from the board and ticks off", async ({ page }) => {
+  test("a to-do with a command runs or is skipped from the board and ticks off", async ({
+    page,
+  }) => {
     const idle = await seedIdleChat("board-todo-");
     const chat = await seedMockAgentWorkspace({
       repoPrefix: "board-todo-chat-",
       title: "Demo page",
       initialPrompt: "Build the demo page.",
-      featureValues: { mockAssistantResponses: [TODO_REPLY, "Noted.", "Noted."] },
+      featureValues: { mockAssistantResponses: [TWO_COMMANDS_REPLY, "Noted.", "Noted."] },
     });
     try {
       await chat.client.waitForFinish(chat.agentId, 30_000);
       await openBoard(page, idle);
       const todos = page.getByTestId("board-todos");
       await expect(todos).toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
-      // The row with a command comes first and shows it.
+      // The row with a command comes first and says what it does.
       await expect(todos.locator('[data-testid^="board-todo-row-"]').first()).toContainText(
-        "echo hello-from-board",
+        "C1 · prints a hello line",
       );
 
       await todos.getByTestId(/^board-todo-run-.+-C1$/).click();
@@ -354,6 +331,14 @@ test.describe("iPad landscape", () => {
       // Exit 0 ticks it off: the row goes and the big area returns to the board.
       await expect(todos).not.toContainText("run C1 (prints a hello line)", { timeout: 30_000 });
       await expect(runView).toHaveCount(0);
+
+      // Skip with the agent's own reason, in the row.
+      await todos.getByTestId(/^board-todo-skip-t/).click();
+      const skip = todos.getByTestId("board-todo-skip-panel");
+      await expect(skip).toContainText("Skip C2?");
+      await page.screenshot({ path: test.info().outputPath("board-skip.png") });
+      await skip.getByRole("button", { name: "the cache is new", exact: true }).click();
+      await expect(todos).not.toContainText("run C2 (clears the old cache)", { timeout: 30_000 });
       await expect(todos).toContainText("install the phone app by hand once");
     } finally {
       await chat.cleanup();
@@ -574,12 +559,8 @@ test.describe("iPad landscape", () => {
     }
   });
 
-  test("the street opens a tapped person's question, makes room, and Off takes it away", async ({
-    page,
-    context,
-  }) => {
+  test("the street makes room for the question and opens a tapped person's", async ({ page }) => {
     test.setTimeout(240_000);
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     const seeded = await seedTwoWaitingChats("board-street-");
     try {
       await openBoard(page, seeded.alpha);
@@ -629,8 +610,23 @@ test.describe("iPad landscape", () => {
       await tapPerson(page, seeded.alpha);
       await expect(page.getByTestId(`board-chat-${seeded.alpha.workspaceId}`)).toBeVisible();
       await expect(page.getByTestId("board-street-half")).toBeVisible();
+    } finally {
+      await seeded.alpha.cleanup();
+      await seeded.beta.cleanup();
+    }
+  });
 
-      // The 20 s test runs on the street and leaves its result in Settings.
+  test("the 20 s test leaves its result in Settings, and Off takes the street away", async ({
+    page,
+    context,
+  }) => {
+    test.setTimeout(240_000);
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const seeded = await seedTwoWaitingChats("board-street-test-");
+    try {
+      await openBoard(page, seeded.alpha);
+      await pickGraphics(page, "low", false);
+      await expectStreetLive(page);
       await page.getByTestId("board-settings-key").click();
       await page.getByTestId("board-street-test").click();
       await expect(page.getByTestId("board-settings-close")).toHaveCount(0);
@@ -680,8 +676,11 @@ test.describe("iPad landscape", () => {
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("board-street-half")).toBeVisible();
       await page.getByTestId("board-street-size").click();
-      await page.getByTestId("board-scene-frame").click({ position: { x: 20, y: 20 } });
       await expect(page.getByTestId("board-street-full")).toBeVisible();
+      await page
+        .frameLocator('[data-testid="board-scene-frame"]')
+        .locator("body")
+        .evaluate(() => window.focus());
       await page.keyboard.press("Escape");
       await expect(page.getByTestId("board-street-half")).toBeVisible();
       await expect(page.getByTestId("board-big")).toBeVisible();
@@ -1193,6 +1192,35 @@ test.describe("the chat beside its question, big screen", () => {
       await shootTo(page, "side-1920x1080-open");
     } finally {
       await cleanChatRound(round);
+    }
+  });
+});
+
+test.describe("a to-do on an iPad held upright", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, isMobile: true, hasTouch: true });
+
+  // The to-do box is shorter there than one row with its Skip panel open.
+  test("Skip brings its panel into sight", async ({ page }) => {
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "board-skip-tall-",
+      title: "Demo page",
+      initialPrompt: "Build the demo page.",
+      featureValues: { mockAssistantResponses: [TWO_COMMANDS_REPLY, "Noted."] },
+    });
+    try {
+      await chat.client.waitForFinish(chat.agentId, 30_000);
+      await page.goto("/board");
+      const todos = page.getByTestId("board-todos");
+      await todos
+        .getByTestId(/^board-todo-skip-t/)
+        .first()
+        .tap();
+      await expect(todos.getByTestId("board-todo-skip-panel-send")).toBeInViewport({ ratio: 1 });
+      await page.screenshot({ path: test.info().outputPath("board-skip-tall.png") });
+      await todos.getByTestId("board-todo-skip-panel-send").tap();
+      await expect(todos.getByTestId(/^board-todo-skip-t/)).toHaveCount(1, { timeout: 30_000 });
+    } finally {
+      await chat.cleanup();
     }
   });
 });

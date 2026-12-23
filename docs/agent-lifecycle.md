@@ -138,6 +138,11 @@ it parses (`set_event_filter` in `providers/omp/protocol-session.ts`), which dro
 keeps a result of that size under the limit, but a larger one can still crash OMP; recovery covers
 that case.
 
+A running shell command can flood the same pipe. With `display.shellVisualization` on (OMP's
+default), every `tool_execution_update` carries the whole trace of the command, up to 1 MB each. A
+1,500-round loop sent 68.7 MB with it on and 0.3 MB with it off. Paseo turns it off for every OMP it
+starts (`providers/omp/config-overlay.ts`).
+
 Check route: start a daemon from your worktree (`npm run dev`), open an OMP chat, and send a prompt
 that runs `sleep 60`. While it runs, kill the chat's `omp` process (`pgrep -af "omp.*--mode rpc"`,
 then `kill -9 <pid>`; never one another agent owns). The chat shows "The agent's process was stopped
@@ -206,7 +211,7 @@ Agent-originated messages and automatic notifications share a recipient-daemon d
 Any sender picks `queue`, `steer`, or `interrupt` with `activeTurnBehavior`. Agent senders and finish notifications default to `steer` (falling back to `queue` on providers without `steerActiveTurn`); non-agent senders (app, CLI, plugins, Hub, top-level MCP) default to `interrupt` (or `steer` in composer settings). Each kind of prompt is released this way:
 
 - **`queue`** waits for any running or starting turn (including compaction) to end on its own or fail, then delivers the queued prompts together. The daemon releases it when it observes the recipient settle; a two-second timer also retries. On an idle recipient, agent messages wait two quiet seconds (steady arrivals cannot hold that window open past ten seconds); a non-agent queued message skips that quiet window and starts a turn at once. A non-agent queued message is sent unwrapped when dispatched alone, and in a `kind="user-message"` envelope when it shares a prompt with other messages.
-- **`steer`** from an agent sender enters the running turn without cutting it, carrying earlier agent-queued messages ahead of it while leaving human-queued items untouched in the queue. Finish notifications batch across the two-second quiet window before steering so parallel completions arrive together. If the provider cannot steer (`canSteer` is false, e.g., ACP agents) or rejects steering mid-turn without ending the turn, the daemon keeps the message queued until the turn ends rather than interrupting it.
+- **`steer`** from an agent sender enters the running turn without cutting it, carrying earlier agent-queued messages ahead of it while leaving human-queued items untouched in the queue. Finish notifications batch across the two-second quiet window before steering so parallel completions arrive together. A run the provider starts by itself, such as OMP answering a background job result, takes steers like a prompted turn; for that, the provider session must name the run in its `turn_started` event and accept that id in `steerActiveTurn`. If the provider cannot steer (`canSteer` is false, e.g., ACP agents), the daemon keeps the message queued until the turn ends rather than interrupting it. If the provider can steer and refuses this one, the message also waits in the queue, and the daemon offers it again while the turn runs: after 5 seconds, then at doubling intervals up to a minute. A Stop ends these offers. The daemon log says `Steer waits in the queue` with the reason the first time a steer has to wait, and `Steer from the queue delivered late` with the wait when it arrives.
 - **`interrupt`** is dispatched at admission the same way, replacing the running turn and carrying earlier non-human-queued messages ahead of it.
 - **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) runs immediately by itself and does **not** sweep queued messages. Queued messages stay intact in the queue track and dispatch once the turn settles, unless the queue is behind a staged provider switch (where the switch queues behind items meant for the current provider). When a non-command, non-resume direct human prompt succeeds on a held queue (after Stop or a refused start), it reopens the held queue so remaining queued items resume after the turn ends.
 - **Stop** (the stop button, Escape, `cancel_agent`, a Hub interrupt) starts nothing. Messages admitted before the Stop are held, not dropped, including an interrupt whose turn had not started yet. Held items wait until reopened by a direct non-command prompt, a newly admitted message, or explicit Send now (`promote`). A queue step or dispatch decided before the Stop is void, and the queue is held again when the message that reopened it is withdrawn. A replacing prompt, a reload, and a rewind are not a Stop. Neither is `cancel_agent` on a recipient with no running or starting turn: it stops nothing, reports that it canceled no run, and a queued message keeps its quiet window.
@@ -301,6 +306,8 @@ Loop and noise controls:
   `send_agent_prompt` is dropped by archive/delete still receives an undelivered-message receipt.
 
 Permission requests are notification checkpoints, not the end of that subscription. The caller is notified again after a permission response when the child finishes, errors, or requests another permission.
+
+Any agent can answer another agent's request, but never its own: `respond_to_permission` refuses it, and so does `paseo permit` in that agent's shell. The CLI only knows its agent from `PASEO_AGENT_ID`, so there the check is a guard rail, not a boundary.
 The permission notification includes the normalized request plus the child and request IDs, so the caller can inspect it and respond without fetching agent status.
 A watched child that closes before its finish event also notifies the caller so delegated work cannot disappear silently during archive or workspace teardown.
 

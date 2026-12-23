@@ -473,6 +473,17 @@ export const en = {
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
     },
+    failure: {
+      stopped: "The agent stopped: {{reason}}",
+      retry: "Try again",
+      retryFailed: "Could not send the message again",
+      showDetails: "Show details",
+      hideDetails: "Hide details",
+    },
+    pictureNotFound: {
+      named: "Picture not found: {{label}}",
+      unnamed: "Picture not found",
+    },
   },
   agentPanel: {
     states: {
@@ -480,6 +491,7 @@ export const en = {
       failedToLoad: "Failed to load agent",
       reconnecting: "Reconnecting",
       updating: "Updating messages",
+      loadingReplySlow: "Loading the reply. Slow connection.",
       loadingAgent: "Loading agent",
       loadingHistory: "Loading agent history",
       timelineSyncFailed: "Couldn't refresh agent history.",
@@ -3294,6 +3306,12 @@ export const en = {
     notLoaded: "{{label}} is not in the loaded chat",
     copyAnswers: "Copy answers",
     copiedAnswers: "Copied",
+    draft: "Not finished, so Send skips it.",
+    useDraft: "Use it",
+    sentWaiting: 'You sent: "{{text}}". Waiting for the agent.',
+    notConnected: "Not connected. Your answers are kept, tap Send again.",
+    pillNotSent_one: "{{count}} answer not sent",
+    pillNotSent_other: "{{count}} answers not sent",
   },
   board: {
     title: "Board",
@@ -3446,7 +3464,6 @@ export const en = {
     scriptEnded: "This script has ended. Its log stays in its chat.",
     runCommand: "Run {{command}}",
     runAgain: "Run {{command}} again",
-    commandsWaitingHere: "Waiting on you to run {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · project page",
@@ -3490,7 +3507,7 @@ export const en = {
     heldReason: "On hold: {{chat}} · {{count}} · {{reason}}",
     openChat: "Open chat",
     answerInChat: "It asks in its reply. Open the chat to answer.",
-    commandsWaiting: "Waiting on you to run {{commands}}. Run it under Your to-dos.",
+    commandsWaiting: "Waiting on you: {{commands}}. Run it under Your to-dos.",
     summary: "{{answered}} of {{total}} answered · skipped ones stay",
     send_one: "Send {{count}} answer",
     send_other: "Send {{count}} answers",
@@ -3507,6 +3524,20 @@ export const en = {
       doneFailed: "Could not mark it done",
       runLabel: "Run {{command}}",
       ranFailed: "{{command}} ran, exit {{code}}",
+      skip: "Skip",
+      skipLabel: "Skip {{commands}}",
+      skipTitle: "Skip {{commands}}?",
+      skipReason: "Reason (optional)",
+      skipToast: "Skipped on all your devices · chat told",
+      skipFailed: "Could not skip it",
+      unsaid: "The agent did not say what this does",
+      runsOn: "Runs on {{host}}",
+      needsPassword: "needs your password",
+      showCommand: "Show command",
+      hideCommand: "Hide command",
+      older: "Older ({{total}})",
+      daysOld: "{{total}} days old",
+      more: "+{{total}} more",
       waitingPill: "Waiting on you: {{commands}}",
       waitingTitle: "Waiting on you",
     },
@@ -3527,7 +3558,10 @@ export const en = {
       more_other: "{{count}} more waiting",
       openChat: "Open chat ›",
       send: "Send",
+      notConnected: "Not connected. Nothing was sent, try again.",
     },
+    loading: "Loading your chats…",
+    hostsAway: "Not connected: {{hosts}}. Chats there may be missing here.",
   },
   subagents: {
     parent: {
@@ -3676,6 +3710,10 @@ export const en = {
     sentByAnotherAgent: "Sent by another agent",
     showMore: "Show more",
     showLess: "Show less",
+    messages: {
+      one: "{{count}} message",
+      other: "{{count}} messages",
+    },
   },
   toolCallGroup: {
     thought: "Thought",
@@ -3704,6 +3742,12 @@ export const en = {
       other: "called Paseo {{count}} times",
     },
     and: "and",
+    state: {
+      running: "Running",
+      completed: "Done",
+      failed: "Failed",
+      canceled: "Stopped",
+    },
   },
   renameModal: {
     rename: "Rename",
@@ -3843,6 +3887,8 @@ export const en = {
     hide: "Hide",
     thisChat: "this chat",
     closeTopic: "Close topic",
+    topicClosed: "Topic closed",
+    undoClose: "Undo",
     newTopic: "New topic",
     meta: {
       new: "A new topic asks a copy of {{chat}}. The copy can read, not change anything.",
@@ -4117,6 +4163,7 @@ export const en = {
     thisChat: "This chat",
     workspace: "Workspace",
     tabsAndTools: "Tabs and tools",
+    find: "Find in this chat",
   },
   hiddenChats: {
     hide: "Hide from agents",
@@ -4135,6 +4182,8 @@ export const en = {
     newChatSwitch: "Hidden from agents",
     newChatSwitchHint: "Agents can’t list, read or message it.",
     draftsFailed: "Could not add the waiting messages to this chat: {{message}}",
+    relayedBy: "Sent by your hidden chat {{name}}",
+    relayedByUnknown: "Sent by a hidden chat",
   },
   spend: {
     title: "Spend",

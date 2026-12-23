@@ -115,6 +115,19 @@ test("an existing release is not created again and APKs beyond two are deleted a
   assert.ok(firstDelete > upload);
 });
 
+test("an APK uploaded ahead is not sent again, unless it is missing from the release", (t) => {
+  for (const [assets, uploads] of [
+    [[apkName("b2"), apkName("b3")], 0],
+    [[apkName("b2")], 1],
+  ]) {
+    const { feedPath, phoneOf } = setup(t);
+    const { gh, calls } = fakeGh(assets);
+    publishAndroid({ feedPath, id: "b3", uploaded: true, gh });
+    assert.equal(calls.filter((args) => args[1] === "upload").length, uploads);
+    assert.match(phoneOf("b3").url, /Paseo-android-arm64-b3\.apk$/);
+  }
+});
+
 test("a failed upload records no URL, so the phone keeps the daemon download", (t) => {
   const { feedPath, phoneOf } = setup(t);
   const gh = (args) => {

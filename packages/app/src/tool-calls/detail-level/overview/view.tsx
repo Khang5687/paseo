@@ -2,7 +2,6 @@ import React, { memo, useCallback, useEffect, useMemo, useRef, type ReactNode } 
 import { ScrollView } from "react-native";
 import Wrench from "lucide-react-native/icons/wrench";
 import { StyleSheet } from "react-native-unistyles";
-import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { IndentRail } from "@/components/indent-rail";
 import { ExpandableBadge } from "@/components/message";
@@ -12,11 +11,11 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { FilePathMenu, type FilePathMenuPoint, useFilePathMenuPaths } from "@/file-path-menu/menu";
 import { useRevealedText } from "@/hooks/use-revealed-text";
 import { useToolCallExpanded, useToolCallExpansion } from "@/tool-calls/expansion-context";
+import { type CallDescription, describeCallItem } from "@/tool-calls/open-call";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
-import type { StreamItem, ThoughtItem, ToolCallItem } from "@/types/stream";
+import type { StreamItem } from "@/types/stream";
 import { resolveToolCallIcon } from "@/utils/tool-call-icon";
-import { describeToolCall } from "../grouping";
 import { useOverviewSummaryLabel } from "./label";
 import type { OverviewSummary, OverviewToolCallGroup } from "./model";
 import { OverviewToolCallGroupSheet } from "./sheet";
@@ -47,37 +46,10 @@ export interface ToolCallRunRowProps {
   children?: ReactNode;
 }
 
-function getLoneItemDescriptor(item: ToolCallItem | ThoughtItem, revealedThoughtText: string) {
-  if (item.kind === "thought") {
-    const detail: ToolCallDetail = {
-      type: "unknown",
-      input: revealedThoughtText.trimEnd(),
-      output: null,
-    };
-    return {
-      toolName: "thinking",
-      mcp: undefined,
-      status: item.status === "ready" ? ("completed" as const) : ("executing" as const),
-      error: null as unknown,
-      detail,
-      metadata: undefined,
-    };
-  }
-  const descriptor = describeToolCall(item);
-  return {
-    toolName: descriptor.name,
-    mcp: descriptor.mcp,
-    status: descriptor.status,
-    error: descriptor.error,
-    detail: descriptor.detail,
-    metadata: descriptor.metadata,
-  };
-}
-
 function resolveBadgeDisplay(input: {
   group: OverviewToolCallGroup | undefined;
   aggregateSummary: string;
-  loneDescriptor: ReturnType<typeof getLoneItemDescriptor>;
+  loneDescriptor: CallDescription;
   lonePresentation: ReturnType<typeof buildToolCallPresentation>;
 }) {
   if (input.group) {
@@ -115,7 +87,7 @@ function useToolCallRunPresentation(input: {
     item.kind === "thought" && item.status !== "ready" ? "streaming" : "complete",
   );
   const loneDescriptor = useMemo(
-    () => getLoneItemDescriptor(item, revealedThoughtText),
+    () => describeCallItem(item, revealedThoughtText),
     [item, revealedThoughtText],
   );
   const targetAgentTitle = useTargetAgentTitle({
@@ -238,35 +210,22 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
       return;
     }
     if (!shouldRenderInline) {
-      openToolCall({
-        toolName: loneDescriptor.toolName,
-        mcp: loneDescriptor.mcp,
-        displayName: lonePresentation.displayName,
-        summary: lonePresentation.summary,
-        detail: lonePresentation.detail,
-        errorText: lonePresentation.errorText,
-        icon: lonePresentation.icon,
-        showLoadingSkeleton: lonePresentation.isLoadingDetails,
-      });
+      openToolCall({ itemId: item.id, cwd, serverId, call: loneDescriptor });
     } else {
       hold(toggleLoneExpanded);
     }
   }, [
+    cwd,
     groupId,
     hold,
     isCompact,
     isGroupExpanded,
     isGrouped,
-    loneDescriptor.mcp,
-    loneDescriptor.toolName,
-    lonePresentation.detail,
-    lonePresentation.displayName,
-    lonePresentation.errorText,
-    lonePresentation.icon,
-    lonePresentation.isLoadingDetails,
-    lonePresentation.summary,
+    item.id,
+    loneDescriptor,
     onGroupExpandedChange,
     openToolCall,
+    serverId,
     shouldRenderInline,
     toggleLoneExpanded,
   ]);

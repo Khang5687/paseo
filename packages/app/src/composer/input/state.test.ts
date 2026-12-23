@@ -1,3 +1,4 @@
+import { assert as assertProperty, asyncProperty, boolean, constantFrom, record } from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import {
   applyDictationTranscript,
@@ -27,6 +28,33 @@ import {
 
 const connected = { isConnected: true } as never;
 const disconnected = { isConnected: false } as never;
+
+it("rule: turning live voice off never stops the work the chat is doing", async () => {
+  const composer = record({
+    isAgentRunning: boolean(),
+    voiceIsForThisChat: boolean(),
+    host: constantFrom("answers", "refuses", "away"),
+  });
+  await assertProperty(
+    asyncProperty(composer, async ({ isAgentRunning, voiceIsForThisChat, host }) => {
+      const cancelAgent = vi.fn(async () => {
+        if (host === "refuses") throw new Error("The agent is busy");
+      });
+      const stopVoice = vi.fn().mockResolvedValue(undefined);
+      // Everything the composer knows, so a stop that reads more than it should shows up here.
+      const everything = {
+        voice: { stopVoice },
+        isRealtimeVoiceForCurrentAgent: voiceIsForThisChat,
+        isAgentRunning,
+        client: host === "away" ? null : { cancelAgent },
+        voiceAgentId: "agent-1",
+      };
+      await stopRealtimeVoice(everything);
+      expect(cancelAgent).not.toHaveBeenCalled();
+      expect(stopVoice).toHaveBeenCalledTimes(voiceIsForThisChat ? 1 : 0);
+    }),
+  );
+});
 
 function createDictationKeyboard({
   startsRecording,

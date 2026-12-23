@@ -5,6 +5,17 @@ import {
   formatAgentMessage,
   formatSystemNotificationPrompt,
 } from "./agent-messages/index.js";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  record as recordOf,
+  uniqueArray,
+} from "fast-check";
 import { expect, test, vi, onTestFinished } from "vitest";
 import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -37,6 +48,8 @@ import { CopilotACPAgentClient } from "./providers/copilot-acp-agent.js";
 import { OpenCodeRuntimeClient } from "./providers/opencode/runtime-client.js";
 import { PiRpcAgentClient } from "./providers/pi/agent.js";
 import { FakePi } from "./providers/pi/test-utils/fake-pi.js";
+import { OmpAgentClient } from "./providers/omp/agent.js";
+import { FakeOmp } from "./providers/omp/test-utils/fake-omp.js";
 import { limitAgentTimelineItemContent } from "./agent-timeline-content.js";
 import { buildStoredAgentPayload, toAgentPayload } from "./agent-projections.js";
 import { createChangeRequestWatches } from "./change-request-watches/index.js";
@@ -92,6 +105,7 @@ import type {
   ImportProviderSessionInput,
   ImportProviderSessionContext,
   ResolveAgentDefaultModeInput,
+  SteerResult,
 } from "./agent-sdk-types.js";
 import type { PaseoToolCatalog } from "./tools/types.js";
 import { buildProviderRegistry, type ProviderDefinition } from "./provider-registry.js";
@@ -2011,6 +2025,64 @@ test("orders a concurrent replacement after a pending accepted steer", async () 
   }
 });
 
+test("a message the ended turn did not take starts its own turn", async () => {
+  const entered = deferred<void>();
+  const release = deferred<void>();
+  class HeldRefusedSteerSession extends SteeringTestSession {
+    override async steerActiveTurn(): Promise<SteerResult> {
+      this.steerCount += 1;
+      entered.resolve();
+      await release.promise;
+      return { status: "unavailable" };
+    }
+  }
+  const session = new HeldRefusedSteerSession({ provider: "codex", cwd: process.cwd() });
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-ended-turn-"));
+  const client = new (class extends TestAgentClient {
+    override async createSession() {
+      return session;
+    }
+  })();
+  const manager = new AgentManager({ clients: { codex: client }, logger });
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const initial = manager.streamAgent(agent.id, "initial");
+    const consumeInitial = (async () => {
+      for await (const _event of initial) {
+      }
+    })();
+    await manager.waitForAgentRunStart(agent.id);
+    const steer = (text: string) =>
+      startAgentRun(manager, agent.id, text, logger, {
+        replaceRunning: true,
+        activeTurnBehavior: "steer",
+        runOptions: { clientMessageId: `${text}-client` },
+      });
+    const hello = steer("hello");
+    await entered.promise;
+    session.pushEvent({ type: "turn_completed", provider: "codex", turnId: "active-turn-1" });
+    release.resolve();
+    await consumeInitial;
+
+    await expect(hello).resolves.toMatchObject({ disposition: "turn_started" });
+    expect(session.startPrompts).toEqual(["initial", "hello"]);
+    expect(session.interruptCount).toBe(0);
+    expect(
+      (await manager.getTimeline(agent.id)).filter(
+        (item) => item.type === "user_message" && item.clientMessageId === "hello-client",
+      ),
+    ).toHaveLength(1);
+  } finally {
+    release.resolve();
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
 test("does not replace a newer foreground turn after unavailable steer fallback is admitted", async () => {
   const entered = deferred<void>();
   const release = deferred<void>();
@@ -2268,6 +2340,87 @@ test("steers a run Pi started by itself instead of aborting it", async () => {
     expect(fakeSession.controlRequests).toEqual([]);
     expect(fakeSession.prompts).toEqual([]);
   } finally {
+    if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a finish notice enters a run OMP started by itself", async () => {
+  const runtime = new FakeOmp();
+  const manager = new AgentManager({
+    clients: {
+      omp: new OmpAgentClient({
+        runtime,
+        logger,
+        runtimeSettings: { command: { mode: "replace", argv: [process.execPath] } },
+      }),
+    },
+    logger,
+  });
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-omp-autonomous-steer-"));
+  const timers = new Set<() => void>();
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: (_delayMs, callback) => {
+      timers.add(callback);
+      return () => timers.delete(callback);
+    },
+    isRunning: (agentId) => manager.hasInFlightRun(agentId),
+    canSteer: (agentId) => manager.canSteer(agentId),
+    dispatch: async (batch) => {
+      const { disposition } = await startAgentRun(
+        manager,
+        batch.recipientId,
+        batch.prompt,
+        logger,
+        {
+          activeTurnBehavior: batch.activeTurnBehavior,
+          idleOnly: batch.idleOnly,
+          replaceRunning: batch.replaceRunning,
+          admit: batch.admit,
+        },
+      );
+      return disposition;
+    },
+    onError: (error) => {
+      throw error;
+    },
+  });
+  let agentId: string | null = null;
+
+  try {
+    const agent = await manager.createAgent({ provider: "omp", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    const fakeSession = runtime.latestSession();
+    // A background job result starts a run without a Paseo prompt.
+    fakeSession.emit({ type: "agent_start" });
+    fakeSession.beginTurn();
+    await vi.waitFor(() =>
+      expect(manager.getAgent(agent.id)?.activeTurnId).toEqual(expect.any(String)),
+    );
+
+    await delivery.enqueue({
+      recipientId: agent.id,
+      messageId: "finish",
+      text: "Worker finished",
+      source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+      activeTurnBehavior: "steer",
+    });
+    // The quiet window closes.
+    for (const fire of Array.from(timers)) {
+      timers.delete(fire);
+      fire();
+    }
+
+    await vi.waitFor(() => expect(delivery.pendingMessageIds(agent.id)).toEqual([]));
+    expect(fakeSession.steerRequests).toEqual([
+      { message: expect.stringContaining("Worker finished"), imageCount: 0 },
+    ]);
+    expect(fakeSession.abortRequested).toBe(false);
+  } finally {
+    await delivery.close();
     if (agentId) await manager.closeAgent(agentId).catch(() => undefined);
     rmSync(workdir, { recursive: true, force: true });
   }
@@ -8579,6 +8732,9 @@ test("finished attention flags a reply that asks the user a question until it is
   expect((await storage.get(snapshot.id))?.awaitingAnswer).toBeUndefined();
 });
 
+const ownerRelay = (text: string) =>
+  formatAgentMessage({ id: `relay-${text.length}`, source: { kind: "owner-relay" }, text });
+
 test("open questions from replies stay through reading and close when a message answers them", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-open-questions-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);
@@ -8647,6 +8803,8 @@ test("open questions from replies stay through reading and close when a message 
   await manager.clearAgentAttention(snapshot.id);
   // A message about something else, and a turn that ends without text, leave them open.
   await send("also check the build log");
+  // An owner relay is not the owner answering here.
+  await send(ownerRelay("Q1: Postgres\nQ2: yes"));
   await manager.flush();
   expect(openIds()).toEqual(["Q1", "Q2"]);
   expect((await storage.get(snapshot.id))?.openQuestions?.map((q) => q.id)).toEqual(["Q1", "Q2"]);
@@ -8671,18 +8829,46 @@ test("open questions from replies stay through reading and close when a message 
   await manager.flush();
   expect(openIds()).toEqual(["Q2"]);
 
+  // A skipped command's reason may name Q2 without answering it.
+  await send("skipped C3: you said no to Q2");
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
   // Another agent's message names Q2, but only the user's own words answer.
   await send(
     '<paseo-system version="1" kind="agent-message" source-agent-id="helper" message-id="m1">\nQ2 is done on my side\n</paseo-system>',
   );
   await manager.flush();
   expect(openIds()).toEqual(["Q2"]);
+  await send(
+    formatAgentMessage({
+      id: "m2",
+      source: { kind: "agent-message", agentId: "helper" },
+      text: "Q2 yes: 6768",
+    }),
+  );
+  await manager.flush();
+  expect(openIds()).toEqual(["Q2"]);
+
+  // agent-home's scripts send as the user; their tagged messages answer nothing.
+  for (const text of [
+    "[agent-watchdog] You stopped. Q2 yes: go on.",
+    '<system-agent-home kind="wake-last">Q2 yes: all done.</system-agent-home>',
+  ]) {
+    await send(text);
+    await manager.flush();
+    expect(openIds(), text).toEqual(["Q2"]);
+  }
 
   await send("gwr");
   await manager.flush();
   expect(openIds()).toEqual([]);
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
+
+function oldFlags(agent: { ownerTodos?: { old?: boolean }[] } | null) {
+  return agent?.ownerTodos?.map((todo) => todo.old);
+}
 
 test("owner to-dos follow the newest Left to do and stay ticked off after Done", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-owner-todos-"));
@@ -8752,6 +8938,8 @@ test("owner to-dos follow the newest Left to do and stay ticked off after Done",
   // A reply without a Left to do section leaves the list as it was.
   replies.push("Noted for the full report.");
   await send("a note");
+  // An owner relay is not the owner ticking a to-do off here.
+  await send(ownerRelay("done: pay the Maddisons invoice\nran C19, exit 0"));
   await manager.flush();
   expect(todoTexts()).toEqual(["pay the Maddisons invoice", "run C19"]);
 
@@ -8780,6 +8968,23 @@ test("owner to-dos follow the newest Left to do and stay ticked off after Done",
   expect(toAgentPayload(manager.getAgent(snapshot.id)!).ownerTodos?.[0]?.commands?.[0]?.code).toBe(
     "rm -rf ~/tmp/old",
   );
+
+  // Seven days with no reply that lists them: both fold, live and stored, and the chat stays quiet
+  // about it. Run still works on them.
+  const week = 7 * 24 * 60 * 60 * 1000;
+  await manager.foldOldOwnerTodos(Date.now() + week - 60_000);
+  expect(oldFlags(toAgentPayload(manager.getAgent(snapshot.id)!))).toEqual([undefined, undefined]);
+  const pushed: unknown[] = [];
+  const unsubscribe = manager.subscribe((event) => pushed.push(event.type), {
+    agentId: snapshot.id,
+    replayState: false,
+  });
+  await manager.foldOldOwnerTodos(Date.now() + week);
+  await manager.foldOldOwnerTodos(Date.now() + week);
+  unsubscribe();
+  expect(pushed).toEqual(["agent_state"]);
+  expect(oldFlags(toAgentPayload(manager.getAgent(snapshot.id)!))).toEqual([true, true]);
+  expect(oldFlags(await storage.get(snapshot.id))).toEqual([true, true]);
 
   // A clean rerun ticks it off like Done.
   const cleanRun = { ...failedRun, exitCode: 0, runId: "run-2" };
@@ -9127,6 +9332,114 @@ test("a ✅ line in the reply right after the owner's words closes the questions
   expect(bucket()).toBe("done");
   expect((await storage.get(snapshot.id))?.openQuestions).toBeUndefined();
 });
+
+test("rule: a question asked in any reply of a turn stays open until I answer it or the agent closes it", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-reply-questions-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const session = new (class extends SteeringTestSession {
+    turnStarted = Promise.withResolvers<void>();
+
+    override pushEvent(event: AgentStreamEvent): void {
+      super.pushEvent(event);
+      if (event.type === "turn_started") this.turnStarted.resolve();
+    }
+  })({ provider: "codex", cwd: workdir });
+  const manager = new AgentManager({
+    clients: {
+      codex: new (class extends TestAgentClient {
+        override async createSession(): Promise<AgentSession> {
+          return session;
+        }
+      })(),
+    },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000141",
+  });
+  const chat = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+
+  const QUESTIONS = 4;
+  const question = nat({ max: QUESTIONS - 1 });
+  // What the agent writes about its questions, then what I write before its next reply.
+  const exchange = recordOf({
+    reply: uniqueArray(
+      recordOf({ question, does: constantFrom("asks", "asks", "closes", "drops") }),
+      { maxLength: 3, selector: (line) => line.question },
+    ),
+    // An answer to one of them, or words about something else.
+    answers: oneof(constant(null), question),
+  });
+  const turns = array(array(exchange, { minLength: 1, maxLength: 4 }), {
+    minLength: 1,
+    maxLength: 2,
+  });
+  const linesFor = {
+    closes: (label: string) => `✅ ${label}: answered, blue`,
+    drops: (label: string) => `✖️ ${label}: dropped, no longer needed`,
+    asks: (label: string) => `❓ **${label}** - **Color**: blue or red`,
+  };
+  // The questions go last, as in a real reply: a question takes the lines under it.
+  const replyText = (
+    reply: { question: number; does: keyof typeof linesFor }[],
+    labels: string[],
+  ) =>
+    ["Noted.", ""]
+      .concat(
+        reply
+          .toSorted((a, b) => Number(a.does === "asks") - Number(b.does === "asks"))
+          .map((line) => linesFor[line.does](labels[line.question])),
+      )
+      .join("\n");
+  let sent = 0;
+  let firstLabel = 1;
+
+  try {
+    await assertProperty(
+      asyncProperty(turns, async (talk) => {
+        // New numbers each time, so an earlier chat never answers this one.
+        const labels = Array.from({ length: QUESTIONS }, (_, index) => `Q${firstLabel + index}`);
+        firstLabel += QUESTIONS;
+        const open = new Set<string>();
+        for (const exchanges of talk) {
+          session.turnStarted = Promise.withResolvers<void>();
+          const run = manager.runAgent(chat.id, "carry on", { clientMessageId: `m-${++sent}` });
+          await session.turnStarted.promise;
+          const turnId = `active-turn-${session.startCount}`;
+          for (const [index, { reply, answers }] of exchanges.entries()) {
+            session.pushEvent({
+              type: "timeline",
+              provider: "codex",
+              turnId,
+              item: { type: "assistant_message", text: replyText(reply, labels) },
+            });
+            for (const line of reply) {
+              if (line.does === "asks") open.add(labels[line.question]);
+              else open.delete(labels[line.question]);
+            }
+            if (index === exchanges.length - 1) continue;
+            const mine = answers === null ? "open fedex" : `${labels[answers]} blue`;
+            if (answers !== null) open.delete(labels[answers]);
+            await expect(
+              manager.steerAgentRun(chat.id, mine, { clientMessageId: `m-${++sent}` }),
+            ).resolves.toEqual({ status: "accepted" });
+          }
+          session.pushEvent({ type: "turn_completed", provider: "codex", turnId });
+          await run;
+          await manager.flush();
+        }
+        const shown = toAgentPayload(manager.getAgent(chat.id)!).openQuestions ?? [];
+        // Leaves nothing open for the next chat, also when this one fails.
+        await manager.closeOpenQuestions(chat.id, labels);
+        expect(shown.map((entry) => entry.id).sort()).toEqual([...open].sort());
+      }),
+    );
+  } finally {
+    await manager.closeAgent(chat.id).catch(() => undefined);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+}, 180_000);
 
 test("every reply of a turn counts, also the ones before a message the owner sent mid-turn", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-steer-questions-"));
@@ -18366,6 +18679,41 @@ test("each person's prompt in a queued batch keeps its own author, and agents' a
       expect.objectContaining({ callId: "paseo-system:from-schedule", name: "heartbeat" }),
     ]);
   } finally {
+    await manager.closeAgent(agent.id);
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("a provider's echo of an owner relay keeps the hidden chat behind it", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-relay-echo-"));
+  const prompt = ownerRelay("Ship the build");
+  const manager = new AgentManager({
+    clients: { codex: fakeCodexEmitting({ turnItems: [{ type: "user_message", text: prompt }] }) },
+    logger,
+  });
+  const agent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const rows: AgentTimelineItem[] = [];
+  const stop = manager.subscribe((event) => {
+    if (event.type === "agent_stream" && event.event.type === "timeline")
+      rows.push(event.event.item);
+  });
+  try {
+    for await (const _event of manager.streamAgent(agent.id, prompt, {
+      clientMessageId: "relay-14",
+      authorsByMessageId: new Map([["relay-14", { relayedBy: "coach" }]]),
+    })) {
+    }
+    expect(rows).toEqual(await manager.getTimeline(agent.id));
+    expect(rows).toMatchObject([
+      {
+        callId: "paseo-agent-message:relay-14",
+        agentMessage: { text: "Ship the build", ownerRelay: { agentId: "coach" } },
+      },
+    ]);
+  } finally {
+    stop();
     await manager.closeAgent(agent.id);
     rmSync(workdir, { recursive: true, force: true });
   }

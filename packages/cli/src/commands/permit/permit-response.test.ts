@@ -4,7 +4,7 @@ import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
 } from "@getpaseo/protocol/agent-types";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAllowCommand, type PermitClient } from "./allow.js";
 import { createDenyCommand } from "./deny.js";
 
@@ -93,6 +93,10 @@ const actions = [
   { name: "allow", create: createAllowCommand, result: "allowed" },
   { name: "deny", create: createDenyCommand, result: "denied" },
 ];
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 for (const action of actions) {
   describe(`permit ${action.name}`, () => {
     it("returns success and closes only after confirmation", async () => {
@@ -152,6 +156,21 @@ for (const action of actions) {
       expect(result.data.map((item) => item.result)).toEqual([action.result, action.result]);
       expect(client.closed).toBe(true);
       expect(client.pending).toEqual([]);
+    });
+
+    it("sends no answer from the shell of the agent that asked", async () => {
+      vi.stubEnv("PASEO_AGENT_ID", agentId);
+      const client = new PermissionClient();
+      // A prefix still resolves to the asking agent.
+      const command = action.create(async () => client)(
+        agentId.slice(0, 7),
+        requests[0].id,
+        options,
+        new Command(),
+      );
+      await expect(command).rejects.toMatchObject({ code: "OWN_REQUEST" });
+      expect(client.responses.size).toBe(0);
+      expect(client.closed).toBe(true);
     });
 
     it("rejects an unconfirmed response without returning success", async () => {

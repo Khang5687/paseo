@@ -26,16 +26,19 @@ const ThemedPaperclip = withUnistyles(Paperclip);
 const ThemedX = withUnistyles(X);
 const mutedIconMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
-/** Picks files, uploads them to the host, and hands back the answer's new file list. */
+/**
+ * Picks files, uploads them to the host, and hands back the uploaded ones. The answer can change
+ * during the upload, so the owner of the answer adds them to what it holds then.
+ */
 export function AttachFilesButton({
   client,
   files,
-  onChange,
+  onAdd,
   testID,
 }: {
   client: DaemonClient | null;
   files: readonly AnswerFile[];
-  onChange: (files: AnswerFile[]) => void;
+  onAdd: (files: AnswerFile[]) => void;
   testID: string;
 }): ReactElement {
   const { t } = useTranslation();
@@ -54,14 +57,14 @@ export function AttachFilesButton({
       setUploading(true);
       try {
         const uploaded = await uploadFileAttachments({ client, files: picked.slice(0, room) });
-        onChange([...files, ...uploaded.map(({ attachment: { type: _type, ...file } }) => file)]);
+        onAdd(uploaded.map(({ attachment: { type: _type, ...file } }) => file));
       } catch (error) {
         toast.error(error instanceof Error ? error.message : t("questions.uploadFailed"));
       } finally {
         setUploading(false);
       }
     })();
-  }, [client, files, onChange, pickFiles, t, toast]);
+  }, [client, files.length, onAdd, pickFiles, t, toast]);
   return (
     <Button
       variant="ghost"

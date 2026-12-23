@@ -6,6 +6,10 @@
 # (Omen) uses it for its own daemon. See "Running the fork" in CLAUDE.md.
 #
 #   scripts/fork-remote-daemon.sh <ssh-host> build                build origin/main on the host
+#   scripts/fork-remote-daemon.sh local build --head              build this checkout's commit, not pushed yet
+#   scripts/fork-remote-daemon.sh local build --head <built.tar.zst> [<modules>]
+#                                                                 the same out of what GitHub built
+#                                                                 (fork-apps.mjs)
 #   scripts/fork-remote-daemon.sh <ssh-host> restart [--now]      switch the host daemon to the newest build
 #   scripts/fork-remote-daemon.sh <ssh-host> rollback [--now]     switch back to the previous build
 #   scripts/fork-remote-daemon.sh <ssh-host> npm [--now]          drop the fork, run the host's npm daemon again
@@ -20,10 +24,19 @@
 # agents it interrupts. Every switch runs detached from the SSH session (--now follows its log),
 # so a dropped connection cannot stop it halfway.
 #
+# A build starts from the newest build on the host with the same lockfile: its node_modules are
+# hardlinked, not installed again. On `local` it also takes the built packages of this checkout when
+# they match the commit (fork-prepare.mjs decides). --head builds and leaves `next` alone, so
+# fork-build can build before the check is green; after the push a plain build finds it done. With
+# what GitHub built, nothing is compiled here: the built files are unpacked over a fresh checkout of
+# the commit, and node_modules is linked as above or, for a lockfile no build here has, unpacked too
+# (or moved in, when <modules> is the folder fork-modules.mjs put together).
+#
 # nightly on installs a systemd user timer (paseo-fork-nightly.timer) that, at 04:00 host time,
-# starts the same waiting switch as restart when a build waits (next differs from current) and no
-# switch is queued yet. Nothing happens when no build waits or the host runs its npm daemon. The
-# waiter runs inside the timer's own service, so it never sits in paseo.service's control group.
+# switches at once to a waiting build (next differs from current), also while agents work; it
+# replaces a switch that waits for a quiet moment. Nothing happens when no build waits or the host
+# runs its npm daemon. The switch runs inside the timer's own service, never in paseo.service's
+# control group.
 #
 # A switch stops the daemon with --keep-terminals and starts the unit again, so terminals survive
 # (the drop-in sets KillMode=process: systemd would otherwise kill the terminal worker with the
@@ -44,7 +57,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: $0 <ssh-host|local> build | status | restart [--now] | rollback [--now] | npm [--now] | nightly on|off" >&2
+  echo "usage: $0 <ssh-host|local> build [--head [<built.tar.zst> [<modules>]]] | status | restart [--now] | rollback [--now] | npm [--now] | nightly on|off" >&2
   exit 2
 }
 
@@ -52,8 +65,12 @@ usage() {
 host="$1"
 action="$2"
 now="${3:-}"
+built="${4:-}"
+modules="${5:-}"
+[[ -z $built || ($action == build && $now == "--head") ]] || usage
 case "$action" in
-  build | status) [[ -z $now ]] || usage ;;
+  build) [[ -z $now || ($now == "--head" && $host == "local") ]] || usage ;;
+  status) [[ -z $now ]] || usage ;;
   restart | rollback | npm) [[ -z $now || $now == "--now" ]] || usage ;;
   nightly) [[ $now == on || $now == off ]] || usage ;;
   *) usage ;;
@@ -62,7 +79,11 @@ esac
 # The checkout this script sits in, whatever folder the caller is in (a Run button, another repo).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 sha=""
-if [[ $action == "build" ]]; then
+checkout=""
+if [[ $host == "local" ]]; then checkout="$PWD"; fi
+if [[ $now == "--head" ]]; then
+  sha="$(git rev-parse HEAD)"
+elif [[ $action == "build" ]]; then
   git fetch --quiet origin
   sha="$(git rev-parse origin/main)"
 fi
@@ -79,7 +100,7 @@ host_program() {
 # command there (Ubuntu's clear_console without a terminal) would otherwise replace the exit code.
 (
 set -euo pipefail
-action="$1" now="$2" sha="$3" origin_url="$4"
+action="$1" now="$2" sha="$3" origin_url="$4" checkout="${5:-}" built="${6:-}" modules="${7:-}"
 root="$HOME/paseo-fork"
 unit_dir="$HOME/.config/systemd/user/paseo.service.d"
 dropin="$unit_dir/fork.conf"
@@ -242,7 +263,7 @@ link() {
 switch() {
   case "$1" in
     nightly)
-      # The nightly waiter may wait for hours; the drop-in can be deleted by hand meanwhile.
+      # take_lock may have waited for another switch, such as one back to the npm daemon.
       [[ -f $dropin ]] || { say "nightly: the npm daemon runs here now; not switching"; return 0; }
       switch restart
       ;;
@@ -353,6 +374,89 @@ wait_then_switch() {
   switch "$what"
 }
 
+# Hardlinks node_modules into the fresh worktree $1 from the newest build with the same lockfile, if
+# there is one. That is safe between builds: npm ci deletes node_modules instead of writing into it,
+# and no build step writes there. A checkout's node_modules is never linked, since agents work in it.
+# $2 is a file the newest build must have.
+link_modules() {
+  local release="$1" needed="$2" from dir
+  local install=(package-lock.json patches scripts/postinstall-patches.mjs)
+  for from in $(ls -1dt "$root"/releases/*/ 2>/dev/null); do
+    from="${from%/}"
+    [[ $from != "$release" && -f $from/.fork-built && -e $from/$needed ]] || continue
+    git -C "$release" diff --quiet "$(basename "$from")" "$sha" -- "${install[@]}" 2>/dev/null || continue
+    for dir in "$from/node_modules" "$from"/packages/*/node_modules; do
+      [[ -d $dir && -d $(dirname "$release/${dir#"$from/"}") ]] || continue
+      cp -al "$dir" "$release/${dir#"$from/"}"
+    done
+    # fork-prepare rewrites this one in place, which would write through the hardlink.
+    rm -f "$release/node_modules/.fork-packages-stamp"
+    say "node_modules hardlinked from $(basename "$from")"
+    break
+  done
+}
+
+# Fills the fresh worktree $1 so fork-prepare.mjs finds its work done where nothing changed. Its
+# stamps hold hashes of what they were built from, so a wrong seed is only a slower build.
+seed_build() {
+  local release="$1" name
+  # A build GitHub made has only the daemon's packages, and no stamp.
+  link_modules "$release" node_modules/.fork-install-stamp
+  [[ -d $release/node_modules && -f $checkout/node_modules/.fork-packages-stamp ]] || return 0
+  # PACKAGES in fork-prepare.mjs.
+  for name in {highlight,protocol,client,relay,plugin,server,cli}/dist expo-two-way-audio/build; do
+    [[ -d $checkout/packages/$name ]] && cp -a "$checkout/packages/$name" "$release/packages/$name"
+  done
+  cp "$checkout/node_modules/.fork-packages-stamp" "$release/node_modules/"
+}
+
+# Makes the fresh worktree $1 a finished build out of the files GitHub built from the same commit.
+unpack_build() {
+  local release="$1"
+  say "unpacking $sha, built on GitHub"
+  local folder
+  if [[ -d $modules ]]; then
+    for folder in "$modules/node_modules" "$modules"/packages/*/node_modules; do
+      [[ -d $folder ]] && mv "$folder" "$release/${folder#"$modules/"}"
+    done
+  elif [[ -n $modules ]]; then
+    tar -xf "$modules" -C "$release"
+  else
+    link_modules "$release" node_modules
+    [[ -d $release/node_modules ]] || { say "no build here has the packages of $sha"; exit 1; }
+  fi
+  tar -xf "$built" -C "$release"
+  # The first program a switch runs from it.
+  "$(cli_of "$release")" --version
+}
+
+compile_build() {
+  local release="$1"
+  seed_build "$release"
+  say "building $sha (packages and the daemon's web app)"
+  (
+    cd "$release"
+    # The login PATH carries mise's global Node, whose npm can differ from the repo's pin (npm 12
+    # refuses the zod-aot tarball dependency). Each release is a fresh mise dir, so trust it and
+    # run under its pin. A host without mise builds with the login PATH's npm.
+    run=()
+    if command -v mise >/dev/null; then
+      mise trust --quiet "$release"
+      run=(mise exec --)
+    fi
+    # tsc in build:server runs out of heap under Node 22's default limit (Node 26's is larger).
+    export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144"
+    # The daemon never needs the Electron binary the desktop workspace downloads.
+    # ${run[@]+...}: an empty array under set -u is an error in bash before 4.4 (macOS bash 3.2).
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1 ${run[@]+"${run[@]}"} node scripts/fork-prepare.mjs
+    tmp="$(${run[@]+"${run[@]}"} node scripts/fork-metro-cache.mjs)"
+    # One big job at a time on the build host (fork-heavy.mjs); fork-prepare sees to its own turn.
+    turn=()
+    command -v heavy >/dev/null && turn=(heavy)
+    TMPDIR="$tmp" ${turn[@]+"${turn[@]}"} ${run[@]+"${run[@]}"} npm run build:daemon-web-ui -- --deps-built
+  ) >"$release.build.log" 2>&1 || { say "build failed; log: $release.build.log"; exit 1; }
+}
+
 case "$action" in
   build)
     command -v git >/dev/null && command -v node >/dev/null && command -v npm >/dev/null ||
@@ -361,7 +465,11 @@ case "$action" in
       { say "no systemd user unit paseo.service; install Paseo as a user service first"; exit 1; }
     mkdir -p "$root/releases"
     [[ -d $root/repo/.git ]] || git clone --quiet "$origin_url" "$root/repo"
-    git -C "$root/repo" fetch --quiet origin
+    if [[ $now == "--head" ]]; then
+      git -C "$root/repo" fetch --quiet "$checkout" HEAD
+    else
+      git -C "$root/repo" fetch --quiet origin
+    fi
     release="$root/releases/$sha"
     if [[ -f $release/.fork-built ]]; then
       say "$sha already built"
@@ -369,37 +477,24 @@ case "$action" in
       rm -rf "$release"
       git -C "$root/repo" worktree prune
       git -C "$root/repo" worktree add --quiet --detach "$release" "$sha"
-      say "building $sha (npm ci + build:server + build:plugin + build:daemon-web-ui; several minutes)"
-      (
-        cd "$release"
-        # The login PATH carries mise's global Node, whose npm can differ from the repo's pin (npm 12
-        # refuses the zod-aot tarball dependency). Each release is a fresh mise dir, so trust it and
-        # run under its pin. A host without mise builds with the login PATH's npm.
-        run=()
-        if command -v mise >/dev/null; then
-          mise trust --quiet "$release"
-          run=(mise exec --)
-        fi
-        # tsc in build:server runs out of heap under Node 22's default limit (Node 26's is larger).
-        export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=6144"
-        # The daemon never needs the Electron binary the desktop workspace downloads.
-        # ${run[@]+...}: an empty array under set -u is an error in bash before 4.4 (macOS bash 3.2).
-        ELECTRON_SKIP_BINARY_DOWNLOAD=1 ${run[@]+"${run[@]}"} npm ci --no-audit --no-fund
-        ${run[@]+"${run[@]}"} npm run build:server
-        ${run[@]+"${run[@]}"} npm run build:plugin
-        ${run[@]+"${run[@]}"} npm run build:daemon-web-ui
-      ) >"$release.build.log" 2>&1 || { say "build failed; log: $release.build.log"; exit 1; }
+      if [[ -n $built ]]; then unpack_build "$release"; else compile_build "$release"; fi
       touch "$release/.fork-built"
     fi
-    ln -sfn "$release" "$root/next"
-    # Keep current, previous and next; every other build only costs disk.
+    if [[ $now == "--head" ]]; then
+      say "built $sha; it becomes the next build once it is on fork main"
+    else
+      ln -sfn "$release" "$root/next"
+    fi
+    # Keep current, previous, next and this one; every other build only costs disk.
     for dir in "$root"/releases/*/; do
       dir="${dir%/}"
       case "$dir" in
-        "$(readlink "$root/current" 2>/dev/null)" | "$(readlink "$root/previous" 2>/dev/null)" | "$release") ;;
+        "$(readlink "$root/current" 2>/dev/null)" | "$(readlink "$root/previous" 2>/dev/null)" | \
+          "$(readlink "$root/next" 2>/dev/null)" | "$release") ;;
         *) git -C "$root/repo" worktree remove --force "$dir" 2>/dev/null || rm -rf "$dir"; rm -f "$dir.build.log" ;;
       esac
     done
+    [[ $now == "--head" ]] && exit 0
     if [[ "$(readlink "$root/current" 2>/dev/null)" == "$release" && -f $dropin ]]; then
       say "$sha is already the running build"
     else
@@ -441,14 +536,14 @@ case "$action" in
     user_units="$HOME/.config/systemd/user"
     if [[ $now == on ]]; then
       mkdir -p "$user_units"
-      # Oneshot with no start timeout: the waiter runs in this service until nothing is working.
-      # 143 is a newer restart request replacing this waiter (take_lock sends TERM). KillMode=process:
+      # Oneshot with no start timeout: the switch runs in this service. 143 is a newer request
+      # replacing it before it began (take_lock sends TERM). KillMode=process:
       # a stop of this service must not kill a switch halfway (the switch ignores TERM; a SIGKILL
       # after the stop timeout would skip the exit guard that starts the daemon again).
       cat >"$user_units/paseo-fork-nightly.service" <<'UNIT'
 # Written by the Paseo fork's scripts/fork-remote-daemon.sh ("nightly off" removes it).
 [Unit]
-Description=Paseo fork: switch to a waiting build once nothing is working
+Description=Paseo fork: switch to a waiting build, also while chats work
 [Service]
 Type=oneshot
 TimeoutStartSec=infinity
@@ -490,11 +585,15 @@ UNIT
       say "nightly: the npm daemon runs here; nothing to switch"
     elif [[ -z $next || $next == "$(readlink "$root/current" 2>/dev/null)" ]]; then
       say "nightly: no build waiting"
-    elif [[ -n "$(lock_holder)" ]]; then
-      say "nightly: a switch already waits (pid $(lock_holder))"
     else
-      say "nightly: $(basename "$next") waits"
-      wait_then_switch nightly
+      # Working chats do not hold this one back (owner, 2026-12-23): some chat always works, so a
+      # waiting switch would never come. It replaces that waiter. Restart recovery sends the chats it
+      # interrupts "Resume working.".
+      say "nightly: $(basename "$next") waits; switching now, working or not:"
+      { idle_check 2>&1 || true; } | sed 's/^/  /'
+      take_lock
+      trap '' TERM
+      switch nightly
     fi
     ;;
 esac
@@ -550,4 +649,4 @@ remote_dir='$HOME/paseo-fork/bin'
 # A login shell puts the host's node (mise, nvm) on PATH, the same way paseo.service starts the
 # daemon. ssh joins its arguments into one command line, so each one is quoted (an empty one would
 # otherwise vanish). The host has no credentials for the fork; it clones over public HTTPS.
-on_host "bash -l $remote_dir/fork-remote-daemon-host.sh $(printf '%q ' "$action" "$now" "$sha" "$origin_url")" </dev/null
+on_host "bash -l $remote_dir/fork-remote-daemon-host.sh $(printf '%q ' "$action" "$now" "$sha" "$origin_url" "$checkout" "$built" "$modules")" </dev/null

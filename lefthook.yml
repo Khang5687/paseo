@@ -12,4 +12,4 @@ pre-commit:
       glob: "*.{js,jsx,ts,tsx}"
       run: node scripts/fork-lint.mjs {staged_files}
     - name: typecheck
-      run: node scripts/fork-typecheck.mjs
+      run: node scripts/fork-typecheck.mjs --bail

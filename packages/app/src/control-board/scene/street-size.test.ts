@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  countsAsAskRoom,
   hasStreetRoom,
   keepOwnPick,
   nextStreetSize,
@@ -65,6 +66,35 @@ describe("streetHeightOver", () => {
       const view = 270 + half - street;
       expect(streetHeightOver({ street, view, needed: 340 }, room)).toBe(wanted);
     }
+  });
+});
+
+describe("countsAsAskRoom", () => {
+  const room = { height: 1050, tall: true };
+  const half = streetHeight("half", room);
+
+  /** Where the street ends up when each measure comes long after the first layouts. */
+  function settle(viewUnderHalf: number, needed: number): { street: number; view: number } {
+    let street = half;
+    for (;;) {
+      // What shows of the card is never less than nothing, however much is missing.
+      const view = Math.max(0, viewUnderHalf + half - street);
+      const ask = { street, view, needed };
+      const next = countsAsAskRoom(ask, 5_000) ? streetHeightOver(ask, room) : street;
+      if (next === street) return { street, view };
+      street = next;
+    }
+  }
+
+  it("goes on until the ask shows when the card started squeezed to nothing", () => {
+    const { street, view } = settle(-60, 90);
+    expect(view).toBeGreaterThanOrEqual(90);
+    expect(street).toBeGreaterThan(STREET_SMALL_HEIGHT);
+  });
+
+  it("leaves the street alone once the ask shows, whatever else grows later", () => {
+    expect(countsAsAskRoom({ street: half, view: 200, needed: 200 }, 5_000)).toBe(false);
+    expect(countsAsAskRoom({ street: half, view: 200, needed: 200 }, 100)).toBe(true);
   });
 });
 

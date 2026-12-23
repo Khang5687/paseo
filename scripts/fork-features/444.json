@@ -1,0 +1,5 @@
+{
+  "pr": 444,
+  "title": "perf(app): keep still sidebar rows out of every commit",
+  "tests": ["packages/app/src/styles/animated-transform.browser.test.tsx"]
+}

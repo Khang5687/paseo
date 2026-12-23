@@ -475,6 +475,17 @@ export const vi: TranslationResources = {
       question: "Bạn muốn tiếp tục thế nào?",
       proposedPlan: "Kế hoạch đề xuất",
     },
+    failure: {
+      stopped: "Agent đã dừng: {{reason}}",
+      retry: "Thử lại",
+      retryFailed: "Không gửi lại được tin nhắn",
+      showDetails: "Xem chi tiết",
+      hideDetails: "Ẩn chi tiết",
+    },
+    pictureNotFound: {
+      named: "Không tìm thấy ảnh: {{label}}",
+      unnamed: "Không tìm thấy ảnh",
+    },
   },
   agentPanel: {
     states: {
@@ -482,6 +493,7 @@ export const vi: TranslationResources = {
       failedToLoad: "Không tải được agent",
       reconnecting: "Đang kết nối lại",
       updating: "Đang cập nhật tin nhắn",
+      loadingReplySlow: "Đang tải câu trả lời. Kết nối chậm.",
       loadingAgent: "Đang tải agent",
       loadingHistory: "Đang tải lịch sử agent",
       timelineSyncFailed: "Không làm mới được lịch sử agent.",
@@ -3299,6 +3311,12 @@ export const vi: TranslationResources = {
     notLoaded: "{{label}} không nằm trong phần chat đã tải",
     copyAnswers: "Sao chép câu trả lời",
     copiedAnswers: "Đã sao chép",
+    draft: "Chưa viết xong, nên nút Gửi bỏ qua.",
+    useDraft: "Dùng",
+    sentWaiting: 'Bạn đã gửi: "{{text}}". Đang chờ agent.',
+    notConnected: "Chưa kết nối. Câu trả lời vẫn được giữ, hãy bấm Gửi lại.",
+    pillNotSent_one: "{{count}} câu trả lời chưa gửi",
+    pillNotSent_other: "{{count}} câu trả lời chưa gửi",
   },
   board: {
     title: "Bảng điều khiển",
@@ -3450,7 +3468,6 @@ export const vi: TranslationResources = {
     scriptEnded: "Script này đã xong. Nhật ký vẫn ở trong cuộc trò chuyện.",
     runCommand: "Chạy {{command}}",
     runAgain: "Chạy lại {{command}}",
-    commandsWaitingHere: "Đang chờ bạn chạy {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · trang dự án",
@@ -3494,7 +3511,7 @@ export const vi: TranslationResources = {
     heldReason: "Tạm hoãn: {{chat}} · {{count}} · {{reason}}",
     openChat: "Mở chat",
     answerInChat: "Câu hỏi nằm trong phản hồi. Mở chat để trả lời.",
-    commandsWaiting: "Đang chờ bạn chạy {{commands}}. Chạy ở mục Việc cần làm.",
+    commandsWaiting: "Đang chờ bạn: {{commands}}. Chạy ở mục Việc cần làm.",
     summary: "Đã trả lời {{answered}}/{{total}} · câu bỏ qua vẫn giữ lại",
     send_one: "Gửi {{count}} câu trả lời",
     send_other: "Gửi {{count}} câu trả lời",
@@ -3511,6 +3528,20 @@ export const vi: TranslationResources = {
       doneFailed: "Không đánh dấu xong được",
       runLabel: "Chạy {{command}}",
       ranFailed: "Đã chạy {{command}}, mã thoát {{code}}",
+      skip: "Bỏ qua",
+      skipLabel: "Bỏ qua {{commands}}",
+      skipTitle: "Bỏ qua {{commands}}?",
+      skipReason: "Lý do (không bắt buộc)",
+      skipToast: "Đã bỏ qua trên mọi thiết bị · đã báo chat",
+      skipFailed: "Không bỏ qua được",
+      unsaid: "Tác nhân không nói lệnh này làm gì",
+      runsOn: "Chạy trên {{host}}",
+      needsPassword: "cần mật khẩu của bạn",
+      showCommand: "Hiện lệnh",
+      hideCommand: "Ẩn lệnh",
+      older: "Cũ hơn ({{total}})",
+      daysOld: "{{total}} ngày trước",
+      more: "+{{total}} lệnh nữa",
       waitingPill: "Đang chờ bạn: {{commands}}",
       waitingTitle: "Đang chờ bạn",
     },
@@ -3531,7 +3562,10 @@ export const vi: TranslationResources = {
       more_other: "Còn {{count}} đang chờ",
       openChat: "Mở chat ›",
       send: "Gửi",
+      notConnected: "Chưa kết nối. Chưa gửi gì cả, hãy thử lại.",
     },
+    loading: "Đang tải các chat của bạn…",
+    hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu chat ở đó.",
   },
   subagents: {
     parent: {
@@ -3680,6 +3714,10 @@ export const vi: TranslationResources = {
     sentByAnotherAgent: "Gửi bởi agent khác",
     showMore: "Xem thêm",
     showLess: "Thu gọn",
+    messages: {
+      one: "{{count}} tin nhắn",
+      other: "{{count}} tin nhắn",
+    },
   },
   toolCallGroup: {
     thought: "Suy nghĩ",
@@ -3708,6 +3746,12 @@ export const vi: TranslationResources = {
       other: "đã gọi Paseo {{count}} lần",
     },
     and: "và",
+    state: {
+      running: "Đang chạy",
+      completed: "Xong",
+      failed: "Lỗi",
+      canceled: "Đã dừng",
+    },
   },
   renameModal: {
     rename: "Đổi tên",
@@ -3846,6 +3890,8 @@ export const vi: TranslationResources = {
     hide: "Ẩn",
     thisChat: "chat này",
     closeTopic: "Đóng chủ đề",
+    topicClosed: "Đã đóng chủ đề",
+    undoClose: "Hoàn tác",
     newTopic: "Chủ đề mới",
     meta: {
       new: "Chủ đề mới sẽ hỏi một bản sao của {{chat}}. Bản sao chỉ đọc, không thay đổi gì.",
@@ -4119,6 +4165,7 @@ export const vi: TranslationResources = {
     thisChat: "Chat này",
     workspace: "Workspace",
     tabsAndTools: "Tab và công cụ",
+    find: "Tìm trong chat này",
   },
   hiddenChats: {
     hide: "Ẩn khỏi agent",
@@ -4137,6 +4184,8 @@ export const vi: TranslationResources = {
     newChatSwitch: "Ẩn khỏi agent",
     newChatSwitchHint: "Agent không thể liệt kê, đọc hay nhắn cho nó.",
     draftsFailed: "Không thêm được các tin nhắn đang chờ vào chat này: {{message}}",
+    relayedBy: "Gửi bởi chat ẩn {{name}} của bạn",
+    relayedByUnknown: "Gửi bởi một chat ẩn",
   },
   spend: {
     title: "Chi phí",

@@ -10,20 +10,32 @@ or the first chip in the phone's chip row. Route: `/needs-you`
 A chat waits when its sidebar row is `needs_input`, the signature-color status (purple by default): a pending permission or
 question box, open ❓ questions ([docs/questions.md](questions.md)), a to-do that names a command
 for you to run ([docs/owner-todos.md](owner-todos.md)), or a reply that asks something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot reads, through
-`deriveEffectiveWorkspaceStatus`, so the page and the dots never disagree.
+`deriveEffectiveWorkspaceStatus`. One case differs: a chat that failed with questions or commands
+still open keeps its red dot, and waits here all the same.
 
 - Hidden (`background`) and archiving workspaces are left out.
 - The longest waiting chat comes first, by `statusEnteredAt`. A host that sends no time sorts last.
+- The chat you are answering keeps its place, and stays listed when its agent goes back to work.
+  You are answering it while the cursor is in one of its fields or a card holds words you have not
+  sent (`holdPlaces` and `useAnswerableChats`). It leaves once you send or empty the card. The
+  count does not include it while its agent works.
+- "Nothing is waiting" shows only when every connected host has sent its chats. Before that the
+  page says it is loading. A host that is away is named in a gray line, since its chats may be
+  missing.
+- Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
+  of its chat. A notification does the same; the sidebar opens a chat where he was reading it
+  (`packages/app/src/navigation/open-latest.ts`).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
 - Questions an agent put on hold are not cards and do not make a chat wait. Each chat that holds
   some gets one gray line at the bottom, "On hold: project › chat · 3 · reason", that opens the
   chat (`listHeldQuestionChats`; [docs/questions.md](questions.md#questions-on-hold)).
-- A chat waiting on command to-dos says "Waiting on you to run C19" in its section; you run it from
-  "Your to-dos", under the questions, which lists your own items from the end of every chat with
-  Run and Done. A to-do with a command counts in the number like a question; one without never
-  does ([docs/owner-todos.md](owner-todos.md)).
+- A chat waiting on command to-dos says "Waiting on you: " and what the command does in its section;
+  you run it from "Your to-dos", under the questions, which lists your own items from the end of
+  every chat with Run, Skip and Done. The ones no reply has listed for 7 days fold into "Older"
+  ([Old asks](owner-todos.md#old-asks)). A to-do with a command counts in the number like a question;
+  one without never does ([docs/owner-todos.md](owner-todos.md)).
 
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
 `model.test.ts` pins the order and the per-chat cards.
@@ -39,8 +51,9 @@ lives in `packages/app/src/needs-you/send-every-chat.ts`, shared with the
 
 Copy answers, left of Send, copies those lines without sending: each chat's lines under a header line with the chat's heading on the page (`project › chat`), in page order, a blank line between chats (`buildCopyAnswersText`). Questions stay open. Details in [docs/questions.md](questions.md#the-questions-bar).
 
-Half answers are the questions bar's: they save as you type and reach every device, so a card half
-answered on the phone shows the same on the desktop page.
+Half answers are the questions bar's: they save as you type and reach every device. A pick or
+finished words on the phone count on the desktop page too; words you left half-typed show there as
+a draft that Send skips ([docs/questions.md](questions.md#the-questions-bar)).
 
 Permission boxes answer on their own buttons, at once, as in the chat.
 
@@ -82,7 +95,8 @@ tablet or a browser window gets it too.
   (`chat-cards.tsx`), so an answer started in the column is there on the page and on the phone.
 - The chat you are reading is one line, since its questions are already in view. Send covers the
   cards the column shows, never the open chat's half answers.
-- Of your to-dos it lists only the ones with a command that a listed chat waits on. Plain to-dos,
+- Of your to-dos it lists only the ones with a command that a listed chat waits on, and
+  [old](owner-todos.md#old-asks) ones with a command in the closed group. Plain to-dos,
   plugin items and questions on hold stay on the page; the header's inbox button opens it.
 - A card's title opens that chat in the middle, and so does a row under Working.
 - Close hides it on this device until you press **Show beside chats** at the top of this page.

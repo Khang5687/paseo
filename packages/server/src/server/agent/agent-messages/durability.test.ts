@@ -2,7 +2,7 @@ import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, onTestFinished, test } from "vitest";
-import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { MessageStamp } from "./envelope.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import { AgentTurnStartRejectedError } from "../agent-prompt.js";
@@ -105,7 +105,7 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
     ids: readonly string[];
     behavior: string;
     prompt: AgentPromptInput;
-    authors: ReadonlyMap<string, UserMessageAuthor>;
+    authors: ReadonlyMap<string, MessageStamp>;
   }> = [];
   const withdrawn: string[] = [];
   const withdrawnEvents: Array<{ recipientId: string; id: string; reason: string }> = [];
@@ -271,6 +271,32 @@ test("people's queued messages keep their authors across a restart, and agents' 
   await second.tick();
   const authors = new Map(second.sent.flatMap((dispatch) => [...dispatch.authors]));
   expect(Object.fromEntries(authors)).toEqual({ "from-owner": owner, "from-alex": alex });
+  await second.delivery.close();
+});
+
+test("an owner relay goes out in a prompt of its own and keeps its hidden chat across a restart", async () => {
+  const home = await createHome();
+  const owner = { accountId: "owner", label: "Owner", avatarRevision: null };
+  const typed = { recipientId: "parent", author: owner };
+  const first = openDaemon(home, { running: true });
+  await first.delivery.enqueue({ ...typed, messageId: "before", text: "a" });
+  await queue(first.delivery, "relay", { source: { kind: "owner-relay", agentId: "coach" } });
+  await first.delivery.enqueue({ ...typed, messageId: "after", text: "b" });
+  await first.delivery.close();
+
+  const second = openDaemon(home, { running: true });
+  await second.delivery.start();
+  for (let turn = 0; turn < 3; turn++) {
+    await second.endTurn();
+    await second.tick();
+  }
+  expect(second.ids()).toEqual([["before"], ["relay"], ["after"]]);
+  expect(second.sent.map((dispatch) => Object.fromEntries(dispatch.authors))).toEqual([
+    { before: owner },
+    { relay: { relayedBy: "coach" } },
+    { after: owner },
+  ]);
+  expect(JSON.stringify(second.sent[1]!.prompt)).not.toContain("coach");
   await second.delivery.close();
 });
 

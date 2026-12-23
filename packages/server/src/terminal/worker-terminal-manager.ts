@@ -19,7 +19,10 @@ import type {
   TerminalSession,
 } from "./terminal.js";
 import { resolvePaseoCliExecutablePath } from "./paseo-cli-path.js";
-import type { CaptureTerminalLinesResult } from "./terminal-capture.js";
+import type {
+  CaptureTerminalLinesOptions,
+  CaptureTerminalLinesResult,
+} from "./terminal-capture.js";
 import { connectTerminalWorker, type TerminalWorkerConnection } from "./terminal-worker-client.js";
 import { launchTerminalWorker } from "./terminal-worker-launch.js";
 import { identifyTerminalWorker } from "./terminal-worker-ownership.js";
@@ -1004,7 +1007,7 @@ export function createWorkerTerminalManager(
 
     async captureTerminal(
       id: string,
-      options?: { start?: number; end?: number; stripAnsi?: boolean },
+      options?: CaptureTerminalLinesOptions,
     ): Promise<CaptureTerminalLinesResult> {
       return (await sendRequest({
         type: "captureTerminal",
@@ -1012,6 +1015,7 @@ export function createWorkerTerminalManager(
         ...(options?.start === undefined ? {} : { start: options.start }),
         ...(options?.end === undefined ? {} : { end: options.end }),
         ...(options?.stripAnsi === undefined ? {} : { stripAnsi: options.stripAnsi }),
+        ...(options?.joinWrapped === undefined ? {} : { joinWrapped: options.joinWrapped }),
       })) as CaptureTerminalLinesResult;
     },
 

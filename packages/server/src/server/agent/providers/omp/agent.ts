@@ -633,6 +633,14 @@ function isOmpSteerTransportFailure(error: unknown): boolean {
 // at most this many times per turn.
 const OMP_MAX_TURN_RECOVERIES = 2;
 
+/** A message sent to OMP whose echo has not come back yet. */
+interface OmpPendingClientMessage {
+  clientMessageId: string | null;
+  text: string;
+  /** A steer can outlive its turn: OMP runs what is left in its queue as a turn of its own. */
+  steer: "sent" | "taken" | null;
+}
+
 type OmpProcessExitEvent = Extract<OmpRuntimeEvent, { type: "process_exit" }>;
 
 // The chat gets plain words; the raw exit and stderr go to the daemon log.
@@ -900,8 +908,10 @@ export class OmpAgentSession implements AgentSession {
     onChange: () => this.publishBackgroundWork(),
   });
   private activeTurnId: string | null = null;
-  private readonly pendingClientMessages: Array<{ clientMessageId: string | null; text: string }> =
-    [];
+  // A run OMP starts by itself (background job result, subagent report, leftover steer) has no
+  // Paseo turn. This id names it, so the manager can steer it like a Paseo turn.
+  private autonomousTurnId: string | null = null;
+  private pendingClientMessages: OmpPendingClientMessage[] = [];
   private activeAssistantMessageId: string | null = null;
   private readonly activeAssistantContent = new MessageContentStream();
   private activeTurnTerminalAssistantMessage: OmpAgentMessage | null = null;
@@ -1211,6 +1221,7 @@ export class OmpAgentSession implements AgentSession {
     const turnId = randomUUID();
     this.live = true;
     this.activeTurnId = turnId;
+    this.autonomousTurnId = null;
     this.turnMeter.begin(Date.now());
     this.activeAssistantMessageId = null;
     this.activeAssistantContent.reset();
@@ -1228,6 +1239,10 @@ export class OmpAgentSession implements AgentSession {
     const payload = await convertPromptInput(prompt, { model: this.state.model });
     if (this.closed) throw new Error("OMP session is closed");
     if (this.activeTurnId !== turnId) return { turnId };
+    // A steer OMP took and never echoed is gone (Stop empties the queue).
+    this.pendingClientMessages = this.pendingClientMessages.filter(
+      (message) => message.steer === "sent",
+    );
     this.rememberClientMessage(options?.clientMessageId ?? null, payload.text);
     this.activeNoTurnPromptText = payload.text;
     this.usagePoller.startTurn();
@@ -1303,23 +1318,28 @@ export class OmpAgentSession implements AgentSession {
     prompt: AgentPromptInput,
     options: SteerActiveTurnOptions,
   ): Promise<SteerResult> {
-    if (this.closed || this.activeTurnId !== options.expectedTurnId)
+    if (this.closed || this.currentTurnIdForEvent() !== options.expectedTurnId)
       return { status: "unavailable" };
     const payload = await convertPromptInput(prompt, { model: this.state.model });
-    if (this.closed || this.activeTurnId !== options.expectedTurnId)
+    if (this.closed || this.currentTurnIdForEvent() !== options.expectedTurnId)
       return { status: "unavailable" };
     if (this.parseSlashCommandInput(payload.text)) return { status: "unavailable" };
     const submission = this.rememberClientMessage(options.clientMessageId ?? null, payload.text);
+    submission.steer = "sent";
     this.lastProviderActivityAt = Date.now();
     try {
       await this.runtimeSession.steer(payload.text, payload.images);
     } catch (error) {
       this.forgetClientMessage(submission);
       if (isOmpSteerTransportFailure(error)) throw error;
+      this.logger.warn({ err: error, turnId: options.expectedTurnId }, "OMP refused a steer");
       return { status: "unavailable" };
     }
-    if (this.closed || this.activeTurnId !== options.expectedTurnId)
-      return { status: "unavailable" };
+    submission.steer = "taken";
+    // A closed session took its queue with it.
+    if (this.closed) return { status: "unavailable" };
+    // OMP has the message even when the turn ended while it answered: an idle OMP starts its next
+    // run with it. "unavailable" here would get the same message sent a second time.
     if (options.clearPendingPermissions) {
       for (const requestId of this.pendingExtensionUiRequests.keys()) {
         await this.respondToPermission(requestId, {
@@ -1334,23 +1354,22 @@ export class OmpAgentSession implements AgentSession {
   private rememberClientMessage(
     clientMessageId: string | null,
     text: string,
-  ): {
-    clientMessageId: string | null;
-    text: string;
-  } {
-    const submission = { clientMessageId, text };
+  ): OmpPendingClientMessage {
+    const submission: OmpPendingClientMessage = { clientMessageId, text, steer: null };
     this.pendingClientMessages.push(submission);
     if (this.pendingClientMessages.length > 16) this.pendingClientMessages.shift();
     return submission;
   }
 
-  private forgetClientMessage(submission: { clientMessageId: string | null; text: string }): void {
+  private forgetClientMessage(submission: OmpPendingClientMessage): void {
     const index = this.pendingClientMessages.indexOf(submission);
     if (index >= 0) this.pendingClientMessages.splice(index, 1);
   }
 
-  private takeClientMessage(): { clientMessageId: string | null; text: string } | undefined {
-    return this.pendingClientMessages.shift();
+  /** The echoed message: the one with this text, else the oldest (OMP expands templates). */
+  private takeClientMessage(text?: string): OmpPendingClientMessage | undefined {
+    const index = this.pendingClientMessages.findIndex((message) => message.text === text);
+    return this.pendingClientMessages.splice(Math.max(index, 0), 1)[0];
   }
 
   subscribe(
@@ -1641,13 +1660,16 @@ export class OmpAgentSession implements AgentSession {
   }
 
   async interrupt(): Promise<void> {
-    const turnId = this.activeTurnId;
+    const turnId = this.currentTurnIdForEvent();
     const runtime = this.runtimeSession;
     await runtime.abort(
-      () => turnId !== null && this.activeTurnId === turnId && this.runtimeSession === runtime,
+      () =>
+        this.activeTurnId !== null &&
+        this.activeTurnId === turnId &&
+        this.runtimeSession === runtime,
     );
     this.clearPendingExtensionUiRequests();
-    if (turnId && this.activeTurnId === turnId) {
+    if (turnId && this.currentTurnIdForEvent() === turnId) {
       this.usagePoller.stopTurn();
       this.resetActiveTurn({ terminalizeWork: true });
       this.emit({
@@ -1745,6 +1767,7 @@ export class OmpAgentSession implements AgentSession {
     this.clearProviderSilenceWatchdog();
     this.awaitingToolResults = false;
     this.activeTurnId = null;
+    this.autonomousTurnId = null;
     this.activeAssistantMessageId = null;
     this.activeTurnTerminalAssistantMessage = null;
     this.turnEndMessages = null;
@@ -1752,7 +1775,7 @@ export class OmpAgentSession implements AgentSession {
     this.activeTurnStarted = false;
     this.outOfBandTurnStartAnnounced = false;
     this.activeTurnHasUserMessage = false;
-    this.pendingClientMessages.length = 0;
+    this.pendingClientMessages = this.pendingClientMessages.filter((message) => message.steer);
     this.turnMeter.reset();
     this.clearNoTurnBuffers();
     this.wakeExtensionUiWaiters();
@@ -1933,7 +1956,7 @@ export class OmpAgentSession implements AgentSession {
   }
 
   private currentTurnIdForEvent(): string | undefined {
-    return this.activeTurnId ?? undefined;
+    return this.activeTurnId ?? this.autonomousTurnId ?? undefined;
   }
 
   private scheduleNoTurnPromptCompletion(turnId: string): void {
@@ -2657,6 +2680,7 @@ export class OmpAgentSession implements AgentSession {
       this.flushActiveAssistantContent(undefined);
       this.activeAssistantMessageId = null;
       this.terminalizeActiveWork();
+      this.autonomousTurnId = null;
       this.subagentIndex.clear(this.runtimeSession);
       if (!stopped) {
         this.emit({
@@ -2824,7 +2848,12 @@ export class OmpAgentSession implements AgentSession {
         if (this.outOfBandTurnStartAnnounced) {
           this.outOfBandTurnStartAnnounced = false;
         } else {
-          this.emit({ type: "turn_started", provider: this.provider, turnId });
+          if (!this.activeTurnId) this.autonomousTurnId ??= `autonomous-${randomUUID()}`;
+          this.emit({
+            type: "turn_started",
+            provider: this.provider,
+            turnId: this.currentTurnIdForEvent(),
+          });
         }
         return;
       case "message_start":
@@ -3067,7 +3096,7 @@ export class OmpAgentSession implements AgentSession {
         }
         this.emittedUserMessageIds.add(resolvedMessageId);
       }
-      const clientMessageId = this.takeClientMessage()?.clientMessageId;
+      const clientMessageId = this.takeClientMessage(text)?.clientMessageId;
       this.emit({
         type: "timeline",
         provider: this.provider,

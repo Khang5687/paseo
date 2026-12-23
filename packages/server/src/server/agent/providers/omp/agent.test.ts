@@ -1402,8 +1402,7 @@ describe("OMP agent client and session", () => {
     expect(promptStarted).toEqual({ type: "turn_started", turnId: expect.any(String) });
     expect(promptCompleted).toEqual({ type: "turn_completed", turnId: promptStarted?.turnId });
 
-    // The job's result starts a run OMP owns. It is a turn of its own, with no Paseo turn id,
-    // so the agent manager tracks it as an autonomous run.
+    // The job's result starts a run OMP owns. It is a turn of its own, with its own id.
     const runtime = omp.runtime();
     runtime.state = { ...runtime.state, hasPendingAsyncWork: false, isSettled: true };
     runtime.emit({ type: "agent_start" });
@@ -1413,10 +1412,10 @@ describe("OMP agent client and session", () => {
     runtime.finishTurn();
     await waitForImmediate();
 
-    expect(omp.turnLifecycle().slice(2)).toEqual([
-      { type: "turn_started", turnId: undefined },
-      { type: "turn_completed", turnId: undefined },
-    ]);
+    const [ownStarted, ownCompleted] = omp.turnLifecycle().slice(2);
+    expect(ownStarted).toEqual({ type: "turn_started", turnId: expect.any(String) });
+    expect(ownStarted?.turnId).not.toBe(promptStarted?.turnId);
+    expect(ownCompleted).toEqual({ type: "turn_completed", turnId: ownStarted?.turnId });
     expect(omp.timeline()).toContainEqual(
       expect.objectContaining({
         type: "assistant_message",
@@ -1592,6 +1591,107 @@ describe("OMP agent client and session", () => {
       expect.objectContaining({ messageId: "native-first", clientMessageId: "client-first" }),
       expect.objectContaining({ messageId: "native-steer", clientMessageId: "client-steer" }),
     ]);
+  });
+
+  // Every order of: OMP answers the steer, the turn ends, OMP echoes the message. The echo comes
+  // in the turn that ran the message, a new one when the old turn is over.
+  test.each([
+    ["answer", "echo", "end"],
+    ["answer", "end", "echo"],
+    ["echo", "answer", "end"],
+    ["echo", "end", "answer"],
+    ["end", "answer", "echo"],
+    ["end", "echo", "answer"],
+  ] as const)(
+    "rule: a steer OMP took is accepted and shown once (%s, %s, %s)",
+    async (...order) => {
+      const omp = new OmpHarness();
+      await omp.start();
+      const session = omp.requireSession();
+      const { turnId } = await session.startTurn("first", { clientMessageId: "client-first" });
+      const runtime = omp.runtime();
+      runtime.beginTurn();
+      runtime.acceptPrompt("first", "native-first");
+      let answer = () => {};
+      runtime.steerAnswer = new Promise((resolve) => {
+        answer = resolve;
+      });
+      const steered = session.steerActiveTurn?.("look at this", {
+        expectedTurnId: turnId,
+        clientMessageId: "client-steer",
+      });
+      await vi.waitFor(() => expect(runtime.steerRequests).toHaveLength(1));
+
+      let ended = false;
+      const steps = {
+        answer: async () => {
+          answer();
+          await steered;
+        },
+        end: async () => {
+          runtime.finishTurn();
+          await vi.waitFor(() => expect(omp.completedTurnCount()).toBe(1));
+          ended = true;
+        },
+        echo: async () => {
+          if (ended) runtime.beginTurn();
+          runtime.acceptPrompt("look at this", "native-steer");
+        },
+      };
+      for (const step of order) await steps[step]();
+
+      await expect(steered).resolves.toEqual({ status: "accepted" });
+      expect(omp.timeline().filter((item) => item.type === "user_message")).toEqual([
+        expect.objectContaining({ messageId: "native-first", clientMessageId: "client-first" }),
+        expect.objectContaining({ messageId: "native-steer", clientMessageId: "client-steer" }),
+      ]);
+    },
+  );
+
+  test("reports a steer as not taken when the session closed under it", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    const session = omp.requireSession();
+    const { turnId } = await session.startTurn("first");
+    const runtime = omp.runtime();
+    let answer = () => {};
+    runtime.steerAnswer = new Promise((resolve) => {
+      answer = resolve;
+    });
+    const steered = session.steerActiveTurn?.("too late", { expectedTurnId: turnId });
+    await vi.waitFor(() => expect(runtime.steerRequests).toHaveLength(1));
+    await session.close();
+    answer();
+    await expect(steered).resolves.toEqual({ status: "unavailable" });
+  });
+
+  test("a run OMP started by itself takes a steer until it ends or is stopped", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    const session = omp.requireSession();
+    const runtime = omp.runtime();
+    const startedTurnIds = () =>
+      omp.turnLifecycle().flatMap((event) => (event.type === "turn_started" ? event.turnId : []));
+
+    runtime.beginTurn();
+    // Each model step starts a "turn" in OMP; the run keeps one id in Paseo.
+    runtime.beginTurn();
+    const [first, sameRun] = startedTurnIds();
+    expect(first).toEqual(expect.any(String));
+    expect(sameRun).toBe(first);
+    const steer = (expectedTurnId: string) => session.steerActiveTurn?.("news", { expectedTurnId });
+    await expect(steer(first!)).resolves.toEqual({ status: "accepted" });
+    runtime.finishTurn();
+    await vi.waitFor(() => expect(omp.completedTurnCount()).toBe(1));
+    await expect(steer(first!)).resolves.toEqual({ status: "unavailable" });
+
+    runtime.beginTurn();
+    const second = startedTurnIds().at(-1)!;
+    expect(second).not.toBe(first);
+    await omp.interrupt();
+    await expect(steer(second)).resolves.toEqual({ status: "unavailable" });
+    expect(omp.turnLifecycle().at(-1)).toEqual({ type: "turn_canceled", turnId: second });
+    expect(runtime.steerRequests).toHaveLength(1);
   });
 
   test("reports a rejected steer as unavailable", async () => {

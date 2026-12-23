@@ -5,6 +5,7 @@ import { sendPromptToAgent, unarchiveAgentState } from "./agent/agent-prompt.js"
 import { createChangeRequestWatches } from "./agent/change-request-watches/index.js";
 import { createAgentView } from "./hidden-chats/agent-view.js";
 import { createIdleRuntimeCleanup } from "./agent/idle-runtime-cleanup/index.js";
+import { startOwnerTodoFold } from "./agent/owner-todo-fold.js";
 import {
   agentSubscriptionsSchema,
   createAgentSubscriptions,
@@ -1792,7 +1793,7 @@ async function assemblePaseoDaemon({
     if (!wsServer) return;
     await wsServer.toolHosts(OWNER_PERMISSIONS).use(ref.serverId, (client) =>
       client.askAgent(ref.agentId, "", {
-        askerAgentId: ref.askerId,
+        askerAgentId: ref.askerIdThere,
         threadId: ref.threadId,
         threadAction: "close",
       }),
@@ -2003,6 +2004,11 @@ async function assemblePaseoDaemon({
     isProtected: (agentId) =>
       agentSubscriptions.hasPendingForCaller(agentId) ||
       (wsServer?.agentMessages.hasPending(agentId) ?? false),
+    logger,
+  });
+
+  const stopOwnerTodoFold = startOwnerTodoFold({
+    fold: () => agentManager.foldOldOwnerTodos(),
     logger,
   });
 
@@ -2704,6 +2710,7 @@ async function assemblePaseoDaemon({
       await hubRelationships.stop();
       workspaceReconciliation.dispose();
       scriptHealthMonitor.stop();
+      stopOwnerTodoFold();
       unsubscribeIdleRuntimeCleanup();
       await idleRuntimeCleanup.close();
       await messageSearch?.close();

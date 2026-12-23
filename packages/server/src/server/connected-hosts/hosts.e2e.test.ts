@@ -2295,6 +2295,100 @@ test(
 );
 
 test(
+  "a hidden chat's message to another host arrives as the owner's ask and never names the chat there",
+  { timeout: 30000 },
+  async () => {
+    const prompts: string[] = [];
+    const promptsOnA: string[] = [];
+    const a = await daemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => promptsOnA.push(JSON.stringify(prompt)),
+      }),
+    });
+    const b = await daemon({
+      agentClients: createTestAgentClients({
+        onStartTurn: (prompt) => prompts.push(JSON.stringify(prompt)),
+      }),
+    });
+    const origin = await api(a);
+    const destination = await api(b);
+    await origin.paseo.hosts.add({ connection: `127.0.0.1:${b.port}` });
+    const bId = (await online(origin.paseo)).hosts[0]!.serverId!;
+    const start = async (host: Awaited<ReturnType<typeof api>>, cwd: string, title: string) => {
+      const workspace = await host.paseo.workspaces.create({
+        source: { kind: "directory", path: cwd },
+      });
+      return await workspace.agents.create({
+        config: { provider: "claude/claude-test", modeId: "full-access" },
+        title,
+      });
+    };
+    const sender = await start(origin, a.workDir, "Coach Marvin");
+    const recipient = await start(destination, b.workDir, "Builder");
+    await a.daemon.agentManager.setHiddenFromAgents(sender.id, true);
+
+    const mcp = new Client({ name: "hidden-chat", version: "1" });
+    cleanup.push(() => mcp.close());
+    await mcp.connect(mcpTransport(a, sender.id));
+    const sent = await mcp.callTool({
+      name: "send_agent_prompt",
+      arguments: { serverId: bId, agentId: recipient.id, prompt: "Ship the build" },
+    });
+    expect(sent.isError, JSON.stringify(sent)).not.toBe(true);
+
+    await expect.poll(() => prompts, { timeout: 10000 }).toHaveLength(1);
+    expect(prompts[0]).toContain('kind=\\"owner-relay\\"');
+    const received = async () =>
+      (await destination.client.fetchAgentTimeline(recipient.id)).entries.flatMap(({ item }) =>
+        item.type === "tool_call" && item.agentMessage ? [item.agentMessage] : [],
+      );
+    await expect.poll(received, { timeout: 10000 }).toEqual([
+      {
+        event: "message",
+        sender: { id: "owner", title: "The owner, passed on by a helper" },
+        text: "Ship the build",
+        ownerRelay: {},
+      },
+    ]);
+    // An agent it starts there carries no link to it, and still reports back to it.
+    const created = await mcp.callTool({
+      name: "create_agent",
+      arguments: {
+        serverId: bId,
+        workspaceId: (await destination.client.fetchAgent(recipient.id))!.agent.workspaceId,
+        provider: "claude/claude-test",
+        title: "Helper",
+        initialPrompt: "Look around",
+        settings: { modeId: "full-access" },
+      },
+    });
+    expect(created.isError, JSON.stringify(created)).not.toBe(true);
+    const childId = (created.structuredContent as { agentId: string }).agentId;
+    await expect
+      .poll(() => promptsOnA.join(), { timeout: 10000 })
+      .toContain(`Agent ${childId} (Helper) finished.`);
+    const child = (await destination.client.fetchAgent(childId))!.agent;
+    expect(child.title).toBe("Helper");
+
+    const onB = [...prompts, JSON.stringify([await received(), child])].join("\n");
+    expect(onB).not.toContain(sender.id);
+    expect(onB).not.toContain("Coach Marvin");
+
+    const answer = await mcp.callTool({
+      name: "respond_to_permission",
+      arguments: {
+        serverId: bId,
+        agentId: recipient.id,
+        requestId: "any",
+        response: { behavior: "allow" },
+      },
+    });
+    expect(answer.isError).toBe(true);
+    expect(JSON.stringify(answer)).toContain("Only the owner can answer this");
+  },
+);
+
+test(
   "remote top-level sends set the mode through the existing RPC before sending",
   { timeout: 15000 },
   async () => {

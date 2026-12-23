@@ -28,6 +28,8 @@ export interface NavigateToWorkspaceInput {
   pin?: boolean;
   placement?: WorkspaceTabPlacement;
   asTab?: boolean;
+  /** Opened for what came in the chat: it shows its end, not where it was being read. */
+  latest?: boolean;
 }
 
 export interface NavigateToWorkspaceDeps extends PrepareWorkspaceTabDeps {

@@ -185,8 +185,19 @@ export function BoardQuestionCard({
     [boxKey, closed, saveWords, setEditing, type],
   );
   const handleSet = useCallback(() => {
-    if (answered) afterTyping(() => setEditing(false));
-  }, [answered, setEditing]);
+    if (answered) {
+      afterTyping(() => setEditing(false));
+      return;
+    }
+    // Words left half-typed on another screen are a draft: Set finishes the ones he sees here.
+    const { typedIn } = useBoardPlace.getState();
+    const words = typedIn?.key === boxKey ? typedIn.words : fieldText;
+    if (closed || !words.trim()) return;
+    afterTyping(() => {
+      saveWords(words);
+      setEditing(false);
+    });
+  }, [answered, boxKey, closed, fieldText, saveWords, setEditing]);
   const handleChange = useCallback(() => setEditing(true), [setEditing]);
   const tag = question.label ?? "?";
   const testId = `board-question-${question.id}`;

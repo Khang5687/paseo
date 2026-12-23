@@ -1,6 +1,7 @@
-import type { UploadedImage, UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type { QueuedProviderSwitch } from "@getpaseo/protocol/messages";
 import type { Logger } from "pino";
+import type { MessageStamp } from "./agent-messages/index.js";
 import {
   AgentAlreadyOnProviderError,
   AgentProviderSwitchStartError,
@@ -24,8 +25,8 @@ export interface ProviderSwitchTurn {
   providerSwitch: QueuedProviderSwitch;
   prompt: AgentPromptInput;
   uploadedImages?: readonly UploadedImage[];
-  /** The account behind the prompt, keyed by its message id. */
-  authorsByMessageId?: ReadonlyMap<string, UserMessageAuthor>;
+  /** Who is behind the prompt, keyed by its message id. */
+  authorsByMessageId?: ReadonlyMap<string, MessageStamp>;
   messageId: string;
   /** Cut a running turn for the switch. Otherwise the switch is rejected while one runs. */
   interruptRunning?: boolean;

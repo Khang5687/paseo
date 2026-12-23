@@ -3,6 +3,15 @@ import {
   AgentTurnBusyError,
   AgentTurnChangedError,
 } from "../agent-prompt.js";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  nat,
+  uniqueArray,
+} from "fast-check";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,6 +23,7 @@ import {
   parseAgentMessages,
   type AgentMessageQueueStore,
 } from "./index.js";
+import type { SteerReport } from "./delivery.js";
 import type { AgentPromptInput } from "../agent-sdk-types.js";
 
 function createClock() {
@@ -351,6 +361,74 @@ test("batches retain each sender's attachment context and image order", async ()
         .join("\n"),
     )?.map((message) => message.source?.agentId),
   ).toEqual(["one", "two"]);
+});
+
+test("rule: a message that waited in the queue still says which file each [File #N] in my words is", async () => {
+  const files = uniqueArray(
+    constantFrom("notes.md", "a b.png.txt", "ảnh.pdf", "x.csv", "run.log"),
+    {
+      minLength: 1,
+      maxLength: 5,
+    },
+  );
+  const pickOrder = array(nat(), { minLength: 5, maxLength: 5 });
+  await assertProperty(
+    asyncProperty(files, pickOrder, nat({ max: 5 }), boolean(), async (names, keys, named, now) => {
+      const prompts: AgentPromptInput[] = [];
+      const clock = createClock();
+      const delivery = createAgentMessageDelivery({
+        store: createMemoryAgentMessageQueueStore(),
+        schedule: clock.schedule,
+        dispatch: async (request) => {
+          prompts.push(request.prompt);
+          return "turn_started";
+        },
+        onError: (error) => {
+          throw error;
+        },
+      });
+      const attachments = names.map((fileName, index) => ({
+        type: "uploaded_file" as const,
+        id: `upload-${index}`,
+        fileName,
+        mimeType: "text/plain",
+        size: 12,
+        path: `/uploads/${index}/${fileName}`,
+      }));
+      // He names some of the files, in any order; the label counts in the order he wrote them.
+      const attachmentRefs = names
+        .map((_, index) => index)
+        .sort((a, b) => keys[a] - keys[b] || a - b)
+        .slice(0, named)
+        .map((attachmentIndex, index) => ({ label: `File #${index + 1}`, attachmentIndex }));
+      const words = ["Compare", ...attachmentRefs.map(({ label }) => `[${label}]`)].join(" ");
+      const queued = await delivery.enqueue({
+        recipientId: "agent",
+        messageId: "labelled",
+        text: words,
+        attachments,
+        attachmentRefs,
+        activeTurnBehavior: now ? "steer" : "queue",
+      });
+      clock.advance(2000);
+      await queued.dispatched;
+      await delivery.close();
+
+      expect(prompts).toHaveLength(1);
+      const blocks = prompts[0] as Exclude<AgentPromptInput, string>;
+      const texts = blocks.flatMap((block) => (block.type === "text" ? [block.text] : []));
+      expect(texts).toEqual(
+        expect.arrayContaining([
+          words,
+          ...attachmentRefs.map(
+            ({ label, attachmentIndex }) => `[${label}]: ${attachments[attachmentIndex].path}`,
+          ),
+        ]),
+      );
+      // The other files go along as they are, and none goes twice.
+      expect(blocks).toHaveLength(1 + attachments.length);
+    }),
+  );
 });
 
 test("a queued message keeps its inline attachment labels when it is dispatched", async () => {
@@ -3643,6 +3721,139 @@ test("a non-steering provider keeps agent and finish steers queued until turn en
     { ids: ["finish-acp"], behavior: "steer", idleOnly: true, mode: undefined },
   ]);
   await recipient.delivery.close();
+});
+
+function createRefusingTurn(options: { canSteer?: boolean } = {}) {
+  const clock = createClock();
+  const turn = { running: true, refuses: true };
+  const reports: SteerReport[] = [];
+  const attempts: string[] = [];
+  let stop!: (recipientId: string) => void;
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => turn.running,
+    canSteer: () => options.canSteer ?? true,
+    onStop: (listener) => {
+      stop = listener;
+      return () => {};
+    },
+    dispatch: async (request) => {
+      attempts.push(request.messageIds.join(","));
+      if (turn.running && turn.refuses) throw new AgentTurnBusyError("compacting");
+      if (!request.admit()) throw new Error("not admitted");
+      return turn.running ? "steered" : "turn_started";
+    },
+    onSteer: (report) => reports.push(report),
+    onError: (error) => {
+      throw error;
+    },
+  });
+  return {
+    clock,
+    turn,
+    reports,
+    attempts,
+    delivery,
+    stop: () => stop("parent"),
+    settle: () => new Promise<void>((resolve) => setImmediate(resolve)),
+    finish: () =>
+      delivery.enqueue({
+        recipientId: "parent",
+        messageId: "finish",
+        source: { kind: "agent-notification", agentId: "worker", event: "finished" },
+        text: "Worker finished",
+        activeTurnBehavior: "steer",
+      }),
+  };
+}
+
+test("a steer the running turn refused is offered again while that turn runs", async () => {
+  const { clock, turn, reports, attempts, delivery, settle, finish } = createRefusingTurn();
+  const receipt = await finish();
+  clock.advance(2000);
+  await settle();
+  expect(attempts).toEqual(["finish"]);
+  expect(reports).toEqual([
+    {
+      outcome: "deferred",
+      recipientId: "parent",
+      messageIds: ["finish"],
+      reason: "the running turn did not take it (compacting)",
+    },
+  ]);
+
+  // Refused again: no second report, and the next offer waits twice as long.
+  clock.advance(5000);
+  await settle();
+  expect(attempts).toHaveLength(2);
+  clock.advance(9000);
+  await settle();
+  expect(attempts).toHaveLength(2);
+  expect(reports).toHaveLength(1);
+
+  turn.refuses = false;
+  clock.advance(1000);
+  await expect(receipt.dispatched).resolves.toBe("steered");
+  expect(attempts).toHaveLength(3);
+  expect(reports.at(-1)).toEqual({
+    outcome: "delivered_late",
+    recipientId: "parent",
+    messageIds: ["finish"],
+    disposition: "steered",
+    waitedMs: expect.any(Number),
+  });
+  await delivery.close();
+});
+
+test("a refused steer goes out once when the turn ends before the next offer", async () => {
+  const { clock, turn, reports, attempts, delivery, settle, finish } = createRefusingTurn();
+  const receipt = await finish();
+  clock.advance(2000);
+  await settle();
+  turn.running = false;
+  delivery.notifyTurnEnded("parent");
+  await expect(receipt.dispatched).resolves.toBe("turn_started");
+  clock.advance(60_000);
+  await settle();
+  expect(attempts).toEqual(["finish", "finish"]);
+  expect(reports.map((report) => report.outcome)).toEqual(["deferred", "delivered_late"]);
+  await delivery.close();
+});
+
+test("a Stop ends the offers of a refused steer", async () => {
+  const { clock, turn, attempts, delivery, settle, stop, finish } = createRefusingTurn();
+  await finish();
+  clock.advance(2000);
+  await settle();
+  stop();
+  turn.refuses = false;
+  clock.advance(60_000);
+  await settle();
+  expect(attempts).toEqual(["finish"]);
+  expect(await delivery.list("parent")).toMatchObject({ held: true, items: [{ id: "finish" }] });
+  await delivery.close();
+});
+
+test("a steer to a provider without steering says why it waits, once", async () => {
+  const { clock, reports, attempts, delivery, settle, finish } = createRefusingTurn({
+    canSteer: false,
+  });
+  await finish();
+  for (let poll = 0; poll < 5; poll++) {
+    clock.advance(2000);
+    await settle();
+  }
+  expect(attempts).toEqual([]);
+  expect(reports).toEqual([
+    {
+      outcome: "deferred",
+      recipientId: "parent",
+      messageIds: ["finish"],
+      reason: "the provider cannot take a message into a running turn",
+    },
+  ]);
+  await delivery.close();
 });
 
 test("deliver preserves queued batches across AgentTurnBusyError on steer and transient AbortError / RPC errors", async () => {

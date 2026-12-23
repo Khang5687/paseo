@@ -1,12 +1,14 @@
 import { z } from "zod";
 
 // Fork-only (Khang5687/paseo): chats hidden from agents. A hidden chat is out of sight of every
-// agent (agent tools, the CLI, agent-home's scripts); the owner still sees it in the app. A hidden
-// chat's message to a visible chat never reaches that chat's agent: it waits as an owner draft
-// in that chat's message box until the owner sends it. Gate every request on
-// `server_info.features.hiddenChats`; upstream daemons never send it. See docs/hidden-chats.md.
+// agent (agent tools, the CLI, agent-home's scripts); the owner still sees it in the app. Gate every
+// request on `server_info.features.hiddenChats`; upstream daemons never send it. See
+// docs/hidden-chats.md.
 
-/** Text a hidden chat left for the owner to send to this chat. Oldest first on the agent. */
+/**
+ * COMPAT(ownerDrafts): no longer written since 2026-12-23, remove after 2027-06-23. Text a hidden
+ * chat left for the owner to send to this chat, before hidden chats could send. Oldest first.
+ */
 export const AgentOwnerDraftSchema = z.object({
   id: z.string(),
   text: z.string(),

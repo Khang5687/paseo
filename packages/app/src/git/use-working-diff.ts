@@ -10,11 +10,14 @@ import {
   useReviewFeedback,
 } from "@/review";
 import { useSessionStore } from "@/stores/session-store";
+import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 import { diffEntryHeaders } from "./diff-snapshot";
 import { useCheckoutDiffQuery } from "@/git/use-diff-query";
 import { useCheckoutStatusQuery } from "@/git/use-status-query";
 import { useWorkingDiffComparison } from "@/git/working-diff-comparison";
 import type { WorkspaceRef } from "@/workspace/ref";
+
+const NO_FILES: ParsedDiffFile[] = [];
 
 interface UseWorkingDiffOptions {
   workspace: WorkspaceRef;
@@ -94,7 +97,8 @@ export function useWorkingDiff({
   const reviewActions = useInlineReviewController({ reviewDraftKey, presentation });
   const reviewAttachment = useReviewAttachmentSnapshot({
     key: reviewDraftKey,
-    diffFiles: files,
+    // A comment on a file that has yet to arrive must not be quoted without its lines.
+    diffFiles: isDiffLoading ? NO_FILES : files,
     cwd,
     mode: diffMode,
     baseRef,

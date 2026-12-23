@@ -1,0 +1,17 @@
+{
+  "pr": 438,
+  "title": "test: rules that keep old question, voice and sidebar bugs from coming back",
+  "tests": [
+    "packages/protocol/src/agent-state-bucket.test.ts",
+    "packages/server/src/server/workspace-directory.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
+    "packages/server/src/server/session/voice/voice-turn-controller.test.ts",
+    "packages/server/src/server/session/voice/send-gate.test.ts",
+    "packages/server/src/server/speech/providers/local/sherpa/sherpa-parakeet-stt.test.ts",
+    "packages/app/src/composer/input/state.test.ts",
+    "packages/app/src/composer/draft/create-flow.test.ts",
+    "packages/app/src/questions/answer-message.test.ts",
+    "packages/app/src/runtime/replica-cache/index.test.ts"
+  ]
+}

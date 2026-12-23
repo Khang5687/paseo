@@ -34,7 +34,7 @@ function navigateFromNotification(route: string): void {
 
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
-  openAgent: (target) => navigateToAgent({ ...target, pin: true }),
+  openAgent: (target) => navigateToAgent({ ...target, pin: true, latest: true }),
   pauseAgent: async ({ serverId, agentId }) => {
     const client = getHostRuntimeStore().getClient(serverId);
     if (!client) throw new Error(`No connection to ${serverId}`);
@@ -49,7 +49,7 @@ const notificationRouter = createNotificationOpenRouter({
   openPlugin: (target) =>
     openPluginNotification(target, {
       registry: pluginRegistry,
-      openAgent: (agentTarget) => navigateToAgent({ ...agentTarget, pin: true }),
+      openAgent: (agentTarget) => navigateToAgent({ ...agentTarget, pin: true, latest: true }),
       openWorkspace: (workspaceTarget) => navigateToWorkspace(workspaceTarget),
       openRoute: navigateFromNotification,
       isHostRegistered: (targetServerId) =>

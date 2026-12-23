@@ -218,6 +218,40 @@ test("a retained chat preserves an intentional reading position", async ({ page 
   }
 });
 
+test("the chat opens where he was reading after the app starts again", async ({ page }) => {
+  test.setTimeout(240_000);
+  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
+
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentTimeline(page, longChat);
+    await expectTimelinePromptVisible(page, longChat.newestPrompt);
+    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+    const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
+    const readPrompt = await timeline.evaluate((root) => {
+      const top = root.getBoundingClientRect().top;
+      const messages = [...root.querySelectorAll('[data-testid="user-message"]')];
+      return messages.find((message) => message.getBoundingClientRect().top >= top)?.textContent;
+    });
+    expect(readPrompt).toBeTruthy();
+    // The place is kept a moment after the scroll rests.
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
+      .toContain(longChat.agentId);
+
+    await page.reload();
+
+    await expect(
+      timeline.getByTestId("user-message").filter({ hasText: readPrompt! }),
+    ).toBeInViewport({ timeout: 60_000 });
+    await expect
+      .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
+      .toBeGreaterThan(300);
+  } finally {
+    await longChat.cleanup();
+  }
+});
+
 test("editing keys in an embedded question keep output following", async ({ page }) => {
   test.setTimeout(240_000);
   const longChat = await seedLongMockAgentTimeline({ turns: 30 });

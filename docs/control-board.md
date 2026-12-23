@@ -23,7 +23,8 @@ The board keeps four promises; every part below follows them:
 ## What is on it
 
 - **Big area.** The chat in focus: its crumb, host, question lamps, how long it has waited, its
-  permission boxes, the commands sentence, or the "asks in its reply" line with a lit Open chat.
+  permission boxes, its [commands](#act-where-the-wait-is), or the "asks in its reply" line with a
+  lit Open chat.
   Then one card per open ❓ question: the agent's pick on a lit Take pick key, or your own words
   and Set. An answered card folds to one green line with Change.
 - **Footer of the big area.** All picks (this chat), All picks, all chats (a 1 s hold, so a brush
@@ -173,9 +174,21 @@ failed ones. The READY count opens all of them.
 
 ## Act where the wait is
 
-A chat in focus that waits only on commands (no question, no permission) shows each command as a
-big Run key under its crumb (`bigRunCommands` in `todos.ts`). Run opens the same Run card as To do;
-a command whose last run failed shows Run again. The running script on the strip is a key: it
+A chat in focus that waits only on commands (no question, no permission) shows each to-do as a card
+under its crumb (`CommandCard`, `bigCommandTodos` in `todos.ts`): the item's sentence in full, then
+its [steps](owner-todos.md#what-a-command-is-for) with what each does, its machine and "needs your
+password", then Skip and Done. A C-number alone says nothing, so it is only in the small line.
+
+- **One lit key in the big area:** Run on the first step not run yet, over all the chat's to-dos.
+  Every other key is quiet and works. The street gives that step its room, as it does a question.
+- **No words from the agent:** the step shows the command's first line, Open chat is lit and Run is
+  quiet. With the chat already beside the card it is Show command. The board does this also for asks
+  older than titles, where Needs you lights Run: here he decides without the chat in sight.
+- **A step that ran** shows a tick, and one whose last run failed shows Run again.
+- **Skip opens in place of the steps**, so its reasons are in sight on a short card. While it is
+  open the Skip key reads Cancel and Done is gone, in the To do block too.
+
+Run opens the same Run card as To do. The running script on the strip is a key: it
 opens the script's log in the big area (progress, start time, summary, log path and the last
 output). A script that ends while open says so instead of closing. No Stop key here either.
 
@@ -207,10 +220,13 @@ a script from its chat.
 
 ## To do
 
-The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first. A row has
-the item, its host and chat, the first command's first line, and Run keys, one per command. Run
-keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
-that ticks a row off. Done is always there.
+The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
+[old](owner-todos.md#old-asks) ones last, in a closed "Older (4)" group that the block's number
+leaves out and the big area never shows. A row has the item, its host and chat, what the next
+command does, and its keys in one line: beside the text where there is room (a tall iPad), else
+under it. Run on the next step is lit once the agent said what it does. Run keys show only for hosts with `features.ownerTodoCommands`, since only they take the run report
+that ticks a row off. Skip shows on rows that name a command and opens its reasons
+[inside the row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card in the big area (`TodoRunView`); its output streams there. A
 clean run ticks the row off on every device and the big area goes back to the round. A run that
@@ -311,7 +327,8 @@ the handle or the size key; half is the first size (40 % of the room, 35 % in a 
 small or half is kept on the device. When a question comes up under half, the street gives up what
 the first card to answer needs to show its keys, never less than small (`scene/ask-room.ts` measures
 it). It does that once for each question, so nothing moves while you read; a turned window measures
-again. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
+again, and so does a card whose key is still cut off, since one squeezed to nothing cannot tell how
+much is missing. A size you pick while chats wait stays until none waits or you leave the board. A phone has a
 strip and full. The street goes small by itself while answers wait for SEND, a chat is open beside
 the question, or you draw on a picture, and comes back after. A size you pick during that stays.
 Android's Back and Escape take the full street to the size it had before (`step-back.ts`); the next
@@ -323,6 +340,8 @@ its side), the street is not there at all.
 **Camera.** `wideView` in `street.js`. A street much wider than it is high looks from closer, down
 to where the first floors fill it, and centers on the shops with a project as long as all of them
 fit. The frame stops where the houses stop. With more projects it steps back until they fit.
+The rain is sized to the frame (`uLens`), so it reaches both sides in a wide window too. Check it at
+1180x330, zoomed all the way out, with the 5 hour limit over 50 %.
 
 **Graphics.** High, Medium and Low differ in resolution, mirror, blur and light. Auto
 (`scene/runtime/auto.js`) starts at Medium and moves on measured frames; when Low is still too slow
@@ -331,8 +350,9 @@ that verdict from Auto, or a page that died 3 times in 2 minutes leaves the boar
 were Off, until you pick a level or the app restarts. Off never loads the page.
 
 **What it costs.** Hidden, it draws nothing. After 2 minutes with no touch and no news it draws at
-most 30 frames a second. On a GPU made of software, with a level you picked, it draws 2, or the
-board's own keys would stop answering. Reduce Motion stops the moving camera whatever the setting says.
+most 30 frames a second. On a GPU made of software, with a level you picked, it draws 2, and
+after a frame that held the screen up it rests three times as long, or the board's own keys would
+stop answering. Reduce Motion stops the moving camera whatever the setting says.
 
 **Where the web view lives.** `control-board/scene/scene-host.tsx`, mounted once in
 `app/_layout.tsx` right after the workspace chrome. The board unmounts whenever another screen
@@ -397,8 +417,9 @@ from it.
   host's reason on its card, in Next up and on the phone's bar; a READY row's reply does the same.
   The next SEND clears the note (`sendFailures` in `place-store.ts`).
 - **Half answers are shared.** The board writes the same half answer as Needs you and the chat's
-  cards. Type on the board and Needs you shows it; the reverse too. Files stay on Needs you and in
-  the chat: board cards have no attach.
+  cards. Type on the board and Needs you shows it; the reverse too. Words left half-typed elsewhere
+  are a [draft](questions.md): the box shows them, SEND skips them, and Set or Enter finishes them.
+  Files stay on Needs you and in the chat: board cards have no attach.
 - **Toasts stay clear of the timer and SEND.** App toasts sit at the top. With a chat in the big
   area the board registers its head as toast chrome, so a toast drops to just under the head with
   the wait timer. SEND is at the bottom on every layout.
@@ -408,9 +429,10 @@ from it.
   opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
   lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. The to-do Run card does not: on web a scoped
-  theme reaches only what renders together with it, and the card re-renders alone as its output
-  streams, so part of it would fall back to the app theme. It shows in the app's own theme.
+  text field) sit inside `ScopedTheme name="dark"`. That does not work on
+  web for what re-renders alone: a scoped theme reaches only what renders together with it, and the
+  rest falls back to the app theme. So the Skip panel is drawn from the palette (`skip-panel.tsx`),
+  and the to-do Run card shows in the app's own theme.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a
   raw `Pressable` with a lint exception; haptics only behind `supportsTouchHaptics`.
 
@@ -420,6 +442,31 @@ Settings → General → "Start in board mode" (`startInBoard`). On start, once 
 host exists, the index route opens `/board` (`resolveIndexStartupRoute` in
 `navigation/host-runtime-bootstrap.ts`). While this is on, the board keeps the screen awake
 (`useBoardKeepAwake`, expo-keep-awake tag `paseo-control-board`).
+
+## Left open for hours
+
+On a phone or tablet every React render that changes something copies the views above the change, in
+native memory. Hermes frees a copy when it collects the small JS handle to it, and it does not see
+how much memory hangs on that handle. A board that rendered each second grew until Android killed it,
+though the views on screen stayed the same. So nothing on the board renders each second:
+
+- **One timer counts seconds:** that of the chat in the big area (`ElapsedText`). On a phone or
+  tablet its ten digits are all there, and a tick tells the native animation driver which one shows.
+  The driver is faster than a render, so the seconds wait for the new minute's text before they turn.
+  In a browser it is a plain text.
+- **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
+  "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
+  for all of them. The big timer's minutes turn at their own second and cost one more.
+- **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
+  platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
+
+This slows the growth and does not end it. On the Android emulator an untouched board gains about 4 MB
+a minute, where it gained 48 to 120 before. That is late collection and no leak: a forced collection
+gave back all of it, 817 MB at the start, 820 MB after 10 minutes and 820 MB after 30 more. Hermes did
+not collect by itself in those 30 minutes, which ended at 947 MB. Where it levels off over hours is not
+measured.
+Making Hermes collect sooner with a 2 MB buffer per tick did not hold: with the buffer dropped at
+once, memory climbed 67 MB a minute.
 
 ## Ways in
 
@@ -441,7 +488,7 @@ on the page record as `screen_board`.
   the split's limits), `projects.test.ts` (membership by host and project id), `alert.test.ts` (which waits
   count as a new ask; wash, settle and touch), `gauges.test.ts` (tones at 79, 80, 94, 95; picking
   and merging windows), `todos.test.ts` (rows from the to-do fields, commands first, a failed run,
-  when the big Run key shows), and the startup cases in
+  which to-dos and which lit step the big area shows), and the startup cases in
   `navigation/host-runtime-bootstrap.test.ts`. The street, in `scene/`: `street-model.test.ts`
   (0, 1, 15 and 100 projects against the board's counts, spots, seats, signs, what is sent),
   `street-size.test.ts` (when it makes room, his own size wins), `street-crew.test.ts` (managers,
@@ -452,13 +499,18 @@ on the page record as `screen_board`.
 - E2E: `packages/app/e2e/browser/control-board.spec.ts` seeds mock chats. At 1180×820 it opens
   the board from the rail, at 390×844 from the pill's Board button, by tapping. It takes a pick in
   one chat, types words in the other, sends once, then checks each chat got only its own lines. Two
-  more cases at 1180×820: a to-do's Run runs its command and the row ticks off; a chat that starts to
+  more cases at 1180×820: one to-do's Run and another's Skip tick their rows off; a chat that starts to
   wait while the board is open washes it and flashes Need you, and a click ends it. The round case at
   1180×820 is the whole loop: ten answers in three chats, a big Run key, the review with Take out
   and Change, READY with a failed and two finished chats, a reply, Open and back to READY, a
   project and its project page and back, one SEND. At 390×844 by tapping: the finished count
   opens READY, Mark read removes the row, a project opens, its project page's Back returns to
   the same chat with the typed answer.
+- Commands, e2e: `control-board-commands.spec.ts`. A chat with three commands, one with a long
+  sentence and one command, and one whose agent gave no words: at 1180×820 and 820×1180 with the
+  street on, the lit key is in view with no scroll. Then a clean run ticks its step, Open chat and
+  Show command, and Skip. At 390×844 by tapping: Run and Done. A chat 8 days old: its item is in the
+  closed Older group, opened it has its age and keys.
 - Chat beside the question, e2e: the describes in the same spec, each opening the chat with Open
   chat. 1180×820: a picture, a file and the changes open in the chat's half while the question is
   answered, Next chat moves both sides, the chat's own composer answers, Mark read, Close, SEND;
@@ -477,7 +529,7 @@ on the page record as `screen_board`.
   from another device: the keyboard stays up, the next letters land in the same box, and Close takes
   the card away. On a tablet on its side with the chat open, the words beside Next chat stay whole.
   Put the host out of reach, press SEND: the card says "Not sent" and keeps its answers.
-- Street, e2e: two cases in the same spec. The runner's GPU is software, so Auto leaves the street
+- Street, e2e: three cases in the same spec. The runner's GPU is software, so Auto leaves the street
   off there and every other case sees the plain board. At 1180×820: Low, the first question's Take
   pick in view (also at 1280×744, a 1280×800 tablet less its system bars; the web shares out width
   differently from Android, so look there too), half by the size key stays over the next question,
@@ -507,5 +559,11 @@ on the page record as `screen_board`.
   with a note, tap Send to agent: "Sent to <chat>" shows, the round comes back, and the chat has
   the picture with `1: <note>`. Mark up again and tap Blank page: a white page replaces the
   picture. A finished row with no picture shows Show me; tapping it sends the screenshot ask.
+- Memory, on Android: leave the board open with chats that wait and run
+  `adb shell dumpsys meminfo <app id>` once a minute for 30 minutes, with developer mode off
+  (`expo start --no-dev --minify`). The "Native Heap" total gains less than 5 MB a minute. To tell a
+  leak from late collection, send Hermes `HeapProfiler.collectGarbage` over its debugger connection
+  twice before and after an untouched stretch. The same total after both means no leak. `adb shell am
+send-trim-memory` works only once per app start. `ticks.browser.test.tsx` holds what one second may render.
 - Sounds: open the board, tap once, open Settings and press Play; press keys to hear the click.
 - By eye: run the dev daemon and web Metro, open `/board` at 1180×820, 820×1180, 390×844 and 844×390.

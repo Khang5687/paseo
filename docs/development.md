@@ -750,7 +750,7 @@ Always run typecheck after changes:
 npm run typecheck
 ```
 
-It checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.
+It checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command with `--bail`, which stops soon after the first error. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.
 
 - `npm run typecheck -- --force` forgets what it knows and checks everything.
 - `npm run typecheck:full` is the plain compiler run of every package, about 6 GB and most of a minute on a quiet machine. GitHub Actions runs this one, so its answer never depends on the quick check.
@@ -763,6 +763,6 @@ The quick check checks one file against the declarations of the others. It can m
 
 ## Worktrees for fork work
 
-`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once; `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
+`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once. A new branch always starts at the base as your checkout knows it, so fetch first. When nobody has built that base's packages yet, they are built in the background, and the worktree has an older build until then. Typecheck, lint and commit do not need the builds, but a test of one package that uses another does; the command prints how to wait for them. Only a new lockfile makes `add` wait for an install. Stop the command and its install stops too. `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
 
 Every worktree hardlinks its `node_modules` from one read-only store. `npm ci` and `npm install` are safe, because npm replaces files. To try an edit inside a dependency, make that file your own first: `cp <file> <file>.own && mv -f <file>.own <file> && chmod u+w <file>`.

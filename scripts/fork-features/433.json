@@ -1,0 +1,9 @@
+{
+  "pr": 433,
+  "title": "perf(app): keep the last chat built on phones, and the last two on iPad",
+  "tests": [
+    "packages/app/src/constants/resource-budget.test.ts",
+    "packages/app/src/mobile-panels/model.test.ts",
+    "packages/app/src/screens/workspace/workspace-deck-retention.test.ts"
+  ]
+}

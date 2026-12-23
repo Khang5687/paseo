@@ -21,7 +21,7 @@ export async function loadDaemonClientConstructor<ClientConfig, ClientInstance>(
 interface E2EDaemonClientConfig {
   url: string;
   clientId: string;
-  clientType: "cli";
+  clientType: "cli" | "browser";
   appVersion?: string;
   webSocketFactory?: NodeWebSocketFactory;
   capabilities?: Record<string, unknown>;
@@ -33,6 +33,8 @@ function resolveDaemonWsUrl(port?: number): string {
 
 export interface ConnectDaemonClientOptions {
   clientIdPrefix: string;
+  /** `browser` sees what the owner's app sees; the default `cli` counts as an agent. */
+  clientType?: "cli" | "browser";
   appVersion?: string;
   port?: number;
   capabilities?: Record<string, unknown>;
@@ -50,7 +52,7 @@ export async function connectDaemonClient<ClientInstance extends { connect(): Pr
   const client = new DaemonClient({
     url: resolveDaemonWsUrl(options.port),
     clientId: `${options.clientIdPrefix}-${randomUUID()}`,
-    clientType: "cli",
+    clientType: options.clientType ?? "cli",
     appVersion: options.appVersion ?? loadAppVersion(),
     webSocketFactory: createNodeWebSocketFactory(),
     capabilities: options.capabilities,

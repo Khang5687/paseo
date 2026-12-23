@@ -284,6 +284,8 @@ interface StartTurnResult {
 interface PiPendingSteerSubmission {
   text: string;
   clientMessageId: string | null;
+  /** Pi has not answered the steer yet, so the turn it was meant for may end first. */
+  inFlight: boolean;
 }
 
 // COMPAT(piSteerFallback): added in v0.5.0, remove after 2027-03-01 once the pi floor
@@ -1304,7 +1306,7 @@ export class PiRpcAgentSession implements AgentSession {
   // arrive for a turn whose prompt is still unanswered.
   private promptPreflight: { turnId: string; sawCustomMessage: boolean } | null = null;
   private readonly pendingPromptResults = new Map<string, boolean>();
-  private readonly pendingSteerSubmissions: PiPendingSteerSubmission[] = [];
+  private pendingSteerSubmissions: PiPendingSteerSubmission[] = [];
   currentLeafOverrideId: string | null | undefined;
   private readonly treeUserEntriesById = new Map<string, PiCapturedEntry>();
   private readonly pendingExtensionResults = new Map<string, PendingExtensionResult>();
@@ -1436,7 +1438,7 @@ export class PiRpcAgentSession implements AgentSession {
     this.autonomousTurnId = null;
     this.pendingSettledMessages = null;
     this.activePromptRequestId = null;
-    this.pendingSteerSubmissions.length = 0;
+    this.dropSettledSteerSubmissions();
     this.clearNoTurnBuffers();
     // tryHandleOutOfBand decides synchronously, so learn the extension commands before a
     // slash command can arrive mid-turn.
@@ -1504,7 +1506,7 @@ export class PiRpcAgentSession implements AgentSession {
         this.autonomousTurnId = null;
         this.pendingSettledMessages = null;
         this.activeAssistantMessageId = null;
-        this.pendingSteerSubmissions.length = 0;
+        this.dropSettledSteerSubmissions();
         this.clearNoTurnBuffers();
         if (isPiRequestAbortError(error)) {
           this.emit({
@@ -1543,27 +1545,63 @@ export class PiRpcAgentSession implements AgentSession {
       return { status: "unavailable" };
     }
 
+    const submission: PiPendingSteerSubmission = {
+      text: payload.text,
+      clientMessageId: options.clientMessageId ?? null,
+      inFlight: true,
+    };
+    this.pendingSteerSubmissions.push(submission);
+    let taken: boolean;
     try {
       await this.runtimeSession.steer(payload.text, payload.images);
+      taken = await this.keepsSteer(submission);
     } catch (error) {
+      this.forgetSteerSubmission(submission);
       if (isPiDefinitiveSteerRejection(error)) {
         return { status: "unavailable" };
       }
       throw error;
     }
-    // The steer is already queued inside pi; if the turn moved on meanwhile its fate
-    // is ambiguous, so surface it instead of replacing the wrong turn.
-    if (this.closed || this.currentTurnIdForEvent() !== options.expectedTurnId) {
+    submission.inFlight = false;
+    if (!taken) {
+      this.forgetSteerSubmission(submission);
       return { status: "unavailable" };
     }
-    this.pendingSteerSubmissions.push({
-      text: payload.text,
-      clientMessageId: options.clientMessageId ?? null,
-    });
     if (options.clearPendingPermissions) {
       await this.clearPendingPermissionsForSteer();
     }
     return { status: "accepted" };
+  }
+
+  /**
+   * Pi queued the steer. A running turn reads it, also a newer one than the caller meant. An idle
+   * Pi leaves it in the queue until the next prompt, so take it back for the caller to send.
+   */
+  private async keepsSteer(submission: PiPendingSteerSubmission): Promise<boolean> {
+    if (this.closed || this.runtimeExit !== null) return false;
+    if (this.activeTurnId || this.activeTurnStarted) return true;
+    try {
+      if (await this.runtimeSession.withdrawSteers()) return false;
+    } catch (error) {
+      if (!isPiMissingClearQueueRpc(error)) throw error;
+      return true;
+    }
+    // Pi ran it before the turn ended, so its echo has passed.
+    this.forgetSteerSubmission(submission);
+    return true;
+  }
+
+  private forgetSteerSubmission(submission: PiPendingSteerSubmission): void {
+    this.pendingSteerSubmissions = this.pendingSteerSubmissions.filter(
+      (pending) => pending !== submission,
+    );
+  }
+
+  /** A turn ended or began: only a steer Pi is still answering can outlive that. */
+  private dropSettledSteerSubmissions(): void {
+    this.pendingSteerSubmissions = this.pendingSteerSubmissions.filter(
+      (submission) => submission.inFlight,
+    );
   }
 
   private async clearPendingPermissionsForSteer(): Promise<void> {
@@ -1730,7 +1768,7 @@ export class PiRpcAgentSession implements AgentSession {
         this.autonomousTurnId = null;
         this.pendingSettledMessages = null;
         this.activeAssistantMessageId = null;
-        this.pendingSteerSubmissions.length = 0;
+        this.dropSettledSteerSubmissions();
         this.clearNoTurnBuffers();
         this.emit({
           type: "turn_failed",
@@ -1756,7 +1794,7 @@ export class PiRpcAgentSession implements AgentSession {
       this.autonomousTurnId = null;
       this.pendingSettledMessages = null;
       this.activeAssistantMessageId = null;
-      this.pendingSteerSubmissions.length = 0;
+      this.dropSettledSteerSubmissions();
       this.clearNoTurnBuffers();
       this.emit({
         type: "turn_canceled",
@@ -2441,7 +2479,7 @@ export class PiRpcAgentSession implements AgentSession {
     this.activeTurnStartedEmitted = false;
     this.autonomousTurnId = null;
     this.pendingSettledMessages = null;
-    this.pendingSteerSubmissions.length = 0;
+    this.dropSettledSteerSubmissions();
     this.clearNoTurnBuffers();
     // Shutdown preserves unfinished work, but a timed-out Stop still cancels it.
     if (this.closed && !stopped) return;
@@ -2862,7 +2900,7 @@ export class PiRpcAgentSession implements AgentSession {
     this.activeTurnStartedEmitted = false;
     this.autonomousTurnId = null;
     this.pendingSettledMessages = null;
-    this.pendingSteerSubmissions.length = 0;
+    this.dropSettledSteerSubmissions();
     this.clearNoTurnBuffers();
     const measured = this.turnMeter.finish(Date.now());
     this.turnMeter.reset();
