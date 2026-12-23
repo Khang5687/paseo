@@ -174,7 +174,9 @@ for (let first = 0; first < CHATS; first += 4) {
         const n = first + offset;
         const project = n % PROJECTS.length;
         const title = `${TITLES[n % TITLES.length]} ${n}`;
-        const replies = [n % 20 === 7 ? report(n) + question(n) : report(n)];
+        // Lab only: a last reply of several screens, so the list has to scroll to its end.
+        const text = report(n).repeat(process.env.LABEL?.includes("tall") ? 5 : 1);
+        const replies = [n % 20 === 7 ? text + question(n) : text];
         const { agentId, workspaceId } = await chat({ dir: dirs[project], title, replies });
         return { n, project: PROJECTS[project], title, agentId, workspaceId };
       }),
