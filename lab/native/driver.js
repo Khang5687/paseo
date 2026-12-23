@@ -23,6 +23,7 @@ const hook = {
       ]);
     }
     if (armed) check(root);
+    if (expected) lookForExpected();
   },
 };
 const roots = new Set();
@@ -30,6 +31,7 @@ let commits = 0;
 let lastCommit = 0;
 let counting = null;
 let armed = null;
+let expected = null;
 globalThis.__REACT_DEVTOOLS_GLOBAL_HOOK__ = hook;
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -441,6 +443,46 @@ function bootArrived(root, until) {
     covers.includes(testIdOf(node)) || (node.type?.name === "LaunchScreen" && node.child !== null);
   return !walk(root.current, isCover) && !isSwitchCoverUp();
 }
+
+/** For starts that end somewhere else than on the saved chat: when each thing was there, on the phone's own clock. */
+function lookForExpected() {
+  const { chat, agentId, ids, found, wanted, resolve } = expected;
+  if (inTree((node) => node.type?.name === "LaunchScreen" && node.child !== null)) return;
+  const at = Date.now();
+  for (const id of ids)
+    if (!found[id] && inTree((node) => String(testIdOf(node) ?? "").startsWith(id))) found[id] = at;
+  if (chat) {
+    const panel = inTree((node) => testIdOf(node) === chat && node.memoizedProps.active === true);
+    const covers = ["agent-initial-fill", "agent-history-overlay"];
+    const isShown =
+      panel?.child &&
+      hasMessage(panel) &&
+      !walk(panel.child, (node) => covers.includes(testIdOf(node))) &&
+      !isSwitchCoverUp();
+    if (isShown) {
+      found.shown ??= at;
+      const { sessions } = require("./stores/session-store").useSessionStore.getState();
+      const isNews = Object.values(sessions).some(
+        (session) => session.agentAuthoritativeHistoryApplied.get(agentId) === true,
+      );
+      if (isNews) found.news ??= at;
+    }
+  }
+  if (!wanted.every((name) => found[name])) return;
+  expected = null;
+  resolve(found);
+}
+commands.expect = ({ chat, agentId, ids = [], wanted }) =>
+  new Promise((resolve) => {
+    const found = {};
+    expected = { chat, agentId, ids, found, wanted, resolve };
+    lookForExpected();
+    setTimeout(() => {
+      if (expected?.found === found) expected = null;
+      resolve(found);
+    }, 25_000);
+  });
+commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
 const loaded = performance.now();
 const loadedAtEpoch = Date.now();

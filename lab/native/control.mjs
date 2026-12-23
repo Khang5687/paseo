@@ -61,6 +61,7 @@ const memory = () =>
   Number(/TOTAL PSS:\s+(\d+)/.exec(shell(`dumpsys meminfo ${APP}`))?.[1] ?? NaN) / 1024;
 
 const results = [];
+const archivable = chats.slice(100, 180);
 function record(variant, part, sample) {
   results.push({ variant, part, ...sample });
   const { react, sent, marks, uiFrames, ...rest } = sample;
@@ -70,16 +71,17 @@ function record(variant, part, sample) {
     JSON.stringify({ ...rest, renders: react?.renders, mounts: react?.mounts }),
   );
 }
-async function launch() {
+async function launch({ extras = "", isHostAway = false } = {}) {
   shell(`am force-stop ${APP}`);
   await sleep(1500);
   adb("reverse", "tcp:6900", "tcp:6900");
-  adb("reverse", "tcp:6812", "tcp:6812");
+  if (isHostAway) adb("reverse", "--remove", "tcp:6812");
+  else adb("reverse", "tcp:6812", "tcp:6812");
   const hello = new Promise((resolve) => (onHello = resolve));
   const cold = new Promise((resolve) => (onCold = (at, detail) => resolve({ at, ...detail })));
   const start = performance.now();
   shell("cmd statusbar collapse");
-  shell(`am start -n ${APP}/.MainActivity`);
+  shell(`am start -n ${APP}/.MainActivity ${extras}`);
   const helloAt = await Promise.race([hello, sleep(90_000)]);
   if (!helloAt) throw new Error("the app never said hello");
   return { start, helloAt, cold };
@@ -1201,7 +1203,122 @@ async function warmSession(variant) {
   await plainStarts("expo", "lab.expo");
   shell("pm uninstall lab.expo || true");
 }
+/** One start that ends on something else than the saved chat; every time in ms after Android was asked for the app. */
+async function startCase(variant, part, { film, expect, ...how }) {
+  shell("input keyevent HOME");
+  await sleep(2500);
+  shell("logcat -c");
+  let ended = null;
+  if (film) {
+    const recording = spawn("adb", [
+      "shell",
+      "screenrecord",
+      "--time-limit",
+      "14",
+      "/sdcard/case.mp4",
+    ]);
+    ended = new Promise((resolve) => recording.on("exit", resolve));
+    await sleep(1500);
+  }
+  await launch(how);
+  const found = await ask("expect", expect);
+  await sleep(2500);
+  const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+  for (const [name, at] of Object.entries(found)) steps[name] = at - zero;
+  if (film) {
+    await ended;
+    adb("pull", "/sdcard/case.mp4", `${out}/${variant}-${part}-${Date.now()}.mp4`);
+  }
+  record(variant, part, { steps });
+  writeFileSync(
+    `${out}/${variant}-${part}.png`,
+    execFileSync("adb", ["exec-out", "screencap", "-p"]),
+  );
+}
+async function caseSession(variant) {
+  const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
+  const client = new DaemonClient({
+    url: "ws://127.0.0.1:6812/ws",
+    clientId: `cases-${Date.now()}`,
+    clientType: "cli",
+    appVersion: "0.99.0",
+    reconnect: { enabled: false },
+  });
+  await client.connect();
+  const home = chats[3];
+  const goTo = async ({ workspaceId }) => {
+    await ask("go", { serverId, workspaceId });
+    await sleep(5000);
+  };
+  const shows = ({ workspaceId, agentId }) => ({ ...deck(workspaceId), agentId });
+  const tapOn = ({ workspaceId, agentId }) => ({
+    extras: `--es google.message_id lab-${Date.now()} --es body '${JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" })}'`,
+  });
+  const times = async (part, count, run) => {
+    for (let time = 0; time < count; time += 1) await attempt(variant, part, () => run(time));
+  };
+  await times("plain", 3, () =>
+    startCase(variant, "plain", { expect: { ...shows(home), wanted: ["shown", "news"] } }),
+  );
+  await times("tap-not-saved", 4, async (time) => {
+    await goTo(home);
+    // Every one a chat this app has never opened.
+    const chat = chats[60 + time];
+    await startCase(variant, "tap-not-saved", {
+      ...tapOn(chat),
+      film: time === 3,
+      expect: { ...shows(chat), wanted: ["shown", "news"] },
+    });
+  });
+  await times("tap-saved", 4, async (time) => {
+    const chat = chats[10];
+    await goTo(chat);
+    await goTo(home);
+    shell(`am force-stop ${APP}`);
+    await client.sendAgentMessage(chat.agentId, "And now?");
+    await client.waitForFinish(chat.agentId, 60_000);
+    await startCase(variant, "tap-saved", {
+      ...tapOn(chat),
+      film: time === 3,
+      expect: { ...shows(chat), wanted: ["shown", "news"] },
+    });
+  });
+  await times("archived", 3, async (time) => {
+    // Another chat in every session: the host keeps it archived.
+    const chat = archivable.pop();
+    await goTo(chat);
+    shell(`am force-stop ${APP}`);
+    const { error } = await client.archiveWorkspace(chat.workspaceId, undefined, { force: true });
+    if (error) throw new Error(String(error));
+    await startCase(variant, "archived", {
+      film: time === 2,
+      expect: {
+        ...shows(chat),
+        ids: ["workspace-archived-name"],
+        wanted: ["workspace-archived-name"],
+      },
+    });
+  });
+  await goTo(home);
+  await times("host-away", 3, () =>
+    startCase(variant, "host-away", {
+      isHostAway: true,
+      expect: { ...shows(home), wanted: ["shown"] },
+    }),
+  );
+  await launch();
+  await sleep(6000);
+  await ask("settings", { startInBoard: true });
+  await sleep(1000);
+  await times("on-board", 4, () =>
+    startCase(variant, "on-board", {
+      expect: { ids: ["board-screen", "board-chat-"], wanted: ["board-screen", "board-chat-"] },
+    }),
+  );
+  await client.close();
+}
 async function bootSession(variant) {
+  if (process.env.LABEL.includes("cases")) return caseSession(variant);
   const run = async (part, count) => {
     for (let time = 0; time < count; time += 1)
       await attempt(variant, part, async () => record(variant, part, await bootOnce(null)));
@@ -1357,6 +1474,11 @@ if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.
     "uncovered",
     "drawn",
     "fresh",
+    "shown",
+    "news",
+    "workspace-archived-name",
+    "board-screen",
+    "board-chat-",
   ];
   const table = [
     `| part | build | n | ${names.join(" | ")} |`,
