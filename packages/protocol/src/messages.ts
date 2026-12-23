@@ -5034,6 +5034,8 @@ export const CaptureTerminalRequestSchema = z.object({
   start: z.number().int().optional(),
   end: z.number().int().optional(),
   stripAnsi: z.boolean().default(true),
+  // Older hosts ignore it and answer with the screen's rows, cut at the terminal's width.
+  joinWrapped: z.boolean().optional(),
   requestId: z.string(),
 });
 

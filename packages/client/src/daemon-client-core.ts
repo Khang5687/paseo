@@ -10420,7 +10420,7 @@ export class DaemonClientCore {
 
   async captureTerminal(
     terminalId: string,
-    options?: { start?: number; end?: number; stripAnsi?: boolean },
+    options?: { start?: number; end?: number; stripAnsi?: boolean; joinWrapped?: boolean },
     requestId?: string,
   ): Promise<CaptureTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
@@ -10430,6 +10430,7 @@ export class DaemonClientCore {
       ...(options?.start === undefined ? {} : { start: options.start }),
       ...(options?.end === undefined ? {} : { end: options.end }),
       ...(options?.stripAnsi === undefined ? {} : { stripAnsi: options.stripAnsi }),
+      ...(options?.joinWrapped === undefined ? {} : { joinWrapped: options.joinWrapped }),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({
