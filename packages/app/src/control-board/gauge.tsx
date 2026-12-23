@@ -209,15 +209,15 @@ const styles = StyleSheet.create((theme) => ({
   },
   segmentOn: {
     backgroundColor: "#dfe1e8",
-    boxShadow: "0 0 4px rgba(223,225,232,0.45)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   segmentAmber: {
     backgroundColor: "#fbbf24",
-    boxShadow: "0 0 5px rgba(251,191,36,0.6)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   segmentRed: {
     backgroundColor: "#ef4444",
-    boxShadow: "0 0 5px rgba(239,68,68,0.7)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   ticks: {
     position: "absolute",

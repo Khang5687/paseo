@@ -367,7 +367,7 @@ const styles = StyleSheet.create((theme) => ({
   fill: {
     height: "100%",
     backgroundColor: BOARD.green,
-    boxShadow: "0 0 6px rgba(52,211,153,0.6)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   fillSlow: {
     backgroundColor: BOARD.amber,

@@ -266,23 +266,23 @@ const styles = StyleSheet.create((theme) => ({
   },
   lampAsk: {
     backgroundColor: theme.colors.signature,
-    boxShadow: `0 0 5px 1px ${theme.colors.signature}, 0 0 12px ${theme.colors.signature}99`,
+    boxShadow: `0 0 0 rgba(0,0,0,0)`,
   },
   lampGreen: {
     backgroundColor: BOARD.green,
-    boxShadow: `0 0 5px 1px ${BOARD.green}, 0 0 12px rgba(52,211,153,0.6)`,
+    boxShadow: `0 0 0 rgba(0,0,0,0)`,
   },
   lampWhite: {
     backgroundColor: "#ffffff",
-    boxShadow: "0 0 5px 1px #ffffff, 0 0 12px rgba(255,255,255,0.7)",
+    boxShadow: "0 0 0 rgba(0,0,0,0)",
   },
   lampAmber: {
     backgroundColor: BOARD.amber,
-    boxShadow: `0 0 5px 1px ${BOARD.amber}, 0 0 12px rgba(251,191,36,0.6)`,
+    boxShadow: `0 0 0 rgba(0,0,0,0)`,
   },
   lampRed: {
     backgroundColor: BOARD.red,
-    boxShadow: `0 0 5px 1px ${BOARD.red}, 0 0 12px rgba(248,113,113,0.6)`,
+    boxShadow: `0 0 0 rgba(0,0,0,0)`,
   },
   panel: {
     backgroundColor: BOARD.panelFace,
@@ -343,21 +343,21 @@ const styles = StyleSheet.create((theme) => ({
     padding: 4,
     backgroundColor: BOARD.annunciatorCase,
     boxShadow:
-      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55)",
+      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405",
   },
   annunciatorCompact: {
     height: 58,
   },
   annunciatorAskHalo: {
-    boxShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px ${theme.colors.signature}4d`,
+    boxShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405`,
   },
   annunciatorGreenHalo: {
     boxShadow:
-      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(52,211,153,0.22)",
+      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405",
   },
   annunciatorAmberHalo: {
     boxShadow:
-      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px rgba(251,191,36,0.22)",
+      "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405",
   },
   annunciatorPressed: {
     transform: [{ translateY: 2 }],

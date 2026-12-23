@@ -2018,7 +2018,7 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 13,
     lineHeight: 17,
     fontWeight: "700",
-    textShadow: `0 0 6px ${BOARD.lcdGlow}`,
+    textShadow: `0 0 0 rgba(0,0,0,0)`,
   },
   big: {
     paddingTop: 20,
