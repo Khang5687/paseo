@@ -482,6 +482,7 @@ export const zhCN: TranslationResources = {
       failedToLoad: "加载智能体失败",
       reconnecting: "正在重新连接",
       updating: "正在更新消息",
+      loadingReplySlow: "正在加载回复。连接较慢。",
       loadingAgent: "正在加载智能体",
       loadingHistory: "正在加载智能体历史记录",
       timelineSyncFailed: "无法刷新智能体历史记录。",

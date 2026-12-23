@@ -487,6 +487,7 @@ export const fr: TranslationResources = {
       failedToLoad: "Impossible de charger l’agent",
       reconnecting: "Reconnexion…",
       updating: "Mise à jour des messages…",
+      loadingReplySlow: "Chargement de la réponse. Connexion lente.",
       loadingAgent: "Chargement de l’agent",
       loadingHistory: "Chargement de l’historique de l’agent",
       timelineSyncFailed: "Impossible d’actualiser l’historique de l’agent.",
