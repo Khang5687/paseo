@@ -198,6 +198,8 @@ async function session(variant, count) {
   if (process.env.LABEL.includes("typing")) {
     const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
     const letters = "thequickbrownfox";
+    // A tap on a word it does not know opens a menu that takes the letters.
+    shell("settings put secure spell_checker_enabled 0");
     const type = (part, workspaceId) =>
       attempt(variant, part, async () => {
         await ask("go", { serverId, workspaceId });
@@ -227,6 +229,7 @@ async function session(variant, count) {
           p90: read("90th percentile"),
           p99: read("99th percentile"),
         };
+        if (js.commits < letters.length) throw new Error(`only ${js.commits} draws: the letters did not land`);
         record(variant, part, { took, js, frames, cpu });
         const { react, ...plain } = js;
         console.log(variant, part, JSON.stringify({ took, js: plain, frames, cpu }));
@@ -238,6 +241,10 @@ async function session(variant, count) {
             await sleep(6000);
           });
         }
+        // Empty the box, or the next round types into a longer and longer draft.
+        shell("input keycombination 113 29");
+        shell("input keyevent 67");
+        await sleep(1000);
         shell("input keyevent BACK");
         await sleep(1000);
       });
