@@ -544,7 +544,7 @@ function BoardContent(): ReactElement {
     layout = (
       <View
         style={styles.root}
-        testID="board-screen"
+        testID="board-screen" renderToHardwareTextureAndroid
         onStartShouldSetResponderCapture={handleTouchCapture}
       >
         <WashLayer on={washing} />
@@ -576,7 +576,7 @@ function BoardContent(): ReactElement {
     layout = (
       <View
         style={styles.root}
-        testID="board-screen"
+        testID="board-screen" renderToHardwareTextureAndroid
         onStartShouldSetResponderCapture={handleTouchCapture}
       >
         <WashLayer on={washing} />
@@ -669,7 +669,7 @@ function BoardContent(): ReactElement {
     layout = (
       <View
         style={[styles.root, low ? styles.lowGap : styles.boardGap, padding]}
-        testID="board-screen"
+        testID="board-screen" renderToHardwareTextureAndroid
         onStartShouldSetResponderCapture={handleTouchCapture}
       >
         <WashLayer on={washing} />
