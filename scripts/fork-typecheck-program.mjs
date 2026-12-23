@@ -890,9 +890,11 @@ export class TypeProgram {
 
   /** Writes the config of a run that loads `batch` as source. */
   writePart(batch, { everything }) {
-    const { config, files, installed } = this.state;
+    const { config, files, installed, pending } = this.state;
     const broad = batch.filter((file) => files[file]?.broad);
-    const sources = broad.length > 0 ? [...new Set([...batch, ...this.importsOf(broad)])] : batch;
+    // A new file has no declaration before its own turn, and a file before it can import it.
+    const added = pending.filter((file) => !files[file] && !this.unfinished.has(file));
+    const sources = [...new Set([...batch, ...added, ...this.importsOf(broad)])];
     writeJson(path.join(this.dir, "sources.json"), sources);
     for (const file of sources) this.copyIn(file);
     const inTypes = (file) =>

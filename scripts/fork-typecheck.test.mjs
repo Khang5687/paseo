@@ -486,6 +486,19 @@ test("--bail stops after the first errors and the next check finds the others", 
   assert.equal(check().output.match(/error TS2322/g).length, 300);
 });
 
+test("a new file is found by a file that is checked in an earlier run than it", (t) => {
+  const { write, check } = createRepo(t);
+  assert.equal(check().ok, true);
+  for (let i = 0; i < 300; i++) write(`packages/app/src/many/${i}.ts`, `export const n = ${i};\n`);
+  write("packages/app/src/zz/last.ts", "export const last = 1;\n");
+  write("packages/app/src/other.ts", 'import { last } from "./zz/last";\nexport const a = last;\n');
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+  write("packages/app/src/zz/last.ts", 'export const last = "1";\n');
+  write("packages/app/src/use.ts", 'import { a } from "./other";\nexport const b: number = a;\n');
+  assert.match(check().output, /src\/use\.ts\(2,14\): error TS2322/);
+});
+
 test("a check that was stopped forgets nothing, a new file included", async (t) => {
   const { root, write, check, env } = createRepo(t);
   assert.equal(check().ok, true);
