@@ -429,6 +429,23 @@ async function session(variant, count) {
           execFileSync("adb", ["exec-out", "screencap", "-p"]),
         );
       });
+    if (process.env.LABEL.includes("film"))
+      await attempt(variant, "changes-film", async () => {
+        await launch();
+        await sleep(6000);
+        const film = spawn("adb", [
+          "shell",
+          "screenrecord",
+          "--time-limit",
+          "5",
+          "/sdcard/changes.mp4",
+        ]);
+        const ended = new Promise((resolve) => film.on("exit", resolve));
+        await sleep(1500);
+        await ask("press", { testID: "workspace-explorer-toggle" });
+        await ended;
+        adb("pull", "/sdcard/changes.mp4", `${out}/${variant}-film-changes-${Date.now()}.mp4`);
+      });
     if (count)
       await attempt(variant, "changes-profile", async () => {
         await launch();
