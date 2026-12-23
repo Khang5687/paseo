@@ -4,18 +4,25 @@ import {
   array,
   assert as assertProperty,
   commands,
+  constant,
   constantFrom,
   lorem,
   modelRun,
   oneof,
   property,
+  record,
   tuple,
   type Command,
 } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AgentOpenQuestion, AgentQuestionAnswerFile } from "@getpaseo/protocol/messages";
+import type {
+  AgentOpenQuestion,
+  AgentQuestionAnswer,
+  AgentQuestionAnswerFile,
+} from "@getpaseo/protocol/messages";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { buildAnswerMessage } from "./answer-message";
 import { useQuestionAnswerStore } from "./answer-store";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
 
@@ -81,6 +88,13 @@ function Cards() {
   );
 }
 
+/** The words Send would take now. It stays on the screen when the cards leave. */
+function SendLine() {
+  const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
+  const message = buildAnswerMessage(questions, (question) => answers.get(question.id));
+  return <div data-testid="send">{message?.text ?? ""}</div>;
+}
+
 let root: Root;
 let container: HTMLDivElement;
 
@@ -134,9 +148,16 @@ function pressEnter() {
   });
 }
 
+const photo = (fileName: string): AgentQuestionAnswerFile => ({
+  id: fileName,
+  fileName,
+  mimeType: "image/png",
+  size: 1,
+  path: `/${fileName}`,
+});
+
 function finishUpload(fileName: string) {
-  const file = { id: fileName, fileName, mimeType: "image/png", size: 1, path: `/${fileName}` };
-  act(() => uploads.shift()?.([file]));
+  act(() => uploads.shift()?.([photo(fileName)]));
 }
 
 /** The answer Send would take from this device's store. */
@@ -160,6 +181,26 @@ afterEach(() => {
   container.remove();
 });
 
+describe("a question card that leaves the screen", () => {
+  it("leaves half-typed words out of Send", () => {
+    open();
+    act(() =>
+      root.render(
+        <>
+          <SendLine />
+          <Cards />
+        </>,
+      ),
+    );
+    type("round, like the avatars");
+    expect(find("send")?.textContent).toContain("round, like the avatars");
+    act(() => root.render(<SendLine />));
+    expect(field()).toBeNull();
+    expect(find("send")?.textContent).toBe("");
+    expect(saved()?.text).toBe("round, like the avatars");
+  });
+});
+
 describe("a question card during an upload", () => {
   it("keeps the words typed while a photo uploads", () => {
     open();
@@ -171,8 +212,28 @@ describe("a question card during an upload", () => {
     expect(find("files")?.textContent).toBe("a.png");
   });
 
+  it("keeps the words typed over an older answer from the host while a photo uploads", () => {
+    open({ answer: { pick: false, text: "square", draft: true, updatedAt: 1 } });
+    tap("attach");
+    type("round, like the avatars");
+    finishUpload("a.png");
+    expect(field()?.value).toBe("round, like the avatars");
+    expect(find("files")?.textContent).toBe("a.png");
+  });
+
+  it("keeps both photos when two upload at once", () => {
+    open();
+    tap("attach");
+    tap("attach");
+    finishUpload("a.png");
+    finishUpload("b.png");
+    expect(find("files")?.textContent).toBe("a.png|b.png");
+  });
+
   it("rule: whatever he does while files upload, his words, his pick and every file stay", () => {
     interface Model {
+      /** An older answer the host keeps, given on another device. */
+      onHost: AgentQuestionAnswer | undefined;
       pick: boolean;
       text: string;
       folded: boolean;
@@ -211,7 +272,7 @@ describe("a question card during an upload", () => {
           model.files.push(fileName);
           model.uploading -= 1;
         }
-        const answer = saved();
+        const answer = saved() ?? model.onHost;
         expect(answer?.pick ?? false).toBe(model.pick);
         expect(answer?.text ?? "").toBe(model.text);
         expect((answer?.files ?? []).map((file) => file.fileName)).toEqual(model.files);
@@ -226,17 +287,37 @@ describe("a question card during an upload", () => {
       }
     }
     const step = tuple(
-      constantFrom("type", "enter", "pick", "change", "attach", "attach", "uploaded"),
+      constantFrom(
+        ...(["type", "enter", "pick", "change"] as const),
+        ...(["attach", "attach", "uploaded", "uploaded", "uploaded"] as const),
+      ),
       words,
     ).map(([kind, text]) => new Step(kind, text));
-    const newCard = () => {
-      open();
-      const model: Model = { pick: false, text: "", folded: false, files: [], uploading: 0 };
+    const files = constantFrom<AgentQuestionAnswerFile[]>([], [photo("host.png")]);
+    const updatedAt = constant(1);
+    const onHost = oneof(
+      constant(undefined),
+      record({ pick: constant(true), text: constant(""), files, updatedAt }),
+      record({ pick: constant(false), text: words, files, updatedAt }),
+      record({ pick: constant(false), text: words, files, updatedAt, draft: constant(true) }),
+    );
+    const newCard = (answer: AgentQuestionAnswer | undefined) => () => {
+      open({ answer });
+      const model: Model = {
+        onHost: answer,
+        pick: answer?.pick ?? false,
+        text: answer?.text ?? "",
+        folded: answer !== undefined && !answer.draft,
+        files: (answer?.files ?? []).map((file) => file.fileName),
+        uploading: 0,
+      };
       return { model, real: null };
     };
     assertProperty(
-      property(commands([step], { maxCommands: 15 }), (steps) => modelRun(newCard, steps)),
-      { numRuns: 25 },
+      property(onHost, commands([step], { maxCommands: 15 }), (answer, steps) =>
+        modelRun(newCard(answer), steps),
+      ),
+      { numRuns: 50 },
     );
   });
 });
