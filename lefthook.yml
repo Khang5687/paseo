@@ -10,6 +10,6 @@ pre-commit:
       run: node_modules/.bin/oxfmt --check {staged_files}
     - name: lint
       glob: "*.{js,jsx,ts,tsx}"
-      run: node_modules/.bin/oxlint {staged_files}
+      run: node scripts/fork-lint.mjs {staged_files}
     - name: typecheck
       run: node scripts/fork-typecheck.mjs

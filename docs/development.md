@@ -755,6 +755,7 @@ It checks the files your change can reach and nothing else, so run it after ever
 - `npm run typecheck -- --force` forgets what it knows and checks everything.
 - `npm run typecheck:full` is the plain compiler run of every package, about 6 GB and most of a minute on a quiet machine. GitHub Actions runs this one, so its answer never depends on the quick check.
 - `npm run typecheck -- --light` fails instead of starting a big first check. Use it where memory is short.
+- `npm run lint -- <files>` remembers the files that passed until something in the checkout changes. Run typecheck and lint before you commit, and the hook has nothing left to do.
 
 The saved state is in `packages/*/.dev/typecheck`. If you think an answer is wrong, compare it with `typecheck:full` and report the edit that showed it; `--force` hides the evidence.
 

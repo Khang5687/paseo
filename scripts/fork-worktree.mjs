@@ -407,10 +407,11 @@ function installQuickHook(worktree) {
     writeFileSync(exclude, `${excluded.replace(/(?<!\n)$/, "\n")}lefthook-local.yml\n`);
   }
   const jobs = readFileSync(path.join(import.meta.dirname, "../lefthook.yml"), "utf8");
-  const script = path.join(import.meta.dirname, "fork-typecheck.mjs");
   writeFileSync(
     path.join(worktree, "lefthook-local.yml"),
-    jobs.replace("scripts/fork-typecheck.mjs", () => JSON.stringify(script)),
+    jobs.replace(/scripts\/(fork-[\w-]+\.mjs)/g, (_, name) =>
+      JSON.stringify(path.join(import.meta.dirname, name)),
+    ),
   );
 }
 

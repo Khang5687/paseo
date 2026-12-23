@@ -139,7 +139,7 @@ export function loadPackages(root) {
 const execFileAsync = promisify(execFile);
 
 /** Path to content id for every file git sees: tracked, edited or new, and not ignored. */
-async function visibleFiles(root) {
+export async function visibleFiles(root) {
   const list = async (...args) => {
     const { stdout } = await execFileAsync("git", ["ls-files", "-z", ...args], {
       cwd: root,
@@ -294,10 +294,11 @@ class Checker {
     for (const input of SHARED_INPUTS) settings.update(`${input}\0${this.idOf(input)}\0`);
     for (const [file, id] of this.folders.get(`${pkg.dir}/`) ?? this.files) {
       if (path.posix.dirname(file) !== pkg.dir) continue;
-      if (/^(package|tsconfig.*)\.json$/.test(path.basename(file))) {
-        settings.update(`${file}\0${id}\0`);
-      }
+      if (/^tsconfig.*\.json$/.test(path.basename(file))) settings.update(`${file}\0${id}\0`);
     }
+    // What decides how imports are found. A dependency also changes the lockfile.
+    const deciding = ["name", "type", "main", "types", "exports", "imports"];
+    settings.update(JSON.stringify(deciding.map((field) => pkg.manifest[field])));
     return new TypeProgram({
       root: this.root,
       packageDir: pkg.dir,
