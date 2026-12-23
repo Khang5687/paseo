@@ -2,7 +2,8 @@ import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/
 import { isQuestionHeld, parseHoldLine } from "@getpaseo/protocol/question-hold";
 import { parseAnsweredLine } from "@getpaseo/protocol/question-answered";
 import { parseWithdrawLine } from "@getpaseo/protocol/question-withdraw";
-import { readsAsAnswer, wordsByLabel } from "./question-words.js";
+import { answersThisWording, questionVersion } from "@getpaseo/protocol/question-version";
+import { wordsByLabel } from "./question-words.js";
 
 /**
  * Questions agents write in plain reply text, in the grilling format:
@@ -26,6 +27,7 @@ const MAX_OPEN_QUESTIONS = 50;
 const BLANKET_ANSWER = /^(?:gwr|yes|yep|yeah|y|ok|okay|sure|go|approved|agreed|lgtm)\b/i;
 const BLANKET_ANSWER_MAX_CHARS = 120;
 const FOR_ALL = /\bfor all\b/i;
+const MAX_REPLY_CHARS = 500;
 
 interface ParsedHead {
   label: string | null;
@@ -69,6 +71,31 @@ function isBoundary(line: string): boolean {
   return line.startsWith(QUESTION_MARKER) || RULE.test(line);
 }
 
+const isBlank = (line: string) => line.trim() === "";
+// "- a", "1. a", "a) …", "(a) …", "**A.** …", each with its text on the line.
+const OPTION = /^\s*(?:[-*+]|\*{0,2}\(?(?:\d{1,2}|[a-z])[.)]\*{0,2})\s+\S/i;
+
+/**
+ * The question text of a question without a pick. Nothing marks where it ends, so its first
+ * paragraph counts, plus the list right after it: the options he chooses from. The rest of the
+ * reply (Goal, Left to do) is not part of it.
+ */
+function bodyWithoutPick(lines: readonly string[]): string {
+  const start = lines.findIndex((line) => !isBlank(line));
+  if (start === -1) return "";
+  let end = start;
+  while (end < lines.length && !isBlank(lines[end])) end += 1;
+  let inList = false;
+  for (let index = end; index < lines.length; index += 1) {
+    if (isBlank(lines[index])) continue;
+    const continuesOption = inList && (!isBlank(lines[index - 1]) || /^\s{2,}/.test(lines[index]));
+    if (!OPTION.test(lines[index]) && !continuesOption) break;
+    inList = true;
+    end = index + 1;
+  }
+  return lines.slice(start, end).join("\n").trim();
+}
+
 /** Every ❓ question in a reply, in order. */
 export function parseTextQuestions(
   reply: string | null | undefined,
@@ -107,12 +134,7 @@ export function parseTextQuestions(
       }
       pick = pickLines.join("\n").trim() || null;
     } else {
-      // Without a pick nothing marks where the question ends, so only its first paragraph counts:
-      // the rest of the reply (Goal, Left to do) is not part of it.
-      const start = bodyLines.findIndex((bodyLine) => bodyLine.trim() !== "");
-      const rest = start === -1 ? [] : bodyLines.slice(start);
-      const end = rest.findIndex((bodyLine) => bodyLine.trim() === "");
-      body = (end === -1 ? rest : rest.slice(0, end)).join("\n").trim();
+      body = bodyWithoutPick(bodyLines);
     }
     if (!head.title && !body) continue;
     const title = head.title || body.split("\n")[0];
@@ -122,14 +144,26 @@ export function parseTextQuestions(
   return questions;
 }
 
-/** Adds a reply's questions to the open ones. A question asked again replaces its earlier copy. */
+/**
+ * Adds a reply's questions to the open ones. A question asked again replaces its earlier copy;
+ * asked again word for word it keeps the half-written answer, which still fits it.
+ */
 export function mergeAskedQuestions(
   open: readonly AgentOpenQuestion[],
   asked: readonly AgentOpenQuestion[],
 ): AgentOpenQuestion[] {
   if (asked.length === 0) return [...open];
   const askedIds = new Set(asked.map((question) => question.id));
-  const merged = [...open.filter((question) => !askedIds.has(question.id)), ...asked];
+  const earlier = new Map(open.map((question) => [question.id, question]));
+  const merged = [
+    ...open.filter((question) => !askedIds.has(question.id)),
+    ...asked.map((question) => {
+      const before = earlier.get(question.id);
+      return before?.answer && questionVersion(before) === questionVersion(question)
+        ? { ...question, answer: before.answer }
+        : question;
+    }),
+  ];
   return merged.slice(-MAX_OPEN_QUESTIONS);
 }
 
@@ -172,24 +206,29 @@ export function applyReplyQuestions(
  *
  * - A message that names labels answers each one its words answer ("Q12 yes", "Q1 a Q2 b",
  *   "Q3 round chips first"), held or not; pushback ("Q12 why? research it") and a bare label keep
- *   it open. See `readsAsAnswer`.
+ *   it open. See `wordsByLabel`.
  * - A short blanket answer that names none ("gwr", "yes", "ok go") answers the unheld questions
  *   from the latest reply that asked any; "gwr for all" answers every unheld question. A held
  *   question is not waiting on the user, so only its label answers it.
  * - A question without a label cannot be named, so any message answers it.
  * - Anything else leaves labelled questions open: the user wrote about something else.
+ *
+ * A question the message names but leaves open keeps the user's words as its `reply`, and the
+ * typed answer those words came from is cleared: it was sent, so no card counts it again.
  */
 export function answerTextQuestions(
   open: readonly AgentOpenQuestion[],
   message: string,
+  now: Date = new Date(),
 ): AgentOpenQuestion[] {
   if (open.length === 0) return [];
   const labelled = open.filter((question) => question.label !== null);
-  const named = wordsByLabel(message);
+  const named = wordsByLabel(message, open);
   if (named.size > 0) {
-    return labelled.filter((question) => {
+    return labelled.flatMap((question) => {
       const said = named.get(question.label ?? "");
-      return said === undefined || !readsAsAnswer(said);
+      if (said === undefined) return [question];
+      return said.answers ? [] : [withReply(question, said.text, now)];
     });
   }
   const text = message.trim();
@@ -203,6 +242,30 @@ export function answerTextQuestions(
     "",
   );
   return labelled.filter((question) => isQuestionHeld(question) || question.askedAt !== latest);
+}
+
+// Two copies of the same words, whatever the line breaks, quotes and punctuation around them.
+const sameWords = (a: string, b: string) => {
+  const plain = (text: string) =>
+    text
+      .replace(/[\u2018\u2019]/g, "'")
+      .replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, "")
+      .replace(/\s+/g, " ");
+  return plain(a) === plain(b);
+};
+
+function withReply(question: AgentOpenQuestion, text: string, now: Date): AgentOpenQuestion {
+  const { answer } = question;
+  const sentAnswer = Boolean(answer?.text) && sameWords(answer?.text ?? "", text);
+  if (!text && !sentAnswer) return question;
+  const reply = {
+    text: (text || (answer?.text ?? "")).slice(0, MAX_REPLY_CHARS),
+    sentAt: now.toISOString(),
+  };
+  if (!answer || !sentAnswer) return { ...question, reply };
+  // Empty rather than absent, and just newer than what was sent: every device drops its own copy
+  // of it, and words typed since stay.
+  return { ...question, reply, answer: { pick: false, text: "", updatedAt: answer.updatedAt + 1 } };
 }
 
 /** One step of a stretch of chat: an agent reply, or a message in the owner's own words. */
@@ -256,8 +319,9 @@ export function closeLabelledQuestions(
 }
 
 /**
- * Saves a half-written answer on one open question. Returns null when the question is not open
- * or a newer answer from another device already won (last write wins on `updatedAt`).
+ * Saves a half-written answer on one open question. Returns null when the question is not open,
+ * the answer was given to an older wording of it, or a newer answer from another device already
+ * won (last write wins on `updatedAt`).
  */
 export function setQuestionAnswer(
   open: readonly AgentOpenQuestion[],
@@ -265,7 +329,7 @@ export function setQuestionAnswer(
   answer: AgentQuestionAnswer,
 ): AgentOpenQuestion[] | null {
   const question = open.find((candidate) => candidate.id === questionId);
-  if (!question) return null;
+  if (!question || !answersThisWording(question, answer)) return null;
   if (question.answer && question.answer.updatedAt > answer.updatedAt) return null;
   return open.map((candidate) => (candidate === question ? { ...candidate, answer } : candidate));
 }

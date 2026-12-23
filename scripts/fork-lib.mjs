@@ -3,6 +3,7 @@
 // feature list, mapping test results and upstream changes back to fork PRs.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 // One file per fork PR, so two PRs merged in one build never touch the same file.
 export const FEATURES_DIR = "scripts/fork-features";
@@ -140,22 +141,38 @@ export function vitestFileSeconds(report, root, wallSeconds) {
   return new Map(own.map(([file, seconds]) => [file, (seconds / total) * wallSeconds]));
 }
 
+/** Every test of a Playwright JSON report as `[spec file, title, its tries]`, nested ones included. */
+function playwrightTests(report, testDir) {
+  const visit = (suite, file) => [
+    ...(suite.specs ?? []).flatMap((spec) =>
+      (spec.tests ?? []).map((test) => [path.join(testDir, file), spec.title, test.results ?? []]),
+    ),
+    ...(suite.suites ?? []).flatMap((child) => visit(child, child.file ?? file)),
+  ];
+  return (report?.suites ?? []).flatMap((suite) => visit(suite, suite.file));
+}
+
 /** Seconds each spec file of a Playwright JSON report took: the last try of every test in it. */
 export function playwrightFileSeconds(report, testDir) {
   const seconds = new Map();
-  const visit = (suite, file) => {
-    const suiteFile = suite.file ?? file;
-    for (const spec of suite.specs ?? []) {
-      for (const test of spec.tests ?? []) {
-        const key = path.join(testDir, suiteFile);
-        const spent = (test.results?.at(-1)?.duration ?? 0) / 1000;
-        seconds.set(key, (seconds.get(key) ?? 0) + spent);
-      }
-    }
-    for (const child of suite.suites ?? []) visit(child, suiteFile);
-  };
-  for (const suite of report?.suites ?? []) visit(suite, suite.file);
+  for (const [file, , tries] of playwrightTests(report, testDir)) {
+    seconds.set(file, (seconds.get(file) ?? 0) + (tries.at(-1)?.duration ?? 0) / 1000);
+  }
   return seconds;
+}
+
+/**
+ * The tests that passed only on a later try, each with what the first try cost and said. A first
+ * try that hangs until its timeout adds minutes to a check that is green in the end.
+ */
+export function playwrightRetried(report, testDir) {
+  return playwrightTests(report, testDir)
+    .filter(([, , tries]) => tries.length > 1 && tries.at(-1).status === "passed")
+    .map(([file, title, [first]]) => {
+      const error = stripVTControlCharacters(first.errors?.[0]?.message ?? first.status);
+      const cost = Math.round(first.duration / 1000);
+      return `${file} "${title}" (${cost} s, ${error.split("\n")[0]})`;
+    });
 }
 
 /**

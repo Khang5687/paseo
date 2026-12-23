@@ -13,14 +13,25 @@ Fork-only: it needs the `sideTopics` host feature (`server_info.features.sideTop
   beside the chat on a wide screen, a bottom sheet on a phone (`compactSheet: { openAsTab: false }`
   in `panels/panel-manifest.ts`). In the sheet the panel drops its own title row and hide button:
   the sheet's title and Close do that job. Which tab shows is kept per device; the topics are not.
-- **Chip.** `By the way · N topics` above the message box, with a dot while an answer is unread
-  (`side-topics/chip.tsx`). It shows only when the chat has topics.
+  `✕` offers Undo for 6 seconds. The host deletes the topic only when that offer is gone
+  (`side-topics/close-with-undo.ts`), so an app that dies in between keeps the topic, and another
+  device still shows it until then.
+- **Chat menu.** `By the way`, under Pause in every [chat menu](menus.md#the-chat-menu), with the
+  number of topics and a dot while an answer is unread (`side-topics/menu-item.tsx`). It is there
+  with no topics too, and opens the empty panel. From another chat's sidebar menu it goes to that
+  chat first.
+- **Chip.** The panel's icon and `By the way · N topics` above the message box, with a dot while an
+  answer is unread (`side-topics/chip.tsx`). It shows only when the chat has topics. While an answer
+  is unread it is the first pill of the row: on a phone one long questions pill fills the row, and
+  the chip after it is scrolled out of sight.
 - **`/btw`.** `/btw <question>` starts a topic and opens the panel on it; `/btw` alone opens the
   panel. It is a client command (`client-slash-commands/index.ts`, `takesArgument`), so the agent
   never sees it.
 - **Meta line.** `Copy of <chat> · read-only`, the number of questions, and the copy's age. Once the
   chat finishes a turn after the copy was made, the line warns `<chat> did N turns since this copy`
-  (`sourceTurnsSince`): the copy does not know that work.
+  (`sourceTurnsSince`): the copy does not know that work. While a topic's first answer or the answer
+  after a sleep is being written, the line says no age: the host marks the copy live only once it
+  has answered.
 
 ## How a topic works
 
@@ -82,9 +93,12 @@ It runs its own `AskAgentThreads` pool, so side copies are the same kind of copy
 3. Ask a follow-up in the panel's reply box; it answers from the same copy (no "Fresh copy" line).
 4. Ask 4 topics; the first one shows "Copy closed: …" and its next question shows "Fresh copy of
    … handed over".
-5. At 390×844 the panel is a bottom sheet reached from the chip, with one title row and one Close
-   (the sheet's).
-6. By voice, with the isolated daemon and spliced Kokoro clips as in
+5. At 390×844 the panel is a bottom sheet reached from the chip or from ⋯ › By the way, with one
+   title row and one Close (the sheet's).
+6. Tap `✕` on a topic, then Undo: the topic is back with its talk. Tap `✕` again and wait for the
+   message to go: the topic is gone, also after a reload.
+7. In the sidebar, open another chat's menu and tap By the way: that chat opens with its panel.
+8. By voice, with the isolated daemon and spliced Kokoro clips as in
    [voice-side-helper.md](voice-side-helper.md#checking-it-again): say "Paseo, ask <chat>, why is
    it slow?", then "And the cache?", then "New question, who wrote it?". Expect three spoken
    answers, the panel showing one topic with two questions and a second topic, and no

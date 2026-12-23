@@ -21,9 +21,17 @@ While the to-send list has work, it holds the sockets open (`holdSocketsOpen`); 
 
 - `id` is the message id on the wire, the same on every try. The optimistic timeline row uses it too.
 - `uploads` holds the photos already on the host, in order. A retry starts at the next photo. The daemon never prunes uploads (`packages/server/src/server/upload-location.ts`), so saved upload ids stay valid after hours.
-- `sendStarted` is set before `sendAgentMessage`. Once set, a retry first asks the host whether it took the message (`findMessageDelivery`: the agent's queue, then its history after `since`). The daemon dedupes a message id only while the message waits in its queue; a direct send that already ran would run twice. That check is why no idempotency key was added to the protocol.
+- `sendStarted` is set before `sendAgentMessage`. Once set, a retry first asks the host whether it took the message (`findMessageDelivery`: the agent's queue, then its history after `since`). Hosts from v0.8.0 (`agentRequestReceipts`) also run a message id only once; an older host would run a direct send twice without that question.
 
 Only sends with at least one photo, to a host with `uploadedImageAttachments`, without a staged provider switch or a voice upload override, use the list. Workspace attachments (browser elements, reviews) cannot be stored and keep the old path.
+
+## Sends without photos
+
+`sendAndConfirm` (`composer/submission/send-and-confirm.ts`) carries every send that does not use the list. When the answer is lost it asks the host the same question once the connection is back. A host that does not show the message may still be working on it: starting an agent process takes up to 20 seconds, and nothing is in the history before that. So the app repeats the send with the same message id. The host makes the repeat wait for the first try and answers with its real outcome, and the composer shows that: the message is in the chat, or the text is back in the box with the host's own reason. Hosts without `agentRequestReceipts` get no repeat.
+
+"Paseo could not confirm that your message was sent" is left for a host that stays away for 5 minutes or cannot account for the message itself. Retry then uses a new message id, so the app first asks the host about the earlier one.
+
+A steer the agent process took counts as sent even when the turn ended while it answered. A steer it did not take starts its own turn when the chat is idle by then.
 
 ## Retries and real failures
 

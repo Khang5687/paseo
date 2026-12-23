@@ -2,7 +2,6 @@ import { spawn } from "node:child_process";
 import { cp, mkdir, readdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { precompressAssets } from "./precompress-assets.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -32,8 +31,15 @@ function run(command, args, options) {
   });
 }
 
+// `--deps-built`: the caller built the workspace packages already (scripts/fork-remote-daemon.sh).
+const DEPS_BUILT = process.argv.includes("--deps-built");
+
 async function exportBrowserWebApp() {
   console.log("Exporting browser web app...");
+  if (DEPS_BUILT) {
+    await run("npx", ["expo", "export", "--platform", "web"], { cwd: APP_DIR });
+    return;
+  }
   await run("npm", ["run", "build:web", "--workspace=@getpaseo/app"], {
     cwd: REPO_ROOT,
   });
@@ -89,7 +95,8 @@ async function main() {
 
   await cleanTarget();
   await copyAssets();
-  await precompressAssets(TARGET_DIST);
+  // Its own process: the size of Node's compression thread pool is fixed at first use.
+  await run(process.execPath, [path.join(__dirname, "precompress-assets.mjs"), TARGET_DIST]);
 
   const sizes = await measureBundle(TARGET_DIST);
   console.log("Daemon web UI bundle:");

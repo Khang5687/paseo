@@ -3605,6 +3605,73 @@ describe("PiRpcAgentSession steering", () => {
     expect(session.getPendingPermissions()).toHaveLength(1);
   });
 
+  describe("when the turn ends before Pi answers the steer", () => {
+    async function steerPastTurnEnd() {
+      const { pi, session, events } = await createSession();
+      const fakeSession = pi.latestSession();
+      const { turnId } = await session.startTurn("work", { clientMessageId: "client-prompt" });
+      let answer = () => {};
+      fakeSession.steerAnswer = new Promise((resolve) => {
+        answer = resolve;
+      });
+      const steered = session.steerActiveTurn("look at this", {
+        expectedTurnId: turnId,
+        clientMessageId: "client-steer",
+      });
+      await vi.waitFor(() => expect(fakeSession.steerCalls).toHaveLength(1));
+      fakeSession.finishTurn();
+      await flushTurnScheduling();
+      expect(events.turnCompletedEvents()).toHaveLength(1);
+      const echo = () =>
+        fakeSession.finishSubmittedUserMessage({
+          id: "entry-steer",
+          parentId: null,
+          text: "look at this",
+        });
+      return { session, fakeSession, events, steered, answer: () => answer(), echo };
+    }
+
+    test("takes the message back from an idle Pi so the caller can send it", async () => {
+      const { fakeSession, steered, answer } = await steerPastTurnEnd();
+      fakeSession.queuedSteers = ["look at this"];
+      answer();
+      await expect(steered).resolves.toEqual({ status: "unavailable" });
+      expect(fakeSession.queuedSteers).toEqual([]);
+    });
+
+    test("counts the message as taken when Pi had already run it", async () => {
+      const { fakeSession, steered, answer } = await steerPastTurnEnd();
+      answer();
+      await expect(steered).resolves.toEqual({ status: "accepted" });
+      expect(fakeSession.controlRequests).toEqual(["clear_queue"]);
+    });
+
+    test("leaves the message to a newer turn and shows it once", async () => {
+      const { session, fakeSession, events, steered, answer, echo } = await steerPastTurnEnd();
+      await session.startTurn("next", { clientMessageId: "client-next" });
+      fakeSession.queuedSteers = ["look at this"];
+      answer();
+      await expect(steered).resolves.toEqual({ status: "accepted" });
+      expect(fakeSession.controlRequests).toEqual([]);
+      echo();
+      expect(events.timelineItems()).toEqual([
+        {
+          type: "user_message",
+          text: "look at this",
+          messageId: "entry-steer",
+          clientMessageId: "client-steer",
+        },
+      ]);
+    });
+
+    test("leaves the message with a Pi that cannot give its queue back", async () => {
+      const { fakeSession, steered, answer } = await steerPastTurnEnd();
+      fakeSession.clearQueueError = new Error("Unknown command: clear_queue");
+      answer();
+      await expect(steered).resolves.toEqual({ status: "accepted" });
+    });
+  });
+
   test("drops pending steer correlation once the turn completes", async () => {
     const { pi, session, events } = await createSession();
     const fakeSession = pi.latestSession();

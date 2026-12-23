@@ -287,6 +287,7 @@ function ProviderSubagentPanel() {
       isCancelling: false,
       startedAt: null,
       turnId: null,
+      isAwaitingMessages: false,
     }),
     [descriptor?.status],
   );

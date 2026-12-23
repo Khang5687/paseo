@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, integer, record } from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
 
@@ -303,6 +304,47 @@ describe("SherpaOnnxParakeetSTT session", () => {
   });
 });
 
+it("rule: while I talk, the live text has every word up to each short pause, and the end text has them all in order", async () => {
+  // Tenths of a second, as the frames are.
+  const talking = array(
+    record({ talk: integer({ min: 3, max: 40 }), quiet: integer({ min: 1, max: 9 }) }),
+    { minLength: 1, maxLength: 6 },
+  );
+  await assertProperty(
+    asyncProperty(talking, async (stretches) => {
+      const session = new HearsStretchesStt({ pauses: true }).createSession({
+        logger: pino({ level: "silent" }),
+      });
+      const heard: Array<{ transcript: string; isFinal: boolean }> = [];
+      session.on("transcript", ({ transcript, isFinal }) => heard.push({ transcript, isFinal }));
+      await session.connect();
+
+      const said: string[] = [];
+      let sinceLastPiece = 0;
+      for (const [index, { talk: talkFrames, quiet }] of stretches.entries()) {
+        const speech = pcmFrame(1000 * (index + 1));
+        for (let frame = 0; frame < talkFrames; frame += 1) session.appendPcm16(speech);
+        said.push(`w${index + 1}`);
+        session.appendPcm16(pcmFrame(0));
+        await settle();
+        sinceLastPiece += talkFrames + 1;
+        // Talk of a second or more shows as soon as he pauses.
+        if (sinceLastPiece >= 10) {
+          expect(heard.at(-1)?.transcript).toBe(said.join(" "));
+          sinceLastPiece = 0;
+        }
+        for (let frame = 1; frame < quiet; frame += 1) session.appendPcm16(pcmFrame(0));
+        sinceLastPiece += quiet - 1;
+      }
+      session.commit();
+      await settle();
+      expect(heard.filter(({ isFinal }) => isFinal)).toEqual([
+        { transcript: said.join(" "), isFinal: true },
+      ]);
+    }),
+  );
+});
+
 const OPENING_BYTES = 2.5 * 16000 * 2;
 
 /** 100 ms of 16 kHz PCM16 at one level. */
@@ -354,6 +396,29 @@ class QuietFramePauseDetector implements PauseDetector {
 
   reset(): void {
     this.talking = false;
+  }
+}
+
+/** Hears "w1" in frames of level 1000, "w2" at 2000 and so on: the words of the audio it got. */
+class HearsStretchesStt extends SherpaOnnxParakeetSTT {
+  constructor(options: { pauses: boolean }) {
+    super(
+      {
+        engine: { sampleRate: 16000 },
+        createPauseDetector: options.pauses ? () => new QuietFramePauseDetector() : undefined,
+      } as unknown as SherpaParakeetSttConfig,
+      pino({ level: "silent" }),
+    );
+  }
+
+  override async transcribeAudio(audioBuffer: Buffer): Promise<TranscriptionResult> {
+    const levels = new Set<number>();
+    for (let offset = 0; offset < audioBuffer.length; offset += 3200) {
+      levels.add(audioBuffer.readInt16LE(offset));
+    }
+    levels.delete(0);
+    const text = [...levels].map((level) => `w${level / 1000}`).join(" ");
+    return { text, duration: 1, isLowConfidence: text === "" };
   }
 }
 

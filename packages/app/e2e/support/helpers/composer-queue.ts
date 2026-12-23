@@ -65,6 +65,16 @@ export async function queueMessage(page: Page, text: string): Promise<void> {
   await expectComposerText(page, "");
 }
 
+/**
+ * A queued row shows before the host has the message, with its buttons off. Wait for the host
+ * before another client queues, or that client's messages can land ahead of this one.
+ */
+export async function expectHostHasQueued(page: Page, text: string): Promise<void> {
+  await expect(
+    queuedRow(page, text).getByRole("button", { name: "Edit queued message", exact: true }),
+  ).toBeEnabled();
+}
+
 export async function editQueuedMessage(page: Page, text: string): Promise<void> {
   await queuedRow(page, text)
     .getByRole("button", { name: "Edit queued message", exact: true })
@@ -155,6 +165,8 @@ export async function openSecondClient(
 export interface QueuedHandoffSample {
   inQueue: boolean;
   inTimeline: boolean;
+  /** Some of the delivered message is inside the transcript's visible area. */
+  onScreen: boolean;
   pausedVisible: boolean;
   workingVisible: boolean;
   rowCount: number;
@@ -194,7 +206,11 @@ export async function startQueuedHandoffRecorder(
       const userMessages = Array.from(
         scroller?.querySelectorAll('[data-testid="user-message"]') ?? [],
       ).filter((el) => isVisible(el));
-      const inTimeline = userMessages.some((el) => el.textContent?.includes(text));
+      const delivered = userMessages.find((el) => el.textContent?.includes(text));
+      const inTimeline = delivered !== undefined;
+      const view = scroller?.getBoundingClientRect();
+      const box = delivered?.getBoundingClientRect();
+      const onScreen = Boolean(view && box && box.bottom > view.top && box.top < view.bottom);
       const anchor = userMessages.toReversed().find((el) => !el.textContent?.includes(text));
       const anchorTop = anchor ? Math.round(anchor.getBoundingClientRect().top) : null;
       const distanceFromBottom = scroller
@@ -217,6 +233,7 @@ export async function startQueuedHandoffRecorder(
       samples.push({
         inQueue,
         inTimeline,
+        onScreen,
         pausedVisible,
         workingVisible,
         rowCount: rows.length,
@@ -298,5 +315,7 @@ export function expectAtomicQueuedHandoff(
       landedFrame?.distanceFromBottom ?? Number.POSITIVE_INFINITY,
       "scrolled-up Send now did not pin to bottom on the landing frame",
     ).toBeLessThanOrEqual(2);
+    // The reply pushes the message up as it streams, so only the landing frame can tell.
+    expect(landedFrame?.onScreen, "the sent message landed out of view").toBe(true);
   }
 }

@@ -278,6 +278,32 @@ describe("MenuSurface sheet lazy mount lifecycle", () => {
     expect(sheetHarness.stats.unmounts).toBe(3);
   });
 
+  it("does no work when the panel is hidden or shown while the menu was never opened", () => {
+    const onRender = vi.fn();
+    const menu = (
+      <React.Profiler id="menu" onRender={onRender}>
+        <MenuRoot compactMode="sheet">
+          <MenuTrigger testID="trigger" accessibilityLabel="Open">
+            <Text>Open</Text>
+          </MenuTrigger>
+          <MenuSurface sheetTitle="Menu">
+            <MenuItem>Item</MenuItem>
+          </MenuSurface>
+        </MenuRoot>
+      </React.Profiler>
+    );
+    const show = (active: boolean) =>
+      act(() => root.render(<RetainedPanelActivity active={active}>{menu}</RetainedPanelActivity>));
+
+    show(true);
+    expect(onRender).toHaveBeenCalled();
+    onRender.mockClear();
+
+    show(false);
+    show(true);
+    expect(onRender).not.toHaveBeenCalled();
+  });
+
   it("skips mounting ContextMenuContent and disables contextmenu trigger on touch-only web when enabledOnMobile={false}", () => {
     const contentMounts = vi.fn();
     const onOpenChange = vi.fn();

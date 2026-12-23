@@ -3449,6 +3449,24 @@ export class DaemonClientCore {
   }
 
   /**
+   * Drops one command to-do the owner will not run; the host sends the chat `skipped C19: <reason>`.
+   * Needs `features.ownerTodoSkip`.
+   */
+  async skipAgentTodo(
+    input: { agentId: string; todoId: string; reason?: string },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.todo.skip.response">({
+      requestId,
+      message: { type: "agent.todo.skip.request", ...input },
+    });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.accepted;
+  }
+
+  /**
    * Reports that a Run of a to-do's command ended. Exit 0 ticks the to-do off. A host with
    * `features.runResultChips` keeps the result on the chat for the owner's next message; an older
    * one sends the chat `ran C19, exit <n>`. Needs `features.ownerTodoCommands`.
@@ -10420,7 +10438,7 @@ export class DaemonClientCore {
 
   async captureTerminal(
     terminalId: string,
-    options?: { start?: number; end?: number; stripAnsi?: boolean },
+    options?: { start?: number; end?: number; stripAnsi?: boolean; joinWrapped?: boolean },
     requestId?: string,
   ): Promise<CaptureTerminalPayload> {
     const resolvedRequestId = this.createRequestId(requestId);
@@ -10430,6 +10448,7 @@ export class DaemonClientCore {
       ...(options?.start === undefined ? {} : { start: options.start }),
       ...(options?.end === undefined ? {} : { end: options.end }),
       ...(options?.stripAnsi === undefined ? {} : { stripAnsi: options.stripAnsi }),
+      ...(options?.joinWrapped === undefined ? {} : { joinWrapped: options.joinWrapped }),
       requestId: resolvedRequestId,
     });
     return this.sendCorrelatedRequest({
@@ -11585,6 +11604,9 @@ export class DaemonClientCore {
     this.frameTransport.enabled =
       serverInfo.features?.binaryChunkingV1 === true &&
       this.config.capabilities?.[CLIENT_CAPS.binaryChunkingV1] !== false;
+    this.frameTransport.background =
+      this.frameTransport.enabled &&
+      this.config.capabilities?.[CLIENT_CAPS.backgroundOutput] !== false;
     // COMPAT(frameCodecs): added in v0.20.0; older daemons omit features.frameCodecs and stay uncompressed.
     this.frameTransport.codec = selectFrameCodec(
       serverInfo.features?.frameCodecs,

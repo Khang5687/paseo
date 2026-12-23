@@ -1,3 +1,11 @@
+import {
+  assert as assertProperty,
+  asyncModelRun,
+  asyncProperty,
+  commands,
+  constant,
+  type AsyncCommand,
+} from "fast-check";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 import pino from "pino";
@@ -158,6 +166,130 @@ function createControllerHarness(options?: { sttLanguage?: string; captureAudio?
     onNoText,
   };
 }
+
+interface SpokenSoFar {
+  talking: boolean;
+  /** Turns he finished saying; turn N says "turn N". */
+  said: number;
+  committed: number;
+  /** Committed turns whose text has not come yet. */
+  waiting: number[];
+}
+
+type VoiceHarness = ReturnType<typeof createControllerHarness>;
+type VoiceStep = AsyncCommand<SpokenSoFar, VoiceHarness>;
+
+function voiceStep(
+  name: string,
+  check: (model: SpokenSoFar) => boolean,
+  act: (model: SpokenSoFar, harness: VoiceHarness) => void,
+): VoiceStep {
+  return {
+    check,
+    toString: () => name,
+    run: async (model, harness) => {
+      act(model, harness);
+      await settleSerialQueue();
+    },
+  };
+}
+
+const segmentOf = (turn: number) => `segment-${turn}`;
+
+const startsTalking = voiceStep(
+  "talks",
+  (model) => !model.talking,
+  (model, harness) => {
+    model.talking = true;
+    harness.detector.emit("speech_started");
+  },
+);
+const liveText = voiceStep(
+  "live text",
+  (model) => model.talking,
+  (model, harness) => {
+    harness.sttSessions[0].emitTranscript({
+      segmentId: segmentOf(model.said + 1),
+      transcript: `turn ${model.said + 1}`,
+      isFinal: false,
+    });
+  },
+);
+const stopsTalking = voiceStep(
+  "stops",
+  (model) => model.talking,
+  (model, harness) => {
+    model.talking = false;
+    model.said += 1;
+    harness.detector.emit("speech_stopped");
+  },
+);
+const turnCommitted = voiceStep(
+  "turn cut",
+  (model) => model.committed < model.said,
+  (model, harness) => {
+    const turn = ++model.committed;
+    model.waiting.push(turn);
+    harness.sttSessions[0].emitCommitted({
+      segmentId: segmentOf(turn),
+      previousSegmentId: turn === 1 ? null : segmentOf(turn - 1),
+    });
+  },
+);
+const textComes = (name: string, take: (waiting: number[]) => number | undefined) =>
+  voiceStep(
+    name,
+    (model) => model.waiting.length > 0,
+    (model, harness) => {
+      const turn = take(model.waiting);
+      if (turn === undefined) return;
+      harness.sttSessions[0].emitTranscript({
+        segmentId: segmentOf(turn),
+        transcript: `turn ${turn}`,
+        isFinal: true,
+      });
+    },
+  );
+const oldestTextComes = textComes("oldest text", (waiting) => waiting.shift());
+const newestTextComes = textComes("newest text", (waiting) => waiting.pop());
+
+it("rule: all I say reaches the agent once and in order, also when I talk again before the text of the last part is there", async () => {
+  const steps = [
+    startsTalking,
+    liveText,
+    stopsTalking,
+    turnCommitted,
+    oldestTextComes,
+    newestTextComes,
+  ];
+  await assertProperty(
+    asyncProperty(
+      commands(
+        steps.map((step) => constant(step)),
+        { size: "+1" },
+      ),
+      async (talk) => {
+        const harness = createControllerHarness();
+        await harness.controller.start();
+        const model: SpokenSoFar = { talking: false, said: 0, committed: 0, waiting: [] };
+        try {
+          await asyncModelRun(() => ({ model, real: harness }), talk);
+          // Every text that is still on its way comes in the end.
+          if (model.talking) await stopsTalking.run(model, harness);
+          while (model.committed < model.said) await turnCommitted.run(model, harness);
+          while (model.waiting.length > 0) await oldestTextComes.run(model, harness);
+
+          expect(harness.onFinalTranscript.mock.calls.map(([heard]) => heard.transcript)).toEqual(
+            Array.from({ length: model.said }, (_, index) => `turn ${index + 1}`),
+          );
+          expect(harness.onTurnLost).not.toHaveBeenCalled();
+        } finally {
+          await harness.controller.stop();
+        }
+      },
+    ),
+  );
+});
 
 describe("voice turn controller", () => {
   it("passes configured language to streaming STT", async () => {

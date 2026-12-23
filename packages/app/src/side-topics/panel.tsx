@@ -13,6 +13,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import invariant from "tiny-invariant";
 import { agentComposer } from "@/composer/agent-composer";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
+import { ActionUndoToast } from "@/components/ui/action-undo-toast";
 import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
@@ -27,8 +28,17 @@ import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { formatTimeAgo } from "@/utils/time";
+import { closeWithUndo } from "./close-with-undo";
 import { sideTopicAge, type SideTopic, type SideTopicEntry } from "./model";
-import { sideTopicsController, useAgentSideTopics, useSideTopicSelectionStore } from "./store";
+import {
+  sideTopicsController,
+  useAgentSideTopics,
+  useSideTopicSelectionStore,
+  useSideTopicsStore,
+} from "./store";
+
+/** How long a closed topic can be taken back. */
+const CLOSE_UNDO_WINDOW_MS = 6000;
 
 const ThemedIcon = withUnistyles(MessageCircleQuestion);
 const ThemedPlus = withUnistyles(Plus);
@@ -141,14 +151,17 @@ function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: st
     );
   }
   const questions = topic.entries.filter((entry) => entry.kind === "question").length;
-  let second = t("btw.meta.asleep");
+  const parts = [
+    t("btw.meta.copyOf", { chat: chatTitle }),
+    t("btw.meta.questions", { count: questions }),
+  ];
+  if (age.kind === "asleep") parts.push(t("btw.meta.asleep"));
   if (age.kind === "fresh" && topic.copyMadeAt) {
-    second = t("btw.meta.fresh", { ago: formatTimeAgo(new Date(topic.copyMadeAt)) });
+    parts.push(t("btw.meta.fresh", { ago: formatTimeAgo(new Date(topic.copyMadeAt)) }));
   }
   return (
     <Text style={styles.meta} testID="btw-meta">
-      {t("btw.meta.copyOf", { chat: chatTitle })} · {t("btw.meta.questions", { count: questions })}{" "}
-      · {second}
+      {parts.join(" · ")}
     </Text>
   );
 }
@@ -237,9 +250,29 @@ function BtwPanel() {
 
   const closeTopic = useCallback(
     (id: string) => {
-      void run("ask", () => sideTopicsController.close(serverId, id));
+      closeWithUndo({
+        setHidden: (hidden) => useSideTopicsStore.getState().setClosing(id, hidden),
+        remove: () => sideTopicsController.close(serverId, id),
+        offerUndo: ({ onUndo, onGone }) =>
+          toast.show(
+            <ActionUndoToast
+              message={t("btw.topicClosed")}
+              undoLabel={t("btw.undoClose")}
+              undoTestID="btw-close-undo"
+              onUndo={onUndo}
+            />,
+            {
+              layout: "action",
+              durationMs: CLOSE_UNDO_WINDOW_MS,
+              testID: "btw-close-toast",
+              onDismiss: onGone,
+            },
+          ),
+        onUndone: () => select(serverId, agentId, id),
+        onFailed: (error) => toast.error(toErrorMessage(error)),
+      });
     },
-    [run, serverId],
+    [agentId, select, serverId, t, toast],
   );
   const selectTopic = useCallback(
     (id: string) => select(serverId, agentId, id),

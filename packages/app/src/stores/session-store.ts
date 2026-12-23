@@ -17,6 +17,7 @@ import {
   acceptMessageSubmission,
   beginMessageSubmission,
   hasActiveMessageSubmission,
+  hasSubmissionAwaitingHost,
   observeMessageSubmissionCanonical,
   rejectMessageSubmission,
   type MessageSubmissionRecord,
@@ -618,6 +619,11 @@ export function selectAgentSentMessages(
   return messages;
 }
 
+function hostPromptedAt(session: SessionState | undefined, agentId: string): number | null {
+  const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+  return agent?.lastUserMessageAt?.getTime() ?? null;
+}
+
 export function selectAgentTurnPresentation(
   session: SessionState | undefined,
   agentId: string,
@@ -626,7 +632,10 @@ export function selectAgentTurnPresentation(
     session?.agents.get(agentId)?.turn ??
       session?.agentDetails.get(agentId)?.turn ??
       TURN_LIVENESS_IDLE,
-    hasActiveMessageSubmission(session?.messageSubmissions.get(agentId)),
+    hasSubmissionAwaitingHost(
+      session?.messageSubmissions.get(agentId),
+      hostPromptedAt(session, agentId),
+    ),
   );
 }
 
@@ -638,6 +647,7 @@ export function selectAgentTimelineTurnPresentation(
   return resolveTimelineTurnPresentation(
     selectAgentTurnPresentation(session, agentId),
     session?.agentTimelineUnsettledTurn.get(agentId),
+    hasActiveMessageSubmission(session?.messageSubmissions.get(agentId)),
   );
 }
 
@@ -1572,6 +1582,7 @@ export const useSessionStore = create<SessionStore>()(
           const submissions = beginMessageSubmission(
             session.messageSubmissions.get(agentId) ?? [],
             { clientMessageId: message.clientMessageId },
+            hostPromptedAt(session, agentId),
           );
           const messageSubmissions = new Map(session.messageSubmissions);
           messageSubmissions.set(agentId, submissions);
