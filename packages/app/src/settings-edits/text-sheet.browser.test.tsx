@@ -7,6 +7,7 @@ import {
   asyncProperty,
   boolean,
   constantFrom,
+  oneof,
   record,
   stringMatching,
 } from "fast-check";
@@ -155,7 +156,14 @@ async function leaveBy(way: WayOut): Promise<void> {
   await act(async () => WAYS_OUT[way]());
 }
 
-const words = stringMatching(/^[a-z ]{0,30}$/);
+const words = array(
+  oneof(
+    stringMatching(/^[a-z ]{0,30}$/),
+    constantFrom("\n", "\n\n", "Trả lời ngắn gọn, đừng xóa gì cả. ", "👩‍👩‍👧 ", "🙂", '"', "?"),
+    constantFrom("Always answer in short words. ".repeat(200)),
+  ),
+  { maxLength: 8 },
+).map((parts) => parts.join(""));
 
 it("rule: words typed in a settings sheet never go away without his yes", async () => {
   const confirm = vi.spyOn(window, "confirm");

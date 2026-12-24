@@ -75,6 +75,8 @@ export function useSettingsEdit<Value>(key: string, saved: Value) {
     hasChanges,
     read: edit.read,
     change,
+    saveStarted: edit.saveStarted,
+    saveFailed: edit.saveFailed,
     settle: edit.settle,
     confirmDiscard,
   };

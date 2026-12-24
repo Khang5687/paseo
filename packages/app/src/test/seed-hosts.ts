@@ -60,3 +60,9 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
     }
   });
 }
+
+/** The connection to a computer drops, a moment before the app shows it as away. */
+export function loseHostClient(serverId: string): void {
+  const runtime = getHostRuntimeStore() as unknown as RuntimeInternals;
+  act(() => runtime.controllers.get(serverId)?.updateSnapshot({ client: null }));
+}

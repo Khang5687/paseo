@@ -7,13 +7,16 @@ import {
   boolean,
   constantFrom,
   integer,
+  oneof,
+  option,
+  string,
   stringMatching,
 } from "fast-check";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import SettingsScreen from "@/screens/settings-screen";
 import { dropSettingsEdit } from "@/settings-edits";
-import { find, mountInApp, typeInto, unmountFromApp } from "@/test/mount-in-app";
+import { find, mountInApp, press, typeInto, unmountFromApp } from "@/test/mount-in-app";
 import {
   clearProjectSession,
   createFakeClient,
@@ -26,6 +29,8 @@ import {
 import { SETTINGS_SECTION_SLUGS } from "@/utils/host-routes";
 
 const router = vi.hoisted(() => ({ opened: [] as unknown[] }));
+/** Whether Android Back and the iPhone swipe are held back until he answered. */
+const phoneBack = vi.hoisted(() => ({ isHeld: false }));
 const navigation = vi.hoisted(() => ({
   isFocused: () => true,
   addListener: () => () => {},
@@ -44,7 +49,9 @@ vi.mock("expo-router", async (importActual) => ({
 }));
 vi.mock("expo-router/react-navigation", async (importActual) => ({
   ...(await importActual<typeof import("expo-router/react-navigation")>()),
-  usePreventRemove: () => {},
+  usePreventRemove: (isHeld: boolean) => {
+    phoneBack.isHeld = isHeld;
+  },
 }));
 
 const PROJECT_VIEW = { kind: "project", serverId: SERVER_ID, projectId: PROJECT_ID } as const;
@@ -66,6 +73,8 @@ const NOOP = () => {};
 
 let queryClient: QueryClient;
 let fileVersion = 1;
+let setupOnDisk: string[] = [];
+let write: (request: { config: unknown }) => Promise<unknown> = () => new Promise(() => {});
 
 afterEach(() => {
   unmountFromApp();
@@ -74,19 +83,25 @@ afterEach(() => {
 });
 
 async function openProjectPage(scripts: Record<string, { command: string }> = {}): Promise<void> {
+  dropSettingsEdit(`project-config::${SERVER_ID}::${REPO_ROOT}`);
+  setupOnDisk = [];
+  await showProjectPage(scripts);
+}
+
+async function showProjectPage(scripts: Record<string, { command: string }> = {}): Promise<void> {
   unmountFromApp();
   clearProjectSession();
-  dropSettingsEdit(`project-config::${SERVER_ID}::${REPO_ROOT}`);
   router.opened.length = 0;
   const { client } = createFakeClient({
     readProjectConfigImpl: async () => ({
       ok: true,
       requestId: "req-1",
       repoRoot: REPO_ROOT,
-      config: { scripts },
+      config: { scripts, worktree: { setup: setupOnDisk } },
       revision: { mtimeMs: fileVersion, size: 2 },
     }),
   });
+  Object.assign(client, { writeProjectConfig: (request: { config: unknown }) => write(request) });
   seedProjectSession({ client });
   queryClient = await mountInApp(<SettingsScreen view={PROJECT_VIEW} onContentLayout={NOOP} />, {
     navigation,
@@ -122,7 +137,14 @@ it("rule: what he types on a project page stays until he saves it or throws it a
   const confirm = vi.spyOn(window, "confirm");
   await assertProperty(
     asyncProperty(
-      stringMatching(/^[a-z][a-z ]{0,20}$/),
+      oneof(
+        stringMatching(/^[a-z][a-z ]{0,20}$/),
+        constantFrom(
+          "npm ci\n\nnpm run build",
+          "chạy thử rồi mới dọn 🙂",
+          "npm test && ".repeat(200),
+        ),
+      ),
       array(constantFrom(...(Object.keys(MEANWHILE) as (keyof typeof MEANWHILE)[])), {
         minLength: 1,
         maxLength: 4,
@@ -138,10 +160,12 @@ it("rule: what he types on a project page stays until he saves it or throws it a
         expect(readSetup()).toBe(typed);
         expect(confirm).toHaveBeenCalledTimes(triedToLeave);
         expect(router.opened).toEqual([]);
+        expect(phoneBack.isHeld).toBe(true);
 
         confirm.mockReturnValue(true);
         await MEANWHILE["opens another settings page"]();
         expect(router.opened).toHaveLength(1);
+        expect(phoneBack.isHeld).toBe(false);
       },
     ),
     { numRuns: 25 },
@@ -151,28 +175,124 @@ it("rule: what he types on a project page stays until he saves it or throws it a
 it("rule: Save on a project page is on screen without scrolling, however long the page is", async () => {
   await assertProperty(
     asyncProperty(
-      constantFrom(390, 820, 1440),
+      integer({ min: 320, max: 1700 }),
       integer({ min: 500, max: 1000 }),
-      integer({ min: 0, max: 30 }),
-      async (width, height, scriptCount) => {
+      array(string({ unit: "grapheme", maxLength: 200 }), { maxLength: 30 }),
+      async (width, height, names) => {
         await page.viewport(width, height);
         await openProjectPage(
           Object.fromEntries(
-            Array.from({ length: scriptCount }, (_, index) => [
-              `script-${index}`,
-              { command: "npm test" },
-            ]),
+            names.map((name, index) => [`${index} ${name}`, { command: `npm run ${name}` }]),
           ),
         );
         const save = find("save-button")?.getBoundingClientRect();
         expect(save?.height ?? 0).toBeGreaterThan(0);
         expect(save?.top ?? -1).toBeGreaterThanOrEqual(0);
         expect(save?.bottom ?? Infinity).toBeLessThanOrEqual(window.innerHeight);
+        expect(save?.left ?? -1).toBeGreaterThanOrEqual(0);
+        expect(save?.right ?? Infinity).toBeLessThanOrEqual(window.innerWidth);
       },
     ),
     { numRuns: 25 },
   );
 }, 60_000);
+
+const SAVE_ENDS = {
+  "is stored": async ({ config }: { config: unknown }) => {
+    fileVersion += 1;
+    setupOnDisk = [(config as { worktree: { setup: string | string[] } }).worktree.setup].flat();
+    return {
+      ok: true,
+      requestId: "write",
+      repoRoot: REPO_ROOT,
+      config,
+      revision: { mtimeMs: fileVersion, size: 2 },
+    };
+  },
+  "is refused": async () => ({
+    ok: false,
+    requestId: "write",
+    repoRoot: REPO_ROOT,
+    error: { code: "write_failed" },
+  }),
+  "is lost on the way": async () => {
+    throw new Error("Host disconnected");
+  },
+} as const;
+
+/** Presses Save. The computer answers only when the returned function is called. */
+async function startSave(end: keyof typeof SAVE_ENDS): Promise<() => Promise<void>> {
+  const answer = Promise.withResolvers<void>();
+  write = async (request) => {
+    await answer.promise;
+    return SAVE_ENDS[end](request);
+  };
+  await press("save-button");
+  return () =>
+    act(async () => {
+      answer.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+}
+
+const line = oneof(
+  stringMatching(/^[a-z][a-z ]{0,20}[a-z]$/),
+  constantFrom("chạy thử rồi mới dọn 🙂", "npm ci\nnpm run build"),
+);
+
+it("rule: on a project page only the words the computer stored stop being unsaved, whatever he does while Save runs", async () => {
+  await page.viewport(1200, 800);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await assertProperty(
+    asyncProperty(
+      line,
+      option(line),
+      boolean(),
+      constantFrom(...(Object.keys(SAVE_ENDS) as (keyof typeof SAVE_ENDS)[])),
+      async (sent, typedAfter, leaves, end) => {
+        confirm.mockClear();
+        await openProjectPage();
+        await typeInto(find<HTMLTextAreaElement>("worktree-setup-input"), sent);
+        const finishSave = await startSave(end);
+        const words = typedAfter ?? sent;
+        await typeInto(find<HTMLTextAreaElement>("worktree-setup-input"), words);
+        if (leaves) {
+          await MEANWHILE["opens another settings page"]();
+          expect(router.opened).toHaveLength(1);
+          expect(confirm).toHaveBeenCalledTimes(words === sent ? 0 : 1);
+          unmountFromApp();
+        }
+        await finishSave();
+
+        const failed = end !== "is stored";
+        if (leaves) await showProjectPage();
+        else await expect.poll(() => find("write-failed-callout") !== null).toBe(failed);
+        const kept = leaves ? sent : words;
+        expect(readSetup()).toBe(kept);
+        await expect
+          .poll(() => find("project-settings-unsaved")?.textContent)
+          .toBe(failed || kept !== sent ? "Changes are not saved yet" : "");
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("asks nothing when he leaves while Save runs, and shows the saved words after", async () => {
+  await page.viewport(1200, 800);
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await openProjectPage();
+  await typeInto(find<HTMLTextAreaElement>("worktree-setup-input"), "npm ci");
+  const finishSave = await startSave("is stored");
+  await MEANWHILE["opens another settings page"]();
+  unmountFromApp();
+  await finishSave();
+  await showProjectPage();
+
+  expect(confirm).not.toHaveBeenCalled();
+  expect(readSetup()).toBe("npm ci");
+  expect(find("project-settings-unsaved")?.textContent).toBe("");
+});
 
 /** The text of a settings page without its title. */
 function readUnderTitle(title: string): string {

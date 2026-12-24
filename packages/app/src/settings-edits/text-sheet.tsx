@@ -43,6 +43,8 @@ export function SettingsTextSheet({
     value: text,
     hasChanges,
     change,
+    saveStarted,
+    saveFailed,
     settle,
     confirmDiscard,
   } = useSettingsEdit(editKey, savedText);
@@ -74,16 +76,18 @@ export function SettingsTextSheet({
   const handleSave = useCallback(async () => {
     setIsSaving(true);
     setError(null);
+    saveStarted();
     try {
       await onSave(text);
       settle(text);
       onClose();
     } catch (reason) {
+      saveFailed();
       setError(reason instanceof Error ? reason.message : String(reason));
     } finally {
       setIsSaving(false);
     }
-  }, [onClose, onSave, settle, text]);
+  }, [onClose, onSave, saveFailed, saveStarted, settle, text]);
 
   const canSave = hasChanges && !isSaving && !(required && text.trim().length === 0);
 

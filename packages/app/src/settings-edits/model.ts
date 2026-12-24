@@ -10,6 +10,12 @@ export interface SettingsEdit<Value> {
   isDirty: () => boolean;
   read: () => Value;
   change: (value: Value) => void;
+  /**
+   * What he has now is on its way to the host. Leaving with no more than that asks nothing: he said
+   * save. `saveFailed` or `settle` ends it.
+   */
+  saveStarted: () => void;
+  saveFailed: () => void;
   /** `saved` is stored now. `draft` is what he has if he kept typing while it was being stored. */
   settle: (saved: Value, draft?: Value) => void;
   /** Whether the editor may close: asks him first when there are changes, once at a time. */
@@ -36,6 +42,7 @@ export function createSettingsEdits(askToDiscard: () => Promise<boolean>): Setti
   function open<Value>(key: string, saved: Value): SettingsEdit<Value> {
     let current: KeptEdit = kept.get(key) ?? { saved, draft: saved };
     let question: Promise<boolean> | null = null;
+    let sent: { draft: unknown } | null = null;
     const listeners = new Set<() => void>();
     const isDirty = () => kept.has(key);
 
@@ -52,12 +59,22 @@ export function createSettingsEdits(askToDiscard: () => Promise<boolean>): Setti
       isDirty,
       read: () => current.draft as Value,
       change: (draft) => store({ saved: current.saved, draft }),
-      settle: (stored, draft = stored) => store({ saved: stored, draft }),
+      saveStarted: () => {
+        sent = { draft: current.draft };
+      },
+      saveFailed: () => {
+        sent = null;
+      },
+      settle: (stored, draft = stored) => {
+        sent = null;
+        store({ saved: stored, draft });
+      },
       confirmDiscard: () => {
-        if (!isDirty()) return Promise.resolve(true);
+        if (!isDirty() || (sent && equal(sent.draft, current.draft))) return Promise.resolve(true);
         question ??= askToDiscard()
           .then((discard) => {
-            if (discard) store({ saved: current.saved, draft: current.saved });
+            // What is on its way to the host stays his; only the words after it go.
+            if (discard) store({ saved: current.saved, draft: sent ? sent.draft : current.saved });
             return discard;
           })
           .finally(() => {

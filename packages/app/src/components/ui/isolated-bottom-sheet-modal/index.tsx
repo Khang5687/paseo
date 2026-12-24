@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
 import type { ElementRef, ReactNode } from "react";
 import { systemBackPress } from "./back-press";
@@ -172,16 +173,26 @@ export const IsolatedBottomSheetModal = forwardRef<
       ],
     };
   }, [contentDragGesture, waitFor, simultaneousHandlers]);
+  // Gorhom draws the backdrop as a component: a new function here is a new backdrop, and a tap under
+  // way on the old one is lost.
+  const handleBackdropPress = useStableEvent(() => onBackdropPress?.());
+  const hearsBackdropPress = onBackdropPress !== undefined;
   const renderBackdrop = useCallback(
     (backdropProps: BottomSheetBackdropProps) => (
       <SheetBackdrop
         {...backdropProps}
         opacity={backdropOpacity}
         pressBehavior={backdropPressBehavior(backdropDismissible, enableDismissOnClose)}
-        onInertPress={onBackdropPress}
+        onInertPress={hearsBackdropPress ? handleBackdropPress : undefined}
       />
     ),
-    [backdropOpacity, backdropDismissible, enableDismissOnClose, onBackdropPress],
+    [
+      backdropOpacity,
+      backdropDismissible,
+      enableDismissOnClose,
+      handleBackdropPress,
+      hearsBackdropPress,
+    ],
   );
   const modal = (
     <GorhomBottomSheetModal
