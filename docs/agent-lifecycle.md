@@ -65,6 +65,14 @@ the agent runs through `ensureAgentLoaded()`, which resumes the durable provider
 same Paseo agent ID. Resume does not read provider history when the agent already has a timeline;
 see [owned history](timeline-sync.md#owned-history).
 
+Every start and wake-up of a provider shares one availability check. The check gets two tries with a
+deadline each, and then every caller gets an error; the error is not cached, so the next message
+checks again. The rest of a wake-up has no deadline, because a long chat can take minutes to open.
+A start or wake-up over 30 seconds logs one warning with the agent id and the step it is in. The
+deadline counts time the event loop was free to work (`utils/stall-tolerant-timer.ts`): after a stall,
+overdue timers run before waiting input is read, so a plain timer gives up on an answer that has
+already arrived.
+
 Reload releases the old runtime before resuming its durable session: an idle provider process can
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
 replacement. Once closure succeeds, a failed resume leaves the durable agent closed and retryable.
@@ -264,8 +272,13 @@ labels. An empty message is refused, and a recipient holds at most 100 messages.
 A message is marked `dispatching` before the provider can receive it and removed when the provider
 admits it. A dispatch that fails transiently (busy/non-steering turn, run-start timeout, mode/RPC
 error, or rejected start) returns the batch to the queue rather than deleting it; non-busy failures
-also hold the queue until the next prompt reopens it. Only pre-dispatch unresolvable payloads (such
-as missing local attachments) or rejected out-of-band commands are discarded so they do not block later messages.
+also hold the queue until the next prompt reopens it. A recipient that cannot wake up is such a
+failure: the chat gets an error notification, and the agents whose steers and interrupts wait get
+one notice per message. They get the same notice when a steer or interrupt has started no turn on an
+idle recipient after a minute, and the daemon log then names the step the wake-up is in. Only
+pre-dispatch unresolvable payloads (such
+as missing local attachments) or out-of-band commands that a running turn's provider rejected are
+discarded so they do not block later messages.
 
 Shutdown does not send the queue. It waits only for dispatches already in flight, and everything
 else stays saved, held messages included. Closing an idle runtime keeps the queue. Archiving or

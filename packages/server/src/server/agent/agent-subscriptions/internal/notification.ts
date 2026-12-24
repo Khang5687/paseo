@@ -8,7 +8,8 @@ export type SubscriptionNotificationReason =
   | "was closed"
   | "was canceled"
   | "was archived"
-  | "was deleted";
+  | "was deleted"
+  | "has not started";
 
 export const subscriptionNotificationEvents = {
   "host removed": "errored",
@@ -19,6 +20,7 @@ export const subscriptionNotificationEvents = {
   "was canceled": "errored",
   "was archived": "closed",
   "was deleted": "closed",
+  "has not started": "errored",
 } as const;
 
 const NOTIFICATION_MESSAGE_LIMIT = 4000;
@@ -32,8 +34,26 @@ interface SubscriptionNotificationBodyInput {
   lastAssistantMessage: string | null;
   error?: string | null;
   permissionRequest?: AgentPermissionRequest;
-  /** Set when a queued prompt was dropped before delivery because the target was archived or deleted. */
+  /** Set when a queued prompt was dropped before delivery, or started no turn. */
   undeliveredMessageId?: string;
+}
+
+function formatNotStartedNotificationBody(params: SubscriptionNotificationBodyInput): string {
+  const error = params.error?.trim();
+  const label = `Agent ${params.targetAgentId} (${params.title})`;
+  const message = `your message (${params.undeliveredMessageId})`;
+  const sections = error
+    ? [
+        `${label} could not wake up for ${message}.`,
+        `Error: ${error.slice(0, NOTIFICATION_ERROR_LIMIT)}`,
+        "The message is kept and goes out ahead of the next message to that agent, so do not send it again. A short follow-up tries once more.",
+      ]
+    : [
+        `${label} has not started a turn for ${message} yet. It is still waking up.`,
+        "The message is kept and starts a turn when the agent is awake, so do not send it again.",
+      ];
+  if (params.serverId) sections.push(`Server: ${params.serverId}`);
+  return sections.join("\n\n");
 }
 
 function formatUndeliveredNotificationBody(
@@ -66,6 +86,8 @@ export function formatSubscriptionNotificationBody(
       reason: params.reason,
     });
   }
+
+  if (params.reason === "has not started") return formatNotStartedNotificationBody(params);
 
   if (params.reason === "host removed") {
     return (

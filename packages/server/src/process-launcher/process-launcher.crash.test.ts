@@ -3,11 +3,85 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { afterEach, describe, expect, test } from "vitest";
 import { createProcessLauncher, type ProcessLauncher } from "./index.js";
 import { isProcessGoneOrZombie, waitUntil } from "./internal/test-helpers.js";
+import { WORKER_SOURCE } from "./internal/worker-source.js";
 
 const isLinux = process.platform === "linux";
+
+/**
+ * Runs ahead of the real helper and breaks the answers for a command with `FAULT` in its env. The
+ * helper is another process, so its delays and the bound in the test are real time.
+ */
+const FAULTY_HELPER_SOURCE = `(() => {
+  const net = require("node:net");
+  const faults = new Map();
+  process.on("message", (msg) => {
+    if (msg && msg.type === "spawn") faults.set(msg.id, msg.env && msg.env.FAULT);
+  });
+  const send = process.send.bind(process);
+  process.send = (msg) => {
+    const fault = msg.type === "exit" ? faults.get(msg.id) : undefined;
+    if (fault === "lost-exit") return true;
+    if (fault === "slow-exit") return setTimeout(() => send(msg), 200), true;
+    return send(msg);
+  };
+  const connect = net.createConnection;
+  net.createConnection = (socketPath) => {
+    const socket = connect(socketPath);
+    const write = socket.write.bind(socket);
+    socket.write = (chunk, done) => {
+      const fault = faults.get(chunk.readUInt32BE(16));
+      if (fault === "lost-sockets") return done(), true;
+      if (fault === "slow-sockets") return setTimeout(() => write(chunk, done), 200), true;
+      return write(chunk, done);
+    };
+    return socket;
+  };
+})();
+${WORKER_SOURCE}`;
+
+interface FaultyRun {
+  fault: string;
+  outcome: string;
+}
+
+/** What the command printed, or how it ended without its output. */
+async function runWithFault(launcher: ProcessLauncher, fault: string): Promise<FaultyRun> {
+  const late = Promise.withResolvers<string>();
+  const timer = setTimeout(() => late.resolve("never settled"), 12_000);
+  const output = launcher
+    .execFile("/bin/echo", ["hi"], { env: { FAULT: fault }, timeout: 3_000 })
+    .then(
+      ({ stdout }) => stdout.trim(),
+      () => "error",
+    );
+  try {
+    return { fault, outcome: await Promise.race([output, late.promise]) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function runAllWithFaults(launcher: ProcessLauncher, faults: string[]): Promise<FaultyRun[]> {
+  return Promise.all(faults.map((fault) => runWithFault(launcher, fault)));
+}
+
+/** A plain spawn has no timeout of its own. */
+async function spawnWithLostSockets(launcher: ProcessLauncher): Promise<string[]> {
+  const child = launcher.spawn("/bin/echo", ["hi"], {
+    env: { FAULT: "lost-sockets" },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  const events: string[] = [];
+  const closed = Promise.withResolvers<void>();
+  child.on("error", () => events.push("error"));
+  child.once("close", () => closed.resolve());
+  await closed.promise;
+  return events;
+}
 
 describe.runIf(isLinux)("ProcessLauncher crash recovery & fault tolerance", () => {
   const launchers: ProcessLauncher[] = [];
@@ -81,6 +155,44 @@ describe.runIf(isLinux)("ProcessLauncher crash recovery & fault tolerance", () =
     expect(secondHelperPid).not.toBe(firstHelperPid);
     expect(recovery.stdout.trim()).toBe(`recovered:${secondHelperPid}`);
   });
+
+  test("a daemon stalled past the header timeout keeps the child's output and its close", async () => {
+    const launcher = createProcessLauncher({ mode: "proxy" });
+    launchers.push(launcher);
+    await launcher.start();
+
+    const pending = launcher.execFile("/bin/echo", ["hi"]);
+    // A slow machine: three turns of the event loop take longer than a socket header may.
+    let stalls = 3;
+    const stall = (): void => {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5_200);
+      stalls -= 1;
+      if (stalls > 0) setImmediate(stall);
+    };
+    setImmediate(stall);
+
+    await expect(pending).resolves.toEqual({ stdout: "hi\n", stderr: "" });
+  }, 40_000);
+
+  test("every command settles, whichever exits, sockets or answers get lost", async () => {
+    const fault = constantFrom("none", "lost-exit", "slow-exit", "lost-sockets", "slow-sockets");
+    await assertProperty(
+      asyncProperty(array(fault, { minLength: 10, maxLength: 20 }), async (faults) => {
+        const launcher = createProcessLauncher({
+          mode: "proxy",
+          responseTimeoutMs: 1_500,
+          helperCommand: { executable: process.execPath, args: ["-e", FAULTY_HELPER_SOURCE] },
+        });
+        launchers.push(launcher);
+        await launcher.start();
+        for (const { fault: name, outcome } of await runAllWithFaults(launcher, faults)) {
+          expect(outcome, name).toBe(name.startsWith("lost") ? "error" : "hi");
+        }
+        expect(await spawnWithLostSockets(launcher)).toEqual(["error"]);
+      }),
+      { numRuns: 2 },
+    );
+  }, 60_000);
 
   test("reaps helper and detached grandchild when daemon is SIGKILLed unexpectedly", async () => {
     const indexUrl = pathToFileURL(path.resolve(import.meta.dirname, "index.ts")).href;
