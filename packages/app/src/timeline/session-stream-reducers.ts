@@ -1,3 +1,4 @@
+import { subscribeNativeUserActivity } from "@/hooks/native-user-activity";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
@@ -2282,7 +2283,15 @@ function clearScheduledReducerFlush(handle: ScheduledReducerFlush): void {
 // an arbitrary timer that drifts on and off the display beat. A frame callback
 // never fires in a hidden tab, so a timer races it and wins when nothing is
 // painting — the store has to keep advancing either way.
+let typedAt = -Infinity;
+subscribeNativeUserActivity(() => {
+  typedAt = performance.now();
+});
+let flushedAt = 0;
+
 function scheduleAgentStreamReducerFlush(callback: () => void): number {
+  const isTyping = performance.now() - typedAt < 400;
+  const wait = isTyping ? Math.max(48, 250 - (performance.now() - flushedAt)) : AGENT_STREAM_REDUCER_FLUSH_DELAY_MS;
   const id = nextScheduledReducerFlushId;
   nextScheduledReducerFlushId += 1;
 
@@ -2293,11 +2302,12 @@ function scheduleAgentStreamReducerFlush(callback: () => void): number {
     }
     scheduledReducerFlushes.delete(id);
     clearScheduledReducerFlush(handle);
+    flushedAt = performance.now();
     callback();
   };
 
-  const timerId = setTimeout(run, AGENT_STREAM_REDUCER_FLUSH_DELAY_MS);
-  const frameId = typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : null;
+  const timerId = setTimeout(run, wait);
+  const frameId = !isTyping && typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : null;
   scheduledReducerFlushes.set(id, { frameId, timerId });
   return id;
 }
