@@ -27,6 +27,7 @@ import {
   selectIsExplorerSidebarVisible,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
+import { useHasHydratedWorkspaces } from "@/stores/session-store-hooks";
 import type { ExplorerFrameProps } from "./frame-props";
 import { scheduleExplorerIdleMount } from "./idle-mount";
 import { useOpensNext } from "./use-opens-next";
@@ -40,6 +41,7 @@ function ExplorerFrameBase({
   children,
   reader,
   surfaceColor,
+  serverId,
   isWorkspaceActive,
   persistenceKey,
 }: ExplorerFrameProps) {
@@ -67,7 +69,9 @@ function ExplorerFrameBase({
     });
   }, [overlay, previewReady, persistenceKey, getIsSwitchActive, subscribeSwitchActivity]);
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
-  const opensNext = useOpensNext(isWorkspaceActive && overlay && previewReady);
+  // A chat drawn from the cache may be gone: nothing is kept ready before the host has listed it.
+  const isListedByHost = useHasHydratedWorkspaces(serverId);
+  const opensNext = useOpensNext(isWorkspaceActive && isListedByHost && overlay && previewReady);
   // `trailing` follows the route, so during a switch it can still say "dock" for the last
   // workspace. Only this workspace's own visibility may build its content.
   const openHere = useWorkspaceLayoutStore((state) =>

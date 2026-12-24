@@ -3,11 +3,13 @@
  */
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { usePanelStore } from "@/stores/panel-store";
 import { FIRST_SCREEN_DELAY_MS, useFirstScreenAhead } from "./first-screen-ahead";
 
 describe("useFirstScreenAhead", () => {
   beforeEach(() => {
     vi.useFakeTimers();
+    usePanelStore.getState().showMobileAgent();
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -28,6 +30,19 @@ describe("useFirstScreenAhead", () => {
     hook.rerender(true);
     expect(hook.result.current).toBe(false);
     wait(FIRST_SCREEN_DELAY_MS);
+    expect(hook.result.current).toBe(true);
+  });
+
+  it("does not start while the chat list is open, and keeps what it started", () => {
+    act(() => usePanelStore.getState().showMobileAgentList());
+    const hook = renderHook(() => useFirstScreenAhead(true));
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    wait(FIRST_SCREEN_DELAY_MS * 5);
+    expect(hook.result.current).toBe(false);
+    act(() => usePanelStore.getState().showMobileAgent());
+    wait(FIRST_SCREEN_DELAY_MS);
+    expect(hook.result.current).toBe(true);
+    act(() => usePanelStore.getState().showMobileAgentList());
     expect(hook.result.current).toBe(true);
   });
 });

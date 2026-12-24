@@ -4,6 +4,7 @@ export interface ExplorerFrameProps {
   children: ReactNode;
   /** A changed file shown in the Explorer's place; the Explorer stays mounted behind it. */
   reader?: ReactNode;
+  serverId: string;
   persistenceKey: string;
   isWorkspaceActive: boolean;
   surfaceColor?: string;

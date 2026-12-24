@@ -59,7 +59,12 @@ export const WorkspaceExplorer = memo(function WorkspaceExplorer({
   );
   const content =
     pane || reader ? (
-      <ExplorerFrame isWorkspaceActive={isFocused} persistenceKey={workspaceKey} reader={reader}>
+      <ExplorerFrame
+        serverId={workspace.serverId}
+        isWorkspaceActive={isFocused}
+        persistenceKey={workspaceKey}
+        reader={reader}
+      >
         {pane ? (
           <ExplorerSidebarDock
             key={workspaceKey}
