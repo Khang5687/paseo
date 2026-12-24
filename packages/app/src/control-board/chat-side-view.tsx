@@ -287,20 +287,21 @@ function ChatDetail({
       workspace: workspaceRef(serverId, workspaceId),
       host: "main",
       tabId: `board-chat:${serverId}:${workspaceId}:${target.kind}`,
-      target,
-      state,
-      openTab: onOpen,
-      openPreferredTarget: onOpen,
-      closeCurrentTab: onClose,
-      retargetCurrentTab: onOpen,
-      setCurrentTabState: setState,
-      openFileInWorkspace: onOpenFile,
-      openImportSheet: noop,
+      paneId: null,
+      commands: {
+        openTab: onOpen,
+        openPreferredTarget: onOpen,
+        closeCurrentTab: onClose,
+        retargetCurrentTab: onOpen,
+        setCurrentTabState: setState,
+        openFileInWorkspace: onOpenFile,
+        openImportSheet: noop,
+      },
     }),
-    [onClose, onOpen, onOpenFile, serverId, state, target, workspaceId],
+    [onClose, onOpen, onOpenFile, serverId, target.kind, workspaceId],
   );
   return (
-    <PaneProvider value={pane}>
+    <PaneProvider value={pane} target={target} state={state}>
       <PaneFocusProvider value={DETAIL_FOCUS}>
         {target.kind === "file" ? <FileDetail /> : <ChangesDetail />}
       </PaneFocusProvider>

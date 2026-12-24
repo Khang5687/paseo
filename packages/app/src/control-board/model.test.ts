@@ -4,6 +4,7 @@ import {
   listNeedsYouChats,
   questionKey,
   type AnswerFor,
+  type NeedsYouChat,
   type NeedsYouSessionInput,
 } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
@@ -17,9 +18,11 @@ import {
   hideSentQuestions,
   holdSendingAnswers,
   isChatFullyAnswered,
+  listBoardQuestions,
   listPicksToTake,
   listWorkingChats,
   nextChatKey,
+  type SentQuestions,
 } from "./model";
 
 function workspace(
@@ -114,6 +117,17 @@ function answers(entries: Record<string, Pick<AgentQuestionAnswer, "pick" | "tex
     const answer = entries[questionKey(serverId, agentId, entry.id)];
     return answer ? { ...answer, updatedAt: 1 } : undefined;
   };
+}
+
+/** What a SEND to these questions leaves behind. */
+function sentFrom(chats: readonly NeedsYouChat[], keys: readonly string[]): SentQuestions {
+  return new Map(
+    chats.flatMap((chat) =>
+      listBoardQuestions(chat)
+        .filter(({ key }) => keys.includes(key))
+        .map(({ key }) => [key, { chatKey: chat.key, waitingSince: chat.waitingSince }]),
+    ),
+  );
 }
 
 describe("control board", () => {
@@ -220,7 +234,7 @@ describe("control board", () => {
 
   test("after SEND a chat with skipped cards stays, showing only those; a fully sent one leaves", () => {
     const chats = waitingChats();
-    const sent = new Set([
+    const sent = sentFrom(chats, [
       questionKey("omen", "a1", "Q1"),
       questionKey("omen", "a1", "Q2"),
       questionKey("omen", "a2", "Q9"),
@@ -231,7 +245,22 @@ describe("control board", () => {
     const beta = left[0];
     const betaQuestions = beta?.questionGroups.flatMap((group) => group.questions) ?? [];
     expect(betaQuestions.map((entry) => entry.id)).toEqual(["Q4"]);
-    expect(hideSentQuestions(chats, new Set())).toEqual(chats);
+    expect(hideSentQuestions(chats, new Map())).toEqual(chats);
+  });
+
+  test("a sent chat stays out while the host still has to end its waiting", () => {
+    const chats = waitingChats();
+    const [alpha] = chats;
+    if (!alpha) throw new Error("no alpha");
+    const sent = sentFrom(chats, [questionKey("omen", "a1", "Q1")]);
+    // Its questions closed; its status says waiting until the next update.
+    const closing = { ...alpha, questionGroups: [] };
+    expect(hideSentQuestions([closing], sent)).toEqual([]);
+    // It waits again for something else, so it is back.
+    const again = { ...closing, waitingSince: (alpha.waitingSince ?? 0) + 1 };
+    expect(hideSentQuestions([again], sent)).toEqual([again]);
+    const command = { ...closing, waitingCommands: ["C1"] };
+    expect(hideSentQuestions([command], sent)).toEqual([command]);
   });
 
   test("ALL PICKS, ALL CHATS takes every unanswered pick and keeps the owner's own answers", () => {

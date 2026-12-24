@@ -6,6 +6,9 @@ import {
   useShortcutKeys,
 } from "@/keyboard";
 import type { SendShortcut } from "@/hooks/use-settings";
+import { useKeyedState } from "@/hooks/use-keyed-state";
+import { useStableEvent } from "@/hooks/use-stable-event";
+import { buildComposerTargetKey } from "@/composer/target-key";
 import {
   useComposerEditingSession,
   useComposerFullscreen,
@@ -40,10 +43,12 @@ import {
 } from "@/components/ui/control-geometry";
 import { bySizing } from "@/components/ui/control-sizing";
 import {
+  COMPOSER_BORDER_WIDTH,
   COMPOSER_PADDING_BOTTOM,
   COMPOSER_PADDING_HORIZONTAL,
   COMPOSER_CORNER_RADIUS,
   COMPOSER_PADDING_TOP,
+  COMPOSER_ROW_GAP,
   composerToolbarOverhang,
   resolveComposerLeadingEdge,
 } from "@/composer/input/toolbar-rails";
@@ -84,7 +89,7 @@ import {
 import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-submit";
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
-import { getIsElectron, isWeb } from "@/constants/platform";
+import { getIsElectron, isNative, isWeb } from "@/constants/platform";
 import { composerMinInputHeight } from "@/constants/presentation";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -130,6 +135,7 @@ import {
   resolveComposerMaxInputHeight,
   resolveComposerSurfaceText,
   resolvePromptResetKey,
+  shouldResetPromptInput,
   resolveMessageInputEnterAction,
   resolveRetainedSelection,
   resolveSendNowBehavior,
@@ -768,6 +774,8 @@ const FULLSCREEN_GLYPH_INSET = 36;
 interface ComposerTextSurfaceProps {
   /** Changing it reloads `value` into the editor with a fresh undo history. */
   resetKey: string;
+  /** Changing it shows `value` as another draft's document. */
+  documentKey: string;
   readOnly: boolean;
   value: string;
   editorRef: React.Ref<PromptEditorHandle>;
@@ -842,6 +850,7 @@ function ComposerTextSurface(props: ComposerTextSurfaceProps): React.ReactElemen
         uniProps={props.monospace ? monoPromptAppearance : uiPromptAppearance}
         initialText={props.value}
         resetKey={props.resetKey}
+        documentKey={props.documentKey}
         placeholder={props.placeholder}
         accessibilityLabel={props.accessibilityLabel}
         editable={props.editable}
@@ -1399,7 +1408,6 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const { height: windowHeight } = useWindowDimensions();
     const editingSession = useComposerEditingSession(inputMode, props.editingSession);
     const isFullscreen = useComposerFullscreen(editingSession);
-    const [renderedLines, setRenderedLines] = useState(1);
     const inputLayout: ComposerInputLayout = isCompact ? "compact" : "wide";
     const preferredMaxInputHeight = useComposerInputHeightStore((state) => state[inputLayout]);
     const setPreferredMaxInputHeight = useComposerInputHeightStore(
@@ -1441,9 +1449,11 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const isInputFocusedRef = useRef(false);
     const focusIntentRef = useRef(false);
     const valueRef = useRef(value);
-    // The draft holds words from the message box mic. Emptying the draft clears it, so a draft
-    // whose dictated words were all deleted sends as typed.
-    const spokenRef = useRef(false);
+    const voiceTargetKey = buildComposerTargetKey(voiceServerId, voiceAgentId);
+    // The drafts that hold words from the message box mic. Emptying a draft takes it out, so a
+    // draft whose dictated words were all deleted sends as typed. One composer shows many chats,
+    // so the mark stays with the chat it was spoken in.
+    const [spokenDrafts] = useState(() => new Set<string>());
     const selectionRef = useRef({ start: value.length, end: value.length });
     const paneFocusedRef = useRef(isPaneFocused);
     paneFocusedRef.current = isPaneFocused;
@@ -1451,13 +1461,21 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const [promptResetKey, setPromptResetKey] = useState(textReplacement.key);
     const nextPromptResetKey = resolvePromptResetKey(promptResetKey, textReplacement);
     if (nextPromptResetKey !== promptResetKey) setPromptResetKey(nextPromptResetKey);
-    const updateLiveTextPresence = useCallback((text: string) => {
+    // Counted per loaded text; the editor reports again for the next one.
+    const [renderedLines, setRenderedLines] = useKeyedState(promptResetKey, 1);
+    const showLiveTextPresence = useCallback((text: string) => {
       const nextHasLiveText = text.trim().length > 0;
-      if (!nextHasLiveText) spokenRef.current = false;
       if (hasLiveTextRef.current === nextHasLiveText) return;
       hasLiveTextRef.current = nextHasLiveText;
       setHasLiveText(nextHasLiveText);
     }, []);
+    const updateLiveTextPresence = useCallback(
+      (text: string) => {
+        if (text.trim() === "") spokenDrafts.delete(voiceTargetKey);
+        showLiveTextPresence(text);
+      },
+      [showLiveTextPresence, spokenDrafts, voiceTargetKey],
+    );
 
     const readInputSnapshot = useCallback(
       () =>
@@ -1474,7 +1492,23 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     // caret is placed now against the text on screen and again when the owner's
     // hydrated text arrives.
     const retainedSelectionRef = useRef<{ start: number; end: number } | null>(null);
+    // A blurred or replaced input may never report the blur.
+    const forgetInputFocus = useStableEvent(() => {
+      isInputFocusedRef.current = false;
+      setIsInputFocused(false);
+      onFocusChange?.(false);
+    });
+    const boundSessionRef = useRef(editingSession);
     useLayoutEffect(() => {
+      // A mounted composer can move to another conversation. Focus and caret belong to the
+      // session it left, which recorded them just before this.
+      if (boundSessionRef.current !== editingSession) {
+        boundSessionRef.current = editingSession;
+        textInputRef.current?.blur();
+        forgetInputFocus();
+      }
+      focusIntentRef.current = false;
+      retainedSelectionRef.current = null;
       const retained = editingSession.takeEditor();
       if (retained) {
         const text = textInputRef.current?.getText() ?? valueRef.current;
@@ -1493,7 +1527,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           focused: isInputFocusedRef.current || focusIntentRef.current,
         });
       };
-    }, [editingSession, readInputSnapshot]);
+    }, [editingSession, forgetInputFocus, readInputSnapshot]);
     // Fork: while the grab bar is held the editor's minimum is the dragged height too, so the box
     // follows the pointer even when the draft is shorter.
     const editorMinHeight = draggedInputHeight ?? MIN_INPUT_HEIGHT;
@@ -1587,7 +1621,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         textInputRef.current?.setSelection(clamped);
       },
       markSpoken: () => {
-        spokenRef.current = true;
+        spokenDrafts.add(voiceTargetKey);
       },
       runKeyboardAction: (action) =>
         runMessageInputKeyboardAction(action, {
@@ -1618,19 +1652,28 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       ),
     );
 
-    useEffect(() => {
+    // Before paint: a composer that moved to another draft must not act on the last one's text.
+    useLayoutEffect(() => {
       if (appliedTextReplacementKeyRef.current === textReplacement.key) return;
       appliedTextReplacementKeyRef.current = textReplacement.key;
+      const resetInput = shouldResetPromptInput(valueRef.current, textReplacement, isNative);
       valueRef.current = textReplacement.text;
-      updateLiveTextPresence(textReplacement.text);
-      // Hydration restores the editor's retained caret; remote text keeps the live one.
+      // Another draft's initial text is empty until it is read from the device.
+      if (textReplacement.kind === "initial") showLiveTextPresence(textReplacement.text);
+      else updateLiveTextPresence(textReplacement.text);
+      // A loaded draft restores the caret its editor kept; remote text keeps the live one.
       let retainedSelection: { start: number; end: number } | null = null;
       if (textReplacement.kind === "remote") retainedSelection = selectionRef.current;
-      else if (textReplacement.kind === "hydrated")
-        retainedSelection = retainedSelectionRef.current;
-      retainedSelectionRef.current = null;
+      else if (textReplacement.kind !== "replace") retainedSelection = retainedSelectionRef.current;
+      // Another draft's initial text is followed by its hydrated text, which needs the caret too.
+      if (textReplacement.kind !== "initial") retainedSelectionRef.current = null;
+      if (resetInput) {
+        textInputRef.current?.reset();
+      } else if (textReplacement.kind === "replace") {
+        textInputRef.current?.replaceText(textReplacement.text);
+      }
       if (textReplacement.kind !== "replace") {
-        // The editor already loaded this text, with a fresh history, when its reset key changed.
+        // The editor holds this text with a fresh history, from its keys or the reset above.
         const selection = retainedSelection
           ? resolveRetainedSelection(retainedSelection, textReplacement.text.length)
           : { start: textReplacement.text.length, end: textReplacement.text.length };
@@ -1639,13 +1682,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           textInputRef.current?.setSelection(selection);
         }
       }
-      if (textReplacement.text === "") {
-        // Clearing also lets the native input drop the sizing of its previous text.
-        textInputRef.current?.reset();
-      } else if (textReplacement.kind === "replace") {
-        textInputRef.current?.replaceText(textReplacement.text);
-      }
-    }, [textReplacement, updateLiveTextPresence]);
+    }, [showLiveTextPresence, textReplacement, updateLiveTextPresence]);
 
     useEffect(() => {
       return () => {
@@ -1662,7 +1699,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       (text: string, _meta: { requestId: string }) => {
         const autoSend = sendAfterTranscriptRef.current;
         sendAfterTranscriptRef.current = false;
-        if (text) spokenRef.current = true;
+        if (text) spokenDrafts.add(voiceTargetKey);
         applyDictationTranscript(text, {
           isSubmitDisabled,
           value: valueRef.current,
@@ -1687,6 +1724,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         defaultSendBehavior,
         sendNowBehavior,
         isSubmitDisabled,
+        spokenDrafts,
+        voiceTargetKey,
       ],
     );
 
@@ -1722,6 +1761,10 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       disabled,
     );
 
+    useLayoutEffect(() => {
+      sendAfterTranscriptRef.current = false;
+    }, [voiceTargetKey]);
+
     const {
       isRecording: isDictating,
       isRecordingActive: isDictationActive,
@@ -1739,6 +1782,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       retryFailedDictation,
       discardFailedDictation,
     } = useDictation({
+      targetKey: voiceTargetKey,
       client,
       agentId: dictationAgentId,
       keepKey: dictationKeepKey,
@@ -1896,7 +1940,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       (activeTurnBehavior: ActiveTurnBehavior) => {
         const liveValue = textInputRef.current?.getText() ?? valueRef.current;
         // Read before the empty-text update below clears it.
-        const spoken = spokenRef.current;
+        const spoken = spokenDrafts.has(voiceTargetKey);
         if (!preserveTextOnSubmit) {
           updateLiveTextPresence("");
         }
@@ -1921,7 +1965,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         isAgentRunning,
         hasExternalContent,
         preserveTextOnSubmit,
+        spokenDrafts,
         updateLiveTextPresence,
+        voiceTargetKey,
         exitFullscreen,
       ],
     );
@@ -1930,7 +1976,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       () =>
         queueMessageImpl({
           value: textInputRef.current?.getText() ?? valueRef.current,
-          spoken: spokenRef.current,
+          spoken: spokenDrafts.has(voiceTargetKey),
           attachments,
           allowEmptySubmit,
           cwd,
@@ -1938,7 +1984,16 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           replaceText,
           exitFullscreen,
         }),
-      [allowEmptySubmit, attachments, cwd, onQueue, replaceText, exitFullscreen],
+      [
+        allowEmptySubmit,
+        attachments,
+        cwd,
+        onQueue,
+        replaceText,
+        exitFullscreen,
+        spokenDrafts,
+        voiceTargetKey,
+      ],
     );
 
     const sendActionContext = useMemo(
@@ -2318,6 +2373,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
                   )
             }
             resetKey={nextPromptResetKey}
+            documentKey={textReplacement.documentKey}
             editorRef={textInputRef}
             monospace={mode.isMonospace}
             minHeight={editorMinHeight}
@@ -2388,6 +2444,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         focusInputKeys,
         handleInputSurfaceLayout,
         tokenize,
+        setRenderedLines,
       ],
     );
     const leadingEdge = resolveComposerLeadingEdge({
@@ -2610,9 +2667,9 @@ const styles = StyleSheet.create((theme: Theme) => ({
     ...(Platform.OS === "ios" ? { overflow: "hidden" as const } : {}),
     flexShrink: 1,
     flexDirection: "column",
-    gap: theme.spacing[3],
+    gap: COMPOSER_ROW_GAP,
     backgroundColor: theme.colors.surface1,
-    borderWidth: theme.borderWidth[1],
+    borderWidth: COMPOSER_BORDER_WIDTH,
     borderColor: theme.colors.border,
     borderRadius: COMPOSER_CORNER_RADIUS,
     paddingTop: COMPOSER_PADDING_TOP,

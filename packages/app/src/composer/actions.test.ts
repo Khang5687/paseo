@@ -1970,7 +1970,7 @@ describe("file upload preparation", () => {
       size: 2,
       path: "/uploads/sample.bin",
     };
-    acknowledge({ requestId: "req-1", file, error: null });
+    acknowledge({ file, error: null });
     await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
   });
 

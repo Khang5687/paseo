@@ -32,7 +32,8 @@ import { useArchiveFinishedThread } from "@/subagents/use-archive-finished";
 import { confirmArchive } from "@/utils/archive-confirm";
 import { SidebarThreadChildrenMenu } from "@/components/sidebar/sidebar-thread-children-menu";
 import { useSubagentRowPresentation } from "@/subagents/track";
-import { density } from "@/styles/density";
+import { bySizing } from "@/components/ui/control-geometry";
+import { sidebarMetrics } from "@/components/sidebar/sidebar-metrics";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { prepareWorkspaceTab } from "@/utils/workspace-navigation";
@@ -311,35 +312,40 @@ function rowBackdrop(hovered = false, pressed: boolean): SidebarSurfaceBackdrop 
   return hovered ? "surfaceSidebarHover" : "surfaceSidebar";
 }
 
-const styles = StyleSheet.create((theme) => ({
-  // Kept in step with the fold row in sidebar-group-toggle-row.tsx, which takes the workspace
-  // row's geometry; a child row is a shorter workspace row with an agent icon.
-  row: {
-    minHeight: density.rowHeight,
-    marginBottom: theme.spacing[0.5],
-    paddingVertical: theme.spacing[2],
-    paddingRight: theme.spacing[3],
-    borderRadius: theme.borderRadius.lg,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-    userSelect: "none",
-  },
-  rowHovered: {
-    backgroundColor: theme.colors.surfaceSidebarHover,
-  },
-  rowPressed: {
-    backgroundColor: theme.colors.surface2,
-  },
-  rowAction: {
-    marginLeft: "auto",
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  label: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    minWidth: 0,
-    flexShrink: 1,
-  },
-}));
+const styles = StyleSheet.create((theme) => {
+  const metrics = sidebarMetrics(theme.fontSize.base);
+  return {
+    // Kept in step with the fold row in sidebar-group-toggle-row.tsx, which takes the workspace
+    // row's geometry; a child row is a shorter workspace row with an agent icon.
+    row: {
+      minHeight: metrics.rowHeight,
+      marginBottom: metrics.itemGap,
+      paddingVertical: metrics.rowPadding,
+      paddingRight: theme.spacing[3],
+      borderRadius: theme.borderRadius.lg,
+      flexDirection: "row",
+      alignItems: "center",
+      gap: theme.spacing[2],
+      userSelect: "none",
+    },
+    rowHovered: {
+      backgroundColor: theme.colors.surfaceSidebarHover,
+    },
+    rowPressed: {
+      backgroundColor: theme.colors.surface2,
+    },
+    rowAction: {
+      marginLeft: "auto",
+      // The kebab's touch box is taller than the title line; without this it would grow the row.
+      marginVertical: bySizing({ touch: -6, pointer: 0 }),
+      flexDirection: "row",
+      alignItems: "center",
+    },
+    label: {
+      color: theme.colors.foreground,
+      fontSize: theme.fontSize.base,
+      minWidth: 0,
+      flexShrink: 1,
+    },
+  };
+});

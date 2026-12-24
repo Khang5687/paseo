@@ -14,7 +14,7 @@ import type {
   AgentSessionConfig,
   AgentStreamEvent,
 } from "../agent/agent-sdk-types.js";
-import { AgentStorage } from "../agent/agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { createPaseoToolCatalog } from "../agent/tools/paseo-tools.js";
 
 const CAPS: AgentCapabilityFlags = {

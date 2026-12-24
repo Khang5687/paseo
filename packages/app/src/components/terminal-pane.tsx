@@ -1,6 +1,5 @@
 import { requestTerminalAutofocus } from "./terminal-autofocus";
 import { TerminalFind, type TerminalPaneFindHandle } from "@/terminal/find";
-import type { TerminalFindResult } from "@/terminal/runtime/terminal-emulator-runtime";
 import type { TerminalCharacterWidths } from "@/terminal/character-widths";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useRetainedPanelActive } from "@/components/retained-panel";
@@ -85,8 +84,13 @@ import { resolveTerminalRestoreOptions } from "@/terminal/runtime/terminal-resto
 import { selectPresentedMobilePanel, usePanelStore } from "@/stores/panel-store";
 import { useBlockMobilePanelOpenGestures } from "@/mobile-panels/provider";
 import { useSessionStore } from "@/stores/session-store";
-import { toXtermTheme } from "@/utils/to-xterm-theme";
-import TerminalEmulator, { type TerminalEmulatorHandle } from "./terminal-emulator";
+import TerminalEmulator from "./terminal-emulator";
+import type {
+  TerminalEmulatorHandle,
+  TerminalFindResult,
+  TerminalLocalFileLinkSource,
+  TerminalLocalFileLinkTarget,
+} from "./terminal-emulator-contract";
 import {
   TerminalFloatingAddNoteAction,
   TerminalFloatingCopyAction,
@@ -108,10 +112,6 @@ import {
 import { useAppSettings } from "@/hooks/use-settings";
 import { formatFileUploadLimit } from "@/attachments/upload-limit";
 import { classifyForResolution, fetchDaemonResolution } from "@/assistant-file-links/resolver";
-import type {
-  TerminalLocalFileLinkSource,
-  TerminalLocalFileLinkTarget,
-} from "@/terminal/local-links/terminal-local-link-provider";
 import {
   TerminalFileLinkMenu,
   type TerminalFileLinkMenuRequest,
@@ -301,7 +301,6 @@ export function TerminalPane({
   const isAppVisible = useAppVisible();
   const { theme } = useUnistyles();
   const { settings } = useAppSettings();
-  const xtermTheme = useMemo(() => toXtermTheme(theme.colors.terminal), [theme]);
   const secretInput = useTerminalSecretInput({
     serverId,
     workspaceDirectory: cwd,
@@ -535,8 +534,7 @@ export function TerminalPane({
       requestTerminalFocus();
       lastAutoFocusKeyRef.current = focusKey;
     }
-    if (isWeb) return requestTerminalAutofocus(focus);
-    focus();
+    return requestTerminalAutofocus(focus);
   }, [
     isMobile,
     isPaneFocused,
@@ -1323,12 +1321,11 @@ export function TerminalPane({
         <View style={styles.terminalGestureContainer}>
           <TerminalEmulator
             ref={emulatorRef}
-            dom={TERMINAL_EMULATOR_DOM_PROPS}
             streamKey={terminalStreamKey}
             supportsTerminalInputModeReplay={supportsTerminalInputModeReplay}
             characterWidths={characterWidths}
             testId="terminal-surface"
-            xtermTheme={xtermTheme}
+            terminalTheme={theme.colors.terminal}
             scrollbackLines={settings.terminalScrollbackLines}
             fontFamily={terminalFontFamily}
             fontSize={settings.codeFontSize}
@@ -1529,14 +1526,3 @@ const styles = StyleSheet.create((theme) => ({
     textAlign: "center",
   },
 }));
-
-const TERMINAL_EMULATOR_DOM_PROPS = {
-  style: { flex: 1 },
-  matchContents: false,
-  scrollEnabled: true,
-  nestedScrollEnabled: true,
-  overScrollMode: "never" as const,
-  bounces: false,
-  automaticallyAdjustContentInsets: false,
-  contentInsetAdjustmentBehavior: "never" as const,
-};

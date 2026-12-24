@@ -13,12 +13,16 @@ import {
   PointerCapabilitiesProvider,
 } from "@/hooks/pointer-capabilities";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
+import { sidebarMetrics } from "./sidebar-metrics";
 import {
   SidebarWorkspaceRowContent,
   SidebarWorkspaceRowFrame,
 } from "./sidebar-workspace-row-content";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+/** The title's line for the test theme's text size; it grows with the interface text. */
+const TITLE_LINE = sidebarMetrics(16).titleLine;
 
 const container = document.createElement("div");
 document.body.appendChild(container);
@@ -112,7 +116,7 @@ describe("SidebarWorkspaceRowContent", () => {
   it("gives the name two lines and marks a new chat with a dot alone on a wide touch screen", async () => {
     const row = await renderNewRow(touchScreen);
 
-    expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(40);
+    expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(2 * TITLE_LINE);
     const mark = byTestId(row, "sidebar-workspace-new-srv-1:ws-1")!;
     expect(mark.textContent).toBe("");
     expect(mark.getAttribute("aria-label")).toBe("New");
@@ -121,7 +125,7 @@ describe("SidebarWorkspaceRowContent", () => {
   it("keeps the name on one line and the word New under a mouse", async () => {
     const row = await renderNewRow(mouse);
 
-    expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(20);
+    expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(TITLE_LINE);
     expect(byTestId(row, "sidebar-workspace-new-srv-1:ws-1")!.textContent).toBe("New");
   });
 });

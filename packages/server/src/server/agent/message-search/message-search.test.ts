@@ -84,6 +84,7 @@ function fixture(copyTo?: CopyLink): Fixture {
     } as unknown as MessageSearchDeps["agentManager"],
     agentStorage: {
       listAll: async () => [...records.values()],
+      listChatFacts: async () => [...records.values()].filter((stored) => !stored.internal),
     } as unknown as MessageSearchDeps["agentStorage"],
     listWorkspaces: async () => [],
     listProjects: async () => [],

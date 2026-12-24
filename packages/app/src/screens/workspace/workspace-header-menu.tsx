@@ -35,6 +35,7 @@ import { useAgentListOverlays } from "@/shell-layout/provider";
 import { useToast } from "@/contexts/toast-context";
 import { useThreadRootAgentId } from "@/hooks/use-copy-agent-id";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-pin";
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import { useShortcutKeys } from "@/keyboard";
@@ -428,6 +429,8 @@ export function WorkspaceHeaderMenuMobile({
   ...workspaceActions
 }: WorkspaceHeaderMenuMobileProps) {
   const { serverId, workspaceId } = workspace;
+  // The button stays mounted across workspaces; an open menu belongs to the one it acts on.
+  const [isOpen, setIsOpen] = useKeyedState(workspace.key, false);
   const paneId = pane?.id;
   const handleCreateBrowser = useCallback(
     () => onCreateBrowser({ paneId }),
@@ -566,7 +569,7 @@ export function WorkspaceHeaderMenuMobile({
 
   return (
     <>
-      <DropdownMenu compactMode="sheet">
+      <DropdownMenu open={isOpen} onOpenChange={setIsOpen} compactMode="sheet">
         <DropdownMenuTrigger
           testID="workspace-header-menu-trigger"
           style={triggerStyle}

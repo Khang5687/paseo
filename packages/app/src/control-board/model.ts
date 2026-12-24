@@ -26,6 +26,15 @@ export interface BoardQueue {
   nextUp: NeedsYouChat[];
 }
 
+/** The chat a SEND answered a question of, as it waited then. */
+export interface SentTo {
+  chatKey: string;
+  waitingSince: number | null;
+}
+
+/** Questions a SEND answered (`questionKey`), each with its chat. */
+export type SentQuestions = ReadonlyMap<string, SentTo>;
+
 /** A chat whose agent is working: the WORKING lamp and the running list. */
 export interface WorkingChat {
   key: string;
@@ -56,10 +65,12 @@ export function listBoardQuestions(chat: NeedsYouChat): BoardQuestion[] {
  */
 export function hideSentQuestions(
   chats: readonly NeedsYouChat[],
-  sent: ReadonlySet<string>,
+  sent: SentQuestions,
 ): NeedsYouChat[] {
   if (sent.size === 0) return [...chats];
+  const answered = [...sent.values()];
   return chats.flatMap((chat) => {
+    if (answered.some((to) => isClosingSent(chat, to))) return [];
     const groups = chat.questionGroups.flatMap((group) => {
       const questions = group.questions.filter(
         (question) => !sent.has(questionKey(chat.serverId, group.agentId, question.id)),
@@ -71,6 +82,20 @@ export function hideSentQuestions(
     if (allSent && chat.permissions.length === 0 && chat.waitingCommands.length === 0) return [];
     return [{ ...chat, questionGroups: groups }];
   });
+}
+
+/**
+ * The host closes a chat's questions and ends its waiting in two updates. Between them the chat
+ * still waits, with nothing left to answer; a new wait has a new start.
+ */
+export function isClosingSent(chat: NeedsYouChat, to: SentTo): boolean {
+  return (
+    chat.key === to.chatKey &&
+    chat.waitingSince === to.waitingSince &&
+    chat.questionGroups.length === 0 &&
+    chat.permissions.length === 0 &&
+    chat.waitingCommands.length === 0
+  );
 }
 
 /**

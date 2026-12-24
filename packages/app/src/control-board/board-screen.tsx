@@ -75,6 +75,7 @@ import {
   listWorkingChats,
   nextChatKey,
   type BoardQueue,
+  type SentQuestions,
   type WorkingChat,
 } from "./model";
 import { openFullChat } from "./open";
@@ -303,7 +304,7 @@ function openRoundChat(chat: NeedsYouChat): void {
  */
 function moveOnFromAnswered(
   chats: readonly NeedsYouChat[],
-  sent: ReadonlySet<string>,
+  sent: SentQuestions,
   wide: boolean,
 ): void {
   const shownKey = useBoardPlace.getState().chatShown?.key;
@@ -414,7 +415,12 @@ function BoardContent(): ReactElement {
     // The review empties chat by chat as the answers go, so it closes first.
     if (useBoardPlace.getState().view.kind === "review") showRound();
     void send(chats, replies, (questions) => {
-      const sent = new Set([...useBoardPlace.getState().sent, ...questions]);
+      const sent = new Map(useBoardPlace.getState().sent);
+      const answered = new Set(questions);
+      for (const chat of chats) {
+        const to = { chatKey: chat.key, waitingSince: chat.waitingSince };
+        for (const { key } of listBoardQuestions(chat)) if (answered.has(key)) sent.set(key, to);
+      }
       setBoardSent(sent);
       moveOnFromAnswered(chats, sent, wide);
     });
