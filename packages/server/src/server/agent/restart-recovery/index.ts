@@ -11,16 +11,40 @@ const DEFAULT_SLOT_LEASE_MS = 30_000;
 const MAX_TIMER_MS = 2_147_483_647;
 
 interface Dependencies {
-  storage: AgentStorage;
+  storage: Pick<
+    AgentStorage,
+    "get" | "listActive" | "listArchivedMidTurn" | "upsert" | "flush" | "clearResumeOnStartup"
+  >;
   settings(): { enabled: boolean; prompt: string };
   eligible(record: StoredAgentRecord): Promise<boolean>;
   /** Start the resume turn. Resolves without one if the agent already has a turn. */
   dispatch(agentId: string, prompt: string): Promise<unknown>;
+  /** Writes a line in the chat. */
+  noteStopped(agentId: string, message: string): Promise<unknown>;
   report(agentId: string, error: unknown): void;
   /** How many resumes start at once. */
   concurrency?: number;
   /** How long one resume may hold the next one back. It carries on after losing its slot. */
   slotLeaseMs?: number;
+}
+
+// People see this in the chat and as the chat's error.
+export const STOPPED_BY_RESTART_MESSAGE =
+  "Stopped by a restart before it was done. Send a message to go on.";
+
+/** A turn the shutdown cut off must not read as finished: the chat shows as failed until read. */
+function markStoppedByRestart(record: StoredAgentRecord): StoredAgentRecord {
+  const { stoppedByRestart: _settled, ...settled } = record;
+  const stopped = { ...settled, lastError: STOPPED_BY_RESTART_MESSAGE };
+  // A background agent reports to its creator, never to the user.
+  if (record.background) return stopped;
+  return {
+    ...stopped,
+    requiresAttention: true,
+    attentionReason: "error",
+    attentionTimestamp: new Date().toISOString(),
+    awaitingAnswer: undefined,
+  };
 }
 
 /** A resume an agent is waiting for, from startup until it is sent or abandoned. */
@@ -86,10 +110,21 @@ export function createRestartRecovery(deps: Dependencies) {
   const pending = new Map<string, PendingResume>();
   // Dropped resumes still being cleared, so a second Stop or archive waits for the same write.
   const clearing = new Map<string, Promise<void>>();
+  // Marked at startup; the line in each chat waits until the timeline can be written.
+  const stoppedAgentIds: string[] = [];
   let closed = false;
 
+  const canTellOwner = (record: StoredAgentRecord) => !record.archivedAt && !record.internal;
   const eligible = async (record: StoredAgentRecord) =>
     !record.archivedAt && !record.internal && !record.owner && (await deps.eligible(record));
+
+  /** The turn stays cut off, so the chat says so. */
+  async function giveUp(agentId: string) {
+    const record = await deps.storage.get(agentId);
+    if (!record || !canTellOwner(record)) return;
+    await deps.storage.upsert(markStoppedByRestart(record));
+    await deps.noteStopped(agentId, STOPPED_BY_RESTART_MESSAGE);
+  }
 
   async function send(agentId: string, resume: PendingResume) {
     // A shutdown or a takeover can arrive during any of these awaits.
@@ -98,9 +133,16 @@ export function createRestartRecovery(deps: Dependencies) {
     // Cleared only now that the resume has a slot, so a shutdown leaves queued agents marked.
     await deps.storage.clearResumeOnStartup(agentId);
     const record = await deps.storage.get(agentId);
-    if (!record || !deps.settings().enabled || !(await eligible(record)) || dropped()) return;
+    const goesOn = record && deps.settings().enabled && (await eligible(record));
+    if (dropped()) return;
     resume.sent = true;
-    await deps.dispatch(agentId, deps.settings().prompt);
+    if (!goesOn) return giveUp(agentId);
+    try {
+      await deps.dispatch(agentId, deps.settings().prompt);
+    } catch (error) {
+      await giveUp(agentId);
+      throw error;
+    }
   }
 
   async function run(agentId: string, resume: PendingResume) {
@@ -165,29 +207,46 @@ export function createRestartRecovery(deps: Dependencies) {
           deps.settings().enabled &&
           (record.resumeOnStartup === true || record.lastStatus === "running") &&
           (await eligible(record));
+        const wasCutOff =
+          record.stoppedByRestart || record.resumeOnStartup || record.lastStatus === "running";
+        const isStopped = Boolean(wasCutOff) && !resumes && canTellOwner(record);
         const lastStatus = isMidTurn(record.lastStatus) ? "closed" : record.lastStatus;
         // The daemon does not listen until this loop ends, so skip records that would not change.
-        if (Boolean(record.resumeOnStartup) !== resumes || record.lastStatus !== lastStatus) {
-          await deps.storage.upsert({ ...record, resumeOnStartup: resumes, lastStatus });
+        if (
+          Boolean(record.resumeOnStartup) !== resumes ||
+          record.lastStatus !== lastStatus ||
+          record.stoppedByRestart
+        ) {
+          const { stoppedByRestart: _settled, ...rest } = record;
+          const next = { ...rest, resumeOnStartup: resumes, lastStatus };
+          await deps.storage.upsert(isStopped ? markStoppedByRestart(next) : next);
         }
+        if (isStopped) stoppedAgentIds.push(record.id);
         if (resumes) pending.set(record.id, createPendingResume());
       }
     },
     async captureRunningAgents() {
       await deps.storage.flush();
-      const resumeOnStartup = deps.settings().enabled;
       // Shutdown recovery captures running state once before the daemon exits.
       for (const record of await deps.storage.listActive()) {
         const interrupted =
           record.lastStatus === "running" || pending.get(record.id)?.sent === false;
-        const changes = Boolean(record.resumeOnStartup) !== resumeOnStartup;
-        if (interrupted && changes && (await eligible(record)))
-          await deps.storage.upsert({ ...record, resumeOnStartup });
+        if (!interrupted || !canTellOwner(record)) continue;
+        const resumeOnStartup = deps.settings().enabled && (await eligible(record));
+        await deps.storage.upsert({ ...record, resumeOnStartup, stoppedByRestart: true });
       }
     },
-    /** Resume every candidate in the background, a few at a time. */
+    /**
+     * Resume every candidate in the background, a few at a time. The turns that are not resumed
+     * get a line in their chat.
+     */
     resumePending() {
       if (closed) return;
+      for (const agentId of stoppedAgentIds.splice(0)) {
+        void deps
+          .noteStopped(agentId, STOPPED_BY_RESTART_MESSAGE)
+          .catch((error) => deps.report(agentId, error));
+      }
       for (const [agentId, resume] of pending) {
         void slots(() => holdSlot(run(agentId, resume)));
       }

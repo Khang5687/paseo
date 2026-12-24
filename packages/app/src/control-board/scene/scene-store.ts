@@ -1,5 +1,5 @@
 import { create } from "zustand";
-import type { SceneEntryKind } from "./host-model";
+import { SCENE_CORNER_RADIUS, type SceneEntryKind } from "./host-model";
 import { addSceneEntry, EMPTY_SCENE_NUMBERS, type SceneNumbers } from "./readout";
 import type { SceneFailure } from "./runtime/messages";
 import type { Street } from "./street-model";
@@ -15,6 +15,13 @@ export interface SceneRect {
   height: number;
 }
 
+/** How the street's page sits in its window. */
+export interface SceneFit {
+  /** The page's own box: how high, and how far over the window's lower edge. Null fills the window. */
+  page: { height: number; bottom: number } | null;
+  corners: { top: number; bottom: number };
+}
+
 export interface SceneTap {
   target: "chat" | "shop";
   id: string;
@@ -26,6 +33,7 @@ export type SceneBlock = SceneFailure | "crashed";
 interface SceneStoreState {
   /** The street's window on the board, in window coordinates; kept after the board closes. */
   slot: SceneRect | null;
+  fit: SceneFit;
   /** The street's window is on screen and nothing of the board covers it. */
   shown: boolean;
   /** Board layout and window size, as `wide 1180x820`. */
@@ -37,14 +45,19 @@ interface SceneStoreState {
   /** The street of now; null until the board has opened. */
   street: Street | null;
   blocked: SceneBlock | null;
-  /** He is dragging the street's edge: the page under his finger takes no touches. */
-  dragging: boolean;
   /** The 20 s test was asked for (`wanted`) or runs. */
   test: "none" | "wanted" | "running";
 }
 
+/** The page over its whole window, with the corners of the board's other panels. */
+export const FILLS_WINDOW: SceneFit = {
+  page: null,
+  corners: { top: SCENE_CORNER_RADIUS, bottom: SCENE_CORNER_RADIUS },
+};
+
 export const useSceneStore = create<SceneStoreState>(() => ({
   slot: null,
+  fit: FILLS_WINDOW,
   shown: false,
   layout: null,
   boardPressAt: null,
@@ -52,7 +65,6 @@ export const useSceneStore = create<SceneStoreState>(() => ({
   numbers: EMPTY_SCENE_NUMBERS,
   street: null,
   blocked: null,
-  dragging: false,
   test: "none",
 }));
 
@@ -61,7 +73,8 @@ export function markBoardPress(): void {
   useSceneStore.setState({ boardPressAt: performance.now() });
 }
 
-export function setSceneSlot(slot: SceneRect, layout: string): void {
+/** One write for the window and the page in it, so the page keeps its size while the window moves. */
+export function setSceneSlot(slot: SceneRect, layout: string, fit: SceneFit): void {
   const current = useSceneStore.getState().slot;
   if (
     current &&
@@ -70,10 +83,10 @@ export function setSceneSlot(slot: SceneRect, layout: string): void {
     current.width === slot.width &&
     current.height === slot.height
   ) {
-    useSceneStore.setState({ layout });
+    useSceneStore.setState({ layout, fit });
     return;
   }
-  useSceneStore.setState({ slot, layout });
+  useSceneStore.setState({ slot, layout, fit });
 }
 
 export function setSceneShown(shown: boolean): void {

@@ -6,7 +6,7 @@ import {
   initializeElevenLabsStt,
   initializeElevenLabsVoiceTts,
 } from "./providers/elevenlabs/runtime.js";
-import { initializeMistralStt } from "./providers/mistral/runtime.js";
+import { initializeMistralStt, initializeMistralVoiceTts } from "./providers/mistral/runtime.js";
 import {
   LocalSpeechModelLibrary,
   type LocalSpeechModelEntry,
@@ -290,10 +290,10 @@ function resolveVoiceTtsLabel(
   ttsService: TextToSpeechProvider | null,
   localVoiceTtsProvider: TextToSpeechProvider | null,
   requested: RequestedSpeechProviders["voiceTts"]["provider"],
-): "unavailable" | "local" | "openai" | "elevenlabs" {
+): "unavailable" | "local" | "openai" | "elevenlabs" | "mistral" {
   if (!ttsService) return "unavailable";
   if (ttsService === localVoiceTtsProvider) return "local";
-  return requested === "elevenlabs" ? "elevenlabs" : "openai";
+  return requested === "elevenlabs" || requested === "mistral" ? requested : "openai";
 }
 
 function resolveEffectiveProviderIds(params: {
@@ -385,7 +385,7 @@ export function createSpeechService(
         availability: {
           openai: getOpenAiSpeechAvailability(openaiConfig),
           elevenlabs: Boolean(speechConfig?.elevenlabs),
-          mistral: Boolean(speechConfig?.mistralStt),
+          mistral: Boolean(speechConfig?.mistralStt ?? speechConfig?.mistralTts),
         },
       },
       "Speech provider reconciliation started",
@@ -544,7 +544,14 @@ export function createSpeechService(
         config: speechConfig?.elevenlabs,
         localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
         logger,
-      }) ?? nextOpenAiSpeech.ttsService;
+      }) ??
+      initializeMistralVoiceTts({
+        providers,
+        config: speechConfig?.mistralTts,
+        localVoiceTtsProvider: nextLocalSpeech.localVoiceTtsProvider,
+        logger,
+      }) ??
+      nextOpenAiSpeech.ttsService;
     dictationSttService =
       initializeCloudStt({
         requested: providers.dictationStt,

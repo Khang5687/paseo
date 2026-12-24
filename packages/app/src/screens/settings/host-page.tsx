@@ -70,6 +70,17 @@ import { IdleRuntimeCleanupRow } from "./idle-runtime-cleanup-card";
 import { MessageSearchBackfillRow } from "./message-search-backfill-card";
 import { DraftHistoryRetentionCard } from "./draft-history-retention-card";
 import { restartDaemonFromSettings, updateDaemonFromSettings } from "./daemon-lifecycle";
+import {
+  buildRestartConfirmDialog,
+  buildUpdateConfirmDialog,
+  getHostRunningWork,
+} from "./daemon-restart-confirm";
+import {
+  describeHostConnection,
+  isHostRestarting,
+  useHostRestartStore,
+  whileHostRestarts,
+} from "./host-restarting";
 
 const ThemedRestart = withUnistyles(RotateCw);
 const ThemedUpdate = withUnistyles(ArrowUpToLine);
@@ -169,6 +180,18 @@ function HostNotFound() {
   );
 }
 
+function useHostConnection(serverId: string) {
+  const snapshot = useHostRuntimeSnapshot(serverId);
+  const isRestarting = useHostRestartStore((state) => isHostRestarting(state, serverId));
+  return describeHostConnection(snapshot, isRestarting);
+}
+
+/** Null until the host's settings are loaded. */
+function useHostResumesAgents(serverId: string): boolean | null {
+  const { config } = useDaemonConfig(serverId);
+  return config ? config.resumeOnStartup === true : null;
+}
+
 function HostStatusBadges({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const { theme } = useUnistyles();
@@ -179,7 +202,7 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
     (state) => state.sessions[serverId]?.serverInfo?.version ?? null,
   );
 
-  const connectionStatus = snapshot?.connectionStatus ?? "connecting";
+  const { status: connectionStatus } = useHostConnection(serverId);
   const activeConnection = snapshot?.activeConnection ?? null;
   const statusLabel = formatConnectionStatus(connectionStatus);
   const statusTone = getConnectionStatusTone(connectionStatus);
@@ -234,37 +257,48 @@ function HostStatusBadges({ serverId }: { serverId: string }) {
 }
 
 export function HostConnectionError({ serverId }: { serverId: string }) {
+  const { t } = useTranslation();
   const isFocused = useIsFocused();
   useActiveRefusalHost(serverId, isFocused);
-  const snapshot = useHostRuntimeSnapshot(serverId);
+  const { notice } = useHostConnection(serverId);
   const host = useHostProfile(serverId);
   const hostName = host?.label?.trim() || serverId;
-  if (snapshot?.helloRejection) {
-    return (
-      <View style={styles.connectionError}>
-        <HostRefusalAlert
-          serverId={serverId}
-          hostName={hostName}
-          rejection={snapshot.helloRejection}
-          testID="host-connection-error"
-        />
-      </View>
-    );
+  switch (notice.kind) {
+    case "none":
+      return null;
+    case "refused":
+      return (
+        <View style={styles.connectionError}>
+          <HostRefusalAlert
+            serverId={serverId}
+            hostName={hostName}
+            rejection={notice.rejection}
+            testID="host-connection-error"
+          />
+        </View>
+      );
+    case "restarting":
+      return (
+        <View style={styles.connectionError}>
+          <InlineAlert
+            size="sm"
+            title={t("consequences.restart.inProgress")}
+            testID="host-connection-restarting"
+          />
+        </View>
+      );
+    case "error":
+      return (
+        <View style={styles.connectionError}>
+          <InlineAlert
+            size="sm"
+            variant="error"
+            title={notice.message}
+            testID="host-connection-error"
+          />
+        </View>
+      );
   }
-  const lastError = snapshot?.lastError ?? null;
-  const connectionError =
-    typeof lastError === "string" && lastError.trim().length > 0 ? lastError.trim() : null;
-  if (!connectionError) return null;
-  return (
-    <View style={styles.connectionError}>
-      <InlineAlert
-        size="sm"
-        variant="error"
-        title={connectionError}
-        testID="host-connection-error"
-      />
-    </View>
-  );
 }
 
 export function HostDevicesPage({ serverId }: { serverId: string }) {
@@ -472,7 +506,8 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = getHostRuntimeStore();
-  const [isRestarting, setIsRestarting] = useState(false);
+  const isRestarting = useHostRestartStore((state) => isHostRestarting(state, host.serverId));
+  const resumesAgents = useHostResumesAgents(host.serverId);
   // Rendered in the card, not an Alert.alert: react-native-web's Alert is a no-op, and a failed
   // close-terminals restart must name the processes left running until the user retries.
   const [restartError, setRestartError] = useState<string | null>(null);
@@ -502,8 +537,6 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
       if (isMountedRef.current) {
         setRestartError(error instanceof Error ? error.message : String(error));
       }
-    } finally {
-      if (isMountedRef.current) setIsRestarting(false);
     }
   }, []);
 
@@ -524,34 +557,32 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
         return;
       }
 
-      void confirmDialog({
-        title: t("settings.host.daemon.restart.confirmTitle", { name: host.label }),
-        message: killTerminals
-          ? t("settings.host.daemon.restart.closeTerminalsConfirmMessage")
-          : t("settings.host.daemon.restart.confirmMessage"),
-        confirmLabel: killTerminals
-          ? t("settings.host.daemon.restart.closeTerminals")
-          : t("settings.host.daemon.restart.confirm"),
-        cancelLabel: t("common.actions.cancel"),
-        destructive: true,
-      })
+      void confirmDialog(
+        buildRestartConfirmDialog({
+          hostName: host.label,
+          impact: { ...getHostRunningWork(host.serverId), resumesAgents },
+          killTerminals,
+          terminalsSurviveRestart,
+        }),
+      )
         .then((confirmed) => {
           if (!confirmed) return;
           setRestartError(null);
-          setIsRestarting(true);
-          const restartRequest = restartDaemonFromSettings(
-            host.serverId,
-            `settings_daemon_restart_${host.serverId}`,
-            {
-              restartServer: (reason, options) =>
-                daemonClient.restartServer(reason, undefined, options),
-              getStatus: async () => ({
-                ...(await daemonClient.getDaemonStatus()),
-                serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
-                version: daemonClient.getLastServerInfoMessage()?.version ?? null,
-              }),
-            },
-            { killTerminals },
+          const restartRequest = whileHostRestarts(host.serverId, () =>
+            restartDaemonFromSettings(
+              host.serverId,
+              `settings_daemon_restart_${host.serverId}`,
+              {
+                restartServer: (reason, options) =>
+                  daemonClient.restartServer(reason, undefined, options),
+                getStatus: async () => ({
+                  ...(await daemonClient.getDaemonStatus()),
+                  serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
+                  version: daemonClient.getLastServerInfoMessage()?.version ?? null,
+                }),
+              },
+              { killTerminals },
+            ),
           );
           void waitForDaemonRestart(restartRequest);
           return;
@@ -563,7 +594,16 @@ function RestartDaemonCard({ host }: { host: HostProfile }) {
           }
         });
     },
-    [daemonClient, host.label, host.serverId, isHostConnected, t, waitForDaemonRestart],
+    [
+      daemonClient,
+      host.label,
+      host.serverId,
+      isHostConnected,
+      resumesAgents,
+      t,
+      terminalsSurviveRestart,
+      waitForDaemonRestart,
+    ],
   );
 
   const handleRestart = useCallback(() => startRestart(false), [startRestart]);
@@ -625,6 +665,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
   const daemonClient = useHostRuntimeClient(host.serverId);
   const isConnected = useHostRuntimeIsConnected(host.serverId);
   const runtime = getHostRuntimeStore();
+  const resumesAgents = useHostResumesAgents(host.serverId);
   const [updateState, setUpdateState] = useState<DaemonUpdateState>({ status: "idle" });
   const isMountedRef = useRef(true);
   const unsubscribeRef = useRef<(() => void) | null>(null);
@@ -671,13 +712,12 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
       return;
     }
 
-    void confirmDialog({
-      title: t("settings.host.daemon.update.confirmTitle", { name: host.label }),
-      message: t("settings.host.daemon.update.confirmMessage"),
-      confirmLabel: t("settings.host.daemon.update.confirm"),
-      cancelLabel: t("common.actions.cancel"),
-      destructive: false,
-    })
+    void confirmDialog(
+      buildUpdateConfirmDialog({
+        hostName: host.label,
+        impact: { ...getHostRunningWork(host.serverId), resumesAgents },
+      }),
+    )
       .then((confirmed) => {
         if (!confirmed || !isMountedRef.current) return;
         setUpdateState({
@@ -713,14 +753,16 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
         });
         unsubscribeRef.current = unsubscribe;
 
-        void updateDaemonFromSettings(host.serverId, {
-          updateDaemon: () => daemonClient.updateDaemon(requestId),
-          getStatus: async () => ({
-            ...(await daemonClient.getDaemonStatus()),
-            serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
-            version: daemonClient.getLastServerInfoMessage()?.version ?? null,
+        void whileHostRestarts(host.serverId, () =>
+          updateDaemonFromSettings(host.serverId, {
+            updateDaemon: () => daemonClient.updateDaemon(requestId),
+            getStatus: async () => ({
+              ...(await daemonClient.getDaemonStatus()),
+              serverId: daemonClient.getLastServerInfoMessage()?.serverId ?? "",
+              version: daemonClient.getLastServerInfoMessage()?.version ?? null,
+            }),
           }),
-        })
+        )
           .then(({ workerVersion }) => {
             unsubscribeRef.current = null;
             unsubscribe();
@@ -751,7 +793,7 @@ function UpdateDaemonCard({ host }: { host: HostProfile }) {
           message: t("settings.host.daemon.update.dialogFailedMessage"),
         });
       });
-  }, [daemonClient, host.label, host.serverId, isHostConnected, t]);
+  }, [daemonClient, host.label, host.serverId, isHostConnected, resumesAgents, t]);
 
   const shouldShowUpdate = hasVersionMismatch && (supportsSelfUpdate || desktopManaged);
   if (!shouldShowUpdate && updateState.status !== "complete") {

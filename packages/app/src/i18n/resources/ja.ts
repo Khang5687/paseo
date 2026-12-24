@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -631,6 +632,8 @@ export const ja: TranslationResources = {
     showPassword: "パスワードを表示",
     hidePassword: "パスワードを隠す",
     sendToAgent: "出力をエージェントに送る",
+    addedToMessage: "メッセージに追加済み",
+    addToMessageFailed: "出力をメッセージに追加できませんでした",
     todoRunLines_one: "{{count}} 行",
     todoRunLines_other: "{{count}} 行",
     todoRunLog: "{{host}} の完全なログ: {{path}}",
@@ -639,6 +642,7 @@ export const ja: TranslationResources = {
     todoRunChipRemove: "{{label}} の結果を削除",
     todoRunChipRemoveFailed: "結果を削除できませんでした",
     todoRunNoOutput: "出力なし",
+    todoRunStopped: "停止",
     rerun: "再実行",
     copyOutput: "出力をコピー",
     copied: "コピーしました",
@@ -1202,12 +1206,8 @@ export const ja: TranslationResources = {
         bulkUnsaved: "{{count}} 個のタブに未保存の変更があります。閉じると下書きが破棄されます。",
         close: "閉じる",
         cancel: "キャンセル",
-        archive: "アーカイブ",
         closeTerminalTitle: "ターミナルを閉じますか？",
         closeTerminalMessage: "このターミナルで実行中のプロセスはすぐに停止されます。",
-        archiveRunningAgentTitle: "実行中のエージェントをアーカイブしますか？",
-        archiveRunningAgentMessage:
-          "このエージェントはまだ実行中です。アーカイブするとエージェントが停止してタブが閉じられます。",
         closeTabsLeftTitle: "左のタブを閉じますか？",
         closeTabsRightTitle: "右のタブを閉じますか？",
         closeOtherTabsTitle: "他のタブを閉じますか？",
@@ -3089,7 +3089,6 @@ export const ja: TranslationResources = {
   },
   rewind: {
     tooltip: "このメッセージに巻き戻す",
-    warning: "この操作は元に戻せません",
     actions: {
       conversation: "会話を巻き戻す",
       files: "ファイルを巻き戻す",
@@ -3484,7 +3483,53 @@ export const ja: TranslationResources = {
     sceneWarm: "待機させておく",
     sceneWarmHint: "ボードの外で通りを読み込み、ボードを開くとすぐ表示します",
     streetLabel: "プロジェクトの通り。対応待ち: {{asks}}。作業中: {{working}}。完了: {{ready}}",
-    streetTo: { small: "小さく", half: "半分", full: "全体" },
+    streetTo: { small: "小さく", full: "全体" },
+    wide: {
+      runStep: "手順 {{step}}/{{total}} を実行: {{what}}",
+      runOne: "実行: {{what}}",
+      asksTo: "許可の依頼: {{what}}",
+      answered: "回答済み。送信を押してください",
+      someAnswered: "{{total}} 件中 {{done}} 件回答済み",
+      bigStreet: "大きな通り",
+      streetTitle: "あなたの通り",
+      streetHint: "人か店をタップするとチャットが開きます",
+      backTo: "{{chat}} に戻る",
+      shopShut: "この店は閉まっています。動きはありません。",
+      limits: "プランの上限",
+      yourAnswers: "あなたの回答",
+      answersFor: "{{chats}}に{{answers}}。まだ何も送信していません。",
+      noAnswers: "回答はまだありません",
+      chatsCount_one: "チャット {{count}} 件",
+      chatsCount_other: "チャット {{count}} 件",
+      time: {
+        waiting: "{{time}} 待機中",
+        working: "{{time}} 作業中",
+        finished: "{{time}} 前に完了",
+        failed: "{{time}} 前に停止",
+      },
+      takeAllPicks: "推奨 {{total}} 件をすべて採用",
+      message: "メッセージ",
+      backToAsk: "質問に戻る",
+      messageNote: "通常のメッセージです。質問は開いたままです。",
+      readChat: "チャットを読む",
+      showAnswer: "回答する",
+      show: "表示",
+      answeredOne: "回答済み。まだ何も送信していません。",
+      answeredAll: "{{total}} 件すべて回答済み。まだ何も送信していません。",
+      sendWhen: "最後にまとめて、または今すぐ送信できます。",
+      lastOne: "これが最後でした。",
+      tryAgain: "もう一度試す",
+      askWhat: "何をするか聞く",
+      whatDoes: "{{command}} は何をしますか？",
+      didItMyself: "自分でやりました",
+      askFresh: "改めて聞いてもらう",
+      askFreshMessage:
+        "以前の依頼です: 「{{text}}」。まだ必要なら改めて聞いてください。不要なら取り下げてください。",
+      asksForOk: "エージェントが許可を求めています",
+      okNotSent: "回答がエージェントに届きませんでした。もう一度試してください。",
+      takeRest: "残り {{total}} 件はエージェントの推奨を採用",
+      finishedUnread: "完了・未読 {{total}} 件",
+    },
     streetTest: "20 秒テスト",
     streetTesting: "20 秒テスト中。結果は設定に出ます",
     streetRun: "20 秒テスト: {{avg}} fps · 下位 1% {{low}} · 最悪 {{worst}} ms",
@@ -4142,6 +4187,30 @@ export const ja: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "上限の 1% で使える金額",
+      ranges: {
+        "6h": "6 時間",
+        "24h": "24 時間",
+        "7d": "7 日",
+      },
+      more: "その前の 7 日間より {{percent}}% 多い",
+      less: "その前の 7 日間より {{percent}}% 少ない",
+      same: "その前の 7 日間と同じ",
+      noChange: "その前の 7 日間と比べるにはデータが足りません",
+      perPoint: "1% あたりの $",
+      agents: "実行中のエージェント",
+      spent: "使った金額",
+      used: "使った上限",
+      left: "残りの上限",
+      steps_one: "{{count}} 段階",
+      steps_other: "{{count}} 段階",
+      tapHint: "棒をタップ",
+      empty: "この期間に上限は 1% も増えていません。",
+      unrecorded: "一部の使用は記録されていません",
+      note: "週の上限です。ログインが複数ある場合、使った分は合計、残りは平均です。{{plan}} アプリや他の人など、これらのマシンの外で同じログインを使うと棒は低くなります。",
+      needsUpdate: "上限の 1% で使える金額を見るには {{host}} の Paseo を更新してください。",
+    },
     title: "エージェント使用量",
     tabs: {
       agents: "エージェント",
@@ -4586,6 +4655,10 @@ export const ja: TranslationResources = {
           "Mistral Voxtral がクラウドで英語かベトナム語を聞き取ります。失敗したり応答が遅すぎたりした場合は、そのターンをローカルモデルが聞き取ります。想定する追加の単語は config.json の keyterms に書きます。",
         sttMissingKeyHint:
           "ホストの環境に MISTRAL_VIBE_API_KEY を設定してください。それまではローカルモデルが聞き取ります。",
+        ttsHint:
+          "Mistral Voxtral がクラウドで読み上げます。1 つの声がすべての言語を読みます。失敗したり応答が遅すぎたりする場合は、ローカルの声が代わりに読み上げます。",
+        ttsMissingKeyHint:
+          "ホストの環境に MISTRAL_VIBE_API_KEY を設定してください。それまではローカルの声が読み上げます。",
       },
       elevenlabs: {
         hint: "ElevenLabs の API キーは、ホストの環境変数 ELEVENLABS_API_KEY（OpenRouter 経由の場合は OPENROUTER_API_KEY）から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
@@ -5390,7 +5463,7 @@ export const ja: TranslationResources = {
         unavailable: "エージェントを管理するにはこのホストに接続してください",
         resumeOnStartup: {
           title: "再起動後にエージェントを再開",
-          info: "ホストの停止時に作業中だったエージェントを開き直し、再開メッセージを送信します。通常の再起動とクラッシュの両方に適用されます。",
+          info: "ホストの停止時に作業中だったエージェントを開き直し、再開メッセージを送信します。通常の再起動とクラッシュの両方に適用されます。\n\n初期設定はオンです。オフにすると、メッセージを送るまでエージェントは止まったままです。",
           hint: "中断された作業を自動的に続行します。",
           prompt: "再開メッセージ",
           edit: "編集",
@@ -5522,8 +5595,6 @@ export const ja: TranslationResources = {
           hint: "デーモンプロセスを再起動します。アプリは自動的に再接続します",
           confirm: "再起動",
           confirmTitle: "{{name}}を再起動",
-          confirmMessage:
-            "これによりデーモンが再起動されます。実行中のエージェントは継続し、アプリは自動的に再接続します。",
           restarting: "再起動中...",
           unableToReconnectTitle: "再接続できません",
           unableToReconnectMessage:
@@ -5539,8 +5610,6 @@ export const ja: TranslationResources = {
             "再起動リクエストの送信に失敗しました。Paseoは自動的に再接続します。ホストがオンラインになったら再試行してください。",
           closeTerminals: "再起動してターミナルを閉じる",
           closeTerminalsHint: "再起動し、このホストのすべてのターミナルも閉じます。",
-          closeTerminalsConfirmMessage:
-            "デーモンを再起動し、すべてのターミナルを閉じます。ターミナルで実行中のプログラムは終了します。アプリは自動的に再接続します。",
           dialogFailedMessage: "再起動確認ダイアログを開けませんでした。",
         },
         update: {
@@ -5550,8 +5619,7 @@ export const ja: TranslationResources = {
           hint: "デーモンを最新バージョンに更新して再起動します",
           confirm: "更新",
           confirmTitle: "{{name}}を更新",
-          confirmMessage:
-            "これによりデーモンが最新バージョンに更新され、再起動されます。実行中のエージェントは一時的に中断されます。",
+          confirmMessage: "これによりデーモンが最新バージョンに更新され、再起動されます。",
           updating: "更新中...",
           phaseStarting: "更新を準備中...",
           phaseDownloading: "パッケージをダウンロード中...",
@@ -5886,4 +5954,5 @@ export const ja: TranslationResources = {
     retry: "再試行",
   },
   mcpServer: mcpServer.ja,
+  consequences: consequences.ja,
 } as const;

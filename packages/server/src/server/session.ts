@@ -1,6 +1,12 @@
 import type { AgentDraftService } from "./agent-draft/agent-draft-service.js";
 import { dispatchAgentDraftMessage } from "./agent-draft/agent-draft-session.js";
-import { promptWithRunResults, todoRunResult, withRunResults } from "./todo-run-message.js";
+import { cleanRunCommand } from "@getpaseo/protocol/owner-todo-commands";
+import {
+  commandRunResult,
+  promptWithRunResults,
+  todoRunResult,
+  withRunResults,
+} from "./todo-run-message.js";
 import { formatTodoSkip } from "./agent/owner-todos.js";
 import {
   findCheckoutWorkspace,
@@ -4919,6 +4925,8 @@ export class Session {
         return this.handleAgentTodoSkipRequest(msg);
       case "agent.todo.ran.request":
         return this.handleAgentTodoRanRequest(msg);
+      case "agent.run_result.add.request":
+        return this.handleAgentRunResultAddRequest(msg);
       case "agent.run_result.drop.request":
         return this.handleAgentRunResultDropRequest(msg);
       case "agent.permission.draft.set.request":
@@ -13488,6 +13496,38 @@ export class Session {
     }
   }
 
+  /**
+   * The owner sent a finished run to the chat ("Send output to agent"). It waits as a chip like a
+   * to-do's run: nothing is sent now.
+   */
+  private async handleAgentRunResultAddRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.run_result.add.request" }>,
+  ): Promise<void> {
+    const respond = (agentId: string, added: boolean, error: string | null) =>
+      this.emit({
+        type: "agent.run_result.add.response",
+        payload: { requestId: msg.requestId, agentId, runId: msg.runId, added, error },
+      });
+    const resolved = await this.resolveAgentIdentifier(msg.agentId);
+    if (!resolved.ok) {
+      respond(msg.agentId, false, resolved.error);
+      return;
+    }
+    const agentId = resolved.agentId;
+    const text = cleanRunCommand(msg.command);
+    if (!text) {
+      respond(agentId, false, "The run names no command");
+      return;
+    }
+    try {
+      const cNumber = await this.agentManager.findCommandLabel(agentId, text);
+      const result = commandRunResult(msg, { text, cNumber }, new Date().toISOString());
+      respond(agentId, await this.agentManager.addRunResult(agentId, result), null);
+    } catch (error) {
+      respond(agentId, false, error instanceof Error ? error.message : String(error));
+    }
+  }
+
   /** The owner dropped a waiting run result (its chip's ✕); every device loses the chip. */
   private async handleAgentRunResultDropRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.run_result.drop.request" }>,
@@ -13900,6 +13940,14 @@ export class Session {
         await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
         await this.resumePausedForOwner(agentId);
         carriedRunResults = await this.agentManager.takeRunResults(agentId);
+        // A message with no words is sent only for its results, and another device can be first.
+        if (
+          carriedRunResults.length === 0 &&
+          !msg.text.trim() &&
+          !msg.images?.length &&
+          !msg.attachments?.length
+        )
+          throw new Error("Nothing to send: the output already went with another message");
       };
       const enqueue = async () => {
         await this.enforceAgentMessagePolicy({
@@ -14766,6 +14814,7 @@ function createAccessSession(options: SessionOptions, session: Session): AccessS
       ...options.getAccessCallerContext?.(),
       permissions: session.getPermissions(),
     }),
+    knowsServiceAccounts: () => session.supports(CLIENT_CAPS.accessServiceAccounts),
     logger: options.logger,
     onPolicyApplied: options.onAccessPolicyApplied,
     beforePolicyChange: options.beforeAccessPolicyChange,

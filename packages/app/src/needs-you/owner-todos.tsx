@@ -20,7 +20,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
-import { commandSteps, type CommandStep } from "./command-steps";
+import { commandSteps, todoSentence, type CommandStep } from "./command-steps";
 import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
@@ -108,6 +108,7 @@ export function OwnerTodoRowView({
   const steps = useMemo(() => commandSteps(row.todo.commands), [row.todo.commands]);
   const only = steps.length === 1 ? steps[0] : null;
   const titled = only !== null && only.title.kind !== "unknown";
+  const sentence = todoSentence(row.todo.text, steps);
   const { serverId, workspaceId, agentId } = row;
 
   const handleOpen = useCallback(() => {
@@ -134,12 +135,11 @@ export function OwnerTodoRowView({
 
   const body = (
     <>
-      {titled ? <StepTitle step={only} /> : null}
-      {titled ? <StepMeta step={only} scope={scope} /> : null}
-      <Text style={titled ? styles.itemSentence : styles.itemText}>{row.todo.text}</Text>
-      {only && !titled ? <StepMeta step={only} scope={scope} /> : null}
+      {titled ? <StepTitle step={only} /> : <Text style={styles.itemText}>{sentence}</Text>}
+      {only ? <StepMeta step={only} scope={scope} /> : null}
+      {titled && sentence ? <Text style={styles.itemSmall}>{sentence}</Text> : null}
       {inChat ? null : (
-        <Text style={styles.itemChat} numberOfLines={1}>
+        <Text style={styles.itemSmall} numberOfLines={1}>
           {row.todo.old
             ? `${t("needsYou.todos.daysOld", { total: daysSinceListed(row.todo) })} · ${chatLabel(row)}`
             : chatLabel(row)}
@@ -176,7 +176,7 @@ export function OwnerTodoRowView({
           {onlyStep.buttons}
           {skip.available ? (
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               leftIcon={SkipForward}
               disabled={skip.disabled}
@@ -184,19 +184,21 @@ export function OwnerTodoRowView({
               accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
               aria-expanded={skip.open}
               style={todoButtonStyles.button}
+              textStyle={todoButtonStyles.quietLabel}
               testID={`${ids}-skip-${row.todo.id}`}
             >
               {t("needsYou.todos.skip")}
             </Button>
           ) : null}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             leftIcon={Check}
             loading={marking}
             disabled={!client}
             onPress={handleDone}
             style={todoButtonStyles.button}
+            textStyle={todoButtonStyles.quietLabel}
             testID={`${ids}-done-${row.todo.id}`}
           >
             {t("needsYou.todos.done")}
@@ -450,10 +452,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
   },
-  itemSentence: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-  },
   step: {
     flexDirection: "row",
     gap: theme.spacing[2],
@@ -462,7 +460,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
   },
-  itemChat: {
+  itemSmall: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },

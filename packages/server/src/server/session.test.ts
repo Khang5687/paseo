@@ -9109,6 +9109,7 @@ describe("session agent_update and agent_stream ordering", () => {
           storedRecord = record;
         },
         listAll: async () => [storedRecord],
+        listArchivedAt: async () => [storedRecord],
       },
       workspaceRegistry: { get: async (id: string) => (id === workspaceId ? workspace : null) },
       projectRegistry: { get: async (id: string) => (id === cwd ? project : null) },
@@ -9399,6 +9400,7 @@ describe("session agent_update and agent_stream ordering", () => {
           storedRecord = record;
         },
         listAll: async () => [storedRecord],
+        listArchivedAt: async () => [storedRecord],
       },
       workspaceRegistry: {
         get: async (id: string) => {

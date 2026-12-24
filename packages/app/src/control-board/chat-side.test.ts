@@ -2,8 +2,6 @@ import { beforeEach, describe, expect, test } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import type { NeedsYouChat } from "@/needs-you/model";
 import {
-  BOARD_CHAT_LAYOUT,
-  clampChatShare,
   pickAskingAgent,
   resolveBoardRound,
   settleQuestionSheet,
@@ -187,13 +185,6 @@ describe("the room the keyboard leaves", () => {
 });
 
 describe("sizes", () => {
-  test("a dragged split leaves both halves usable", () => {
-    expect(clampChatShare(0.02)).toBe(BOARD_CHAT_LAYOUT.tallMinShare);
-    expect(clampChatShare(0.99)).toBe(1 - BOARD_CHAT_LAYOUT.tallMinShare);
-    expect(clampChatShare(0.5)).toBe(0.5);
-    expect(clampChatShare(Number.NaN)).toBe(BOARD_CHAT_LAYOUT.tallChatShare);
-  });
-
   test("the phone's question settles where the flick goes, else at the nearer end", () => {
     const sheet = { barHeight: 70, fullHeight: 700 };
     expect(settleQuestionSheet({ ...sheet, height: 120, velocityY: -900 })).toBe(true);

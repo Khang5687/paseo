@@ -219,6 +219,7 @@ import { composerWorkspaceAttachment } from "@/composer/attachments/workspace";
 import { forgeItemKey } from "@/composer/attachments/forge-item-key";
 import { ComposerCompactAttachments } from "@/composer/attachments/compact-tray";
 import { ComposerRunResultChips } from "@/composer/run-results/run-result-chips";
+import { useWaitingRunResults, waitingRunMessages } from "@/composer/run-results/waiting";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { ComposerInputCap } from "@/composer/dock";
@@ -965,7 +966,7 @@ function ComposerContentImpl({
   onSubmitMessage,
   onClientSlashCommand,
   hasExternalContent = false,
-  allowEmptySubmit = false,
+  allowEmptySubmit: ownerAllowsEmptySubmit = false,
   submitButtonAccessibilityLabel,
   submitButtonTestID,
   submitIcon = "arrow",
@@ -1054,6 +1055,12 @@ function ComposerContentImpl({
     rawStagedSwitch.provider !== agentState.provider
       ? rawStagedSwitch
       : null;
+  // Finished runs that wait on the chat are something to send. A provider switch does not carry
+  // them, so with one staged the message needs words.
+  const hasWaitingRuns = useWaitingRunResults(serverId, agentId).length > 0;
+  const sendsRunsAlone =
+    useHostFeature(serverId, "runResultAdd") && hasWaitingRuns && !stagedSwitch;
+  const allowEmptySubmit = ownerAllowsEmptySubmit || sendsRunsAlone;
   const { entries: providerSnapshotEntries } = useProvidersSnapshot(serverId, { cwd });
   const stagedProviderLabel = stagedSwitch
     ? resolveProviderLabel(stagedSwitch.provider, providerSnapshotEntries)
@@ -1657,6 +1664,7 @@ function ComposerContentImpl({
           attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
             supportsForgeAttachments: supportsForgeSearch,
           }),
+          runResults: stagedProviderSwitch ? [] : waitingRunMessages(serverId, targetAgentId),
           submission: createMessageSubmissionWriter(serverId),
           checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
           resendClient: () => getResendClient(serverId),
@@ -1763,6 +1771,7 @@ function ComposerContentImpl({
         attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
           supportsForgeAttachments: supportsForgeSearch,
         }),
+        runResults: sent ? [] : waitingRunMessages(serverId, targetAgentId),
         stagedProviderSwitch: sent?.snapshot,
         checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
         resendClient: () => getResendClient(serverId),
@@ -2601,7 +2610,7 @@ function ComposerContentImpl({
       t,
     ],
   );
-  // Finished to-do Runs wait above the draft's own attachments and go with the next message.
+  // Finished Runs wait above the draft's own attachments and go with the next message.
   const attachmentSlot = useMemo(
     () => (
       <>

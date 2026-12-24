@@ -20,7 +20,6 @@ import Eye from "lucide-react-native/icons/eye";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import Play from "lucide-react-native/icons/play";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
-import Send from "lucide-react-native/icons/send";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import X from "lucide-react-native/icons/x";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -53,13 +52,7 @@ import { openExternalUrl } from "@/utils/open-external-url";
 import { splitOutputLinks } from "./output-links";
 import { shortenPath } from "@/utils/shorten-path";
 import { recordTap } from "@/usage-store/taps";
-import {
-  commandRisk,
-  formatRunDuration,
-  formatRunReport,
-  resolveRunPrompt,
-  type RunPrompt,
-} from "./command";
+import { commandRisk, formatRunDuration, resolveRunPrompt, type RunPrompt } from "./command";
 import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
@@ -71,7 +64,8 @@ import {
   startCodeRun,
   type CodeRunClient,
 } from "./runner";
-import { useCodeRunComposerInsert, type CodeRunScope } from "./scope";
+import { useCodeRunComposer, type CodeRunScope } from "./scope";
+import { SendOutputButton } from "./send-output";
 import { reportTodoRun } from "@/needs-you/todo-runs";
 import { targetServerId, type CodeRunTarget, type RunPlace } from "./target";
 import { resolveRunWorkspace, RunWorkspaceError, type RunWorkspaceClient } from "./workspace";
@@ -361,7 +355,7 @@ function RunSession({
 }: RunSessionProps) {
   const { t } = useTranslation();
   const live = useCodeRunStore((state) => state.live[runKey]);
-  const insert = useCodeRunComposerInsert();
+  const composer = useCodeRunComposer();
   const [closeState, setCloseState] = useState<CloseState>({ kind: "idle" });
   const terminalClosed = live?.kind === "terminalClosed";
   const running = record.exitCode === null && !record.stopped && !terminalClosed;
@@ -403,20 +397,7 @@ function RunSession({
     rerunCodeRun(client, runKey, record);
   }, [client, record, runKey]);
 
-  const sendToAgent = useCallback(() => {
-    insert?.(
-      formatRunReport({
-        command: record.command,
-        output: lines,
-        exitCode: record.exitCode,
-        labels: {
-          exitStatus: t("codeRun.report.exitStatus"),
-          stopped: t("codeRun.report.stopped"),
-          truncated: t("codeRun.report.truncated"),
-        },
-      }),
-    );
-  }, [insert, lines, record.command, record.exitCode, t]);
+  const finishedRun = useMemo(() => ({ serverId, record, lines }), [lines, record, serverId]);
 
   const toggleExpanded = useCallback(() => setExpanded((open) => !open), []);
   const collapsible = !running;
@@ -481,18 +462,7 @@ function RunSession({
           >
             {t("codeRun.rerun")}
           </Button>
-          {insert ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={Send}
-              onPress={sendToAgent}
-              style={styles.flexButton}
-              testID="code-run-send"
-            >
-              {t("codeRun.sendToAgent")}
-            </Button>
-          ) : null}
+          {composer ? <SendOutputButton chat={chat} composer={composer} run={finishedRun} /> : null}
         </View>
       ) : null}
     </>
@@ -964,9 +934,6 @@ const styles = StyleSheet.create((theme) => {
     finishRow: {
       flexDirection: "row",
       gap: theme.spacing[2],
-    },
-    flexButton: {
-      flex: 1,
     },
     commandText: {
       fontSize: theme.fontSize.code,

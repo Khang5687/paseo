@@ -168,9 +168,23 @@ export async function runForOwner(command, args, { owner, ...options }) {
   }
 }
 
-/** Takes `lockPath`, waiting while a live process holds it. Returns the release function. */
+/** Whether `pid`, or something it started, runs `heavy`. */
+function usesHeavy(pid) {
+  const pids = processTree(pid).join();
+  const { stdout } = spawnSync("ps", ["-o", "args=", "-p", pids], { encoding: "utf8" });
+  return /^(?:\S*sh )?(?:\S*\/)?heavy /m.test(stdout);
+}
+
+/**
+ * Takes `lockPath`, waiting while a live process holds it. Returns the release function.
+ *
+ * Inside a `heavy` job it gives up when the holder waits in the `heavy` line: that one would get its
+ * turn only after this job, and this job would end only after that one. On 24 Dec 2026 a `spare` in a
+ * heavy job kept everybody's jobs waiting for 44 minutes that way.
+ */
 export function acquireLock(lockPath, log, { everyMs = 2000 } = {}) {
   let announced = false;
+  let nextLook = process.env.HEAVY_HELD === "1" ? 0 : Infinity;
   for (;;) {
     try {
       writeFileSync(lockPath, String(process.pid), { flag: "wx" });
@@ -185,6 +199,16 @@ export function acquireLock(lockPath, log, { everyMs = 2000 } = {}) {
         unlinkSync(lockPath);
       } catch {}
       continue;
+    }
+    if (Date.now() >= nextLook) {
+      // There is one turn and this job has it, so a holder with a `heavy` of its own waits.
+      if (usesHeavy(holder)) {
+        throw new Error(
+          `pid ${holder} holds ${lockPath} and waits for the \`heavy\` turn that this job has. ` +
+            "Run this outside `heavy`; it takes a turn itself when it needs one.",
+        );
+      }
+      nextLook = Date.now() + 2000;
     }
     if (!announced) log(`waiting for pid ${holder} (${lockPath})`);
     announced = true;

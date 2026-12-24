@@ -129,6 +129,7 @@ import type { OpenAiSpeechProviderConfig } from "./speech/providers/openai/confi
 import type { LocalSpeechProviderConfig } from "./speech/providers/local/config.js";
 import type { ElevenLabsTtsConfig } from "./speech/providers/elevenlabs/config.js";
 import type { ElevenLabsSttSiteConfigs } from "./speech/providers/elevenlabs/stt-config.js";
+import type { MistralTtsConfig } from "./speech/providers/mistral/tts-config.js";
 import type { MistralSttSiteConfigs } from "./speech/providers/mistral/stt-config.js";
 import type { RequestedSpeechProviders } from "./speech/speech-types.js";
 import { createSpeechService, type SpeechService } from "./speech/speech-runtime.js";
@@ -406,6 +407,8 @@ export interface PaseoSpeechConfig {
   // Per site, present when Mistral is selected for its speech-to-text and MISTRAL_VIBE_API_KEY
   // is set.
   mistralStt?: MistralSttSiteConfigs;
+  // Present when Voxtral is selected for voice read-back and MISTRAL_VIBE_API_KEY is set.
+  mistralTts?: MistralTtsConfig;
 }
 
 export type DaemonLifecycleIntent =
@@ -1428,6 +1431,8 @@ async function assemblePaseoDaemon({
     eligible: async (record) =>
       !record.pausedAt &&
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
+    noteStopped: (agentId, message) =>
+      agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),
   });
   agentManager.setPendingResumes(restartRecovery);
   await restartRecovery.prepareStartup();

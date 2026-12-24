@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -640,6 +641,8 @@ export const ru: TranslationResources = {
     showPassword: "Показать пароль",
     hidePassword: "Скрыть пароль",
     sendToAgent: "Отправить вывод агенту",
+    addedToMessage: "Добавлено в сообщение",
+    addToMessageFailed: "Не удалось добавить вывод в сообщение",
     todoRunLines_one: "{{count}} строка",
     todoRunLines_other: "{{count}} строк",
     todoRunLines_few: "{{count}} строки",
@@ -650,6 +653,7 @@ export const ru: TranslationResources = {
     todoRunChipRemove: "Убрать результат {{label}}",
     todoRunChipRemoveFailed: "Не удалось убрать результат",
     todoRunNoOutput: "Нет вывода",
+    todoRunStopped: "остановлено",
     rerun: "Запустить снова",
     copyOutput: "Скопировать вывод",
     copied: "Скопировано",
@@ -1216,13 +1220,9 @@ export const ru: TranslationResources = {
           "Вкладок с несохранёнными изменениями: {{count}}. При закрытии черновики будут удалены.",
         close: "Закрыть",
         cancel: "Отмена",
-        archive: "Архивировать",
         closeTerminalTitle: "Закрыть терминал?",
         closeTerminalMessage:
           "Любой запущенный процесс в этом терминале будет немедленно остановлен.",
-        archiveRunningAgentTitle: "Архивировать работающего агента?",
-        archiveRunningAgentMessage:
-          "Этот агент всё ещё работает. При архивировании агент будет остановлен, а вкладка закрыта.",
         closeTabsLeftTitle: "Закрыть вкладки слева?",
         closeTabsRightTitle: "Закрыть вкладки справа?",
         closeOtherTabsTitle: "Закрыть другие вкладки?",
@@ -3128,7 +3128,6 @@ export const ru: TranslationResources = {
   },
   rewind: {
     tooltip: "Вернуться к этому сообщению",
-    warning: "Это действие нельзя отменить.",
     actions: {
       conversation: "Откатить диалог",
       files: "Откатить файлы",
@@ -3557,7 +3556,55 @@ export const ru: TranslationResources = {
     sceneWarmHint: "Загружает улицу вне доски, чтобы доска открывалась с ней сразу",
     streetLabel:
       "Улица ваших проектов. Ждут вас: {{asks}}. Работают: {{working}}. Готово: {{ready}}",
-    streetTo: { small: "Малая улица", half: "Полдоски", full: "Вся доска" },
+    streetTo: { small: "Малая улица", full: "Вся доска" },
+    wide: {
+      runStep: "Запустите шаг {{step}} из {{total}}: {{what}}",
+      runOne: "Запустите: {{what}}",
+      asksTo: "Просит разрешения: {{what}}",
+      answered: "Ответ дан. Нажмите «Отправить»",
+      someAnswered: "Отвечено {{done}} из {{total}}",
+      bigStreet: "Большая улица",
+      streetTitle: "Ваша улица",
+      streetHint: "Нажмите на человека или магазин, чтобы открыть чат",
+      backTo: "Назад к «{{chat}}»",
+      shopShut: "Этот магазин закрыт. Там ничего не происходит.",
+      limits: "Лимиты плана",
+      yourAnswers: "Ваши ответы",
+      answersFor: "{{answers}}, {{chats}}. Пока ничего не отправлено.",
+      noAnswers: "Ответов пока нет",
+      chatsCount_one: "{{count}} чат",
+      chatsCount_few: "{{count}} чата",
+      chatsCount_many: "{{count}} чатов",
+      chatsCount_other: "Чатов: {{count}}",
+      time: {
+        waiting: "ждёт {{time}}",
+        working: "работает {{time}}",
+        finished: "закончил {{time}} назад",
+        failed: "остановился {{time}} назад",
+      },
+      takeAllPicks: "Принять все рекомендации ({{total}})",
+      message: "Сообщение",
+      backToAsk: "Назад к вопросу",
+      messageNote: "Обычное сообщение. Вопрос остаётся открытым.",
+      readChat: "Читать чат",
+      showAnswer: "Ответить",
+      show: "Показать",
+      answeredOne: "Ответ дан. Пока ничего не отправлено.",
+      answeredAll: "Отвечено на все ({{total}}). Пока ничего не отправлено.",
+      sendWhen: "Отправьте все ответы в конце или сейчас.",
+      lastOne: "Это был последний.",
+      tryAgain: "Повторить",
+      askWhat: "Спросить, что она делает",
+      whatDoes: "Что делает {{command}}?",
+      didItMyself: "Я сделал это сам",
+      askFresh: "Спросите заново",
+      askFreshMessage:
+        "Это ваша старая просьба: «{{text}}». Если она ещё в силе, спросите меня заново. Если нет, снимите её.",
+      asksForOk: "Агент просит вашего согласия",
+      okNotSent: "Ваш ответ не дошёл до агента. Повторите.",
+      takeRest: "Принять рекомендацию агента для остальных ({{total}})",
+      finishedUnread: "Готово, не прочитано: {{total}}",
+    },
     streetTest: "Тест 20 с",
     streetTesting: "Идёт тест 20 с. Результат будет в настройках",
     streetRun: "Тест 20 с: {{avg}} fps · 1% худших {{low}} · худший {{worst}} мс",
@@ -4245,6 +4292,32 @@ export const ru: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "Что даёт 1% лимита",
+      ranges: {
+        "6h": "6 часов",
+        "24h": "24 часа",
+        "7d": "7 дней",
+      },
+      more: "На {{percent}}% больше, чем за 7 дней до этого",
+      less: "На {{percent}}% меньше, чем за 7 дней до этого",
+      same: "Столько же, сколько за 7 дней до этого",
+      noChange: "Слишком мало данных для сравнения с 7 днями до этого",
+      perPoint: "$ за 1%",
+      agents: "Агентов в работе",
+      spent: "Потрачено",
+      used: "Лимита ушло",
+      left: "Лимита осталось",
+      steps_one: "{{count}} шаг",
+      steps_other: "Шагов: {{count}}",
+      steps_few: "{{count}} шага",
+      steps_many: "{{count}} шагов",
+      tapHint: "нажмите на столбец",
+      empty: "За это время лимит вырос меньше чем на 1%.",
+      unrecorded: "Записан не весь расход",
+      note: "Недельный лимит. Если входов несколько, расход складывается, а остаток усредняется. Работа под тем же входом вне этих машин, например в приложении {{plan}} или у другого человека, делает столбцы ниже.",
+      needsUpdate: "Обновите Paseo на {{host}}, чтобы видеть, что даёт 1% лимита.",
+    },
     title: "Расход агентов",
     tabs: {
       agents: "Агенты",
@@ -4739,6 +4812,10 @@ export const ru: TranslationResources = {
           "Mistral Voxtral слушает вас в облаке, на английском или вьетнамском. Если он не справится или ответит слишком медленно, эту реплику услышит локальная модель. Дополнительные ожидаемые слова задаются в config.json в keyterms.",
         sttMissingKeyHint:
           "Задайте MISTRAL_VIBE_API_KEY в окружении хоста. До этого слушает локальная модель.",
+        ttsHint:
+          "Mistral Voxtral говорит из облака. Один голос читает на всех языках. Если он не отвечает или отвечает слишком медленно, читает локальный голос.",
+        ttsMissingKeyHint:
+          "Задайте MISTRAL_VIBE_API_KEY в окружении хоста. До этого читает локальный голос.",
       },
       elevenlabs: {
         hint: "ElevenLabs берёт API-ключ из ELEVENLABS_API_KEY (или из OPENROUTER_API_KEY, чтобы работать через OpenRouter) в окружении хоста. Если ElevenLabs недоступен, читает локальный голос.",
@@ -5556,7 +5633,7 @@ export const ru: TranslationResources = {
         unavailable: "Подключитесь к этому хосту, чтобы управлять агентами",
         resumeOnStartup: {
           title: "Возобновлять агентов после перезапуска",
-          info: "Открывает агентов, которые работали при остановке хоста, и отправляет сообщение для продолжения. Применяется после обычного перезапуска и сбоя.",
+          info: "Открывает агентов, которые работали при остановке хоста, и отправляет сообщение для продолжения. Применяется после обычного перезапуска и сбоя.\n\nВключено по умолчанию. Если выключить, эти агенты останутся остановленными, пока вы не отправите сообщение.",
           hint: "Автоматически продолжать прерванную работу.",
           prompt: "Сообщение для продолжения",
           edit: "Редактировать",
@@ -5704,8 +5781,6 @@ export const ru: TranslationResources = {
           hint: "Перезапускает процесс демона. Приложение автоматически переподключится",
           confirm: "Перезапустить",
           confirmTitle: "Перезапустить {{name}}",
-          confirmMessage:
-            "Это перезапустит демон. Агенты, работающие на нём, продолжат работу, а приложение автоматически переподключится.",
           restarting: "Перезапуск...",
           unableToReconnectTitle: "Не удалось переподключиться",
           unableToReconnectMessage:
@@ -5721,8 +5796,6 @@ export const ru: TranslationResources = {
             "Не удалось отправить запрос на перезапуск. Paseo переподключается автоматически. Повторите попытку, когда хост появится в сети.",
           closeTerminals: "Перезапустить и закрыть терминалы",
           closeTerminalsHint: "Перезапускает демон и закрывает все терминалы на этом хосте.",
-          closeTerminalsConfirmMessage:
-            "Демон будет перезапущен, а все его терминалы закрыты вместе с запущенными в них программами. Приложение переподключится автоматически.",
           dialogFailedMessage: "Не удалось открыть диалог подтверждения перезапуска.",
         },
         update: {
@@ -5732,8 +5805,7 @@ export const ru: TranslationResources = {
           hint: "Обновить демон до последней версии и перезапустить его",
           confirm: "Обновить",
           confirmTitle: "Обновить {{name}}",
-          confirmMessage:
-            "Демон будет обновлён до последней версии и перезапущен. Работа агентов будет ненадолго прервана.",
+          confirmMessage: "Демон будет обновлён до последней версии и перезапущен.",
           updating: "Обновление...",
           phaseStarting: "Подготовка обновления...",
           phaseDownloading: "Загрузка пакетов...",
@@ -6074,4 +6146,5 @@ export const ru: TranslationResources = {
     retry: "Повторить",
   },
   mcpServer: mcpServer.ru,
+  consequences: consequences.ru,
 };

@@ -28,6 +28,25 @@ describe("speech settings with Mistral", () => {
   });
 });
 
+describe("speech settings with a Voxtral voice", () => {
+  test("choosing Voxtral for read-back saves the voice and reports only whether the key is set", () => {
+    const persisted = mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
+      voiceMode: { tts: { provider: "mistral", voice: "voice_3144" } },
+    });
+
+    expect(persisted.features?.voiceMode?.tts).toEqual({
+      provider: "mistral",
+      voice: "voice_3144",
+    });
+    const read = readSpeechSettings(persisted, { MISTRAL_VIBE_API_KEY: "mistral-secret" });
+    expect(read.features.voiceMode.tts).toEqual({
+      provider: "mistral",
+      voice: "voice_3144",
+      hasApiKey: true,
+    });
+  });
+});
+
 describe("speech settings with ElevenLabs", () => {
   test("choosing ElevenLabs for read-back saves the provider and voice, and replaces the old provider's fields", () => {
     const persisted = PersistedConfigSchema.parse({

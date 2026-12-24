@@ -4101,6 +4101,8 @@ export class VoiceAssistantWebSocketServer {
         ownerTodoSkip: true,
         // COMPAT(runResultChips): fork, a Run's result waits on the chat for the next message.
         runResultChips: true,
+        // COMPAT(runResultAdd): fork, any finished run waits on the chat; results send alone.
+        runResultAdd: true,
         // COMPAT(commandRunLogs): fork, a Run's full output saved to a `.log` file here.
         commandRunLogs: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.
@@ -4188,6 +4190,8 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabsStt: true,
         // COMPAT(voiceMistralStt): added after v0.21.5, remove gate after 2027-12-23.
         voiceMistralStt: true,
+        // COMPAT(voiceMistralTts): added after v0.21.5, remove gate after 2027-12-24.
+        voiceMistralTts: true,
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         dictationSttFollowsVoice: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.

@@ -43,6 +43,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   private loading: Promise<void> | null = null;
   private mutationQueue: Promise<void> = Promise.resolve();
   private mutationsBlockedUntilRestart = false;
+  private readonly database: DaemonDatabase;
   private readonly mutationListeners = new Set<
     (mutation: WorkspaceMutation) => void | Promise<void>
   >();
@@ -56,6 +57,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
 
   /** `paseoHome` locates the JSON files imported on the first start with `paseo.db`. */
   constructor(options: { database: DaemonDatabase; paseoHome: string; logger: Logger }) {
+    this.database = options.database;
     this.table = new WorkspaceRegistryTable(options.database);
     this.legacyFiles = workspaceRegistryFiles(options.paseoHome);
     this.logger = options.logger.child({ module: "workspace-registry", component: "workspaces" });
@@ -492,6 +494,7 @@ export class SqliteWorkspaceRegistry implements WorkspaceRegistry, WorkspaceLabe
   // The database is authoritative from the import on, so a failure here only delays the cleanup.
   private async retireLegacyFiles(imported: LegacyImport): Promise<void> {
     try {
+      this.database.flush();
       await retireLegacyWorkspaceRegistry(this.legacyFiles);
       this.table.markLegacyImport({ ...imported, legacyFiles: "retired" });
     } catch (error) {

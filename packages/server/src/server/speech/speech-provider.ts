@@ -65,6 +65,8 @@ export interface SpeechToTextProvider {
 export interface SpeechStreamResult {
   stream: Readable;
   format: string;
+  /** Set when a cloud voice's fallback spoke the text: why the cloud voice did not. */
+  fallbackReason?: string;
 }
 
 export interface SpeechSynthesisOptions {

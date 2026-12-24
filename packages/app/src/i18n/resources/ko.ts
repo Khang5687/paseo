@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -625,6 +626,8 @@ export const ko: TranslationResources = {
     showPassword: "비밀번호 표시",
     hidePassword: "비밀번호 숨기기",
     sendToAgent: "출력을 에이전트에게 보내기",
+    addedToMessage: "메시지에 추가됨",
+    addToMessageFailed: "출력을 메시지에 추가하지 못했습니다",
     todoRunLines_one: "{{count}}줄",
     todoRunLines_other: "{{count}}줄",
     todoRunLog: "{{host}}의 전체 로그: {{path}}",
@@ -633,6 +636,7 @@ export const ko: TranslationResources = {
     todoRunChipRemove: "{{label}} 결과 제거",
     todoRunChipRemoveFailed: "결과를 제거하지 못했습니다",
     todoRunNoOutput: "출력 없음",
+    todoRunStopped: "중지됨",
     rerun: "다시 실행",
     copyOutput: "출력 복사",
     copied: "복사됨",
@@ -1191,7 +1195,6 @@ export const ko: TranslationResources = {
       confirmations: {
         close: "닫기",
         cancel: "취소",
-        archive: "보관",
         unsavedTitle: "저장되지 않은 변경사항",
         unsavedMessage: "이 탭에는 저장되지 않은 변경사항이 있습니다. 닫으면 초안이 삭제됩니다.",
         closeWithoutSaving: "저장하지 않고 닫기",
@@ -1200,9 +1203,6 @@ export const ko: TranslationResources = {
           "탭 {{count}}개에 저장되지 않은 변경 사항이 있습니다. 탭을 닫으면 해당 초안이 삭제됩니다.",
         closeTerminalTitle: "터미널을 닫을까요?",
         closeTerminalMessage: "이 터미널에서 실행 중인 프로세스가 즉시 중지됩니다.",
-        archiveRunningAgentTitle: "실행 중인 에이전트를 보관할까요?",
-        archiveRunningAgentMessage:
-          "이 에이전트는 아직 실행 중입니다. 보관하면 에이전트가 중지되고 탭이 닫힙니다.",
         closeTabsLeftTitle: "왼쪽 탭을 닫을까요?",
         closeTabsRightTitle: "오른쪽 탭을 닫을까요?",
         closeOtherTabsTitle: "다른 탭을 닫을까요?",
@@ -3087,7 +3087,6 @@ export const ko: TranslationResources = {
   },
   rewind: {
     tooltip: "이 메시지로 되감기",
-    warning: "이 작업은 되돌릴 수 없습니다",
     actions: {
       conversation: "대화 되감기",
       files: "파일 되감기",
@@ -3478,7 +3477,53 @@ export const ko: TranslationResources = {
     sceneWarm: "미리 준비",
     sceneWarmHint: "보드 밖에서 거리를 불러와 보드를 열면 바로 보이게 합니다",
     streetLabel: "프로젝트 거리. 답변 필요: {{asks}}. 작업 중: {{working}}. 완료됨: {{ready}}",
-    streetTo: { small: "작게", half: "절반", full: "전체" },
+    streetTo: { small: "작게", full: "전체" },
+    wide: {
+      runStep: "{{total}}단계 중 {{step}}단계 실행: {{what}}",
+      runOne: "실행: {{what}}",
+      asksTo: "허가 요청: {{what}}",
+      answered: "답변 완료. 보내기를 누르세요",
+      someAnswered: "{{total}}개 중 {{done}}개 답변함",
+      bigStreet: "큰 거리",
+      streetTitle: "내 거리",
+      streetHint: "사람이나 가게를 탭하면 채팅이 열립니다",
+      backTo: "{{chat}}(으)로 돌아가기",
+      shopShut: "이 가게는 닫혔습니다. 진행 중인 일이 없습니다.",
+      limits: "요금제 한도",
+      yourAnswers: "내 답변",
+      answersFor: "{{chats}}에 {{answers}}. 아직 보낸 것이 없습니다.",
+      noAnswers: "아직 답변 없음",
+      chatsCount_one: "채팅 {{count}}개",
+      chatsCount_other: "채팅 {{count}}개",
+      time: {
+        waiting: "{{time}} 대기 중",
+        working: "{{time}} 작업 중",
+        finished: "{{time}} 전 완료",
+        failed: "{{time}} 전 중단",
+      },
+      takeAllPicks: "추천 {{total}}개 모두 선택",
+      message: "메시지",
+      backToAsk: "질문으로 돌아가기",
+      messageNote: "일반 메시지입니다. 질문은 그대로 열려 있습니다.",
+      readChat: "채팅 읽기",
+      showAnswer: "답변하기",
+      show: "보기",
+      answeredOne: "답변 완료. 아직 보낸 것이 없습니다.",
+      answeredAll: "{{total}}개 모두 답변함. 아직 보낸 것이 없습니다.",
+      sendWhen: "마지막에 한꺼번에, 또는 지금 보내세요.",
+      lastOne: "이것이 마지막이었습니다.",
+      tryAgain: "다시 시도",
+      askWhat: "무엇을 하는지 묻기",
+      whatDoes: "{{command}}은(는) 무엇을 하나요?",
+      didItMyself: "직접 했습니다",
+      askFresh: "다시 물어봐 달라고 하기",
+      askFreshMessage:
+        '예전에 하신 요청입니다: "{{text}}". 아직 유효하면 다시 물어봐 주세요. 아니면 없애 주세요.',
+      asksForOk: "에이전트가 허가를 요청합니다",
+      okNotSent: "답변이 에이전트에 전달되지 않았습니다. 다시 시도하세요.",
+      takeRest: "나머지 {{total}}개는 에이전트 추천 선택",
+      finishedUnread: "완료, 읽지 않음 {{total}}개",
+    },
     streetTest: "20초 테스트",
     streetTesting: "20초 테스트 중. 결과는 설정에 나옵니다",
     streetRun: "20초 테스트: {{avg}} fps · 하위 1% {{low}} · 최악 {{worst}} ms",
@@ -4134,6 +4179,30 @@ export const ko: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "한도 1%로 쓸 수 있는 금액",
+      ranges: {
+        "6h": "6시간",
+        "24h": "24시간",
+        "7d": "7일",
+      },
+      more: "이전 7일보다 {{percent}}% 많음",
+      less: "이전 7일보다 {{percent}}% 적음",
+      same: "이전 7일과 같음",
+      noChange: "이전 7일과 비교하기에는 데이터가 적습니다",
+      perPoint: "1%당 $",
+      agents: "실행 중인 에이전트",
+      spent: "사용 금액",
+      used: "사용한 한도",
+      left: "남은 한도",
+      steps_one: "{{count}}단계",
+      steps_other: "{{count}}단계",
+      tapHint: "막대를 탭하세요",
+      empty: "이 기간에 한도가 1%도 오르지 않았습니다.",
+      unrecorded: "일부 사용량이 기록되지 않았습니다",
+      note: "주간 한도입니다. 로그인이 여러 개면 사용량은 합계, 남은 양은 평균입니다. {{plan}} 앱이나 다른 사람처럼 이 기기들 밖에서 같은 로그인을 쓰면 막대가 낮아집니다.",
+      needsUpdate: "한도 1%로 쓸 수 있는 금액을 보려면 {{host}}의 Paseo를 업데이트하세요.",
+    },
     title: "에이전트 사용량",
     tabs: {
       agents: "에이전트",
@@ -4623,6 +4692,10 @@ export const ko: TranslationResources = {
           "Mistral Voxtral이 클라우드에서 영어나 베트남어를 듣습니다. 실패하거나 응답이 너무 느리면 그 차례는 로컬 모델이 대신 듣습니다. 예상할 추가 단어는 config.json의 keyterms에 넣습니다.",
         sttMissingKeyHint:
           "호스트 환경에 MISTRAL_VIBE_API_KEY를 설정하세요. 그 전까지는 로컬 모델이 듣습니다.",
+        ttsHint:
+          "Mistral Voxtral이 클라우드에서 말합니다. 하나의 목소리가 모든 언어를 읽습니다. 실패하거나 응답이 너무 느리면 로컬 음성이 대신 읽습니다.",
+        ttsMissingKeyHint:
+          "호스트 환경에 MISTRAL_VIBE_API_KEY를 설정하세요. 그때까지는 로컬 음성이 읽습니다.",
       },
       elevenlabs: {
         hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수(OpenRouter를 거치려면 OPENROUTER_API_KEY)에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
@@ -5428,7 +5501,7 @@ export const ko: TranslationResources = {
         unavailable: "에이전트를 관리하려면 이 호스트에 연결하세요",
         resumeOnStartup: {
           title: "재시작 후 에이전트 재개",
-          info: "호스트가 중지될 때 작업 중이던 에이전트를 다시 열고 재개 메시지를 보냅니다. 정상 재시작과 비정상 종료 후 모두 적용됩니다.",
+          info: "호스트가 중지될 때 작업 중이던 에이전트를 다시 열고 재개 메시지를 보냅니다. 정상 재시작과 비정상 종료 후 모두 적용됩니다.\n\n기본으로 켜져 있습니다. 끄면 메시지를 보낼 때까지 해당 에이전트는 멈춰 있습니다.",
           hint: "중단된 작업을 자동으로 계속합니다.",
           prompt: "재개 메시지",
           edit: "편집",
@@ -5558,8 +5631,6 @@ export const ko: TranslationResources = {
           hint: "데몬 프로세스를 재시작합니다. 앱이 자동으로 다시 연결됩니다",
           confirm: "재시작",
           confirmTitle: "{{name}} 재시작",
-          confirmMessage:
-            "데몬을 재시작합니다. 데몬에서 실행 중인 에이전트는 계속 동작하며 앱이 자동으로 다시 연결됩니다.",
           restarting: "재시작 중...",
           unableToReconnectTitle: "다시 연결할 수 없습니다",
           unableToReconnectMessage:
@@ -5575,8 +5646,6 @@ export const ko: TranslationResources = {
             "재시작 요청을 보내지 못했습니다. Paseo가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
           closeTerminals: "재시작하고 터미널 닫기",
           closeTerminalsHint: "재시작하면서 이 호스트의 모든 터미널도 닫습니다.",
-          closeTerminalsConfirmMessage:
-            "데몬을 재시작하고 모든 터미널을 닫습니다. 터미널에서 실행 중인 프로그램은 종료됩니다. 앱은 자동으로 다시 연결됩니다.",
           dialogFailedMessage: "재시작 확인 대화 상자를 열 수 없습니다.",
         },
         update: {
@@ -5586,8 +5655,7 @@ export const ko: TranslationResources = {
           hint: "데몬을 최신 버전으로 업데이트하고 다시 시작하세요.",
           confirm: "업데이트",
           confirmTitle: "{{name}} 업데이트",
-          confirmMessage:
-            "그러면 데몬이 최신 버전으로 업데이트되고 다시 시작됩니다. 실행 중인 에이전트가 잠시 중단됩니다.",
+          confirmMessage: "그러면 데몬이 최신 버전으로 업데이트되고 다시 시작됩니다.",
           updating: "업데이트 중...",
           phaseStarting: "업데이트 준비 중...",
           phaseDownloading: "패키지 다운로드 중...",
@@ -5922,4 +5990,5 @@ export const ko: TranslationResources = {
     retry: "다시 시도",
   },
   mcpServer: mcpServer.ko,
+  consequences: consequences.ko,
 };

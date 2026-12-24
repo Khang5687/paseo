@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -629,6 +630,8 @@ export const ptBR: TranslationResources = {
     showPassword: "Mostrar senha",
     hidePassword: "Ocultar senha",
     sendToAgent: "Enviar saída ao agente",
+    addedToMessage: "Adicionado à sua mensagem",
+    addToMessageFailed: "Não foi possível adicionar a saída à sua mensagem",
     todoRunLines_one: "{{count}} linha",
     todoRunLines_other: "{{count}} linhas",
     todoRunLog: "Log completo em {{host}}: {{path}}",
@@ -637,6 +640,7 @@ export const ptBR: TranslationResources = {
     todoRunChipRemove: "Remover o resultado de {{label}}",
     todoRunChipRemoveFailed: "Não foi possível remover o resultado",
     todoRunNoOutput: "Sem saída",
+    todoRunStopped: "interrompido",
     rerun: "Executar de novo",
     copyOutput: "Copiar saída",
     copied: "Copiado",
@@ -1200,13 +1204,9 @@ export const ptBR: TranslationResources = {
           "{{count}} aba(s) têm alterações não salvas. Fechar descartará esses rascunhos.",
         close: "Fechar",
         cancel: "Cancelar",
-        archive: "Arquivar",
         closeTerminalTitle: "Fechar terminal?",
         closeTerminalMessage:
           "Qualquer processo em execução neste terminal será interrompido imediatamente.",
-        archiveRunningAgentTitle: "Arquivar agente em execução?",
-        archiveRunningAgentMessage:
-          "Este agente ainda está em execução. Arquivá-lo interromperá o agente e fechará a aba.",
         closeTabsLeftTitle: "Fechar abas à esquerda?",
         closeTabsRightTitle: "Fechar abas à direita?",
         closeOtherTabsTitle: "Fechar outras abas?",
@@ -3103,7 +3103,6 @@ export const ptBR: TranslationResources = {
   },
   rewind: {
     tooltip: "Voltar para esta mensagem",
-    warning: "Esta ação não pode ser desfeita",
     actions: {
       conversation: "Reverter conversa",
       files: "Reverter arquivos",
@@ -3497,7 +3496,53 @@ export const ptBR: TranslationResources = {
     sceneWarmHint: "Carrega a rua fora do painel, para o painel abrir nela na hora",
     streetLabel:
       "Rua dos seus projetos. Precisam de você: {{asks}}. Trabalhando: {{working}}. Prontos: {{ready}}",
-    streetTo: { small: "Rua pequena", half: "Meia rua", full: "Rua inteira" },
+    streetTo: { small: "Rua pequena", full: "Rua inteira" },
+    wide: {
+      runStep: "Execute o passo {{step}} de {{total}}: {{what}}",
+      runOne: "Execute: {{what}}",
+      asksTo: "Pede permissão: {{what}}",
+      answered: "Respondido. Toque em Enviar",
+      someAnswered: "{{done}} de {{total}} respondidas",
+      bigStreet: "Rua grande",
+      streetTitle: "Sua rua",
+      streetHint: "Toque em uma pessoa ou loja para abrir o chat",
+      backTo: "Voltar para {{chat}}",
+      shopShut: "Esta loja está fechada. Nada acontece ali.",
+      limits: "Limites do plano",
+      yourAnswers: "Suas respostas",
+      answersFor: "{{answers}} para {{chats}}. Nada foi enviado ainda.",
+      noAnswers: "Sem respostas ainda",
+      chatsCount_one: "{{count}} chat",
+      chatsCount_other: "{{count}} chats",
+      time: {
+        waiting: "esperando há {{time}}",
+        working: "trabalhando há {{time}}",
+        finished: "terminou há {{time}}",
+        failed: "parou há {{time}}",
+      },
+      takeAllPicks: "Usar as {{total}} sugestões",
+      message: "Mensagem",
+      backToAsk: "Voltar à pergunta",
+      messageNote: "Uma mensagem normal. A pergunta continua aberta.",
+      readChat: "Ler o chat",
+      showAnswer: "Responder",
+      show: "Mostrar",
+      answeredOne: "Respondido. Nada foi enviado ainda.",
+      answeredAll: "Todas as {{total}} respondidas. Nada foi enviado ainda.",
+      sendWhen: "Envie todas as respostas no fim, ou agora.",
+      lastOne: "Essa era a última.",
+      tryAgain: "Tentar de novo",
+      askWhat: "Perguntar o que faz",
+      whatDoes: "O que {{command}} faz?",
+      didItMyself: "Eu mesmo fiz",
+      askFresh: "Pergunte de novo",
+      askFreshMessage:
+        'Este é um pedido antigo seu: "{{text}}". Se ainda vale, pergunte de novo. Se não, retire.',
+      asksForOk: "O agente pede seu OK",
+      okNotSent: "Sua resposta não chegou ao agente. Tente de novo.",
+      takeRest: "Usar a sugestão do agente nas outras {{total}}",
+      finishedUnread: "{{total}} terminados, não lidos",
+    },
     streetTest: "Teste 20 s",
     streetTesting: "Testando 20 s. O resultado vai para Ajustes",
     streetRun: "Teste de 20 s: {{avg}} fps · 1% mais lento {{low}} · pior {{worst}} ms",
@@ -4153,6 +4198,30 @@ export const ptBR: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "O que 1% do limite compra",
+      ranges: {
+        "6h": "6 horas",
+        "24h": "24 horas",
+        "7d": "7 dias",
+      },
+      more: "{{percent}}% mais que os 7 dias anteriores",
+      less: "{{percent}}% menos que os 7 dias anteriores",
+      same: "Igual aos 7 dias anteriores",
+      noChange: "Muito pouco para comparar com os 7 dias anteriores",
+      perPoint: "$ por 1%",
+      agents: "Agentes em execução",
+      spent: "Gasto",
+      used: "Limite usado",
+      left: "Limite restante",
+      steps_one: "{{count}} etapa",
+      steps_other: "{{count}} etapas",
+      tapHint: "toque em uma barra",
+      empty: "O limite subiu menos de 1% neste tempo.",
+      unrecorded: "Nem todo o uso foi registrado",
+      note: "Limite semanal. Com várias contas, o usado é a soma e o restante é a média. O trabalho na mesma conta fora destas máquinas, como o app do {{plan}} ou outra pessoa, deixa as barras mais baixas.",
+      needsUpdate: "Atualize o Paseo em {{host}} para ver o que 1% do limite compra.",
+    },
     title: "Uso de agentes",
     tabs: {
       agents: "Agentes",
@@ -4598,6 +4667,10 @@ export const ptBR: TranslationResources = {
           "O Mistral Voxtral ouve você na nuvem, em inglês ou vietnamita. Se ele falhar ou demorar demais, o modelo local ouve esse turno. Palavras extras a esperar vão no config.json, em keyterms.",
         sttMissingKeyHint:
           "Defina MISTRAL_VIBE_API_KEY no ambiente do host. Até lá, o modelo local ouve.",
+        ttsHint:
+          "O Mistral Voxtral fala pela nuvem. Uma só voz lê todos os idiomas. Se falhar ou demorar demais, a voz local lê no lugar.",
+        ttsMissingKeyHint:
+          "Defina MISTRAL_VIBE_API_KEY no ambiente do host. Até lá, a voz local lê.",
       },
       elevenlabs: {
         hint: "O ElevenLabs lê a chave de API de ELEVENLABS_API_KEY, ou de OPENROUTER_API_KEY para alcançá-lo pelo OpenRouter, no ambiente do host. Se o ElevenLabs não puder ser alcançado, a voz local lê no lugar.",
@@ -5408,7 +5481,7 @@ export const ptBR: TranslationResources = {
         unavailable: "Conecte-se a este host para gerenciar agentes",
         resumeOnStartup: {
           title: "Retomar agentes após reiniciar",
-          info: "Reabre os agentes que estavam trabalhando quando o host parou e envia a mensagem de retomada. Aplica-se após reinicializações normais e falhas.",
+          info: "Reabre os agentes que estavam trabalhando quando o host parou e envia a mensagem de retomada. Aplica-se após reinicializações normais e falhas.\n\nAtivado por padrão. Se você desativar, esses agentes ficam parados até você enviar uma mensagem.",
           hint: "Continuar automaticamente o trabalho interrompido.",
           prompt: "Mensagem de retomada",
           edit: "Editar",
@@ -5539,8 +5612,6 @@ export const ptBR: TranslationResources = {
           hint: "Reinicia o processo do daemon. O app reconectará automaticamente",
           confirm: "Reiniciar",
           confirmTitle: "Reiniciar {{name}}",
-          confirmMessage:
-            "Isso vai reiniciar o daemon. Agentes em execução nele continuarão rodando; o app reconectará automaticamente.",
           restarting: "Reiniciando...",
           unableToReconnectTitle: "Não foi possível reconectar",
           unableToReconnectMessage:
@@ -5556,8 +5627,6 @@ export const ptBR: TranslationResources = {
             "Falha ao enviar a solicitação de reinício. O Paseo reconecta automaticamente. Tente novamente quando o host aparecer como online.",
           closeTerminals: "Reiniciar e fechar terminais",
           closeTerminalsHint: "Reinicia e também fecha todos os terminais abertos neste host.",
-          closeTerminalsConfirmMessage:
-            "Isso reiniciará o daemon e fechará todos os terminais dele, encerrando os programas que rodam neles. O app vai se reconectar automaticamente.",
           dialogFailedMessage: "Não foi possível abrir o diálogo de confirmação de reinício.",
         },
         update: {
@@ -5567,8 +5636,7 @@ export const ptBR: TranslationResources = {
           hint: "Atualiza o daemon para a versão mais recente e o reinicia",
           confirm: "Atualizar",
           confirmTitle: "Atualizar {{name}}",
-          confirmMessage:
-            "Isso vai atualizar o daemon para a versão mais recente e reiniciá-lo. Agentes em execução serão interrompidos brevemente.",
+          confirmMessage: "Isso vai atualizar o daemon para a versão mais recente e reiniciá-lo.",
           updating: "Atualizando...",
           phaseStarting: "Preparando atualização...",
           phaseDownloading: "Baixando pacotes...",
@@ -5905,4 +5973,5 @@ export const ptBR: TranslationResources = {
     retry: "Tentar novamente",
   },
   mcpServer: mcpServer["pt-BR"],
+  consequences: consequences.ptBR,
 };

@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -631,6 +632,8 @@ export const fr: TranslationResources = {
     showPassword: "Afficher le mot de passe",
     hidePassword: "Masquer le mot de passe",
     sendToAgent: "Envoyer la sortie à l’agent",
+    addedToMessage: "Ajouté à votre message",
+    addToMessageFailed: "Impossible d’ajouter la sortie à votre message",
     todoRunLines_one: "{{count}} ligne",
     todoRunLines_other: "{{count}} lignes",
     todoRunLog: "Journal complet sur {{host}} : {{path}}",
@@ -639,6 +642,7 @@ export const fr: TranslationResources = {
     todoRunChipRemove: "Retirer le résultat de {{label}}",
     todoRunChipRemoveFailed: "Impossible de retirer le résultat",
     todoRunNoOutput: "Aucune sortie",
+    todoRunStopped: "arrêté",
     rerun: "Relancer",
     copyOutput: "Copier la sortie",
     copied: "Copié",
@@ -1205,12 +1209,8 @@ export const fr: TranslationResources = {
           "{{count}} onglet(s) contiennent des modifications non enregistrées. Les fermer supprimera ces brouillons.",
         close: "Fermer",
         cancel: "Annuler",
-        archive: "Archiver",
         closeTerminalTitle: "Fermer le terminal ?",
         closeTerminalMessage: "Tout processus en cours dans ce terminal sera arrêté immédiatement.",
-        archiveRunningAgentTitle: "Archiver l’agent en cours ?",
-        archiveRunningAgentMessage:
-          "Cet agent est toujours en cours d’exécution. L’archiver arrêtera l’agent et fermera l’onglet.",
         closeTabsLeftTitle: "Fermer les onglets à gauche ?",
         closeTabsRightTitle: "Fermer les onglets à droite ?",
         closeOtherTabsTitle: "Fermer les autres onglets ?",
@@ -3142,7 +3142,6 @@ export const fr: TranslationResources = {
   },
   rewind: {
     tooltip: "Revenir à ce message",
-    warning: "Cette action est irréversible",
     actions: {
       conversation: "Revenir en arrière sur la conversation",
       files: "Revenir en arrière sur les fichiers",
@@ -3549,7 +3548,53 @@ export const fr: TranslationResources = {
     sceneWarmHint: "Charge la rue hors du tableau, pour qu'il s'ouvre dessus aussitôt",
     streetLabel:
       "Rue de vos projets. Ont besoin de vous : {{asks}}. En cours : {{working}}. Prêts : {{ready}}",
-    streetTo: { small: "Petite rue", half: "Demi-tableau", full: "Rue entière" },
+    streetTo: { small: "Petite rue", full: "Rue entière" },
+    wide: {
+      runStep: "Lancez l'étape {{step}} sur {{total}} : {{what}}",
+      runOne: "Lancez : {{what}}",
+      asksTo: "Demande à : {{what}}",
+      answered: "Répondu. Appuyez sur Envoyer",
+      someAnswered: "{{done}} sur {{total}} répondues",
+      bigStreet: "Grande rue",
+      streetTitle: "Votre rue",
+      streetHint: "Touchez une personne ou une boutique pour ouvrir la discussion",
+      backTo: "Retour à {{chat}}",
+      shopShut: "Cette boutique est fermée. Rien ne s'y passe.",
+      limits: "Limites du forfait",
+      yourAnswers: "Vos réponses",
+      answersFor: "{{answers}} pour {{chats}}. Rien n'est encore envoyé.",
+      noAnswers: "Aucune réponse",
+      chatsCount_one: "{{count}} discussion",
+      chatsCount_other: "{{count}} discussions",
+      time: {
+        waiting: "attend depuis {{time}}",
+        working: "travaille depuis {{time}}",
+        finished: "terminé il y a {{time}}",
+        failed: "arrêté il y a {{time}}",
+      },
+      takeAllPicks: "Prendre les {{total}} choix",
+      message: "Écrire",
+      backToAsk: "Retour à la question",
+      messageNote: "Un message normal. La question reste ouverte.",
+      readChat: "Lire la discussion",
+      showAnswer: "Répondre",
+      show: "Voir",
+      answeredOne: "Répondu. Rien n'est encore envoyé.",
+      answeredAll: "Les {{total}} sont répondues. Rien n'est encore envoyé.",
+      sendWhen: "Envoyez toutes vos réponses à la fin, ou maintenant.",
+      lastOne: "C'était la dernière.",
+      tryAgain: "Réessayer",
+      askWhat: "Demander ce que ça fait",
+      whatDoes: "Que fait {{command}} ?",
+      didItMyself: "Je l'ai fait moi-même",
+      askFresh: "Redemandez-moi",
+      askFreshMessage:
+        'Voici une ancienne demande : "{{text}}". Si elle tient toujours, redemandez-la-moi. Sinon, retirez-la.',
+      asksForOk: "L'agent demande votre accord",
+      okNotSent: "Votre réponse n'est pas arrivée à l'agent. Réessayez.",
+      takeRest: "Prendre le choix de l'agent pour les {{total}} autres",
+      finishedUnread: "{{total}} terminées, non lues",
+    },
     streetTest: "Test 20 s",
     streetTesting: "Test de 20 s en cours. Le résultat va dans Réglages",
     streetRun: "Test de 20 s : {{avg}} fps · 1 % les plus lentes {{low}} · pire {{worst}} ms",
@@ -4209,6 +4254,30 @@ export const fr: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "Ce qu’achète 1 % de la limite",
+      ranges: {
+        "6h": "6 heures",
+        "24h": "24 heures",
+        "7d": "7 jours",
+      },
+      more: "{{percent}} % de plus que les 7 jours d’avant",
+      less: "{{percent}} % de moins que les 7 jours d’avant",
+      same: "Comme les 7 jours d’avant",
+      noChange: "Trop peu pour comparer aux 7 jours d’avant",
+      perPoint: "$ par 1 %",
+      agents: "Agents actifs",
+      spent: "Dépensé",
+      used: "Limite utilisée",
+      left: "Limite restante",
+      steps_one: "{{count}} palier",
+      steps_other: "{{count}} paliers",
+      tapHint: "touchez une barre",
+      empty: "La limite a augmenté de moins de 1 % pendant ce temps.",
+      unrecorded: "Toute l’utilisation n’a pas été enregistrée",
+      note: "Limite de la semaine. Avec plusieurs comptes, l’utilisé est leur somme et le restant leur moyenne. Le travail sur le même compte hors de ces machines, comme l’app {{plan}} ou une autre personne, fait baisser les barres.",
+      needsUpdate: "Mettez à jour Paseo sur {{host}} pour voir ce qu’achète 1 % de la limite.",
+    },
     title: "Usage des agents",
     tabs: {
       agents: "Agents",
@@ -4698,6 +4767,10 @@ export const fr: TranslationResources = {
           "Mistral Voxtral vous écoute dans le cloud, en anglais ou en vietnamien. S'il échoue ou répond trop lentement, le modèle local écoute ce tour à sa place. Les mots supplémentaires à attendre vont dans config.json, sous keyterms.",
         sttMissingKeyHint:
           "Définissez MISTRAL_VIBE_API_KEY dans l'environnement de l'hôte. En attendant, le modèle local écoute.",
+        ttsHint:
+          "Mistral Voxtral parle depuis le cloud. Une seule voix lit toutes les langues. S'il échoue ou répond trop lentement, la voix locale lit à sa place.",
+        ttsMissingKeyHint:
+          "Définissez MISTRAL_VIBE_API_KEY dans l'environnement de l'hôte. En attendant, la voix locale lit.",
       },
       elevenlabs: {
         hint: "ElevenLabs lit sa clé d'API dans ELEVENLABS_API_KEY, ou dans OPENROUTER_API_KEY pour l'atteindre via OpenRouter, dans l'environnement de l'hôte. Si ElevenLabs est injoignable, la voix locale prend le relais.",
@@ -5522,7 +5595,7 @@ export const fr: TranslationResources = {
         unavailable: "Connectez-vous à cet hôte pour gérer les agents",
         resumeOnStartup: {
           title: "Reprendre les agents après un redémarrage",
-          info: "Rouvre les agents qui travaillaient lorsque l’hôte s’est arrêté et envoie le message de reprise. S’applique après un redémarrage normal ou un plantage.",
+          info: "Rouvre les agents qui travaillaient lorsque l’hôte s’est arrêté et envoie le message de reprise. S’applique après un redémarrage normal ou un plantage.\n\nActivé par défaut. Si vous le désactivez, ces agents restent arrêtés jusqu’à ce que vous envoyiez un message.",
           hint: "Continuer automatiquement le travail interrompu.",
           prompt: "Message de reprise",
           edit: "Modifier",
@@ -5655,8 +5728,6 @@ export const fr: TranslationResources = {
           hint: "Redémarre le processus du daemon. L’application se reconnectera automatiquement",
           confirm: "Redémarrer",
           confirmTitle: "Redémarrer {{name}}",
-          confirmMessage:
-            "Le daemon va redémarrer. Les agents qui y tournent continueront de s’exécuter et l’application se reconnectera automatiquement.",
           restarting: "Redémarrage…",
           unableToReconnectTitle: "Impossible de se reconnecter",
           unableToReconnectMessage:
@@ -5672,8 +5743,6 @@ export const fr: TranslationResources = {
             "Impossible d’envoyer la demande de redémarrage. Paseo se reconnecte automatiquement : réessayez quand l’hôte apparaît en ligne.",
           closeTerminals: "Redémarrer et fermer les terminaux",
           closeTerminalsHint: "Redémarre et ferme aussi tous les terminaux ouverts sur cet hôte.",
-          closeTerminalsConfirmMessage:
-            "Le daemon va redémarrer et fermer tous ses terminaux, ce qui arrêtera les programmes qui y tournent. L'app se reconnectera automatiquement.",
           dialogFailedMessage:
             "Impossible d’ouvrir la boîte de dialogue de confirmation du redémarrage.",
         },
@@ -5684,8 +5753,7 @@ export const fr: TranslationResources = {
           hint: "Met à jour le daemon vers la dernière version puis le redémarre",
           confirm: "Mettre à jour",
           confirmTitle: "Mettre à jour {{name}}",
-          confirmMessage:
-            "Le daemon va être mis à jour vers la dernière version puis redémarré. Les agents en cours seront brièvement interrompus.",
+          confirmMessage: "Le daemon va être mis à jour vers la dernière version puis redémarré.",
           updating: "Mise à jour…",
           phaseStarting: "Préparation de la mise à jour…",
           phaseDownloading: "Téléchargement des paquets…",
@@ -6029,4 +6097,5 @@ export const fr: TranslationResources = {
     retry: "Réessayer",
   },
   mcpServer: mcpServer.fr,
+  consequences: consequences.fr,
 };

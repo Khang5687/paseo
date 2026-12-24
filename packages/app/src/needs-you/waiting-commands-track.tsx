@@ -70,7 +70,7 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
       accessibilityLabel={more ? `${text} ${more}` : text}
       roomy
     >
-      <View style={styles.panel} testID="waiting-commands-panel">
+      <View style={waitingPanelStyles.panel} testID="waiting-commands-panel">
         {rows.map((row) => (
           <OwnerTodoRowView key={row.key} row={row} inChat />
         ))}
@@ -79,10 +79,11 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
   );
 });
 
-const styles = StyleSheet.create((theme) => ({
+export const waitingPanelStyles = StyleSheet.create((theme) => ({
+  // Level with the panel's heading.
   panel: {
     gap: theme.spacing[3],
-    paddingHorizontal: theme.spacing[2],
+    paddingHorizontal: theme.spacing[3],
     paddingVertical: theme.spacing[2],
   },
 }));

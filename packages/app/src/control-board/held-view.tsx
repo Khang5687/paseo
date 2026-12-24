@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { BOARD } from "./board-colors";
 import type { BoardChatTarget } from "./chat-side";
-import { Key } from "./keycap";
+import { Key, KEY_ARROW } from "./keycap";
 import { nextChatKey, type WorkingChat } from "./model";
 import { HostChip, Lamp, type LampTone } from "./parts";
 import { focusBoardChat } from "./place-store";
@@ -86,7 +86,6 @@ export function HeldView({
   const handleNext = useCallback(() => {
     if (nextKey) focusBoardChat(nextKey);
   }, [nextKey]);
-  const arrow = useMemo(() => <Text style={styles.arrow}>›</Text>, []);
   return (
     <View style={phone ? styles.phone : styles.view} testID={`board-held-${target.workspaceId}`}>
       <View style={styles.crumb}>
@@ -121,7 +120,7 @@ export function HeldView({
           lamp={nextKey ? "on" : "off"}
           disabled={!nextKey}
           onPress={handleNext}
-          trailing={arrow}
+          trailing={KEY_ARROW}
           style={phone ? styles.keyPhone : null}
           testID="board-next-chat"
         />
@@ -185,12 +184,5 @@ const styles = StyleSheet.create({
   },
   keyPhone: {
     flexGrow: 1,
-  },
-  arrow: {
-    color: BOARD.keyInk,
-    fontSize: 22,
-    lineHeight: 22,
-    fontWeight: "500",
-    marginTop: -3,
   },
 });

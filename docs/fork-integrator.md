@@ -84,4 +84,34 @@ The owner's Paseo.app is their only way to reach their agents. These rules come 
 
 Remote daemons the owner reaches over SSH (Omen) run fork `main` too, or their agents lose fork daemon features such as the daemon-owned queue: against a stock daemon the app falls back to a queue held in the app, which stops when that device sleeps. `scripts/fork-remote-daemon.sh <ssh-host> build|restart|rollback|npm` builds fork `main` in its own directory on the host and points the host's `paseo.service` at it through a systemd drop-in, leaving the owner's unit file alone; `npm` removes the drop-in and returns to the npm-installed daemon. `fork-build.mjs` builds every host listed in `~/.paseo-fork-remotes` (one SSH alias per line), and `fork-update.sh` on the Mac switches the hosts in the Mac's list on install. The build host lists itself as `local`: it never SSHes to itself, and runs the host side in a clean login environment as a transient systemd user service (`paseo-fork-<action>-*`, `KillMode=process` so the waiter outlives the call), so a waiter started by an agent inside `paseo.service` is not in that unit's control group when the switch stops it and does not inherit the agent shell's process limits (a scope did, and its syscall filter broke every switch). `restart`, `rollback` and `npm` return at once and leave a waiter on the host that switches once nothing there is working, by the same rule as the Mac (log: `~/paseo-fork/swap.log` on the host). The switch stops the daemon with `--keep-terminals`; the drop-in sets `KillMode=process`, since systemd otherwise kills the terminal worker with the rest of the unit. `--now` switches at once and is the owner's call; agents never pass it. Pair the phone with each remote host directly (`paseo daemon pair --relay` on the host), not through the Mac: a route through the Mac goes away when the Mac sleeps.
 
+### Going back past the move into `paseo.db`
+
+The first start of a build with upstream v0.22.4 moves every chat and workspace from JSON files into `paseo.db`. A build from before that stops at the changed database with `DatabaseSchemaTooNewError`, whatever files you rename.
+
+`scripts/fork-storage-back.mjs` makes the home fit the old build again. It writes every chat and workspace back to the JSON files, chats made after the move included, and puts the accounts table in its old shape. Timelines, waiting messages and drafts are in place on both sides. It copies the database to `paseo.db.before-back` first, refuses while the daemon runs, and is safe to repeat.
+
+`rollback` runs it between the stop and the start when the build it goes back to is from before the move, and so does the automatic fallback when a new build does not answer within 180 s. On the owner's chats (2.2 GB) it took 11 s.
+
+To go back by hand, for example when a switch died halfway, use a terminal, not a chat: the chats stop with the daemon. The script needs Node 22.13 or newer. On a systemd host (Omen):
+
+```bash
+systemctl --user stop paseo.service
+node ~/git/paseo/scripts/fork-storage-back.mjs ~/.paseo
+~/git/paseo/scripts/fork-remote-daemon.sh local rollback --now
+```
+
+On the Mac:
+
+```bash
+~/.paseo/fork-daemon/current/Paseo.app/Contents/Resources/bin/paseo daemon stop --home ~/.paseo --keep-terminals
+node ~/git/paseo-install/scripts/fork-storage-back.mjs ~/.paseo
+~/.paseo/fork-daemon/bin/fork-daemon.sh rollback --now
+```
+
+When the links already point at the old build, run the first two steps, then start it: `systemctl --user start paseo.service`, or `~/.paseo/fork-daemon/bin/fork-daemon.sh launch`.
+
+To go forward again, switch to the new build as usual. It moves the JSON files in once more, with what the old build changed, and renames them to `agents.migrated-2`. If the new build died in the middle of its move, the same steps work: the script keeps the JSON files of a store whose move had not finished.
+
+What the old build forgets: a send or a chat creation that was retried across the switch can run twice, because the old build starts with an empty list of answered requests. Device logins and MCP tokens made on the new build were not part of the rehearsal.
+
 Daemon-only changes work with the store mobile app. App changes (composer, timeline UI) show only in fork-built clients.

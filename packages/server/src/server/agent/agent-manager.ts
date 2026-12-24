@@ -139,6 +139,7 @@ import {
 } from "./text-questions.js";
 import {
   applyReplyTodos,
+  findCommandLabel,
   foldOldTodos,
   isTodoSkipMessage,
   markTodoDone,
@@ -6119,8 +6120,15 @@ export class AgentManager {
     }
   }
 
+  /** The C-number the chat's replies gave this command, or null when they gave it none. */
+  async findCommandLabel(agentId: string, command: string): Promise<string | null> {
+    return findCommandLabel(command, (visit) =>
+      this.timeline.scanAssistantMessagesNewestFirst({ agentId }, visit),
+    );
+  }
+
   /**
-   * Keeps a finished to-do Run on the chat until the owner's next message
+   * Keeps a finished Run on the chat until the owner's next message
    * (`features.runResultChips`), so every device shows its chip. The newest
    * `MAX_WAITING_RUN_RESULTS` stay. False when the chat is gone or the run is already there.
    */
@@ -6672,7 +6680,8 @@ export class AgentManager {
 
   private async appendTimelineItemUnlocked(agentId: string, item: AgentTimelineItem) {
     const agent = this.agents.get(agentId);
-    const stored = !agent && item.type === "plugin" ? await this.registry?.get(agentId) : null;
+    const writesWithoutRuntime = item.type === "plugin" || item.type === "notification";
+    const stored = !agent && writesWithoutRuntime ? await this.registry?.get(agentId) : null;
     const provider = agent?.provider ?? stored?.provider;
     if (!provider || stored?.archivedAt || stored?.internal) {
       throw new Error(`Unknown agent '${agentId}'`);
@@ -9327,6 +9336,9 @@ export class AgentManager {
       },
       "agent.manager.enqueue",
     );
+    // Some providers cancel their turn as they close. At shutdown that turn is cut off, not
+    // settled, and restart recovery must still find it unfinished.
+    if (event.type === "turn_canceled" && !this.acceptingAgentRegistrations) return;
     const steerBarrier = this.steerEventBarriers.get(agentId);
     if (steerBarrier) {
       steerBarrier.events.push({ event, delivery });

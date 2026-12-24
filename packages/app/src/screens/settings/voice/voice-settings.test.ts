@@ -125,17 +125,29 @@ describe("voice settings", () => {
 
 describe("voice settings with ElevenLabs", () => {
   it("offers ElevenLabs for each kind only on hosts that know it for that kind", () => {
-    const ttsOnly = { tts: true, stt: false, mistralStt: false, followVoice: false };
-    const both = { tts: true, stt: true, mistralStt: false, followVoice: false };
+    const ttsOnly = {
+      tts: true,
+      stt: false,
+      mistralStt: false,
+      mistralTts: false,
+      followVoice: false,
+    };
+    const both = { ...ttsOnly, stt: true };
     expect(speechProvidersFor("voiceMode.tts", ttsOnly)).toEqual(["local", "openai", "elevenlabs"]);
-    expect(
-      speechProvidersFor("voiceMode.tts", {
-        tts: false,
-        stt: true,
-        mistralStt: true,
-        followVoice: false,
-      }),
-    ).toEqual(["local", "openai"]);
+    expect(speechProvidersFor("voiceMode.tts", { ...both, tts: false, mistralStt: true })).toEqual([
+      "local",
+      "openai",
+    ]);
+    expect(speechProvidersFor("voiceMode.tts", { ...ttsOnly, mistralTts: true })).toEqual([
+      "local",
+      "openai",
+      "elevenlabs",
+      "mistral",
+    ]);
+    expect(speechProvidersFor("voiceMode.stt", { ...ttsOnly, mistralTts: true })).toEqual([
+      "local",
+      "openai",
+    ]);
     expect(speechProvidersFor("voiceMode.stt", ttsOnly)).toEqual(["local", "openai"]);
     expect(speechProvidersFor("voiceMode.stt", both)).toEqual(["local", "openai", "elevenlabs"]);
     expect(speechProvidersFor("voiceMode.stt", { ...both, mistralStt: true })).toEqual([
@@ -198,7 +210,13 @@ describe("voice settings with ElevenLabs", () => {
   });
 
   it("offers Same as voice mode first, for dictation only, on hosts that know it", () => {
-    const support = { tts: true, stt: true, mistralStt: false, followVoice: true };
+    const support = {
+      tts: true,
+      stt: true,
+      mistralStt: false,
+      mistralTts: false,
+      followVoice: true,
+    };
     expect(speechProvidersFor("dictation.stt", support)).toEqual([
       "voice",
       "local",

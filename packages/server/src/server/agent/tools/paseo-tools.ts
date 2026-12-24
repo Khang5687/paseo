@@ -3538,7 +3538,7 @@ function createToolCatalog(
     {
       title: "Unarchive agent",
       description:
-        "Restore an archived agent so it shows in agent lists and the sidebar again and can be prompted. Restores its archived workspace too when the workspace directory still exists. Does not start a turn. Safe to call on an agent that is not archived.",
+        "Restore an archived agent so it shows in agent lists and the sidebar again and can be prompted. Restores the subagents archived along with it, and its archived workspace when the workspace directory still exists. Does not start a turn. Safe to call on an agent that is not archived.",
       inputSchema: {
         agentId: z.string().min(1),
       },

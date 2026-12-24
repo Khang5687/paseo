@@ -395,6 +395,10 @@ export class AgentStorageTable {
     });
   }
 
+  readArchivedAt(archivedAt: string): StoredAgentRecord[] {
+    return this.readRecords("SELECT id, record_json FROM agents WHERE archived_at = ?", archivedAt);
+  }
+
   /** Archived records that still say a turn was under way. */
   readArchivedMidTurn(): StoredAgentRecord[] {
     return this.readRecords(

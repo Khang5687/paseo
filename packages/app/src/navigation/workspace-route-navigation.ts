@@ -68,6 +68,10 @@ export function getFocusedWorkspaceSelection(): { serverId: string; workspaceId:
   return getCurrentRouteLocation().activeWorkspace;
 }
 
+export function isNewWorkspacePageFocused(): boolean {
+  return getCurrentRouteLocation().isNewWorkspaceRoute;
+}
+
 interface MountedRouteStack {
   key: string;
   focusedRouteName: string | null;

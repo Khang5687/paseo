@@ -1607,6 +1607,27 @@ describe("workspace registry import from JSON", () => {
     expectTombstone("workspaces.v2.json.migrated");
   });
 
+  test("a power cut right after the file is put away keeps the workspaces", async () => {
+    writeLegacy(v2Path, [active, archived]);
+    const live = openTestWorkspaceDatabase(path.join(home, "paseo.db"));
+    await open(live).initialize();
+    // A power cut can lose the write-ahead log, never what a checkpoint wrote to the file.
+    copyFileSync(path.join(home, "paseo.db"), path.join(home, "after.db"));
+    live.close();
+
+    const after = openTestWorkspaceDatabase(path.join(home, "after.db"));
+    try {
+      const restarted = open(after);
+      await restarted.initialize();
+      expect((await restarted.listAll()).map((record) => record.workspaceId).sort()).toEqual([
+        "wks_active",
+        "wks_archived",
+      ]);
+    } finally {
+      after.close();
+    }
+  });
+
   test("writes the tombstone a crash interrupted after the rename", async () => {
     const v2 = writeLegacy(v2Path, [active]);
     await crashAfterImport();

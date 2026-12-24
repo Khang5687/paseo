@@ -1435,6 +1435,7 @@ test("advertises client capabilities in hello", async () => {
       workspace_setup_blocked: true,
       workspace_setup_observation: true,
       workspace_waiting_status: true,
+      access_service_accounts: true,
       hello_rejection: true,
       evolvable_hello_rejection: true,
       background_agents: true,

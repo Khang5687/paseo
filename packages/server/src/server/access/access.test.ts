@@ -121,6 +121,7 @@ describe("AccessService", () => {
         }
         return realDatabase.write(fn);
       },
+      flush: () => realDatabase.flush(),
       close: () => realDatabase.close(),
     };
     const passwordStore =
@@ -1560,6 +1561,7 @@ describe("AccessService", () => {
       delivery: new SessionDelivery(() => {}),
       emit,
       caller: () => LOCAL_OWNER,
+      knowsServiceAccounts: () => true,
       logger: pino({ level: "silent" }),
     });
     const requests: SessionInboundMessage[] = [
@@ -2074,6 +2076,7 @@ describe("AccessService", () => {
       delivery,
       emit: () => {},
       caller: () => ({ accountId: "plugin:helper", permissions: OWNER_PERMISSIONS }),
+      knowsServiceAccounts: () => true,
       logger: pino({ level: "silent" }),
     });
     expect(serviceSession.promptAuthor()).toBeUndefined();
@@ -2083,6 +2086,7 @@ describe("AccessService", () => {
       delivery,
       emit: () => {},
       caller: () => ({ accountId: "owner", permissions: OWNER_PERMISSIONS }),
+      knowsServiceAccounts: () => true,
       logger: pino({ level: "silent" }),
     });
     expect(ownerSession.promptAuthor()).toMatchObject({ accountId: "owner", label: "Owner" });

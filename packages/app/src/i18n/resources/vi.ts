@@ -1,4 +1,5 @@
 import type { TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -624,6 +625,8 @@ export const vi: TranslationResources = {
     showPassword: "Hiện mật khẩu",
     hidePassword: "Ẩn mật khẩu",
     sendToAgent: "Gửi kết quả cho agent",
+    addedToMessage: "Đã thêm vào tin nhắn",
+    addToMessageFailed: "Không thêm được kết quả vào tin nhắn",
     todoRunLines_one: "{{count}} dòng",
     todoRunLines_other: "{{count}} dòng",
     todoRunLog: "Nhật ký đầy đủ trên {{host}}: {{path}}",
@@ -632,6 +635,7 @@ export const vi: TranslationResources = {
     todoRunChipRemove: "Bỏ kết quả của {{label}}",
     todoRunChipRemoveFailed: "Không bỏ được kết quả",
     todoRunNoOutput: "Không có đầu ra",
+    todoRunStopped: "đã dừng",
     rerun: "Chạy lại",
     copyOutput: "Sao chép kết quả",
     copied: "Đã sao chép",
@@ -1189,7 +1193,6 @@ export const vi: TranslationResources = {
       confirmations: {
         close: "Đóng",
         cancel: "Hủy",
-        archive: "Lưu trữ",
         unsavedTitle: "Thay đổi chưa lưu",
         unsavedMessage: "Tab này có thay đổi chưa lưu. Đóng tab sẽ bỏ bản nháp.",
         closeWithoutSaving: "Đóng không lưu",
@@ -1197,8 +1200,6 @@ export const vi: TranslationResources = {
         bulkUnsaved: "{{count}} tab có thay đổi chưa lưu. Đóng sẽ bỏ các bản nháp đó.",
         closeTerminalTitle: "Đóng terminal?",
         closeTerminalMessage: "Mọi tiến trình đang chạy trong terminal này sẽ bị dừng ngay.",
-        archiveRunningAgentTitle: "Lưu trữ agent đang chạy?",
-        archiveRunningAgentMessage: "Agent này vẫn đang chạy. Lưu trữ sẽ dừng agent và đóng tab.",
         closeTabsLeftTitle: "Đóng các tab bên trái?",
         closeTabsRightTitle: "Đóng các tab bên phải?",
         closeOtherTabsTitle: "Đóng các tab khác?",
@@ -3076,7 +3077,6 @@ export const vi: TranslationResources = {
   },
   rewind: {
     tooltip: "Quay lại tin nhắn này",
-    warning: "Không thể hoàn tác thao tác này",
     actions: {
       conversation: "Quay lại cuộc trò chuyện",
       files: "Quay lại tệp",
@@ -3484,7 +3484,53 @@ export const vi: TranslationResources = {
     sceneWarm: "Giữ sẵn",
     sceneWarmHint: "Tải con phố khi không ở bảng, để mở bảng là có ngay",
     streetLabel: "Con phố dự án. Cần bạn: {{asks}}. Đang làm: {{working}}. Xong: {{ready}}",
-    streetTo: { small: "Phố nhỏ", half: "Nửa bảng", full: "Toàn bảng" },
+    streetTo: { small: "Phố nhỏ", full: "Toàn bảng" },
+    wide: {
+      runStep: "Chạy bước {{step}}/{{total}}: {{what}}",
+      runOne: "Chạy: {{what}}",
+      asksTo: "Xin phép: {{what}}",
+      answered: "Đã trả lời. Bấm Gửi",
+      someAnswered: "Đã trả lời {{done}}/{{total}}",
+      bigStreet: "Phố lớn",
+      streetTitle: "Phố của bạn",
+      streetHint: "Chạm vào một người hoặc cửa hàng để mở cuộc trò chuyện",
+      backTo: "Về {{chat}}",
+      shopShut: "Cửa hàng này đóng cửa. Không có gì diễn ra ở đó.",
+      limits: "Hạn mức gói",
+      yourAnswers: "Câu trả lời của bạn",
+      answersFor: "{{answers}} cho {{chats}}. Chưa gửi gì cả.",
+      noAnswers: "Chưa có câu trả lời",
+      chatsCount_one: "{{count}} cuộc trò chuyện",
+      chatsCount_other: "{{count}} cuộc trò chuyện",
+      time: {
+        waiting: "chờ {{time}}",
+        working: "đang làm {{time}}",
+        finished: "xong {{time}} trước",
+        failed: "dừng {{time}} trước",
+      },
+      takeAllPicks: "Theo cả {{total}} lựa chọn",
+      message: "Tin nhắn",
+      backToAsk: "Về câu hỏi",
+      messageNote: "Tin nhắn thường. Câu hỏi vẫn mở.",
+      readChat: "Đọc cuộc trò chuyện",
+      showAnswer: "Trả lời",
+      show: "Xem",
+      answeredOne: "Đã trả lời. Chưa gửi gì cả.",
+      answeredAll: "Đã trả lời cả {{total}}. Chưa gửi gì cả.",
+      sendWhen: "Gửi tất cả câu trả lời lúc cuối, hoặc ngay bây giờ.",
+      lastOne: "Đó là cái cuối cùng.",
+      tryAgain: "Thử lại",
+      askWhat: "Hỏi lệnh làm gì",
+      whatDoes: "{{command}} làm gì?",
+      didItMyself: "Tôi đã tự làm",
+      askFresh: "Hỏi lại từ đầu",
+      askFreshMessage:
+        'Đây là yêu cầu cũ của bạn: "{{text}}". Nếu vẫn còn cần, hãy hỏi lại tôi. Nếu không, hãy bỏ nó.',
+      asksForOk: "Tác nhân xin bạn đồng ý",
+      okNotSent: "Câu trả lời chưa tới tác nhân. Hãy thử lại.",
+      takeRest: "Theo lựa chọn của tác nhân cho {{total}} câu còn lại",
+      finishedUnread: "{{total}} đã xong, chưa đọc",
+    },
     streetTest: "Thử 20 giây",
     streetTesting: "Đang thử 20 giây. Kết quả nằm trong Cài đặt",
     streetRun: "Chạy 20 giây: {{avg}} fps · 1% chậm nhất {{low}} · tệ nhất {{worst}} ms",
@@ -4138,6 +4184,30 @@ export const vi: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "1% hạn mức mua được gì",
+      ranges: {
+        "6h": "6 giờ",
+        "24h": "24 giờ",
+        "7d": "7 ngày",
+      },
+      more: "Nhiều hơn {{percent}}% so với 7 ngày trước đó",
+      less: "Ít hơn {{percent}}% so với 7 ngày trước đó",
+      same: "Bằng 7 ngày trước đó",
+      noChange: "Quá ít để so với 7 ngày trước đó",
+      perPoint: "$ mỗi 1%",
+      agents: "Agent đang chạy",
+      spent: "Đã tiêu",
+      used: "Hạn mức đã dùng",
+      left: "Hạn mức còn lại",
+      steps_one: "{{count}} bậc",
+      steps_other: "{{count}} bậc",
+      tapHint: "chạm vào một cột",
+      empty: "Hạn mức tăng chưa tới 1% trong khoảng này.",
+      unrecorded: "Không phải mọi lượt dùng đều được ghi lại",
+      note: "Hạn mức tuần. Nếu có nhiều tài khoản, phần đã dùng là tổng và phần còn lại là trung bình. Việc làm bằng cùng tài khoản ngoài các máy này, như ứng dụng {{plan}} hay người khác, làm cột thấp hơn.",
+      needsUpdate: "Cập nhật Paseo trên {{host}} để xem 1% hạn mức mua được gì.",
+    },
     title: "Mức dùng agent",
     tabs: {
       agents: "Agent",
@@ -4619,6 +4689,10 @@ export const vi: TranslationResources = {
           "Mistral Voxtral nghe bạn trên đám mây, bằng tiếng Anh hoặc tiếng Việt. Nếu nó lỗi hoặc trả lời quá chậm, model cục bộ sẽ nghe lượt đó thay. Các từ cần chờ thêm đặt trong config.json, mục keyterms.",
         sttMissingKeyHint:
           "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, model cục bộ sẽ nghe.",
+        ttsHint:
+          "Mistral Voxtral đọc từ đám mây. Một giọng đọc mọi ngôn ngữ. Nếu nó lỗi hoặc trả lời quá chậm, giọng cục bộ sẽ đọc thay.",
+        ttsMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, giọng cục bộ sẽ đọc.",
       },
       elevenlabs: {
         hint: "ElevenLabs đọc API key từ ELEVENLABS_API_KEY, hoặc OPENROUTER_API_KEY để kết nối qua OpenRouter, trong môi trường của máy chủ. Nếu không kết nối được ElevenLabs, giọng cục bộ sẽ đọc thay.",
@@ -5420,7 +5494,7 @@ export const vi: TranslationResources = {
         unavailable: "Kết nối tới máy chủ này để quản lý agent",
         resumeOnStartup: {
           title: "Tiếp tục agent sau khi khởi động lại",
-          info: "Mở lại các agent đang làm việc khi máy chủ dừng và gửi prompt tiếp tục. Áp dụng sau khi khởi động lại bình thường và khi bị crash.",
+          info: "Mở lại các agent đang làm việc khi máy chủ dừng và gửi prompt tiếp tục. Áp dụng sau khi khởi động lại bình thường và khi bị crash.\n\nBật theo mặc định. Khi tắt, các agent đó dừng cho đến khi bạn gửi tin nhắn.",
           hint: "Tự động tiếp tục công việc bị gián đoạn.",
           prompt: "Prompt tiếp tục",
           edit: "Sửa",
@@ -5560,8 +5634,6 @@ export const vi: TranslationResources = {
           hint: "Khởi động lại tiến trình daemon. Ứng dụng sẽ tự kết nối lại",
           confirm: "Khởi động lại",
           confirmTitle: "Khởi động lại {{name}}",
-          confirmMessage:
-            "Daemon sẽ được khởi động lại. Các agent đang chạy vẫn tiếp tục; ứng dụng sẽ tự kết nối lại.",
           restarting: "Đang khởi động lại...",
           unableToReconnectTitle: "Không kết nối lại được",
           unableToReconnectMessage:
@@ -5577,8 +5649,6 @@ export const vi: TranslationResources = {
             "Không gửi được yêu cầu khởi động lại. Paseo sẽ tự kết nối lại - hãy thử lại khi máy chủ hiện trực tuyến.",
           closeTerminals: "Khởi động lại và đóng terminal",
           closeTerminalsHint: "Khởi động lại và đóng luôn mọi terminal đang chạy trên máy chủ này.",
-          closeTerminalsConfirmMessage:
-            "Daemon sẽ được khởi động lại và mọi terminal trên đó sẽ bị đóng, kết thúc các chương trình đang chạy trong đó. Ứng dụng sẽ tự kết nối lại.",
           dialogFailedMessage: "Không mở được hộp thoại xác nhận khởi động lại.",
         },
         update: {
@@ -5588,8 +5658,7 @@ export const vi: TranslationResources = {
           hint: "Cập nhật daemon lên bản mới nhất và khởi động lại",
           confirm: "Cập nhật",
           confirmTitle: "Cập nhật {{name}}",
-          confirmMessage:
-            "Daemon sẽ được cập nhật lên bản mới nhất và khởi động lại. Các agent đang chạy sẽ bị gián đoạn trong chốc lát.",
+          confirmMessage: "Daemon sẽ được cập nhật lên bản mới nhất và khởi động lại.",
           updating: "Đang cập nhật...",
           phaseStarting: "Đang chuẩn bị cập nhật...",
           phaseDownloading: "Đang tải gói xuống...",
@@ -5925,4 +5994,5 @@ export const vi: TranslationResources = {
   },
   // Not translated yet: the MCP Server screen shows English.
   mcpServer: mcpServer.en,
+  consequences: consequences.vi,
 };

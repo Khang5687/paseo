@@ -93,6 +93,10 @@ export const CLIENT_CAPS = {
   // Clients without it keep the previous behavior: built-in checks are skipped and non-forced disposal refuses
   // to destroy dirty state (reporting directoryLeftBehind).
   workspaceArchiveWarnings: "workspace_archive_warnings",
+  // COMPAT(accessServiceAccounts): added in v0.22.4, remove after 2027-06-24 once client floor >= v0.22.4.
+  // The daemon leaves plugin service accounts out of the account list for clients without it: they show
+  // each one as a person with owner rights and offer to revoke it, which stops the plugin for good.
+  accessServiceAccounts: "access_service_accounts",
   deviceAuth: "device_auth",
 } as const;
 

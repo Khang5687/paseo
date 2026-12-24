@@ -211,7 +211,7 @@ export async function initializeLocalSpeechServices(params: {
     } else {
       warnLocalConfigMissing(logger, "voice TTS");
     }
-    // With ElevenLabs selected the local voice only stands behind it (see the ElevenLabs runtime).
+    // With a cloud voice selected the local voice only stands behind it (see its runtime).
     if (localVoiceTtsProvider && providers.voiceTts.provider === "local") {
       ttsService = localVoiceTtsProvider;
     }

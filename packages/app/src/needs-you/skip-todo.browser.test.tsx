@@ -1,6 +1,7 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { View } from "react-native";
 import { page, userEvent } from "vitest/browser";
 import type { DaemonServerInfo } from "@/stores/session-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -10,6 +11,7 @@ import { i18n as testI18n } from "@/i18n/i18next";
 import { KeyboardRoot } from "@/keyboard";
 import type { OwnerTodoRow } from "./model";
 import { OwnerTodoRowView, OwnerTodosSection } from "./owner-todos";
+import { waitingPanelStyles } from "./waiting-commands-track";
 
 // Load translations so the buttons carry their real names.
 void testI18n;
@@ -18,6 +20,7 @@ const SERVER_ID = "skip-host";
 // The owner's own row (2026-12-23): the text and three buttons have to fit a phone.
 const TEXT =
   "chọn cách 1 (Khánh gửi form, nộp file CSV trước tối 24/12) hoặc cách 2 (chạy C3). Chuyển tin nhắn ở trên cho Khánh.";
+const SHOWN_TEXT = `C${TEXT.slice(1)}`;
 const LONG_REASON = "Khánh has already sent the form to everyone in both of the class groups";
 
 const host = vi.hoisted(() => ({
@@ -59,6 +62,25 @@ const ROW: OwnerTodoRow = {
         code: "git restore phan_tich.py",
         info: "bash",
         skipReasons: ["you pick option 1", LONG_REASON],
+      },
+    ],
+  },
+};
+
+// The owner's own card (2026-12-24), which said everything twice.
+const SAID: OwnerTodoRow = {
+  ...ROW,
+  todo: {
+    id: "t7",
+    text: "run C7 (in my 08:10 report) so your iPad can install the app and you can test both pens.",
+    listedAt: "2026-12-24T00:00:00Z",
+    commands: [
+      {
+        label: "C7",
+        code: "sudo tailscale serve --bg 8090",
+        info: "bash",
+        title:
+          "opens a private address so your iPad can install the app (needs your sudo password)",
       },
     ],
   },
@@ -133,6 +155,34 @@ afterEach(() => {
 });
 
 describe("what a command is for", () => {
+  it("says each thing once, level with the panel's heading", async () => {
+    await page.viewport(1280, 800);
+    render(
+      <ComposerTrackPill
+        testID="pill"
+        segments={[{ bucket: "needs_command", text: "Waiting on you: C7" }]}
+        panelTitle="Waiting on you"
+        panelStatus={null}
+      >
+        <View style={waitingPanelStyles.panel}>
+          <OwnerTodoRowView row={SAID} inChat />
+        </View>
+      </ComposerTrackPill>,
+    );
+    act(() => get("pill").click());
+    expect(get("chat-todo-t7").textContent).toBe(
+      "Opens a private address so your iPad can install the app" +
+        "C7 · Runs on omen · needs your passwordRunSkipDone",
+    );
+    const words = (id: string, text: string) =>
+      [...get(id).querySelectorAll<HTMLElement>("*")].find(
+        (element) => element.childElementCount === 0 && element.textContent?.startsWith(text),
+      )!;
+    expect(words("chat-todo-t7", "Opens").getBoundingClientRect().left).toBe(
+      words("pill-panel-title", "Waiting on you").getBoundingClientRect().left,
+    );
+  });
+
   // The theLink row (2026-12-14), which he saw as "run C4, C5, C6".
   const STEPS: OwnerTodoRow = {
     ...ROW,
@@ -167,12 +217,17 @@ describe("what a command is for", () => {
         <OwnerTodosSection rows={[STEPS]} />
       </div>,
     );
-    expect(get("needs-you-todo-open-t2").textContent).toContain(STEPS.todo.text);
+    expect(get("needs-you-todo-open-t2").textContent).toContain(
+      "Make the token, then run C4, C5, C6",
+    );
     expect(get("needs-you-todo-step-t2-C4").textContent).toContain(
       "Runs on omen · needs your password",
     );
     expect(get("needs-you-todo-step-t2-C4").querySelector('[aria-label="Done"]')).not.toBeNull();
-    expect(get("needs-you-todo-step-t2-C6").textContent).toContain(STEPS.todo.commands![2].title);
+    expect(get("needs-you-todo-step-t2-C4").textContent).toContain("Install the updated brokerC4");
+    expect(get("needs-you-todo-step-t2-C6").textContent).toContain(
+      "Store the Cloudflare token in that stack (it will ask you to paste it)",
+    );
     const strong = colorOf("needs-you-todo-run-t2-C5");
     expect(colorOf("needs-you-todo-run-t2-C4")).not.toBe(strong);
     expect(colorOf("needs-you-todo-run-t2-C6")).not.toBe(strong);
@@ -211,7 +266,7 @@ describe("what a command is for", () => {
   it("blames no agent for a host or an ask older than titles", () => {
     render(<OwnerTodosSection rows={[ROW]} />);
     const row = get("needs-you-todo-t1").textContent;
-    expect(row).toContain(TEXT);
+    expect(row).toContain(SHOWN_TEXT);
     expect(row).toContain("C3 · Runs on omen");
     expect(row).not.toContain("did not say");
   });
@@ -243,7 +298,7 @@ describe("Skip on a to-do that names a command", () => {
     else expect(buttons[0].left).toBeGreaterThanOrEqual(text.right);
     // All of his text shows.
     const words = [...get("needs-you-todo-open-t1").querySelectorAll<HTMLElement>("*")].find(
-      (element) => element.childElementCount === 0 && element.textContent === TEXT,
+      (element) => element.childElementCount === 0 && element.textContent === SHOWN_TEXT,
     )!;
     expect(words.scrollHeight).toBeLessThanOrEqual(words.clientHeight + 1);
   });

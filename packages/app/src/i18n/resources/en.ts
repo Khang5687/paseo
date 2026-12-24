@@ -1,3 +1,4 @@
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
 
@@ -622,6 +623,8 @@ export const en = {
     showPassword: "Show password",
     hidePassword: "Hide password",
     sendToAgent: "Send output to agent",
+    addedToMessage: "Added to your message",
+    addToMessageFailed: "Could not add the output to your message",
     todoRunLines_one: "{{count}} line",
     todoRunLines_other: "{{count}} lines",
     todoRunLog: "Full log on {{host}}: {{path}}",
@@ -630,6 +633,7 @@ export const en = {
     todoRunChipRemove: "Remove {{label}} result",
     todoRunChipRemoveFailed: "Could not remove the result",
     todoRunNoOutput: "No output",
+    todoRunStopped: "stopped",
     rerun: "Re-run",
     copyOutput: "Copy output",
     copied: "Copied",
@@ -1187,7 +1191,6 @@ export const en = {
       confirmations: {
         close: "Close",
         cancel: "Cancel",
-        archive: "Archive",
         unsavedTitle: "Unsaved changes",
         unsavedMessage:
           "This tab has changes that have not been saved. Closing it will discard the draft.",
@@ -1196,9 +1199,6 @@ export const en = {
         bulkUnsaved: "{{count}} tab(s) have unsaved changes. Closing will discard those drafts.",
         closeTerminalTitle: "Close terminal?",
         closeTerminalMessage: "Any running process in this terminal will be stopped immediately.",
-        archiveRunningAgentTitle: "Archive running agent?",
-        archiveRunningAgentMessage:
-          "This agent is still running. Archiving it will stop the agent and close the tab.",
         closeTabsLeftTitle: "Close tabs to the left?",
         closeTabsRightTitle: "Close tabs to the right?",
         closeOtherTabsTitle: "Close other tabs?",
@@ -3085,7 +3085,6 @@ export const en = {
   },
   rewind: {
     tooltip: "Rewind to this message",
-    warning: "This action cannot be undone",
     actions: {
       conversation: "Rewind conversation",
       files: "Rewind files",
@@ -3479,7 +3478,53 @@ export const en = {
     sceneWarmHint: "Loads the street off the board, so the board opens on it at once",
     streetLabel:
       "Street of your projects. Need you: {{asks}}. Working: {{working}}. Ready: {{ready}}",
-    streetTo: { small: "Small street", half: "Half street", full: "Full street" },
+    streetTo: { small: "Small street", full: "Full street" },
+    wide: {
+      runStep: "Run step {{step}} of {{total}}: {{what}}",
+      runOne: "Run: {{what}}",
+      asksTo: "Asks to: {{what}}",
+      answered: "Answered. Press Send",
+      someAnswered: "{{done}} of {{total}} answered",
+      bigStreet: "Big street",
+      streetTitle: "Your street",
+      streetHint: "Tap a person or a shop to open the chat",
+      backTo: "Back to {{chat}}",
+      shopShut: "This shop is shut. Nothing goes on there.",
+      limits: "Plan limits",
+      yourAnswers: "Your answers",
+      answersFor: "{{answers}} for {{chats}}. Nothing is sent yet.",
+      noAnswers: "No answers yet",
+      chatsCount_one: "{{count}} chat",
+      chatsCount_other: "{{count}} chats",
+      time: {
+        waiting: "waiting {{time}}",
+        working: "working for {{time}}",
+        finished: "finished {{time}} ago",
+        failed: "stopped {{time}} ago",
+      },
+      takeAllPicks: "Take all {{total}} picks",
+      message: "Message",
+      backToAsk: "Back to the ask",
+      messageNote: "A normal message. The ask stays open.",
+      readChat: "Read chat",
+      showAnswer: "Answer",
+      show: "Show",
+      answeredOne: "Answered. Nothing is sent yet.",
+      answeredAll: "All {{total}} answered. Nothing is sent yet.",
+      sendWhen: "Send all your answers at the end, or now.",
+      lastOne: "That was the last one.",
+      tryAgain: "Try again",
+      askWhat: "Ask what it does",
+      whatDoes: "What does {{command}} do?",
+      didItMyself: "I did it myself",
+      askFresh: "Ask me again, fresh",
+      askFreshMessage:
+        'This is an old ask of yours: "{{text}}". If it still stands, ask me again, fresh. If not, drop it.',
+      asksForOk: "The agent asks for your OK",
+      okNotSent: "Your answer did not reach the agent. Try again.",
+      takeRest: "Take the agent's pick for the other {{total}}",
+      finishedUnread: "{{total}} finished, not read",
+    },
     streetTest: "Test 20 s",
     streetTesting: "Testing 20 s. The result goes to Settings",
     streetRun: "20 s run: {{avg}} fps · 1% low {{low}} · worst {{worst}} ms",
@@ -4184,6 +4229,30 @@ export const en = {
       open: "still open",
       none: "No agent waited on you in these days.",
     },
+    limitValue: {
+      title: "What 1% of the limit buys",
+      ranges: {
+        "6h": "6 hours",
+        "24h": "24 hours",
+        "7d": "7 days",
+      },
+      more: "{{percent}}% more than the 7 days before",
+      less: "{{percent}}% less than the 7 days before",
+      same: "Same as the 7 days before",
+      noChange: "Too little to compare with the 7 days before",
+      perPoint: "$ per 1%",
+      agents: "Agents running",
+      spent: "Spent",
+      used: "Limit used",
+      left: "Limit left",
+      steps_one: "{{count}} step",
+      steps_other: "{{count}} steps",
+      tapHint: "tap a bar",
+      empty: "The limit rose less than 1% in this time.",
+      unrecorded: "Not all use was recorded",
+      note: "Week limit. With several logins, used adds them up and left is their average. Work on the same login outside these machines, like the {{plan}} app or another person, makes the bars lower.",
+      needsUpdate: "Update Paseo on {{host}} to see what 1% of the limit buys.",
+    },
     taps: {
       screensHeading: "Most used screens",
       empty: "No taps recorded in this period.",
@@ -4707,6 +4776,10 @@ export const en = {
           "Mistral Voxtral hears you in the cloud, in English or Vietnamese. If it fails or answers too slowly, the local model hears that turn instead. Extra words to expect go in config.json under keyterms.",
         sttMissingKeyHint:
           "Set MISTRAL_VIBE_API_KEY in the host's environment. Until then the local model hears.",
+        ttsHint:
+          "Mistral Voxtral speaks in the cloud. One voice reads every language. If it fails or answers too slowly, the local voice reads instead.",
+        ttsMissingKeyHint:
+          "Set MISTRAL_VIBE_API_KEY in the host's environment. Until then the local voice reads.",
       },
       elevenlabs: {
         hint: "ElevenLabs reads its API key from ELEVENLABS_API_KEY, or OPENROUTER_API_KEY to reach it through OpenRouter, in the host's environment. If ElevenLabs can't be reached, the local voice reads instead.",
@@ -5509,7 +5582,7 @@ export const en = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Resume agents after restart",
-          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.",
+          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.\n\nOn by default. When off, those agents stay stopped until you send a message.",
           hint: "Continue interrupted work automatically.",
           prompt: "Resume prompt",
           edit: "Edit",
@@ -5649,8 +5722,6 @@ export const en = {
           hint: "Restarts the daemon process. The app will reconnect automatically",
           confirm: "Restart",
           confirmTitle: "Restart {{name}}",
-          confirmMessage:
-            "This will restart the daemon. Agents running on it will keep going; the app will reconnect automatically.",
           restarting: "Restarting...",
           unableToReconnectTitle: "Unable to reconnect",
           unableToReconnectMessage:
@@ -5666,8 +5737,6 @@ export const en = {
             "Failed to send the restart request. Paseo reconnects automatically-try again once the host shows as online.",
           closeTerminals: "Restart and close terminals",
           closeTerminalsHint: "Restart and also close every terminal running on this host.",
-          closeTerminalsConfirmMessage:
-            "This will restart the daemon and close every terminal on it, ending the programs running in them. The app will reconnect automatically.",
           dialogFailedMessage: "Unable to open the restart confirmation dialog.",
         },
         update: {
@@ -5677,8 +5746,7 @@ export const en = {
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
           confirmTitle: "Update {{name}}",
-          confirmMessage:
-            "This will update the daemon to the latest version and restart it. Running agents will be briefly interrupted.",
+          confirmMessage: "This will update the daemon to the latest version and restart it.",
           updating: "Updating...",
           phaseStarting: "Preparing update...",
           phaseDownloading: "Downloading packages...",
@@ -6013,6 +6081,7 @@ export const en = {
     retry: "Retry",
   },
   mcpServer: mcpServer.en,
+  consequences: consequences.en,
 } as const;
 
 type WidenStringLeaves<T> = {
