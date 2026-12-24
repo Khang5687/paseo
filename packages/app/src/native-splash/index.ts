@@ -36,6 +36,7 @@ export function keepNativeSplash(): void {
     {
       hide: () => {
         launchSurface.leave();
+        (globalThis as { __stamp?: (name: string) => void }).__stamp?.("logo-leaves");
         requestAnimationFrame(() => {
           endLaunch();
           letHostsIn();
@@ -65,6 +66,7 @@ export function untilSavedScreenShown(): Promise<void> | null {
 
 /** Ends the wait of `untilSavedScreenShown`: only a host has what this start is for. */
 export function letHostsIn(): void {
+  (globalThis as { __stamp?: (name: string) => void }).__stamp?.("hosts-let-in");
   isHostsWaitOn = false;
   stopHostsWait();
 }
