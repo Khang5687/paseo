@@ -846,6 +846,7 @@ function NativeStreamViewport(
 
   const handleListPlaced = useStableEvent(() => {
     isListPlacedRef.current = true;
+    (globalThis as { __stamp?: (name: string) => void }).__stamp?.("list-ready");
     cancelPlacedCommitRef.current?.();
     cancelPlacedCommitRef.current = afterPaint.schedule(() => setIsListPlaced(true));
     const metrics = streamViewportMetricsRef.current;
@@ -945,6 +946,7 @@ function NativeStreamViewport(
   // The launch splash stays up until the visible conversation has placed its rows. A hidden first
   // fill means the cache had no history, so it waits on the host and shows its own loading state.
   useNativeSplashHold(isActive && !isListPlaced);
+  (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`list-active-${isActive}-placed-${isListPlaced}`);
   const canExpandDrawDistance =
     drawDistance < NATIVE_STREAM_DRAW_DISTANCE && isActive && isListPlaced && historyStartVisible;
   return (

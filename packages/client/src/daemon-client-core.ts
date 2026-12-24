@@ -11967,6 +11967,7 @@ export class DaemonClientCore {
       this.saveAdmittedDeviceKey(serverInfo, proved);
       this.clearConnectionAttempt();
       this.reconnectAttempt = 0;
+      (globalThis as { __stamp?: (name: string) => void }).__stamp?.("signed-in");
       this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
       this.startLivenessHeartbeat();
       this.diffStreams.connected(serverInfo.features?.diffSubscription === true);
