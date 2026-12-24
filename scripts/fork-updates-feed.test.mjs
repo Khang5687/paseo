@@ -80,6 +80,7 @@ test("only files an app ships reach it; tests, scripts and docs reach neither", 
     phone: false,
     mac: false,
   });
+  assert.deepEqual(shippedTo(["scripts/fork-mac-smoke.mjs"]), { phone: false, mac: true });
   assert.deepEqual(shippedTo(["packages/server/src/server/session.ts"]), {
     phone: false,
     mac: true,
