@@ -48,14 +48,14 @@ async function expectMarkThenOpenIt(page: Page, shot: string, tap: boolean) {
     await expect(line).toHaveText("Asked in Voice manager", { timeout: 30_000 });
     // The words stay readable, and no box asks them here.
     await expect(page.getByText("which key starts listening?").first()).toBeVisible();
-    await expect(page.getByTestId("open-questions-pill")).toHaveCount(0);
+    // The first chat's tab may stay mounted behind this one with its own box, hence `visible`.
+    const box = page.getByTestId("open-questions-pill").filter({ visible: true });
+    await expect(box).toHaveCount(0);
     await page.screenshot({ path: test.info().outputPath(shot) });
 
     if (tap) await line.tap();
     else await line.click();
-    await expect(page.getByTestId("open-questions-pill")).toContainText("1 open question", {
-      timeout: 30_000,
-    });
+    await expect(box).toContainText("1 open question", { timeout: 30_000 });
     await expect(page.getByTestId("elsewhere-question-line").filter({ visible: true })).toHaveCount(
       0,
     );
