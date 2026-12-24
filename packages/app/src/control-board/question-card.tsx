@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
 import * as Clipboard from "expo-clipboard";
-import { Text, View } from "react-native";
+import { Text, View, type StyleProp, type TextStyle, type ViewStyle } from "react-native";
 import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
@@ -90,30 +90,55 @@ function useAnswerWords({
 }
 
 /**
- * One open ❓ question on the board: the agent's pick on a lit key, or the owner's own words.
- * It writes the same half answer Needs you and the chat's cards write, so all three agree. An
- * answered card folds to one green line with Change. Files stay on Needs you and the chat.
+ * Whether the card stays open on its answer. Typing keeps it open until Set, Enter or the pick
+ * key, as on Needs you. A pick that arrives from outside the card (All picks, another device)
+ * folds it as its own pick key does, unless he is typing in it. Change opens it again.
  */
-export function BoardQuestionCard({
-  serverId,
-  agentId,
-  question,
-  answer,
-}: {
+function useEditing(boxKey: string, answer: AgentQuestionAnswer | undefined) {
+  const typing = useBoardPlace((state) => state.typedIn?.key === boxKey);
+  const [editing, setEditing] = useState(!isQuestionAnswered(answer));
+  const picked = answer?.pick === true;
+  const [wasPicked, setWasPicked] = useState(picked);
+  if (picked !== wasPicked) {
+    setWasPicked(picked);
+    if (picked && !typing) setEditing(false);
+  }
+  return [editing, setEditing] as const;
+}
+
+interface QuestionAnswerInput {
   serverId: string;
   agentId: string;
   question: AgentOpenQuestion;
   answer: AgentQuestionAnswer | undefined;
-}): ReactElement {
-  const { t } = useTranslation();
-  const isCompact = useIsCompactFormFactor();
+}
+
+/**
+ * Answering one open ❓ question: the pick, or the owner's own words. It writes the same half answer
+ * Needs you and the chat's cards write, so all three agree. `onAnswered` runs after the pick key,
+ * Set or Enter left an answer.
+ */
+export function useQuestionAnswer({
+  serverId,
+  agentId,
+  question,
+  answer,
+  folds,
+  onEnter,
+  onAnswered,
+}: QuestionAnswerInput & {
+  /** The card folds once it has its answer; else its box is always there. */
+  folds: boolean;
+  /** The cursor is in the box. */
+  onEnter?: () => void;
+  onAnswered?: () => void;
+}) {
   const answered = isQuestionAnswered(answer);
-  // Typing keeps the card open until Set, Enter or the pick key, as on Needs you.
-  const [editing, setEditing] = useState(!answered);
-  const folded = answered && !editing;
+  const boxKey = questionKey(serverId, agentId, question.id);
+  const [editing, setEditing] = useEditing(boxKey, answer);
+  const folded = folds && answered && !editing;
   const field = useAnswerField(!folded);
   const files = answer?.files ?? NO_FILES;
-  const boxKey = questionKey(serverId, agentId, question.id);
   const closed = useBoardPlace((state) =>
     state.closedQuestions.find((entry) => entry.key === boxKey),
   );
@@ -137,19 +162,24 @@ export function BoardQuestionCard({
   const handleFocus = useCallback(() => {
     enter();
     enterField();
-  }, [enter, enterField]);
+    onEnter?.();
+  }, [enter, enterField, onEnter]);
   // The words first: leaving the field runs the key he pressed, which can replace them.
   const handleBlur = useCallback(() => {
     leave();
     leaveField();
   }, [leave, leaveField]);
-  const handleTakePick = useCallback(
+  const finish = useCallback(() => {
+    setEditing(false);
+    onAnswered?.();
+  }, [onAnswered, setEditing]);
+  const takePick = useCallback(
     () =>
       afterTyping(() => {
         save({ pick: true, text: "", files });
-        setEditing(false);
+        finish();
       }),
-    [files, save],
+    [files, finish, save],
   );
   const handleChangeText = useCallback(
     (text: string) => {
@@ -161,23 +191,127 @@ export function BoardQuestionCard({
       setEditing(true);
       saveWords(text);
     },
-    [boxKey, closed, saveWords, type],
+    [boxKey, closed, saveWords, setEditing, type],
   );
-  const handleSet = useCallback(() => {
-    if (answered) afterTyping(() => setEditing(false));
-  }, [answered]);
-  const handleChange = useCallback(() => setEditing(true), []);
-  const tag = question.label ?? "?";
-  const testId = `board-question-${question.id}`;
+  const set = useCallback(() => {
+    if (answered) {
+      afterTyping(finish);
+      return;
+    }
+    // Words left half-typed on another screen are a draft: Set finishes the ones he sees here.
+    const { typedIn } = useBoardPlace.getState();
+    const words = typedIn?.key === boxKey ? typedIn.words : fieldText;
+    if (closed || !words.trim()) return;
+    afterTyping(() => {
+      saveWords(words);
+      finish();
+    });
+  }, [answered, boxKey, closed, fieldText, finish, saveWords]);
+  const change = useCallback(() => setEditing(true), [setEditing]);
+  return {
+    folded,
+    boxKey,
+    closed,
+    tag: question.label ?? "?",
+    testId: `board-question-${question.id}`,
+    field,
+    fieldKey,
+    fieldText,
+    onChangeText: handleChangeText,
+    onFocus: handleFocus,
+    onBlur: handleBlur,
+    takePick,
+    set,
+    change,
+  };
+}
 
-  if (folded) {
+type QuestionAnswering = ReturnType<typeof useQuestionAnswer>;
+
+/** The box for his own words. */
+export function OwnWordsField({
+  answering,
+  placeholder,
+  style,
+}: {
+  answering: QuestionAnswering;
+  placeholder: string;
+  style?: StyleProp<ViewStyle>;
+}): ReactElement {
+  const { t } = useTranslation();
+  // The field takes the dark theme so its text, caret and placeholder read on the board. Android
+  // otherwise covers a phone on its side with a typing page of its own.
+  return (
+    <ScopedTheme name="dark">
+      <FormTextInput
+        ref={answering.field.box}
+        resetKey={answering.fieldKey}
+        initialValue={answering.fieldText}
+        onChangeText={answering.onChangeText}
+        onSubmitEditing={answering.set}
+        onFocus={answering.onFocus}
+        onBlur={answering.onBlur}
+        placeholder={placeholder}
+        returnKeyType="done"
+        disableFullscreenUI
+        size="md"
+        frameStyle={[styles.field, style]}
+        inputStyle={styles.fieldText}
+        accessibilityLabel={t("board.ownWordsFor", { label: answering.tag })}
+        testID={`${answering.testId}-text`}
+      />
+    </ScopedTheme>
+  );
+}
+
+/** Beside the box: Set, or what is left to do with a question that closed under his hands. */
+export function SetKeys({
+  answering,
+  style,
+}: {
+  answering: QuestionAnswering;
+  style?: StyleProp<ViewStyle>;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { closed, testId } = answering;
+  if (closed) {
+    return <ClosedKeys boxKey={answering.boxKey} words={closed.words} testId={testId} />;
+  }
+  return (
+    <Key label={t("board.set")} onPress={answering.set} style={style} testID={`${testId}-set`} />
+  );
+}
+
+/**
+ * One open question on the phone's board: the agent's pick on a lit key, or the owner's own words.
+ * An answered card folds to one green line with Change. Files stay on Needs you and the chat.
+ */
+export function BoardQuestionCard({
+  low,
+  onlyWords = false,
+  ...input
+}: QuestionAnswerInput & {
+  /** On a phone on its side: a compact card with its keys on one row. */
+  low?: boolean;
+  /** Take pick leaves its place on the row to the box. */
+  onlyWords?: boolean;
+}): ReactElement {
+  const { t } = useTranslation();
+  const isNarrow = useIsCompactFormFactor() && !low;
+  const isCompact = isNarrow || low;
+  const keyStyle = low ? styles.keyLow : null;
+  const { question, answer } = input;
+  const answering = useQuestionAnswer({ ...input, folds: true });
+  const { tag, testId, field } = answering;
+
+  if (answering.folded) {
     return (
       <FoldedCard
         question={question}
         answer={answer}
         tag={tag}
         testId={testId}
-        onChange={handleChange}
+        onChange={answering.change}
       />
     );
   }
@@ -185,7 +319,7 @@ export function BoardQuestionCard({
   return (
     <View
       ref={field.card}
-      style={[styles.card, isCompact ? styles.cardCompact : null]}
+      style={[styles.card, isCompact ? styles.cardCompact : null, low ? styles.cardLow : null]}
       testID={testId}
       collapsable={false}
     >
@@ -196,66 +330,62 @@ export function BoardQuestionCard({
       {question.body ? (
         <Text style={[styles.body, isCompact ? styles.bodyCompact : null]}>{question.body}</Text>
       ) : null}
-      <ClosedNote closed={closed} testId={testId} />
+      <ClosedNote answering={answering} />
       {question.pick ? (
-        <View style={styles.pick}>
-          <Text style={styles.pickLabel}>{t("board.agentPick")}</Text>
-          <Text style={[styles.pickText, isCompact ? styles.bodyCompact : null]}>
-            {question.pick}
-          </Text>
-        </View>
+        <PickNote
+          pick={question.pick}
+          style={low ? styles.pickLow : styles.pick}
+          textStyle={isCompact ? styles.bodyCompact : null}
+        />
       ) : null}
       <View
         ref={field.row}
         style={[styles.answerRow, isCompact ? styles.answerRowCompact : null]}
         collapsable={false}
       >
-        {question.pick ? (
+        {question.pick && !onlyWords ? (
           <Key
             label={t("board.takePick")}
             tone="lit"
-            onPress={handleTakePick}
-            style={isCompact ? styles.takeCompact : null}
+            onPress={answering.takePick}
+            style={[keyStyle, isNarrow ? styles.takeNarrow : null]}
             testID={`${testId}-pick`}
           />
         ) : null}
-        {/* The field takes the dark theme so its text, caret and placeholder read on the board. */}
-        <ScopedTheme name="dark">
-          <FormTextInput
-            ref={field.box}
-            resetKey={fieldKey}
-            initialValue={fieldText}
-            onChangeText={handleChangeText}
-            onSubmitEditing={handleSet}
-            onFocus={handleFocus}
-            onBlur={handleBlur}
-            placeholder={t("board.ownWords")}
-            returnKeyType="done"
-            size="md"
-            frameStyle={[styles.field, isCompact ? styles.fieldCompact : null]}
-            inputStyle={styles.fieldText}
-            accessibilityLabel={t("board.ownWordsFor", { label: tag })}
-            testID={`${testId}-text`}
-          />
-        </ScopedTheme>
-        {closed ? (
-          <ClosedKeys boxKey={boxKey} words={closed.words} testId={testId} />
-        ) : (
-          <Key label={t("board.set")} onPress={handleSet} testID={`${testId}-set`} />
-        )}
+        <OwnWordsField
+          answering={answering}
+          placeholder={t("board.ownWords")}
+          style={isCompact ? styles.fieldCompact : null}
+        />
+        <SetKeys answering={answering} style={keyStyle} />
       </View>
     </View>
   );
 }
 
-function ClosedNote({
-  closed,
-  testId,
+/** What the agent would pick. */
+export function PickNote({
+  pick,
+  style,
+  textStyle,
 }: {
-  closed: ClosedQuestion | undefined;
-  testId: string;
-}): ReactElement | null {
+  pick: string;
+  style?: StyleProp<ViewStyle>;
+  textStyle?: StyleProp<TextStyle>;
+}): ReactElement {
   const { t } = useTranslation();
+  return (
+    <View style={[styles.pickNote, style]}>
+      <Text style={styles.pickLabel}>{t("board.agentPick")}</Text>
+      <Text style={[styles.pickText, textStyle]}>{pick}</Text>
+    </View>
+  );
+}
+
+/** The question closed on another device while he typed in it. */
+export function ClosedNote({ answering }: { answering: QuestionAnswering }): ReactElement | null {
+  const { t } = useTranslation();
+  const { closed, testId } = answering;
   if (!closed) return null;
   return (
     <Text style={styles.closedNote} accessibilityRole="alert" testID={`${testId}-closed`}>
@@ -295,6 +425,15 @@ function ClosedKeys({
   );
 }
 
+/** What he answered, in words. */
+export function useAnswerText(
+  question: AgentOpenQuestion,
+  answer: AgentQuestionAnswer | undefined,
+): string {
+  const { t } = useTranslation();
+  return answer?.pick ? (question.pick ?? t("questions.yes")) : (answer?.text ?? "");
+}
+
 /** An answered card folded to one green line, with Change to open it again. */
 function FoldedCard({
   question,
@@ -311,7 +450,7 @@ function FoldedCard({
 }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
-  const answerText = answer?.pick ? (question.pick ?? t("questions.yes")) : (answer?.text ?? "");
+  const answerText = useAnswerText(question, answer);
   return (
     <View style={[styles.card, styles.folded]} testID={`${testId}-answered`}>
       <Lamp on tone="green" />
@@ -347,6 +486,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 12,
     paddingBottom: 8,
     borderRadius: 12,
+  },
+  cardLow: {
+    paddingTop: 8,
   },
   folded: {
     flexDirection: "row",
@@ -418,6 +560,11 @@ const styles = StyleSheet.create((theme) => ({
   },
   pick: {
     marginTop: 12,
+  },
+  pickLow: {
+    marginTop: 8,
+  },
+  pickNote: {
     backgroundColor: BOARD.pickFace,
     borderLeftWidth: 3,
     borderLeftColor: theme.colors.signature,
@@ -450,14 +597,17 @@ const styles = StyleSheet.create((theme) => ({
   answerRowCompact: {
     marginTop: 10,
   },
-  takeCompact: {
+  takeNarrow: {
     flexBasis: "100%",
+  },
+  keyLow: {
+    minHeight: 48,
   },
   field: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 220,
-    minWidth: 0,
+    minWidth: 220,
     height: 56,
     borderWidth: 1,
     borderColor: BOARD.fieldBorder,
@@ -465,8 +615,10 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.field,
     boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
   },
+  // Set stays beside it; the longer keys of a question that closed go under it.
   fieldCompact: {
-    flexBasis: 0,
+    flexBasis: 140,
+    minWidth: 140,
     height: 48,
   },
   fieldText: {

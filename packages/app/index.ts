@@ -14,35 +14,14 @@ import { renderRootComponent } from "expo-router/build/renderRootComponent";
 import { startWatchdog } from "./src/watchdog";
 import { RootApp } from "./src/root-app";
 
-import { sweepOrphanedWorkspaceDrafts } from "./src/workspace-tabs/sweep-orphaned-drafts";
-import { hydrateLastWorkspaceSelection } from "./src/stores/navigation-active-workspace-store";
-import { queryClient } from "./src/data/query-client";
-import { getHostRuntimeStore } from "./src/runtime/host-runtime";
-import { useSessionStore } from "./src/stores/session-store";
-import { pluginAudioOutput } from "./src/plugins/audio-output";
-import { startPluginCatalogSync } from "./src/plugins/catalog-sync";
-import { pluginExecutionApprovals } from "./src/plugins/execution-approval";
-import { pluginListQueryKey } from "./src/plugins/plugin-list";
-import { pluginRegistry } from "./src/plugins/registry";
+import { startAppRuntime } from "./src/bootstrap-app-runtime";
 import { startSendOutbox } from "./src/composer/outbox";
+import { startAnswerSync } from "./src/questions/answer-store";
 
 startWatchdog();
 // Sends photos left unsent when the app last closed; registers the Android sending service's task.
 startSendOutbox();
-startPluginCatalogSync({
-  hosts: getHostRuntimeStore(),
-  features: {
-    get: (serverId) => useSessionStore.getState().sessions[serverId]?.serverInfo ?? null,
-    subscribe: (listener) => useSessionStore.subscribe(listener),
-  },
-  audio: pluginAudioOutput,
-  registry: pluginRegistry,
-  approvals: pluginExecutionApprovals,
-  onCatalogChanged: (serverId) => {
-    void queryClient.invalidateQueries({ queryKey: pluginListQueryKey(serverId) });
-  },
-});
-void sweepOrphanedWorkspaceDrafts();
-// Startup routing waits for the remembered workspace; start reading it before the first render.
-void hydrateLastWorkspaceSelection();
+// Answers to open questions given while a host was away reach it when it is back.
+startAnswerSync();
+startAppRuntime();
 renderRootComponent(RootApp);

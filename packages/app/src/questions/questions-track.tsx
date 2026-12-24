@@ -4,20 +4,17 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
-import { Button } from "@/components/ui/button";
+import { isTransientSendError } from "@/composer/outbox/model";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
-import { buildAnswerMessage, isQuestionAnswered } from "./answer-message";
-import { CopyAnswersButton } from "./copy-answers-button";
+import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
+import { AnswersFooter } from "./answers-footer";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
 import { sendQuestionAnswers } from "./send-answers";
-
-/** Labels the pill names before it stops listing them. */
-const PILL_LABEL_LIMIT = 3;
 
 /** The newest hold's reason: what the held questions wait on now. */
 function latestHoldReason(held: readonly AgentOpenQuestion[]): string {
@@ -51,18 +48,15 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
     }),
     [questions],
   );
+  const openText = openQuestionsPillText(open, (question) => answers.get(question.id), t);
   const segments = useMemo((): ComposerTrackPillSegment[] => {
     if (open.length === 0) {
       const reason = latestHoldReason(held);
       const count = t("questions.heldPill", { count: held.length });
       return [{ bucket: "done", text: reason ? `${count} · ${reason}` : count }];
     }
-    const labels = open.flatMap((question) => (question.label ? [question.label] : []));
-    const shown = labels.slice(0, PILL_LABEL_LIMIT);
-    const tail = labels.length > shown.length ? " · …" : "";
-    const text = [t("questions.pill", { count: open.length }), ...shown].join(" · ") + tail;
-    return [{ bucket: "needs_input", text }];
-  }, [held, open, t]);
+    return [{ bucket: "needs_input", text: openText }];
+  }, [held, open.length, openText, t]);
 
   if (questions.length === 0) return null;
   return (
@@ -71,9 +65,7 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
       panelTitle={open.length > 0 ? t("questions.panelTitle") : t("questions.heldPanelTitle")}
       testID="open-questions-pill"
       accessibilityLabel={
-        open.length > 0
-          ? t("questions.pill", { count: open.length })
-          : t("questions.heldPill", { count: held.length })
+        open.length > 0 ? openText : t("questions.heldPill", { count: held.length })
       }
     >
       {open.length > 0 ? (
@@ -157,7 +149,8 @@ function OpenQuestionsPanel({
       activeTurnBehavior: resolveSendNowBehavior(settings),
     })
       .catch((error: unknown) => {
-        toast.error(error instanceof Error ? error.message : t("questions.sendFailed"));
+        if (isTransientSendError(error)) toast.error(t("questions.notConnected"));
+        else toast.error(error instanceof Error ? error.message : t("questions.sendFailed"));
       })
       .finally(() => setSending(false));
   }, [agentId, answers, client, questions, serverId, settings, t, toast]);
@@ -179,32 +172,21 @@ function OpenQuestionsPanel({
         />
       ))}
       {children}
-      <View style={styles.footer}>
-        <Text style={styles.footerText} testID="open-questions-summary">
-          {t("questions.summary", {
-            answered: answeredCount,
-            total: questions.length,
-            open: questions.length - answeredCount,
-          })}
-        </Text>
-        <View style={styles.footerActions}>
-          <CopyAnswersButton
-            getText={getCopyText}
-            disabled={answeredCount === 0}
-            testID="open-questions-copy"
-          />
-          <Button
-            variant="default"
-            size="sm"
-            disabled={answeredCount === 0 || !client}
-            loading={sending}
-            onPress={handleSend}
-            testID="open-questions-send"
-          >
-            {t("questions.send", { count: answeredCount })}
-          </Button>
-        </View>
-      </View>
+      <AnswersFooter
+        summary={t("questions.summary", {
+          answered: answeredCount,
+          total: questions.length,
+          open: questions.length - answeredCount,
+        })}
+        sendLabel={t("questions.send", { count: answeredCount })}
+        getCopyText={getCopyText}
+        answered={answeredCount}
+        sending={sending}
+        connected={client !== null}
+        onSend={handleSend}
+        style={styles.footer}
+        ids="open-questions"
+      />
     </View>
   );
 }
@@ -216,21 +198,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[2],
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
     paddingTop: theme.spacing[1],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  footerText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
   heldList: {
     gap: theme.spacing[1],

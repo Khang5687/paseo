@@ -8,11 +8,11 @@ nav: 语音
 
 Paseo 内置语音支持，既可以在 Composer 中口述输入提示词，也可以通过免手动语音模式与编程环境对话。
 
-语音功能采用本地优先设计。你可以完全在本地使用 ONNX 模型完成语音识别与合成，也可以按使用位置单独配置 OpenAI（或任意 OpenAI 兼容端点），或为朗读和收听选择 ElevenLabs。语音模式的推理与编排会直接复用主机上已安装并完成认证的任意 Agent Provider。
+语音功能采用本地优先设计。你可以完全在本地使用 ONNX 模型完成语音识别与合成，也可以按使用位置单独配置 OpenAI（或任意 OpenAI 兼容端点），或为朗读和收听选择 ElevenLabs 或 Mistral Voxtral。语音模式的推理与编排会直接复用主机上已安装并完成认证的任意 Agent Provider。
 
 ## 工作原理 {#how-voice-works}
 
-- **语音输入与输出**：听写语音转文字（`features.dictation.stt`）、语音模式聆听（`features.voiceMode.stt`）以及语音模式朗读（`features.voiceMode.tts`）各自独立选择 `local`、`openai` 或 `elevenlabs`。轮次检测始终在本地。
+- **语音输入与输出**：听写语音转文字（`features.dictation.stt`）、语音模式聆听（`features.voiceMode.stt`）以及语音模式朗读（`features.voiceMode.tts`）各自独立选择 `local`、`openai`、`elevenlabs` 或 `mistral`。轮次检测始终在本地。
 - **本地语音运行时**：默认在 CPU 上运行的 ONNX 模型。
 - **语音模式对话**：聊天自己的 Agent，以语音提示词重新加载。它通过调用 [`speak`](/docs/reference/mcp#speak) 工具出声回答。
 - **工具路径**：`speak` 属于 [Paseo 工具](/docs/reference/mcp)。有原生工具接口的 Provider（OMP）直接获得它；其他 Provider 通过 Paseo MCP 服务器获得它。
@@ -292,6 +292,36 @@ ElevenLabs Scribe（v3 Live）可以负责收听：语音模式中你说的话�
 - **`keyterms`** 是 Scribe 应该预期的额外词语，例如人名。Paseo 已经发送一个简短列表（Paseo、Omen、Jarvis、subagent、worktree、fork、OMP、Claude、Opus、FitUp、Fretz、Codex、APK、daemon）；你的词会加在后面，最多 100 个。
 - **`language`** 指定一种语言，例如 `"en"`。不设置时由 Scribe 自动识别。
 - **语音追踪会记录每一轮由谁听写。** `stt.final` 带有 `provider`；Scribe 出错后由本地模型听写的一轮会多一行 `stt.fallback`，写明原因。
+
+## Mistral Voxtral 选项 {#mistral-voxtral-option}
+
+Mistral 的 Voxtral（realtime 3.1）也可以负责收听：语音模式和消息框里的听写。它是流式的，实时文字照常工作。它收听英语和越南语。Mistral 按发送的音频收费，每小时约 $0.48。
+
+在 **设置 > 语音 > 收听**（语音模式）或 **语音转文字**（听写）中选择 **Voxtral**，也可以把 `features.voiceMode.stt.provider` 或 `features.dictation.stt.provider` 设为 `"mistral"`（或设置 `PASEO_VOICE_STT_PROVIDER=mistral`、`PASEO_DICTATION_STT_PROVIDER=mistral`）。主机版本支持后该选项才会出现。
+
+```json
+{
+  "features": {
+    "voiceMode": {
+      "stt": { "provider": "mistral", "keyterms": ["Throwback32"] }
+    }
+  }
+}
+```
+
+- **它需要主机环境中的 `MISTRAL_VIBE_API_KEY`**，与“整理我的话”使用同一个密钥。守护进程找不到密钥时，设置中会显示“缺少 API 密钥”，在此之前由本地模型收听。
+- **本地模型随时待命。** 如果 Voxtral 出错（没有网络、密钥被拒绝、返回错误）或 4 秒内没有任何回应，这一轮会改由本地模型从第一个词开始听写。之后 Paseo 会在 30 秒内继续使用本地模型，再尝试 Voxtral。选择 Voxtral 会下载本地模型，让它随时可用。
+- **`keyterms`** 是 Voxtral 应该预期的额外词语，会加到与 Scribe 相同的内置列表后面。
+- **`language`** 指定一种语言，例如 `"en"`，代替默认的英语和越南语组合。
+- **语音追踪同样会记录每一轮由谁听写。**
+
+Voxtral 也可以作为朗读声音（TTS 3.1）。在 **设置 > 语音 > 朗读** 中选择 **Voxtral**，或把 `features.voiceMode.tts.provider` 设为 `"mistral"`（或设置 `PASEO_VOICE_TTS_PROVIDER=mistral`）。它使用同一个 `MISTRAL_VIBE_API_KEY`。Mistral 的价格约为每百万字符 13 美元。
+
+- **所有语言使用同一个声音。** 默认是 Rob；设置页列出 Mistral 的预设音色。`config.json` 中的 `voice` 也可以填写保存在你 Mistral 工作区里的音色。
+- **很短的越南语句子可能读得含混**，多见于极短或夹杂很多英语单词的句子。在我们的测试中，在 `provider` 旁设置 `"model": "voxtral-mini-tts-3-0"` 读越南语好得多。
+- **开口比 ElevenLabs 晚**，每句通常晚 0.5 到 1.5 秒。
+- **本地语音随时待命。** 如果 Voxtral 出错或 3 秒内没有音频，Paseo 会用本地声音读这一句，并在之后 30 秒内继续使用本地声音。语音记录中会有一行带原因的 `tts.fallback`。
+- **朗读速度仍然有效**：Paseo 在不改变音调的情况下加快或放慢音频。
 
 ## 语音朗读的内容 {#what-voice-reads-aloud}
 

@@ -16,7 +16,8 @@
 // ONE message to the Paseo manager (the unarchived agent labelled topic=paseo-manager), once
 // until the outcome changes, but only on the Sunday-night run (03:00 Monday) or when upstream
 // has a stable release fork main lacks; other nights only log (syncNotifyDecision). It never
-// starts an agent: the manager resolves it or asks the owner.
+// starts an agent: the manager resolves it or asks the owner. Last, whatever the sync said, it
+// refreshes the spare worktrees (fork-worktree.mjs).
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -24,11 +25,10 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import {
   newUpstreamRelease,
-  paseoCli,
-  pickManager,
   syncManagerMessage,
   syncNotifyDecision,
   syncOutcome,
+  tellManager,
 } from "./fork-build-lib.mjs";
 
 const { values: args, positionals } = parseArgs({
@@ -63,8 +63,11 @@ const systemctl = (...a) => spawnSync("systemctl", ["--user", ...a], { encoding:
 
 if (command === "install") install();
 else if (command === "uninstall") uninstall();
-else if (command === "run") process.exit(run());
-else {
+else if (command === "run") {
+  const code = run();
+  if (!args["dry-run"] && args["assume-exit"] === undefined) refreshSpares();
+  process.exit(code);
+} else {
   process.stderr.write(`unknown command ${command}; use run, install or uninstall\n`);
   process.exit(2);
 }
@@ -119,24 +122,19 @@ function run() {
     log(`dry run: would send the Paseo manager:\n${message}`);
     return 0;
   }
-  const cli = paseoCli();
-  const manager = findManager(cli, env);
-  if (!manager) {
-    log(
-      "no unarchived agent labelled topic=paseo-manager; the build summaries still say the sync failed",
-    );
-    return 1;
-  }
-  const messageFile = path.join(os.homedir(), ".paseo-fork-sync", "manager-message.md");
-  writeFileSync(messageFile, message);
-  const sent = spawnSync(cli, ["send", manager, "--prompt-file", messageFile, "--no-wait"], {
-    env,
-    encoding: "utf8",
-  });
-  log(`send to ${manager}: exit ${sent.status}\n${sent.stdout}${sent.stderr}`);
-  if (sent.status !== 0) return 1;
+  const file = path.join(os.homedir(), ".paseo-fork-sync", "manager-message.md");
+  if (!tellManager({ message, file, log, env })) return 1;
   writeFileSync(notifiedPath, `${code}\n`);
   return 0;
+}
+
+/** The spares also follow their base by day, when the build host has that unit installed. */
+function refreshSpares() {
+  const made = spawnSync("nice", ["-n", "19", "node", "scripts/fork-worktree.mjs", "spare"], {
+    cwd: mainCheckout,
+    stdio: "inherit",
+  });
+  log(`fork-worktree spare exit ${made.status}`);
 }
 
 /** The newest stable upstream release tag when pushed fork main is on an older version, else null. */
@@ -154,15 +152,6 @@ function newRelease() {
     lsRemote: listed.stdout,
     mainVersion: JSON.parse(manifest.stdout).version,
   });
-}
-
-function findManager(cli, env) {
-  const listed = spawnSync(cli, ["ls", "-g", "--label", "topic=paseo-manager", "--json"], {
-    env,
-    encoding: "utf8",
-  });
-  if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
-  return pickManager(JSON.parse(listed.stdout));
 }
 
 function install() {

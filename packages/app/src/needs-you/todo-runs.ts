@@ -1,6 +1,7 @@
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
 import { TODO_RUN_TAIL_LINES } from "@getpaseo/protocol/owner-todo-commands";
 import { shellFenceCommand } from "@/code-run/command";
+import { saveRunLog } from "@/code-run/run-log";
 import { parseFenceInfo, type FenceRunRequest } from "@/code-run/target";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
@@ -41,6 +42,22 @@ export function findTodoForRun(
 }
 
 /**
+ * Whether a run this device found on the host, and did not start, may still answer the to-do: it
+ * started after the to-do was asked and after the last end the host heard of. An older one was
+ * told then, or belongs to an earlier to-do with the same command.
+ */
+export function answersTodo(
+  todo: AgentOwnerTodo,
+  label: string,
+  /** The host's clock. */
+  startedAt: number,
+): boolean {
+  const ranAt = todo.commands?.find((command) => command.label === label)?.ranAt;
+  const failedAt = todo.lastRun?.label === label ? todo.lastRun.at : null;
+  return [todo.listedAt, ranAt, failedAt].every((at) => !at || startedAt >= Date.parse(at));
+}
+
+/**
  * Tells the chat's host that a Run ended, when the command is one of the chat's to-dos (owner
  * decisions Q533, Q585, Q606). Exit 0 ticks it off on every device; another code stays on its row.
  * The host keeps `ran C19, exit <n>` with the end of the output as a chip in the chat's composer
@@ -54,6 +71,8 @@ export function reportTodoRun(input: {
   command: string;
   exitCode: number;
   runId: string;
+  /** When a run another device started began; null for this device's own. */
+  adoptedAt: number | null;
   /** Where the command ran and the output the Run card last read (`runId` marks its lines). */
   run: { serverId: string; terminalId: string; lines: readonly string[] };
 }): void {
@@ -62,6 +81,7 @@ export function reportTodoRun(input: {
   if (!client || !hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return;
   const match = findTodoForRun(session.agents.get(input.agentId)?.ownerTodos, input.command);
   if (!match) return;
+  if (input.adoptedAt !== null && !answersTodo(match.todo, match.label, input.adoptedAt)) return;
   void saveRunLog(input.run, match.label, input.runId)
     .then((log) =>
       client.reportAgentTodoRun({
@@ -77,24 +97,4 @@ export function reportTodoRun(input: {
       }),
     )
     .catch((error) => console.error("Unable to report to-do run", error));
-}
-
-/** The full log's place, or null when the run's host cannot save one; the tail still goes. */
-async function saveRunLog(
-  run: { serverId: string; terminalId: string },
-  label: string,
-  nonce: string,
-): Promise<{ path: string; host: string } | null> {
-  const session = useSessionStore.getState().sessions[run.serverId];
-  if (!session?.client || !hostSupportsFeature(session.serverInfo, "commandRunLogs")) return null;
-  try {
-    return await session.client.saveTerminalRunLog({
-      terminalId: run.terminalId,
-      nonce,
-      name: label,
-    });
-  } catch (error) {
-    console.error("Unable to save run log", error);
-    return null;
-  }
 }

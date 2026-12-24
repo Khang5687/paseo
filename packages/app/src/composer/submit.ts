@@ -12,6 +12,10 @@ function describeSendError(error: unknown, failedToSendMessage: string | undefin
       ? i18n.t("composer.errors.sendConnectionLost")
       : i18n.t("composer.errors.notSentHostReconnecting");
   }
+  // The host's answer to a repeated send whose first try it cannot account for.
+  if (error instanceof Error && error.message === "agent_request_outcome_unknown") {
+    return i18n.t("composer.errors.sendConnectionLost");
+  }
   if (error instanceof Error) return error.message;
   return failedToSendMessage ?? i18n.t("composer.errors.failedToSend");
 }
@@ -127,7 +131,9 @@ export async function submitAgentInput<TAttachment>(
         input.setUserInput(trimmedMessage);
         input.setAttachments(attachments);
       }
-      input.setSendError(describeSendError(error, input.failedToSendMessage));
+      if (!(error instanceof SubmitErrorShownByCaller)) {
+        input.setSendError(describeSendError(error, input.failedToSendMessage));
+      }
       input.setIsProcessing(false);
       return "failed";
     }
@@ -137,3 +143,8 @@ export async function submitAgentInput<TAttachment>(
     }
   }
 }
+/**
+ * A rejection whose message the caller already shows through the composer's `error` prop. The
+ * composer restores the draft and keeps no copy of the message.
+ */
+export class SubmitErrorShownByCaller extends Error {}

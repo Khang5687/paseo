@@ -35,6 +35,7 @@ import type {
 } from "../agent-sdk-types.js";
 import { RewindNotAppliedError } from "../agent-sdk-types.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
+import { compactionEndEvents, parseCompactCommand, type CompactionEnd } from "./compact-command.js";
 import { getAgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 
 export const MOCK_LOAD_TEST_PROVIDER_ID = "mock";
@@ -207,8 +208,35 @@ function nextBurstSize(profile: BurstProfile, sequence: number): number {
   return profile.minTokens + ((hash >>> 0) % span);
 }
 
+interface MockCompaction {
+  ms: number;
+  preTokens?: number;
+  postTokens?: number;
+  /** Why it fails; it works when this is unset. */
+  error?: string;
+}
+
+const DEFAULT_MOCK_COMPACTION: MockCompaction = {
+  ms: 3_000,
+  preTokens: 248_000,
+  postTokens: 21_000,
+};
+const MOCK_COMPACTION_IN_ANSWER_PROMPT = "Compact in the middle of the answer.";
+
+/** `mockCompactions`: how each compaction of the session goes, in order. */
+function getConfiguredCompactions(config: AgentSessionConfig): MockCompaction[] {
+  const value = config.providerOptions?.mockCompactions;
+  return Array.isArray(value) ? [...(value as MockCompaction[])] : [];
+}
+
+function parseCompactionTrigger(prompt: AgentPromptInput): "manual" | "auto" | null {
+  if (parseCompactCommand(prompt)) return "manual";
+  return promptToText(prompt) === MOCK_COMPACTION_IN_ANSWER_PROMPT ? "auto" : null;
+}
+
 interface ActiveTurn {
   permission?: AgentPermissionRequest;
+  compactionTrigger?: "manual" | "auto";
   turnId: string;
   assistantMessageId: string;
   prompt: AgentPromptInput;
@@ -273,6 +301,12 @@ function shouldEmitPlanApprovalPrompt(prompt: AgentPromptInput): boolean {
 
 function shouldEmitLongOptionsPermission(prompt: AgentPromptInput): boolean {
   return /emit\s+(?:a\s+)?synthetic\s+permission\s+with\s+long\s+options/i.test(
+    promptToText(prompt),
+  );
+}
+
+function shouldEmitCommandPermission(prompt: AgentPromptInput): boolean {
+  return /emit\s+(?:a\s+)?synthetic\s+permission\s+for\s+a\s+long\s+command/i.test(
     promptToText(prompt),
   );
 }
@@ -924,6 +958,7 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly rewindError: string | null;
   private remainingPromptRejections: number;
   private remainingSteerFailures: number;
+  private readonly compactions: MockCompaction[];
   /** `mockTurnCostUsd`: dollars each finished turn adds to a running cost total (spend e2e). */
   private readonly turnCostUsd: number;
   private totalCostUsd = 0;
@@ -972,6 +1007,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.remainingSteerFailures = getPositiveFeatureInteger(
       options.config.providerOptions?.mockSteerAmbiguousFailures,
     );
+    this.compactions = getConfiguredCompactions(options.config);
     this.turnCostUsd = getMockTurnCostUsd(options.config);
   }
 
@@ -1038,6 +1074,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
     const heldTodo = parseHeldTodoPrompt(prompt);
+    const toolPermission = this.buildToolPermission(turn, prompt);
     const heldToolCallMs = parseHeldToolCallMs(prompt);
     const backgroundShellMs = parseBackgroundShellMs(prompt);
     const scheduleTurn = () => {
@@ -1075,8 +1112,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleSettledAssistantTurn(turn, settledAssistantImageMarkdown);
       } else if (shouldEmitPlanApprovalPrompt(prompt)) {
         this.schedulePermission(turn, this.buildPlanRequest(turn));
-      } else if (shouldEmitLongOptionsPermission(prompt)) {
-        this.schedulePermission(turn, this.buildLongOptionsRequest(turn));
+      } else if (toolPermission) {
+        this.schedulePermission(turn, toolPermission);
       } else if (shouldStartBackgroundJob(prompt)) {
         this.scheduleBackgroundJobTurn(turn);
       } else if (questionPrompt) {
@@ -1110,6 +1147,12 @@ export class MockLoadTestAgentSession implements AgentSession {
         },
       });
     };
+    const compactionTrigger = parseCompactionTrigger(prompt);
+    if (compactionTrigger) {
+      setTimeout(emitUserMessage, 0).unref?.();
+      this.scheduleCompaction(turn, compactionTrigger);
+      return { turnId };
+    }
     if (shouldEmitUserMessageBeforeTurnAcceptance(prompt)) {
       emitUserMessage();
       scheduleTurn();
@@ -1254,6 +1297,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     }
     this.clearTurnTimer(turn);
     this.activeTurn = null;
+    this.endCompaction(turn, { outcome: "canceled" });
     const event: AgentStreamEvent = {
       type: "turn_canceled",
       provider: this.provider,
@@ -1430,6 +1474,52 @@ export class MockLoadTestAgentSession implements AgentSession {
     turn.timer.unref?.();
   }
 
+  private scheduleCompaction(turn: ActiveTurn, trigger: "manual" | "auto"): void {
+    const { ms, error, ...tokens } = this.compactions.shift() ?? DEFAULT_MOCK_COMPACTION;
+    // The user message goes out first.
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      if (trigger === "auto") {
+        this.emitTimeline(turn.turnId, {
+          type: "assistant_message",
+          text: "Reading the rest of the files first.",
+          messageId: turn.assistantMessageId,
+        });
+      }
+      turn.compactionTrigger = trigger;
+      this.emitTimeline(turn.turnId, { type: "compaction", status: "loading", trigger });
+      turn.timer = setTimeout(() => {
+        if (this.activeTurn !== turn) return;
+        this.clearTurnTimer(turn);
+        this.endCompaction(turn, error ? { outcome: "failed", reason: error } : { ...tokens });
+        if (trigger === "auto") {
+          this.emitSettledAssistantTurn(turn, "Done, the answer went on after the compaction.");
+        } else {
+          this.finishTurnWithText(turn, "");
+        }
+      }, ms);
+      turn.timer.unref?.();
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  private endCompaction(turn: ActiveTurn, end: CompactionEnd): void {
+    if (!turn.compactionTrigger) return;
+    const trigger = turn.compactionTrigger;
+    delete turn.compactionTrigger;
+    if (trigger === "manual") {
+      for (const event of compactionEndEvents({
+        provider: this.provider,
+        turnId: turn.turnId,
+        end,
+      })) {
+        this.emit(event);
+      }
+      return;
+    }
+    this.emitTimeline(turn.turnId, { type: "compaction", status: "completed", trigger, ...end });
+  }
+
   private scheduleHeldToolCallTurn(turn: ActiveTurn, holdMs: number): void {
     turn.timer = setTimeout(() => {
       if (this.activeTurn !== turn) return;
@@ -1561,6 +1651,15 @@ export class MockLoadTestAgentSession implements AgentSession {
     turn.timer.unref?.();
   }
 
+  private buildToolPermission(
+    turn: ActiveTurn,
+    prompt: AgentPromptInput,
+  ): AgentPermissionRequest | null {
+    if (shouldEmitLongOptionsPermission(prompt)) return this.buildLongOptionsRequest(turn);
+    if (shouldEmitCommandPermission(prompt)) return this.buildCommandRequest(turn);
+    return null;
+  }
+
   // A tool permission whose choices carry a label and a long description in one action label,
   // the way ACP providers forward an agent's multiple-choice question.
   private buildLongOptionsRequest(turn: ActiveTurn): AgentPermissionRequest {
@@ -1597,6 +1696,33 @@ export class MockLoadTestAgentSession implements AgentSession {
       ],
       metadata: {
         source: "mock_long_options",
+      },
+    };
+  }
+
+  // A command that no answer box holds in full.
+  private buildCommandRequest(turn: ActiveTurn): AgentPermissionRequest {
+    const steps = Array.from(
+      { length: 30 },
+      (_, index) =>
+        `rsync -a --delete ./build/part-${index + 1}/ backup:/srv/site/part-${index + 1}/`,
+    );
+    return {
+      id: `mock-command-${turn.turnId}`,
+      provider: this.provider,
+      name: "MockCommand",
+      kind: "tool",
+      title: "Copy the site to the backup server",
+      description: "It replaces what is there.",
+      input: {},
+      detail: { type: "shell", command: steps.join(" && \\\n") },
+      actions: [
+        { id: "allow", label: "Allow once", behavior: "allow", variant: "primary" },
+        { id: "always", label: "Always allow", behavior: "allow", variant: "secondary" },
+        { id: "deny", label: "Deny", behavior: "deny", variant: "danger" },
+      ],
+      metadata: {
+        source: "mock_command",
       },
     };
   }

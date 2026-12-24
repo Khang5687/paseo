@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -281,6 +282,7 @@ export const ja: TranslationResources = {
       sendNow: "キュー内のメッセージを今すぐ送信",
       cancel: "キュー内のメッセージを取り消す",
       paused: "メッセージを送信するまでキューは一時停止します",
+      compacting: "圧縮が終わると送信されます",
       sentBy: "{{title}} から送信",
       agentFinished: "{{title}} が完了",
       agentErrored: "{{title}} でエラー",
@@ -480,6 +482,17 @@ export const ja: TranslationResources = {
       question: "どのように続けますか？",
       proposedPlan: "提案されたプラン",
     },
+    failure: {
+      stopped: "エージェントが停止しました: {{reason}}",
+      retry: "再試行",
+      retryFailed: "メッセージを再送信できませんでした",
+      showDetails: "詳細を表示",
+      hideDetails: "詳細を隠す",
+    },
+    pictureNotFound: {
+      named: "画像が見つかりません: {{label}}",
+      unnamed: "画像が見つかりません",
+    },
   },
   agentPanel: {
     states: {
@@ -487,6 +500,7 @@ export const ja: TranslationResources = {
       failedToLoad: "エージェントの読み込みに失敗しました",
       reconnecting: "再接続中",
       updating: "メッセージを更新中",
+      loadingReplySlow: "返信を読み込み中。接続が遅くなっています。",
       loadingAgent: "エージェントを読み込み中",
       loadingHistory: "エージェントの履歴を読み込み中",
       timelineSyncFailed: "エージェントの履歴を更新できませんでした。",
@@ -522,6 +536,8 @@ export const ja: TranslationResources = {
     newTerminal: "新しいターミナル",
     closeTerminal: "ターミナルを閉じる",
     popOut: "タブで開く",
+    moveIntoChat: "チャットに移動",
+    moveIntoChatFailed: "ターミナルをチャットに移動できませんでした",
     maximize: "ターミナルを最大化",
     restore: "ターミナルを元に戻す",
     backToChat: "チャット",
@@ -607,7 +623,12 @@ export const ja: TranslationResources = {
     running: "実行中",
     done: "完了 · 終了コード {{code}}",
     failed: "失敗 · 終了コード {{code}}",
+    stopping: "停止中…",
     stopped: "停止しました",
+    stopTitle: "このジョブを停止しますか？",
+    stopMessage: "まだ実行中です。カードを閉じると停止します。",
+    stopConfirm: "停止して閉じる",
+    stopKeep: "実行を続ける",
     terminalClosed: "ターミナルは閉じられました",
     close: "閉じる",
     expand: "出力を表示",
@@ -619,6 +640,8 @@ export const ja: TranslationResources = {
     showPassword: "パスワードを表示",
     hidePassword: "パスワードを隠す",
     sendToAgent: "出力をエージェントに送る",
+    addedToMessage: "メッセージに追加済み",
+    addToMessageFailed: "出力をメッセージに追加できませんでした",
     todoRunLines_one: "{{count}} 行",
     todoRunLines_other: "{{count}} 行",
     todoRunLog: "{{host}} の完全なログ: {{path}}",
@@ -627,6 +650,7 @@ export const ja: TranslationResources = {
     todoRunChipRemove: "{{label}} の結果を削除",
     todoRunChipRemoveFailed: "結果を削除できませんでした",
     todoRunNoOutput: "出力なし",
+    todoRunStopped: "停止",
     rerun: "再実行",
     copyOutput: "出力をコピー",
     copied: "コピーしました",
@@ -818,10 +842,13 @@ export const ja: TranslationResources = {
     },
     compaction: {
       loading: "コンテキストを圧縮中...",
-      auto: "コンテキストが自動的に圧縮されました",
-      manual: "コンテキストが手動で圧縮されました",
-      withTokens: "コンテキストを圧縮しました（{{tokens}}Kトークン）",
       completed: "コンテキストを圧縮しました",
+      tokens: "{{before}}から{{after}}トークンへ",
+      tokensBefore: "圧縮前{{before}}トークン",
+      failed: "圧縮できませんでした",
+      failedReason: "圧縮できませんでした: {{reason}}",
+      canceled: "圧縮を停止しました",
+      unfinished: "圧縮は完了しませんでした",
     },
   },
   importSession: {
@@ -1190,12 +1217,8 @@ export const ja: TranslationResources = {
         bulkUnsaved: "{{count}} 個のタブに未保存の変更があります。閉じると下書きが破棄されます。",
         close: "閉じる",
         cancel: "キャンセル",
-        archive: "アーカイブ",
         closeTerminalTitle: "ターミナルを閉じますか？",
         closeTerminalMessage: "このターミナルで実行中のプロセスはすぐに停止されます。",
-        archiveRunningAgentTitle: "実行中のエージェントをアーカイブしますか？",
-        archiveRunningAgentMessage:
-          "このエージェントはまだ実行中です。アーカイブするとエージェントが停止してタブが閉じられます。",
         closeTabsLeftTitle: "左のタブを閉じますか？",
         closeTabsRightTitle: "右のタブを閉じますか？",
         closeOtherTabsTitle: "他のタブを閉じますか？",
@@ -1357,8 +1380,7 @@ export const ja: TranslationResources = {
           viewPrNoForge: "{{brand}}が接続されていないため、{{noun}}の表示は現在利用できません",
           pullNoRemote:
             "このブランチはまだリモートに接続されていないため、プルはここでは利用できません",
-          pullDirty:
-            "ローカルに変更があるためプルは利用できません。先にコミットまたはスタッシュしてください",
+          pullDirty: "ローカルに変更があるためプルは利用できません。先にコミットしてください",
           pullUpToDate: "このブランチはすでに最新のため、プルは利用できません",
           pushNoRemote:
             "このブランチはまだリモートに接続されていないため、プッシュはここでは利用できません",
@@ -1369,7 +1391,7 @@ export const ja: TranslationResources = {
           pullAndPushNoRemote:
             "このブランチはまだリモートに接続されていないため、プル＆プッシュはここでは利用できません",
           pullAndPushDirty:
-            "ローカルに変更があるためプル＆プッシュは利用できません。先にコミットまたはスタッシュしてください",
+            "ローカルに変更があるためプル＆プッシュは利用できません。先にコミットしてください",
           pullAndPushNoIncoming: "先にプルする受信変更がないため、プル＆プッシュは利用できません",
           pullAndPushInSync:
             "このブランチはすでに同期されているため、プル＆プッシュは利用できません",
@@ -1378,12 +1400,10 @@ export const ja: TranslationResources = {
           createPrNoForge: "{{brand}}が接続されていないため、{{noun}}の作成は現在利用できません",
           createPrNoCommits: "このブランチにまだ新しいコミットがないため、PRの作成は利用できません",
           mergeNoBase: "ベースブランチを特定できなかったため、マージは利用できません",
-          mergeDirty:
-            "ローカルに変更があるためマージは利用できません。先にコミットまたはスタッシュしてください",
+          mergeDirty: "ローカルに変更があるためマージは利用できません。先にコミットしてください",
           mergeNothing: "このブランチにまだマージするものがないため、マージは利用できません",
           updateNoBase: "ベースブランチを特定できなかったため、更新は利用できません",
-          updateDirty:
-            "ローカルに変更があるため更新は利用できません。先にコミットまたはスタッシュしてください",
+          updateDirty: "ローカルに変更があるため更新は利用できません。先にコミットしてください",
           updateCurrent: "このブランチはすでに{{baseRef}}と最新の状態のため、更新は利用できません",
           mergePrNoGithub: "GitHubが接続されていないため、PRのマージは現在利用できません",
           archiveNotWorktree:
@@ -1502,6 +1522,11 @@ export const ja: TranslationResources = {
           loadError: "コミットの読み込みに失敗しました",
           empty: "コミットはまだありません",
         },
+        picture: "画像が変更されました。ファイルを開くと表示されます。",
+        movedFrom: "移動元:",
+        emptyAdded: "新しい空のファイル",
+        emptyDeleted: "削除されたファイル（中身は空でした）",
+        noLines: "空白または権限だけが変わりました",
       },
       openInEditor: {
         open: "開く",
@@ -2304,7 +2329,6 @@ export const ja: TranslationResources = {
     uncommittedTitle: "未コミットの変更",
     uncommittedMessage: "未コミットの変更があります。ブランチを切り替える前にスタッシュしますか？",
     stashAndSwitch: "スタッシュして切り替え",
-    failedToStash: "変更のスタッシュに失敗しました",
     failedToSwitch: "ブランチの切り替えに失敗しました",
     restoreStashTitle: "スタッシュした変更を復元しますか？",
     restoreStashMessage:
@@ -2312,6 +2336,9 @@ export const ja: TranslationResources = {
     restore: "復元",
     later: "後で",
     stashRestored: "スタッシュした変更を復元しました",
+    restoreSaved: "保存した変更を復元",
+    failedToRestore: "変更を復元できませんでした",
+    noBranch: "ブランチなし",
   },
   agentAutocomplete: {
     searchingWorkspace: "ワークスペースを検索中...",
@@ -2403,6 +2430,28 @@ export const ja: TranslationResources = {
     actions: {
       settings: "設定",
     },
+    install: {
+      npm: {
+        install: "コンピューターに Paseo をインストール",
+        start: "起動する",
+        getPairingLink: "リレーを有効にしてペアリングリンクを取得",
+        getQrCode: "リレーを有効にして QR コードを取得",
+      },
+      docker: {
+        run: "パスワードを自分で設定して実行",
+        connect: "そのパスワードで「{{label}}」を使用",
+        guide: "ガイド",
+      },
+      desktop: {
+        label: "デスクトップ",
+        install: "コンピューターにアプリをインストール",
+        download: "ダウンロード",
+        openSettings: "設定を開く",
+        selectHost: "ホストを選択",
+        pairDevice: "「{{label}}」を選択",
+      },
+    },
+    alreadyRunning: "すでに Paseo を実行中ですか？",
   },
   modelSelector: {
     title: "プロバイダーを選択",
@@ -2527,7 +2576,7 @@ export const ja: TranslationResources = {
       role: "ロール",
       roleHint: "オーナーは人を招待してアクセスを管理できます",
       openRouteWarning:
-        "保護がオフです。保護をオンにするまで、このアドレスを知っている人は誰でもオーナーとして接続できます。",
+        "アクセス制御がオフです。アクセス制御を有効にするまで、このアドレスを知っている人は誰でもオーナーとして接続できます。",
       connection: "接続",
       direct: "直接",
       create: "招待を作成",
@@ -2548,13 +2597,16 @@ export const ja: TranslationResources = {
       expiresDays: "1回限り · {{count}}日後に期限切れ",
       expired: "招待の有効期限が切れました",
       createNew: "新しい招待を作成",
+      joined: "{{name}}が参加しました",
+      devicePaired: "デバイスをペアリングしました",
+      noLongerActive: "招待は無効になりました",
       createFailed: "招待を作成できませんでした",
       noLink: "招待の作成中にホストのアドレスが変わりました。もう一度お試しください。",
       noAccount:
         "このデバイスはこのホストのアカウントとペアリングされていないため、招待を作成できません。ホストで {{command}} を実行し、このデバイスでリンクを開いてください。",
     },
     access: {
-      title: "アクセス",
+      title: "アクセス制御",
       passwordLabel: "パスワード",
       passwordNotSetSummary: "未設定",
       passwordNotSetHint: "ペアリングリンクを知る誰でも接続できます",
@@ -2564,12 +2616,14 @@ export const ja: TranslationResources = {
       passwordEnvHint: "このホストの PASEO_PASSWORD で管理されています",
       yourAccountTitle: "あなたのアカウント",
       sharedTitle: "共有アクセス",
-      protectionLabel: "保護",
-      protectionHint: "招待されたアカウントだけが接続できます",
-      relayOnlyLabel: "リレー経由は招待のみ",
-      relayOnlyHint: "ダイレクトと Tailscale は開放のままです",
-      protectionHintPassword: "招待されたアカウントとパスワードを知っている人が接続できます",
-      relayOnlyHintPassword: "リレーには招待またはパスワードが必要です",
+      enableLabel: "アクセス制御を有効にする",
+      enableHint: "招待されたアカウントだけが接続できます",
+      enableHintPassword: "招待されたアカウントとパスワードを知っている人が接続できます",
+      enableEnvHint: "PASEO_PASSWORD で管理されています",
+      relayUpgradeLabel: "古いリレーリンクは今も招待なしで接続できます。",
+      relayUpgradeAction: "リレー経由は招待を必須にする",
+      relayLatchWarning:
+        "後でアクセス制御を無効にしても、リレー経由の接続には引き続き招待が必要です。",
       roleOwner: "オーナー",
       roleCollaborator: "コラボレーター",
       deviceCountNone: "デバイスなし",
@@ -2585,12 +2639,13 @@ export const ja: TranslationResources = {
       inviteeUnnamed: "招待したアカウント",
       loading: "アクセスを読み込み中...",
       loadError: "アクセスを読み込めませんでした",
-      turnOffProtectionTitle: "保護をオフにしますか？",
-      turnOffProtectionMessage:
-        "リンクまたはネットワークにアクセスできる人は、招待なしで接続できるようになります。",
-      turnOffProtectionConfirm: "オフにする",
-      turnOffProtectionMessagePassword: "パスワードを知っている人は招待なしで接続できます。",
-      turnOffProtectionRelayNote: "リレー経由の招待のみは引き続きオンです。",
+      disableTitle: "アクセス制御を無効にしますか？",
+      disableMessage: "ネットワーク上の誰でも招待なしで接続できるようになります。",
+      disableRelayNote: "リレー経由の接続には引き続き招待が必要です。",
+      disableConfirm: "無効にする",
+      disableRemovePasswordMessage:
+        "ネットワーク上の誰でも招待なしで接続できるようになり、ホストのパスワードは削除されます。",
+      disabling: "無効にしています...",
       otherConnectionsTitle: "その他の接続",
       revokeDeviceTitle: "{{name}} を取り消しますか？",
       revokeDeviceMessage: "このデバイスは切断され、アクセスが失われます。",
@@ -2599,18 +2654,22 @@ export const ja: TranslationResources = {
       revokeInviteTitle: "{{name}} の招待を取り消しますか？",
       revokeInviteMessage: "招待リンクは使えなくなります。",
       revokePasswordNote: "ホストのパスワードを知っている人は引き続き接続できます。",
-      protectionError: "保護を変更できませんでした",
+      changeError: "アクセス制御を変更できませんでした",
       revokeError: "取り消せませんでした",
     },
-    protection: {
-      title: "保護をオンにする",
-      intro: "招待されたアカウントだけが接続できます。ほかのユーザーは招待があれば再接続できます。",
+    accessImpact: {
+      enableTitle: "アクセス制御を有効にする",
+      enableIntro:
+        "招待されたアカウントだけが接続できます。ほかのユーザーは招待があれば再接続できます。",
+      enableConfirm: "アクセス制御を有効にする",
+      enabling: "有効にしています...",
+      relayTitle: "リレー経由は招待を必須にする",
+      relayIntro:
+        "リレー経由の接続には招待が必要になります。LAN と Tailscale の接続は開放のままです。この操作は元に戻せません。",
+      relayConfirm: "招待を必須にする",
+      relayConfirming: "更新しています...",
       staysConnected: "接続を維持",
       disconnects: "切断される",
-      confirm: "保護をオンにする",
-      confirming: "オンにしています...",
-      introPassword:
-        "招待されたアカウントとパスワードを知っている人が接続できます。それ以外は招待またはパスワードで再接続できます。",
       clientsLoading: "接続中の端末を確認しています...",
       clientsUnavailable:
         "接続中の端末を確認できませんでした。一部の接続が切断される可能性があります。",
@@ -2629,10 +2688,16 @@ export const ja: TranslationResources = {
       hide: "パスワードを隠す",
       setInfo:
         "他のリモートデバイスは即座に切断され、このパスワードが必要になります。このデバイスは接続を維持します。",
+      setInfoAccessControl:
+        "パスワードを設定するとアクセス制御はオンのままになります。独自のアクセス権を持つデバイスは接続を維持します。その他のリモート接続は即座に切断され、パスワードか招待が必要になります。このデバイスは接続を維持します。",
       changeInfo:
         "他のリモートデバイスは即座に切断され、新しいパスワードが必要になります。このデバイスは接続を維持します。",
+      changeInfoAccessControl:
+        "独自のアクセス権を持つデバイスは接続を維持します。その他のリモート接続は即座に切断され、新しいパスワードか招待が必要になります。このデバイスは接続を維持します。",
       removeWarning:
         "ペアリングリンクまたはネットワークアクセスを持つ誰でもパスワードなしで接続できるようになります。",
+      removeWarningKeepsAccessControl:
+        "アクセス制御はオンのままです。新しいデバイスには招待が必要です。",
       fields: {
         current: "現在のパスワード",
         new: "新しいパスワード",
@@ -2765,10 +2830,20 @@ export const ja: TranslationResources = {
       description:
         "オーナーがこのホストへのアクセスを削除しました。新しい招待をオーナーに依頼してください。",
     },
-    deviceNotRecognized: {
-      title: "デバイスを認識できません",
+    deviceRevoked: {
+      title: "デバイスのアクセスが取り消されました",
       description:
-        "{{hostName}} はこのデバイスを認識できません。新しい招待をオーナーに依頼してください。",
+        "{{hostName}} はこのデバイスを受け付けなくなりました。新しい招待をオーナーに依頼してください。",
+    },
+    deviceNotVerified: {
+      title: "デバイスを確認できませんでした",
+      description:
+        "{{hostName}} はこのデバイスを確認できませんでした。新しい招待をオーナーに依頼してください。",
+    },
+    inviteUsed: {
+      title: "招待は使用済みです",
+      description:
+        "この招待はすでに使用されたか、キャンセルされています。新しい招待をオーナーに依頼してください。",
     },
     inviteExpired: {
       title: "招待の期限が切れました",
@@ -2796,6 +2871,7 @@ export const ja: TranslationResources = {
       pairLink: "招待リンクを貼り付け",
       scanQr: "QRコードをスキャン",
       checkForUpdates: "アップデートを確認",
+      openSignIn: "サインイン",
     },
     passwordSheet: {
       title: "{{hostName}} のパスワード",
@@ -2807,6 +2883,7 @@ export const ja: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "このホスト",
     hostPassword: {
       title: "{{host}} のパスワード",
       label: "ホストのパスワード",
@@ -2820,8 +2897,15 @@ export const ja: TranslationResources = {
       hostLabel: "ホスト",
       fingerprintLabel: "鍵のフィンガープリント",
       relayLabel: "リレー",
+      addressLabel: "アドレス",
       connect: "接続",
       savedHostLabel: "保存済みのホスト",
+      replaceLogin: {
+        title: "ログインを置き換えますか？",
+        description:
+          "このリンクには「{{label}}」への別のログインが含まれています。使用するとこのデバイスに保存されているログインが置き換えられ、現在のアクセス権を失う可能性があります。",
+        replace: "ログインを置き換える",
+      },
       keyChanged: {
         title: "ホストの識別情報が変わりました",
         description:
@@ -2835,6 +2919,9 @@ export const ja: TranslationResources = {
     },
     connectionMethods: {
       title: "接続を追加",
+      manual: {
+        title: "手動で接続",
+      },
       direct: {
         title: "直接接続",
         description: "ローカルネットワークまたはVPN。",
@@ -2947,7 +3034,6 @@ export const ja: TranslationResources = {
       cameraPermissionBody:
         "デーモンからのペアリングQRコードをスキャンするためにカメラへのアクセスを許可してください。",
       grantPermission: "権限を許可",
-      pairing: "ペアリング中...",
       unableToPair: "ホストをペアリングできません",
       errorTitle: "エラー",
     },
@@ -3018,7 +3104,6 @@ export const ja: TranslationResources = {
   },
   rewind: {
     tooltip: "このメッセージに巻き戻す",
-    warning: "この操作は元に戻せません",
     actions: {
       conversation: "会話を巻き戻す",
       files: "ファイルを巻き戻す",
@@ -3290,6 +3375,8 @@ export const ja: TranslationResources = {
     heldLine: "{{labels}} は保留中",
     heldLineReason: "{{labels}} は保留中: {{reason}}",
     heldTag: "保留中",
+    askedIn: "{{chat}} で質問済み",
+    askedInAnotherChat: "別のチャットで質問済み",
     heldPill_one: "保留中 {{count}} 件",
     heldPill_other: "保留中 {{count}} 件",
     heldPanelTitle: "保留中の質問",
@@ -3298,6 +3385,12 @@ export const ja: TranslationResources = {
     notLoaded: "{{label}} は読み込まれたチャットにありません",
     copyAnswers: "回答をコピー",
     copiedAnswers: "コピーしました",
+    draft: "書きかけのため、送信の対象外です。",
+    useDraft: "これを使う",
+    sentWaiting: "送信済み：「{{text}}」。エージェントを待っています。",
+    notConnected: "接続されていません。回答は保存されています。もう一度送信してください。",
+    pillNotSent_one: "未送信の回答 {{count}} 件",
+    pillNotSent_other: "未送信の回答 {{count}} 件",
   },
   board: {
     title: "ボード",
@@ -3407,7 +3500,53 @@ export const ja: TranslationResources = {
     sceneWarm: "待機させておく",
     sceneWarmHint: "ボードの外で通りを読み込み、ボードを開くとすぐ表示します",
     streetLabel: "プロジェクトの通り。対応待ち: {{asks}}。作業中: {{working}}。完了: {{ready}}",
-    streetTo: { small: "小さく", half: "半分", full: "全体" },
+    streetTo: { small: "小さく", full: "全体" },
+    wide: {
+      runStep: "手順 {{step}}/{{total}} を実行: {{what}}",
+      runOne: "実行: {{what}}",
+      asksTo: "許可の依頼: {{what}}",
+      answered: "回答済み。送信を押してください",
+      someAnswered: "{{total}} 件中 {{done}} 件回答済み",
+      bigStreet: "大きな通り",
+      streetTitle: "あなたの通り",
+      streetHint: "人か店をタップするとチャットが開きます",
+      backTo: "{{chat}} に戻る",
+      shopShut: "この店は閉まっています。動きはありません。",
+      limits: "プランの上限",
+      yourAnswers: "あなたの回答",
+      answersFor: "{{chats}}に{{answers}}。まだ何も送信していません。",
+      noAnswers: "回答はまだありません",
+      chatsCount_one: "チャット {{count}} 件",
+      chatsCount_other: "チャット {{count}} 件",
+      time: {
+        waiting: "{{time}} 待機中",
+        working: "{{time}} 作業中",
+        finished: "{{time}} 前に完了",
+        failed: "{{time}} 前に停止",
+      },
+      takeAllPicks: "推奨 {{total}} 件をすべて採用",
+      message: "メッセージ",
+      backToAsk: "質問に戻る",
+      messageNote: "通常のメッセージです。質問は開いたままです。",
+      readChat: "チャットを読む",
+      showAnswer: "回答する",
+      show: "表示",
+      answeredOne: "回答済み。まだ何も送信していません。",
+      answeredAll: "{{total}} 件すべて回答済み。まだ何も送信していません。",
+      sendWhen: "最後にまとめて、または今すぐ送信できます。",
+      lastOne: "これが最後でした。",
+      tryAgain: "もう一度試す",
+      askWhat: "何をするか聞く",
+      whatDoes: "{{command}} は何をしますか？",
+      didItMyself: "自分でやりました",
+      askFresh: "改めて聞いてもらう",
+      askFreshMessage:
+        "以前の依頼です: 「{{text}}」。まだ必要なら改めて聞いてください。不要なら取り下げてください。",
+      asksForOk: "エージェントが許可を求めています",
+      okNotSent: "回答がエージェントに届きませんでした。もう一度試してください。",
+      takeRest: "残り {{total}} 件はエージェントの推奨を採用",
+      finishedUnread: "完了・未読 {{total}} 件",
+    },
     streetTest: "20 秒テスト",
     streetTesting: "20 秒テスト中。結果は設定に出ます",
     streetRun: "20 秒テスト: {{avg}} fps · 下位 1% {{low}} · 最悪 {{worst}} ms",
@@ -3449,7 +3588,6 @@ export const ja: TranslationResources = {
     scriptEnded: "このスクリプトは終了しました。ログはチャットに残ります。",
     runCommand: "{{command}} を実行",
     runAgain: "{{command}} を再実行",
-    commandsWaitingHere: "{{commands}} の実行を待っています。",
   },
   projectPage: {
     title: "{{project}} · プロジェクトページ",
@@ -3493,8 +3631,7 @@ export const ja: TranslationResources = {
     heldReason: "保留中: {{chat}} · {{count}} · {{reason}}",
     openChat: "チャットを開く",
     answerInChat: "返信の中で質問しています。チャットを開いて回答してください。",
-    commandsWaiting:
-      "{{commands}} の実行を待っています。「あなたのやること」から実行してください。",
+    commandsWaiting: "あなた待ち: {{commands}}。「あなたのやること」から実行してください。",
     summary: "{{total}} 件中 {{answered}} 件回答済み · スキップしたものは残ります",
     send_one: "{{count}} 件の回答を送信",
     send_other: "{{count}} 件の回答を送信",
@@ -3511,6 +3648,22 @@ export const ja: TranslationResources = {
       doneFailed: "完了にできませんでした",
       runLabel: "{{command}} を実行",
       ranFailed: "{{command}} を実行、終了コード {{code}}",
+      skip: "スキップ",
+      skipLabel: "{{commands}} をスキップ",
+      skipTitle: "{{commands}} をスキップしますか？",
+      skipItemTitle: "このやることをスキップしますか？",
+      skipped: "{{commands}} をスキップ済み",
+      skipReason: "理由（任意）",
+      skipToast: "すべての端末でスキップ · チャットに通知しました",
+      skipFailed: "スキップできませんでした",
+      unsaid: "エージェントは何をするコマンドか説明していません",
+      runsOn: "{{host}} で実行",
+      needsPassword: "パスワードが必要",
+      showCommand: "コマンドを表示",
+      hideCommand: "コマンドを隠す",
+      older: "以前のもの ({{total}})",
+      daysOld: "{{total}}日前",
+      more: "他 {{total}} 件",
       waitingPill: "あなた待ち: {{commands}}",
       waitingTitle: "あなた待ち",
     },
@@ -3531,7 +3684,10 @@ export const ja: TranslationResources = {
       more_other: "ほかに {{count}} 件待機中",
       openChat: "チャットを開く ›",
       send: "送信",
+      notConnected: "接続されていません。何も送信されていません。もう一度お試しください。",
     },
+    loading: "チャットを読み込み中…",
+    hostsAway: "未接続：{{hosts}}。そのチャットは表示されていない可能性があります。",
   },
   subagents: {
     parent: {
@@ -3606,15 +3762,16 @@ export const ja: TranslationResources = {
         unsavedChanges: "未保存の変更",
         saving: "保存中...",
         saveFailed: "保存に失敗しました",
-        changedOnDisk: "ディスク上で変更されました",
+        changedOnDisk: "入力中にこのファイルが変更されました",
         vimMode: "Vim モード {{mode}}",
         cursor: "{{line}} 行、{{column}} 列",
         deletedTitle: "ファイルはディスク上から削除されました",
-        preservedDescription: "開いているコピーは保持されています。",
-        conflictDescription: "ローカルの内容は保持されています。残すバージョンを選択してください。",
-        overwrite: "上書き",
-        reload: "再読み込み",
-        reloadTitle: "ディスクから再読み込みしますか？",
+        preservedDescription: "コピーは残っています。もう一度保存するとファイルが元に戻ります。",
+        conflictDescription:
+          "入力した内容はまだ保存されていません。違いを確認して、どちらかを選んでください。",
+        overwrite: "自分の内容を残す",
+        reload: "エージェントの内容を使う",
+        reloadTitle: "エージェントの内容を使いますか？",
         live: {
           addRow: "行",
           addColumn: "列",
@@ -3640,7 +3797,11 @@ export const ja: TranslationResources = {
             hide: "キーボードを隠す",
           },
         },
-        reloadMessage: "ローカルの変更は失われます。",
+        reloadMessage: "入力した内容は失われます。",
+        compare: "違いを見る",
+        compareTitle: "違い",
+        compareLegend: "赤が自分の内容、緑がエージェントの書いた内容です。",
+        saveAgain: "もう一度保存",
       },
     },
     files: {
@@ -3681,6 +3842,10 @@ export const ja: TranslationResources = {
     sentByAnotherAgent: "別のエージェントから送信",
     showMore: "もっと見る",
     showLess: "折りたたむ",
+    messages: {
+      one: "メッセージ{{count}}件",
+      other: "メッセージ{{count}}件",
+    },
   },
   toolCallGroup: {
     thought: "思考",
@@ -3709,6 +3874,12 @@ export const ja: TranslationResources = {
       other: "Paseoを{{count}}回呼び出し",
     },
     and: "および",
+    state: {
+      running: "実行中",
+      completed: "完了",
+      failed: "失敗",
+      canceled: "停止",
+    },
   },
   renameModal: {
     rename: "名前を変更",
@@ -3849,6 +4020,8 @@ export const ja: TranslationResources = {
     hide: "隠す",
     thisChat: "このチャット",
     closeTopic: "トピックを閉じる",
+    topicClosed: "トピックを閉じました",
+    undoClose: "元に戻す",
     newTopic: "新しいトピック",
     meta: {
       new: "新しいトピックは {{chat}} のコピーに質問します。コピーは読むだけで、何も変更しません。",
@@ -4038,6 +4211,33 @@ export const ja: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "上限の 1% で使える金額",
+      ranges: {
+        "6h": "6 時間",
+        "24h": "24 時間",
+        "7d": "7 日",
+      },
+      more: "その前の 7 日間より {{percent}}% 多い",
+      less: "その前の 7 日間より {{percent}}% 少ない",
+      same: "その前の 7 日間と同じ",
+      noChange: "その前の 7 日間と比べるにはデータが足りません",
+      perPoint: "1% あたりの $",
+      agents: "実行中のエージェント",
+      spent: "使った金額",
+      used: "使った上限",
+      left: "残りの上限",
+      steps_one: "{{count}} 段階",
+      steps_other: "{{count}} 段階",
+      tapHint: "棒をタップ",
+      empty: "この期間に上限は 1% も増えていません。",
+      unrecorded: "一部の使用は記録されていません",
+      unknownLogin: "{{limit}} の使用のうち {{amount}} はログインが不明なため、含まれていません。",
+      note: "週の上限を、ログインごとに表示します。これは推定値です。1 日だけでは大きくずれることがあるので、週どうしで比べてください。実行中のエージェントは全ログインの合計です。{{plan}} アプリや他の人など、これらのマシンの外で同じログインを使うと棒は低くなります。",
+      needsLogins:
+        "{{host}} の使用データには、{{limit}} をどのログインで使ったかがまだありません。新しいデータが必要です。",
+      needsUpdate: "上限の 1% で使える金額を見るには {{host}} の Paseo を更新してください。",
+    },
     title: "エージェント使用量",
     tabs: {
       agents: "エージェント",
@@ -4123,6 +4323,7 @@ export const ja: TranslationResources = {
     thisChat: "このチャット",
     workspace: "ワークスペース",
     tabsAndTools: "タブとツール",
+    find: "このチャット内を検索",
   },
   hiddenChats: {
     hide: "エージェントから隠す",
@@ -4141,6 +4342,8 @@ export const ja: TranslationResources = {
     newChatSwitch: "エージェントから非表示",
     newChatSwitchHint: "エージェントは一覧表示、閲覧、メッセージ送信ができません。",
     draftsFailed: "待機中のメッセージをこのチャットに追加できませんでした: {{message}}",
+    relayedBy: "非表示のチャット {{name}} から送信",
+    relayedByUnknown: "非表示のチャットから送信",
   },
   spend: {
     title: "支出",
@@ -4164,9 +4367,13 @@ export const ja: TranslationResources = {
     pausedToast: "このターンの後に一時停止します",
     resumedToast: "再開しました",
     paused: "一時停止中",
+    onHold: "保留",
+    onHoldToast: "このターンの後に保留します",
+    onHoldRemoteToast: "このターンの後に保留します。他のホストのサブエージェントは動き続けます。",
     push: {
       open: "開く",
       pause: "一時停止",
+      hold: "保留にする",
     },
     mute: {
       label: "支出警告をミュート",
@@ -4378,6 +4585,7 @@ export const ja: TranslationResources = {
         local: "ローカル",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "ボイスモードと同じ",
       },
       voice: "ボイス",
@@ -4471,6 +4679,17 @@ export const ja: TranslationResources = {
         missingKey: "API キーがありません",
         baseUrl: "ベース URL",
         baseUrlHint: "OpenAI 互換サーバー用です。OpenAI を使う場合は空欄のままにします。",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral がクラウドで英語かベトナム語を聞き取ります。失敗したり応答が遅すぎたりした場合は、そのターンをローカルモデルが聞き取ります。想定する追加の単語は config.json の keyterms に書きます。",
+        sttMissingKeyHint:
+          "ホストの環境に MISTRAL_VIBE_API_KEY を設定してください。それまではローカルモデルが聞き取ります。",
+        ttsHint:
+          "Mistral Voxtral がクラウドで読み上げます。1 つの声がすべての言語を読みます。失敗したり応答が遅すぎたりする場合は、ローカルの声が代わりに読み上げます。",
+        ttsMissingKeyHint:
+          "ホストの環境に MISTRAL_VIBE_API_KEY を設定してください。それまではローカルの声が読み上げます。",
       },
       elevenlabs: {
         hint: "ElevenLabs の API キーは、ホストの環境変数 ELEVENLABS_API_KEY（OpenRouter 経由の場合は OPENROUTER_API_KEY）から読み込まれます。ElevenLabs に接続できない場合は、ローカル音声が読み上げます。",
@@ -5039,6 +5258,7 @@ export const ja: TranslationResources = {
         moveTabRight: "タブを右に移動",
         moveTabUp: "タブを上に移動",
         moveTabDown: "タブを下に移動",
+        toggleMaximizePane: "ペインの最大化を切り替え",
         closePane: "ペインを閉じる",
         newTerminal: "新しいターミナル",
         searchFiles: "ファイルを検索",
@@ -5274,7 +5494,7 @@ export const ja: TranslationResources = {
         unavailable: "エージェントを管理するにはこのホストに接続してください",
         resumeOnStartup: {
           title: "再起動後にエージェントを再開",
-          info: "ホストの停止時に作業中だったエージェントを開き直し、再開メッセージを送信します。通常の再起動とクラッシュの両方に適用されます。",
+          info: "ホストの停止時に作業中だったエージェントを開き直し、再開メッセージを送信します。通常の再起動とクラッシュの両方に適用されます。\n\n初期設定はオンです。オフにすると、メッセージを送るまでエージェントは止まったままです。",
           hint: "中断された作業を自動的に続行します。",
           prompt: "再開メッセージ",
           edit: "編集",
@@ -5406,8 +5626,6 @@ export const ja: TranslationResources = {
           hint: "デーモンプロセスを再起動します。アプリは自動的に再接続します",
           confirm: "再起動",
           confirmTitle: "{{name}}を再起動",
-          confirmMessage:
-            "これによりデーモンが再起動されます。実行中のエージェントは継続し、アプリは自動的に再接続します。",
           restarting: "再起動中...",
           unableToReconnectTitle: "再接続できません",
           unableToReconnectMessage:
@@ -5423,8 +5641,6 @@ export const ja: TranslationResources = {
             "再起動リクエストの送信に失敗しました。Paseoは自動的に再接続します。ホストがオンラインになったら再試行してください。",
           closeTerminals: "再起動してターミナルを閉じる",
           closeTerminalsHint: "再起動し、このホストのすべてのターミナルも閉じます。",
-          closeTerminalsConfirmMessage:
-            "デーモンを再起動し、すべてのターミナルを閉じます。ターミナルで実行中のプログラムは終了します。アプリは自動的に再接続します。",
           dialogFailedMessage: "再起動確認ダイアログを開けませんでした。",
         },
         update: {
@@ -5434,8 +5650,7 @@ export const ja: TranslationResources = {
           hint: "デーモンを最新バージョンに更新して再起動します",
           confirm: "更新",
           confirmTitle: "{{name}}を更新",
-          confirmMessage:
-            "これによりデーモンが最新バージョンに更新され、再起動されます。実行中のエージェントは一時的に中断されます。",
+          confirmMessage: "これによりデーモンが最新バージョンに更新され、再起動されます。",
           updating: "更新中...",
           phaseStarting: "更新を準備中...",
           phaseDownloading: "パッケージをダウンロード中...",
@@ -5468,6 +5683,12 @@ export const ja: TranslationResources = {
           errorMessage: "ホストを削除できません",
           localErrorMessage: "localhost接続を削除できません",
         },
+        leave: {
+          title: "ホストから退出",
+          hint: "このデバイスのアクセス権を取り消し、保存された接続を削除します",
+          confirmMessage:
+            "{{name}}から退出しますか？このデバイスのアクセス権が取り消され、保存された接続が削除されます。",
+        },
       },
     },
     providers: {
@@ -5496,6 +5717,46 @@ export const ja: TranslationResources = {
       loading: "読み込み中...",
       addErrorTitle: "プロバイダーを追加できません",
       updateErrorTitle: "プロバイダーを更新できません",
+      instance: {
+        saveField: "{{label}}を保存",
+        clear: "消去",
+        clearField: "{{label}}を消去",
+        secretSaved: "保存済み",
+        notSet: "未設定",
+        settings: "設定",
+        name: "名前",
+        description: "説明",
+        optional: "任意",
+        namePlaceholder: "例: {{baseLabel}} (仕事用)",
+        defaultMode: "既定",
+        managedMode: "管理対象",
+        customMode: "カスタム",
+        managedHint: "Paseo がこのフォルダーを管理し、プロバイダーの削除時に削除します。",
+        folderPath: "フォルダーのパス",
+        copyField: "{{label}}をコピー",
+        customHint: "Paseo の管理フォルダーの外にあるフォルダーは残ります。",
+        removeDirectory:
+          "プロバイダー、保存済みのキー、Paseo がこのプロバイダー用に管理するフォルダーを削除します。他のフォルダーは残ります。",
+        signInTitle: "ターミナルからサインイン",
+        command: "コマンド",
+        copySignInCommand: "サインインコマンドをコピー",
+        duplicate: "複製",
+        duplicateHint: "独自の設定とサインインを持つもう 1 つのコピー",
+        duplicateProvider: "プロバイダーを複製",
+        base: "プロバイダー",
+        create: "作成",
+        advanced: "詳細設定",
+        advancedHint: "config.json の値",
+        launchCommand: "起動コマンド",
+        defaultValue: "デフォルト",
+        environment: "環境変数",
+        none: "なし",
+        copyLabel: "コピーを作成",
+        secretRequiredTitle: "{{field}}が必要です",
+        secretRequiredDescription: "下の設定で{{field}}を入力すると、セットアップが完了します。",
+        removeHintWithoutFolder: "保存したキーと一緒に削除します",
+        removeMessageWithoutFolder: "プロバイダーと保存したキーを削除します。元に戻せません。",
+      },
       actions: {
         menu: "{{name}} actions",
         remove: "Remove provider",
@@ -5704,6 +5965,25 @@ export const ja: TranslationResources = {
     notSaved: "未保存",
     stillSaving: "「{{name}}」はまだ保存中です。チャットが保存されたらアーカイブされます。",
     failedToast: "「{{name}}」は保存されませんでした: {{reason}}。そのまま残ります。",
+    introHandover: "まだ未完了の作業があります:",
+    whoTakesOver: "誰が引き継ぎますか?",
+    handoverWakes: "保留中です。引き継ぐと、先にこのチャットとサブエージェントを再開します。",
+    takerCheckFailed: "引き継ぎ先を確認できませんでした: {{reason}}",
+    freshChat: "新しいチャット",
+    freshChatWhy: "同じモデルとフォルダーの新しいチャット",
+    moreItems: "ほか {{count}} 件",
+    noteHandover: "新しい担当がすべて受け取ったと確認してから閉じます。",
+    noteHandoverAndSave:
+      "メインエージェントは、新しい担当がすべて受け取ったと確認してから閉じます。ほかのチャットは先に保存します。",
+    noteCleanNow: "未完了のない {{count}} 件は今すぐアーカイブされます。",
+    handOver: "引き継いでアーカイブ",
+    handingOver: "引き継ぎ中…",
+    notHandedOver: "引き継ぎ失敗",
+    handedOver: "引き継ぎ済み",
+    stillHandingOver:
+      "「{{name}}」はまだ引き継ぎ中です。相手のチャットがすべて受け取ったらアーカイブされます。",
+    notHandedOverToast: "「{{name}}」は引き継がれませんでした: {{reason}}。そのまま残ります。",
+    handedOverToast: "「{{name}}」は引き継がれましたが、残ります: {{reason}}。",
   },
   workspaceSwitcher: {
     title: "最近のワークスペース",
@@ -5724,4 +6004,5 @@ export const ja: TranslationResources = {
     retry: "再試行",
   },
   mcpServer: mcpServer.ja,
+  consequences: consequences.ja,
 } as const;

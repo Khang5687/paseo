@@ -8,12 +8,42 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
-import { CopyAnswersButton } from "@/questions/copy-answers-button";
+import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
-import { chatLabel, type AnswerFor, type NeedsYouChat } from "./model";
+import { firstAndMore } from "./command-steps";
+import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
 import { useSendEveryChat } from "./send-every-chat";
+import { useChatListState } from "./use-needs-you";
+
+/**
+ * What the list says about itself: "Loading" until every host sent its chats, which hosts are
+ * away, and "Nothing is waiting" only when that is known to be true (`empty`: nothing to show).
+ */
+export function ChatListNotice({ empty }: { empty: boolean }): ReactElement | null {
+  const { t } = useTranslation();
+  const { whenEmpty, away } = useChatListState();
+  return (
+    <>
+      {empty && whenEmpty === "loading" ? (
+        <Text style={styles.notice} testID="needs-you-loading">
+          {t("needsYou.loading")}
+        </Text>
+      ) : null}
+      {away.length > 0 ? (
+        <Text style={styles.notice} testID="needs-you-away">
+          {t("needsYou.hostsAway", { hosts: away.join(", ") })}
+        </Text>
+      ) : null}
+      {empty && whenEmpty === "nothingWaits" ? (
+        <Text style={styles.notice} testID="needs-you-empty">
+          {t("needsYou.empty")}
+        </Text>
+      ) : null}
+    </>
+  );
+}
 
 /**
  * One waiting chat with the cards to answer it: on the Needs you page and in the Watch column.
@@ -32,8 +62,8 @@ export function NeedsYouChatSection({
   const { t } = useTranslation();
   const client = useHostRuntimeClient(chat.serverId);
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
-  }, [chat.serverId, chat.workspaceId]);
+    navigateToWorkspace(openChatInput(chat));
+  }, [chat]);
   const answerable =
     chat.questionGroups.length > 0 ||
     chat.permissions.length > 0 ||
@@ -88,9 +118,9 @@ export function NeedsYouChatSection({
       {chat.permissions.map((permission) => (
         <PermissionRequestCard key={permission.key} permission={permission} client={client} />
       ))}
-      {chat.waitingCommands.length > 0 ? (
+      {chat.waitingCommandNames ? (
         <Text style={styles.sectionMeta} testID={`needs-you-commands-${chat.workspaceId}`}>
-          {t("needsYou.commandsWaiting", { commands: chat.waitingCommands.join(", ") })}
+          {t("needsYou.commandsWaiting", { commands: firstAndMore(t, chat.waitingCommandNames) })}
         </Text>
       ) : null}
       {answerable ? null : <Text style={styles.sectionMeta}>{t("needsYou.answerInChat")}</Text>}
@@ -140,28 +170,16 @@ export function NeedsYouFooter({
   const getCopyText = useCallback(() => copyAnswersText(chats, answerFor), [answerFor, chats]);
 
   return (
-    <View style={footerStyle}>
-      <Text style={styles.footerText} testID="needs-you-summary">
-        {t("needsYou.summary", { answered, total })}
-      </Text>
-      <View style={styles.footerActions}>
-        <CopyAnswersButton
-          getText={getCopyText}
-          disabled={answered === 0}
-          testID="needs-you-copy"
-        />
-        <Button
-          variant="default"
-          size="sm"
-          disabled={answered === 0}
-          loading={sending}
-          onPress={handleSend}
-          testID="needs-you-send"
-        >
-          {t("needsYou.send", { count: answered })}
-        </Button>
-      </View>
-    </View>
+    <AnswersFooter
+      summary={t("needsYou.summary", { answered, total })}
+      sendLabel={t("needsYou.send", { count: answered })}
+      getCopyText={getCopyText}
+      answered={answered}
+      sending={sending}
+      onSend={handleSend}
+      style={footerStyle}
+      ids="needs-you"
+    />
   );
 }
 
@@ -185,6 +203,10 @@ function copyAnswersText(chats: readonly NeedsYouChat[], answerFor: AnswerFor): 
 }
 
 const styles = StyleSheet.create((theme) => ({
+  notice: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.sm,
+  },
   section: {
     gap: theme.spacing[2],
   },
@@ -210,10 +232,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
     paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingVertical: theme.spacing[3],
     borderTopWidth: 1,
@@ -222,15 +240,5 @@ const styles = StyleSheet.create((theme) => ({
   },
   footerInColumn: {
     paddingHorizontal: theme.spacing[3],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  footerText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
 }));

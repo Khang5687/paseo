@@ -8,5 +8,5 @@
     "packages/app/src/skins/image-limits.test.ts",
     "packages/app/src/send-to/model.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/settings-i18n.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/settings.spec.ts"]
 }

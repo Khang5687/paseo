@@ -229,8 +229,12 @@ function appendNewFileRows(candidate: {
   bodyTop: number;
   gutterWidth: number;
 }): FileRowsResult {
-  if (candidate.file.status === "binary" || candidate.file.status === "too_large") {
-    const height = candidate.input.typography.lineHeight + 24;
+  const statusLabel = fileStatusLabel(candidate.file, candidate.input.labels);
+  if (statusLabel !== null) {
+    const height = Math.max(
+      candidate.input.typography.lineHeight + 24,
+      arrivingHeight(candidate.file, candidate.input),
+    );
     candidate.rows.push({
       kind: "status",
       index: candidate.rows.length,
@@ -238,10 +242,7 @@ function appendNewFileRows(candidate: {
       path: candidate.file.path,
       top: candidate.bodyTop,
       height,
-      label:
-        candidate.file.status === "binary"
-          ? candidate.input.labels.binary
-          : candidate.input.labels.tooLarge,
+      label: statusLabel,
     });
     return {
       bottom: candidate.bodyTop + height + DIFF_BODY_BORDER_HEIGHT,
@@ -302,6 +303,41 @@ function appendNewFileRows(candidate: {
     top += height;
   }
   return { bottom: top + DIFF_BODY_BORDER_HEIGHT, maximumHorizontalOverflow };
+}
+
+const PICTURE_PATH = /\.(?:avif|bmp|gif|heic|ico|jpe?g|png|webp)$/i;
+
+/** What stands in for the lines of a file that has none to show, or null when it has them. */
+export function fileStatusLabel(
+  file: BuildDiffDocumentModelInput["files"][number],
+  labels: BuildDiffDocumentModelInput["labels"],
+): string | null {
+  if (file.isArriving) return labels.arriving;
+  if (file.status === "binary") {
+    return PICTURE_PATH.test(file.path) && !file.isDeleted ? labels.picture : labels.binary;
+  }
+  if (file.status === "too_large") return labels.tooLarge;
+  if (file.hunks.length > 0) return null;
+  if (file.oldPath) return `${labels.movedFrom} ${file.oldPath}`;
+  if (file.isNew) return labels.emptyAdded;
+  if (file.isDeleted) return labels.emptyDeleted;
+  return labels.noLines;
+}
+
+/**
+ * About as high as the lines still to come. One line for each file would put every header of a long
+ * list on screen at once, and each of them costs a canvas on a phone.
+ */
+function arrivingHeight(
+  file: BuildDiffDocumentModelInput["files"][number],
+  input: BuildDiffDocumentModelInput,
+): number {
+  if (!file.isArriving) return 0;
+  const lines =
+    input.layout === "split"
+      ? Math.max(file.additions, file.deletions)
+      : file.additions + file.deletions;
+  return lines * input.typography.lineHeight;
 }
 
 function materializeCells(
@@ -949,6 +985,26 @@ export function resolveRelayoutScrollTop(
   }
   const anchor = captureScrollAnchor(previous, scrollTop);
   return anchor ? resolveScrollAnchor(next, anchor) : scrollTop;
+}
+
+/** A place to bring into view that files still arriving can push away. */
+export type DiffScrollTarget = { offset: number } | { path: string };
+
+/**
+ * Where `target` is now, and whether any arrival can still move it. Null while a file above a
+ * saved offset has yet to arrive, because the offset was measured with that file in place.
+ */
+export function resolveScrollTarget(
+  model: DiffDocumentModel,
+  target: DiffScrollTarget,
+): { scrollTop: number; isSettled: boolean } | null {
+  const arriving = model.files.filter((file) => file.file.isArriving && !file.isCollapsed);
+  if ("offset" in target) {
+    if (arriving.some((file) => file.top <= target.offset)) return null;
+    return { scrollTop: target.offset, isSettled: true };
+  }
+  const file = model.files.find((candidate) => candidate.path === target.path);
+  return file ? { scrollTop: file.top, isSettled: arriving.length === 0 } : null;
 }
 
 export function shouldApplyRelayoutScroll(

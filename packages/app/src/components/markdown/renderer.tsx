@@ -41,7 +41,7 @@ import {
   type LinkMenuWorkspace,
 } from "./link-menu";
 import { WEB_RENDERERS } from "./renderers";
-import { createMarkdownStyles } from "./styles";
+import { createMarkdownStyles, IMAGE_BOX_HEIGHT } from "./styles";
 import { PENDING_MARKDOWN_IMAGE, type MarkdownDestinations } from "./source";
 import {
   createStreamingMarkdownSplitter,
@@ -56,6 +56,7 @@ import {
 } from "./images";
 import { useChatNoteContextMenuItems } from "@/chat-notes/context";
 import { useMarkdownOccurrenceContext } from "./occurrence-context";
+import { MarkdownImageSizesContext } from "./image-sizes";
 
 import { CodeFence, isRunnableShellFence, isRunnableTaggedShellFence } from "@/code-run/fence";
 import { useCodeRunScope } from "@/code-run/scope";
@@ -155,6 +156,34 @@ function withFindMarkStyle(
       },
     };
   };
+}
+
+/**
+ * The style that lets the native library fit each picture's box to the size in its file. Until then,
+ * or when a size is not known, the fixed box holds the place, so nothing moves when it loads.
+ */
+function withMeasuredPictures(
+  base: (theme: Theme) => MarkdownStyleProps,
+): (theme: Theme) => MarkdownStyleProps {
+  return (theme) => {
+    const style = base(theme);
+    const image = { ...style.markdownStyle.image, maxHeight: IMAGE_BOX_HEIGHT };
+    return { ...style, markdownStyle: { ...style.markdownStyle, image } };
+  };
+}
+
+function useTextStyle(
+  base: (theme: Theme) => MarkdownStyleProps,
+  {
+    fitPictures,
+    marked,
+    markOpacity,
+  }: { fitPictures: boolean; marked: boolean; markOpacity: number },
+) {
+  return useMemo(() => {
+    const style = fitPictures ? withMeasuredPictures(base) : base;
+    return marked ? withFindMarkStyle(style, markOpacity) : style;
+  }, [base, fitPictures, marked, markOpacity]);
 }
 
 export interface MarkdownRendererProps extends MarkdownImageContext {
@@ -263,7 +292,7 @@ type ReadMarkdownLink =
   | { kind: "source"; source: AssistantFileLinkSource }
   | { kind: "inert" };
 
-/** The text view, with the long press its menu needs on native. */
+/** The text view, with the link menu's native gestures. */
 function MarkdownText({
   onSavedCopyLongPress,
   ...props
@@ -272,16 +301,16 @@ function MarkdownText({
   /** Handles a long press for a link with a saved copy; false leaves it to the link menu. */
   onSavedCopyLongPress?: (event: LinkLongPressEvent) => boolean;
 }) {
-  const longPress = useLinkMenuLongPress(props.markdown);
+  const linkMenuGestures = useLinkMenuLongPress(props.markdown);
   const onLinkLongPress = useStableEvent((event: LinkLongPressEvent) => {
     if (onSavedCopyLongPress?.(event)) return;
-    longPress?.onLinkLongPress(event);
+    linkMenuGestures?.onLinkLongPress(event);
   });
   return (
     <ThemedMarkdown
       {...props}
-      onTouchStart={longPress?.onTouchStart}
-      onLinkLongPress={longPress ? onLinkLongPress : undefined}
+      {...linkMenuGestures}
+      onLinkLongPress={linkMenuGestures ? onLinkLongPress : undefined}
     />
   );
 }
@@ -354,17 +383,18 @@ const MarkdownPart = memo(function MarkdownPart({
     if (!streaming || preStabilized) return text;
     return (stabilizerRef.current ??= createStreamingMarkdownStabilizer()).stabilize(text);
   }, [streaming, preStabilized, text]);
-  const { markdown, imageSources, linkRecognition, linkSource } = useMarkdownSource(
-    stabilizedText,
-    resolveHostImageContext(destinations, imageContext, environment),
-    {
-      commandNames: commandHints?.names,
-      forgeReferencePattern: activeForgeShorthand?.pattern,
-      destinations,
-    },
-    imageOccurrence,
-    { ephemeral: ephemeralOccurrence },
-  );
+  const { markdown, imageSources, imageSizes, measuredPictures, linkRecognition, linkSource } =
+    useMarkdownSource(
+      stabilizedText,
+      resolveHostImageContext(destinations, imageContext, environment),
+      {
+        commandNames: commandHints?.names,
+        forgeReferencePattern: activeForgeShorthand?.pattern,
+        destinations,
+      },
+      imageOccurrence,
+      { ephemeral: ephemeralOccurrence, streaming },
+    );
   const markText = findMark?.text ?? null;
   const markOpacity = findMark?.opacity ?? 0;
   const shownMarkdown = useMemo(
@@ -493,50 +523,54 @@ const MarkdownPart = memo(function MarkdownPart({
     });
   }, [shownMarkdown, canRun]);
   const baseStyle = pickMarkdownStyle({ compact, muted, isCompactLayout });
-  const textStyle = useMemo(
-    () => (marked ? withFindMarkStyle(baseStyle, markOpacity) : baseStyle),
-    [baseStyle, marked, markOpacity],
-  );
+  const textStyle = useTextStyle(baseStyle, {
+    fitPictures: measuredPictures,
+    marked,
+    markOpacity,
+  });
   return (
     <MarkdownStreamingContext.Provider value={streaming}>
-      <LinkMenu describeLink={describeLink}>
-        <MarkdownBlockStack imageSources={imageSources}>
-          {segments.map((segment) => {
-            const key = `${segment.kind}:${segment.id}`;
-            if (segment.kind === "mermaid") return <MermaidFence key={key} code={segment.source} />;
-            if (segment.kind === "shell")
+      <MarkdownImageSizesContext.Provider value={imageSizes}>
+        <LinkMenu describeLink={describeLink}>
+          <MarkdownBlockStack imageSources={imageSources}>
+            {segments.map((segment) => {
+              const key = `${segment.kind}:${segment.id}`;
+              if (segment.kind === "mermaid")
+                return <MermaidFence key={key} code={segment.source} />;
+              if (segment.kind === "shell")
+                return (
+                  <CodeFence
+                    key={key}
+                    code={segment.source}
+                    language={segment.language}
+                    meta={segment.meta}
+                  />
+                );
               return (
-                <CodeFence
+                <MarkdownText
                   key={key}
-                  code={segment.source}
-                  language={segment.language}
-                  meta={segment.meta}
+                  markdown={segment.source}
+                  uniProps={textStyle}
+                  flavor="github"
+                  selectable={selectable}
+                  md4cFlags={pickMd4cFlags(softBreaks, marked)}
+                  linkRecognition={linkRecognition}
+                  enableTaskListItemToggle={false}
+                  enableLinkPreview={false}
+                  enableBlockContextMenu={false}
+                  contextMenuItems={contextMenuItems}
+                  // JS reveal owns pacing; native fade animation is a separate experiment.
+                  streamingAnimation={false}
+                  onLinkPress={pressLink}
+                  onSavedCopyLongPress={isNative ? longPressLink : undefined}
+                  onImagePress={pressImage}
+                  renderers={isWeb ? WEB_RENDERERS : undefined}
                 />
               );
-            return (
-              <MarkdownText
-                key={key}
-                markdown={segment.source}
-                uniProps={textStyle}
-                flavor="github"
-                selectable={selectable}
-                md4cFlags={pickMd4cFlags(softBreaks, marked)}
-                linkRecognition={linkRecognition}
-                enableTaskListItemToggle={false}
-                enableLinkPreview={false}
-                enableBlockContextMenu={false}
-                contextMenuItems={contextMenuItems}
-                // JS reveal owns pacing; native fade animation is a separate experiment.
-                streamingAnimation={false}
-                onLinkPress={pressLink}
-                onSavedCopyLongPress={isNative ? longPressLink : undefined}
-                onImagePress={pressImage}
-                renderers={isWeb ? WEB_RENDERERS : undefined}
-              />
-            );
-          })}
-        </MarkdownBlockStack>
-      </LinkMenu>
+            })}
+          </MarkdownBlockStack>
+        </LinkMenu>
+      </MarkdownImageSizesContext.Provider>
       {image ? (
         <AttachmentLightbox
           source={image}

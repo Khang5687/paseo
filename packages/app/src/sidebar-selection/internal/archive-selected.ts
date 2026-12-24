@@ -138,7 +138,8 @@ function groupByHost(
 
 /**
  * The workspaces the bulk archive goes on with, or null to stop. A failed save is archived without
- * asking again; a workspace you chose to save is its host's to archive from here on.
+ * asking again, a failed handover is not; a workspace you chose to save is its host's to archive
+ * from here on.
  */
 async function askSaveBeforeArchiveForSelection(input: {
   resolved: readonly ResolvedWorkspaceTarget[];
@@ -147,7 +148,9 @@ async function askSaveBeforeArchiveForSelection(input: {
 }): Promise<ResolvedWorkspaceTarget[] | null> {
   const { resolved, toast, deps } = input;
   const askable = resolved.filter(
-    ({ entry }) => !entry.archiveSaveStatus && deps.supportsSaveBeforeArchive(entry.serverId),
+    ({ entry }) =>
+      (!entry.archiveSaveStatus || entry.archiveHandoverDone != null) &&
+      deps.supportsSaveBeforeArchive(entry.serverId),
   );
   const open = new Map<ResolvedWorkspaceTarget, WorkspaceOpenWorkChat[]>();
   try {
@@ -179,9 +182,13 @@ async function askSaveBeforeArchiveForSelection(input: {
 
   try {
     await Promise.all(
-      [...groupByHost([...open.keys()]).values()].map((items) =>
-        items[0]!.client.saveAndArchiveWorkspaces(items.map(({ entry }) => entry.workspaceId)),
-      ),
+      [...groupByHost([...open.keys()]).values()].map((items) => {
+        const agentIds = new Set(items.flatMap((item) => open.get(item)!.map((c) => c.agentId)));
+        return items[0]!.client.saveAndArchiveWorkspaces(
+          items.map(({ entry }) => entry.workspaceId),
+          choice.handovers.filter(({ agentId }) => agentIds.has(agentId)),
+        );
+      }),
     );
   } catch (error) {
     toast.error(

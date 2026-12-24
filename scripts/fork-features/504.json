@@ -1,0 +1,28 @@
+{
+  "pr": 504,
+  "title": "fix(app): keep work safe in Changes, the file editor and the branch menu",
+  "tests": [
+    "packages/app/src/file-panels/file/daemon-session.test.ts",
+    "packages/app/src/file-panels/file/handle.test.ts",
+    "packages/app/src/file-panels/source/editor/model.test.ts",
+    "packages/app/src/git/actions-split-button.browser.test.tsx",
+    "packages/app/src/git/branch-switcher-operations.test.ts",
+    "packages/app/src/git/diff-document/model.test.ts",
+    "packages/app/src/git/diff-document/surface.web.browser.test.tsx",
+    "packages/app/src/git/file-header-presentation.test.ts",
+    "packages/app/src/git/policy.test.ts",
+    "packages/app/src/git/working-diff-comparison/state.test.ts",
+    "packages/app/src/i18n/resources.test.ts",
+    "packages/app/src/review/comment-sheet.browser.test.tsx",
+    "packages/app/src/review/editor/index.test.ts",
+    "packages/app/src/workspace-tabs/close/internal/command.test.ts",
+    "packages/server/src/server/session.test.ts",
+    "packages/server/src/utils/checkout-git.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/changes-pane.spec.ts",
+    "packages/app/e2e/browser/compact-git-actions-menu.spec.ts",
+    "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
+    "packages/app/e2e/browser/file-editing.spec.ts"
+  ]
+}

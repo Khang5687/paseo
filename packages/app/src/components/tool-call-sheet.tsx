@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useCallback, useMemo } from "react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { BottomSheetScrollView } from "@gorhom/bottom-sheet";
-import type { ToolCallDetail, McpToolIdentity } from "@getpaseo/protocol/agent-types";
 import {
   IsolatedBottomSheetModal,
   type ContextBridge,
@@ -10,28 +10,22 @@ import {
 } from "@/components/ui/isolated-bottom-sheet-modal";
 import {
   SheetBottomInset,
+  SheetHeaderSubtitle,
   SheetHeaderView,
   type SheetHeader,
 } from "@/components/adaptive-modal-sheet";
 import { ICON_SIZE } from "@/styles/theme";
-import type { ToolCallIconComponent } from "@/utils/tool-call-icon";
+import { type CallDescription, type OpenCall, readOpenCall } from "@/tool-calls/open-call";
+import { buildToolCallPresentation } from "@/tool-calls/presentation";
+import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
+import type { StreamItem } from "@/types/stream";
+import { resolveToolCallIcon, type ToolCallIconComponent } from "@/utils/tool-call-icon";
 import { ToolCallDetailsContent } from "./tool-call-details";
 
 // ----- Types -----
 
-export interface ToolCallSheetData {
-  toolName: string;
-  mcp?: McpToolIdentity;
-  displayName: string;
-  summary?: string;
-  detail?: ToolCallDetail;
-  errorText?: string;
-  icon: ToolCallIconComponent;
-  showLoadingSkeleton?: boolean;
-}
-
 interface ToolCallSheetContextValue {
-  openToolCall: (data: ToolCallSheetData) => void;
+  openToolCall: (call: OpenCall) => void;
   closeToolCall: () => void;
 }
 
@@ -84,17 +78,26 @@ export const ToolCallSheetModal = withUnistyles(IsolatedBottomSheetModal, (theme
 // ----- Provider Component -----
 
 interface ToolCallSheetProviderProps {
+  /** The loaded timeline. An open sheet follows its call here. */
+  tail?: readonly StreamItem[];
+  head?: readonly StreamItem[];
   children: ReactNode;
 }
 
-export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) {
-  const [sheetData, setSheetData] = React.useState<ToolCallSheetData | null>(null);
+const NO_ITEMS: readonly StreamItem[] = [];
+
+export function ToolCallSheetProvider({
+  tail = NO_ITEMS,
+  head = NO_ITEMS,
+  children,
+}: ToolCallSheetProviderProps) {
+  const [openCall, setOpenCall] = React.useState<OpenCall | null>(null);
   const [isSheetOpen, setIsSheetOpen] = React.useState(false);
 
   const snapPoints = useMemo(() => ["60%", "95%"], []);
 
-  const openToolCall = useCallback((data: ToolCallSheetData) => {
-    setSheetData(data);
+  const openToolCall = useCallback((call: OpenCall) => {
+    setOpenCall(call);
     setIsSheetOpen(true);
   }, []);
 
@@ -113,7 +116,7 @@ export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) 
 
   const handleToolCallSheetDismiss = useCallback(() => {
     handleSheetDismiss();
-    setSheetData(null);
+    setOpenCall(null);
   }, [handleSheetDismiss]);
 
   const contextValue = useMemo(
@@ -135,7 +138,14 @@ export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) 
         backdropOpacity={0.5}
         enablePanDownToClose
       >
-        {sheetData && <ToolCallSheetContent data={sheetData} onClose={closeToolCall} />}
+        {openCall && (
+          <ToolCallSheetContent
+            call={readOpenCall(openCall, tail, head)}
+            cwd={openCall.cwd}
+            serverId={openCall.serverId}
+            onClose={closeToolCall}
+          />
+        )}
       </ToolCallSheetModal>
     </ToolCallSheetContext.Provider>
   );
@@ -144,26 +154,43 @@ export function ToolCallSheetProvider({ children }: ToolCallSheetProviderProps) 
 // ----- Sheet Content Component -----
 
 interface ToolCallSheetContentProps {
-  data: ToolCallSheetData;
+  call: CallDescription;
+  cwd: string | undefined;
+  serverId: string | undefined;
   onClose: () => void;
 }
 
-function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
-  const {
+const STATE_LABEL_KEYS = {
+  executing: "toolCallGroup.state.running",
+  running: "toolCallGroup.state.running",
+  completed: "toolCallGroup.state.completed",
+  failed: "toolCallGroup.state.failed",
+  canceled: "toolCallGroup.state.canceled",
+} as const satisfies Record<CallDescription["status"], string>;
+
+function ToolCallSheetContent({ call, cwd, serverId, onClose }: ToolCallSheetContentProps) {
+  const { t } = useTranslation();
+  const { toolName, mcp, status, error, metadata } = call;
+  const targetAgentTitle = useTargetAgentTitle({ serverId, toolName, mcp, detail: call.detail });
+  const { displayName, detail, errorText, icon, isLoadingDetails } = buildToolCallPresentation({
     toolName,
     mcp,
-    displayName,
-    detail,
-    errorText,
-    icon: IconComponent,
-    showLoadingSkeleton,
-  } = data;
+    status,
+    error: error ?? null,
+    detail: call.detail,
+    metadata,
+    cwd,
+    targetAgentTitle,
+    resolveIcon: resolveToolCallIcon,
+  });
+  const state = t(STATE_LABEL_KEYS[status]);
   const header = useMemo<SheetHeader>(
     () => ({
       title: displayName,
-      leading: <ThemedToolCallHeaderIcon icon={IconComponent} size={ICON_SIZE.md} />,
+      subtitle: <SheetHeaderSubtitle text={state} testID="tool-call-sheet-state" />,
+      leading: <ThemedToolCallHeaderIcon icon={icon} size={ICON_SIZE.md} />,
     }),
-    [IconComponent, displayName],
+    [displayName, icon, state],
   );
 
   return (
@@ -178,7 +205,7 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
           detail={detail}
           errorText={errorText}
           fillAvailableHeight
-          showLoadingSkeleton={showLoadingSkeleton}
+          showLoadingSkeleton={isLoadingDetails}
         />
       </BottomSheetScrollView>
     </SheetBottomInset>

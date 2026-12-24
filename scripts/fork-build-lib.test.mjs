@@ -6,7 +6,10 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   ANDROID_MIN_FREE_GB,
+  buildBeforePush,
   buildMessage,
+  checkedSet,
+  checksByTurn,
   checkoutProblem,
   dispatchFailureReason,
   githubCheckOutcome,
@@ -16,11 +19,14 @@ import {
   parseSyncBgArgs,
   pickManager,
   planBuilds,
+  readyPrs,
+  runsOfTree,
   syncBgMessage,
   syncBusyReason,
   syncManagerMessage,
   syncNotifyDecision,
   syncOutcome,
+  timesInput,
 } from "./fork-build-lib.mjs";
 
 function repoWith(files) {
@@ -387,6 +393,192 @@ test("a failed or cancelled job fails the check even when no result file came ba
     githubCheckOutcome({ runUrl: "u", head: "h", jobs: [], results: [], features: [] }).ok,
     false,
   );
+});
+
+test("a listed file that no job reports fails the check even when every job is green", () => {
+  const outcome = githubCheckOutcome({
+    runUrl: "u",
+    head: "h",
+    jobs: [jobOf("unit 1/1"), jobOf("e2e 1/1")],
+    results: [
+      { files: { [queueFeature.tests[0]]: true } },
+      { files: { [queueFeature.e2e[0]]: true } },
+    ],
+    features: [queueFeature],
+  });
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.report, /in no job's results: .*skins\.spec\.ts/);
+});
+
+test("a changed tree is never taken for one that passed; the same tree in a new commit is", (t) => {
+  const root = repoWith({ "a.txt": "a", "b.txt": "b" });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) =>
+    execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+      cwd: root,
+      encoding: "utf8",
+    }).trim();
+  const tree = () => git("rev-parse", "HEAD^{tree}");
+  git("commit", "--quiet", "-m", "one");
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const passed = {
+    status: "completed",
+    conclusion: "success",
+    event: "workflow_dispatch",
+    headBranch: "main",
+    createdAt: "2026-12-23T11:00:00Z",
+    displayTitle: `Fork check pr-1-x tree ${tree()}`,
+    url: "https://gh/run/1",
+  };
+  git("commit", "--quiet", "--allow-empty", "-m", "same files, new commit");
+  assert.equal(runsOfTree([passed], tree(), now).passed, passed);
+
+  for (const change of [{ "a.txt": "a2" }, { "c.txt": "new file" }]) {
+    for (const [file, content] of Object.entries(change)) {
+      writeFileSync(path.join(root, file), content);
+    }
+    git("add", "-A");
+    git("commit", "--quiet", "-m", "changed");
+    assert.equal(runsOfTree([passed], tree(), now).passed, null);
+  }
+  git("rm", "--quiet", "b.txt");
+  git("commit", "--quiet", "-m", "deleted");
+  assert.equal(runsOfTree([passed], tree(), now).passed, null);
+});
+
+test("only a passed, recent run of main's workflow that names the tree proves it", () => {
+  const tree = "c".repeat(40);
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const passed = {
+    status: "completed",
+    conclusion: "success",
+    event: "workflow_dispatch",
+    headBranch: "main",
+    createdAt: "2026-12-23T11:00:00Z",
+    displayTitle: `Fork check pr-1-x tree ${tree}`,
+  };
+  assert.equal(runsOfTree([passed], tree, now).passed, passed);
+  for (const wrong of [
+    { conclusion: "failure" },
+    { status: "in_progress", conclusion: "" },
+    { event: "push" },
+    { headBranch: "feat/other-workflow-file" },
+    { createdAt: "2026-12-10T11:00:00Z" },
+    { displayTitle: "Fork check pr-1-x" },
+  ]) {
+    const { passed: proof } = runsOfTree([{ ...passed, ...wrong }], tree, now);
+    assert.equal(proof, null, JSON.stringify(wrong));
+  }
+  assert.equal(runsOfTree([passed], "", now).passed, null);
+});
+
+test("a check of the tree that still runs is found, so it is joined and not started twice", () => {
+  const tree = "d".repeat(40);
+  const now = Date.parse("2026-12-23T12:00:00Z");
+  const run = (status, conclusion, id) => ({
+    databaseId: id,
+    status,
+    conclusion,
+    event: "workflow_dispatch",
+    headBranch: "main",
+    createdAt: "2026-12-23T11:55:00Z",
+    displayTitle: `Fork check ahead-x tree ${tree}`,
+  });
+  const cancelled = run("completed", "cancelled", 1);
+  const failed = run("completed", "failure", 2);
+  const queued = run("queued", "", 3);
+  assert.deepEqual(runsOfTree([cancelled, failed, queued], tree, now), {
+    passed: null,
+    going: queued,
+    failed,
+  });
+  assert.equal(runsOfTree([cancelled], tree, now).failed, null);
+});
+
+test("only ready entries under Open are in the next build", () => {
+  const withStatus = (pr, status) =>
+    `### #${pr} feat/x\n\n- status: ${status}\n- note: status: ready\n\n`;
+  const handoff = `# Handoff\n\n## Open\n\n${withStatus(12, "ready")}${withStatus(7, "ready")}${withStatus(9, "wip")}${withStatus(8, "blocked: ready soon")}## Merged\n\n${withStatus(3, "ready")}`;
+  assert.deepEqual(readyPrs(handoff), [7, 12]);
+});
+
+const entry = (pr, lines) =>
+  `### #${pr} feat/x-${pr}\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
+const handoffOf = (...entries) => `# Handoff\n\n## Open\n\n${entries.join("\n")}\n## Merged\n`;
+
+test("ready PRs come after the ones they are stacked on or say they follow", () => {
+  const text = handoffOf(
+    entry(9, ["status: ready", "stacked on: none", "note: merge after #12, both edit CLAUDE.md"]),
+    entry(12, ["status: ready", "stacked on: #15"]),
+    entry(15, ["status: ready"]),
+  );
+  assert.deepEqual(readyPrs(text), [15, 12, 9]);
+});
+
+test("a PR stacked on one that is not ready waits; one that only follows it does not", () => {
+  const text = handoffOf(
+    entry(3, ["status: wip"]),
+    entry(4, ["status: ready", "stacked on: #3 (needs its RPC)"]),
+    entry(5, ["status: ready", "stacked on: #2", "note: merge after #3"]),
+  );
+  // #2 has no entry: it is on main already.
+  assert.deepEqual(readyPrs(text), [5]);
+});
+
+test("a circle in the notes still lists both PRs once", () => {
+  const text = handoffOf(
+    entry(3, ["status: ready", "note: merge after #4"]),
+    entry(4, ["status: ready", "note: merge after #3"]),
+  );
+  assert.deepEqual(readyPrs(text).toSorted(), [3, 4]);
+});
+
+test("a --checked build takes the checked PRs only while main and the ready list still hold them", () => {
+  const ready = (pr) => `### #${pr} feat/x\n\n- status: ready\n\n`;
+  const handoff = `## Open\n\n${ready(12)}${ready(7)}${ready(9)}## Merged\n`;
+  const passed = { base: "aaa", prs: [7, 12], runUrl: "u" };
+  assert.deepEqual(checkedSet({ passed, base: "aaa", handoff }), {
+    prs: [7, 12],
+    runUrl: "u",
+    waiting: [9],
+  });
+  assert.match(checkedSet({ passed, base: "bbb", handoff }).problem, /main moved/);
+  assert.match(checkedSet({ passed: null, base: "aaa", handoff }).problem, /no merge/);
+  const blocked = `## Open\n\n${ready(7)}## Merged\n`;
+  assert.match(checkedSet({ passed, base: "aaa", handoff: blocked }).problem, /#12/);
+});
+
+test("a build holds the check ahead until its PRs are merged, and its app builds do not", () => {
+  const units =
+    "paseo-fork-build-1.service active bash fork-build-bg.mjs --notify a --pr 20 --pr 23\n" +
+    "paseo-fork-build-2-99.service active fork-remote-daemon-host.sh build";
+  assert.equal(buildBeforePush(units, new Map([[23, {}]])), true);
+  assert.equal(buildBeforePush(units, new Map([[2, {}]])), false);
+  assert.equal(buildBeforePush("", new Map([[23, {}]])), false);
+});
+
+test("only a fork build's own check that still runs holds the others back", () => {
+  const run = (title, status) => ({ displayTitle: `Fork check ${title}`, status });
+  const build = run("2026-12-22T201942Z tree abc", "queued");
+  const others = [run("ahead-2026-12-22T201942Z", "in_progress"), run("pr-427-1", "in_progress")];
+  assert.equal(checksByTurn([...others, build]).build, build);
+  const ended = run("2026-12-22T201942Z tree abc", "completed");
+  assert.equal(checksByTurn([...others, ended]).build, null);
+});
+
+test("the times input keeps the longest files and stays under GitHub's limit", () => {
+  const seconds = Object.fromEntries(
+    Array.from({ length: 2_000 }, (_, index) => [
+      `packages/app/src/some/file-${index}.test.ts`,
+      index,
+    ]),
+  );
+  const input = timesInput(seconds);
+  assert.ok(input.length < 65_000);
+  const kept = JSON.parse(input);
+  assert.equal(kept["packages/app/src/some/file-1999.test.ts"], 1999);
+  assert.equal(kept["packages/app/src/some/file-0.test.ts"], undefined);
+  assert.equal(timesInput({}), "{}");
 });
 
 test("a failed typecheck from the fast job is reported and fails the check", () => {

@@ -1,0 +1,158 @@
+// Fork-only (Khang5687/paseo); never upstreamed.
+// Pure logic of scripts/fork-ready.mjs: the handoff file, what a PR still lacks, which ready PRs a
+// check should include, and the message the waiting agent gets.
+import { FEATURES_DIR } from "./fork-lib.mjs";
+
+/** The `## Open` entries of the handoff file: PR number, branch and status. */
+export function openEntries(text) {
+  const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1] ?? "";
+  return open
+    .split(/^(?=### )/m)
+    .map((entry) => {
+      const head = /^### #(\d+) (\S+)/.exec(entry);
+      if (!head) return null;
+      return {
+        pr: Number(head[1]),
+        branch: head[2],
+        status: /^- status: *(.*)$/m.exec(entry)?.[1].trim() ?? "",
+      };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Sets `fields` (`{ status: "ready", ... }`) in the entry of `pr` and leaves every other byte of the
+ * file alone. A field the entry lacks goes at its end; a missing entry goes at the top of `## Open`.
+ */
+export function setEntry(text, { pr, branch }, fields) {
+  const start = text.search(new RegExp(`^### #${pr} `, "m"));
+  if (start === -1) {
+    const lines = Object.entries(fields).map(([key, value]) => `- ${key}: ${value}`);
+    const heading = /^## Open\n+/m.exec(text);
+    if (!heading) throw new Error('The handoff file has no "## Open" section.');
+    const at = heading.index + heading[0].length;
+    return `${text.slice(0, at)}### #${pr} ${branch}\n\n${lines.join("\n")}\n\n${text.slice(at)}`;
+  }
+  const next = text.indexOf("\n##", start);
+  const end = next === -1 ? text.length : next + 1;
+  const tail = /\n*$/.exec(text.slice(start, end))[0];
+  let entry = text.slice(start, end - tail.length);
+  for (const [key, value] of Object.entries(fields)) {
+    const line = `- ${key}: ${value}`;
+    const known = new RegExp(`^- ${key}:.*$`, "m");
+    entry = known.test(entry) ? entry.replace(known, () => line) : `${entry}\n${line}`;
+  }
+  return text.slice(0, start) + entry + tail + text.slice(end);
+}
+
+const isTest = (file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file);
+
+/** The handoff's "ships in" line, from the changed paths. */
+export function shipsIn(changed) {
+  const files = changed.filter((file) => !isTest(file));
+  const under = (...roots) => files.some((file) => roots.some((root) => file.startsWith(root)));
+  const parts = [];
+  if (under("packages/server/", "packages/protocol/", "packages/cli/", "packages/relay/")) {
+    parts.push("daemon");
+  }
+  if (under("packages/app/src/", "packages/client/")) parts.push("app (every client)");
+  if (under("packages/desktop/")) parts.push("desktop app");
+  if (
+    under("patches/", "packages/app/patches/", "packages/app/plugins/", "packages/app/modules/")
+  ) {
+    parts.push("a new phone build (native code)");
+  }
+  return parts.join(" + ") || "nothing (scripts, tests or docs)";
+}
+
+/** The feature file proposed when a PR has none: the test files the branch itself touched. */
+export function proposeFeature({ pr, title, files }) {
+  const e2e = files.filter((file) => /\/e2e\/.*\.spec\.tsx?$/.test(file));
+  const tests = files.filter((file) => isTest(file) && !e2e.includes(file));
+  return {
+    pr,
+    title,
+    tests,
+    ...(e2e.length > 0 ? { e2e } : {}),
+    ...(tests.length + e2e.length === 0 ? { untested: "TODO: why nothing can test this" } : {}),
+  };
+}
+
+/** What stops the PR from being ready, each with its fix. `featureErrors` is validateFeatures'. */
+export function readyProblems({ dirty, body, files, feature, featureErrors }) {
+  const problems = [];
+  if (dirty.length > 0) {
+    problems.push(
+      `${dirty.length} uncommitted change(s): ${dirty.slice(0, 5).join("; ")}. Commit them.`,
+    );
+  }
+  if (feature?.untested?.startsWith("TODO")) {
+    problems.push(`${FEATURES_DIR}/${feature.pr}.json: write the "untested" reason or list tests.`);
+  }
+  problems.push(...featureErrors);
+  if (body.trim().length < 200) {
+    problems.push(
+      "The PR body does not say what was broken, what changed and how it was checked. Write it to a file and pass --body-file.",
+    );
+  }
+  if (files.some((file) => file.startsWith("packages/app/src/")) && !/^\|\s*iOS\b/m.test(body)) {
+    problems.push(
+      "packages/app changed, and the PR body has no platform table (docs/qa.md). Add it with --body-file.",
+    );
+  }
+  return problems;
+}
+
+/**
+ * Which ready PRs the check merges beside this one: every one that still merges, so two PRs that
+ * only break together are found now and not in the build. `merge(sha, ref)` returns
+ * `{ sha }` or `{ conflicts: [file] }`.
+ */
+export function planMerge({ base, own, others, merge }) {
+  let merged = merge(base, own.ref);
+  if (merged.conflicts) return { ownConflicts: merged.conflicts };
+  const included = [];
+  const left = [];
+  for (const other of others) {
+    const next = merge(merged.sha, other.ref);
+    if (next.conflicts) {
+      left.push({ pr: other.pr, conflicts: next.conflicts });
+      continue;
+    }
+    merged = next;
+    included.push(other.pr);
+  }
+  return { included, left };
+}
+
+/**
+ * What the check said. `fork-check-github.mjs` exits 0 on a pass, 1 on a failure, 2 on a conflict
+ * and 3 when GitHub could not run it. A pass counts only when the output says so.
+ */
+export function checkVerdict(exitCode, output) {
+  if (exitCode === 0 && /^(## Fork check: PASS|PASS:)/m.test(output)) return "pass";
+  if (exitCode === 1 && /^## Fork check: FAIL/m.test(output)) return "fail";
+  if (exitCode === 2) return "conflict";
+  return "not-checked";
+}
+
+export function runUrl(output) {
+  return /https:\/\/github\.com\/\S+\/actions\/runs\/\d+/.exec(output)?.[0] ?? null;
+}
+
+/** The one message the agent gets when the check ended. */
+export function readyMessage({ verdict, pr, included, output, moved, rerun, logPath }) {
+  const beside =
+    included.length > 0 ? ` together with ${included.map((n) => `#${n}`).join(", ")}` : "";
+  const heads = {
+    pass: `#${pr} is READY: the GitHub check passed on main with it merged in${beside}. The PR is marked ready and its handoff entry says so. Nothing left to do for the PR.`,
+    fail: `#${pr} is NOT ready: the GitHub check FAILED on main with it merged in${beside}. Fix it on the branch, commit, and rerun: ${rerun}\nA failed file that belongs to another PR usually means the two clash: fix it on your branch when yours is the later one. Why a test failed: \`gh run view <run id> -R Khang5687/paseo --log-failed\`.`,
+    conflict: `#${pr} is NOT ready: it no longer merges. In its worktree run \`git fetch origin && git merge origin/main\`, resolve, commit, and rerun: ${rerun}`,
+    "not-checked": `#${pr} is NOT ready: GitHub did not run the check. Rerun: ${rerun}`,
+  };
+  const head =
+    verdict === "pass" && moved
+      ? `#${pr} is NOT ready: the check passed, but the branch got new commits meanwhile. Rerun: ${rerun}`
+      : heads[verdict];
+  return [head, "", "---", output.trim().slice(-6000), "", `Log: ${logPath}`].join("\n");
+}

@@ -1,7 +1,10 @@
 import type { ChildProcess, ExecFileException, SpawnOptions } from "node:child_process";
+import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import { createAbortError } from "./proxied-child-process.js";
 
 const DEFAULT_MAX_BUFFER_BYTES = 1024 * 1024;
+/** After a kill, how long to wait for "close" before the result is given without it. */
+const KILLED_CLOSE_GRACE_MS = 5_000;
 
 export interface LauncherExecFileOptions {
   readonly cwd?: string;
@@ -82,6 +85,7 @@ export function execFileWithSpawn(
     let spawnError: NodeJS.ErrnoException | null = null;
     let settled = false;
     let timeoutHandle: NodeJS.Timeout | null = null;
+    let cancelCloseGrace: (() => void) | null = null;
 
     const killChild = (): void => {
       try {
@@ -93,6 +97,9 @@ export function execFileWithSpawn(
       // cannot hold the promise open indefinitely after timeout, abort, or maxBuffer.
       child.stdout?.destroy();
       child.stderr?.destroy();
+      cancelCloseGrace ??= startStallTolerantTimer(KILLED_CLOSE_GRACE_MS, () =>
+        finish(null, typeof killSignal === "string" ? killSignal : null),
+      );
     };
 
     const onAbort = (): void => {
@@ -148,11 +155,12 @@ export function execFileWithSpawn(
       spawnError = error;
     });
 
-    child.once("close", (code, signal) => {
+    const finish = (code: number | null, signal: NodeJS.Signals | null): void => {
       if (settled) {
         return;
       }
       settled = true;
+      cancelCloseGrace?.();
       if (timeoutHandle !== null) {
         clearTimeout(timeoutHandle);
         timeoutHandle = null;
@@ -205,6 +213,8 @@ export function execFileWithSpawn(
       }
 
       resolve({ stdout, stderr });
-    });
+    };
+
+    child.once("close", finish);
   });
 }

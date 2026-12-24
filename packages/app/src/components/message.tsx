@@ -1,7 +1,12 @@
 import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
-import { MessageAuthor, MessagePreview, MessageSender } from "@/components/user-message";
+import {
+  MessageAuthor,
+  MessagePreview,
+  MessageRelay,
+  MessageSender,
+} from "@/components/user-message";
 import { TodoRunOutput } from "@/components/user-message/todo-run-output";
 import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -20,6 +25,7 @@ import { splitQuestionLines } from "@/questions/question-lines";
 import { AnsweredQuestionLine } from "@/questions/answered-line";
 import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
 import { WithdrawnQuestionLines } from "@/questions/withdrawn-line";
+import { ElsewhereQuestionLine, ElsewhereQuestionsContext } from "@/questions/elsewhere-line";
 import { useHostFeature } from "@/runtime/host-features";
 import {
   isRewindableMessage,
@@ -33,20 +39,20 @@ import {
 } from "@/stores/sent-message-images-store";
 import { TaskListRow } from "@/components/task-list-row";
 import { Button } from "@/components/ui/button";
-import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { MESSAGE_ACTION_SLOP, messageActionGap, useTouchSlop } from "@/components/ui/touch-slop";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
+import { useMeasuredWidth, type MeasuredWidthReader } from "@/hooks/use-measured-width";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
 import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
-import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type {
+  DaemonUploadedImageAttachment,
   ResolvedAuthor,
   TaskActivity,
   TodoEntry,
@@ -63,7 +69,7 @@ import { resolveToolCallIcon } from "@/utils/tool-call-icon";
 import { useToolCallExpanded } from "@/tool-calls/expansion-context";
 import { useTargetAgentTitle } from "@/tool-calls/use-target-agent-title";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentMessage } from "@getpaseo/protocol/agent-message";
+import type { AgentMessage, OwnerRelay } from "@getpaseo/protocol/agent-message";
 import type {
   AgentCapabilityFlags,
   AgentMetric,
@@ -85,7 +91,6 @@ import FileSymlink from "lucide-react-native/icons/file-symlink";
 import Info from "lucide-react-native/icons/info";
 import MicVocal from "lucide-react-native/icons/mic-vocal";
 import Plus from "lucide-react-native/icons/plus";
-import Scissors from "lucide-react-native/icons/scissors";
 import TriangleAlertIcon from "lucide-react-native/icons/triangle-alert";
 import XCircle from "lucide-react-native/icons/circle-x";
 import type { ComponentType, ReactNode } from "react";
@@ -114,7 +119,6 @@ import {
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
-import { getCompactionMarkerLabel } from "./message-compaction-label";
 import { PlanCard } from "./plan-card";
 import { ToolCallDetailsContent } from "./tool-call-details";
 import { useToolCallSheet } from "./tool-call-sheet";
@@ -125,6 +129,8 @@ interface UserMessageProps {
   /** The timeline item's id, which keeps the message's expanded state. */
   itemId: string;
   sender?: AgentMessage["sender"];
+  /** The owner's ask, passed on by a hidden chat: reads as the owner's message, with a line under it. */
+  ownerRelay?: OwnerRelay;
   /**
    * Names the human who wrote the prompt above its bubble; null when the thread is solo. Pass the
    * same object for the same author, so a row that did not change stays memoized.
@@ -175,6 +181,7 @@ const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
 const ThemedChevronRightIcon = withUnistyles(ChevronRight);
+const ThemedChevronDownIcon = withUnistyles(ChevronDown);
 const ThemedNotificationInfo = withUnistyles(Info);
 const ThemedNotificationWarning = withUnistyles(TriangleAlertIcon);
 const ThemedNotificationError = withUnistyles(XCircle);
@@ -323,6 +330,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
     minWidth: 0,
+    maxWidth: "100%",
     flexShrink: 1,
   },
   inlineRef: {
@@ -386,14 +394,13 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
 interface UserMessageAttachmentsProps {
-  images: UserMessageImageAttachment[];
+  images: readonly UserMessageImageAttachment[];
   attachments: AgentAttachment[];
   hostFiles: readonly UserMessageAttachmentFile[];
   hasText: boolean;
   client?: DaemonClient | null;
   serverId?: string;
-  /** The room the line has inside the bubble; null until the message has been laid out. */
-  availableWidth: number | null;
+  room: MeasuredWidthReader;
 }
 
 /** What a user message carries: one line of chips, or a summary when they would not fit. */
@@ -404,7 +411,7 @@ function UserMessageAttachments({
   hasText,
   client,
   serverId,
-  availableWidth,
+  room,
 }: UserMessageAttachmentsProps) {
   const style = useAttachmentPreviewStyle(hasText);
   if (images.length === 0 && attachments.length === 0 && hostFiles.length === 0) {
@@ -418,7 +425,7 @@ function UserMessageAttachments({
         hostFiles={hostFiles}
         client={client}
         serverId={serverId}
-        availableWidth={availableWidth}
+        room={room}
       />
     </View>
   );
@@ -528,6 +535,7 @@ function shouldShowTrailingRow(input: {
 export const UserMessage = memo(function UserMessage({
   itemId,
   sender,
+  ownerRelay,
   author = null,
   serverId,
   agentId,
@@ -577,30 +585,30 @@ export const UserMessage = memo(function UserMessage({
     [ownImages],
   );
   const ownDaemonImages = useMemo(
-    () => ownImages.filter((image) => image.storageType === "daemon-upload"),
+    () =>
+      ownImages.filter(
+        (image): image is DaemonUploadedImageAttachment => image.storageType === "daemon-upload",
+      ),
     [ownImages],
   );
-  const {
-    images: fileImages,
-    imagesByLabel,
-    hostFiles,
-  } = useUserMessageFiles({
+  const { images, imagesByLabel, hostFiles } = useUserMessageFiles({
     serverId,
     client,
     localImages: ownLocalImages.length > 0 ? ownLocalImages : indexedImages,
     hasLocalAttachments: attachments.length > 0,
     attachmentFiles,
+    uploadedImages: ownDaemonImages,
   });
   // An `[Image #N]` chip in the text opens its image here; the attachment line has its own viewer.
   const openInlineImage = useCallback((image: UserMessageImageAttachment) => {
     if (image.storageType !== "daemon-upload") setLightboxMetadata(image);
   }, []);
-  const images = useMemo(() => [...fileImages, ...ownDaemonImages], [fileImages, ownDaemonImages]);
   const hasAttachments = images.length > 0 || attachments.length + hostFiles.length > 0;
-  const [attachmentLineWidth, setAttachmentLineWidth] = useState<number | null>(null);
-  const handleColumnLayout = useCallback((event: LayoutChangeEvent) => {
-    setAttachmentLineWidth(event.nativeEvent.layout.width);
-  }, []);
+  const attachmentRoom = useMeasuredWidth();
+  const handleColumnLayout = useCallback(
+    (event: LayoutChangeEvent) => attachmentRoom.set(event.nativeEvent.layout.width),
+    [attachmentRoom],
+  );
   const getMessageContent = useCallback(() => message, [message]);
   const hasWaitingNote = useMessageHasWaitingNote();
   const hasContent = hasText || hasAttachments;
@@ -675,7 +683,7 @@ export const UserMessage = memo(function UserMessage({
         onPointerEnter={handlePointerEnter}
         onPointerLeave={handlePointerLeave}
       >
-        {sender ? <MessageSender sender={sender} serverId={serverId} /> : null}
+        {sender && !ownerRelay ? <MessageSender sender={sender} serverId={serverId} /> : null}
         <MessageAuthor serverId={serverId} author={author} />
         <View style={userMessageStylesheet.bubble}>
           <MessagePreview itemId={itemId}>
@@ -686,7 +694,7 @@ export const UserMessage = memo(function UserMessage({
               hasText={hasText}
               client={client}
               serverId={serverId}
-              availableWidth={attachmentLineWidth}
+              room={attachmentRoom}
             />
             {hasOwnText ? (
               <AppearanceText
@@ -702,6 +710,7 @@ export const UserMessage = memo(function UserMessage({
             ))}
           </MessagePreview>
         </View>
+        {ownerRelay ? <MessageRelay relay={ownerRelay} serverId={serverId} /> : null}
         <PinChecklist serverId={serverId} agentId={agentId} itemId={itemId} images={images} />
         <View
           style={trailingRowStyle}
@@ -1192,9 +1201,6 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
   secondaryLabelActive: {
     color: theme.colors.foreground,
   },
-  chevron: {
-    flexShrink: 0,
-  },
   openFileButton: {
     marginRight: theme.spacing[2],
     marginLeft: theme.spacing[1],
@@ -1287,6 +1293,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // COMPAT(questionAnswered): the same for ✅ lines on a host that does not close answered questions.
   const answeredSupported = useHostFeature(serverId, "questionAnswered");
   const heldLabels = useContext(HeldQuestionsContext);
+  const elsewhere = useContext(ElsewhereQuestionsContext);
   const segments = useMemo(
     () =>
       splitQuestionLines(revealedMessage, streaming, {
@@ -1294,8 +1301,17 @@ export const AssistantMessage = memo(function AssistantMessage({
         hold: holdSupported,
         answered: answeredSupported,
         heldLabels,
+        elsewhereLines: elsewhere,
       }),
-    [answeredSupported, heldLabels, holdSupported, revealedMessage, streaming, withdrawSupported],
+    [
+      answeredSupported,
+      elsewhere,
+      heldLabels,
+      holdSupported,
+      revealedMessage,
+      streaming,
+      withdrawSupported,
+    ],
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
@@ -1353,6 +1369,12 @@ export const AssistantMessage = memo(function AssistantMessage({
                 );
               case "heldTag":
                 return <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />;
+              case "elsewhere": {
+                const mark = elsewhere?.get(segment.line);
+                return mark ? (
+                  <ElsewhereQuestionLine key={`elsewhere-${segment.line}`} mark={mark} />
+                ) : null;
+              }
             }
           })}
         </MarkdownBlockStack>
@@ -1527,60 +1549,6 @@ export const Notification = memo(function Notification({
           </View>
         </View>
       </View>
-    </View>
-  );
-});
-
-interface CompactionMarkerProps {
-  status: "loading" | "completed";
-  trigger?: "auto" | "manual";
-  preTokens?: number;
-}
-
-const compactionStylesheet = StyleSheet.create((theme) => ({
-  container: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: theme.spacing[3],
-    paddingHorizontal: theme.spacing[4],
-    gap: theme.spacing[2],
-  },
-  line: {
-    flex: 1,
-    height: 1,
-    backgroundColor: theme.colors.border,
-  },
-  label: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[2],
-  },
-  text: {
-    fontFamily: theme.fontFamily.ui,
-    fontSize: 13,
-    color: theme.colors.foregroundMuted,
-  },
-}));
-
-export const CompactionMarker = memo(function CompactionMarker({
-  status,
-  trigger,
-  preTokens,
-}: CompactionMarkerProps) {
-  const label = getCompactionMarkerLabel({ status, trigger, preTokens });
-
-  return (
-    <View style={compactionStylesheet.container}>
-      <View style={compactionStylesheet.line} />
-      <View style={compactionStylesheet.label}>
-        {status === "loading" ? (
-          <LoadingSpinner size="small" color="#a1a1aa" />
-        ) : (
-          <Scissors size={12} color="#a1a1aa" />
-        )}
-        <Text style={compactionStylesheet.text}>{label}</Text>
-      </View>
-      <View style={compactionStylesheet.line} />
     </View>
   );
 });
@@ -1961,11 +1929,14 @@ function ExpandableBadgeLabelRow({
 //   - LUCIDE_TOOL_ICON_NUDGE_LEFT: regular tool icons (path mostly fills
 //     the viewBox); needs ~1px left shift.
 //   - LUCIDE_CHEVRON_NUDGE_LEFT: chevron-right (path in right half of
-//     viewBox, and we scale it 1.3×); needs ~4px left shift.
+//     viewBox, and drawn larger than the tool icons); needs ~4px left shift.
 // If we ever want this exact, the principled fix is a custom <Svg> wrapper
 // with a tight viewBox per icon — see option (2) in the design discussion.
 const LUCIDE_TOOL_ICON_NUDGE_LEFT: ViewStyle = { marginLeft: -1 };
 const LUCIDE_CHEVRON_NUDGE_LEFT: ViewStyle = { marginLeft: -4 };
+// 1.3× the 12px tool icons. The chevron takes its size and direction from the icon itself because a
+// scale or rotate transform inside a scroll view stops GPUI from compositing its scroll layer.
+const DISCLOSURE_CHEVRON_SIZE = 15.6;
 
 function renderExpandableBadgeIcon({
   isError,
@@ -1998,17 +1969,18 @@ function renderExpandableBadgeIcon({
 
 function renderExpandableBadgeIconSlot({
   showChevron,
-  chevronStyle,
+  isExpanded,
   iconNode,
 }: {
   showChevron: boolean;
-  chevronStyle: StyleProp<ViewStyle>;
+  isExpanded: boolean;
   iconNode: ReactNode;
 }): ReactNode {
   if (showChevron) {
+    const Chevron = isExpanded ? ThemedChevronDownIcon : ThemedChevronRightIcon;
     return (
-      <View style={chevronStyle}>
-        <ThemedChevronRightIcon size={12} uniProps={foregroundColorMapping} />
+      <View style={LUCIDE_CHEVRON_NUDGE_LEFT}>
+        <Chevron size={DISCLOSURE_CHEVRON_SIZE} uniProps={foregroundColorMapping} />
       </View>
     );
   }
@@ -2167,22 +2139,11 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     [isActive],
   );
 
-  const chevronStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.chevron,
-      LUCIDE_CHEVRON_NUDGE_LEFT,
-      inlineUnistylesStyle({
-        transform: isExpanded ? [{ scale: 1.3 }, { rotate: "90deg" }] : [{ scale: 1.3 }],
-      }),
-    ],
-    [isExpanded],
-  );
-
   const ThemedIcon = useMemo(() => (icon ? withUnistyles(icon) : null), [icon]);
   const iconNode = renderExpandableBadgeIcon({ isError, isActive, ThemedIcon });
   const iconSlotNode = renderExpandableBadgeIconSlot({
     showChevron: isInteractive && isActive,
-    chevronStyle,
+    isExpanded,
     iconNode,
   });
 
@@ -2389,14 +2350,10 @@ export const ToolCall = memo(function ToolCall({
   const handleToggle = useCallback(() => {
     if (!shouldRenderInline) {
       openToolCall({
-        toolName,
-        mcp,
-        displayName: presentation.displayName,
-        summary: presentation.summary,
-        detail: presentation.detail,
-        errorText: presentation.errorText,
-        icon: presentation.icon,
-        showLoadingSkeleton: presentation.isLoadingDetails,
+        itemId,
+        cwd,
+        serverId,
+        call: { toolName, mcp, status, error, detail: effectiveDetail, metadata },
       });
     } else {
       hold(toggleExpanded);
@@ -2406,14 +2363,15 @@ export const ToolCall = memo(function ToolCall({
     shouldRenderInline,
     toggleExpanded,
     openToolCall,
+    itemId,
+    cwd,
+    serverId,
     toolName,
     mcp,
-    presentation.detail,
-    presentation.displayName,
-    presentation.summary,
-    presentation.errorText,
-    presentation.icon,
-    presentation.isLoadingDetails,
+    status,
+    error,
+    effectiveDetail,
+    metadata,
   ]);
 
   useEffect(() => {

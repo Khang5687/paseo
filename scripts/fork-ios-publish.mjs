@@ -10,13 +10,15 @@
 //       build. Writes `build=` to $GITHUB_OUTPUT when set.
 //   node scripts/fork-ios-publish.mjs publish --ipa <file> --info <Info.plist as JSON> \
 //       --build <id> --sha <commit> [--dry-run]
-//       upload the IPA and the new source; --dry-run prints the gh commands and the source.
+//       upload the IPA and the new source; --dry-run prints the gh commands and the source. Without
+//       --info it reads the IPA's own. --if-pushed uploads the IPA and stops there unless main has
+//       the commit by then: fork-build.mjs publishes it after its push (a build made ahead).
 //
 // Publish order, like fork-mac-publish.mjs: create the release once if missing (a prerelease that
 // is never Latest, tag outside fork-*, v*, app-v*, desktop-v* and android-v*), upload
 // Paseo-ios-<build id>.ipa (a new name each build), upload the source with --clobber last so it
 // never names a file that is not there, then delete IPAs except the newest two.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   mkdtempSync,
@@ -33,6 +35,7 @@ import { parseArgs } from "node:util";
 import { runGh } from "./fork-mac-publish.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 import { readChanges, sha256File, shippedTo } from "./fork-updates-feed.mjs";
+import { readEntries, readEntry } from "./fork-zip.mjs";
 
 export const IOS_RELEASE_TAG = "ios-updates";
 export const IOS_SOURCE_NAME = "paseo-ios-source.json";
@@ -64,14 +67,14 @@ export function staleIosAssets(names, keep = KEEP_IOS_ASSETS) {
 
 /**
  * The version the source gives a build: the app's version plus the build's time
- * (`0.14.3+20261211.150721`). BariStore offers Update when the source's version differs from the
- * installed one, and the app's own version stays the same between fork builds, so it must carry
- * the build.
+ * (`0.14.3.20261211.150721`). BariStore offers Update only for a newer version, and the app's own
+ * version stays the same between fork builds, so it must carry the build. With a dot, not a `+`:
+ * BariStore 1.5.2 and later ignore everything after a `+`, so every fork build looked the same.
  */
 export function sourceVersion(appVersion, buildId) {
   const digits = buildId.replace(/\D/g, "");
   if (digits.length < 12) throw new Error(`build id ${buildId} has no date and time`);
-  return `${appVersion}+${digits.slice(0, 8)}.${digits.slice(8)}`;
+  return `${appVersion}.${digits.slice(0, 8)}.${digits.slice(8)}`;
 }
 
 /** What's new, one line per change, newest first; local paths cut out. */
@@ -103,7 +106,10 @@ function privacy(info) {
 export function buildSource({ previous, version, info, build, sha, keptAssets }) {
   const keptUrl = (url) => keptAssets.some((name) => url.endsWith(`/${name}`));
   const older = (previous?.apps?.[0]?.versions ?? []).filter(
-    (v) => typeof v?.downloadURL === "string" && keptUrl(v.downloadURL),
+    (v) =>
+      typeof v?.downloadURL === "string" &&
+      keptUrl(v.downloadURL) &&
+      v.downloadURL !== version.downloadURL,
   );
   const description =
     "The Paseo fork's iPhone app, rebuilt after every fork build. Monitor and control your coding agents from your phone. No push notifications: a free Apple ID cannot get them.";
@@ -153,6 +159,18 @@ export function makeVersion({ info, build, builtAt, notes, bytes, sha256 }) {
     sha256,
     minOSVersion: info.MinimumOSVersion,
   };
+}
+
+/** The Info.plist of an IPA. It is binary, which Node cannot read. */
+export function readIpaInfo(ipa) {
+  const { name } = readEntries(ipa).find((entry) =>
+    /^Payload\/[^/]+\.app\/Info\.plist$/.test(entry.name),
+  );
+  const script =
+    "import json, plistlib, sys; json.dump(plistlib.loads(sys.stdin.buffer.read()), sys.stdout)";
+  return JSON.parse(
+    execFileSync("python3", ["-c", script], { input: readEntry(ipa, name), encoding: "utf8" }),
+  );
 }
 
 /** Stops when the built app is not the one the source promises. */
@@ -235,7 +253,8 @@ const NOTES = [
 /**
  * Publishes the IPA of build `build` (commit `sha`). `gh(args)` runs the GitHub CLI and `previous`
  * is the published source or null. Returns what was done; throws when anything fails. With `dryRun`
- * only read-only gh calls run and `log` gets every write command and the source.
+ * only read-only gh calls run and `log` gets every write command and the source. `isPushed` is
+ * asked after the IPA's upload; when it says no, the IPA stays there and no source names it.
  */
 export async function publishIos({
   root,
@@ -245,6 +264,8 @@ export async function publishIos({
   sha,
   builtAt = new Date().toISOString(),
   previous,
+  uploaded = false,
+  isPushed = () => true,
   gh = runGh,
   dryRun = false,
   log = () => {},
@@ -304,7 +325,10 @@ export async function publishIos({
         NOTES,
       ]);
     }
-    write(["release", "upload", IOS_RELEASE_TAG, ipaLink, "--repo", REPO, "--clobber"]);
+    if (!uploaded || !existing?.includes(name)) {
+      write(["release", "upload", IOS_RELEASE_TAG, ipaLink, "--repo", REPO, "--clobber"]);
+    }
+    if (!isPushed()) return { published: false, asset: name };
     write(["release", "upload", IOS_RELEASE_TAG, sourceFile, "--repo", REPO, "--clobber"]);
     for (const old of stale) {
       write(["release", "delete-asset", IOS_RELEASE_TAG, old, "--repo", REPO, "--yes"]);
@@ -332,6 +356,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       ipa: { type: "string" },
       info: { type: "string" },
       force: { type: "boolean", default: false },
+      uploaded: { type: "boolean", default: false },
+      "if-pushed": { type: "boolean", default: false },
       "dry-run": { type: "boolean", default: false },
     },
   });
@@ -339,11 +365,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const command = positionals[0];
   const usage =
     "usage: fork-ios-publish.mjs plan --sha <commit> [--force]\n" +
-    "       fork-ios-publish.mjs publish --ipa <file> --info <json> --build <id> --sha <commit> [--dry-run]\n";
+    "       fork-ios-publish.mjs publish --ipa <file> [--info <json>] --build <id> --sha <commit> [--if-pushed] [--dry-run]\n";
   const ready =
     command === "plan"
       ? values.sha
-      : command === "publish" && values.sha && values.build && values.ipa && values.info;
+      : command === "publish" && values.sha && values.build && values.ipa;
   if (!ready) {
     process.stderr.write(usage);
     process.exit(2);
@@ -361,10 +387,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const result = await publishIos({
         root,
         ipa: values.ipa,
-        info: JSON.parse(readFileSync(values.info, "utf8")),
+        info: values.info
+          ? JSON.parse(readFileSync(values.info, "utf8"))
+          : readIpaInfo(readFileSync(values.ipa)),
         build: values.build,
         sha: values.sha,
         previous,
+        uploaded: values.uploaded,
+        isPushed: () => {
+          if (!values["if-pushed"]) return true;
+          git(root, ["fetch", "--quiet", "origin", "main"]);
+          return isAncestor(root, values.sha, "FETCH_HEAD");
+        },
         dryRun: values["dry-run"],
         log,
       });

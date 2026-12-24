@@ -1,6 +1,6 @@
 import { ActionScope } from "@/actions";
 import { useOverlayRegistration, type KeyboardInputEvent } from "@/keyboard";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { use, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ComponentProps, ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
@@ -27,7 +27,7 @@ import {
   useBottomSheetSafeAreaPaddingStyle,
   useIsolatedBottomSheetVisibility,
 } from "@/components/ui/isolated-bottom-sheet-modal";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { RetainedPanelActiveContext } from "@/components/retained-panel";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { isWeb } from "@/constants/platform";
 import { BottomSafeAreaInset } from "@/components/ui/bottom-safe-area-inset";
@@ -766,8 +766,19 @@ export function getDialogPresentation({
   };
 }
 
+/**
+ * Nothing is built until the sheet is first shown: most sheets are never opened, and a closed one
+ * would run again each time its panel is hidden or shown.
+ */
 export function AdaptiveModalSheet(props: AdaptiveModalSheetProps) {
-  const panelActive = useRetainedPanelActive();
+  const { visible } = props;
+  const [used, setUsed] = useState(visible);
+  if (visible && !used) setUsed(true);
+  return used ? <UsedModalSheet {...props} /> : null;
+}
+
+function UsedModalSheet(props: AdaptiveModalSheetProps) {
+  const panelActive = isWeb ? use(RetainedPanelActiveContext) : true;
   const isCompact = useIsCompactFormFactor();
   const { visible, onClose, onDismiss } = props;
   const canRenderPresentation = !isWeb || panelActive;

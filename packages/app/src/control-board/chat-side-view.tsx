@@ -54,7 +54,7 @@ const FileDetail = createLazyPanel(
   LOADING,
 );
 
-const COMPOSER: EmbeddedComposer = { inputMode: "chat", placeholder: undefined };
+export const COMPOSER: EmbeddedComposer = { inputMode: "chat", placeholder: undefined };
 const CHANGES: WorkspaceTabTarget = { kind: "working_diff" };
 /** The board already clears the bars and the notch around this half. */
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
@@ -63,6 +63,124 @@ const noop = () => {};
 
 function markUpOnStage(stage: string): ReactNode {
   return <MarkUpHost stage={stage} />;
+}
+
+/** What a chat opened over itself (a file, its changes), and its way to both. */
+export interface ChatDetails {
+  /** The one on top; null while the conversation shows. */
+  detail: WorkspaceTabTarget | null;
+  /** Its name, for the head. */
+  title: string | null;
+  count: number;
+  open: (target: WorkspaceTabTarget) => void;
+  openFile: (request: WorkspaceFileOpenRequest) => void;
+  close: () => void;
+  /** Opens the workspace's changes; null while there are none. */
+  showChanges: (() => void) | null;
+}
+
+const NO_DETAILS: readonly WorkspaceTabTarget[] = [];
+
+/** `chatKey` names the chat the details are of: they are gone once another one shows. */
+export function useChatDetails(
+  target: Pick<BoardChatTarget, "serverId" | "workspaceId"> | null,
+  chatKey: string,
+  /** Something lies over the chat, so Back is not the detail's. */
+  covered: boolean,
+): ChatDetails {
+  const { t } = useTranslation();
+  // What the chat opened, newest last: a file opened from the changes goes back to the changes.
+  const [opened, setOpened] = useState({ chatKey, details: NO_DETAILS });
+  const details = opened.chatKey === chatKey ? opened.details : NO_DETAILS;
+  const change = useCallback(
+    (next: (open: readonly WorkspaceTabTarget[]) => readonly WorkspaceTabTarget[]) =>
+      setOpened((current) => ({
+        chatKey,
+        details: next(current.chatKey === chatKey ? current.details : NO_DETAILS),
+      })),
+    [chatKey],
+  );
+  const detail = details.at(-1) ?? null;
+  const close = useCallback(() => change((open) => open.slice(0, -1)), [change]);
+  const open = useCallback(
+    (next: WorkspaceTabTarget) => {
+      if (next.kind !== "file" && next.kind !== "working_diff") return;
+      change((current) =>
+        current.at(-1)?.kind === next.kind ? [...current.slice(0, -1), next] : [...current, next],
+      );
+    },
+    [change],
+  );
+  const openFile = useCallback(
+    (request: WorkspaceFileOpenRequest) => open(createWorkspaceFileTabTarget(request.location)),
+    [open],
+  );
+  useAndroidBack(detail !== null && !covered, close);
+  const diffStat = useWorkspace(target?.serverId ?? "", target?.workspaceId ?? "")?.diffStat;
+  const changed = Boolean(diffStat && (diffStat.additions > 0 || diffStat.deletions > 0));
+  const showChanges = useCallback(() => open(CHANGES), [open]);
+  let title: string | null = null;
+  if (detail) {
+    title = detail.kind === "file" ? (detail.path.split("/").at(-1) ?? "") : t("board.changes");
+  }
+  return {
+    detail,
+    title,
+    count: details.length,
+    open,
+    openFile,
+    close,
+    showChanges: changed ? showChanges : null,
+  };
+}
+
+/** The app's own conversation, with what it opens (pictures, files, changes) kept inside it. */
+export function BoardConversation({
+  target,
+  details,
+  composer = COMPOSER,
+  timelineOnly = false,
+}: {
+  target: BoardChatTarget;
+  details: ChatDetails;
+  /** Null while the board's own keys answer the chat. */
+  composer?: EmbeddedComposer | null;
+  /** The board shows the chat's asks and its name itself. */
+  timelineOnly?: boolean;
+}): ReactElement {
+  const { serverId, workspaceId, agentId } = target;
+  return (
+    <View style={styles.conversation}>
+      <SafeAreaInsetsContext.Provider value={NO_INSETS}>
+        <KeyboardStillRegion>
+          <PictureStage overlay={markUpOnStage}>
+            <AgentEmbed
+              serverId={serverId}
+              agentId={agentId}
+              composer={composer}
+              readsAgent={false}
+              timelineOnly={timelineOnly}
+              onOpenFile={details.openFile}
+              testID="board-chat-embed"
+            />
+            {details.detail ? (
+              <View style={styles.detail} testID="board-chat-detail">
+                <ChatDetail
+                  key={details.count}
+                  serverId={serverId}
+                  workspaceId={workspaceId}
+                  target={details.detail}
+                  onOpen={details.open}
+                  onOpenFile={details.openFile}
+                  onClose={details.close}
+                />
+              </View>
+            ) : null}
+          </PictureStage>
+        </KeyboardStillRegion>
+      </SafeAreaInsetsContext.Provider>
+    </View>
+  );
 }
 
 /** Mount it with a key per chat: what one chat opened never shows over the next one. */
@@ -79,32 +197,13 @@ export function BoardChatSide({
   covered?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const { serverId, workspaceId, agentId } = target;
+  const { serverId, workspaceId } = target;
   const headRef = useRef<View>(null);
   const handleHeadLayout = useCallback(() => {
     headRef.current?.measureInWindow((_x, y, _width, height) => onHeadBottom?.(y + height));
   }, [onHeadBottom]);
   useEffect(() => () => onHeadBottom?.(null), [onHeadBottom]);
-  // What the chat opened, newest last: a file opened from the changes goes back to the changes.
-  const [details, setDetails] = useState<readonly WorkspaceTabTarget[]>([]);
-  const detail = details.at(-1) ?? null;
-  const closeDetail = useCallback(() => setDetails((open) => open.slice(0, -1)), []);
-  const openDetail = useCallback((next: WorkspaceTabTarget) => {
-    if (next.kind !== "file" && next.kind !== "working_diff") return;
-    setDetails((open) =>
-      open.at(-1)?.kind === next.kind ? [...open.slice(0, -1), next] : [...open, next],
-    );
-  }, []);
-  const openFile = useCallback(
-    (request: WorkspaceFileOpenRequest) =>
-      openDetail(createWorkspaceFileTabTarget(request.location)),
-    [openDetail],
-  );
-  useAndroidBack(detail !== null && !covered, closeDetail);
-
-  const diffStat = useWorkspace(serverId, workspaceId)?.diffStat;
-  const changed = Boolean(diffStat && (diffStat.additions > 0 || diffStat.deletions > 0));
-  const showChanges = useCallback(() => openDetail(CHANGES), [openDetail]);
+  const details = useChatDetails(target, "", covered);
   const handleFullChat = useCallback(
     () => openFullChat({ serverId, workspaceId }),
     [serverId, workspaceId],
@@ -113,16 +212,16 @@ export function BoardChatSide({
   return (
     <View style={styles.side} testID="board-chat-side">
       <View ref={headRef} onLayout={handleHeadLayout} style={styles.head}>
-        {detail ? (
+        {details.detail ? (
           <>
             <Key
               label={t("board.backToChat")}
               small
-              onPress={closeDetail}
+              onPress={details.close}
               testID="board-chat-detail-back"
             />
             <Text style={styles.title} numberOfLines={1}>
-              {detail.kind === "file" ? detail.path.split("/").at(-1) : t("board.changes")}
+              {details.title}
             </Text>
           </>
         ) : (
@@ -133,11 +232,11 @@ export function BoardChatSide({
                 {target.title}
               </Text>
             </View>
-            {changed ? (
+            {details.showChanges ? (
               <Key
                 label={t("board.changes")}
                 small
-                onPress={showChanges}
+                onPress={details.showChanges}
                 testID="board-chat-changes"
               />
             ) : null}
@@ -160,33 +259,7 @@ export function BoardChatSide({
         />
       </View>
       <View style={styles.body}>
-        <SafeAreaInsetsContext.Provider value={NO_INSETS}>
-          <KeyboardStillRegion>
-            <PictureStage overlay={markUpOnStage}>
-              <AgentEmbed
-                serverId={serverId}
-                agentId={agentId}
-                composer={COMPOSER}
-                readsAgent={false}
-                onOpenFile={openFile}
-                testID="board-chat-embed"
-              />
-              {detail ? (
-                <View style={styles.detail} testID="board-chat-detail">
-                  <ChatDetail
-                    key={details.length}
-                    serverId={serverId}
-                    workspaceId={workspaceId}
-                    target={detail}
-                    onOpen={openDetail}
-                    onOpenFile={openFile}
-                    onClose={closeDetail}
-                  />
-                </View>
-              ) : null}
-            </PictureStage>
-          </KeyboardStillRegion>
-        </SafeAreaInsetsContext.Provider>
+        <BoardConversation target={target} details={details} />
       </View>
     </View>
   );
@@ -214,20 +287,21 @@ function ChatDetail({
       workspace: workspaceRef(serverId, workspaceId),
       host: "main",
       tabId: `board-chat:${serverId}:${workspaceId}:${target.kind}`,
-      target,
-      state,
-      openTab: onOpen,
-      openPreferredTarget: onOpen,
-      closeCurrentTab: onClose,
-      retargetCurrentTab: onOpen,
-      setCurrentTabState: setState,
-      openFileInWorkspace: onOpenFile,
-      openImportSheet: noop,
+      paneId: null,
+      commands: {
+        openTab: onOpen,
+        openPreferredTarget: onOpen,
+        closeCurrentTab: onClose,
+        retargetCurrentTab: onOpen,
+        setCurrentTabState: setState,
+        openFileInWorkspace: onOpenFile,
+        openImportSheet: noop,
+      },
     }),
-    [onClose, onOpen, onOpenFile, serverId, state, target, workspaceId],
+    [onClose, onOpen, onOpenFile, serverId, target.kind, workspaceId],
   );
   return (
-    <PaneProvider value={pane}>
+    <PaneProvider value={pane} target={target} state={state}>
       <PaneFocusProvider value={DETAIL_FOCUS}>
         {target.kind === "file" ? <FileDetail /> : <ChangesDetail />}
       </PaneFocusProvider>
@@ -265,9 +339,13 @@ const styles = StyleSheet.create((theme) => ({
   body: {
     flex: 1,
     minHeight: 0,
-    overflow: "hidden",
     borderTopWidth: 1,
     borderTopColor: BOARD.panelBorder,
+  },
+  conversation: {
+    flex: 1,
+    minHeight: 0,
+    overflow: "hidden",
     backgroundColor: theme.colors.surface0,
   },
   detail: {

@@ -28,9 +28,16 @@ import {
 import {
   createTerminalLocalFileLinkProvider,
   isBufferCellInRange,
-  type TerminalLocalFileLinkSource,
-  type TerminalLocalFileLinkTarget,
 } from "../local-links/terminal-local-link-provider";
+import type {
+  TerminalFindHandle,
+  TerminalFindResult,
+  TerminalKeyEvent,
+  TerminalLocalFileLinkSource,
+  TerminalLocalFileLinkTarget,
+  TerminalOutputData,
+  TerminalResizeEvent,
+} from "@/components/terminal-emulator-contract";
 import { isFindShortcut, type FindShortcutPlatform } from "@/pane-find/find-shortcut";
 import { isMacUserAgent } from "@/utils/mac-user-agent";
 import { resolveTerminalFontFamily, resolveTerminalFontSize } from "./terminal-font";
@@ -49,21 +56,6 @@ import type {
 } from "../notes/terminal-note-types";
 import { uploadSourceFromBlob } from "@/attachments/upload-source";
 
-export type TerminalOutputData = Uint8Array;
-
-export interface TerminalFindHandle {
-  setWidgetSize(size: { width: number; height: number }): void;
-  search(query: string, direction?: "next" | "previous"): void;
-  clear(): void;
-}
-
-export interface TerminalFindResult {
-  resultIndex: number;
-  resultCount: number;
-  limited: boolean;
-  placement: "top" | "bottom";
-}
-
 const FIND_HIGHLIGHT_LIMIT = 20_000;
 
 export interface TerminalEmulatorRuntimeMountInput {
@@ -80,13 +72,7 @@ export interface TerminalEmulatorRuntimeCallbacks {
   onFindResult?: (result: TerminalFindResult) => void;
   onInput?: (data: string) => Promise<void> | void;
   onResize?: (input: TerminalResizeEvent) => Promise<void> | void;
-  onTerminalKey?: (input: {
-    key: string;
-    ctrl: boolean;
-    shift: boolean;
-    alt: boolean;
-    meta: boolean;
-  }) => Promise<void> | void;
+  onTerminalKey?: (input: TerminalKeyEvent) => Promise<void> | void;
   onPendingModifiersConsumed?: () => Promise<void> | void;
   onOpenExternalUrl?: (url: string) => Promise<void> | void;
   onResolveLocalFileLink?: (
@@ -111,13 +97,6 @@ export interface TerminalEmulatorRuntimeCallbacks {
 export interface TerminalSelectionState {
   hasSelection: boolean;
   anchor: TerminalSelectionAnchor | null;
-}
-
-export interface TerminalResizeEvent {
-  rows: number;
-  cols: number;
-  shouldClaim: boolean;
-  forceClaim?: boolean;
 }
 
 export interface TerminalResizeRequest {

@@ -1,0 +1,9 @@
+{
+  "pr": 503,
+  "title": "fix(server): hold the queue of a chat that two crashes left stopped",
+  "tests": [
+    "packages/server/src/server/agent/agent-messages/delivery.test.ts",
+    "packages/server/src/server/agent/restart-recovery/index.test.ts",
+    "packages/server/src/server/daemon-e2e/daemon-restart-resume.e2e.test.ts"
+  ]
+}

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
-import { SIDEBAR_RESIZE_ACTIVATION_OFFSET } from "@/components/sidebar-resize-handle-layout";
+import { RESIZE_ACTIVATION_OFFSET } from "@/components/resize-handle/geometry";
 import { isWeb } from "@/constants/platform";
 
 interface ComposerResizeGripProps {
@@ -41,7 +41,7 @@ export function ComposerResizeGrip(props: ComposerResizeGripProps) {
   const gesture = useMemo(() => {
     const drag = Gesture.Pan()
       .runOnJS(true)
-      .activeOffsetY([-SIDEBAR_RESIZE_ACTIVATION_OFFSET, SIDEBAR_RESIZE_ACTIVATION_OFFSET])
+      .activeOffsetY([-RESIZE_ACTIVATION_OFFSET, RESIZE_ACTIVATION_OFFSET])
       // Gesture Handler resets web translation when the pan activates. Measure from
       // the press so the activation distance is part of the drag on every platform.
       .onBegin((event) => {

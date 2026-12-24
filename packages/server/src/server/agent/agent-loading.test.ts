@@ -24,7 +24,11 @@ import {
   readHistoryInBackground,
 } from "./agent-loading.js";
 import { startAgentRun } from "./agent-prompt.js";
-import { AgentStorage } from "./agent-storage.js";
+import {
+  TestAgentStorage as AgentStorage,
+  withHomeAgentStorage,
+} from "../test-utils/agent-storage.js";
+import { AgentTimeline } from "./timeline/index.js";
 import type {
   AgentClient,
   AgentLaunchContext,
@@ -35,6 +39,113 @@ import type {
 } from "./agent-sdk-types.js";
 import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createDaemonTestContext } from "../test-utils/daemon-test-context.js";
+import { createTestAgentMessages } from "../test-utils/agent-messages.js";
+
+type CheckAnswer = "yes" | "no" | "error" | "late" | "lost";
+
+/** A provider whose availability check gives the listed answers, then "yes". */
+function createFaultyCheckClient() {
+  let answers: CheckAnswer[] = [];
+  const started: string[] = [];
+  const base = createTestAgentClient("codex", {
+    onStartTurn: (prompt) => started.push(JSON.stringify(prompt)),
+  });
+  const client: AgentClient = {
+    provider: base.provider,
+    capabilities: base.capabilities,
+    createSession: (...args) => base.createSession(...args),
+    resumeSession: (...args) => base.resumeSession(...args),
+    fetchCatalog: (options) => base.fetchCatalog(options),
+    isAvailable: async () => {
+      const answer = answers.shift() ?? "yes";
+      if (answer === "error") throw new Error("check failed");
+      // The process launcher answers after the deadline, or never.
+      if (answer === "late" || answer === "lost") {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        if (answer === "late") setTimeout(resolve, 60);
+        await promise;
+      }
+      return answer !== "no";
+    },
+  };
+  return {
+    client,
+    started: (text: string) => started.some((prompt) => prompt.includes(text)),
+    setAnswers(next: readonly CheckAnswer[]) {
+      answers = [...next];
+    },
+  };
+}
+
+/** Wakes two sleeping agents, one by message and one directly, and creates a third meanwhile. */
+async function wakeAndCreateWith(answers: readonly CheckAnswer[]): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-loading-check-faults-"));
+  const logger = createTestLogger();
+  const provider = createFaultyCheckClient();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: provider.client },
+    registry: storage,
+    logger,
+    rescueTimeouts: { providerCheckMs: 30 },
+  });
+  const deps = { agentManager: manager, agentStorage: storage, logger };
+  const messages = createTestAgentMessages(deps);
+  const create = () =>
+    manager.createAgent({ provider: "codex", cwd: root }, undefined, { workspaceId: undefined });
+  const [messaged, loaded] = [(await create()).id, (await create()).id];
+  const send = (text: string, activeTurnBehavior: "steer" | "interrupt") =>
+    messages.enqueue({
+      recipientId: messaged,
+      messageId: text,
+      text,
+      source: { kind: "agent-message", agentId: "sender" },
+      activeTurnBehavior,
+    });
+  try {
+    await manager.closeAgent(messaged);
+    await manager.closeAgent(loaded);
+    manager.invalidateProviderAvailability("codex");
+    provider.setAnswers(answers);
+
+    // A start that never ends fails here, on the test's own timeout.
+    const [starts] = await Promise.all([
+      Promise.allSettled([ensureAgentLoaded(loaded, deps), create()]),
+      send("first steer", "steer"),
+      send("then interrupt", "interrupt"),
+    ]);
+    for (const start of starts) {
+      if (start.status === "fulfilled") {
+        expect(manager.getAgent(start.value.id)).not.toBeNull();
+      } else {
+        expect(String(start.reason)).toMatch(/not available|did not answer/);
+      }
+    }
+
+    provider.setAnswers([]);
+    manager.invalidateProviderAvailability("codex");
+    await expect(ensureAgentLoaded(loaded, deps)).resolves.toMatchObject({ id: loaded });
+    await send("next message", "steer");
+    await expect
+      .poll(() => ["first steer", "then interrupt", "next message"].map(provider.started), {
+        timeout: 10_000,
+      })
+      .toEqual([true, true, true]);
+  } finally {
+    await messages.close();
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+    await manager.flush();
+    await storage.flush();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("whatever the availability check does, a wake-up and a create end, and the next message works", async () => {
+  const answer = constantFrom<CheckAnswer>("yes", "no", "error", "late", "lost");
+  await assertProperty(asyncProperty(array(answer, { maxLength: 8 }), wakeAndCreateWith), {
+    numRuns: 25,
+  });
+}, 60_000);
 
 test("loads archived records for history and active records with the interactive default", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-loading-purpose-"));
@@ -95,7 +206,10 @@ test("loads archived records for history and active records with the interactive
     await ensureAgentLoaded(archived.id, { agentManager: manager, agentStorage: storage, logger });
     await ensureAgentLoaded(active.id, { agentManager: manager, agentStorage: storage, logger });
 
-    expect(resumeOptions).toEqual([{ purpose: "history" }, { purpose: "interactive" }]);
+    expect(resumeOptions).toEqual([
+      { purpose: "history", authoritativeConfig: true },
+      { purpose: "interactive", authoritativeConfig: true },
+    ]);
     expect(resolvedWorkspaceIds).toEqual(["workspace-active"]);
     expect(launchContexts[2]?.approveProjectResources).toBeUndefined();
     expect(launchContexts[3]?.approveProjectResources).toBe(true);
@@ -281,14 +395,18 @@ test("reads stored history without starting or requiring the provider, and impor
   };
   const agentId = "00000000-0000-4000-8000-000000000601";
   const managers: AgentManager[] = [];
-  function startDaemon(): AgentManager {
-    const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  function startDaemon(
+    clients: Partial<Record<AgentProvider, AgentClient>> = { codex: client },
+    timeline = new AgentTimeline(),
+  ) {
+    const manager = new AgentManager({ clients, registry: storage, timeline, logger });
     managers.push(manager);
     return manager;
   }
 
   try {
-    const manager = startDaemon();
+    const sharedTimeline = new AgentTimeline();
+    const manager = startDaemon({ codex: client }, sharedTimeline);
     const agent = await manager.createAgent({ provider: "codex", cwd: root }, agentId, {
       workspaceId: "workspace-a",
     });
@@ -308,27 +426,27 @@ test("reads stored history without starting or requiring the provider, and impor
     expect(await manager.getTimeline(agentId)).toEqual(transcript);
     expect(manager.getAgent(agentId)).toBeNull();
     // Stored history needs no provider, so it still reads once the provider is removed.
+    const withoutProvider = startDaemon({}, sharedTimeline);
     await expect(
       loadAgentHistory(agentId, {
-        agentManager: manager,
+        agentManager: withoutProvider,
         agentStorage: storage,
         logger,
-        validProviders: [],
       }),
     ).resolves.toMatchObject({ kind: "stored", record: { id: agentId } });
     expect(resumes).toBe(0);
 
     // A restarted daemon has no history in memory; the provider's own history is imported,
     // which needs the provider.
-    const restarted = startDaemon();
+    const restartedWithoutProvider = startDaemon({});
     await expect(
       loadAgentHistory(agentId, {
-        agentManager: restarted,
+        agentManager: restartedWithoutProvider,
         agentStorage: storage,
         logger,
-        validProviders: [],
       }),
     ).rejects.toThrow("references unavailable provider 'codex'");
+    const restarted = startDaemon();
     const loaded = await loadAgentHistory(agentId, {
       agentManager: restarted,
       agentStorage: storage,
@@ -461,21 +579,23 @@ test.each([
     const agentId = "00000000-0000-4000-8000-000000000602";
     const now = new Date().toISOString();
     try {
-      const storage = new AgentStorage(path.join(root, ".paseo", "agents"), createTestLogger());
-      await storage.upsert({
-        id: agentId,
-        provider: "codex",
-        cwd: root,
-        createdAt: now,
-        updatedAt: now,
-        labels: {},
-        lastStatus: "closed",
-        archivedAt: null,
-        persistence,
-      });
-      await storage.flush();
+      await withHomeAgentStorage(path.join(root, ".paseo"), (storage) =>
+        storage.upsert({
+          id: agentId,
+          provider: "codex",
+          cwd: root,
+          createdAt: now,
+          updatedAt: now,
+          labels: {},
+          lastStatus: "closed",
+          archivedAt: null,
+          persistence,
+        }),
+      );
       const ctx = await createDaemonTestContext({
         paseoHomeRoot: root,
+        // The background search reader would open the chat first, before the client listens.
+        messageSearchBackfill: false,
         agentClients: createTestAgentClients({
           historyEvents: [
             {
@@ -498,12 +618,14 @@ test.each([
             direction: "tail",
             limit: 50,
           });
-          await ctx.client.fetchAgents();
           expect(page.entries.map(({ item }) => item)).toEqual(
             persistence
               ? [expect.objectContaining({ type: "user_message", text: "saved question" })]
               : [],
           );
+          // The daemon sends an agent's updates in order but behind the page it answers with, so
+          // wait for the last one. A busy status would have come before it.
+          await vi.waitFor(() => expect(statuses).toContain("idle"), { timeout: 10_000 });
           expect([...statuses]).toEqual(["idle"]);
         } finally {
           stop();
@@ -556,7 +678,10 @@ test("timeline reads of stored history leave the provider closed until a prompt 
     ]);
     // The prompt resumed once, and the concurrent prompts after the removed-cwd read share one
     // resume. Every resume is interactive, so no history session needs replacing.
-    expect(purposes).toEqual([{ purpose: "interactive" }, { purpose: "interactive" }]);
+    expect(purposes).toEqual([
+      { purpose: "interactive", authoritativeConfig: true },
+      { purpose: "interactive", authoritativeConfig: true },
+    ]);
   } finally {
     await ctx.cleanup();
     await rm(cwd, { recursive: true, force: true });
@@ -634,9 +759,13 @@ test.each(["mode", "thinking", "rewind"])(
         expect(runtime.latestSession().branchRequests).toEqual(["user-1"]);
       }
       if (setting === "thinking") {
-        await manager.setAgentThinkingOption(agentId, "high");
-        expect(manager.getAgent(agentId)?.config.thinkingOptionId).toBe("high");
-        expect(runtime.latestSession().setThinkingLevelRequests).toContain("high");
+        // Editing config on a history-only session evicts it and saves desired config without waking.
+        await manager.applyAgentConfig(agentId, { thinkingOptionId: "high" });
+        expect(
+          runtime.recordedLaunches.filter((launch) => launch.session === sessionFile),
+        ).toHaveLength(0);
+        expect(manager.getAgent(agentId)).toBeNull();
+        expect((await storage.get(agentId))?.config?.thinkingOptionId).toBe("high");
       }
       await sendPreparedPromptToAgent({
         agentManager: manager,
@@ -646,24 +775,34 @@ test.each(["mode", "thinking", "rewind"])(
         prompt: "continue",
         sessionMode: "full",
       });
-      expect(
-        runtime.recordedLaunches.filter((launch) => launch.session === sessionFile),
-      ).toHaveLength(1);
+      const resumedLaunches = runtime.recordedLaunches.filter(
+        (launch) => launch.session === sessionFile,
+      );
+      expect(resumedLaunches).toHaveLength(1);
+      if (setting === "thinking") {
+        expect(manager.getAgent(agentId)?.config.thinkingOptionId).toBe("high");
+        expect(resumedLaunches[0]?.thinkingOptionId).toBe("high");
+      }
       expect(manager.getAgent(agentId)?.currentModeId).toBe("full");
+      // Found by launch: a rewound session has moved on to the file its branch made.
+      const resumedSession =
+        runtime.allSessions()[runtime.recordedLaunches.indexOf(resumedLaunches[0])];
+      expect(resumedSession).toBeDefined();
+      if (!resumedSession) throw new Error("Expected resumed OMP session");
       // The run reads its timeline before the provider starts the turn.
       await vi.waitFor(() =>
-        expect(runtime.latestSession().prompts).toEqual([
-          expect.objectContaining({ message: "continue" }),
-        ]),
+        expect(resumedSession.prompts).toEqual([expect.objectContaining({ message: "continue" })]),
       );
-      runtime.latestSession().beginTurn();
-      runtime.latestSession().finishTurn();
+      resumedSession.beginTurn();
+      resumedSession.finishTurn();
       await manager.waitForAgentEvent(agentId);
       await manager.archiveAgent(agentId);
       await manager.closeAgent(agentId);
       await ensureAgentLoaded(agentId, { agentManager: manager, agentStorage: storage, logger });
       const launchesBeforeModeChange = runtime.recordedLaunches.length;
-      await expect(manager.setAgentMode(agentId, "full")).rejects.toThrow("Agent is archived");
+      await expect(manager.applyAgentConfig(agentId, { modeId: "full" })).rejects.toThrow(
+        "Agent is archived",
+      );
       expect(runtime.recordedLaunches).toHaveLength(launchesBeforeModeChange);
     } finally {
       await manager.closeAgent(agentId).catch(() => undefined);
@@ -843,3 +982,103 @@ test.each([
     }
   },
 );
+
+test("two AgentManager instances loading the same agentId concurrently do not share pending initializations", async () => {
+  const rootA = await mkdtemp(path.join(tmpdir(), "agent-loading-iso-a-"));
+  const rootB = await mkdtemp(path.join(tmpdir(), "agent-loading-iso-b-"));
+  const logger = createTestLogger();
+  const storageA = new AgentStorage(path.join(rootA, "agents"), logger);
+  const storageB = new AgentStorage(path.join(rootB, "agents"), logger);
+  const agentId = "00000000-0000-4000-8000-000000000999";
+
+  let releaseA!: () => void;
+  const releaseAPromise = new Promise<void>((resolve) => {
+    releaseA = resolve;
+  });
+  let startedA!: () => void;
+  const startedAPromise = new Promise<void>((resolve) => {
+    startedA = resolve;
+  });
+
+  const clientA = createTestAgentClient("codex", {
+    beforeResumeSession: async () => {
+      startedA();
+      await releaseAPromise;
+    },
+  });
+  const clientB = createTestAgentClient("codex");
+
+  const managerA = new AgentManager({
+    clients: { codex: clientA },
+    registry: storageA,
+    logger,
+  });
+  const managerB = new AgentManager({
+    clients: { codex: clientB },
+    registry: storageB,
+    logger,
+  });
+
+  try {
+    const now = "2026-01-01T00:00:00.000Z";
+    await storageA.upsert({
+      id: agentId,
+      provider: "codex",
+      cwd: rootA,
+      createdAt: now,
+      updatedAt: now,
+      title: "Instance A",
+      lastStatus: "closed",
+      persistence: { provider: "codex", sessionId: "session-a" },
+    });
+    await storageB.upsert({
+      id: agentId,
+      provider: "codex",
+      cwd: rootB,
+      createdAt: now,
+      updatedAt: now,
+      title: "Instance B",
+      lastStatus: "closed",
+      persistence: { provider: "codex", sessionId: "session-b" },
+    });
+
+    const loadA = ensureAgentLoaded(agentId, {
+      agentManager: managerA,
+      agentStorage: storageA,
+      logger,
+    });
+    await startedAPromise;
+
+    // Start B while A is in flight, then release A before awaiting both so a shared
+    // pending promise fails directly on the distinct cwd/sessionId assertions.
+    const loadB = ensureAgentLoaded(agentId, {
+      agentManager: managerB,
+      agentStorage: storageB,
+      logger,
+    });
+    releaseA();
+    const [agentA, agentB] = await Promise.all([loadA, loadB]);
+    expect(agentA.cwd).toBe(rootA);
+    expect(agentA.persistence?.sessionId).toBe("session-a");
+    expect(agentB.cwd).toBe(rootB);
+    expect(agentB.persistence?.sessionId).toBe("session-b");
+  } finally {
+    releaseA();
+    await Promise.all([
+      managerA.closeAgent(agentId).catch(() => undefined),
+      managerB.closeAgent(agentId).catch(() => undefined),
+    ]);
+    await Promise.all([
+      managerA.flush().catch(() => undefined),
+      managerB.flush().catch(() => undefined),
+    ]);
+    await Promise.all([
+      storageA.flush().catch(() => undefined),
+      storageB.flush().catch(() => undefined),
+    ]);
+    await Promise.all([
+      rm(rootA, { recursive: true, force: true }),
+      rm(rootB, { recursive: true, force: true }),
+    ]);
+  }
+});

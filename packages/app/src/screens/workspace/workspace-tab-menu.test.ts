@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   buildWorkspaceDesktopTabActions,
   buildWorkspaceTabMenuEntries,
+  getCloseButtonTestId,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 
@@ -40,6 +41,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore,
       onCloseTabsAfter,
       onCloseOtherTabs,
+      closeArchivesChat: false,
     });
 
     expect(entries.filter((entry) => entry.kind === "item").map((entry) => entry.label)).toEqual([
@@ -70,6 +72,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
     expect(entries.filter((entry) => entry.kind === "item").map((entry) => entry.label)).toEqual([
@@ -105,6 +108,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
     expect(entries.some((entry) => entry.kind === "item" && entry.label === "Copy agent id")).toBe(
@@ -133,6 +137,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
     expect(entries).toContainEqual(
@@ -162,6 +167,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
     const renameEntry = entries.find((entry) => entry.kind === "item" && entry.label === "Rename");
@@ -197,6 +203,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
     const labels = entries.filter((entry) => entry.kind === "item").map((entry) => entry.label);
@@ -224,6 +231,41 @@ describe("buildWorkspaceTabMenuEntries", () => {
     expect(onRenameTab).toHaveBeenCalledWith(terminalTab);
   });
 
+  it("offers a terminal tab's way into the chat only when its chat is known", () => {
+    const onSelect = vi.fn();
+    const build = (moveIntoChat: { label: string; onSelect: () => void } | null) =>
+      buildWorkspaceTabMenuEntries({
+        surface: "mobile",
+        tab: {
+          key: "terminal_abc",
+          tabId: "terminal_abc",
+          kind: "terminal",
+          target: { kind: "terminal", terminalId: "terminal-abc" },
+        },
+        index: 0,
+        tabCount: 1,
+        menuTestIDBase: "menu",
+        moveIntoChat,
+        onCopyResumeCommand: vi.fn(),
+        onCopyAgentId: vi.fn(),
+        onCopyTerminalId: vi.fn(),
+        onReloadAgent: vi.fn(),
+        onRenameTab: vi.fn(),
+        onCloseTab: vi.fn(),
+        onCloseTabsBefore: vi.fn(),
+        onCloseTabsAfter: vi.fn(),
+        onCloseOtherTabs: vi.fn(),
+        closeArchivesChat: false,
+      }).find((entry) => entry.key === "move-into-chat");
+
+    expect(build(null)).toBeUndefined();
+    const entry = build({ label: "Move into the chat", onSelect });
+    if (entry?.kind !== "item") throw new Error("Move entry missing");
+    expect(entry.testID).toBe("menu-move-into-chat");
+    entry.onSelect();
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
   it("puts a file tab's file actions and Open with ahead of the close actions", () => {
     const entries = buildWorkspaceTabMenuEntries({
       surface: "desktop",
@@ -245,6 +287,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
     expect(entries.map((entry) => entry.key)).toEqual([
@@ -259,6 +302,17 @@ describe("buildWorkspaceTabMenuEntries", () => {
   });
 
   it("uses a Changes close id for the working diff tab", () => {
+    const closeButtonTestId = getCloseButtonTestId({
+      key: "working_diff_abc",
+      tabId: "working_diff_abc",
+      kind: "working_diff",
+      target: { kind: "working_diff", focusPath: "src/example.ts", focusRequestId: 1 },
+    });
+
+    expect(closeButtonTestId).toMatch(/^workspace-working-diff-close-/);
+  });
+
+  it("offers no file actions on the working diff tab", () => {
     const actions = buildWorkspaceDesktopTabActions({
       tab: {
         key: "working_diff_abc",
@@ -281,9 +335,9 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsToLeft: vi.fn(),
       onCloseTabsToRight: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     });
 
-    expect(actions.closeButtonTestId).toMatch(/^workspace-working-diff-close-/);
     expect(actions.menuEntries).not.toContainEqual(
       expect.objectContaining({ kind: "file-actions" }),
     );
@@ -311,6 +365,7 @@ describe("buildWorkspaceTabMenuEntries", () => {
       onCloseTabsBefore: vi.fn(),
       onCloseTabsAfter: vi.fn(),
       onCloseOtherTabs: vi.fn(),
+      closeArchivesChat: false,
     };
 
     const agentEntries = buildWorkspaceTabMenuEntries({ ...sharedInput, tab: createAgentTab() });

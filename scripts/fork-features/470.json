@@ -1,0 +1,17 @@
+{
+  "pr": 470,
+  "title": "fix(app): keep the text you read, follow an open command, name a failed turn",
+  "tests": [
+    "packages/app/src/agent-stream/agent-stream-live-turn.browser.test.tsx",
+    "packages/app/src/agent-stream/spacing.test.ts",
+    "packages/app/src/agent-stream/turn-collapse/disclosure.test.ts",
+    "packages/app/src/agent-stream/turn-collapse/model.test.ts",
+    "packages/app/src/agent-stream/turn-failure/failure.test.ts",
+    "packages/app/src/components/tool-call-sheet.test.tsx",
+    "packages/app/src/tool-calls/open-call.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-message-submission.spec.ts",
+    "packages/app/e2e/browser/assistant-fork-menu.spec.ts"
+  ]
+}

@@ -11,6 +11,8 @@ function makeSession(schedule: { [K in keyof ScheduleService]?: unknown }) {
   const session = new ScheduleSession({
     host: { emit: (message) => emitted.push(message) },
     scheduleService: createStub<ScheduleService>(schedule),
+    view: { isAgentFacing: () => false, hides: () => false },
+    findAgent: async () => ({ ok: true }),
     logger: pino({ level: "silent" }),
   });
   return { session, emitted };

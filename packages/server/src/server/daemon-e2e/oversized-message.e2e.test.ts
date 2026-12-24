@@ -1,22 +1,21 @@
 import { describe, test, expect, beforeEach, afterEach } from "vitest";
-import { mkdtempSync, rmSync } from "fs";
-import { tmpdir } from "os";
-import path from "path";
 import { WebSocket } from "ws";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { createTempDirSync, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
+import { PROGRESS_FRAME_BYTES } from "../websocket/physical-socket.js";
 
 let ctx: DaemonTestContext;
 let cwd: string;
 
 beforeEach(async () => {
   ctx = await createDaemonTestContext();
-  cwd = mkdtempSync(path.join(tmpdir(), "daemon-e2e-"));
+  cwd = createTempDirSync("daemon-e2e-", { cleanup: "manual" });
 });
 
 afterEach(async () => {
   await ctx.cleanup();
-  rmSync(cwd, { recursive: true, force: true });
+  await removeTempDir(cwd);
 }, 60000);
 
 describe("a message larger than the daemon accepts", () => {
@@ -99,7 +98,7 @@ test("a direct client receives progress before its large timeline page completes
     }
     // The client can only observe liveness when a whole WebSocket message arrives.
     // A single message carrying the entire page hides progress on slow links.
-    expect(Math.max(...receivedMessageSizes)).toBeLessThanOrEqual(512 * 1024);
+    expect(Math.max(...receivedMessageSizes)).toBeLessThanOrEqual(PROGRESS_FRAME_BYTES);
   } finally {
     await client.close();
   }

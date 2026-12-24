@@ -1,0 +1,8 @@
+{
+  "pr": 466,
+  "title": "fix: agent clients find no schedule that prompts a hidden chat",
+  "tests": [
+    "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts",
+    "packages/server/src/server/session/schedule/schedule-session.test.ts"
+  ]
+}

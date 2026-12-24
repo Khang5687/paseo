@@ -1,7 +1,7 @@
 import type { PluginTab } from "@getpaseo/plugin/client";
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { useStableEvent } from "@/hooks/use-stable-event";
-import { usePaneContext } from "@/panels/pane-context";
+import { usePaneContext, usePaneTabState } from "@/panels/pane-context";
 import type { WorkspaceRef } from "@/workspace/ref";
 
 export interface PanelInstanceIdentity {
@@ -13,7 +13,11 @@ export interface PanelInstanceAttributes {
   modified: boolean;
   title?: string;
   suspendPendingSave?: () => () => void;
+  /** Writes the unsaved work. Resolves false when some of it is still only in the panel. */
+  savePendingChanges?: SavePendingChanges;
 }
+
+export type SavePendingChanges = () => Promise<boolean>;
 
 const DEFAULT_ATTRIBUTES: PanelInstanceAttributes = { modified: false };
 const attributesByPanel = new Map<string, PanelInstanceAttributes>();
@@ -34,6 +38,9 @@ function normalizePanelAttributes(attributes: PanelInstanceAttributes): PanelIns
   }
   if (attributes.modified && attributes.suspendPendingSave !== undefined) {
     next.suspendPendingSave = attributes.suspendPendingSave;
+  }
+  if (attributes.modified && attributes.savePendingChanges !== undefined) {
+    next.savePendingChanges = attributes.savePendingChanges;
   }
   return next;
 }
@@ -70,7 +77,8 @@ export function setPanelInstanceAttributes(
   if (
     previous.modified === next.modified &&
     previous.title === next.title &&
-    previous.suspendPendingSave === next.suspendPendingSave
+    previous.suspendPendingSave === next.suspendPendingSave &&
+    previous.savePendingChanges === next.savePendingChanges
   ) {
     return;
   }
@@ -145,12 +153,17 @@ export function usePublishPanelInstanceAttributes(attributes: PanelInstanceAttri
   const { workspace, tabId } = usePaneContext();
   const modified = attributes.modified;
   const title = normalizePanelTitle(attributes.title);
-  const suspendPendingSave = attributes.suspendPendingSave;
+  const { suspendPendingSave, savePendingChanges } = attributes;
   useEffect(() => {
     const identity = { workspace, tabId };
-    setPanelInstanceAttributes(identity, { modified, title, suspendPendingSave });
+    setPanelInstanceAttributes(identity, {
+      modified,
+      title,
+      suspendPendingSave,
+      savePendingChanges,
+    });
     return () => setPanelInstanceAttributes(identity, DEFAULT_ATTRIBUTES);
-  }, [modified, suspendPendingSave, tabId, title, workspace]);
+  }, [modified, savePendingChanges, suspendPendingSave, tabId, title, workspace]);
 }
 
 const componentMountKeys = new WeakMap<object, number>();
@@ -173,9 +186,12 @@ export function getComponentMountKey(component: object): number {
  * `tab.state` re-renders on every write. `setTitle`, `setModified`, and `setState` never change
  * identity, so a plugin can destructure them and list them as effect dependencies.
  */
-export function usePanelTab(options?: { suspendPendingSave?: () => () => void }): PluginTab {
-  const { tabId, state, setCurrentTabState } = usePaneContext();
-  const setState = useStableEvent(setCurrentTabState);
+export function usePanelTab(
+  options?: Pick<PanelInstanceAttributes, "suspendPendingSave" | "savePendingChanges">,
+): PluginTab {
+  const { tabId, commands } = usePaneContext();
+  const state = usePaneTabState();
+  const setState = useStableEvent(commands.setCurrentTabState);
   const [modified, setModified] = useState(false);
   const [title, setTitleState] = useState<string | undefined>(undefined);
   const setTitle = useCallback((nextTitle: string | null) => {
@@ -185,6 +201,7 @@ export function usePanelTab(options?: { suspendPendingSave?: () => () => void })
     modified,
     title,
     suspendPendingSave: options?.suspendPendingSave,
+    savePendingChanges: options?.savePendingChanges,
   });
   return useMemo<PluginTab>(
     () => ({

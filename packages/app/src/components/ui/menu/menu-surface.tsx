@@ -1,6 +1,7 @@
 import { ActionCover } from "@/actions";
 import {
   createContext,
+  use,
   useCallback,
   useContext,
   useEffect,
@@ -50,7 +51,7 @@ import {
   SheetHandle,
 } from "@/components/adaptive-modal-sheet";
 import { SPACING, type Theme } from "@/styles/theme";
-import { useRetainedPanelActive } from "@/components/retained-panel";
+import { RetainedPanelActiveContext } from "@/components/retained-panel";
 import { useMenuContext, MenuContextProvider } from "./menu-context";
 import { MenuPage } from "./menu-item";
 import { currentPageId, isSubPageOpen } from "./menu-navigation";
@@ -162,14 +163,27 @@ export interface MenuSurfaceProps {
 }
 
 /**
+ * A menu's content. Every sidebar row has a menu and few are ever opened, so nothing below is
+ * built until the first open: a closed surface would run again each time its panel is hidden or
+ * shown. After that it stays, for its closing animation.
+ */
+export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
+  const { open } = useMenuContext("MenuSurface");
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  return used ? <UsedMenuSurface {...props} /> : null;
+}
+
+/**
  * The open menu. Reads its presentation from the menu root and renders either an anchored
  * popover (plus one flyout per open submenu) or a bottom sheet showing one page at a time.
  */
-export function MenuSurface(props: MenuSurfaceProps): ReactElement | null {
+function UsedMenuSurface(props: MenuSurfaceProps): ReactElement | null {
   const { presentation, open, setOpen, path, prunePages } = useMenuContext("MenuSurface");
-  const active = useRetainedPanelActive();
   const isSheet = presentation === "sheet";
-  const [sheetMounted, setSheetMounted] = useState(active && isSheet && open);
+  const [sheetMounted, setSheetMounted] = useState(isSheet && open);
+  // Keep listening through dismissal. A closed sheet has no portal to remove.
+  const active = !isSheet || open || sheetMounted ? use(RetainedPanelActiveContext) : true;
 
   if (active && isSheet && open && !sheetMounted) {
     setSheetMounted(true);

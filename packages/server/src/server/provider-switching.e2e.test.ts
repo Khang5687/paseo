@@ -1,7 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
@@ -11,10 +8,12 @@ import {
   type WebSocketLike,
 } from "@getpaseo/client/internal/daemon-client";
 import { WebSocket } from "ws";
+import { createTempDirSync } from "../test-utils/temp-dir.js";
 import { createTestPaseoDaemon, type TestPaseoDaemon } from "./test-utils/paseo-daemon.js";
 import type {
   AgentClient,
   AgentPersistenceHandle,
+  AgentPromptContentBlock,
   AgentPromptInput,
   AgentProvider,
   AgentRunOptions,
@@ -24,6 +23,9 @@ import type {
   AgentStreamEvent,
 } from "./agent/agent-sdk-types.js";
 import { renderProviderPromptText } from "./agent/provider-switch/index.js";
+
+const ONE_PIXEL_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 const CAPS = {
   supportsStreaming: true,
@@ -241,8 +243,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("handles switch RPC, idempotent retry, post-commit start failure, and gates provider_switch items for legacy clients", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-e2e-switch-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-e2e-switch-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -350,8 +351,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("delivers the original switch request after a restart between switch commit and dispatch, and keeps archived switched chats archived when resuming a prior native handle", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-recovery-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-recovery-e2e-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -423,8 +423,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("rejects an overlapping provider switch from a second client instead of cutting off the first switch's running turn", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-overlap-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-overlap-e2e-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -509,8 +508,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("aborts a provider switch cleanly when a concurrent plain message starts a turn during target session creation", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-plain-race-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-plain-race-e2e-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -591,8 +589,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("excludes turns rewound during target session startup from the switch handoff", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-rewind-race-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-rewind-race-e2e-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -668,8 +665,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("rejects stale expectedProvider model edits that arrive during a provider switch instead of applying them to the new provider", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-expected-provider-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-expected-provider-e2e-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -769,8 +765,7 @@ describe("Provider switching WebSocket RPC, receipts, and capability gating", ()
   });
 
   it("keeps waitForFinish following a provider switch started while the target session is still opening", async () => {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-wait-startup-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-wait-startup-e2e-");
 
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
@@ -863,8 +858,7 @@ describe("Provider switching with the daemon message queue", () => {
 
   /** A Claude chat whose first turn finished, with Codex available to switch to. */
   async function startClaudeChat() {
-    const cwd = mkdtempSync(join(tmpdir(), "paseo-provider-switch-queue-e2e-"));
-    onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
+    const cwd = createTempDirSync("paseo-provider-switch-queue-e2e-");
     const claude = new E2EFakeClient("claude");
     const codex = new E2EFakeClient("codex", true);
     const started = await createTestPaseoDaemon({ agentClients: { claude, codex } });
@@ -1003,6 +997,38 @@ describe("Provider switching with the daemon message queue", () => {
     await vi.waitFor(async () => expect(await queuedIds()).toEqual([]));
     const timeline = await client.fetchAgentTimeline(agentId, { direction: "tail", limit: 50 });
     expect(timeline.entries.filter((e) => e.item.type === "provider_switch")).toHaveLength(1);
+  });
+
+  it.each([
+    ["now", undefined],
+    ["from the queue", "queue" as const],
+  ])("gives pictures and files their own numbers when a switch is sent %s", async (_name, when) => {
+    const { client, agentId, codex, promptsOn } = await startClaudeChat();
+    const { file } = await client.uploadFile({
+      fileName: "notes.txt",
+      mimeType: "text/plain",
+      bytes: new TextEncoder().encode("notes"),
+    });
+
+    // Pictures and files share one count, so a picture added after a file is number 2.
+    await client.switchAgentProvider(agentId, {
+      provider: "codex",
+      text: "Compare [File #1] with [Image #2]",
+      messageId: "msg-numbers",
+      images: [{ data: ONE_PIXEL_PNG, mimeType: "image/png" }],
+      attachments: [file!],
+      attachmentRefs: [
+        { label: "Image #2", imageIndex: 0 },
+        { label: "File #1", attachmentIndex: 0 },
+      ],
+      ...(when ? { activeTurnBehavior: when } : {}),
+    });
+
+    await vi.waitFor(() => expect(promptsOn(codex)).toHaveLength(1), { timeout: 10_000 });
+    const prompt = codex.sessions[0]!.receivedPrompts[0] as AgentPromptContentBlock[];
+    const at = prompt.findIndex((block) => block.type === "image");
+    expect(prompt[at - 1]).toMatchObject({ text: expect.stringMatching(/^\[Image #2\]: \//) });
+    expect(prompt[at + 1]).toMatchObject({ text: expect.stringMatching(/^\[File #1\]: \//) });
   });
 
   it("cuts the running turn when a queued switch is sent now, and keeps the queue moving", async () => {

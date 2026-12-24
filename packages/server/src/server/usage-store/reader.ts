@@ -9,6 +9,7 @@ import type {
   UsageStoreBreakdown,
   UsageStoreFailedRun,
   UsageStoreLimit,
+  UsageStoreLimitValue,
   UsageStoreReport,
   UsageStoreRow,
   UsageStoreRunDay,
@@ -18,6 +19,7 @@ import type {
   UsageStoreTaps,
   UsageStoreWait,
 } from "@getpaseo/protocol/usage-store/schemas";
+import { computeLimitValue } from "./limit-value.js";
 import { loadDatabaseSync } from "./sqlite.js";
 
 /**
@@ -48,6 +50,8 @@ export interface UsageStoreRange {
 
 const SPLITS: readonly UsageStoreSplit[] = ["tool", "project", "agent", "model", "account"];
 const LONGEST_WAITS = 10;
+/** The longest range on the "What 1% buys" card and the week before it that it is compared with. */
+const LIMIT_VALUE_MS = 14 * 24 * 3_600_000;
 
 type Row = Record<string, SQLInputValue>;
 
@@ -236,6 +240,7 @@ export class UsageStoreReader {
         waits: this.waits(db, tables, range),
         sources: this.sources(db, tables),
         taps: this.taps(db, tables, range),
+        limitValue: this.limitValue(db, tables, range.nowMs),
       };
     } finally {
       db.close();
@@ -349,6 +354,54 @@ export class UsageStoreReader {
       resetsAt: text(row.resets_at),
       at: text(row.at),
     }));
+  }
+
+  private limitValue(db: DatabaseSync, tables: Set<string>, nowMs: number): UsageStoreLimitValue[] {
+    if (!tables.has("limits")) return [];
+    const from = isoBound(nowMs - LIMIT_VALUE_MS);
+    // A store from before plan names lacks the column.
+    const hasPlan = db
+      .prepare("SELECT 1 FROM pragma_table_info('limits') WHERE name = 'plan'")
+      .get();
+    const snapshots = db
+      .prepare(
+        `SELECT at, provider, account, ${hasPlan ? "plan" : "'' AS plan"}, "window" AS win, used_pct,
+          resets_at FROM limits WHERE at >= ?`,
+      )
+      .all(from) as Row[];
+    const spend = tables.has("spend")
+      ? (db
+          .prepare(
+            `SELECT hour, model, account, SUM(cost_usd) AS cost FROM spend WHERE hour >= ?
+            GROUP BY hour, model, account`,
+          )
+          .all(from) as Row[])
+      : [];
+    const runs = tables.has("runs")
+      ? (db.prepare(`SELECT started, ended, model FROM runs WHERE ended >= ?`).all(from) as Row[])
+      : [];
+    return computeLimitValue(
+      snapshots.map((row) => ({
+        atMs: Date.parse(text(row.at)),
+        provider: text(row.provider),
+        account: text(row.account),
+        plan: text(row.plan),
+        window: text(row.win),
+        usedPct: num(row.used_pct),
+        resetsAtMs: Date.parse(text(row.resets_at)),
+      })),
+      spend.map((row) => ({
+        hourMs: Date.parse(text(row.hour)),
+        model: text(row.model),
+        account: text(row.account),
+        costUsd: num(row.cost),
+      })),
+      runs.map((row) => ({
+        startedMs: Date.parse(text(row.started)),
+        endedMs: Date.parse(text(row.ended)),
+        model: text(row.model),
+      })),
+    );
   }
 
   private runs(

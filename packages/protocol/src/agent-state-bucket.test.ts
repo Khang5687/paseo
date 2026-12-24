@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  boolean,
+  constant,
+  constantFrom,
+  oneof,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   deriveAgentStateBucket,
@@ -9,6 +18,29 @@ import {
   isAgentWaitingOnlyOnCommands,
 } from "./agent-state-bucket.js";
 import { countWaitingCommandTodos } from "./owner-todo-commands.js";
+
+it("rule: a chat that ended its turn with a question for me waits on me, whatever still runs behind it", () => {
+  const settled = record({
+    status: constantFrom("idle" as const, "closed" as const, "error" as const),
+    backgroundWork: oneof(constant(null), constantFrom({ count: 1 }, { count: 3 })),
+    waitingOn: constantFrom(undefined, 0, 1, 4),
+    attentionReason: constantFrom(null, "finished" as const),
+    requiresAttention: boolean(),
+  });
+  const asks = constantFrom(
+    { requiresAttention: true, awaitingAnswer: true },
+    { openQuestionCount: 1 },
+    { openQuestionCount: 5, awaitingAnswer: true },
+    { waitingCommandCount: 2 },
+    { pendingPermissionCount: 1 },
+  );
+  assertProperty(
+    property(settled, asks, (chat, ask) => {
+      expect(deriveAgentStateBucket({ ...chat, ...ask })).toBe("needs_input");
+      expect(deriveAgentStateBucket(chat)).not.toBe("needs_input");
+    }),
+  );
+});
 
 describe("deriveAgentStateBucket", () => {
   it("shows idle agents with background work as waiting while preserving attention precedence", () => {
@@ -44,6 +76,25 @@ describe("deriveAgentStateBucket", () => {
     expect(
       deriveAgentStateBucket({ ...passive, backgroundWork: { count: 2, runningCount: 1 } }),
     ).toBe("waiting");
+  });
+
+  it("shows only what a chat on hold is doing, not what it asks", () => {
+    const asks = {
+      status: "idle",
+      pendingPermissionCount: 1,
+      requiresAttention: true,
+      attentionReason: "error",
+      awaitingAnswer: true,
+      openQuestionCount: 2,
+      waitingCommandCount: 1,
+    } as const;
+    expect(deriveAgentStateBucket(asks)).toBe("needs_input");
+    expect(deriveAgentStateBucket({ ...asks, onHold: true })).toBe("done");
+    expect(deriveAgentStateBucket({ ...asks, onHold: true, waitingOn: 1 })).toBe("waiting");
+    expect(deriveAgentStateBucket({ ...asks, onHold: true, status: "running" })).toBe("running");
+    expect(getAgentStatusPriority({ ...asks, onHold: true })).toBe(
+      getAgentStatusPriority({ status: "idle" }),
+    );
   });
 
   it("waits on the number the daemon sent, which also counts agents the agent awaits", () => {
@@ -180,10 +231,12 @@ describe("deriveAgentStateBucket", () => {
     expect(deriveAgentStateBucket({ status: "running", waitingCommandCount: 1 })).toBe("running");
     expect(
       countWaitingCommandTodos([
-        { commands: [{ label: "C35" }] },
+        { commands: [{}] },
         { commands: [] },
         {},
-        { commands: [{ label: "C1" }, { label: "C2" }] },
+        { commands: [{ ranAt: "2026-12-24T00:00:00Z" }, {}] },
+        // Its command ran and its other job is open.
+        { commands: [{ ranAt: "2026-12-24T00:00:00Z" }] },
       ]),
     ).toBe(2);
     expect(countWaitingCommandTodos(undefined)).toBe(0);

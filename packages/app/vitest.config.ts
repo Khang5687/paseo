@@ -199,6 +199,16 @@ export default defineConfig({
         extends: true,
         resolve: {
           alias: [
+            // Metro resolves this file by path; the package's export map leaves it out, and Vite's
+            // dependency scan gives up on the first import it cannot resolve. Without the scan,
+            // Vite finds the dependencies one by one and reloads the page under a running test.
+            {
+              find: /^onnxruntime-web\/dist\/ort-wasm-simd-threaded\.wasm$/,
+              replacement: path.resolve(
+                rootNodeModules,
+                "onnxruntime-web/dist/ort-wasm-simd-threaded.wasm",
+              ),
+            },
             // The app renders LegendList on native only, from the patched native build. Browser
             // tests render that build too, instead of the package's separate web build. Unit tests
             // load it outside Vite, where its react-native import would miss the web alias.
@@ -362,6 +372,9 @@ export default defineConfig({
       "katex",
     ],
     exclude: [
+      // Native only, and faked by the one test that loads the native text input. Bundling it fails
+      // on its imports of React Native internals.
+      "@mattermost/react-native-paste-input",
       "react-native-enriched-markdown",
       "react-native-reanimated",
       "react-native-gesture-handler",

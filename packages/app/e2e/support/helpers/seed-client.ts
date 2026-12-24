@@ -32,6 +32,7 @@ interface SeedProjectDescriptor {
  */
 export interface SeedDaemonClient {
   fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
+  addAgentRunResult: import("@getpaseo/client/internal/daemon-client").DaemonClient["addAgentRunResult"];
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
   ): Promise<{ config: import("@getpaseo/protocol/messages").MutableDaemonConfig }>;
@@ -80,6 +81,8 @@ export interface SeedDaemonClient {
     label: { name: string; color: "red" };
     assigned: boolean;
   }): Promise<unknown>;
+  listWorkspaceLabels(): Promise<{ labels: { name: string }[] }>;
+  deleteWorkspaceLabel(input: { name: string }): Promise<unknown>;
   listProjects(): Promise<{ projects: SeedProjectDescriptor[] }>;
   createWorkspace(input: {
     source:
@@ -184,7 +187,10 @@ export interface SeedDaemonClient {
       firstPromptPreview?: string | null;
     }>;
   }>;
-  updateAgent(agentId: string, updates: { name?: string }): Promise<void>;
+  updateAgent(
+    agentId: string,
+    updates: { name?: string; labels?: Record<string, string> },
+  ): Promise<void>;
   setAgentMode(agentId: string, modeId: string): Promise<unknown>;
   waitForAgentUpsert(
     agentId: string,
@@ -233,6 +239,7 @@ export interface SeedDaemonClient {
     timeout?: number,
   ): Promise<{ status: string; final?: { lastError?: string | null } | null }>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+  setAgentPaused(agentId: string, paused: boolean): Promise<void>;
   refreshAgent(agentId: string): Promise<unknown>;
   fetchAgent(options: { agentId: string }): Promise<{
     agent: {

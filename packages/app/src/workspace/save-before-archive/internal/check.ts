@@ -1,4 +1,7 @@
-import type { WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
+import type {
+  WorkspaceArchiveHandoverChoice,
+  WorkspaceOpenWorkChat,
+} from "@getpaseo/protocol/messages";
 import type { ToastApi } from "@/components/toast-host";
 import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
@@ -8,7 +11,10 @@ export interface SaveBeforeArchiveClient {
   getWorkspaceOpenWork: (
     workspaceIds: string[],
   ) => Promise<Array<{ workspaceId: string; chats: WorkspaceOpenWorkChat[] }>>;
-  saveAndArchiveWorkspaces: (workspaceIds: string[]) => Promise<string[]>;
+  saveAndArchiveWorkspaces: (
+    workspaceIds: string[],
+    handovers?: WorkspaceArchiveHandoverChoice[],
+  ) => Promise<string[]>;
 }
 
 /**
@@ -33,10 +39,15 @@ export async function checkSaveBeforeArchive(input: {
     .getState()
     .sessions[serverId]?.workspaces.get(workspaceId)?.archiveSave;
   if (save?.status === "saving") {
-    toast.show(i18n.t("saveBeforeArchive.stillSaving", { name }));
+    toast.show(
+      save.handover
+        ? i18n.t("saveBeforeArchive.stillHandingOver", { name })
+        : i18n.t("saveBeforeArchive.stillSaving", { name }),
+    );
     return "stop";
   }
-  if (save?.status === "failed") return "archive-now";
+  // A handover that failed asks again: another chat may take over, or nothing is open any more.
+  if (save?.status === "failed" && !save.handover) return "archive-now";
   if (!supportsSaveBeforeArchive(serverId)) return "confirm";
 
   let chats: WorkspaceOpenWorkChat[];
@@ -54,9 +65,9 @@ export async function checkSaveBeforeArchive(input: {
   input.onAwaitingConfirmation();
   const choice = await askSaveBeforeArchive({ workspaces: [{ name, chats }], totalCount: 1 });
   if (choice === "now") return "archive-now";
-  if (choice === "save") {
+  if (choice) {
     try {
-      await client.saveAndArchiveWorkspaces([workspaceId]);
+      await client.saveAndArchiveWorkspaces([workspaceId], choice.handovers);
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : i18n.t("sidebar.workspace.toasts.archiveFailed"),

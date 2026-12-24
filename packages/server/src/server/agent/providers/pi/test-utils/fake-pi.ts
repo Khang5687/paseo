@@ -65,6 +65,8 @@ export class FakePi implements PiRuntime {
   private readonly command: [string, ...string[]];
   private readonly queuedCommands: PiRpcSlashCommand[][] = [];
   private readonly queuedSessionSetups: Array<(session: FakePiSession) => void> = [];
+  private sessionSetup: ((session: FakePiSession, input: PiStartSessionInput) => void) | null =
+    null;
   private readonly removedModels = new Set<string>();
 
   constructor(command: [string, ...string[]] = ["pi"]) {
@@ -83,6 +85,7 @@ export class FakePi implements PiRuntime {
     const session = new FakePiSession(launch, this.removedModels);
     session.commands = this.queuedCommands.shift() ?? [];
     this.queuedSessionSetups.shift()?.(session);
+    this.sessionSetup?.(session, input);
     const missingSessionCwd = launch.noSession ? null : readMissingSessionCwd(launch.session);
     if (missingSessionCwd !== null) {
       session.getStateError = new Error(
@@ -99,6 +102,10 @@ export class FakePi implements PiRuntime {
 
   queueSessionSetup(setup: (session: FakePiSession) => void): void {
     this.queuedSessionSetups.push(setup);
+  }
+
+  setSessionSetup(setup: (session: FakePiSession, input: PiStartSessionInput) => void): void {
+    this.sessionSetup = setup;
   }
 
   // Pi refuses to launch with, or switch to, a model it no longer knows.
@@ -141,6 +148,10 @@ export class FakePiSession implements PiRuntimeSession {
   readonly prompts: Array<{ message: string; imageCount: number }> = [];
   readonly steerCalls: Array<{ message: string; imageCount: number }> = [];
   steerError: Error | null = null;
+  /** Holds Pi's answer to a steer. */
+  steerAnswer: Promise<void> | null = null;
+  /** Steers Pi queued and has not run. */
+  queuedSteers: string[] = [];
   readonly controlRequests: string[] = [];
   clearQueueError: Error | null = null;
   clearQueueCompletion: Promise<void> | null = null;
@@ -180,6 +191,7 @@ export class FakePiSession implements PiRuntimeSession {
   setSessionNameError: Error | null = null;
   compactError: Error | null = null;
   compactCompletion: Promise<void> | null = null;
+  compactResult: { tokensBefore: number; estimatedTokensAfter?: number } | undefined;
   emitCompactEnd = true;
   getStateError: Error | null = null;
   getSessionStatsError: Error | null = null;
@@ -277,9 +289,18 @@ export class FakePiSession implements PiRuntimeSession {
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
   ): Promise<void> {
     this.steerCalls.push({ message, imageCount: images?.length ?? 0 });
+    await this.steerAnswer;
     if (this.steerError) {
       throw this.steerError;
     }
+  }
+
+  async withdrawSteers(): Promise<boolean> {
+    this.controlRequests.push("clear_queue");
+    if (this.clearQueueError) {
+      throw this.clearQueueError;
+    }
+    return this.queuedSteers.splice(0).length > 0;
   }
 
   async clearQueue(): Promise<void> {
@@ -290,16 +311,23 @@ export class FakePiSession implements PiRuntimeSession {
     }
   }
 
-  async compact(customInstructions?: string): Promise<void> {
+  async compact(customInstructions?: string): Promise<unknown> {
     this.compactRequests.push(customInstructions === undefined ? {} : { customInstructions });
     this.emit({ type: "compaction_start", reason: "manual" });
     await this.compactCompletion;
+    const error = this.abortRequested ? new Error("Compaction cancelled") : this.compactError;
     if (this.emitCompactEnd) {
-      this.emit({ type: "compaction_end", reason: "manual" });
+      this.emit({
+        type: "compaction_end",
+        reason: "manual",
+        ...(this.abortRequested ? { aborted: true } : {}),
+        ...(error && !this.abortRequested ? { errorMessage: error.message } : {}),
+      });
     }
-    if (this.compactError) {
-      throw this.compactError;
+    if (error) {
+      throw error;
     }
+    return this.compactResult;
   }
 
   async setAutoCompaction(enabled: boolean): Promise<void> {

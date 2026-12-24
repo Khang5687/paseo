@@ -15,64 +15,68 @@ import {
 import { Lamp, type LampTone } from "./parts";
 
 // The catch-up line (docs/control-board.md): "6 waiting · 4 finished · 1 failed". Each number is a
-// key that opens its list; a part at zero is left out; all zero reads "Nothing needs you".
+// key that opens its list; a part at zero is left out; all zero reads "Nothing needs you". `short`,
+// for a thin strip, leaves the words to the lamp's colour and the screen reader.
 
 const TONE: Record<CatchUpKind, LampTone> = { waiting: "ask", finished: "green", failed: "red" };
 
 function PartKey({
   part,
-  large,
+  short,
   onOpen,
 }: {
   part: CatchUpPart;
-  large: boolean;
+  short: boolean;
   onOpen: (kind: CatchUpKind) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const handlePress = useCallback(() => onOpen(part.kind), [onOpen, part.kind]);
+  const words = catchUpPartWords(part, t);
   return (
     <PressHighlight
       onPress={handlePress}
       accessibilityRole="button"
+      accessibilityLabel={words}
       testID={`board-catch-up-${part.kind}`}
       style={styles.part}
       highlightStyle={styles.partPressed}
     >
-      <Lamp on tone={TONE[part.kind]} small={!large} />
-      <Text style={[styles.partText, large ? styles.partTextLarge : null]}>
-        {catchUpPartWords(part, t)}
-      </Text>
+      <Lamp on tone={TONE[part.kind]} small />
+      <Text style={styles.partText}>{short ? part.count : words}</Text>
     </PressHighlight>
   );
 }
 
 export function CatchUpLine({
   counts,
-  large = false,
+  short = false,
   onOpen,
 }: {
   counts: CatchUpCounts;
-  large?: boolean;
+  short?: boolean;
   onOpen: (kind: CatchUpKind) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const parts = catchUpParts(counts);
   if (parts.length === 0) {
+    if (short) return <View />;
     return (
       <View style={styles.line} testID="board-catch-up" accessibilityLabel={t("board.idle")}>
-        <Lamp on={false} small={!large} />
-        <Text style={[styles.partText, styles.idleText, large ? styles.partTextLarge : null]}>
-          {t("board.idle")}
-        </Text>
+        <Lamp on={false} small />
+        <Text style={[styles.partText, styles.idleText]}>{t("board.idle")}</Text>
       </View>
     );
   }
   return (
-    <View style={styles.line} testID="board-catch-up" accessibilityLabel={catchUpWords(counts, t)}>
+    <View
+      style={[styles.line, short ? styles.lineShort : null]}
+      testID="board-catch-up"
+      accessibilityLabel={catchUpWords(counts, t)}
+    >
       {parts.map((part, index) => (
         <View key={part.kind} style={styles.partWrap}>
-          {index > 0 ? <Text style={styles.dot}>·</Text> : null}
-          <PartKey part={part} large={large} onOpen={onOpen} />
+          {index > 0 && !short ? <Text style={styles.dot}>·</Text> : null}
+          <PartKey part={part} short={short} onOpen={onOpen} />
         </View>
       ))}
     </View>
@@ -86,6 +90,10 @@ const styles = StyleSheet.create({
     flexWrap: "wrap",
     minHeight: 44,
     columnGap: 2,
+  },
+  lineShort: {
+    flexWrap: "nowrap",
+    overflow: "hidden",
   },
   partWrap: {
     flexDirection: "row",
@@ -107,9 +115,6 @@ const styles = StyleSheet.create({
     color: BOARD.text,
     fontSize: 14,
     fontWeight: "600",
-  },
-  partTextLarge: {
-    fontSize: 20,
   },
   idleText: {
     color: "#c9c9d2",

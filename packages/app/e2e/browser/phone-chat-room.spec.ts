@@ -36,6 +36,91 @@ async function bottomOf(page: Page, testId: string): Promise<number> {
   return box.y + box.height;
 }
 
+/**
+ * The photo editor is native only, so the web build has no Show me. This gives the page the phone's,
+ * in Metro's bundle and in the exported app, where the constant is a minified getter.
+ */
+async function usePhonePhotoEditor(page: Page): Promise<void> {
+  await page.route(
+    /\.bundle(\?|$)|\/_expo\/static\/js\/web\/index-[a-f0-9]+\.js/,
+    async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      await route.fulfill({
+        response,
+        body: body
+          .replace(/photoEditorAvailable = false/g, "photoEditorAvailable = true")
+          .replace(
+            /("photoEditorAvailable",\{enumerable:!0,get:function\(\)\{return )[\w$]+/g,
+            "$1!0",
+          ),
+      });
+    },
+  );
+}
+
+test.describe("with a finger", () => {
+  test.use({ viewport: PHONE, isMobile: true, hasTouch: true });
+
+  test("a slow second tap on + does not send Show me", async ({ page }) => {
+    test.setTimeout(120_000);
+    await usePhonePhotoEditor(page);
+    const workspace = await seedMockAgentWorkspace({
+      repoPrefix: "phone-show-me-",
+      title: "Phone show me",
+      initialPrompt: "Build it.",
+      featureValues: { mockAssistantResponses: ["The build is ready.", "Here it is."] },
+    });
+    try {
+      await workspace.client.waitForFinish(workspace.agentId, 30_000);
+      await openAgentRoute(page, workspace);
+      await expectComposerVisible(page);
+      const plus = page
+        .getByTestId("message-input-attach-button")
+        .filter({ visible: true })
+        .first();
+      const showMe = page.getByTestId("message-input-attachment-menu-item-show-me");
+      const cdp = await page.context().newCDPSession(page);
+
+      for (const bottom of [0, 24, 34]) {
+        await cdp.send("Emulation.setSafeAreaInsetsOverride", { insets: { bottom } });
+        await expect(plus).toBeVisible();
+        const button = (await plus.boundingBox())!;
+        const touchTop = button.y + button.height / 2 - Math.max(44, button.height) / 2;
+        await plus.tap();
+        await expect(showMe).toBeVisible();
+        await expect
+          .poll(() => bottomOf(page, "message-input-attachment-menu-item-show-me"), {
+            message: `Show me is clear of + with ${bottom} px of safe area`,
+          })
+          .toBeLessThanOrEqual(touchTop);
+        await page.touchscreen.tap(PHONE.width / 2, 100);
+        await expect(showMe).toHaveCount(0);
+      }
+
+      const button = (await plus.boundingBox())!;
+      const [x, y] = [button.x + button.width / 2, button.y + button.height / 2];
+      await page.touchscreen.tap(x, y);
+      await page.waitForTimeout(450);
+      await page.touchscreen.tap(x, y);
+      await expect(showMe).toHaveCount(0);
+      const ask = page.getByText("Take a screenshot of what you built and send it.", {
+        exact: false,
+      });
+      await expect(ask).toHaveCount(0);
+
+      // The same row still sends when you mean it, and keeps what you typed.
+      await composerLocator(page).fill("half a thought");
+      await plus.tap();
+      await showMe.tap();
+      await expect(ask).toBeVisible();
+      await expectComposerText(page, "half a thought");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+});
+
 test("on a phone the composer leaves the chat its room", async ({ page }, testInfo) => {
   test.setTimeout(120_000);
   await page.setViewportSize(PHONE);
@@ -89,6 +174,11 @@ test("on a phone the composer leaves the chat its room", async ({ page }, testIn
       expect(lineBox!.height).toBeLessThanOrEqual(32);
       expect(lineBox!.y + lineBox!.height).toBeLessThanOrEqual(inputBox!.y);
       expect(await bottomOf(page, "agent-chat-scroll")).toBeLessThanOrEqual(lineBox!.y + 1);
+      // Restore draft is only its icon here, so the tracks keep the rest of the line.
+      const restore = line.getByTestId("draft-history-trigger");
+      await expect(restore).toHaveAccessibleName("Restore draft");
+      await expect(restore).toHaveText("");
+      expect((await restore.boundingBox())!.width).toBeLessThanOrEqual(32);
       await shot("status-line");
     });
 

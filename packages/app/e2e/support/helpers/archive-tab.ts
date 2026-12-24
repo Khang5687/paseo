@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, type Page } from "@playwright/test";
 import { buildCreateAgentPreferences, buildSeededHost } from "./daemon-registry";
+import { blockDeveloperDaemon } from "./developer-daemon";
 import { getE2EDaemonPort } from "./daemon-port";
 import { getServerId } from "./server-id";
 import { waitForWorkspaceTabsVisible } from "./workspace-tabs";
@@ -47,18 +48,14 @@ export interface IdleAgentSeedClient {
   ): Promise<{ status: string }>;
 }
 
-async function seedIdleAgent(
+export async function createMockIdleAgent(
   client: IdleAgentSeedClient,
   input: { cwd: string; workspaceId: string; title: string },
-  provider: {
-    provider: string;
-    model: string;
-    modeId: string;
-    featureValues?: Record<string, unknown>;
-  },
 ): Promise<ArchiveTabAgent> {
   const created = await client.createAgent({
-    ...provider,
+    provider: "mock",
+    model: "e2e-fast-stream",
+    modeId: "load-test",
     cwd: input.cwd,
     workspaceId: input.workspaceId,
     title: input.title,
@@ -79,31 +76,8 @@ async function seedIdleAgent(
   };
 }
 
-export async function createIdleAgent(
-  client: IdleAgentSeedClient,
-  input: { cwd: string; workspaceId: string; title: string },
-): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
-    provider: "opencode",
-    model: "opencode/gpt-5-nano",
-    // OpenCode has no "bypassPermissions" mode (that's Claude's). Use build with
-    // auto_accept for unattended full access — mode validation now rejects modes
-    // the provider doesn't define.
-    modeId: "build",
-    featureValues: { auto_accept: true },
-  });
-}
-
-export async function createMockIdleAgent(
-  client: IdleAgentSeedClient,
-  input: { cwd: string; workspaceId: string; title: string },
-): Promise<ArchiveTabAgent> {
-  return seedIdleAgent(client, input, {
-    provider: "mock",
-    model: "e2e-fast-stream",
-    modeId: "load-test",
-  });
-}
+/** Upstream seeds these with OpenCode; the fork's browser jobs have no OpenCode, so they use the mock. */
+export const createIdleAgent = createMockIdleAgent;
 
 export async function archiveAgentFromDaemon(
   client: { archiveAgent(agentId: string): Promise<{ archivedAt: string }> },
@@ -121,7 +95,10 @@ export async function fetchAgentArchivedAt(
   agentId: string,
 ): Promise<string | null> {
   const result = await client.fetchAgent({ agentId });
-  return result?.agent.archivedAt ?? null;
+  if (!result) {
+    throw new Error(`Expected agent ${agentId} to exist when checking archive state.`);
+  }
+  return result.agent.archivedAt ?? null;
 }
 
 /**
@@ -133,10 +110,7 @@ export async function seedAdditionalPage(page: Page): Promise<void> {
   const seedNonce = randomUUID();
   const { daemon, preferences } = buildSeededStoragePayload();
 
-  await page.route(/:(6767)\b/, (route) => route.abort());
-  await page.routeWebSocket(/:(6767)\b/, async (ws) => {
-    await ws.close({ code: 1008, reason: "Blocked connection to localhost:6767 during e2e." });
-  });
+  await blockDeveloperDaemon(page);
   await page.addInitScript(
     ({ daemon: seededDaemon, preferences: seededPreferences, seedNonce: nonce }) => {
       const disableOnceKey = "@paseo:e2e-disable-default-seed-once";

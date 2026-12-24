@@ -13,6 +13,7 @@ import {
 } from "../../utils/checkout-git.js";
 import { lstat, readFile, readlink } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { compareTreePaths } from "@getpaseo/protocol/changed-files-order";
 import type { DiffEndpoint, DiffSubscribeRequest } from "@getpaseo/protocol/messages";
 import type { DiffEntry, DiffBody } from "@getpaseo/protocol/binary-frames/index";
 import { runGitCommand, type GitCommandOptions } from "../../utils/run-git-command.js";
@@ -57,6 +58,8 @@ export interface Comparison extends Pick<
   "baseSha" | "headSha" | "mergeBaseSha"
 > {
   files: ListedFile[];
+  /** `files` in the order a reader meets them, so what is on screen first is read and sent first. */
+  sendOrder: ListedFile[];
   metrics: { highlightCalls: number };
   close(): Promise<void>;
   selectBodies(paths: ReadonlySet<string>): void;
@@ -263,18 +266,20 @@ async function readComparisonList(
     ]);
   }
   const metrics = { highlightCalls: 0 };
-  const patches = new Patches(args, options, files);
+  const sendOrder = files.toSorted((a, b) => compareTreePaths(a.entry.path, b.entry.path));
+  const patches = new Patches(args, options, sendOrder);
   const sources = new HighlightSources({
     cwd,
     baseSha: comparisonBaseSha,
     headSha: compare.head.kind === "worktree" ? null : headSha,
-    files,
+    files: sendOrder,
   });
   return {
     baseSha,
     headSha,
     mergeBaseSha,
     files,
+    sendOrder,
     metrics,
     selectBodies: (paths) => patches.select(paths),
     hasInterpretationChanged: gitInputs.hasInterpretationChanged,
@@ -290,13 +295,7 @@ async function readComparisonList(
       const result =
         file.source.kind === "untracked"
           ? await runGitCommand(
-              buildGitPatchArgs("diff", [
-                "--no-index",
-                "--no-textconv",
-                "--",
-                "/dev/null",
-                file.entry.path,
-              ]),
+              buildGitPatchArgs("diff", ["--no-index", "--", "/dev/null", file.entry.path]),
               {
                 ...options,
                 acceptExitCodes: [0, 1],
@@ -477,7 +476,7 @@ function diffArguments(compare: Compare, baseSha: string, headSha: string): stri
   if (compare.base.kind !== "index") revisions.push(baseSha);
   if (compare.head.kind === "rev") revisions.push(headSha);
   if (compare.head.kind === "index") revisions.unshift("--cached");
-  const args = buildGitPatchArgs("diff", ["--no-textconv", "-M", ...revisions]);
+  const args = buildGitPatchArgs("diff", ["-M", ...revisions]);
   if (compare.ignoreWhitespace) args.push("-w");
   return args;
 }

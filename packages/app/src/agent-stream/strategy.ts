@@ -95,11 +95,15 @@ export interface StreamRenderInput {
   isAuthoritativeHistoryReady: boolean;
   isInitialHistoryLoading?: boolean;
   revealInitialHistory?: boolean;
+  /** An opaque cover is up over the stream, so a native list need not hide while it places. */
+  suppressInitialHide?: boolean;
   /** When supplied, the host pane owns the full-pane initial-fill loading overlay. */
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   onNearBottomChange: (value: boolean) => void;
-  // The history row under the top of the viewport, for surfaces that mark where the reader
-  // is in the transcript. Only the web viewport measures it today.
+  /** Whether new output keeps the view at the end. False from the reader's first scroll up. */
+  onFollowingEndChange?: (value: boolean) => void;
+  // The history row under the top of the viewport, for surfaces that mark or keep where the reader
+  // is in the transcript.
   onReadingPositionChange?: (rowId: string | null) => void;
   onNearHistoryStart: () => Promise<boolean>;
   isLoadingOlderHistory: boolean;
@@ -112,6 +116,8 @@ export interface StreamRenderInput {
   // The chat column's max width. The web viewport estimates unmeasured row heights with it.
   contentMaxWidth: number | undefined;
   outlineInset?: number;
+  /** Room kept under the last content so bottom overlays do not cover it. */
+  bottomOverlayInset?: number;
 }
 
 export interface ResolveStreamRenderStrategyInput {

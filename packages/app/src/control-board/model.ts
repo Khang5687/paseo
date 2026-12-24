@@ -26,6 +26,15 @@ export interface BoardQueue {
   nextUp: NeedsYouChat[];
 }
 
+/** The chat a SEND answered a question of, as it waited then. */
+export interface SentTo {
+  chatKey: string;
+  waitingSince: number | null;
+}
+
+/** Questions a SEND answered (`questionKey`), each with its chat. */
+export type SentQuestions = ReadonlyMap<string, SentTo>;
+
 /** A chat whose agent is working: the WORKING lamp and the running list. */
 export interface WorkingChat {
   key: string;
@@ -56,10 +65,12 @@ export function listBoardQuestions(chat: NeedsYouChat): BoardQuestion[] {
  */
 export function hideSentQuestions(
   chats: readonly NeedsYouChat[],
-  sent: ReadonlySet<string>,
+  sent: SentQuestions,
 ): NeedsYouChat[] {
   if (sent.size === 0) return [...chats];
+  const answered = [...sent.values()];
   return chats.flatMap((chat) => {
+    if (answered.some((to) => isClosingSent(chat, to))) return [];
     const groups = chat.questionGroups.flatMap((group) => {
       const questions = group.questions.filter(
         (question) => !sent.has(questionKey(chat.serverId, group.agentId, question.id)),
@@ -71,6 +82,20 @@ export function hideSentQuestions(
     if (allSent && chat.permissions.length === 0 && chat.waitingCommands.length === 0) return [];
     return [{ ...chat, questionGroups: groups }];
   });
+}
+
+/**
+ * The host closes a chat's questions and ends its waiting in two updates. Between them the chat
+ * still waits, with nothing left to answer; a new wait has a new start.
+ */
+export function isClosingSent(chat: NeedsYouChat, to: SentTo): boolean {
+  return (
+    chat.key === to.chatKey &&
+    chat.waitingSince === to.waitingSince &&
+    chat.questionGroups.length === 0 &&
+    chat.permissions.length === 0 &&
+    chat.waitingCommands.length === 0
+  );
 }
 
 /**
@@ -131,6 +156,19 @@ export function listAnsweredKeys(chat: NeedsYouChat, answerFor: AnswerFor): stri
   return listBoardQuestions(chat)
     .filter((entry) => isQuestionAnswered(answerFor(chat.serverId, entry.agentId, entry.question)))
     .map((entry) => entry.key);
+}
+
+/**
+ * The answers to show while a SEND runs. Each message that goes clears this device's answers, but
+ * its questions stay open until the whole SEND is over, so an answer it took still counts.
+ */
+export function holdSendingAnswers(sending: AnswerFor, live: AnswerFor): AnswerFor {
+  return (serverId, agentId, question) => {
+    const now = live(serverId, agentId, question);
+    if (isQuestionAnswered(now)) return now;
+    const taken = sending(serverId, agentId, question);
+    return isQuestionAnswered(taken) ? taken : now;
+  };
 }
 
 /** The last SEND's failure for this chat, while a question it should have answered is open. */
@@ -266,14 +304,48 @@ export function listWorkingChats(
   );
 }
 
+function pad(value: number): string {
+  return String(value).padStart(2, "0");
+}
+
+function splitElapsed(ms: number): {
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+} {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return {
+    days: Math.floor(total / 86_400),
+    hours: Math.floor(total / 3600) % 24,
+    minutes: Math.floor(total / 60) % 60,
+    seconds: total % 60,
+  };
+}
+
+/** What stands before the seconds of a lit timer: "4:", "1:04:"; from a day on "2d 03h", whole. */
+export function formatElapsedLead(ms: number): string {
+  const { days, hours, minutes } = splitElapsed(ms);
+  if (days > 0) return `${days}d ${pad(hours)}h`;
+  return hours > 0 ? `${hours}:${pad(minutes)}:` : `${minutes}:`;
+}
+
+/** The seconds of a lit timer as its two digits; null from a day on, when it shows none. */
+export function elapsedSecondDigits(ms: number): { tens: number; ones: number } | null {
+  const { days, seconds } = splitElapsed(ms);
+  return days > 0 ? null : { tens: Math.floor(seconds / 10), ones: seconds % 10 };
+}
+
 /** A lit timer: "4:07" under an hour, "1:04:07" under a day, then "2d 03h". */
 export function formatElapsed(ms: number): string {
-  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-  const seconds = totalSeconds % 60;
-  const minutes = Math.floor(totalSeconds / 60) % 60;
-  const hours = Math.floor(totalSeconds / 3600);
-  const pad = (value: number) => String(value).padStart(2, "0");
-  if (hours >= 24) return `${Math.floor(hours / 24)}d ${pad(hours % 24)}h`;
-  if (hours > 0) return `${hours}:${pad(minutes)}:${pad(seconds)}`;
-  return `${minutes}:${pad(seconds)}`;
+  const digits = elapsedSecondDigits(ms);
+  return `${formatElapsedLead(ms)}${digits ? `${digits.tens}${digits.ones}` : ""}`;
+}
+
+/** A timer that does not count seconds: "<1m", "12m", "1h 04m", then "2d 03h". */
+export function formatElapsedMinutes(ms: number): string {
+  const { days, hours, minutes } = splitElapsed(ms);
+  if (days > 0) return `${days}d ${pad(hours)}h`;
+  if (hours > 0) return `${hours}h ${pad(minutes)}m`;
+  return minutes > 0 ? `${minutes}m` : "<1m";
 }

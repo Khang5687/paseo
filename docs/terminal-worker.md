@@ -19,7 +19,9 @@ The worker retains up to 10,000 history rows plus the screen in a headless VT em
 
 libghostty-vt prunes history a page at a time and caps it at 16 MiB, so a full history keeps a little under 10,000 rows (about 9,700 to 9,950 at 80 to 200 columns) and fewer on very wide terminals. Its replay writes a palette color as `38;5;N` rather than `3N`, and omits `CSI ? 25 h` and DECSCUSR when they are at their defaults; clients reset before a replay, so none of this changes what they draw. An unset program cursor style leaves each client's configured cursor defaults intact. The xterm engine's serializer boundary owns cursor position, visibility and mouse encoding because the addon omits them.
 
-Which triggers keep terminals and which close them is owned by the stop reason (`keepTerminals`) that flows from the request through the supervisor to `stop()`. The kill side always ends in the reaper (`terminal-worker-reaper.ts`), the only path that signals terminal processes outside a connected daemon.
+Which triggers keep terminals and which close them is owned by the stop reason (`keepTerminals`) that flows from the request through the supervisor to `stop()`. A failure is no request: a daemon that ends before it was ready keeps the terminals the last one left, whether it could not start, was the replacement in a crash loop, or got SIGTERM while starting, and the next daemon that starts adopts them. `paseo daemon stop` closes leftovers itself, so it still ends them after such a start. SIGTERM to a daemon that was ready closes them. The kill side always ends in the reaper (`terminal-worker-reaper.ts`), the only path that signals terminal processes outside a connected daemon.
+
+Check route for the failed start: with a throwaway `PASEO_HOME` and `PASEO_LISTEN`, start a daemon, run `while :; do date >> ticks; sleep 1; done` in a terminal, and stop the daemon with `paseo daemon stop --keep-terminals`. Hold its port with another program and start the daemon again: it exits with `EADDRINUSE`, `daemon.log` has no `Closing terminals` after it, and `ticks` keeps growing. Free the port and start it once more: the terminal is there and takes input. `supervisor.terminal-cleanup.test.ts` covers the other ways a daemon ends.
 
 ## Record, socket and secret
 
@@ -50,7 +52,9 @@ Never more than two workers run. A new worker launches only when none is current
 
 **The frozen envelope never changes across versions:** the frame format (4-byte length + `v8.serialize`), `hello`/`helloAck`, the `listTerminals` info fields and `shutdown`. That is what lets any daemon close any worker: a kill stop sends `shutdown` to a newer worker it cannot otherwise drive. Protocol 5 hard cuts unreleased protocols 1 through 4, including the acknowledgement-based replay contract: those workers are obsolete and close. For future versions, keep a previous-version adapter so the draining worker can still be driven, and drop the adapter for the version before that.
 
-Protocol 8 moves manual title changes into the worker and acknowledges them after it applies them. Protocol 7 workers keep serving their existing terminals, but renaming one returns an error asking you to open a new terminal: those workers have no title-mutation request. Protocol 6 workers are now two versions old and close during startup.
+Protocol 9 adds `joinWrapped` to `captureTerminal`. A draining protocol 8 worker ignores it and answers with the screen's rows, so a long line in a Run card stays cut until that terminal closes. The daemon does not join the rows itself: a line that is exactly as wide as the terminal looks the same as a wrapped one. Protocol 7 workers are two versions old and close during startup.
+
+`terminal-worker-protocol.test.ts` holds a digest of every request type and fails when one changes without a new version. The numbers are shared with upstream: when a sync brings upstream's own next version, take the number after both, or a worker of one would be adopted as the other.
 
 Tests stand up other versions with `PASEO_TERMINAL_WORKER_PROTOCOL_OVERRIDE`, read by the worker. It is test-only.
 

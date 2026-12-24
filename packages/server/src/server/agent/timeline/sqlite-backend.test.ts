@@ -86,6 +86,10 @@ class CountingDatabase implements DaemonDatabase {
     return this.inner.read((sql) => fn(this.counting(sql)));
   }
 
+  flush(): void {
+    this.inner.flush();
+  }
+
   close(): void {
     this.inner.close();
   }

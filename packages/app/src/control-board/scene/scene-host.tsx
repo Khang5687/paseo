@@ -8,6 +8,7 @@ import {
 } from "react";
 import { AppState, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { PortalHost } from "@gorhom/portal";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useAppSettings } from "@/hooks/use-settings";
@@ -18,7 +19,6 @@ import {
   INITIAL_SCENE_HOST_STATE,
   isSceneOpaque,
   reduceSceneHost,
-  SCENE_CORNER_RADIUS,
   shouldMountScene,
   WARM_START_DELAY_MS,
   type SceneHostEvent,
@@ -28,6 +28,7 @@ import type { SceneGraphics, SceneRuntimeMessage } from "./runtime/messages";
 import { SceneView } from "./scene-view";
 import {
   recordSceneEntry,
+  sendSceneEscape,
   sendSceneTap,
   updateSceneNumbers,
   useSceneStore,
@@ -39,6 +40,11 @@ import {
 // move between trees: a page kept here stays loaded and drawn while the owner is in a chat, and
 // sits over the street's window when the board shows. Later siblings (sheets, menus, the command
 // center) paint over it.
+
+/** Draws over the street, which paints over everything on the board (scene-overlay.tsx). */
+export const SCENE_OVERLAY_HOST = "control-board-street";
+
+const FILL = { top: 0, bottom: 0 };
 
 export function ControlBoardSceneHost(): ReactElement | null {
   const { settings } = useAppSettings();
@@ -85,7 +91,7 @@ function SceneHost({
   const dimensions = useWindowDimensions();
   const slot = useSceneStore((state) => state.slot);
   const slotShown = useSceneStore((state) => state.shown);
-  const dragging = useSceneStore((state) => state.dragging);
+  const fit = useSceneStore((state) => state.fit);
   const isCompact = useIsCompactFormFactor();
   // The compact sidebar and explorer slide over the board, and this view sits above the board.
   const overlayOpen = usePanelStore(
@@ -157,28 +163,37 @@ function SceneHost({
     top: rect.y - origin.y,
     width: rect.width,
     height: rect.height,
-    opacity: opaque ? 1 : 0,
+    borderTopLeftRadius: fit.corners.top,
+    borderTopRightRadius: fit.corners.top,
+    borderBottomLeftRadius: fit.corners.bottom,
+    borderBottomRightRadius: fit.corners.bottom,
   };
+  const pageStyle = fit.page ?? FILL;
   return (
     <View ref={rootRef} style={styles.root} pointerEvents="box-none" onLayout={measureOrigin}>
       {state.mounted ? (
         // Screen readers get the street's window on the board, which says what it shows.
         <View
-          style={[styles.frame, frameStyle]}
-          pointerEvents={opaque && !dragging ? "auto" : "none"}
+          style={[styles.frame, frameStyle, opaque ? null : styles.hidden]}
+          pointerEvents={opaque ? "auto" : "none"}
           testID="board-scene-view"
           aria-hidden
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         >
-          <SceneView
-            key={state.generation}
-            sendRef={sendRef}
-            onMessage={handleMessage}
-            onGone={handleGone}
-          />
+          <View style={[styles.page, pageStyle]}>
+            <SceneView
+              key={state.generation}
+              sendRef={sendRef}
+              onMessage={handleMessage}
+              onGone={handleGone}
+            />
+          </View>
         </View>
       ) : null}
+      <View style={[styles.frame, frameStyle]} pointerEvents="box-none">
+        <PortalHost name={SCENE_OVERLAY_HOST} />
+      </View>
     </View>
   );
 }
@@ -222,6 +237,9 @@ function handleRuntimeMessage(
     case "tap":
       sendSceneTap({ target: message.target, id: message.id });
       return;
+    case "escape":
+      sendSceneEscape();
+      return;
     case "failed":
       useSceneStore.setState({ blocked: message.reason });
   }
@@ -238,6 +256,13 @@ const styles = StyleSheet.create({
   frame: {
     position: "absolute",
     overflow: "hidden",
-    borderRadius: SCENE_CORNER_RADIUS,
+  },
+  hidden: {
+    opacity: 0,
+  },
+  page: {
+    position: "absolute",
+    left: 0,
+    right: 0,
   },
 });

@@ -11,6 +11,7 @@ import {
 } from "@/tool-calls/detail-level/projection";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   finalizeActiveThoughts,
@@ -31,7 +32,7 @@ interface PresentationInput {
   autoExpandReasoning?: boolean;
   /** User messages whose collapsed turn the reader opened. */
   expandedTurnHostIds: ReadonlySet<string>;
-  /** User messages whose turn ended with a tool call or group open and stays as it ran. */
+  /** User messages whose turn is over but stays as it ran; see turn-collapse/disclosure.ts. */
   unfoldedTurnHostIds?: ReadonlySet<string>;
   isTurnActive: boolean;
   activeTurnId?: string | null;
@@ -109,9 +110,9 @@ export function createStreamPresentation() {
     const cached = userMessageCache.get(item);
     if (cached) return cached;
 
-    // Show only the words of a spoken message (Voice mode or the message box mic).
-    const spokenWords = unwrapSpokenInput(item.text);
-    const projected = spokenWords === null ? item : { ...item, text: spokenWords };
+    // Show only the words of a spoken message (Voice mode or the message box mic) or a script's.
+    const words = unwrapSpokenInput(item.text) ?? unwrapScriptMessage(item.text);
+    const projected = words === null ? item : { ...item, text: words };
     userMessageCache.set(item, projected);
     return projected;
   }
@@ -157,6 +158,7 @@ export function createStreamPresentation() {
             timestamp: item.timestamp,
             text: message.text,
             sender: message.sender,
+            ...(message.ownerRelay ? { ownerRelay: message.ownerRelay } : {}),
           },
         ];
       }

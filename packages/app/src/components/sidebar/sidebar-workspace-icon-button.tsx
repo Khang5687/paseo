@@ -77,7 +77,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 4,
-    marginTop: { xs: -6, md: 0 },
     marginRight: { xs: -12, md: 0 },
   },
   buttonActive: {

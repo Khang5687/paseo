@@ -1,6 +1,6 @@
 import type { AttachmentMetadata } from "@/attachments/types";
 import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
-import type { UserMessageItem } from "@/types/stream";
+import type { UserMessageImageAttachment, UserMessageItem } from "@/types/stream";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -9,6 +9,7 @@ import { useToast } from "@/contexts/toast-context";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { RewindMode } from "./use-rewind-capabilities";
 import { useRewindComposerRestore } from "./composer-restore";
+import { confirmRewind } from "./rewind-confirm";
 import { useSessionStore } from "@/stores/session-store";
 import { shouldRestoreComposerForRewindMode } from "./rewind-mode";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -21,13 +22,15 @@ interface UseRewindAgentMutationInput {
   messageId?: string;
   clientMessageId?: string;
   client?: DaemonClient | null;
-  images: UserMessageItem["images"];
+  images: readonly UserMessageImageAttachment[] | undefined;
   attachments: UserMessageItem["attachments"];
 }
 
 interface RewindAgentInput {
   mode: RewindMode;
   rewoundText: string;
+  /** Runs once the user agreed to what the rewind stops, just before it starts. */
+  onStart?: () => void;
 }
 
 function rewindKey(serverId?: string, agentId?: string) {
@@ -114,14 +117,18 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
     },
   });
 
+  const { serverId, agentId } = input;
   const rewindAgent = useCallback(
     async (rewindInput: RewindAgentInput) => {
-      if (queryClient.isMutating({ mutationKey, exact: true }) > 0) {
-        return;
-      }
+      const isRewinding = () => queryClient.isMutating({ mutationKey, exact: true }) > 0;
+      if (isRewinding()) return;
+      if (!(await confirmRewind({ serverId, agentId, mode: rewindInput.mode }))) return;
+      // Another rewind of this chat may have started while the question was open.
+      if (isRewinding()) return;
+      rewindInput.onStart?.();
       await mutateAsync(rewindInput);
     },
-    [mutateAsync, mutationKey, queryClient],
+    [agentId, mutateAsync, mutationKey, queryClient, serverId],
   );
 
   return {

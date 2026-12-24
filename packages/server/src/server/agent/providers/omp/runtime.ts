@@ -66,7 +66,8 @@ export interface OmpRuntimeSession {
   // With streamingBehavior, a busy OMP queues the message instead of rejecting it, and an
   // idle OMP starts a run with it.
   prompt(input: OmpPromptInput): Promise<OmpPromptAck>;
-  compact(customInstructions?: string): Promise<void>;
+  /** Resolves with OMP's compaction result once the compaction ends. */
+  compact(customInstructions?: string): Promise<unknown>;
   setAutoCompaction(enabled: boolean): Promise<void>;
   goal(action: OmpGoalAction): Promise<OmpGoalModeState | null>;
   abort(canRetire?: () => boolean): Promise<void>;

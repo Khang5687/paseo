@@ -95,6 +95,7 @@ type DictationHook = RenderHookResult<UseDictationResult, unknown>;
 
 function renderDictation(client: FakeDictationClient, onTranscript = vi.fn()): DictationHook {
   const options: UseDictationOptions = {
+    targetKey: KEEP_KEY,
     client: client as unknown as DaemonClient,
     agentId: "agent-1",
     keepKey: KEEP_KEY,
@@ -160,6 +161,41 @@ describe("useDictation kept failed dictation", () => {
         segments: ["seg0", "seg1"],
       }),
     );
+  });
+
+  it("leaving the chat while speaking keeps the audio with that chat and writes nothing in the next one", async () => {
+    const client = new FakeDictationClient();
+    client.transcript = "meant for the first chat";
+    const onTranscript = vi.fn();
+    const chat = (agentId: string): UseDictationOptions => ({
+      targetKey: keptDictationKey("host-1", agentId),
+      client: client as unknown as DaemonClient,
+      agentId,
+      keepKey: keptDictationKey("host-1", agentId),
+      onTranscript,
+    });
+    const hook = renderHook((options: UseDictationOptions) => useDictation(options), {
+      initialProps: chat("agent-1"),
+    });
+    await act(async () => {
+      await hook.result.current.startDictation();
+    });
+    act(() => microphone.config?.onPcmSegment("seg0"));
+
+    hook.rerender(chat("agent-2"));
+
+    await waitFor(() =>
+      expect(backend.records.get(KEEP_KEY)).toMatchObject({
+        agentId: "agent-1",
+        segments: ["seg0"],
+      }),
+    );
+    expect(backend.records.size).toBe(1);
+    expect(hook.result.current.status).toEqual({ kind: "idle" });
+    expect(onTranscript).not.toHaveBeenCalled();
+
+    hook.rerender(chat("agent-1"));
+    await waitFor(() => expect(hook.result.current.status).toEqual({ kind: "failed" }));
   });
 
   it("shows the kept dictation as failed, with its reason, in a fresh composer for the same chat", async () => {

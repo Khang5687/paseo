@@ -14,11 +14,15 @@ import {
   memAvailableGb,
   parseNameStatusLog,
   pickE2eWorkers,
+  planShards,
   planTestRuns,
   playwrightFileResults,
+  playwrightFileSeconds,
+  playwrightRetried,
   riskReport,
   validateFeatures,
   vitestFileResults,
+  vitestFileSeconds,
 } from "./fork-lib.mjs";
 
 const queue = {
@@ -82,7 +86,13 @@ test("test runs split by package, with app browser tests in the browser project"
 
 test("a test file missing from the runner's report counts as failed", () => {
   const report = {
-    testResults: [{ name: "/repo/packages/app/src/a.test.ts", status: "passed" }],
+    testResults: [
+      {
+        name: "/repo/packages/app/src/a.test.ts",
+        status: "passed",
+        assertionResults: [{ status: "passed" }],
+      },
+    ],
   };
   const results = vitestFileResults(report, "/repo", [
     "packages/app/src/a.test.ts",
@@ -96,6 +106,89 @@ test("a test file missing from the runner's report counts as failed", () => {
     ],
   );
   assert.equal(vitestFileResults(null, "/repo", ["x.test.ts"]).get("x.test.ts"), false);
+});
+
+test("a file Vitest calls passed without running a test in it counts as failed", () => {
+  // What Vitest writes for every browser file when Chromium is missing.
+  const report = {
+    testResults: [
+      { name: "/repo/packages/app/src/a.browser.test.tsx", status: "passed", assertionResults: [] },
+    ],
+  };
+  const file = "packages/app/src/a.browser.test.tsx";
+  assert.equal(vitestFileResults(report, "/repo", [file]).get(file), false);
+});
+
+test("the seconds of a Vitest run are shared out by test time and add up to the run", () => {
+  const report = {
+    testResults: [
+      { name: "/repo/a.test.ts", startTime: 0, endTime: 8_500 },
+      { name: "/repo/b.test.ts", startTime: 0, endTime: 500 },
+    ],
+  };
+  const seconds = vitestFileSeconds(report, "/repo", 5);
+  assert.equal(seconds.get("a.test.ts") + seconds.get("b.test.ts"), 5);
+  assert.equal(seconds.get("a.test.ts") / seconds.get("b.test.ts"), 9);
+});
+
+test("a spec's seconds are its tests' last tries, nested describes included", () => {
+  const spec = (...durations) => ({
+    ok: true,
+    tests: [{ results: durations.map((duration) => ({ duration })) }],
+  });
+  const report = {
+    suites: [
+      { file: "a.spec.ts", specs: [spec(30_000, 4_000)], suites: [{ specs: [spec(2_000)] }] },
+    ],
+  };
+  assert.deepEqual([...playwrightFileSeconds(report, "e2e")], [["e2e/a.spec.ts", 6]]);
+});
+
+test("a spec that passed only on its second try is named, with the first try's cost and error", () => {
+  const message = "\u001b[31mTest timeout of 240000ms exceeded.\u001b[39m\nat a.spec.ts:3";
+  const failed = { status: "timedOut", duration: 240_100, errors: [{ message }] };
+  const passed = { status: "passed", duration: 9_000, errors: [] };
+  const spec = (title, ...results) => ({ title, tests: [{ results }] });
+  const report = {
+    suites: [
+      {
+        file: "a.spec.ts",
+        specs: [spec("first try", passed), spec("never", failed, failed)],
+        suites: [{ specs: [spec("second try", failed, passed)] }],
+      },
+    ],
+  };
+  assert.deepEqual(playwrightRetried(report, "e2e"), [
+    'e2e/a.spec.ts "second try" (240 s, Test timeout of 240000ms exceeded.)',
+  ]);
+});
+
+test("the shards hold every file exactly once, for any count and any known times", () => {
+  const files = Array.from({ length: 37 }, (_, index) => `t${index}.test.ts`);
+  const seconds = Object.fromEntries(files.slice(0, 20).map((file, index) => [file, index ** 2]));
+  for (const count of [1, 2, 7, 40]) {
+    const shards = planShards(
+      [...files, files[0]],
+      { ...seconds, "deleted.test.ts": 999 },
+      count,
+      3,
+    );
+    assert.equal(shards.length, count);
+    assert.deepEqual(shards.flat().sort(), [...files].sort());
+  }
+});
+
+test("every machine computes the same shards whatever order it lists the files in", () => {
+  const files = ["a", "b", "c", "d", "e"];
+  assert.deepEqual(
+    planShards(files, { a: 5 }, 2, 1),
+    planShards(files.toReversed(), { a: 5 }, 2, 1),
+  );
+});
+
+test("one long file gets a shard of its own while the short ones share", () => {
+  const shards = planShards(["long", "x", "y", "z"], { long: 90, x: 30, y: 30, z: 30 }, 2, 1);
+  assert.deepEqual(shards, [["long"], ["x", "y", "z"]]);
 });
 
 test("a spec file fails if any test in any nested describe failed", () => {
@@ -116,16 +209,13 @@ test("a spec file fails if any test in any nested describe failed", () => {
   assert.deepEqual([...results.values()], [false, true]);
 });
 
-test("one e2e shard leaves the specs of other shards out instead of failing them", () => {
+test("a spec file missing from Playwright's report counts as failed", () => {
   const report = { suites: [{ file: "skins.spec.ts", specs: [{ ok: true }] }] };
-  const files = [
+  const results = playwrightFileResults(report, "packages/app/e2e/browser", [
     "packages/app/e2e/browser/queue-controls.spec.ts",
     "packages/app/e2e/browser/skins.spec.ts",
-  ];
-  const whole = playwrightFileResults(report, "packages/app/e2e/browser", files);
-  assert.deepEqual([...whole.values()], [false, true]);
-  const shard = playwrightFileResults(report, "packages/app/e2e/browser", files, { partial: true });
-  assert.deepEqual([...shard], [["packages/app/e2e/browser/skins.spec.ts", true]]);
+  ]);
+  assert.deepEqual([...results.values()], [false, true]);
 });
 
 test("a feature fails when any guard fails and is not-run when none ran", () => {

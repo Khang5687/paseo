@@ -4,7 +4,7 @@ import { expectAgentIdle } from "../support/helpers/agent-stream";
 import { submitMessage } from "../support/helpers/composer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import {
-  openAgentRoute,
+  openAgentChat,
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
@@ -21,6 +21,7 @@ interface Box {
 interface TurnEndFrame {
   at: number;
   running: boolean;
+  loadingReply: boolean;
   replyLength: number;
   footer: Box | null;
   footerText: string;
@@ -83,9 +84,12 @@ async function recordTurnEndFrames(
       const assistantRows = Array.from(
         viewport?.querySelectorAll('[data-testid="assistant-message"]') ?? [],
       );
+      const shows = (testId: string) =>
+        Boolean(viewport?.querySelector(`[data-testid="${testId}"]`));
       state.frames.push({
         at: performance.now(),
-        running: Boolean(viewport?.querySelector('[data-testid="turn-working-indicator"]')),
+        running: shows("turn-working-indicator"),
+        loadingReply: shows("turn-awaiting-messages"),
         replyLength: assistantRows.reduce((sum, row) => sum + (row.textContent?.length ?? 0), 0),
         footer: footer?.box ?? null,
         footerText: (footer?.element.textContent ?? "").replace(elapsed ?? "", ""),
@@ -122,7 +126,7 @@ async function recordTurnEnd(
   input: { prompt: string; reply: string | null },
 ): Promise<TurnEndFrame[]> {
   const gate = await installDaemonWebSocketGate(page);
-  await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
+  await openAgentChat(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
   await expectAgentIdle(page);
 
   if (input.reply === null) {
@@ -157,7 +161,7 @@ function describeFrames(frames: TurnEndFrame[]): string {
   return frames
     .map(
       (frame, index) =>
-        `${index}: ${frame.running ? "running " : "complete"} footer=${
+        `${index}: ${frame.running ? "running " : "complete"} loading=${frame.loadingReply} footer=${
           frame.footer ? `${frame.footer.top.toFixed(1)}+${frame.footer.height.toFixed(1)}` : "none"
         } timer=${frame.elapsed ?? "none"} prompt=${frame.userRow?.top.toFixed(1) ?? "none"} reply=${frame.replyVisible}`,
     )
@@ -211,7 +215,7 @@ async function returnAfterTurnFinished(input: {
 }): Promise<ReturnedTurn> {
   const { page, agent, prompt, leaveWhile } = input;
   const gate = await installDaemonWebSocketGate(page);
-  await openAgentRoute(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
+  await openAgentChat(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
   await expect(page.getByRole("textbox", { name: "Message agent..." })).toBeVisible();
 
   await recordTurnEndFrames(page, { prompt, reply: "" });
@@ -222,7 +226,8 @@ async function returnAfterTurnFinished(input: {
   await gate.waitForHeldTimelineResponse();
   await expectAgentIdle(page);
 
-  await recordPaintsFor(page, 2_000);
+  // Shorter than the wait after which the footer says the reply is still loading.
+  await recordPaintsFor(page, 1_000);
   gate.releaseHeldTimelineResponses();
   await expect(page.getByTestId("turn-working-indicator")).toHaveCount(0);
   await expect(page.getByTestId("turn-footer").last()).toBeVisible();
@@ -318,7 +323,8 @@ function expectReturnLandsWhole(returned: ReturnedTurn): void {
     `the footer must never disappear\n${record}`,
   ).toEqual([]);
 
-  const completed = fromRunning.filter((frame) => !frame.running);
+  // On a loaded machine the held catch-up can outlast the wait for the quiet loading line.
+  const completed = fromRunning.filter((frame) => !frame.running && !frame.loadingReply);
   expect(completed.length, record).toBeGreaterThan(0);
   // The first Markdown on a page paints an empty row until the web parser loads. Only text that
   // is present and short of the final reply is stale.
@@ -379,6 +385,44 @@ test.describe("Returning to a turn that finished while away", () => {
     });
   });
 });
+
+for (const { surface, viewport } of [
+  { surface: "desktop", viewport: { width: 1280, height: 800 } },
+  { surface: "phone", viewport: { width: 390, height: 844 } },
+]) {
+  test(`says the reply is loading on a slow link instead of looking busy (${surface})`, async ({
+    page,
+  }, testInfo) => {
+    await page.setViewportSize(viewport);
+    await withFirstTurnAgent("e2e-fast-stream", async (agent) => {
+      const gate = await installDaemonWebSocketGate(page);
+      await openAgentChat(page, { workspaceId: agent.workspaceId, agentId: agent.agentId });
+      await expect(page.getByRole("textbox", { name: "Message agent..." })).toBeVisible();
+      await leaveWithOnlyThePromptOnScreen(
+        page,
+        agent,
+        gate,
+        "emit 1 coalesced agent stream updates",
+      );
+      gate.holdTimelineResponses(agent.agentId);
+      gate.restore();
+      await gate.waitForHeldTimelineResponse();
+
+      const loadingLine = page.getByText("Loading the reply. Slow connection.", { exact: true });
+      await expect(loadingLine).toBeVisible();
+      await expectAgentIdle(page);
+      await expect(page.getByTestId("turn-working-indicator")).toHaveCount(0);
+      await expect(page.getByTestId("agent-updating-toast")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(0);
+      await page.screenshot({ path: testInfo.outputPath(`loading-reply-${surface}.png`) });
+
+      gate.releaseHeldTimelineResponses();
+      await expect(page.getByText("stress-update-0", { exact: true })).toBeVisible();
+      await expect(loadingLine).toHaveCount(0);
+      await expect(page.getByRole("button", { name: /^Worked for/ })).toBeVisible();
+    });
+  });
+}
 
 test.describe("Turn end", () => {
   test("ends a plain reply without moving or dropping its footer", async ({ page, agent }) => {
@@ -469,7 +513,7 @@ test("footer timing fits the chat column and swapping labels keeps controls in p
   page,
   agent,
 }) => {
-  await openAgentRoute(page, agent);
+  await openAgentChat(page, agent);
   await expectFooterWithinWidth(page, 140);
   await expectFooterWithinWidth(page, 150);
   await expectFooterWithinWidth(page, 300);
@@ -503,7 +547,7 @@ test("keeps the latest turn's footer in the chat column while it runs and after 
   // Wider than the chat's max width, so the column is centered with space on both sides.
   await page.setViewportSize({ width: 1600, height: 1000 });
   const gate = await installDaemonWebSocketGate(page);
-  await openAgentRoute(page, agent);
+  await openAgentChat(page, agent);
   await expectAgentIdle(page);
 
   gate.holdNextAgentStreamEvent("turn_completed");

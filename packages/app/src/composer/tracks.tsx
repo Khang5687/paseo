@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -44,7 +44,7 @@ import {
   STATUS_INDICATOR_ALERT_SIZE,
   STATUS_INDICATOR_FILLED_DOT_SIZE,
 } from "@/utils/status-indicator-geometry";
-import type { Theme } from "@/styles/theme";
+import { SPACING, type Theme } from "@/styles/theme";
 import { pillStyles } from "@/components/ui/pill";
 import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
 import { useComposerStatusLine } from "./status-line";
@@ -148,6 +148,8 @@ export interface ComposerTrackPillSegment {
   waiting?: boolean;
   /** A small bar after the text, for work that knows how far along it is (a script job). */
   progress?: ComposerTrackProgressProps;
+  /** Said after the text and never cut with it: "+2 more". */
+  suffix?: string;
 }
 
 export interface ComposerTrackPillProps {
@@ -171,13 +173,17 @@ export interface ComposerTrackPillProps {
    * null says the title alone (the panel body carries the status).
    */
   panelStatus?: string | null;
+  /** The text is what he has to read, so the pill gets more of the line. */
+  roomy?: boolean;
 }
 
 /**
  * The widest a pill gets. A long label (a held question's reason) ends in "…" instead of filling
  * the row and pushing the next pill out of view; the panel shows the full text.
  */
-const PILL_MAX_WIDTH = { compact: 200, wide: 320 } as const;
+const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
+/** On each side of the pills. On a phone narrower than the widest pill, the pill ends there too. */
+const BAR_INSET = SPACING[4];
 
 /**
  * Size of the panel, not the pill: the pill is capped at `PILL_MAX_WIDTH`, the panel is not. The
@@ -226,6 +232,7 @@ export function ComposerTrackPill({
   children,
   pages,
   panelStatus,
+  roomy = false,
 }: ComposerTrackPillProps): ReactElement {
   return (
     <MenuRoot compactMode="sheet">
@@ -233,6 +240,7 @@ export function ComposerTrackPill({
         segments={segments}
         testID={testID}
         accessibilityLabel={accessibilityLabel ?? segments.map((segment) => segment.text).join(" ")}
+        roomy={roomy}
       />
       <MenuSurface
         side="top"
@@ -262,10 +270,12 @@ function ComposerTrackPillTrigger({
   segments,
   testID,
   accessibilityLabel,
+  roomy,
 }: {
   segments: readonly ComposerTrackPillSegment[];
   testID: string;
   accessibilityLabel: string;
+  roomy: boolean;
 }): ReactElement {
   const { open } = useMenuContext("ComposerTrackPill");
   const accessibilityState = useMemo(() => ({ expanded: open }), [open]);
@@ -274,16 +284,31 @@ function ComposerTrackPillTrigger({
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const pillBody = useComposerPillBody();
   const isCompact = useIsCompactFormFactor();
+  const { width: windowWidth } = useWindowDimensions();
+  const compactWidth = useMemo(
+    () => ({
+      maxWidth: Math.min(
+        roomy ? PILL_MAX_WIDTH.roomyCompact : PILL_MAX_WIDTH.compact,
+        windowWidth - 2 * BAR_INSET,
+      ),
+    }),
+    [roomy, windowWidth],
+  );
+  const wideWidth = roomy ? styles.pillRoomyWide : styles.pillWide;
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
       pillBody,
-      isCompact ? styles.pillCompact : styles.pillWide,
+      isCompact ? compactWidth : wideWidth,
       (hovered || pressed || isOpen) && pillStyles.bodyActive,
     ],
-    [pillBody, isCompact],
+    [pillBody, isCompact, compactWidth, wideWidth],
   );
   const labelStyle = useMemo(
     () => [pillStyles.label, styles.segmentLabel, open && pillStyles.labelActive],
+    [open],
+  );
+  const suffixStyle = useMemo(
+    () => [pillStyles.label, styles.segmentSuffix, open && pillStyles.labelActive],
     [open],
   );
 
@@ -311,6 +336,7 @@ function ComposerTrackPillTrigger({
             <Text style={labelStyle} numberOfLines={1}>
               {segment.text}
             </Text>
+            {segment.suffix ? <Text style={suffixStyle}>{segment.suffix}</Text> : null}
             {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
           </View>
         ))}
@@ -586,7 +612,7 @@ const styles = StyleSheet.create((theme) => {
       right: 0,
       bottom: 0,
       alignItems: "center",
-      paddingHorizontal: theme.spacing[4],
+      paddingHorizontal: BAR_INSET,
     },
     barCompact: {
       paddingBottom: COMPOSER_PILL_CLEARANCE.compact,
@@ -634,10 +660,11 @@ const styles = StyleSheet.create((theme) => {
       minWidth: 0,
       gap: theme.spacing[2],
     },
-    pillCompact: { maxWidth: PILL_MAX_WIDTH.compact },
+    pillRoomyWide: { maxWidth: PILL_MAX_WIDTH.roomyWide },
     pillWide: { maxWidth: PILL_MAX_WIDTH.wide },
     // The label gives up width before the mark and progress bar do, so it is what ends in "…".
     segmentLabel: { flexShrink: 1 },
+    segmentSuffix: { flexShrink: 0 },
     // Trims the ring's halo so the circle you can see is the box, like the dot's box is the dot.
     ringMark: {
       margin: -STATUS_RING_HALO_INSET,

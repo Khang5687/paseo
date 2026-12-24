@@ -5,5 +5,5 @@
     "packages/app/src/stores/draft-keys.test.ts",
     "packages/app/src/stores/draft-store/migration.test.ts"
   ],
-  "e2e": ["packages/app/e2e/browser/new-workspace-composer-draft.spec.ts"]
+  "e2e": ["packages/app/e2e/browser/new-workspace-form.spec.ts"]
 }

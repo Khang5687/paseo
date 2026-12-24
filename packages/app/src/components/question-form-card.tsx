@@ -30,6 +30,7 @@ import { CONTROL_FOCUS_RING_EXTENT } from "@/components/ui/control-geometry";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { ScrollableCodeSurface } from "@/components/ui/scrollable-code-surface";
 import { AnswerFileList, AttachFilesButton } from "@/questions/answer-files";
+import { MAX_ANSWER_FILES } from "@/questions/answer-message";
 import { createAssistantImageOccurrenceKey } from "@/assistant-image/acquisition-cache";
 import {
   MarkdownOccurrenceContext,
@@ -578,12 +579,20 @@ function QuestionForm({
     onDraftChange,
     applyRemote,
   });
-  const setActiveFiles = useCallback(
-    (next: AgentPermissionDraftFile[]) => {
-      setFiles((prev) => ({ ...prev, [activeIndexRef.current]: next }));
+  // An upload can end after he moved to another question: the files go to the one they were
+  // picked for, beside the files it holds by then.
+  const addFiles = useCallback(
+    (added: AgentPermissionDraftFile[]) => {
+      setFiles((prev) => ({
+        ...prev,
+        [activeQuestionIndex]: [...(prev[activeQuestionIndex] ?? []), ...added].slice(
+          0,
+          MAX_ANSWER_FILES,
+        ),
+      }));
       markEdited();
     },
-    [markEdited],
+    [activeQuestionIndex, markEdited],
   );
   const removeActiveFile = useCallback(
     (fileId: string) => {
@@ -862,7 +871,7 @@ function QuestionForm({
               <AttachFilesButton
                 client={client}
                 files={activeFiles}
-                onChange={setActiveFiles}
+                onAdd={addFiles}
                 testID={`question-form-attach-${resolvedActiveQuestionIndex}`}
               />
               <AnswerFileList files={activeFiles} onRemove={removeActiveFile} />
@@ -926,6 +935,7 @@ function QuestionForm({
 
 const styles = StyleSheet.create((theme) => ({
   container: {
+    flexShrink: 1,
     padding: theme.spacing[3],
     borderRadius: theme.spacing[2],
     borderWidth: 1,

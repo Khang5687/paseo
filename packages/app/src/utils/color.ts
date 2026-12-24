@@ -67,15 +67,19 @@ export function parseHexColor(hex: string): [number, number, number] | null {
   ];
 }
 
-/** Adds alpha to a theme-owned hex color in a format accepted by Canvas and Skia. */
+/**
+ * Adds or scales alpha on a theme-owned hex color (`#rgb`, `#rrggbb`, `#rgba`, `#rrggbbaa`)
+ * in a format accepted by Canvas, Skia, and GPUI gradients.
+ */
 export function hexColorWithAlpha(hex: string, alpha: number): string {
-  const rgb = parseHexColor(hex);
-  if (!rgb) throw new TypeError(`Expected a hex color, received ${hex}`);
+  const rgb = requireRgb(hex);
   if (!Number.isFinite(alpha) || alpha < 0 || alpha > 1) {
     throw new RangeError(`Color alpha must be between 0 and 1, received ${alpha}`);
   }
+  const baseAlpha = hexAlpha(hex);
+  const combinedAlpha = baseAlpha < 1 ? Number((baseAlpha * alpha).toFixed(3)) : alpha;
   const [r, g, b] = rgb.map((channel) => Math.round(channel * 255));
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+  return `rgba(${r}, ${g}, ${b}, ${combinedAlpha})`;
 }
 
 function toHexChannel(channel: number): string {
@@ -205,4 +209,27 @@ export function paintHexOver(surface: string, hex: string): string {
   const alpha = hexAlpha(hex);
   if (alpha >= 1) return hex;
   return mixHexColors(surface, hex, alpha);
+}
+
+/**
+ * `ink` moved toward `toward` only as far as it takes to read on `surface` at `ratio` WCAG
+ * contrast. Ink that already reads comes back as it is; a ratio out of reach gives `toward`.
+ */
+export function readableInk(surface: string, ink: string, toward: string, ratio: number): string {
+  if (contrastRatio(surface, ink) >= ratio) return ink;
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 8; step += 1) {
+    const middle = (low + high) / 2;
+    if (contrastRatio(surface, mixHexColors(ink, toward, middle)) < ratio) low = middle;
+    else high = middle;
+  }
+  return mixHexColors(ink, toward, high);
+}
+
+/** Whether two colours are too close to tell words in one from words in the other. */
+export function looksAlike(a: string, b: string): boolean {
+  const first = requireRgb(a);
+  const second = requireRgb(b);
+  return first.every((channel, index) => Math.abs(channel - second[index]) < 0.2);
 }

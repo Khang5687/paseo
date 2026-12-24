@@ -17,7 +17,7 @@
 # Layout (<root> = $PASEO_HOME/fork-daemon, ~/.paseo/fork-daemon by default):
 #   releases/<id>/Paseo.app   an APFS clone of a built app (no extra disk until files diverge)
 #   current, previous, next   symlinks to releases
-#   bin/                      copies of this script and its two node helpers, run from there
+#   bin/                      copies of this script and its node helpers, run from there
 #   launch                    what the desktop app runs to start its daemon (packages/desktop
 #                             daemon/external-daemon-launcher.ts); remove <root> to undo
 #
@@ -41,6 +41,8 @@ home="$(cd "$home" && pwd -P)"
 bin="$root/bin"
 poll_seconds="${FORK_DAEMON_POLL_SECONDS:-30}"
 confirm_seconds="${FORK_DAEMON_CONFIRM_SECONDS:-5}"
+# A first start can move every chat into the database, on a busy Mac, with nothing cached yet.
+serving_seconds="${FORK_DAEMON_SERVING_SECONDS:-180}"
 
 log() { echo "[fork-daemon $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 die() {
@@ -98,7 +100,7 @@ install_bin() {
   if [[ $script_dir != "$bin" ]]; then
     # Write each copy beside its target and rename it over: a waiting swap keeps reading the
     # file it started from (bash reads scripts as it runs them).
-    for file in fork-daemon.sh fork-daemon-launch.mjs fork-daemon-idle.mjs; do
+    for file in fork-daemon.sh fork-daemon-launch.mjs fork-daemon-idle.mjs fork-storage-back.mjs; do
       cp "$script_dir/$file" "$bin/.$file.tmp"
       chmod +x "$bin/.$file.tmp"
       mv -f "$bin/.$file.tmp" "$bin/$file"
@@ -157,7 +159,7 @@ launch() {
 healthy() {
   local release="$1" status_file running version expected
   status_file="$(mktemp)"
-  for _ in $(seq 1 30); do
+  for _ in $(seq 1 "$serving_seconds"); do
     if "$(cli_of "$release")" daemon status --home "$home" --json >"$status_file" 2>/dev/null &&
       [[ "$(plutil -extract localDaemon raw -o - "$status_file" 2>/dev/null)" == "running" ]]; then
       running="$(daemon_release)"
@@ -178,7 +180,7 @@ healthy() {
     sleep 1
   done
   rm -f "$status_file"
-  log "daemon did not report running within 30s; see $home/daemon.log"
+  log "daemon did not report running within ${serving_seconds}s; see $home/daemon.log"
   return 1
 }
 
@@ -187,6 +189,17 @@ stop_keeping_terminals() {
   if output="$("$cli" daemon stop --home "$home" --keep-terminals --json 2>&1)"; then return 0; fi
   log "daemon stop --keep-terminals failed: $output"
   return 1
+}
+
+# With the daemon stopped, before release $1 starts: one from before v0.22.4 cannot open a paseo.db
+# with chats in it, so they go back to the JSON files it reads (docs/fork-integrator.md, "Going back
+# past the move into paseo.db"). $2 is the release whose node runs this.
+storage_back() {
+  local to="$1" with="$2" oldest
+  oldest="$(printf '%s\n' "$(sed 's/^v//' "$to/version")" 0.22.4 | sort -V | head -n 1)"
+  [[ $oldest != 0.22.4 && -z $(daemon_pid) && -f $home/paseo.db ]] || return 0
+  node_in "$with" "$bin/fork-storage-back.mjs" "$home" ||
+    log "could not make $home fit release $(basename "$to"); see docs/fork-integrator.md"
 }
 
 # Switches the daemon to `next`. Returns 1 when it did not end on the next release.
@@ -214,6 +227,7 @@ swap_now() {
     fi
   fi
   if [[ -n $current && $current != "$target" ]]; then ln -sfn "$current" "$root/previous"; fi
+  storage_back "$target" "${current:-$target}"
   log "launching release $(basename "$target")"
   if launch && healthy "$target"; then
     log "swapped: $(describe "$running") -> release $(basename "$target")"
@@ -229,6 +243,7 @@ swap_now() {
     ln -sfn "$current" "$root/next"
     if [[ -n $previous ]]; then ln -sfn "$previous" "$root/previous"; else rm -f "$root/previous"; fi
     log "rolling back to release $(basename "$current")"
+    storage_back "$current" "$target"
     if launch && healthy "$current"; then
       notify "New daemon failed; rolled back to $(basename "$current")"
       return 1

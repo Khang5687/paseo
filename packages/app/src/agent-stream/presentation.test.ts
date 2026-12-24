@@ -570,6 +570,14 @@ describe("timeline presentation", () => {
     expect(projectTimelineItems([item])).toEqual([{ ...item, text: "Run the tests." }]);
   });
 
+  it("shows only the words of a script's message", () => {
+    const item = {
+      ...userMessage("script", 1),
+      text: '<system-agent-home kind="script">\n#1 is READY.\n</system-agent-home>',
+    };
+    expect(projectTimelineItems([item])).toEqual([{ ...item, text: "#1 is READY." }]);
+  });
+
   it("supports older envelopes and preserves multiline spoken content", () => {
     const item = {
       ...userMessage("legacy", 1),
@@ -907,6 +915,29 @@ it("presents received agent messages as attributed bubbles with the original tur
     turnId: "turn",
     text: "Ready",
     sender: { id: "sender", title: "Reviewer" },
+  });
+});
+
+it("keeps the hidden chat behind an owner relay on its bubble, which is never the owner's own", () => {
+  const call = toolCall("relayed", "agent_message");
+  if (call.payload.source !== "agent") throw new Error("Expected agent tool");
+  call.payload.data.agentMessage = {
+    event: "message",
+    sender: { id: "owner", title: "The owner, passed on by a helper" },
+    text: "Ship it",
+    ownerRelay: { agentId: "coach" },
+  };
+  const result = createStreamPresentation()({
+    ...presentationOptions,
+    transform: undefined,
+    tail: [call],
+    head: [],
+  });
+  expect(result.tail[0]).toMatchObject({
+    kind: "user_message",
+    text: "Ship it",
+    sender: { id: "owner" },
+    ownerRelay: { agentId: "coach" },
   });
 });
 

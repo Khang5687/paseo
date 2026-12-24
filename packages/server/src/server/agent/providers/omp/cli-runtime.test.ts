@@ -16,6 +16,7 @@ import {
 } from "fast-check";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { parse as parseYaml } from "yaml";
 
 import { OmpCliRuntime } from "./cli-runtime.js";
 import type { OmpRuntimeLaunch } from "./runtime.js";
@@ -386,6 +387,22 @@ describe("OMP CLI runtime", () => {
 
     await session.close();
     await expect(access(extensionPath!)).rejects.toThrow();
+  });
+
+  test("launches OMP with goals continuing over RPC and the shell trace off", async () => {
+    const launches: OmpRuntimeLaunch[] = [];
+    const session = await createRuntime(createOmpChild(), launches).startSession({
+      cwd: "/workspace/project",
+    });
+
+    const { argv } = launches[0];
+    const overlay = await readFile(argv[argv.indexOf("--config") + 1], "utf8");
+    expect(parseYaml(overlay)).toEqual({
+      goal: { continuationModes: ["interactive", "rpc"] },
+      display: { shellVisualization: false },
+    });
+
+    await session.close();
   });
 
   test("does not start OMP when the start was aborted before the extension was written", async () => {
@@ -882,9 +899,9 @@ describe("OMP CLI runtime", () => {
       const command = await pending;
       await vi.advanceTimersByTimeAsync(101);
       child.stdout.write(
-        `${JSON.stringify({ id: command.id, type: "response", command: "compact", success: true, data: {} })}\n`,
+        `${JSON.stringify({ id: command.id, type: "response", command: "compact", success: true, data: { tokensBefore: 120_000 } })}\n`,
       );
-      await expect(compact).resolves.toBeUndefined();
+      await expect(compact).resolves.toEqual({ tokensBefore: 120_000 });
     } finally {
       vi.useRealTimers();
       await session.close();

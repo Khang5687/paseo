@@ -264,6 +264,16 @@ export function createDaemonFileSession(
         ...expected,
       });
     },
+    async create({ cwd, path }) {
+      const nameStart = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1;
+      const created = await client.createFileEntry({
+        cwd,
+        parentPath: path.slice(0, Math.max(nameStart - 1, 0)) || ".",
+        name: path.slice(nameStart),
+        kind: "file",
+      });
+      if (!created.success) throw new Error(created.error ?? "The file could not be created.");
+    },
     async createUrl({ target, bytes, mimeType }) {
       const attachment =
         persistedByBytes.get(bytes) ??

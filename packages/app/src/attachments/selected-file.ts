@@ -1,9 +1,7 @@
+import { uploadSourceFromDesktopPath } from "@/attachments/desktop-upload-source";
 import { getMimeTypeFromPath } from "@/attachments/file-types";
-import {
-  uploadSourceFromBlob,
-  uploadSourceFromDesktopPath,
-  type FileUploadSource,
-} from "@/attachments/upload-source";
+import { uploadSourceFromBlob, type FileUploadSource } from "@/attachments/upload-source";
+import { getFileNameFromPath } from "@/attachments/utils";
 
 export interface SelectedFile {
   fileName: string;
@@ -29,10 +27,13 @@ export function base64ToUint8Array(base64: string): Uint8Array {
   return bytes;
 }
 
-export function selectedFileFromDesktopPath(path: string, fileName: string): SelectedFile {
+export function selectedFileFromDesktopPath(
+  path: string,
+  openSource: typeof uploadSourceFromDesktopPath = uploadSourceFromDesktopPath,
+): SelectedFile {
   return {
-    fileName,
+    fileName: getFileNameFromPath(path) ?? path,
     mimeType: getMimeTypeFromPath(path),
-    openSource: () => uploadSourceFromDesktopPath(path),
+    openSource: () => openSource(path),
   };
 }

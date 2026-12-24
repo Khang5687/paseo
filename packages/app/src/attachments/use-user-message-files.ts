@@ -8,6 +8,7 @@ import type { AttachmentMetadata } from "@/attachments/types";
 import { createPreviewAttachmentId, getFileNameFromPath } from "@/attachments/utils";
 import { useFetchQueries } from "@/data/query";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
+import type { DaemonUploadedImageAttachment, UserMessageImageAttachment } from "@/types/stream";
 
 /**
  * A user message's pictures, read back from the files the host saved when it was sent. Any
@@ -22,9 +23,25 @@ const hostImageCopies = createAssistantImageAcquisitionCache<AttachmentMetadata>
 const NO_FILES: UserMessageAttachmentFile[] = [];
 
 /**
- * What a user message shows: its local copies when this client has them (the sender), else the
- * pictures the host saved for it; file pills only when the row has no local attachments; and the
- * image each `[Image #N]` label names.
+ * The pictures of one sent message, each once. Up to three places know the same pictures, so they
+ * are never added up: this client's own copies, the host's upload records in the timeline, and the
+ * files read back from the host. The last can miss a picture that is still loading or gone, so it
+ * counts only when the host sent no records.
+ */
+export function chooseMessageImages(sources: {
+  localImages: readonly AttachmentMetadata[];
+  uploadedImages: readonly DaemonUploadedImageAttachment[];
+  hostImages: readonly (AttachmentMetadata | null)[];
+}): readonly UserMessageImageAttachment[] {
+  const { localImages, uploadedImages, hostImages } = sources;
+  if (localImages.length > 0) return localImages;
+  if (uploadedImages.length > 0) return uploadedImages;
+  return hostImages.filter((image): image is AttachmentMetadata => image !== null);
+}
+
+/**
+ * What a user message shows: its pictures (`chooseMessageImages`), file pills only when the row
+ * has no local attachments, and the image each `[Image #N]` label names.
  */
 export function useUserMessageFiles(input: {
   serverId?: string;
@@ -32,12 +49,14 @@ export function useUserMessageFiles(input: {
   localImages: readonly AttachmentMetadata[];
   hasLocalAttachments: boolean;
   attachmentFiles: readonly UserMessageAttachmentFile[] | undefined;
+  /** The host's records of the pictures, which a message from the timeline carries. */
+  uploadedImages: readonly DaemonUploadedImageAttachment[];
 }): {
-  images: AttachmentMetadata[];
+  images: readonly UserMessageImageAttachment[];
   imagesByLabel: ReadonlyMap<string, AttachmentMetadata>;
   hostFiles: readonly UserMessageAttachmentFile[];
 } {
-  const { localImages, attachmentFiles } = input;
+  const { localImages, attachmentFiles, uploadedImages } = input;
   const { imageFiles, otherFiles } = useMemo(() => {
     const pictures: UserMessageAttachmentFile[] = [];
     const others: UserMessageAttachmentFile[] = [];
@@ -54,8 +73,8 @@ export function useUserMessageFiles(input: {
   });
   const shown: ReadonlyArray<AttachmentMetadata | null> = hasLocalImages ? localImages : hostImages;
   const images = useMemo(
-    () => shown.filter((image): image is AttachmentMetadata => image !== null),
-    [shown],
+    () => chooseMessageImages({ localImages, uploadedImages, hostImages }),
+    [localImages, uploadedImages, hostImages],
   );
   // Images and their labels are both in send order, so the Nth image has the Nth image label.
   const imagesByLabel = useMemo(() => {

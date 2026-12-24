@@ -11,6 +11,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { MenuTriggerState } from "@/components/ui/menu";
+import { useTouchSlop, type TouchSlop } from "@/components/ui/touch-slop";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import type { Theme } from "@/styles/theme";
 import { formatTimeAgo } from "@/utils/time";
 import { pillStyles } from "@/components/ui/pill";
@@ -21,6 +23,12 @@ export interface DraftHistoryControlProps {
   onRestore: (snapshotId: string) => void;
   disabled?: boolean;
 }
+
+/**
+ * Takes the phone's icon-only pill (30 by 28) to a 44 pt target. Most of the height goes up: the
+ * composer starts 4 pt below the line and would take a press there first.
+ */
+const ICON_ONLY_SLOP: TouchSlop = { top: 12, bottom: 4, left: 7, right: 7 };
 
 const ThemedHistory = withUnistyles(History);
 const iconMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -33,6 +41,9 @@ export function DraftHistoryControl({
   const { t } = useTranslation();
   const entries = useMemo(() => [...history].sort((a, b) => b.createdAt - a.createdAt), [history]);
   const pillBody = useComposerPillBody();
+  // On the phone the line belongs to what the chat waits on, so the word goes and the icon stays.
+  const isCompact = useIsCompactFormFactor();
+  const touchSlop = useTouchSlop(isCompact ? ICON_ONLY_SLOP : null);
   const triggerStyle = useCallback(
     ({ hovered, pressed, open }: MenuTriggerState) => [
       pillBody,
@@ -53,11 +64,15 @@ export function DraftHistoryControl({
         accessibilityLabel={label}
         testID="draft-history-trigger"
         style={triggerStyle}
+        hitSlop={touchSlop.hitSlop}
       >
+        {touchSlop.area}
         <ThemedHistory size={14} uniProps={iconMutedMapping} />
-        <Text style={pillStyles.label} numberOfLines={1}>
-          {label}
-        </Text>
+        {isCompact ? null : (
+          <Text style={pillStyles.label} numberOfLines={1}>
+            {label}
+          </Text>
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent
         side="top"

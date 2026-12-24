@@ -27,6 +27,7 @@ import {
   formatProviderUsageLabel,
   formatRetryLabel,
   formatUsageAccountName,
+  formatUsageSourceName,
 } from "./format";
 import { resolveUsageReport, type UsageRefresh } from "./model";
 import { canPinBalance } from "./pinned";
@@ -92,6 +93,7 @@ export function UsageCard({
         Boolean(entry.deferredRefreshAcknowledged)),
   });
   const report = resolveUsageReport(entry, t, now);
+  const sourceName = formatUsageSourceName(entry);
   const { planLabel, successfulAt, retained, deferredRetryAt } = report;
 
   const containerStyle = useMemo(
@@ -117,8 +119,12 @@ export function UsageCard({
           />
         ) : null}
         <UsageSourceIcon svg={entry.icon ?? null} size={14} />
-        <Text style={styles.name} numberOfLines={1}>
-          {entry.sourceLabel}
+        {/* A shared card names several providers, which a phone cannot fit on one line. */}
+        <Text
+          style={styles.name}
+          numberOfLines={(entry.providerInstances?.length ?? 0) > 1 ? 2 : 1}
+        >
+          {sourceName}
         </Text>
         {planLabel ? <StatusBadge label={planLabel} variant="muted" size="xs" /> : null}
         <View style={styles.headerSpacer} />
@@ -133,7 +139,7 @@ export function UsageCard({
         ) : null}
         {refreshable ? (
           <UsageRefreshButton
-            sourceLabel={entry.sourceLabel}
+            sourceName={sourceName}
             successfulAt={successfulAt}
             retained={retained}
             deferredRetryAt={deferredRetryAt}
@@ -345,7 +351,7 @@ function CardWindowBar({
       pinnable={pinnable}
       pinned={display.isPinned(pin)}
       onTogglePin={toggle}
-      pinLabel={`${t("providerUsage.pin")} ${entry.sourceLabel} ${formatProviderUsageLabel(window.id, window.label, t)}`}
+      pinLabel={`${t("providerUsage.pin")} ${formatUsageSourceName(entry)} ${formatProviderUsageLabel(window.id, window.label, t)}`}
       pinTestID={`usage-pin-${entry.sourceId}-${window.id}`}
     />
   );
@@ -378,7 +384,7 @@ function CardBalanceBar({
       pinnable={pinnable && canPinBalance(balance)}
       pinned={display.isPinned(pin)}
       onTogglePin={toggle}
-      pinLabel={`${t("providerUsage.pin")} ${entry.sourceLabel} ${formatProviderUsageLabel(balance.id, balance.label, t)}`}
+      pinLabel={`${t("providerUsage.pin")} ${formatUsageSourceName(entry)} ${formatProviderUsageLabel(balance.id, balance.label, t)}`}
       pinTestID={`usage-pin-${entry.sourceId}-balance-${balance.id}`}
     />
   );
@@ -386,7 +392,7 @@ function CardBalanceBar({
 
 /** Refreshes this one report. Its tooltip says when the report on screen was fetched. */
 function UsageRefreshButton({
-  sourceLabel,
+  sourceName,
   successfulAt,
   retained,
   deferredRetryAt,
@@ -394,7 +400,7 @@ function UsageRefreshButton({
   onRefresh,
   compact,
 }: {
-  sourceLabel: string;
+  sourceName: string;
   successfulAt: string | null;
   retained: boolean;
   deferredRetryAt: string | null;
@@ -419,7 +425,7 @@ function UsageRefreshButton({
   );
   return (
     <ToolbarButton
-      label={`${t("providerUsage.refresh")} ${sourceLabel}`}
+      label={`${t("providerUsage.refresh")} ${sourceName}`}
       tooltip={freshness}
       tooltipSide="top"
       compact={compact}

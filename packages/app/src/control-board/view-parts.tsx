@@ -11,6 +11,7 @@ import {
   ScrollView,
   Text,
   View,
+  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   type StyleProp,
@@ -29,7 +30,10 @@ import { rememberBoardScroll, setBoardView, useBoardPlace } from "./place-store"
 // Pieces the big area's lists share (docs/control-board.md): a head with Close, a scroll that
 // keeps its place across Back, and a project name that opens its project.
 
-/** A list's head in the big area: its engraved name, a count, and Close back to the round. */
+/**
+ * A list's head in the big area: its engraved name, a count, and Close back to the round. With
+ * `onClose` null the wide board's own head has all three, so only the list's other keys are left.
+ */
 export function BigViewHead({
   title,
   count,
@@ -38,10 +42,11 @@ export function BigViewHead({
 }: {
   title: string;
   count?: number;
-  onClose: () => void;
+  onClose: (() => void) | null;
   children?: ReactNode;
-}): ReactElement {
+}): ReactElement | null {
   const { t } = useTranslation();
+  if (!onClose) return children ? <View style={styles.head}>{children}</View> : null;
   return (
     <View style={styles.head}>
       <View style={styles.headTitle}>
@@ -63,12 +68,14 @@ export function KeptScrollView({
   scrollRef,
   style,
   contentContainerStyle,
+  onLayout,
   children,
 }: {
   area: string;
   scrollRef?: RefObject<ScrollView | null>;
   style?: StyleProp<ViewStyle>;
   contentContainerStyle?: StyleProp<ViewStyle>;
+  onLayout?: (event: LayoutChangeEvent) => void;
   children: ReactNode;
 }): ReactElement {
   const ownRef = useRef<ScrollView>(null);
@@ -102,6 +109,7 @@ export function KeptScrollView({
       style={style}
       contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
+      onLayout={onLayout}
       onScroll={handleScroll}
       onScrollBeginDrag={handleDrag}
       onContentSizeChange={handleContentSize}

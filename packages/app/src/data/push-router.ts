@@ -34,6 +34,10 @@ type TerminalsChangedMessage = Extract<SessionOutboundMessage, { type: "terminal
 type CheckoutDiffCachePayload = CheckoutDiffSnapshot;
 type ListTerminalsPayload = ListTerminalsResponse["payload"];
 
+const FRAME_MS = 16;
+/** How long the list of changed files waits for the first file, to come on screen together. */
+const FIRST_FILE_MS = 500;
+
 interface CheckoutDiffCompare {
   mode: "uncommitted" | "base" | "all";
   baseRef?: string;
@@ -366,17 +370,40 @@ function reconcileCheckoutDiffSubscriptions(input: {
     });
     const registration = { ...desired, subscription };
     input.active.set(key, registration);
+    const apply = (state: DiffState) => {
+      if (input.active.get(key) !== registration) return;
+      const snapshot = checkoutDiffSnapshot(desired.cwd, state);
+      setCheckoutDiffPayload({
+        activeCheckoutDiffSubscriptions: input.active,
+        queryClient: input.queryClient,
+        serverId: input.serverId,
+        subscriptionId: key,
+        payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
+      });
+    };
+    let arrivals: DiffState | null = null;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let isListAlone = false;
+    const applyArrivals = () => {
+      timer = null;
+      if (arrivals) apply(arrivals);
+      arrivals = null;
+    };
     subscription.subscribe({
       snapshot: (state) => {
-        if (input.active.get(key) !== registration) return;
-        const snapshot = checkoutDiffSnapshot(desired.cwd, state);
-        setCheckoutDiffPayload({
-          activeCheckoutDiffSubscriptions: input.active,
-          queryClient: input.queryClient,
-          serverId: input.serverId,
-          subscriptionId: key,
-          payload: { ...snapshot, files: orderCheckoutDiffFiles(snapshot.files) },
-        });
+        if (state.phase !== "loading") {
+          arrivals = null;
+          apply(state);
+          return;
+        }
+        // One screen update takes every file that came in the same frame. A timer, not an animation
+        // frame: a hidden page gets no frames.
+        arrivals = state;
+        const hasFiles = state.files.length > 0;
+        if (timer !== null && !(isListAlone && hasFiles)) return;
+        if (timer !== null) clearTimeout(timer);
+        isListAlone = !hasFiles;
+        timer = setTimeout(applyArrivals, hasFiles ? FRAME_MS : FIRST_FILE_MS);
       },
       update: () => {},
       error: (error) => {

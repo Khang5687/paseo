@@ -1,5 +1,7 @@
 import {
+  createContext,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -24,6 +26,9 @@ import { Lamp } from "./parts";
 
 type KeyTone = "plain" | "lit" | "dark" | "ok";
 
+/** `words`: legends as they are written, larger, for the wide board; else small engraved capitals. */
+export const KeyLegendContext = createContext<"capitals" | "words">("capitals");
+
 const tick = boardKeyPress;
 
 export function Key({
@@ -32,6 +37,7 @@ export function Key({
   tone = "plain",
   small = false,
   lamp,
+  icon,
   trailing,
   disabled = false,
   style,
@@ -44,6 +50,8 @@ export function Key({
   small?: boolean;
   /** A lamp inside the cap: "off", "on", or none. A lit key's lamp is always on. */
   lamp?: "off" | "on";
+  /** Shows in place of the label, which screen readers still get. */
+  icon?: ReactNode;
   trailing?: ReactNode;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
@@ -51,6 +59,7 @@ export function Key({
   accessibilityLabel?: string;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
+  const words = useContext(KeyLegendContext) === "words";
   const lit = tone === "lit";
   const accessibilityState = useMemo(() => ({ disabled }), [disabled]);
   const pressedStyle = lit ? styles.keyLitPressed : styles.keyPressed;
@@ -59,13 +68,14 @@ export function Key({
       styles.key,
       isCompact ? styles.keyCompact : null,
       small ? styles.keySmall : null,
+      icon ? styles.keyIcon : null,
       tone === "lit" ? styles.keyLit : null,
       tone === "dark" ? styles.keyDark : null,
       tone === "ok" ? styles.keyOk : null,
       pressed && !disabled ? pressedStyle : null,
       style,
     ],
-    [disabled, isCompact, pressedStyle, small, style, tone],
+    [disabled, icon, isCompact, pressedStyle, small, style, tone],
   );
   return (
     <Pressable
@@ -79,22 +89,32 @@ export function Key({
       style={keyStyle}
     >
       {lamp || lit ? <Lamp on={lit || lamp === "on"} tone={lit ? "white" : "ask"} /> : null}
-      <Text
-        style={[
-          styles.legend,
-          isCompact ? styles.legendCompact : null,
-          small ? styles.legendSmall : null,
-          lit ? styles.legendLit : null,
-          tone === "dark" ? styles.legendDark : null,
-          tone === "ok" ? styles.legendOk : null,
-        ]}
-        numberOfLines={1}
-      >
-        {label}
-      </Text>
+      {icon ?? (
+        <Text
+          style={[
+            styles.legend,
+            isCompact ? styles.legendCompact : null,
+            small ? styles.legendSmall : null,
+            words ? styles.legendWords : null,
+            lit ? styles.legendLit : null,
+            tone === "dark" ? styles.legendDark : null,
+            tone === "ok" ? styles.legendOk : null,
+          ]}
+          numberOfLines={1}
+        >
+          {label}
+        </Text>
+      )}
       {trailing}
     </Pressable>
   );
+}
+
+/** After a legend that goes to another chat. */
+export const KEY_ARROW = <KeyArrow />;
+
+function KeyArrow(): ReactElement {
+  return <Text style={styles.arrow}>›</Text>;
 }
 
 const HOLD_MS = 1000;
@@ -120,6 +140,7 @@ export function HoldKey({
   testID?: string;
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
+  const words = useContext(KeyLegendContext) === "words";
   const [progress, setProgress] = useState(0);
   const frameRef = useRef<number | null>(null);
   const stop = useCallback(() => {
@@ -219,9 +240,10 @@ export function HoldKey({
             style={[
               styles.legend,
               isCompact ? styles.legendCompact : null,
+              words ? styles.legendWords : null,
               disabled ? styles.legendDark : null,
             ]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {label}
           </Text>
@@ -255,6 +277,10 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 44,
     paddingHorizontal: 13,
   },
+  keyIcon: {
+    minWidth: 46,
+    paddingHorizontal: 0,
+  },
   keyPressed: {
     transform: [{ translateY: 3 }],
     boxShadow: `inset 0 1px 0 rgba(255,255,255,0.1), inset 0 -1px 0 rgba(0,0,0,0.45), 0 0 0 1px #060607, 0 1px 0 1px ${BOARD.keyWall}, 0 2px 3px rgba(0,0,0,0.6)`,
@@ -287,6 +313,19 @@ const styles = StyleSheet.create((theme) => ({
   legendSmall: {
     fontSize: 12,
   },
+  legendWords: {
+    fontSize: 15.5,
+    fontWeight: "700",
+    letterSpacing: 0,
+    textTransform: "none",
+  },
+  arrow: {
+    color: BOARD.keyInk,
+    fontSize: 22,
+    lineHeight: 22,
+    fontWeight: "500",
+    marginTop: -3,
+  },
   legendLit: {
     color: BOARD.askInk,
   },
@@ -297,6 +336,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.keyInkOk,
   },
   collar: {
+    maxWidth: "100%",
     flexDirection: "row",
     paddingTop: 5,
     paddingHorizontal: 5,
@@ -306,6 +346,7 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow: "inset 0 0 0 1px #070708, 0 1px 0 rgba(255,255,255,0.06)",
   },
   holdKey: {
+    flexShrink: 1,
     paddingLeft: 12,
   },
   ring: {
@@ -318,6 +359,7 @@ const styles = StyleSheet.create((theme) => ({
     top: 7,
   },
   holdLegend: {
+    flexShrink: 1,
     gap: 3,
     alignItems: "flex-start",
   },

@@ -1,4 +1,4 @@
-import { createElement, useSyncExternalStore, type ElementType } from "react";
+import { createElement, useSyncExternalStore, type ElementType, type ReactNode } from "react";
 import { lightHighlightColors } from "@getpaseo/highlight/themes";
 import { lightTheme, REGISTERED_THEMES } from "../src/styles/theme";
 
@@ -152,8 +152,10 @@ function resolveStyle(style: unknown): unknown {
     return (...args: unknown[]) => resolveStyle(style(...args));
   }
   if (typeof style !== "object" || style === null || Array.isArray(style)) return style;
+  // Unistyles puts the keys of `_web` on the element as they are.
+  const { _web: webOnly, ...shared } = style as { _web?: object };
   return Object.fromEntries(
-    Object.entries(style).map(([key, value]) => [
+    Object.entries({ ...shared, ...webOnly }).map(([key, value]) => [
       key,
       isBreakpointValue(value) ? resolveBreakpointValue(value) : value,
     ]),
@@ -191,6 +193,9 @@ export const withUnistyles = <T>(Component: T, mapping?: UniPropsMapping): T => 
   }
   return ThemedComponent as T;
 };
+
+/** The stub has one theme, so a scope changes nothing. */
+export const ScopedTheme = ({ children }: { name?: string; children?: ReactNode }) => children;
 
 export const useUnistyles = () => ({
   theme: useSyncExternalStore(subscribeTheme, getThemeSnapshot, getThemeSnapshot),

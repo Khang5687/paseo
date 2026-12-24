@@ -8,7 +8,9 @@ export function describeAsk(chat: NeedsYouChat, t: TFunction): string {
   const questionCount = listBoardQuestions(chat).length;
   if (questionCount > 0) return t("board.questions", { count: questionCount });
   if (chat.permissions.length > 0) return t("board.permissionShort");
-  if (chat.waitingCommands.length > 0) return chat.waitingCommands.join(", ");
+  if (chat.waitingCommands.length > 0) {
+    return (chat.waitingCommandNames ?? chat.waitingCommands).join(", ");
+  }
   return t("board.inReply");
 }
 

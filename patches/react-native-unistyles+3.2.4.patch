@@ -1411,7 +1411,7 @@ index 120ff60..5e724b2 100644
      this.dependenciesMap.clear();
      this.disposeListenersMap.clear();
 diff --git a/node_modules/react-native-unistyles/lib/commonjs/web/runtime.js b/node_modules/react-native-unistyles/lib/commonjs/web/runtime.js
-index 305fa49..d80c331 100644
+index 305fa49..c756c5e 100644
 --- a/node_modules/react-native-unistyles/lib/commonjs/web/runtime.js
 +++ b/node_modules/react-native-unistyles/lib/commonjs/web/runtime.js
 @@ -35,10 +35,17 @@ class UnistylesRuntime {
@@ -1434,7 +1434,38 @@ index 305fa49..d80c331 100644
          return _types.ColorScheme.Dark;
        default:
          return _types.ColorScheme.Unspecified;
-@@ -166,9 +173,16 @@ class UnistylesRuntime {
+@@ -118,15 +125,26 @@ class UnistylesRuntime {
+     return _mock.NavigationBar;
+   }
+   get miniRuntime() {
++    // Read these only when a stylesheet asks. `innerWidth` makes the browser lay the page out
++    // again after any change, and this object is made for every stylesheet a new component computes.
++    const runtime = this;
+     return {
+-      colorScheme: this.colorScheme,
++      get colorScheme() {
++        return runtime.colorScheme;
++      },
+       themeName: this.themeName,
+       contentSizeCategory: this.contentSizeCategory,
+       breakpoint: this.breakpoint,
+-      isLandscape: this.orientation === _types.Orientation.Landscape,
+-      isPortrait: this.orientation === _types.Orientation.Portrait,
++      get isLandscape() {
++        return runtime.isLandscape;
++      },
++      get isPortrait() {
++        return runtime.isPortrait;
++      },
+       pixelRatio: this.pixelRatio,
+-      screen: this.screen,
++      get screen() {
++        return runtime.screen;
++      },
+       fontScale: this.fontScale,
+       insets: this.insets,
+       statusBar: {
+@@ -166,9 +184,16 @@ class UnistylesRuntime {
        this.rootElement?.classList.add(this.themeName ?? '');
        return;
      }
@@ -1453,7 +1484,7 @@ index 305fa49..d80c331 100644
    };
    setRootViewBackgroundColor = color => {
      if ((0, _utils.isServer)()) {
-@@ -190,7 +204,6 @@ class UnistylesRuntime {
+@@ -190,7 +215,6 @@ class UnistylesRuntime {
          return (0, _utils.convertTheme)(key, value);
        })));
        this.services.registry.css.addTheme(themeName, newTheme);
@@ -2140,7 +2171,7 @@ index 6362f43..31e3190 100644
      this.dependenciesMap.clear();
      this.disposeListenersMap.clear();
 diff --git a/node_modules/react-native-unistyles/lib/module/web/runtime.js b/node_modules/react-native-unistyles/lib/module/web/runtime.js
-index 7f13a06..190d9c5 100644
+index 7f13a06..82e63b0 100644
 --- a/node_modules/react-native-unistyles/lib/module/web/runtime.js
 +++ b/node_modules/react-native-unistyles/lib/module/web/runtime.js
 @@ -31,10 +31,17 @@ export class UnistylesRuntime {
@@ -2163,7 +2194,38 @@ index 7f13a06..190d9c5 100644
          return ColorScheme.Dark;
        default:
          return ColorScheme.Unspecified;
-@@ -162,9 +169,16 @@ export class UnistylesRuntime {
+@@ -114,15 +121,26 @@ export class UnistylesRuntime {
+     return NavigationBar;
+   }
+   get miniRuntime() {
++    // Read these only when a stylesheet asks. `innerWidth` makes the browser lay the page out
++    // again after any change, and this object is made for every stylesheet a new component computes.
++    const runtime = this;
+     return {
+-      colorScheme: this.colorScheme,
++      get colorScheme() {
++        return runtime.colorScheme;
++      },
+       themeName: this.themeName,
+       contentSizeCategory: this.contentSizeCategory,
+       breakpoint: this.breakpoint,
+-      isLandscape: this.orientation === Orientation.Landscape,
+-      isPortrait: this.orientation === Orientation.Portrait,
++      get isLandscape() {
++        return runtime.isLandscape;
++      },
++      get isPortrait() {
++        return runtime.isPortrait;
++      },
+       pixelRatio: this.pixelRatio,
+-      screen: this.screen,
++      get screen() {
++        return runtime.screen;
++      },
+       fontScale: this.fontScale,
+       insets: this.insets,
+       statusBar: {
+@@ -162,9 +180,16 @@ export class UnistylesRuntime {
        this.rootElement?.classList.add(this.themeName ?? '');
        return;
      }
@@ -2182,7 +2244,7 @@ index 7f13a06..190d9c5 100644
    };
    setRootViewBackgroundColor = color => {
      if (isServer()) {
-@@ -186,7 +200,6 @@ export class UnistylesRuntime {
+@@ -186,7 +211,6 @@ export class UnistylesRuntime {
          return convertTheme(key, value);
        })));
        this.services.registry.css.addTheme(themeName, newTheme);
@@ -3071,7 +3133,7 @@ index 39e0d9d..a21ba95 100644
          this.dependenciesMap.clear()
          this.disposeListenersMap.clear()
 diff --git a/node_modules/react-native-unistyles/src/web/runtime.ts b/node_modules/react-native-unistyles/src/web/runtime.ts
-index a16dac0..7ba3ea8 100644
+index a16dac0..5ffb960 100644
 --- a/node_modules/react-native-unistyles/src/web/runtime.ts
 +++ b/node_modules/react-native-unistyles/src/web/runtime.ts
 @@ -39,10 +39,18 @@ export class UnistylesRuntime {
@@ -3095,7 +3157,39 @@ index a16dac0..7ba3ea8 100644
                  return ColorScheme.Dark
              default:
                  return ColorScheme.Unspecified
-@@ -202,9 +210,18 @@ export class UnistylesRuntime {
+@@ -144,15 +152,27 @@ export class UnistylesRuntime {
+     }
+ 
+     get miniRuntime(): UnistylesMiniRuntime {
++        // Read these only when a stylesheet asks. `innerWidth` makes the browser lay the page out
++        // again after any change, and this object is made for every stylesheet a new component computes.
++        const runtime = this
++
+         return {
+-            colorScheme: this.colorScheme,
++            get colorScheme() {
++                return runtime.colorScheme
++            },
+             themeName: this.themeName,
+             contentSizeCategory: this.contentSizeCategory,
+             breakpoint: this.breakpoint,
+-            isLandscape: this.orientation === Orientation.Landscape,
+-            isPortrait: this.orientation === Orientation.Portrait,
++            get isLandscape() {
++                return runtime.isLandscape
++            },
++            get isPortrait() {
++                return runtime.isPortrait
++            },
+             pixelRatio: this.pixelRatio,
+-            screen: this.screen,
++            get screen() {
++                return runtime.screen
++            },
+             fontScale: this.fontScale,
+             insets: this.insets,
+             statusBar: {
+@@ -202,9 +222,18 @@ export class UnistylesRuntime {
              return
          }
  
@@ -3116,7 +3210,7 @@ index a16dac0..7ba3ea8 100644
      }
  
      setRootViewBackgroundColor = (color: string) => {
-@@ -239,7 +256,6 @@ export class UnistylesRuntime {
+@@ -239,7 +268,6 @@ export class UnistylesRuntime {
                  ) as UnistylesTheme,
              )
              this.services.registry.css.addTheme(themeName, newTheme)

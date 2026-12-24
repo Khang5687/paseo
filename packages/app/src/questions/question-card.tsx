@@ -3,20 +3,27 @@ import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import { useTranslation } from "react-i18next";
-import { useShallow } from "zustand/shallow";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type {
   AgentOpenQuestion,
   AgentQuestionAnswer,
   AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
+import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { Button } from "@/components/ui/button";
-import { MenuTextField } from "@/components/ui/menu";
+import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
+import { AnswerField } from "./answer-field";
 import { AnswerFileList, AttachFilesButton } from "./answer-files";
-import { answerAfterChange, isQuestionAnswered, resolveAnswer, togglePick } from "./answer-message";
-import { questionAnswerScopeKey, saveQuestionAnswer, useQuestionAnswerStore } from "./answer-store";
+import {
+  answerAfterChange,
+  isQuestionAnswered,
+  togglePick,
+  type AnswerDraft,
+} from "./answer-message";
+import { answerKey, changeAnswerFiles, saveQuestionAnswer, stopTypingAnswer } from "./answer-store";
 
 const ThemedCheck = withUnistyles(Check);
 const successIconMapping = (theme: Theme) => ({ color: theme.colors.statusSuccess });
@@ -31,18 +38,22 @@ export function useOpenQuestionAnswers(serverId: string, agentId: string) {
     const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
     return agent?.openQuestions ?? EMPTY_QUESTIONS;
   });
-  const local = useQuestionAnswerStore(
-    useShallow((state) => state.answers[questionAnswerScopeKey(serverId, agentId)]),
-  );
+  const answerFor = useAnswerFor();
   const answers = useMemo(() => {
     const result = new Map<string, AgentQuestionAnswer>();
     for (const question of questions) {
-      const answer = resolveAnswer(local?.[question.id], question.answer);
+      const answer = answerFor(serverId, agentId, question);
       if (answer) result.set(question.id, answer);
     }
     return result;
-  }, [local, questions]);
+  }, [agentId, answerFor, questions, serverId]);
   return { questions, answers };
+}
+
+/** "Q5 · Theme", as plain words. */
+export function questionHeading(question: Pick<AgentOpenQuestion, "label" | "title">): string {
+  const title = stripMarkdownToText(question.title).trim();
+  return question.label ? `${question.label} · ${title}` : title;
 }
 
 function foldedAnswerText(
@@ -51,12 +62,13 @@ function foldedAnswerText(
   yes: string,
 ): string {
   if (!answer?.pick) return answer?.text ?? "";
-  return question.pick ?? yes;
+  return question.pick ? stripMarkdownToText(question.pick).trim() : yes;
 }
 
 /**
  * One open ❓ question as a card: "Go with pick", your own words, and files. An answered card
- * folds to one green line with Change. Answers save as you go and reach every device.
+ * folds to a green line with Change. Answers save as you go and reach every device; words nobody
+ * finished (no Enter, no Send) show there as a draft, with "Use it".
  */
 export function QuestionCard({
   serverId,
@@ -72,13 +84,29 @@ export function QuestionCard({
   const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   const answered = isQuestionAnswered(answer);
-  // An answered card folds to one line; typing keeps it open until Enter or "Go with pick".
+  // A card opens folded when it is answered. One that is open stays open when the answer comes
+  // from another device (its pick lights up); Enter or "Go with pick" here folds it.
   const [editing, setEditing] = useState(!answered);
   const files = answer?.files ?? EMPTY_FILES;
+  const cardKey = answerKey(serverId, agentId, question.id);
   const save = useCallback(
-    (next: Omit<AgentQuestionAnswer, "updatedAt">) =>
-      saveQuestionAnswer({ serverId, agentId, questionId: question.id, answer: next }),
-    [agentId, question.id, serverId],
+    (next: AnswerDraft, typing = false) =>
+      saveQuestionAnswer({
+        serverId,
+        agentId,
+        questionId: question.id,
+        question,
+        answer: next,
+        typing,
+      }),
+    [agentId, question, serverId],
+  );
+  const typedHereRef = useRef(false);
+  useEffect(
+    () => () => {
+      if (typedHereRef.current) stopTypingAnswer(cardKey);
+    },
+    [cardKey],
   );
   // The field is uncontrolled; it is rebuilt only when the answer changes on another device,
   // never for this device's own typing, which would drop the caret.
@@ -99,36 +127,45 @@ export function QuestionCard({
   const handleChangeText = useCallback(
     (text: string) => {
       typedRef.current = text;
+      typedHereRef.current = true;
       setEditing(true);
-      save({ pick: false, text, files });
+      save({ pick: false, text, files }, true);
     },
     [files, save],
   );
-  const handleSubmitText = useCallback(() => {
-    if (answered) setEditing(false);
-  }, [answered]);
+  // Enter, or "Use it" on a draft: the words are the answer now, on every device.
+  const handleFinishText = useCallback(() => {
+    const text = answer?.pick ? "" : (answer?.text ?? "");
+    if (!text.trim()) return;
+    save({ pick: false, text, files });
+    setEditing(false);
+  }, [answer?.pick, answer?.text, files, save]);
   // Change takes a pick back (the card opens fresh); typed words stay to be edited.
   const handleChange = useCallback(() => {
     const next = answerAfterChange(answer);
     if (next) save(next);
     setEditing(true);
   }, [answer, save]);
-  const handleFiles = useCallback(
-    (nextFiles: AgentQuestionAnswerFile[]) =>
-      save({ pick: answer?.pick ?? false, text: answer?.text ?? "", files: nextFiles }),
-    [answer?.pick, answer?.text, save],
+  const changeFiles = useCallback(
+    (change: (current: readonly AgentQuestionAnswerFile[]) => AgentQuestionAnswerFile[]) =>
+      changeAnswerFiles({ serverId, agentId, questionId: question.id, change }),
+    [agentId, question.id, serverId],
+  );
+  const handleAddFiles = useCallback(
+    (added: AgentQuestionAnswerFile[]) => changeFiles((current) => [...current, ...added]),
+    [changeFiles],
   );
   const handleRemoveFile = useCallback(
-    (fileId: string) => handleFiles(files.filter((entry) => entry.id !== fileId)),
-    [files, handleFiles],
+    (fileId: string) => changeFiles((current) => current.filter((file) => file.id !== fileId)),
+    [changeFiles],
   );
-  const heading = question.label ? `${question.label} · ${question.title}` : question.title;
+  const heading = questionHeading(question);
 
   if (answered && !editing) {
     return (
       <View style={styles.folded} testID={`open-question-${question.id}-answered`}>
         <ThemedCheck size={14} uniProps={successIconMapping} />
-        <Text style={styles.foldedText} numberOfLines={1}>
+        <Text style={styles.foldedText} numberOfLines={3}>
           {`${heading} · ${foldedAnswerText(question, answer, t("questions.yes"))}`}
         </Text>
         <Button
@@ -146,8 +183,13 @@ export function QuestionCard({
   return (
     <View style={styles.card} testID={`open-question-${question.id}`}>
       <Text style={styles.title}>{heading}</Text>
-      {question.body ? <Text style={styles.body}>{question.body}</Text> : null}
-      {question.pick ? <Text style={styles.pick}>{`➡️ ${question.pick}`}</Text> : null}
+      {question.body ? <MarkdownRenderer text={question.body} compact muted /> : null}
+      {question.pick ? <MarkdownRenderer text={`➡️ ${question.pick}`} compact /> : null}
+      {question.reply ? (
+        <Text style={styles.note} testID={`open-question-${question.id}-sent`}>
+          {t("questions.sentWaiting", { text: question.reply.text })}
+        </Text>
+      ) : null}
       <View style={styles.actions}>
         {question.pick ? (
           <Button
@@ -162,18 +204,34 @@ export function QuestionCard({
         <AttachFilesButton
           client={client}
           files={files}
-          onChange={handleFiles}
+          onAdd={handleAddFiles}
           testID={`open-question-${question.id}-attach`}
         />
       </View>
-      <MenuTextField
-        key={fieldKey}
-        initialValue={fieldText}
+      <AnswerField
+        cardKey={cardKey}
+        text={fieldText}
+        resetKey={String(fieldKey)}
         onChangeText={handleChangeText}
-        onSubmitEditing={handleSubmitText}
+        onSubmit={handleFinishText}
         placeholder={t("questions.ownPlaceholder")}
         testID={`open-question-${question.id}-text`}
       />
+      {answer?.draft && fieldText.trim() ? (
+        <View style={styles.actions}>
+          <Text style={styles.note} testID={`open-question-${question.id}-draft`}>
+            {t("questions.draft")}
+          </Text>
+          <Button
+            variant="ghost"
+            size="sm"
+            onPress={handleFinishText}
+            testID={`open-question-${question.id}-use-draft`}
+          >
+            {t("questions.useDraft")}
+          </Button>
+        </View>
+      ) : null}
       <AnswerFileList files={files} onRemove={handleRemoveFile} />
     </View>
   );
@@ -193,13 +251,10 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.semibold,
   },
-  body: {
+  note: {
+    flexShrink: 1,
     color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-  },
-  pick: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
+    fontSize: theme.fontSize.sm,
   },
   actions: {
     flexDirection: "row",

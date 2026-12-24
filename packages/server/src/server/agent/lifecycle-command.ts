@@ -1,4 +1,5 @@
 import type { Logger } from "pino";
+import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 
 import {
   AgentRunCancellationError,
@@ -6,10 +7,10 @@ import {
   type ManagedAgent,
 } from "./agent-manager.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
-import type { AgentProvider, AgentProviderNotice } from "./agent-sdk-types.js";
 import { unarchiveAgentState, type AgentUnarchiveController } from "./agent-prompt.js";
 import { AgentNotFoundError } from "./agent-loading.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
+import type { DaemonCaller } from "../authorization/index.js";
 
 export type LifecycleAgentSnapshot = Pick<ManagedAgent, "id" | "cwd" | "lifecycle" | "internal">;
 
@@ -17,11 +18,12 @@ export interface LifecycleAgentManager {
   getAgent(agentId: string): LifecycleAgentSnapshot | null;
   hasInFlightRun(agentId: string): boolean;
   cancelAgentRun(agentId: string): Promise<AgentRunCancellationResult>;
+  stopPendingResume(agentId: string): Promise<void>;
   archiveAgentForClient(
     agentId: string,
-    options?: { actorAgentId?: string },
+    options?: { actorAgentId?: string; caller?: DaemonCaller },
   ): Promise<{ archivedAt: string }>;
-  closeAgent(agentId: string): Promise<void>;
+  closeAgent(agentId: string, options?: { caller?: DaemonCaller }): Promise<void>;
   setLabels(agentId: string, labels: Record<string, string>): Promise<void>;
   detachAgent(agentId: string): Promise<{
     record: StoredAgentRecord;
@@ -29,11 +31,6 @@ export interface LifecycleAgentManager {
     previousParentAgentId: string | null;
   }>;
   notifyAgentState(agentId: string): void;
-  setAgentMode(
-    agentId: string,
-    modeId: string,
-    options?: { expectedProvider?: AgentProvider },
-  ): Promise<AgentProviderNotice | null>;
   updateAgentMetadata(
     agentId: string,
     updates: {
@@ -59,6 +56,7 @@ export async function cancelAgentRunCommand(
   agentId: string,
 ): Promise<{ cancelled: boolean }> {
   const { agentManager, agentStorage, logger } = dependencies;
+  await agentManager.stopPendingResume(agentId);
   const agent = agentManager.getAgent(agentId);
   if (!agent) {
     const record = await agentStorage.get(agentId);
@@ -110,12 +108,12 @@ export interface ArchiveAgentResult {
 export async function archiveAgentCommand(
   dependencies: AgentLifecycleCommandDependencies,
   agentId: string,
-  options?: { actorAgentId?: string },
+  options?: { actorAgentId?: string; caller?: DaemonCaller },
 ): Promise<ArchiveAgentResult> {
-  const { archivedAt } = options?.actorAgentId
-    ? await dependencies.agentManager.archiveAgentForClient(agentId, {
-        actorAgentId: options.actorAgentId,
-      })
+  const archiveOptions =
+    options?.actorAgentId !== undefined || options?.caller !== undefined ? options : undefined;
+  const { archivedAt } = archiveOptions
+    ? await dependencies.agentManager.archiveAgentForClient(agentId, archiveOptions)
     : await dependencies.agentManager.archiveAgentForClient(agentId);
   const record = await dependencies.agentStorage.get(agentId);
   return { agentId, archivedAt, record };
@@ -123,7 +121,7 @@ export async function archiveAgentCommand(
 
 export interface UnarchiveAgentDependencies {
   agentManager: AgentUnarchiveController;
-  agentStorage: AgentStorage;
+  agentStorage: Pick<AgentStorage, "get" | "listArchivedAt">;
   getWorkspace(workspaceId: string): Promise<PersistedWorkspaceRecord | null>;
   /** Clears the workspace's archivedAt and publishes the restored workspace to clients. */
   restoreWorkspace(workspace: PersistedWorkspaceRecord): Promise<void>;
@@ -140,8 +138,61 @@ export interface UnarchiveAgentResult {
 }
 
 /**
- * Bring an archived agent back to the active list without starting a turn. Restores
- * its archived workspace first so clients can place the agent when it reappears.
+ * The subagents that one archive took along with `parent`, parents before their children. The
+ * cascade stamps each with the parent's own `archivedAt`, so one archived on its own keeps a
+ * different time and stays archived.
+ */
+function selectSubagentsArchivedWith(
+  parent: StoredAgentRecord,
+  archivedTogether: readonly StoredAgentRecord[],
+): StoredAgentRecord[] {
+  const byParent = new Map<string, StoredAgentRecord[]>();
+  for (const record of archivedTogether) {
+    if (record.internal) continue;
+    const parentId = getParentAgentIdFromLabels(record.labels);
+    if (!parentId) continue;
+    const siblings = byParent.get(parentId);
+    if (siblings) siblings.push(record);
+    else byParent.set(parentId, [record]);
+  }
+
+  const selected: StoredAgentRecord[] = [];
+  const seen = new Set([parent.id]);
+  const queue = [parent.id];
+  for (const parentId of queue) {
+    for (const child of byParent.get(parentId) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      selected.push(child);
+      queue.push(child.id);
+    }
+  }
+  return selected;
+}
+
+/** Restores each subagent on its own, so one the provider refuses does not hold back the rest. */
+async function unarchiveSubagentsArchivedWith(
+  dependencies: UnarchiveAgentDependencies,
+  parent: StoredAgentRecord,
+): Promise<{ failedCount: number }> {
+  const { agentManager, agentStorage } = dependencies;
+  let failedCount = 0;
+  if (!parent.archivedAt) return { failedCount };
+  const archivedTogether = await agentStorage.listArchivedAt(parent.archivedAt);
+  for (const child of selectSubagentsArchivedWith(parent, archivedTogether)) {
+    try {
+      await unarchiveAgentState(agentStorage, agentManager, child.id);
+    } catch {
+      failedCount += 1;
+    }
+  }
+  return { failedCount };
+}
+
+/**
+ * Bring an archived agent back to the active list without starting a turn, with the subagents its
+ * archive took along. Restores its archived workspace first so clients can place the agent when it
+ * reappears.
  */
 export async function unarchiveAgentCommand(
   dependencies: UnarchiveAgentDependencies,
@@ -166,10 +217,16 @@ export async function unarchiveAgentCommand(
     dependencies.agentManager,
     agentId,
   );
+  const { failedCount } = wasArchived
+    ? await unarchiveSubagentsArchivedWith(dependencies, record)
+    : { failedCount: 0 };
 
   let warning: string | null = null;
+  if (failedCount > 0) {
+    warning = `${failedCount} of its subagents could not be restored and stay archived.`;
+  }
   if (!directoryExists) {
-    warning = `The agent's directory ${directory} no longer exists, so it cannot run until that directory exists again.`;
+    warning = `${warning ? `${warning} ` : ""}The agent's directory ${directory} no longer exists, so it cannot run until that directory exists again.`;
     if (workspace?.archivedAt) {
       warning += ` Its workspace ${workspace.workspaceId} stays archived; restore it from the app to recreate the worktree.`;
     }
@@ -187,8 +244,13 @@ export async function unarchiveAgentCommand(
 export async function closeAgentCommand(
   dependencies: Pick<AgentLifecycleCommandDependencies, "agentManager">,
   agentId: string,
+  options?: { caller?: DaemonCaller },
 ): Promise<void> {
-  await dependencies.agentManager.closeAgent(agentId);
+  await dependencies.agentManager.stopPendingResume(agentId);
+  await dependencies.agentManager.closeAgent(
+    agentId,
+    options?.caller ? { caller: options.caller } : undefined,
+  );
 }
 
 export interface UpdateAgentResult {
@@ -241,20 +303,4 @@ export async function detachAgentCommand(
     agentId,
     ...result,
   };
-}
-
-export async function setAgentModeCommand(
-  dependencies: Pick<AgentLifecycleCommandDependencies, "agentManager">,
-  input: {
-    agentId: string;
-    modeId: string;
-    expectedProvider?: AgentProvider;
-  },
-): Promise<{ modeId: string; notice: AgentProviderNotice | null }> {
-  const notice = await dependencies.agentManager.setAgentMode(
-    input.agentId,
-    input.modeId,
-    input.expectedProvider ? { expectedProvider: input.expectedProvider } : undefined,
-  );
-  return { modeId: input.modeId, notice };
 }

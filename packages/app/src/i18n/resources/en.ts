@@ -1,3 +1,4 @@
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
 
@@ -278,6 +279,7 @@ export const en = {
       sendNow: "Send queued message now",
       cancel: "Cancel queued message",
       paused: "Queue paused until you send a message",
+      compacting: "Sends when compacting is done",
       sentBy: "Sent by {{title}}",
       agentFinished: "{{title}} finished",
       agentErrored: "{{title}} errored",
@@ -473,6 +475,17 @@ export const en = {
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
     },
+    failure: {
+      stopped: "The agent stopped: {{reason}}",
+      retry: "Try again",
+      retryFailed: "Could not send the message again",
+      showDetails: "Show details",
+      hideDetails: "Hide details",
+    },
+    pictureNotFound: {
+      named: "Picture not found: {{label}}",
+      unnamed: "Picture not found",
+    },
   },
   agentPanel: {
     states: {
@@ -480,6 +493,7 @@ export const en = {
       failedToLoad: "Failed to load agent",
       reconnecting: "Reconnecting",
       updating: "Updating messages",
+      loadingReplySlow: "Loading the reply. Slow connection.",
       loadingAgent: "Loading agent",
       loadingHistory: "Loading agent history",
       timelineSyncFailed: "Couldn't refresh agent history.",
@@ -513,6 +527,8 @@ export const en = {
     newTerminal: "New terminal",
     closeTerminal: "Close terminal",
     popOut: "Open as tab",
+    moveIntoChat: "Move into the chat",
+    moveIntoChatFailed: "Could not move the terminal into the chat",
     maximize: "Maximize terminal",
     restore: "Restore terminal",
     backToChat: "Chat",
@@ -598,7 +614,12 @@ export const en = {
     running: "Running",
     done: "Done · exit {{code}}",
     failed: "Failed · exit {{code}}",
+    stopping: "Stopping…",
     stopped: "Stopped",
+    stopTitle: "Stop this job?",
+    stopMessage: "It is still running. Closing the card stops it.",
+    stopConfirm: "Stop and close",
+    stopKeep: "Keep running",
     terminalClosed: "Terminal closed",
     close: "Close",
     expand: "Show output",
@@ -610,6 +631,8 @@ export const en = {
     showPassword: "Show password",
     hidePassword: "Hide password",
     sendToAgent: "Send output to agent",
+    addedToMessage: "Added to your message",
+    addToMessageFailed: "Could not add the output to your message",
     todoRunLines_one: "{{count}} line",
     todoRunLines_other: "{{count}} lines",
     todoRunLog: "Full log on {{host}}: {{path}}",
@@ -618,6 +641,7 @@ export const en = {
     todoRunChipRemove: "Remove {{label}} result",
     todoRunChipRemoveFailed: "Could not remove the result",
     todoRunNoOutput: "No output",
+    todoRunStopped: "stopped",
     rerun: "Re-run",
     copyOutput: "Copy output",
     copied: "Copied",
@@ -809,10 +833,13 @@ export const en = {
     },
     compaction: {
       loading: "Compacting...",
-      auto: "Context automatically compacted",
-      manual: "Context manually compacted",
-      withTokens: "Context compacted ({{tokens}}K tokens)",
       completed: "Context compacted",
+      tokens: "{{before}} to {{after}} tokens",
+      tokensBefore: "from {{before}} tokens",
+      failed: "Couldn't compact",
+      failedReason: "Couldn't compact: {{reason}}",
+      canceled: "Compacting stopped",
+      unfinished: "Compacting didn't finish",
     },
   },
   importSession: {
@@ -1175,7 +1202,6 @@ export const en = {
       confirmations: {
         close: "Close",
         cancel: "Cancel",
-        archive: "Archive",
         unsavedTitle: "Unsaved changes",
         unsavedMessage:
           "This tab has changes that have not been saved. Closing it will discard the draft.",
@@ -1184,9 +1210,6 @@ export const en = {
         bulkUnsaved: "{{count}} tab(s) have unsaved changes. Closing will discard those drafts.",
         closeTerminalTitle: "Close terminal?",
         closeTerminalMessage: "Any running process in this terminal will be stopped immediately.",
-        archiveRunningAgentTitle: "Archive running agent?",
-        archiveRunningAgentMessage:
-          "This agent is still running. Archiving it will stop the agent and close the tab.",
         closeTabsLeftTitle: "Close tabs to the left?",
         closeTabsRightTitle: "Close tabs to the right?",
         closeOtherTabsTitle: "Close other tabs?",
@@ -1349,8 +1372,7 @@ export const en = {
             "View {{noun}} isn't available right now because {{brand}} isn't connected",
           pullNoRemote:
             "Pull isn't available here because this branch is not connected to a remote yet",
-          pullDirty:
-            "Pull isn't available while you have local changes so commit or stash them first",
+          pullDirty: "Pull isn't available while you have local changes so commit them first",
           pullUpToDate: "Pull isn't available because this branch is already up to date",
           pushNoRemote:
             "Push isn't available here because this branch is not connected to a remote yet",
@@ -1361,7 +1383,7 @@ export const en = {
           pullAndPushNoRemote:
             "Pull and push isn't available here because this branch is not connected to a remote yet",
           pullAndPushDirty:
-            "Pull and push isn't available while you have local changes so commit or stash them first",
+            "Pull and push isn't available while you have local changes so commit them first",
           pullAndPushNoIncoming:
             "Pull and push isn't available because there are no incoming changes to pull first",
           pullAndPushInSync: "Pull and push isn't available because this branch is already in sync",
@@ -1372,13 +1394,11 @@ export const en = {
           createPrNoCommits:
             "Create PR isn't available because this branch doesn't have any new commits yet",
           mergeNoBase: "Merge isn't available because we couldn't determine the base branch",
-          mergeDirty:
-            "Merge isn't available while you have local changes so commit or stash them first",
+          mergeDirty: "Merge isn't available while you have local changes so commit them first",
           mergeNothing:
             "Merge isn't available because this branch doesn't have anything new to merge yet",
           updateNoBase: "Update isn't available because we couldn't determine the base branch",
-          updateDirty:
-            "Update isn't available while you have local changes so commit or stash them first",
+          updateDirty: "Update isn't available while you have local changes so commit them first",
           updateCurrent:
             "Update isn't available because this branch is already up to date with {{baseRef}}",
           mergePrNoGithub: "Merge PR isn't available right now because GitHub isn't connected",
@@ -1497,6 +1517,11 @@ export const en = {
           loadError: "Failed to load commits",
           empty: "No commits yet",
         },
+        picture: "Picture changed. Open the file to see it.",
+        movedFrom: "Moved from:",
+        emptyAdded: "New file with nothing in it",
+        emptyDeleted: "Deleted file. It had nothing in it.",
+        noLines: "Only spaces or permissions changed",
       },
       openInEditor: {
         open: "Open",
@@ -2310,7 +2335,6 @@ export const en = {
     uncommittedTitle: "Uncommitted changes",
     uncommittedMessage: "You have uncommitted changes. Stash them before switching branches?",
     stashAndSwitch: "Stash & Switch",
-    failedToStash: "Failed to stash changes",
     failedToSwitch: "Failed to switch branch",
     restoreStashTitle: "Restore stashed changes?",
     restoreStashMessage:
@@ -2318,6 +2342,9 @@ export const en = {
     restore: "Restore",
     later: "Later",
     stashRestored: "Stashed changes restored",
+    restoreSaved: "Restore saved changes",
+    failedToRestore: "Couldn't restore the changes",
+    noBranch: "No branch",
   },
   agentAutocomplete: {
     searchingWorkspace: "Searching workspace...",
@@ -2408,6 +2435,28 @@ export const en = {
     actions: {
       settings: "Settings",
     },
+    install: {
+      npm: {
+        install: "Install Paseo on your computer",
+        start: "Start it",
+        getPairingLink: "Enable the relay to get a pairing link",
+        getQrCode: "Enable the relay to get a QR code",
+      },
+      docker: {
+        run: "Set your own password, then run",
+        connect: "Use {{label}} with that password",
+        guide: "Guide",
+      },
+      desktop: {
+        label: "Desktop",
+        install: "Install the app on your computer",
+        download: "Download",
+        openSettings: "Open Settings",
+        selectHost: "Select your host",
+        pairDevice: "Choose {{label}}",
+      },
+    },
+    alreadyRunning: "Already running Paseo?",
   },
   modelSelector: {
     title: "Select provider",
@@ -2533,7 +2582,7 @@ export const en = {
       role: "Role",
       roleHint: "Owners can invite people and manage access",
       openRouteWarning:
-        "Protection is off. Anyone with this address can connect as an owner until you turn Protection on.",
+        "Access control is off. Anyone with this address can connect as an owner until you enable access control.",
       connection: "Connection",
       direct: "Direct",
       create: "Create invite",
@@ -2553,13 +2602,16 @@ export const en = {
       expiresDays: "Single-use · Expires in {{count}}d",
       expired: "Invite expired",
       createNew: "Create new invite",
+      joined: "{{name}} joined",
+      devicePaired: "Device paired",
+      noLongerActive: "Invite no longer active",
       createFailed: "Could not create the invite",
       noLink: "The host's address changed while the invite was created. Try again.",
       noAccount:
         "This device is not paired with an account on this host, so it cannot create invites. On the host, run {{command}}, then open the link on this device.",
     },
     access: {
-      title: "Access",
+      title: "Access control",
       passwordLabel: "Password",
       passwordNotSetSummary: "Not set",
       passwordNotSetHint: "Anyone with a pairing link can connect",
@@ -2569,12 +2621,14 @@ export const en = {
       passwordEnvHint: "Controlled by PASEO_PASSWORD on this host",
       yourAccountTitle: "Your account",
       sharedTitle: "Shared access",
-      protectionLabel: "Protection",
-      protectionHint: "Only invited accounts can connect",
-      relayOnlyLabel: "Invite only over relay",
-      relayOnlyHint: "Direct and Tailscale stay open",
-      protectionHintPassword: "Invited accounts and anyone with the password can connect",
-      relayOnlyHintPassword: "Relay needs an invite or the password",
+      enableLabel: "Enable access control",
+      enableHint: "Only invited accounts can connect",
+      enableHintPassword: "Invited accounts and anyone with the password can connect",
+      enableEnvHint: "Controlled by PASEO_PASSWORD",
+      relayUpgradeLabel: "Old relay links still connect without an invite.",
+      relayUpgradeAction: "Require invites over relay",
+      relayLatchWarning:
+        "If you disable access control later, relay connections will still need an invite.",
       roleOwner: "Owner",
       roleCollaborator: "Collaborator",
       deviceCountNone: "No devices",
@@ -2590,12 +2644,13 @@ export const en = {
       inviteeUnnamed: "Invited account",
       loading: "Loading access...",
       loadError: "Could not load access",
-      turnOffProtectionTitle: "Turn off protection?",
-      turnOffProtectionMessage:
-        "Anyone with a link or network access can connect without an invite.",
-      turnOffProtectionConfirm: "Turn off",
-      turnOffProtectionMessagePassword: "Anyone with the password can connect without an invite.",
-      turnOffProtectionRelayNote: "Invite only over relay stays on.",
+      disableTitle: "Disable access control?",
+      disableMessage: "Anyone on your network will be able to connect without an invite.",
+      disableRelayNote: "Relay connections still need an invite.",
+      disableConfirm: "Disable",
+      disableRemovePasswordMessage:
+        "Anyone on your network will be able to connect without an invite, and the host password will be removed.",
+      disabling: "Disabling...",
       otherConnectionsTitle: "Other connections",
       revokeDeviceTitle: "Revoke {{name}}?",
       revokeDeviceMessage: "This device disconnects and loses its access.",
@@ -2604,18 +2659,21 @@ export const en = {
       revokeInviteTitle: "Revoke invite for {{name}}?",
       revokeInviteMessage: "The invite link stops working.",
       revokePasswordNote: "Anyone with the host password can still connect.",
-      protectionError: "Unable to change protection",
+      changeError: "Unable to change access control",
       revokeError: "Unable to revoke",
     },
-    protection: {
-      title: "Turn on protection",
-      intro: "Only invited accounts can connect. Others can reconnect with an invite.",
+    accessImpact: {
+      enableTitle: "Enable access control",
+      enableIntro: "Only invited accounts can connect. Others can reconnect with an invite.",
+      enableConfirm: "Enable access control",
+      enabling: "Enabling...",
+      relayTitle: "Require invites over relay",
+      relayIntro:
+        "Relay connections will need an invite. LAN and Tailscale connections stay open. This can't be undone.",
+      relayConfirm: "Require invites",
+      relayConfirming: "Updating...",
       staysConnected: "Stays connected",
       disconnects: "Disconnects",
-      confirm: "Turn on protection",
-      confirming: "Turning on...",
-      introPassword:
-        "Invited accounts and anyone with the password can connect. Others can reconnect with an invite or the password.",
       clientsLoading: "Checking who is connected...",
       clientsUnavailable: "Could not check who is connected. Some connections may disconnect.",
     },
@@ -2633,10 +2691,15 @@ export const en = {
       hide: "Hide password",
       setInfo:
         "Other remote devices disconnect immediately and will need this password. This device stays connected.",
+      setInfoAccessControl:
+        "A password keeps access control on. Devices with their own access stay connected. Other remote connections disconnect immediately and need the password or an invite. This device stays connected.",
       changeInfo:
         "Other remote devices disconnect immediately and will need the new password. This device stays connected.",
+      changeInfoAccessControl:
+        "Devices with their own access stay connected. Other remote connections disconnect immediately and need the new password or an invite. This device stays connected.",
       removeWarning:
         "Anyone with a pairing link or network access will be able to connect without a password.",
+      removeWarningKeepsAccessControl: "Access control stays on. New devices will need an invite.",
       fields: {
         current: "Current password",
         new: "New password",
@@ -2760,15 +2823,25 @@ export const en = {
     },
     inviteRequired: {
       title: "Invite required",
-      description: "{{hostName}} only accepts invited accounts. Ask an owner for an invite.",
+      description: "Only invited accounts can use {{hostName}}. Ask an owner for an invite.",
     },
     accessRevoked: {
       title: "Access revoked",
       description: "An owner removed your access to this host. Ask them for a new invite.",
     },
-    deviceNotRecognized: {
-      title: "Device not recognized",
-      description: "{{hostName}} does not recognize this device. Ask an owner for a new invite.",
+    deviceRevoked: {
+      title: "Device access revoked",
+      description:
+        "This device no longer has access to {{hostName}}. Ask an owner for a new invite.",
+    },
+    deviceNotVerified: {
+      title: "Device verification failed",
+      description:
+        "This device could not be verified by {{hostName}}. Ask an owner for a new invite.",
+    },
+    inviteUsed: {
+      title: "Invite already used",
+      description: "This invite was already used or cancelled. Ask an owner for a new one.",
     },
     inviteExpired: {
       title: "Invite expired",
@@ -2796,6 +2869,7 @@ export const en = {
       pairLink: "Paste invite link",
       scanQr: "Scan QR code",
       checkForUpdates: "Check for updates",
+      openSignIn: "Sign in",
     },
     passwordSheet: {
       title: "Password for {{hostName}}",
@@ -2807,6 +2881,7 @@ export const en = {
     },
   },
   pairing: {
+    unknownHost: "this host",
     hostPassword: {
       title: "Password for {{host}}",
       label: "Host password",
@@ -2820,8 +2895,15 @@ export const en = {
       hostLabel: "Host",
       fingerprintLabel: "Key fingerprint",
       relayLabel: "Relay",
+      addressLabel: "Address",
       connect: "Connect",
       savedHostLabel: "Saved host",
+      replaceLogin: {
+        title: "Replace your login?",
+        description:
+          "This link has its own login for “{{label}}”. Using it replaces the login saved on this device, and you could lose access you have now.",
+        replace: "Replace login",
+      },
       keyChanged: {
         title: "Host identity changed",
         description:
@@ -2835,6 +2917,9 @@ export const en = {
     },
     connectionMethods: {
       title: "Add connection",
+      manual: {
+        title: "Connect manually",
+      },
       direct: {
         title: "Direct connection",
         description: "Local network or VPN.",
@@ -2946,7 +3031,6 @@ export const en = {
       cameraPermissionTitle: "Camera permission",
       cameraPermissionBody: "Allow camera access to scan the pairing QR code from your daemon.",
       grantPermission: "Grant permission",
-      pairing: "Pairing...",
       unableToPair: "Unable to pair host",
       errorTitle: "Error",
     },
@@ -3016,7 +3100,6 @@ export const en = {
   },
   rewind: {
     tooltip: "Rewind to this message",
-    warning: "This action cannot be undone",
     actions: {
       conversation: "Rewind conversation",
       files: "Rewind files",
@@ -3286,6 +3369,8 @@ export const en = {
     heldLine: "{{labels}} on hold",
     heldLineReason: "{{labels}} on hold: {{reason}}",
     heldTag: "on hold",
+    askedIn: "Asked in {{chat}}",
+    askedInAnotherChat: "Asked in another chat",
     heldPill_one: "{{count}} on hold",
     heldPill_other: "{{count}} on hold",
     heldPanelTitle: "Questions on hold",
@@ -3294,6 +3379,12 @@ export const en = {
     notLoaded: "{{label}} is not in the loaded chat",
     copyAnswers: "Copy answers",
     copiedAnswers: "Copied",
+    draft: "Not finished, so Send skips it.",
+    useDraft: "Use it",
+    sentWaiting: 'You sent: "{{text}}". Waiting for the agent.',
+    notConnected: "Not connected. Your answers are kept, tap Send again.",
+    pillNotSent_one: "{{count}} answer not sent",
+    pillNotSent_other: "{{count}} answers not sent",
   },
   board: {
     title: "Board",
@@ -3404,7 +3495,53 @@ export const en = {
     sceneWarmHint: "Loads the street off the board, so the board opens on it at once",
     streetLabel:
       "Street of your projects. Need you: {{asks}}. Working: {{working}}. Ready: {{ready}}",
-    streetTo: { small: "Small street", half: "Half street", full: "Full street" },
+    streetTo: { small: "Small street", full: "Full street" },
+    wide: {
+      runStep: "Run step {{step}} of {{total}}: {{what}}",
+      runOne: "Run: {{what}}",
+      asksTo: "Asks to: {{what}}",
+      answered: "Answered. Press Send",
+      someAnswered: "{{done}} of {{total}} answered",
+      bigStreet: "Big street",
+      streetTitle: "Your street",
+      streetHint: "Tap a person or a shop to open the chat",
+      backTo: "Back to {{chat}}",
+      shopShut: "This shop is shut. Nothing goes on there.",
+      limits: "Plan limits",
+      yourAnswers: "Your answers",
+      answersFor: "{{answers}} for {{chats}}. Nothing is sent yet.",
+      noAnswers: "No answers yet",
+      chatsCount_one: "{{count}} chat",
+      chatsCount_other: "{{count}} chats",
+      time: {
+        waiting: "waiting {{time}}",
+        working: "working for {{time}}",
+        finished: "finished {{time}} ago",
+        failed: "stopped {{time}} ago",
+      },
+      takeAllPicks: "Take all {{total}} picks",
+      message: "Message",
+      backToAsk: "Back to the ask",
+      messageNote: "A normal message. The ask stays open.",
+      readChat: "Read chat",
+      showAnswer: "Answer",
+      show: "Show",
+      answeredOne: "Answered. Nothing is sent yet.",
+      answeredAll: "All {{total}} answered. Nothing is sent yet.",
+      sendWhen: "Send all your answers at the end, or now.",
+      lastOne: "That was the last one.",
+      tryAgain: "Try again",
+      askWhat: "Ask what it does",
+      whatDoes: "What does {{command}} do?",
+      didItMyself: "I did it myself",
+      askFresh: "Ask me again, fresh",
+      askFreshMessage:
+        'This is an old ask of yours: "{{text}}". If it still stands, ask me again, fresh. If not, drop it.',
+      asksForOk: "The agent asks for your OK",
+      okNotSent: "Your answer did not reach the agent. Try again.",
+      takeRest: "Take the agent's pick for the other {{total}}",
+      finishedUnread: "{{total}} finished, not read",
+    },
     streetTest: "Test 20 s",
     streetTesting: "Testing 20 s. The result goes to Settings",
     streetRun: "20 s run: {{avg}} fps · 1% low {{low}} · worst {{worst}} ms",
@@ -3446,7 +3583,6 @@ export const en = {
     scriptEnded: "This script has ended. Its log stays in its chat.",
     runCommand: "Run {{command}}",
     runAgain: "Run {{command}} again",
-    commandsWaitingHere: "Waiting on you to run {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · project page",
@@ -3490,7 +3626,7 @@ export const en = {
     heldReason: "On hold: {{chat}} · {{count}} · {{reason}}",
     openChat: "Open chat",
     answerInChat: "It asks in its reply. Open the chat to answer.",
-    commandsWaiting: "Waiting on you to run {{commands}}. Run it under Your to-dos.",
+    commandsWaiting: "Waiting on you: {{commands}}. Run it under Your to-dos.",
     summary: "{{answered}} of {{total}} answered · skipped ones stay",
     send_one: "Send {{count}} answer",
     send_other: "Send {{count}} answers",
@@ -3507,6 +3643,22 @@ export const en = {
       doneFailed: "Could not mark it done",
       runLabel: "Run {{command}}",
       ranFailed: "{{command}} ran, exit {{code}}",
+      skip: "Skip",
+      skipLabel: "Skip {{commands}}",
+      skipTitle: "Skip {{commands}}?",
+      skipItemTitle: "Skip this to-do?",
+      skipped: "Skipped {{commands}}",
+      skipReason: "Reason (optional)",
+      skipToast: "Skipped on all your devices · chat told",
+      skipFailed: "Could not skip it",
+      unsaid: "The agent did not say what this does",
+      runsOn: "Runs on {{host}}",
+      needsPassword: "needs your password",
+      showCommand: "Show command",
+      hideCommand: "Hide command",
+      older: "Older ({{total}})",
+      daysOld: "{{total}} days old",
+      more: "+{{total}} more",
       waitingPill: "Waiting on you: {{commands}}",
       waitingTitle: "Waiting on you",
     },
@@ -3527,7 +3679,10 @@ export const en = {
       more_other: "{{count}} more waiting",
       openChat: "Open chat ›",
       send: "Send",
+      notConnected: "Not connected. Nothing was sent, try again.",
     },
+    loading: "Loading your chats…",
+    hostsAway: "Not connected: {{hosts}}. Chats there may be missing here.",
   },
   subagents: {
     parent: {
@@ -3602,15 +3757,15 @@ export const en = {
         unsavedChanges: "Unsaved changes",
         saving: "Saving...",
         saveFailed: "Save failed",
-        changedOnDisk: "Changed on disk",
+        changedOnDisk: "This file changed while you were typing",
         vimMode: "Vim mode {{mode}}",
         cursor: "Line {{line}}, column {{column}}",
         deletedTitle: "File deleted on disk",
-        preservedDescription: "The open copy is preserved.",
-        conflictDescription: "The local buffer was preserved. Choose which version to keep.",
-        overwrite: "Overwrite",
-        reload: "Reload",
-        reloadTitle: "Reload from disk?",
+        preservedDescription: "Your copy is still here. Save it again to put the file back.",
+        conflictDescription: "Your words are not saved yet. Look at the difference, then pick one.",
+        overwrite: "Keep mine",
+        reload: "Use the agent's",
+        reloadTitle: "Use the agent's version?",
         live: {
           addRow: "Row",
           addColumn: "Column",
@@ -3636,7 +3791,11 @@ export const en = {
             hide: "Hide keyboard",
           },
         },
-        reloadMessage: "Your local changes will be lost.",
+        reloadMessage: "The words you typed will be lost.",
+        compare: "See the difference",
+        compareTitle: "What is different",
+        compareLegend: "Red is yours. Green is what the agent wrote.",
+        saveAgain: "Save it again",
       },
     },
     files: {
@@ -3676,6 +3835,10 @@ export const en = {
     sentByAnotherAgent: "Sent by another agent",
     showMore: "Show more",
     showLess: "Show less",
+    messages: {
+      one: "{{count}} message",
+      other: "{{count}} messages",
+    },
   },
   toolCallGroup: {
     thought: "Thought",
@@ -3704,6 +3867,12 @@ export const en = {
       other: "called Paseo {{count}} times",
     },
     and: "and",
+    state: {
+      running: "Running",
+      completed: "Done",
+      failed: "Failed",
+      canceled: "Stopped",
+    },
   },
   renameModal: {
     rename: "Rename",
@@ -3843,6 +4012,8 @@ export const en = {
     hide: "Hide",
     thisChat: "this chat",
     closeTopic: "Close topic",
+    topicClosed: "Topic closed",
+    undoClose: "Undo",
     newTopic: "New topic",
     meta: {
       new: "A new topic asks a copy of {{chat}}. The copy can read, not change anything.",
@@ -4081,6 +4252,33 @@ export const en = {
       open: "still open",
       none: "No agent waited on you in these days.",
     },
+    limitValue: {
+      title: "What 1% of the limit buys",
+      ranges: {
+        "6h": "6 hours",
+        "24h": "24 hours",
+        "7d": "7 days",
+      },
+      more: "{{percent}}% more than the 7 days before",
+      less: "{{percent}}% less than the 7 days before",
+      same: "Same as the 7 days before",
+      noChange: "Too little to compare with the 7 days before",
+      perPoint: "$ per 1%",
+      agents: "Agents running",
+      spent: "Spent",
+      used: "Limit used",
+      left: "Limit left",
+      steps_one: "{{count}} step",
+      steps_other: "{{count}} steps",
+      tapHint: "tap a bar",
+      empty: "The limit rose less than 1% in this time.",
+      unrecorded: "Not all use was recorded",
+      unknownLogin: "{{amount}} of {{limit}} use has no known login and is left out.",
+      note: "Week limit, one login at a time. An estimate: one day can be far off, so compare weeks. Agents running counts all logins. Work on the same login outside these machines, like the {{plan}} app or another person, makes the bars lower.",
+      needsLogins:
+        "The usage data on {{host}} does not say yet which login paid for {{limit}}. This needs newer data.",
+      needsUpdate: "Update Paseo on {{host}} to see what 1% of the limit buys.",
+    },
     taps: {
       screensHeading: "Most used screens",
       empty: "No taps recorded in this period.",
@@ -4117,6 +4315,7 @@ export const en = {
     thisChat: "This chat",
     workspace: "Workspace",
     tabsAndTools: "Tabs and tools",
+    find: "Find in this chat",
   },
   hiddenChats: {
     hide: "Hide from agents",
@@ -4135,6 +4334,8 @@ export const en = {
     newChatSwitch: "Hidden from agents",
     newChatSwitchHint: "Agents can’t list, read or message it.",
     draftsFailed: "Could not add the waiting messages to this chat: {{message}}",
+    relayedBy: "Sent by your hidden chat {{name}}",
+    relayedByUnknown: "Sent by a hidden chat",
   },
   spend: {
     title: "Spend",
@@ -4158,9 +4359,13 @@ export const en = {
     pausedToast: "Paused after this turn",
     resumedToast: "Resumed",
     paused: "Paused",
+    onHold: "On hold",
+    onHoldToast: "On hold after this turn",
+    onHoldRemoteToast: "On hold after this turn. Subagents on other hosts keep running.",
     push: {
       open: "Open",
       pause: "Pause it",
+      hold: "Put on hold",
     },
     mute: {
       label: "Mute spend warning",
@@ -4463,7 +4668,6 @@ export const en = {
       removeConfirmMessage: "Its download and settings on this host are deleted.",
       removeConfirmLocalMessage: "Its settings are deleted. Its folder stays on disk.",
       states: {
-        offlineTitle: "Plugin host is offline",
         offlineDescription: "Reconnect to this host to manage its plugins.",
         updateTitle: "Update this host to manage plugins",
         sourceUpdateTitle: "Update this host to install plugins",
@@ -4500,6 +4704,7 @@ export const en = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Same as voice mode",
       },
       voice: "Voice",
@@ -4594,6 +4799,17 @@ export const en = {
         missingKey: "API key missing",
         baseUrl: "Base URL",
         baseUrlHint: "For OpenAI-compatible servers. Leave empty to use OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral hears you in the cloud, in English or Vietnamese. If it fails or answers too slowly, the local model hears that turn instead. Extra words to expect go in config.json under keyterms.",
+        sttMissingKeyHint:
+          "Set MISTRAL_VIBE_API_KEY in the host's environment. Until then the local model hears.",
+        ttsHint:
+          "Mistral Voxtral speaks in the cloud. One voice reads every language. If it fails or answers too slowly, the local voice reads instead.",
+        ttsMissingKeyHint:
+          "Set MISTRAL_VIBE_API_KEY in the host's environment. Until then the local voice reads.",
       },
       elevenlabs: {
         hint: "ElevenLabs reads its API key from ELEVENLABS_API_KEY, or OPENROUTER_API_KEY to reach it through OpenRouter, in the host's environment. If ElevenLabs can't be reached, the local voice reads instead.",
@@ -5160,6 +5376,7 @@ export const en = {
         moveTabRight: "Move tab right",
         moveTabUp: "Move tab up",
         moveTabDown: "Move tab down",
+        toggleMaximizePane: "Toggle maximize pane",
         closePane: "Close pane",
         newTerminal: "New terminal",
         searchFiles: "Search files",
@@ -5395,7 +5612,7 @@ export const en = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Resume agents after restart",
-          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.",
+          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.\n\nOn by default. When off, those agents stay stopped until you send a message.",
           hint: "Continue interrupted work automatically.",
           prompt: "Resume prompt",
           edit: "Edit",
@@ -5535,8 +5752,6 @@ export const en = {
           hint: "Restarts the daemon process. The app will reconnect automatically",
           confirm: "Restart",
           confirmTitle: "Restart {{name}}",
-          confirmMessage:
-            "This will restart the daemon. Agents running on it will keep going; the app will reconnect automatically.",
           restarting: "Restarting...",
           unableToReconnectTitle: "Unable to reconnect",
           unableToReconnectMessage:
@@ -5552,8 +5767,6 @@ export const en = {
             "Failed to send the restart request. Paseo reconnects automatically-try again once the host shows as online.",
           closeTerminals: "Restart and close terminals",
           closeTerminalsHint: "Restart and also close every terminal running on this host.",
-          closeTerminalsConfirmMessage:
-            "This will restart the daemon and close every terminal on it, ending the programs running in them. The app will reconnect automatically.",
           dialogFailedMessage: "Unable to open the restart confirmation dialog.",
         },
         update: {
@@ -5563,8 +5776,7 @@ export const en = {
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
           confirmTitle: "Update {{name}}",
-          confirmMessage:
-            "This will update the daemon to the latest version and restart it. Running agents will be briefly interrupted.",
+          confirmMessage: "This will update the daemon to the latest version and restart it.",
           updating: "Updating...",
           phaseStarting: "Preparing update...",
           phaseDownloading: "Downloading packages...",
@@ -5596,6 +5808,12 @@ export const en = {
           errorMessage: "Unable to remove host",
           localErrorMessage: "Unable to remove localhost connection",
         },
+        leave: {
+          title: "Leave host",
+          hint: "Revokes this device's access and removes its saved connections",
+          confirmMessage:
+            "Leave {{name}}? This revokes this device's access and deletes its saved connections.",
+        },
       },
     },
     providers: {
@@ -5624,6 +5842,47 @@ export const en = {
       loading: "Loading...",
       addErrorTitle: "Unable to add provider",
       updateErrorTitle: "Unable to update provider",
+      instance: {
+        saveField: "Save {{label}}",
+        clear: "Clear",
+        clearField: "Clear {{label}}",
+        secretSaved: "Saved",
+        notSet: "Not set",
+        settings: "Settings",
+        name: "Name",
+        description: "Description",
+        optional: "Optional",
+        namePlaceholder: "e.g. {{baseLabel}} (Work)",
+        defaultMode: "Default",
+        managedMode: "Managed",
+        customMode: "Custom",
+        managedHint: "Paseo manages this folder and removes it with the provider.",
+        folderPath: "Folder path",
+        copyField: "Copy {{label}}",
+        customHint: "Folders outside Paseo’s managed folder are kept.",
+        removeDirectory:
+          "Deletes the provider, its saved keys and any folder Paseo manages for it. Other folders are kept.",
+        signInTitle: "Sign in from a terminal",
+        command: "command",
+        copySignInCommand: "Copy sign-in command",
+        duplicate: "Duplicate",
+        duplicateHint: "Another copy with its own settings and sign-in",
+        duplicateProvider: "Duplicate a provider",
+        base: "Provider",
+        create: "Create",
+        advanced: "Advanced",
+        advancedHint: "Read from config.json",
+        launchCommand: "Launch command",
+        defaultValue: "Default",
+        environment: "Environment variables",
+        none: "None",
+        copyLabel: "Create a copy",
+        secretRequiredTitle: "{{field}} required",
+        secretRequiredDescription: "Enter the {{field}} in Settings below to finish setup.",
+        removeHintWithoutFolder: "Deletes it and its saved keys",
+        removeMessageWithoutFolder:
+          "This deletes the provider and its saved keys. It cannot be undone.",
+      },
       actions: {
         menu: "{{name}} actions",
         remove: "Remove provider",
@@ -5832,6 +6091,25 @@ export const en = {
     notSaved: "Not saved",
     stillSaving: "“{{name}}” is still saving. It is archived once its chats are saved.",
     failedToast: "“{{name}}” was not saved: {{reason}}. It stays.",
+    introHandover: "It still has open work:",
+    whoTakesOver: "Who takes over?",
+    handoverWakes: "It is on hold. Handing over wakes it and its subagents first.",
+    takerCheckFailed: "Paseo could not check who fits: {{reason}}",
+    freshChat: "A fresh chat",
+    freshChatWhy: "A new chat with the same model and folder",
+    moreItems: "and {{count}} more",
+    noteHandover: "It closes only after the new owner confirms it has everything.",
+    noteHandoverAndSave:
+      "Main agents close only after their new owner confirms it has everything. The other chats save first.",
+    noteCleanNow: "{{count}} with nothing open are archived now.",
+    handOver: "Hand over, then archive",
+    handingOver: "Handing over…",
+    notHandedOver: "Not handed over",
+    handedOver: "Handed over",
+    stillHandingOver:
+      "“{{name}}” is still being handed over. It is archived once the other chat has everything.",
+    notHandedOverToast: "“{{name}}” was not handed over: {{reason}}. It stays.",
+    handedOverToast: "“{{name}}” was handed over, but it stays: {{reason}}.",
   },
   workspaceSwitcher: {
     title: "Recent workspaces",
@@ -5852,6 +6130,7 @@ export const en = {
     retry: "Retry",
   },
   mcpServer: mcpServer.en,
+  consequences: consequences.en,
 } as const;
 
 type WidenStringLeaves<T> = {

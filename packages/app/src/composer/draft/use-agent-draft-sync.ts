@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import type { AgentDraftSnapshotSummary } from "@getpaseo/protocol/messages";
 import { base64ToUint8Array } from "@/attachments/selected-file";
 import { encodeAttachmentsForSend, persistAttachmentFromBytes } from "@/attachments/service";
 import { useAppVisible } from "@/hooks/use-app-visible";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useDraftStore } from "@/stores/draft-store";
@@ -24,13 +25,16 @@ const draftSyncMedia: AgentDraftSyncMedia = {
     persistAttachmentFromBytes({ bytes: base64ToUint8Array(base64), mimeType, fileName }),
 };
 
-function createDraftStoreLocal(
+export function createDraftStoreLocal(
   draftKey: string,
   showRemoteText: (text: string) => void,
 ): AgentDraftSyncLocal {
   const store = useDraftStore;
   return {
     read: () => {
+      // On web, typed text reaches the store a frame later. Without it here, another device's
+      // draft would look newer than the words just typed and replace them.
+      store.getState().flushDraftText(draftKey);
       const record = store.getState().drafts[draftKey];
       if (!record) return null;
       return {
@@ -90,17 +94,15 @@ export function useAgentDraftSync(input: {
   const isSupported = useHostFeature(serverId, "agentDraftSync");
   const isAppVisible = useAppVisible();
   const isActive = enabled && isSupported && isAppVisible && client !== null;
-  const [history, setHistory] = useState<AgentDraftSnapshotSummary[]>(EMPTY_HISTORY);
+  const [history, setHistory] = useKeyedState<AgentDraftSnapshotSummary[]>(draftKey, EMPTY_HISTORY);
   const controllerRef = useRef<AgentDraftSyncController | null>(null);
-  const showRemoteTextRef = useRef(showRemoteText);
-  showRemoteTextRef.current = showRemoteText;
 
   useEffect(() => {
     if (!isActive || !client) return;
     const controller = new AgentDraftSyncController({
       agentId,
       client,
-      local: createDraftStoreLocal(draftKey, (text) => showRemoteTextRef.current(text)),
+      local: createDraftStoreLocal(draftKey, showRemoteText),
       media: draftSyncMedia,
       onHistory: setHistory,
     });
@@ -110,7 +112,7 @@ export function useAgentDraftSync(input: {
       controller.stop();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [agentId, client, draftKey, isActive]);
+  }, [agentId, client, draftKey, isActive, setHistory, showRemoteText]);
 
   const restore = useCallback((snapshotId: string) => {
     void controllerRef.current

@@ -158,7 +158,29 @@ describe("app provider switching integration", () => {
       },
       agentId: "agent-1",
       text: "Continue with Codex",
-      attachments: [],
+      attachments: [
+        {
+          kind: "image",
+          metadata: {
+            id: "img-1",
+            mimeType: "image/png",
+            storageType: "web-indexeddb",
+            storageKey: "img-1",
+            createdAt: 1,
+          },
+        },
+      ],
+      uploadImages: async () => [
+        {
+          type: "uploaded_file",
+          id: "upload-1",
+          fileName: "img-1.png",
+          mimeType: "image/png",
+          size: 1,
+          path: "/tmp/img-1.png",
+          role: "image",
+        },
+      ],
       submission,
       currentProvider: "claude",
       currentModel: "sonnet",
@@ -172,7 +194,11 @@ describe("app provider switching integration", () => {
     expect(switchAgentProvider).toHaveBeenCalledTimes(1);
     expect(switchAgentProvider).toHaveBeenCalledWith(
       "agent-1",
-      expect.objectContaining({ modeId: "full-access", providerOptions: { plan_mode: true } }),
+      expect.objectContaining({
+        modeId: "full-access",
+        providerOptions: { plan_mode: true },
+        attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
+      }),
     );
     expect(submission.begin).toHaveBeenCalledWith(
       "agent-1",

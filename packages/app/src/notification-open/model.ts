@@ -6,8 +6,12 @@ import type { NotificationOpenSource, NotificationTap } from "./source";
 
 export const WEB_NOTIFICATION_CLICK_EVENT = "paseo:web-notification-click";
 
-/** The push category of the spend warning, and its Pause it button (docs/spend.md). */
+/**
+ * The push categories of the spend warning, and its Pause it button (docs/spend.md). A main agent's
+ * warning has its own, because a category fixes its buttons' words: there it reads Put on hold.
+ */
 export const SPEND_WARNING_CATEGORY = "spend_warning";
+export const SPEND_WARNING_MAIN_CATEGORY = "spend_warning_main";
 export const SPEND_WARNING_PAUSE_ACTION = "pause";
 
 /** Where a tap opens when it names no note, or when its note cannot be opened. */

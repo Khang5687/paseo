@@ -33,6 +33,7 @@ import {
   type UsageAccountCard,
   type UsageStoreTab,
 } from "./model";
+import { LimitValueCard } from "./limit-value-card";
 import { useUsageStoreReport } from "./use-usage-store-report";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
@@ -90,7 +91,9 @@ function UsageStoreScreenContent(): ReactElement {
           size="sm"
           testID="usage-store-tabs"
         />
-        {report && tab === "agents" ? <AgentsTab report={report} /> : null}
+        {report && host && tab === "agents" ? (
+          <AgentsTab report={report} hostLabel={host.label} />
+        ) : null}
         {report && tab === "runs" ? <RunsTab report={report} /> : null}
         {report && host && tab === "taps" ? (
           <TapsTabOrUpdate taps={report.taps} hostLabel={host.label} />
@@ -140,7 +143,13 @@ function Bar({
   );
 }
 
-function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
+function AgentsTab({
+  report,
+  hostLabel,
+}: {
+  report: UsageStoreReport;
+  hostLabel: string;
+}): ReactElement {
   const { t } = useTranslation();
   const [period, setPeriod] = useState<UsageStorePeriod>("week");
   const [split, setSplit] = useState<UsageStoreSplit>("project");
@@ -199,6 +208,7 @@ function AgentsTab({ report }: { report: UsageStoreReport }): ReactElement {
           ))}
         </View>
       )}
+      <LimitValueCard limitValue={report.limitValue} hostLabel={hostLabel} />
     </>
   );
 }

@@ -36,7 +36,12 @@ nothing. `sentFilePath` wins over every other field. The daemon keeps its own de
 (`file-devices.json`, built from `files.devices.register.request`) apart from
 the push token store: that store drops a token after 48 hours without
 activity, and a file sent to a phone that has not been opened for days must
-still arrive. Phones get a push; web and desktop apps get a `files.sent` event
+still arrive. An app registers under its `installId`, the id it keeps in its own
+storage, not under the client id of the connection: a connection
+[routed through another host](connected-hosts.md#ownership-and-authority) gets a
+new client id for every origin session, and each one used to add another "Mac app".
+Entries that share a name and kind count as one device when an agent picks by
+name: the connected one, else the last seen. Phones get a push; web and desktop apps get a `files.sent` event
 on their open connection and raise the OS notification themselves, so they
 receive nothing while closed. A phone with its app open also gets `files.sent`
 and shows an in-app toast, because a foreground push shows no banner.
@@ -53,6 +58,17 @@ generation and presence remain daemon concerns.
 previews and paths from that token's push at `packages/server/src/server/push/`
 and keeps only the routing IDs above. Older daemons ignore it, so the app warns
 when a connected host lacks `server_info.features.pushNotificationHidePreviews`.
+
+## Question alerts
+
+A finished reply that asks a `❓` question ([questions.md](questions.md#finding-questions)) is
+announced as one: "Sidebar chat asks: Strip icons", with the question's text as the body. The
+payload carries `question: true`, and the needs-input switch decides whether it alerts, not the
+finished switch. Only the reply that ends the turn is read. A question asked earlier in the turn
+is on Needs you but does not change the alert.
+
+To check it again: `npx vitest run src/server/websocket-server.notifications.test.ts -t "asks him"`
+from `packages/server`.
 
 ## Agent error alerts
 
@@ -124,8 +140,9 @@ cancelled. Web has no local reminders.
 
 Native clients have no DOM events, so presence comes from `@/hooks/native-user-activity`: touches on the root `GestureHandlerRootView` and edits in the native `EditingTextInput` refresh `lastActivityAt`. Touches inside a native `Modal` open a separate window and do not reach the root.
 
-The spend warning is the one push with action buttons, Open and Pause it, under the
-`spend_warning` category; the router pauses the chat, then opens it. See [spend.md](spend.md).
+The spend warning is the one push with action buttons: Open and Pause it under the `spend_warning`
+category, Open and Put on hold under `spend_warning_main`. The router pauses the chat, then opens
+it. See [spend.md](spend.md).
 
 ## GPUI delivery
 

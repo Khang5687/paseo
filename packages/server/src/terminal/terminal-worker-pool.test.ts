@@ -11,6 +11,7 @@ function createFakeMember(): { member: TerminalWorkerPoolMember; answered: () =>
     subscribeTerminalsChanged: () => () => {},
     subscribeTerminalActivity: () => () => {},
     subscribeTerminalWorkspaceContributionChanged: () => () => {},
+    subscribeTerminalCommandFinished: () => () => {},
     async detach(options?: { afterPendingRequests?: boolean }) {
       await Promise.resolve();
       if (options?.afterPendingRequests) answered = true;

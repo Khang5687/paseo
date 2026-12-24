@@ -8,7 +8,8 @@ import { useChangedFileReaderStore } from "@/changed-file-reader/store";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { PaneContentToolbar } from "@/components/ui/pane-content-toolbar";
-import { isWeb, isNative } from "@/constants/platform";
+import { isWeb } from "@/constants/platform";
+import { opensSupportingViewsInWorkspace } from "@/constants/presentation";
 import { CodeNoteSheet } from "@/code-note/sheet";
 import { useCodeNote } from "@/code-note/use-code-note";
 import { DiffDocument, useDiffScrollStateRef } from "@/git/diff-document";
@@ -16,7 +17,7 @@ import { ChangesSurface, DiffLayoutToggle, resolveDiffLayout } from "@/git/diff-
 import { useCommitDiffFiles } from "@/git/use-diff-files";
 import { useChangesPreferences } from "@/hooks/use-changes-preferences";
 import { useAppSettings } from "@/hooks/use-settings";
-import { usePaneContext } from "@/panels/pane-context";
+import { usePaneContext, usePaneTarget } from "@/panels/pane-context";
 import { useAddFileToChat } from "@/panels/use-add-file-to-chat";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { defaultChangesState, changesStateSchema } from "@/panels/changes/state";
@@ -76,7 +77,9 @@ function PanelState({
 
 export function ChangesPanel() {
   const { t } = useTranslation();
-  const { workspace, tabId, target, openPreferredTarget, openTargetToSide } = usePaneContext();
+  const { workspace, tabId, commands } = usePaneContext();
+  const { openPreferredTarget, openTargetToSide } = commands;
+  const target = usePaneTarget();
   const { serverId, workspaceId } = workspace;
   const [changesState, setChangesState] = usePanelState(changesStateSchema, defaultChangesState);
   const { preferences } = useChangesPreferences();
@@ -118,7 +121,7 @@ export function ChangesPanel() {
     isTree,
     inlineDiff: preferences.inlineDiff,
     isCompact,
-    isNative,
+    opensSupportingViewsInWorkspace,
     readsBeside,
   });
   const testID = isTree ? "changes-tree-panel" : "working-diff-panel";
@@ -148,7 +151,8 @@ export function ChangesPanel() {
 
 export function CommitDiffPanel() {
   const { t } = useTranslation();
-  const { workspace, target } = usePaneContext();
+  const { workspace } = usePaneContext();
+  const target = usePaneTarget();
   const { serverId, workspaceId } = workspace;
   const isActive = useRetainedPanelActive();
   const cwd = useWorkspaceDirectory(serverId, workspaceId);

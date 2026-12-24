@@ -1,3 +1,16 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  nat,
+  oneof,
+  option,
+  record,
+  string,
+} from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
@@ -22,15 +35,9 @@ import type {
   ReplicaRowStore,
 } from "./row-store";
 
-const SERVER_ID = "cached-host";
+import { createDeferred as deferred } from "@/test-utils/deferred";
 
-function deferred(): { promise: Promise<void>; resolve(): void } {
-  let resolve!: () => void;
-  const promise = new Promise<void>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
+const SERVER_ID = "cached-host";
 
 class MemoryStorage implements ReplicaRowStore {
   readonly rows = new Map<string, ReplicaRow>();
@@ -355,18 +362,44 @@ async function expectLegacyWorkspaceRefresh({
 }
 
 describe("ReplicaCache", () => {
-  it("persists the complete newest turn beyond the cache item target", async () => {
+  function turnItems(turnId: string, fromSeq: number, count: number): StreamItem[] {
+    return Array.from({ length: count }, (_, index) => ({
+      ...timelineItem(`${turnId}-${index}`),
+      id: `${turnId}-${index}`,
+      turnId,
+      timelineCursor: { epoch: "epoch-1", seq: fromSeq + index, anchorSeq: fromSeq + index },
+    }));
+  }
+
+  it.each([52, 60])(
+    "keeps the coverage of a whole-turn tail of %i items, above the item target",
+    async (count) => {
+      const storage = new MemoryStorage();
+      const writer = createCache(storage);
+      const items = [...turnItems("first", 100, 20), ...turnItems("second", 120, count - 20)];
+      const range = { epoch: "epoch-1", startSeq: 100, endSeq: 99 + count };
+      writer.commitTimeline(SERVER_ID, "agent-1", { ...timeline(), items, range, hasOlder: true });
+      await writer.flush();
+      const restored = await createCache(storage).readTimeline(SERVER_ID, "agent-1");
+      expect(restored?.items.map((item) => item.id)).toEqual(items.map((item) => item.id));
+      expect(restored?.range).toEqual(range);
+      expect(restored?.hasOlder).toBe(true);
+    },
+  );
+
+  it("drops coverage when it stores only the newest turns of a longer history", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
-    const items = Array.from({ length: 60 }, (_, index) => ({
-      ...timelineItem(`item-${index}`),
-      id: `item-${index}`,
-      turnId: "long-run",
-    }));
-    writer.commitTimeline(SERVER_ID, "agent-1", { ...timeline(), items });
+    const newest = turnItems("second", 120, 55);
+    writer.commitTimeline(SERVER_ID, "agent-1", {
+      ...timeline(),
+      items: [...turnItems("first", 100, 20), ...newest],
+      range: { epoch: "epoch-1", startSeq: 100, endSeq: 174 },
+      hasOlder: false,
+    });
     await writer.flush();
     const restored = await createCache(storage).readTimeline(SERVER_ID, "agent-1");
-    expect(restored?.items.map((item) => item.id)).toEqual(items.map((item) => item.id));
+    expect(restored?.items.map((item) => item.id)).toEqual(newest.map((item) => item.id));
     expect(restored?.range).toBeNull();
   });
 
@@ -497,8 +530,12 @@ describe("ReplicaCache", () => {
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 3, cursors: checkpoint }),
     ],
     [
-      "before agent rows kept questions, to-dos and permission requests",
+      "before asleep agents persisted modes, controls, options, and runtimeInfo",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 4, cursors: checkpoint }),
+    ],
+    [
+      "by a build that kept only half of an agent row",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 5, cursors: checkpoint }),
     ],
   ])(
     "rejects checkpoints written %s without discarding cached rows or timelines",
@@ -527,6 +564,11 @@ describe("ReplicaCache", () => {
       expect([...restored.workspaces.keys()]).toEqual([...baseline.workspaces.keys()]);
       expect([...restored.projects.keys()]).toEqual([...baseline.projects.keys()]);
       expect([...restored.agents.keys()]).toEqual([...baseline.agents.keys()]);
+      const restoredAgent = restored.agents.get("agent-1");
+      expect(restoredAgent?.availableModes).toEqual([]);
+      expect(restoredAgent?.controls).toBeUndefined();
+      expect(restoredAgent?.options).toBeUndefined();
+      expect(restoredAgent?.runtimeInfo).toBeUndefined();
       expect(await reader.readTimeline(SERVER_ID, "agent-1")).toEqual(timeline());
       expect(await storage.read(SERVER_ID, ["checkpoint"])).toEqual([]);
 
@@ -947,6 +989,29 @@ describe("ReplicaCache", () => {
 
     const reader = createCache(storage);
     expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([pluginItem]);
+  });
+
+  it("round-trips the outcome of a compaction that did not finish", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const compaction: StreamItem = {
+      kind: "compaction",
+      id: "compaction-1",
+      status: "completed",
+      outcome: "canceled",
+      timestamp: new Date("2026-07-18T08:02:00.000Z"),
+      timelineCursor: { epoch: "epoch-1", seq: 12, anchorSeq: 12 },
+    };
+    writer.commitTimeline(SERVER_ID, "agent-1", {
+      agentId: "agent-1",
+      items: [compaction],
+      range: { epoch: "epoch-1", startSeq: 12, endSeq: 12 },
+      hasOlder: true,
+    });
+    await writer.flush();
+
+    const reader = createCache(storage);
+    expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([compaction]);
   });
 
   it("drops cached plugin timeline items without a plugin-local id", async () => {
@@ -1493,7 +1558,7 @@ describe("ReplicaCache", () => {
         const { cache, expectReads } = await streamingCache();
 
         expect((await cache.readWorkspace(SERVER_ID, "workspace-1"))?.workspace.name).toBe("main");
-        expectReads(2, 1);
+        expectReads(2, 0);
         await cache.flush();
       });
 
@@ -1783,6 +1848,7 @@ function agentWithEveryField(): Required<Agent> {
     id: "agent-full",
     provider: "codex",
     status: "running",
+    compactingSince: iso,
     backgroundWork: { count: 1 },
     waitingOn: 2,
     turn: { phase: "open", turnId: "turn-1", startedAt: at, cancellationRequestId: null },
@@ -1829,6 +1895,9 @@ function agentWithEveryField(): Required<Agent> {
     openQuestions: [
       { id: "Q1", label: "Q1", title: "Colors", body: "Which one?", pick: "blue", askedAt: iso },
     ],
+    elsewhereQuestions: [
+      { label: "Q2", line: "❓ Q2 - Port?", agentId: "agent-2", title: "Other" },
+    ],
     ownerTodos: [
       {
         id: "todo-1",
@@ -1840,10 +1909,81 @@ function agentWithEveryField(): Required<Agent> {
     runResults: [{ id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: iso }],
     todoProgress: { completed: 3, total: 7 },
     pausedAt: iso,
+    pausedBy: "agent-main",
     hiddenFromAgents: true,
     ownerDrafts: [{ id: "draft-1", text: "From a hidden chat", createdAt: iso }],
   };
 }
+
+it("rule: after the app closes and opens, each chat still shows the same questions, to-dos and requests", async () => {
+  const at = constantFrom("2026-12-23T01:00:00.000Z", "2026-12-22T01:00:00.000Z");
+  const words = oneof(string(), constantFrom("Đổi màu 🙂", "one\ntwo", ""));
+  const optional = { nil: undefined };
+  const cardQuestion = record(
+    {
+      id: words,
+      label: option(constantFrom("Q1", "Q12")),
+      title: words,
+      body: words,
+      pick: option(words),
+      askedAt: at,
+      answer: record({ pick: boolean(), text: words, updatedAt: nat() }),
+      hold: record({ reason: words, heldAt: at }),
+      reply: record({ text: words, sentAt: at }),
+    },
+    { requiredKeys: ["id", "label", "title", "body", "pick", "askedAt"] },
+  );
+  const todo = record(
+    {
+      id: words,
+      text: words,
+      listedAt: at,
+      commands: array(record({ label: constant("C1"), code: words, info: words }), {
+        maxLength: 2,
+      }),
+    },
+    { requiredKeys: ["id", "text", "listedAt"] },
+  );
+  const request = record({
+    id: words,
+    provider: constant("codex" as const),
+    name: words,
+    kind: constantFrom("tool" as const, "question" as const, "plan" as const),
+    title: words,
+  });
+  const waitingChat = record({
+    openQuestions: option(array(cardQuestion, { minLength: 1, maxLength: 3 }), optional),
+    ownerTodos: option(array(todo, { minLength: 1, maxLength: 3 }), optional),
+    pendingPermissions: array(request, { maxLength: 2 }),
+  });
+  await assertProperty(
+    asyncProperty(array(waitingChat, { minLength: 1, maxLength: 3 }), async (chats) => {
+      const storage = new MemoryStorage();
+      const writer = createCache(storage);
+      writer.commitDirectoryMutations(
+        SERVER_ID,
+        chats.map((asks, index) => ({
+          kind: "agent",
+          type: "upsert",
+          id: `agent-${index}`,
+          value: { ...agent(`agent-${index}`), ...asks },
+        })),
+      );
+      await writer.flush();
+
+      const { agents } = await createCache(storage).readDirectory(SERVER_ID);
+      const shown = chats.map((_, index) => {
+        const chat = agents.get(`agent-${index}`);
+        return {
+          openQuestions: chat?.openQuestions,
+          ownerTodos: chat?.ownerTodos,
+          pendingPermissions: chat?.pendingPermissions,
+        };
+      });
+      expect(shown).toEqual(chats);
+    }),
+  );
+}, 60_000);
 
 it("restores every agent field it does not name as unsaved", async () => {
   const storage = new MemoryStorage();
@@ -1913,4 +2053,258 @@ it("omits supportsActiveTurnSteering on write while still restoring legacy cache
 
   const restoredLegacy = await createCache(storage).readDirectory(SERVER_ID);
   expect(restoredLegacy.agents.get(legacyAgent.id)?.id).toBe(legacyAgent.id);
+});
+
+describe("ReplicaCache asleep agent metadata", () => {
+  const fullCheckpoint: DirectoryCheckpoint = {
+    agents: { generation: "g", afterSeq: 12 },
+    workspaces: { generation: "g", afterSeq: 8 },
+    projects: { generation: "g", afterSeq: 4 },
+  };
+
+  function richAgent(id = "agent-1"): Agent {
+    return {
+      ...agent(id),
+      model: "gpt-5",
+      thinkingOptionId: "high",
+      currentModeId: "auto",
+      capabilities: {
+        ...agent(id).capabilities,
+        supportsRewindConversation: true,
+        supportsRewindFiles: true,
+        supportsRewindBoth: true,
+      },
+      availableModes: [
+        {
+          id: "auto",
+          label: "Auto",
+          description: "Balanced approvals",
+          icon: "sparkles",
+          colorTier: "default",
+          isUnattended: false,
+        },
+        {
+          id: "full-access",
+          label: "Full access",
+          isUnattended: true,
+        },
+      ],
+      controls: [
+        {
+          type: "toggle",
+          key: "fast",
+          label: "Fast mode",
+          description: "Prefer lower latency",
+          tooltip: "Uses fast tier",
+          icon: "bolt",
+          defaultValue: false,
+        },
+        {
+          type: "select",
+          key: "effort",
+          label: "Effort",
+          desktopTrigger: "label",
+          defaultValue: "medium",
+          choices: [
+            { value: "low", label: "Low" },
+            { value: "medium", label: "Medium", description: "Default effort" },
+            { value: "high", label: "High" },
+          ],
+        },
+      ],
+      options: {
+        fast: true,
+        effort: "high",
+        cleared: null,
+        nested: { enabled: true },
+      },
+      runtimeInfo: {
+        provider: "codex",
+        sessionId: "sess-1",
+        model: "gpt-5",
+        thinkingOptionId: "high",
+        modeId: "auto",
+        extra: { runtimeModel: "gpt-5-codex" },
+      },
+    };
+  }
+
+  it("round-trips availableModes, controls, options, runtimeInfo, and rewind capabilities", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const cachedAgent = richAgent();
+    const baseline = directory(fullCheckpoint);
+    baseline.agents.set(cachedAgent.id, cachedAgent);
+    commitDirectory(writer, SERVER_ID, baseline);
+    await writer.flush();
+
+    const reader = createCache(storage);
+    const restoredDirectory = await reader.readDirectory(SERVER_ID);
+    const fromDirectory = restoredDirectory.agents.get(cachedAgent.id);
+    const fromSingle = await reader.readAgent(SERVER_ID, cachedAgent.id);
+
+    for (const restored of [fromDirectory, fromSingle]) {
+      expect(restored?.availableModes).toEqual(cachedAgent.availableModes);
+      expect(restored?.controls).toEqual(cachedAgent.controls);
+      expect(restored?.options).toEqual(cachedAgent.options);
+      expect(restored?.runtimeInfo).toEqual(cachedAgent.runtimeInfo);
+      expect(restored?.currentModeId).toBe("auto");
+      expect(restored?.model).toBe("gpt-5");
+      expect(restored?.thinkingOptionId).toBe("high");
+      expect(restored?.capabilities).toMatchObject({
+        supportsRewindConversation: true,
+        supportsRewindFiles: true,
+        supportsRewindBoth: true,
+      });
+    }
+    expect(restoredDirectory.checkpoint).toEqual(fullCheckpoint);
+  });
+
+  it("distinguishes empty collections from omitted optional metadata", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const withEmpty: Agent = {
+      ...agent("agent-empty"),
+      availableModes: [],
+      controls: [],
+      options: {},
+      runtimeInfo: undefined,
+    };
+    const withOmitted: Agent = {
+      ...agent("agent-omitted"),
+      availableModes: [],
+      controls: undefined,
+      options: undefined,
+      runtimeInfo: undefined,
+    };
+    writer.commitDirectoryMutations(SERVER_ID, [
+      { kind: "agent", type: "upsert", id: withEmpty.id, value: withEmpty },
+      { kind: "agent", type: "upsert", id: withOmitted.id, value: withOmitted },
+    ]);
+    await writer.flush();
+
+    const omittedRow = storage.rows.get(`${SERVER_ID}:agent:${withOmitted.id}`)!;
+    const omittedRaw = JSON.parse(omittedRow.payload) as { snapshot: Record<string, unknown> };
+    expect(omittedRaw.snapshot).not.toHaveProperty("controls");
+    expect(omittedRaw.snapshot).not.toHaveProperty("options");
+    expect(omittedRaw.snapshot).not.toHaveProperty("runtimeInfo");
+
+    const reader = createCache(storage);
+    const restoredEmpty = await reader.readAgent(SERVER_ID, withEmpty.id);
+    const restoredOmitted = await reader.readAgent(SERVER_ID, withOmitted.id);
+
+    expect(restoredEmpty?.availableModes).toEqual([]);
+    expect(restoredEmpty?.controls).toEqual([]);
+    expect(restoredEmpty?.options).toEqual({});
+    expect(restoredEmpty?.runtimeInfo).toBeUndefined();
+
+    expect(restoredOmitted?.availableModes).toEqual([]);
+    expect(restoredOmitted?.controls).toBeUndefined();
+    expect(restoredOmitted?.options).toBeUndefined();
+    expect(restoredOmitted?.runtimeInfo).toBeUndefined();
+  });
+
+  async function seedRichAgentWithEdit(
+    mutateSnapshot: (snapshot: Record<string, unknown>) => void,
+  ): Promise<{ storage: MemoryStorage; agentKey: string }> {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const baseline = directory(fullCheckpoint);
+    baseline.agents.set("agent-1", richAgent());
+    writer.replaceDirectoryBaseline(SERVER_ID, baseline);
+    writer.commitTimeline(SERVER_ID, "agent-1", timeline());
+    await writer.flush();
+
+    const agentKey = `${SERVER_ID}:agent:agent-1`;
+    const agentRow = storage.rows.get(agentKey);
+    if (!agentRow) throw new Error(`missing seeded agent row ${agentKey}`);
+    const raw = JSON.parse(agentRow.payload) as { snapshot: Record<string, unknown> };
+    mutateSnapshot(raw.snapshot);
+    storage.rows.set(agentKey, { ...agentRow, payload: JSON.stringify(raw) });
+    return { storage, agentKey };
+  }
+
+  it("accepts forward-compatible extra fields inside nested modes, controls, and runtimeInfo", async () => {
+    const { storage } = await seedRichAgentWithEdit((snapshot) => {
+      const availableModes = snapshot.availableModes as Array<Record<string, unknown>>;
+      const controls = snapshot.controls as Array<Record<string, unknown>>;
+      const runtimeInfo = snapshot.runtimeInfo as Record<string, unknown>;
+      availableModes[0].futureModeField = true;
+      controls[0].futureControlField = "v2";
+      runtimeInfo.futureRuntimeField = 123;
+    });
+
+    const reader = createCache(storage);
+    const restored = await reader.readDirectory(SERVER_ID);
+    expect(restored.agents.get("agent-1")?.availableModes[0]?.id).toBe("auto");
+    expect(restored.agents.get("agent-1")?.controls?.[0]?.key).toBe("fast");
+    expect(restored.agents.get("agent-1")?.runtimeInfo?.sessionId).toBe("sess-1");
+    expect(restored.checkpoint).toEqual(fullCheckpoint);
+  });
+
+  it.each([
+    [
+      "malformed availableModes",
+      (snapshot: Record<string, unknown>) => {
+        snapshot.availableModes = [{ id: "auto" }];
+      },
+    ],
+    [
+      "malformed controls",
+      (snapshot: Record<string, unknown>) => {
+        snapshot.controls = [{ type: "slider", key: "temp", label: "Temperature" }];
+      },
+    ],
+    [
+      "malformed options",
+      (snapshot: Record<string, unknown>) => {
+        snapshot.options = ["not-a-record"];
+      },
+    ],
+    [
+      "malformed runtimeInfo",
+      (snapshot: Record<string, unknown>) => {
+        snapshot.runtimeInfo = { provider: "codex" };
+      },
+    ],
+    [
+      "unknown top-level snapshot field",
+      (snapshot: Record<string, unknown>) => {
+        snapshot.futureField = "incompatible";
+      },
+    ],
+  ])(
+    "self-heals %s via readDirectory without losing other entities or timelines",
+    async (_caseName, mutateSnapshot) => {
+      const { storage, agentKey } = await seedRichAgentWithEdit(mutateSnapshot);
+
+      const reader = createCache(storage);
+      const restored = await reader.readDirectory(SERVER_ID);
+
+      expect(restored.agents.size).toBe(0);
+      expect(restored.workspaces.size).toBe(1);
+      expect(restored.projects.size).toBe(1);
+      expect(restored.checkpoint).toEqual({
+        workspaces: fullCheckpoint.workspaces,
+        projects: fullCheckpoint.projects,
+      });
+      expect(storage.rows.has(agentKey)).toBe(false);
+      expect(await reader.readTimeline(SERVER_ID, "agent-1")).toEqual(timeline());
+    },
+  );
+
+  it("self-heals malformed agent row via readAgent without losing other cursors or timelines", async () => {
+    const { storage, agentKey } = await seedRichAgentWithEdit((snapshot) => {
+      snapshot.runtimeInfo = { provider: "codex" };
+    });
+
+    const reader = createCache(storage);
+    expect(await reader.readAgent(SERVER_ID, "agent-1")).toBeUndefined();
+    expect(storage.rows.has(agentKey)).toBe(false);
+    expect(await reader.readTimeline(SERVER_ID, "agent-1")).toEqual(timeline());
+    expect((await reader.readDirectory(SERVER_ID)).checkpoint).toEqual({
+      workspaces: fullCheckpoint.workspaces,
+      projects: fullCheckpoint.projects,
+    });
+  });
 });
