@@ -71,6 +71,7 @@ interface TestPaseoDaemonOptions {
   onLifecycleIntent?: PaseoDaemonConfig["onLifecycleIntent"];
   startOwnerListener?: PaseoDaemonDependencies["startOwnerListener"];
   crashLoopWindowMs?: PaseoDaemonDependencies["crashLoopWindowMs"];
+  providerCheckMs?: PaseoDaemonDependencies["providerCheckMs"];
 }
 
 export interface TestPaseoDaemon {
@@ -129,6 +130,7 @@ export async function createTestPaseoDaemon(
       lazyTerminalWorker: options.lazyTerminalWorker ?? true,
       startOwnerListener: options.startOwnerListener,
       crashLoopWindowMs: options.crashLoopWindowMs,
+      providerCheckMs: options.providerCheckMs,
       serverFeatureOverrides: {
         daemonStatusRpc: options.daemonStatusRpcCapability,
         relayConfig: options.relayConfigCapability,

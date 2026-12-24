@@ -49,8 +49,9 @@ export function createTestAgentMessages(params: {
     schedule:
       params.schedule ??
       ((delayMs, callback, kind) => {
-        // Fast-forward quiet-window and collecting timers; keep the immediate-dispatch deadline real.
-        const timer = setTimeout(callback, kind === "dispatch_deadline" ? delayMs : 0);
+        // Fast-forward quiet-window and collecting timers; keep the deadlines real.
+        const isDeadline = kind === "dispatch_deadline" || kind === "not_started";
+        const timer = setTimeout(callback, isDeadline ? delayMs : 0);
         return () => clearTimeout(timer);
       }),
     dispatch: async (request) => {

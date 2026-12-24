@@ -1699,10 +1699,13 @@ const styles = StyleSheet.create((theme) => ({
   lowGap: {
     gap: LOW_GAP,
   },
+  // Wraps, so on a narrow phone with big text the clock does not run off the screen.
   topBar: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: 10,
+    columnGap: 10,
+    rowGap: 6,
     paddingHorizontal: 12,
     paddingBottom: 6,
     backgroundColor: "#141519",

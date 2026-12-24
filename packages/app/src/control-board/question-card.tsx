@@ -607,7 +607,7 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 220,
-    minWidth: 0,
+    minWidth: 220,
     height: 56,
     borderWidth: 1,
     borderColor: BOARD.fieldBorder,
@@ -615,8 +615,10 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.field,
     boxShadow: "inset 0 2px 4px rgba(0,0,0,0.6)",
   },
+  // Set stays beside it; the longer keys of a question that closed go under it.
   fieldCompact: {
-    flexBasis: 0,
+    flexBasis: 140,
+    minWidth: 140,
     height: 48,
   },
   fieldText: {

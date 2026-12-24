@@ -66,6 +66,8 @@ const STEER_RETRY_MS = 5000;
 const MAX_STEER_RETRY_MS = 60_000;
 /** Bound how long an urgent enqueue awaits its immediate dispatch attempt before returning queued. */
 const IMMEDIATE_DISPATCH_TIMEOUT_MS = 5_000;
+/** A steer or interrupt that started no turn on an idle recipient after this long is reported. */
+const NOT_STARTED_REPORT_MS = 60_000;
 
 interface Message {
   recipientId: string;
@@ -177,6 +179,9 @@ interface Admitted extends QueuedContent {
   /** True when an urgent non-replacing steer was refused with AgentTurnBusyError. */
   steerRefused: boolean;
   outOfBandDeclined: boolean;
+  /** Its sender was told that it started no turn. Said once per message. */
+  notStartedReported: boolean;
+  cancelNotStartedCheck: (() => void) | null;
   /** Settles once the store holds it. Nothing dispatches it before that. */
   saved: Promise<void>;
   /** True once the record exists in the store (for ordering concurrent lazy saves). */
@@ -346,8 +351,16 @@ interface Dependencies {
   schedule?: (
     delayMs: number,
     callback: () => void,
-    kind?: "quiet" | "collecting" | "dispatch_deadline",
+    kind?: "quiet" | "collecting" | "dispatch_deadline" | "not_started",
   ) => () => void;
+}
+/** Messages that asked for a turn now and got none. They stay in the queue. */
+export interface NotStartedReport {
+  recipientId: string;
+  /** Without those reported before. */
+  messages: ReadonlyArray<{ id: string; source: AgentPromptSource | null }>;
+  /** Why the start failed. Absent while the start is still under way. */
+  error?: unknown;
 }
 export const RECIPIENT_CLOSURE_REASONS = ["archived", "deleted"] as const;
 export type RecipientClosureReason = (typeof RECIPIENT_CLOSURE_REASONS)[number];
@@ -453,6 +466,8 @@ export interface AgentMessageDelivery {
       alreadyAnnounced?: boolean;
     }) => void | Promise<void>,
   ): () => void;
+  /** Messages for an idle recipient started no turn: the start failed, or takes over a minute. */
+  onNotStarted(listener: (report: NotStartedReport) => void): () => void;
   /**
    * Messages and dispatches that will proceed without a new prompt. Held messages do not count.
    * Pass `{ includeNotifications: false }` to exclude all finish notices (`agent-notification`),
@@ -702,6 +717,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const changeListeners = new Set<(recipientId: string) => void>();
   const enqueuedListeners = new Set<Parameters<AgentMessageDelivery["onEnqueued"]>[0]>();
   const withdrawnListeners = new Set<Parameters<AgentMessageDelivery["onWithdrawn"]>[0]>();
+  const notStartedListeners = new Set<Parameters<AgentMessageDelivery["onNotStarted"]>[0]>();
   let closed = false;
   let closing: Promise<void> | undefined;
 
@@ -739,6 +755,40 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       } catch (error) {
         report(error, recipientId, [id]);
       }
+  }
+
+  function reportNotStarted(recipientId: string, messages: Admitted[], error?: unknown): void {
+    const unreported = messages.filter((message) => !message.notStartedReported);
+    for (const message of unreported) message.notStartedReported = true;
+    const notStarted: NotStartedReport = {
+      recipientId,
+      messages: unreported.map(({ id, source }) => ({ id, source })),
+      ...(error !== undefined ? { error } : {}),
+    };
+    for (const listener of notStartedListeners) listener(notStarted);
+  }
+
+  /** Watch a message that should start a turn now. One that waits on purpose is left alone. */
+  function watchForStart(message: Admitted): void {
+    if (!message.urgency || !isQueued(message) || !notStartedListeners.size) return;
+    const { recipientId } = message;
+    message.cancelNotStartedCheck = schedule(
+      NOT_STARTED_REPORT_MS,
+      () => {
+        message.cancelNotStartedCheck = null;
+        const waitsOnPurpose =
+          !isUrgent(message) ||
+          message.held ||
+          isHeld(recipientId) ||
+          Boolean(inboxes.get(recipientId)?.restoring) ||
+          isRunning(recipientId) ||
+          isPaused(recipientId) ||
+          Boolean(dependencies.hasPendingPermission?.(recipientId));
+        if (closed || !isQueued(message) || waitsOnPurpose) return;
+        reportNotStarted(recipientId, [message]);
+      },
+      "not_started",
+    );
   }
 
   async function announceWithdrawn(
@@ -874,6 +924,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   /** The message reached its end: delivered, failed, or withdrawn. */
   function settle(message: Admitted, state: "claimed" | "rejected" | "withdrawn"): void {
     message.state = state;
+    message.cancelNotStartedCheck?.();
+    message.cancelNotStartedCheck = null;
     const inbox = inboxes.get(message.recipientId);
     const index = inbox?.messages.indexOf(message) ?? -1;
     if (!inbox || index < 0) return;
@@ -1298,8 +1350,11 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     // and hold until the next user prompt instead of dropping batches.
     await handBack(recipientId, messages);
     const inbox = inboxes.get(recipientId);
+    // The hold voids the steps of the steers and interrupts that wait behind this one, too.
+    const notStarted = new Set([...messages, ...(inbox?.messages.filter(isUrgent) ?? [])]);
     if (inbox) hold(recipientId, inbox);
     report(error, recipientId, request.messageIds);
+    reportNotStarted(recipientId, [...notStarted], error);
     return "done";
   }
 
@@ -1401,6 +1456,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       } catch (error) {
         if (isWithdrawn(message) || (stopped() && isQueued(message))) {
           if (marked) await handBack(recipientId, [message]);
+        } else if (!acceptedByProvider && !isRunning(recipientId)) {
+          // The provider never saw it: the recipient could not wake up. Keep the message.
+          await handleDispatchError({ error, recipientId, messages: [message], request, stopped });
         } else {
           await discard(recipientId, [message], error);
         }
@@ -1656,6 +1714,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       retrySteer: false,
       steerRefused: false,
       outOfBandDeclined: false,
+      notStartedReported: false,
+      cancelNotStartedCheck: null,
       saved: Promise.resolve(),
       persisted: false,
       immediateAttempt: null,
@@ -2075,6 +2135,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       startImmediateAttempt(item, admitted.done);
     }
     await item.saved;
+    watchForStart(item);
     announceEnqueued(recipientId, id, item.source);
     const asksForTurn = isRequest(item.source) && !isOwnCommand(item);
     const released = asksForTurn ? takeOver(recipientId) : null;
@@ -2425,6 +2486,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     onWithdrawn(listener) {
       withdrawnListeners.add(listener);
       return () => withdrawnListeners.delete(listener);
+    },
+    onNotStarted(listener) {
+      notStartedListeners.add(listener);
+      return () => notStartedListeners.delete(listener);
     },
     hasPending(recipientId, options) {
       const inbox = inboxes.get(recipientId);

@@ -218,6 +218,7 @@ import {
 import { splitInlineRefNotes } from "./prompt-attachments.js";
 import { isStaleProviderSessionError } from "./stale-provider-session-error.js";
 import { DefaultProviderExecutableNotFoundError } from "./provider-launch-config.js";
+import { raceProviderRefreshAbort } from "./provider-refresh-deadline.js";
 import { AgentMcpTokenRegistry } from "./mcp-token-registry.js";
 import {
   hasInternalPaseoMcpServer,
@@ -242,6 +243,7 @@ import {
 } from "./background-work/index.js";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
 import { withTimeout } from "../../utils/promise-timeout.js";
+import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import {
   buildSessionConfig,
   extractAttention,
@@ -252,6 +254,14 @@ import {
 /** Run results a chat keeps waiting for the owner's next message; the oldest go first. */
 const MAX_WAITING_RUN_RESULTS = 20;
 const RELOAD_SESSION_CLOSE_TIMEOUT_MS = 3_000;
+/**
+ * Longer than the process launcher needs to give up on a lost child (10 s to spawn, 10 s for its
+ * sockets), and two tries end well before a client gives up on a sent message (150 s).
+ */
+const PROVIDER_CHECK_TIMEOUT_MS = 25_000;
+const PROVIDER_CHECK_TRIES = 2;
+/** A start or wake-up slower than this is logged once, with the step it is in. */
+const SLOW_LAUNCH_WARNING_MS = 30_000;
 const INTERRUPT_SESSION_TIMEOUT_MS = 30_000;
 const FORCE_INTERRUPT_MIN_ELAPSED_MS = 2_000;
 const FORCE_INTERRUPT_RESCUE_TIMEOUT_MS = 10_000;
@@ -896,11 +906,25 @@ export interface ProviderAvailability {
   provider: AgentProvider;
   available: boolean;
   error: string | null;
+  /** The check gave no answer in time. That says nothing about the provider, so nobody caches it. */
+  timedOut?: true;
 }
 
 interface AgentManagerRescueTimeouts {
   reloadSessionCloseMs?: number;
   interruptSessionMs?: number;
+  /** One try of a provider availability check. */
+  providerCheckMs?: number;
+}
+
+function resolveRescueTimeouts(
+  timeouts: AgentManagerRescueTimeouts = {},
+): Required<AgentManagerRescueTimeouts> {
+  return {
+    reloadSessionCloseMs: timeouts.reloadSessionCloseMs ?? RELOAD_SESSION_CLOSE_TIMEOUT_MS,
+    interruptSessionMs: timeouts.interruptSessionMs ?? INTERRUPT_SESSION_TIMEOUT_MS,
+    providerCheckMs: timeouts.providerCheckMs ?? PROVIDER_CHECK_TIMEOUT_MS,
+  };
 }
 
 interface ProviderEnabledFlag {
@@ -1869,6 +1893,9 @@ export class AgentManager {
   private readonly lifecycleMutationTails = new Map<string, LifecycleMutationTail>();
   private readonly draftCommandListings = new Map<string, Promise<AgentSlashCommand[]>>();
   private readonly pendingAgentInitializations = new Map<string, Promise<ManagedAgent>>();
+  /** What each launch in progress is doing now, for the log. */
+  private readonly launchSteps = new Map<string, string>();
+  private readonly slowLaunchWatches = new Set<string>();
   private readonly pendingCancellations = new Map<string, Promise<unknown>>();
   private readonly activeStopCancellations = new Map<string, ActiveStopCancellation>();
   private readonly timedOutStopRuns = new WeakSet<object>();
@@ -1929,12 +1956,7 @@ export class AgentManager {
     this.resolveWorkspaceProjectResourceApproval = options.resolveWorkspaceProjectResourceApproval;
     this.appendSystemPrompt = options.appendSystemPrompt ?? "";
     this.logger = options.logger.child({ module: "agent", component: "agent-manager" });
-    this.rescueTimeouts = {
-      reloadSessionCloseMs:
-        options.rescueTimeouts?.reloadSessionCloseMs ?? RELOAD_SESSION_CLOSE_TIMEOUT_MS,
-      interruptSessionMs:
-        options.rescueTimeouts?.interruptSessionMs ?? INTERRUPT_SESSION_TIMEOUT_MS,
-    };
+    this.rescueTimeouts = resolveRescueTimeouts(options.rescueTimeouts);
     this.beforeSteerUnavailableFallback = options.beforeSteerUnavailableFallback;
     this.agentStreamCoalescer = new AgentStreamCoalescer({
       windowMs: options.agentStreamCoalesceWindowMs ?? AGENT_STREAM_COALESCE_DEFAULT_WINDOW_MS,
@@ -2050,7 +2072,14 @@ export class AgentManager {
    * Deduplicates concurrent storage-backed loads for one agent on this manager instance.
    * Owns both close barriers, the pending lookup, and the live lookup ordering.
    */
-  async ensureAgentInitialized(
+  ensureAgentInitialized(
+    agentId: string,
+    initialize: () => Promise<ManagedAgent>,
+  ): Promise<ManagedAgent> {
+    return this.warnWhenSlow(agentId, this.initializeAgentOnce(agentId, initialize));
+  }
+
+  private async initializeAgentOnce(
     agentId: string,
     initialize: () => Promise<ManagedAgent>,
   ): Promise<ManagedAgent> {
@@ -2086,6 +2115,30 @@ export class AgentManager {
       });
     this.pendingAgentInitializations.set(agentId, promise);
     return promise;
+  }
+
+  /** What an agent that is starting or waking up is waiting for, in words for a log line. */
+  describeLaunchStep(agentId: string): string {
+    return this.launchSteps.get(agentId) ?? "waiting for an earlier operation on this agent";
+  }
+
+  /** One warning per launch, however many callers wait on it. A slow launch is never cut off. */
+  private async warnWhenSlow<T>(agentId: string, launch: Promise<T>): Promise<T> {
+    if (this.slowLaunchWatches.has(agentId)) return await launch;
+    this.slowLaunchWatches.add(agentId);
+    const timer = setTimeout(() => {
+      this.logger.warn(
+        { agentId, step: this.describeLaunchStep(agentId), waitedMs: SLOW_LAUNCH_WARNING_MS },
+        "Agent is taking long to start or wake up",
+      );
+    }, SLOW_LAUNCH_WARNING_MS);
+    timer.unref?.();
+    try {
+      return await launch;
+    } finally {
+      clearTimeout(timer);
+      this.slowLaunchWatches.delete(agentId);
+    }
   }
 
   /** A load of this agent through `ensureAgentInitialized` is under way. */
@@ -2722,7 +2775,16 @@ export class AgentManager {
       let result: ProviderAvailability;
       let ttlMs = PROVIDER_AVAILABILITY_TTL_MS;
       try {
-        const available = await client.isAvailable();
+        const available = await this.checkProviderWithDeadline(provider, client);
+        if (available === "timed_out") {
+          const seconds = this.rescueTimeouts.providerCheckMs / 1000;
+          return {
+            provider,
+            available: false,
+            error: `Provider '${provider}' did not answer the availability check (${PROVIDER_CHECK_TRIES} tries of ${seconds} s). The host may be overloaded. Try again.`,
+            timedOut: true,
+          };
+        }
         result = {
           provider,
           available,
@@ -2756,13 +2818,43 @@ export class AgentManager {
     return probe;
   }
 
+  /**
+   * Every start and wake-up of the provider shares this check, so one lost answer must not hold
+   * them all. A dropped try may still answer; nobody reads it.
+   */
+  private async checkProviderWithDeadline(
+    provider: AgentProvider,
+    client: AgentClient,
+  ): Promise<boolean | "timed_out"> {
+    const timeoutMs = this.rescueTimeouts.providerCheckMs;
+    for (let attempt = 1; attempt <= PROVIDER_CHECK_TRIES; attempt += 1) {
+      const deadline = new AbortController();
+      const cancel = startStallTolerantTimer(timeoutMs, () => deadline.abort());
+      try {
+        return await raceProviderRefreshAbort(deadline.signal, client.isAvailable());
+      } catch (error) {
+        if (!deadline.signal.aborted) throw error;
+        this.logger.warn(
+          { provider, attempt, timeoutMs },
+          "Provider availability check gave no answer in time",
+        );
+      } finally {
+        cancel();
+      }
+    }
+    return "timed_out";
+  }
+
   private async requireProviderAvailableForSession(
     provider: AgentProvider,
     options?: { recheckIfUnavailable?: boolean },
   ): Promise<void> {
     let availability = await this.getProviderAvailability(provider);
-    if (!availability.available && options?.recheckIfUnavailable) {
+    if (!availability.available && !availability.timedOut && options?.recheckIfUnavailable) {
       availability = await this.getProviderAvailability(provider, { forceRefresh: true });
+    }
+    if (availability.timedOut) {
+      throw new Error(availability.error ?? undefined);
     }
     if (!availability.available) {
       throw new Error(
@@ -3293,8 +3385,11 @@ export class AgentManager {
     options: CreateAgentOptions,
     registration: CreateAgentRegistrationOptions = { history: "discard" },
   ): Promise<ManagedAgent> {
-    return this.launchAgent(resolvedAgentId, () =>
-      this.createAgentSession(config, resolvedAgentId, options, registration),
+    return this.warnWhenSlow(
+      resolvedAgentId,
+      this.launchAgent(resolvedAgentId, () =>
+        this.createAgentSession(config, resolvedAgentId, options, registration),
+      ),
     );
   }
 
@@ -3330,6 +3425,7 @@ export class AgentManager {
       };
       options = { ...options, env: request.env, metadata: request.metadata ?? options.metadata };
     }
+    this.launchSteps.set(resolvedAgentId, "preparing the settings");
     config = await this.withInheritedToolPolicy(config, options.labels);
     if (history === "keep") this.discardRuntimeState(resolvedAgentId);
     else await this.deleteAgentState(resolvedAgentId);
@@ -3338,15 +3434,18 @@ export class AgentManager {
       { env: options?.env },
     );
     this.requireEnabledProvider(storedConfig.provider);
+    this.launchSteps.set(resolvedAgentId, "checking that the provider is available");
     const client = await this.requireAvailableClient({
       provider: storedConfig.provider,
     });
+    this.launchSteps.set(resolvedAgentId, "checking the model");
     await this.requireEnabledModel({
       provider: storedConfig.provider,
       cwd: storedConfig.cwd,
       model: storedConfig.model,
       client,
     });
+    this.launchSteps.set(resolvedAgentId, "preparing the tools");
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
       resolvedAgentId,
@@ -3374,8 +3473,10 @@ export class AgentManager {
     );
     const createOptions = this.buildCreateSessionOptions(options);
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
+    this.launchSteps.set(resolvedAgentId, "opening the provider session");
     const session = await client.createSession(providerLaunchConfig, launchContext, createOptions);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
+    this.launchSteps.set(resolvedAgentId, "registering the session");
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       labels: config.internal ? options.labels : stampUnseenMainAgentLabel(options.labels),
@@ -3556,6 +3657,7 @@ export class AgentManager {
       ...(authoritativeConfig ? { authoritativeConfig: true } : {}),
     };
 
+    this.launchSteps.set(resolvedAgentId, "preparing the settings");
     const launchEnv = record?.launchEnv;
     const workspaceId = resolveResumeWorkspaceId({ options, record });
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
@@ -3563,9 +3665,11 @@ export class AgentManager {
       { purpose, env: launchEnv, resolveDefaultModel: !authoritativeConfig },
     );
     const client = this.requireClient(handle.provider);
+    this.launchSteps.set(resolvedAgentId, "checking that the provider is available");
     await this.requireProviderAvailableForSession(handle.provider, {
       recheckIfUnavailable: true,
     });
+    this.launchSteps.set(resolvedAgentId, "preparing the tools");
     this.paseoToolPolicies.set(resolvedAgentId, paseoToolPolicy);
     const { launchContext, paseoToolsDelivery } = await this.buildLaunchContext(
       resolvedAgentId,
@@ -3591,6 +3695,7 @@ export class AgentManager {
       paseoToolsDelivery,
     );
     const launchedOptions = this.launchOptionsFor({ client, own: storedConfig.providerOptions });
+    this.launchSteps.set(resolvedAgentId, "opening the provider session");
     const session = await client.resumeSession(
       resumeHandle,
       providerLaunchConfig,
@@ -3599,6 +3704,7 @@ export class AgentManager {
     );
     if (purpose === "history") this.historySessions.add(session);
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
+    this.launchSteps.set(resolvedAgentId, "registering the session");
     const registered = await this.registerSession(session, storedConfig, resolvedAgentId, {
       launchedOptions,
       ...options,
@@ -4428,6 +4534,7 @@ export class AgentManager {
       throw error;
     } finally {
       this.launchingAgents.delete(agentId);
+      this.launchSteps.delete(agentId);
     }
   }
 
@@ -11682,11 +11789,15 @@ export class AgentManager {
     }
 
     let availability = await this.getProviderAvailability(options.provider);
-    if (!availability.available) {
+    if (!availability.available && !availability.timedOut) {
       availability = await this.getProviderAvailability(options.provider, { forceRefresh: true });
     }
     if (availability.available) {
       return client;
+    }
+    // Listing the other providers would wait on the same busy host.
+    if (availability.timedOut) {
+      throw new Error(availability.error ?? undefined);
     }
     const unavailableReason = availability.error;
 

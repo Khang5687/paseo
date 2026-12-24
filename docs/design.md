@@ -170,6 +170,8 @@ Compact-first. The small case is designed; the large case adds chrome around it.
 
 Use `md: 600` for the compact/wide layout boundary, in logical points on native and CSS pixels on web. Do not add a separate density breakpoint; touch sizing comes from the control sizing gate in [Buttons](#4-buttons). Measured content constraints remain independent: composer controls use `COMPACT_CONTENT_WIDTH` (500), so a narrow pane can keep compact controls inside a wide window.
 
+A row whose buttons go under its text when there is no room beside it wraps by the text's `flexBasis`, and the text needs the same number as its `minWidth`: `{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 200 }`. On a phone Yoga sets the basis of a row's one child that both grows and shrinks to 0, so with `minWidth: 0` the row never wraps and the text gets what the buttons leave. A browser wraps either way, at any width, so only the app on a phone or an emulator shows the fault. `packages/app/src/styles/flex-basis-wrap.test.ts` fails on such a style. It reads one style at a time: a basis that a second style adds is yours to check. When the buttons sit in a view that wraps too, give that view `flexGrow: 1` and the text `flexGrow: 9999`: at exactly the buttons' width a rounding error in Yoga now and then puts the last button on a line of its own.
+
 The settings shell (`packages/app/src/screens/settings-screen.tsx`) and the projects screen (`packages/app/src/screens/projects-screen.tsx`) share the canonical list+detail navigation pattern:
 
 - On compact: full-screen list with `<BackHeader>` at the top. Tapping a row pushes a full-screen detail with its own `<BackHeader>` that returns to the list.
