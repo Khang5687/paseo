@@ -11,6 +11,7 @@ import {
   dictionary,
   jsonValue,
   oneof,
+  option,
   record,
   string,
 } from "fast-check";
@@ -50,7 +51,11 @@ const metadataRecord = record({
     constantFrom("branch_summary", "tool_execution_start", "credential_pin", "new_kind_2027"),
   ),
   data: dictionary(string(), jsonValue()),
-}).map(({ type, data }) => ({ type, data }));
+  // A kind Paseo knows stays hidden with text in it too; one it does not know is shown then.
+  content: option(constantFrom("You are a coding agent.", "Đổi chế độ")),
+}).map(({ type, data, content }) =>
+  content === null || type === "new_kind_2027" ? { type, data } : { type, data, content },
+);
 const spokenRecord = record({
   type: constantFrom("message"),
   role: constantFrom("user", "assistant"),

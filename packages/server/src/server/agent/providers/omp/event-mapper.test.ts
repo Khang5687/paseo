@@ -10,7 +10,7 @@ import {
 import { describe, expect, test } from "vitest";
 
 import { mapOmpRuntimeEventToTimelineItem } from "./event-mapper.js";
-import { OmpXdevMountNotices } from "./xdev-mount-notice.js";
+import { type McpMountGroup, OmpXdevMountNotices } from "./xdev-mount-notice.js";
 
 const GMAIL_TOOLS = ["download_attachment", "read_email", "search_emails"];
 const gmailNames = (account: string) =>
@@ -30,6 +30,9 @@ function mountRow(message: string, notices = new OmpXdevMountNotices(), source?:
   return { item: mapped.item, label: detail.label, text: detail.text, metadata };
 }
 
+const fullNames = (group: McpMountGroup) =>
+  group.tools.map((tool) => `mcp__${group.server}_${tool}`);
+
 test("rule: MCP servers coming and going is one row that counts and names every tool, without code names", () => {
   const server = constantFrom("gmail_usa", "gmail_vn", "github", "chrome_devtools", "context7");
   const verb = constantFrom("read", "list", "create", "usa", "x2");
@@ -40,12 +43,14 @@ test("rule: MCP servers coming and going is one row that counts and names every 
     property(tools, integer({ min: 0, max: 30 }), (all, split) => {
       const parts: string[] = [];
       const counts: string[] = [];
+      const given: string[] = [];
       for (const [side, list] of [
         ["mounted", all.slice(0, split)],
         ["unmounted", all.slice(split)],
       ] as const) {
         if (list.length === 0) continue;
         const names = list.map(([owner, verbs, id]) => `mcp__${owner}_${verbs.join("_")}_${id}`);
+        given.push(...names);
         parts.push(`${side} ${names.join(", ")}`);
         counts.push(list.length === 1 ? "(1 tool)" : `(${list.length} tools)`);
       }
@@ -54,6 +59,10 @@ test("rule: MCP servers coming and going is one row that counts and names every 
       expect(`${row.label}\n${row.text}`).not.toMatch(/mcp__|xd:\/\//);
       for (const [, , id] of all) expect(row.text).toMatch(new RegExp(`[ _]${id}$`, "m"));
       expect(row.label?.match(/\(\d+ tools?\)/g)).toEqual(counts);
+      // Server and tool together are the whole name: no word of it gets lost.
+      const { added, removed } = row.metadata as Record<string, McpMountGroup[]>;
+      const shown = [...added, ...removed].flatMap(fullNames);
+      expect(shown.toSorted()).toEqual(given.toSorted());
     }),
   );
 });

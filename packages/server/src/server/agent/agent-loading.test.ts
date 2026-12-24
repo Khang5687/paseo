@@ -846,6 +846,11 @@ test("rule: a background read never closes a chat anyone else opened, and closes
   const opening = oneof(
     record({ how: constant("read the timeline" as const), when: constantFrom("before", "during") }),
     record({ how: constant("load" as const), when: constantFrom("before", "during", "after") }),
+    // It only shows when nothing else opens the chat too, so it comes up often.
+    {
+      weight: 3,
+      arbitrary: record({ how: constant("load" as const), when: constant("still opening") }),
+    },
   );
   await assertProperty(
     asyncProperty(
@@ -868,6 +873,8 @@ test("rule: a background read never closes a chat anyone else opened, and closes
         const begun = new Promise<void>((resolve) => {
           starting = { begun: resolve, go: new Promise((release) => (go = release)) };
         });
+        const early = open("still opening");
+        if (early.length > 0 && !agentManager.getAgent(agentId)) await begun;
         const reads = Array.from({ length: readCount }, () =>
           readHistoryInBackground(agentId, { ...deps, purpose: "history" }),
         );
@@ -875,7 +882,7 @@ test("rule: a background read never closes a chat anyone else opened, and closes
         const during = open("during");
         go();
         for (let tick = 0; tick < ticks; tick += 1) await waitForImmediate();
-        await Promise.all([...reads, ...during, ...open("after")]);
+        await Promise.all([...early, ...reads, ...during, ...open("after")]);
 
         const isOpen = agentManager.getAgent(agentId) !== null;
         starting = null;

@@ -40,7 +40,7 @@ async function until(condition: () => boolean, what: string): Promise<void> {
     if (condition()) return;
     await waitForImmediate();
   }
-  throw new Error(`Never happened: ${what}`);
+  expect(condition(), `Never happened: ${what}`).toBe(true);
 }
 
 function ofType<Type extends AgentTimelineItem["type"]>(
@@ -166,41 +166,62 @@ test("rule: a skill installed while a chat runs is in its / menu five seconds la
 });
 
 test("rule: /compact shows one row that ends, and says why when it did not work", async () => {
-  const run = record({
-    mode: boolean(),
-    reason: option(constantFrom("Nothing to compact", "Đã huỷ", "x".repeat(5_000))),
-  });
+  // How this OMP says a compaction is over: it answers the request, sends an event, or, before it
+  // had that event, only prints it.
+  const ending = constantFrom("answer", "event", "words");
+  const failure = option(constantFrom("Nothing to compact", "Đã huỷ", "x".repeat(5_000)));
   await assertProperty(
-    asyncProperty(array(run, { minLength: 1, maxLength: 3 }), async (runs) => {
-      const omp = new OmpHarness();
-      omp.queueCommands([{ name: "compact", source: "builtin", subcommands: [{ name: "soft" }] }]);
-      await omp.start();
-      for (const { mode, reason } of runs) {
-        let events: AgentStreamEvent[];
-        if (mode) {
-          // A mode runs in OMP's background and ends with an event.
-          ({ events } = await omp.runCompactCommand("/compact soft", (runtime) =>
-            runtime.emit({
-              type: "manual_compaction_end",
-              aborted: false,
-              ...(reason === null
-                ? { result: { summary: "", firstKeptEntryId: "entry-1", tokensBefore: 48_210 } }
-                : { errorMessage: reason }),
-            }),
-          ));
-        } else {
-          // A plain /compact only gets its request answered.
-          omp.configureCompact(reason === null ? {} : { error: new Error(reason) });
-          events = await omp.runOutOfBandCommand("/compact");
+    asyncProperty(
+      ending,
+      array(failure, { minLength: 1, maxLength: 3 }),
+      boolean(),
+      async (endsWith, runs, dies) => {
+        const omp = new OmpHarness();
+        const subcommands = endsWith === "answer" ? [] : [{ name: "soft" }];
+        omp.queueCommands([{ name: "compact", source: "builtin", subcommands }]);
+        await omp.start();
+        const rows = () => ofType(omp.timeline(), "compaction");
+        const compact = async () => {
+          omp.configureCompact({ hold: true });
+          const promptSent = omp.runtime().nextPrompt();
+          await omp.startTurn(endsWith === "answer" ? "/compact" : "/compact soft");
+          if (endsWith !== "answer") await promptSent;
+        };
+        for (const [index, why] of runs.entries()) {
+          await compact();
+          const runtime = omp.runtime();
+          if (endsWith === "answer") {
+            runtime.compactError = why === null ? null : new Error(why);
+            runtime.finishHeldCompact();
+          } else if (endsWith === "event") {
+            const result = { summary: "", firstKeptEntryId: "entry-1", tokensBefore: 48_210 };
+            const outcome = why === null ? { result } : { errorMessage: why };
+            runtime.emit({ type: "manual_compaction_end", aborted: false, ...outcome });
+          } else {
+            const text = why === null ? "Compaction complete." : `Compaction failed: ${why}`;
+            runtime.emit({ type: "command_output", text });
+          }
+          await until(() => omp.completedTurnCount() > index, "the turn ends");
+          expect(rows()).toHaveLength(2 * index + 2);
+          const [first, end] = rows().slice(-2);
+          expect(first.status).toBe("loading");
+          expect(end.status).toBe("completed");
+          expect({ outcome: end.outcome, reason: end.reason }).toEqual(
+            why === null ? {} : { outcome: "failed", reason: expect.stringContaining(why) },
+          );
         }
-        const items = events.flatMap((event) => (event.type === "timeline" ? [event.item] : []));
-        const rows = ofType(items, "compaction").map((row) => row.status);
-        const said = ofType(items, "assistant_message").map((message) => message.text);
-        expect(rows).toEqual(["loading", "completed"]);
-        expect(said).toEqual(reason === null ? [] : [expect.stringContaining(reason)]);
-      }
-      await omp.close();
-    }),
+        if (dies) {
+          await compact();
+          omp.processExit("OMP RPC process exited\n", { code: 1, signal: null });
+          // A dead process fails the request that was open.
+          if (endsWith === "answer") await omp.runtime().abort();
+          await until(() => rows().length === 2 * runs.length + 2, "the row ends when OMP dies");
+          const reason = expect.stringContaining("process exited");
+          expect(rows().at(-1)).toMatchObject({ status: "completed", outcome: "failed", reason });
+        }
+        await omp.close();
+      },
+    ),
   );
 });
 
@@ -261,41 +282,47 @@ test("rule: Rewind on a message goes to that message, even when I sent the same 
     // OMP saves a message after it shows it: how many looks pass before it is there.
     savedAfter: integer({ min: 0, max: 3 }),
   });
+  // What I sent before this start of the chat.
+  const older = array(constantFrom("continue", "ok", "Tiếp đi 🙏", "a\nb"), { maxLength: 3 });
   await assertProperty(
-    asyncProperty(array(message, { minLength: 1, maxLength: 5 }), async (messages) => {
-      const omp = new OmpHarness();
-      await omp.start();
-      const runtime = omp.runtime();
-      const saved: Array<{ entryId: string; text: string }> = [];
-      let unsaved: { entryId: string; text: string; looks: number } | null = null;
-      runtime.getBranchMessages = async () => {
-        if (unsaved) {
-          if (unsaved.looks === 0) {
-            saved.push({ entryId: unsaved.entryId, text: unsaved.text });
-            unsaved = null;
-          } else unsaved.looks -= 1;
+    asyncProperty(
+      older,
+      array(message, { minLength: 1, maxLength: 5 }),
+      async (before, messages) => {
+        const omp = new OmpHarness();
+        await omp.start();
+        const runtime = omp.runtime();
+        const saved = before.map((text, index) => ({ entryId: `older-${index}`, text }));
+        let unsaved: { entryId: string; text: string; looks: number } | null = null;
+        runtime.getBranchMessages = async () => {
+          if (unsaved) {
+            if (unsaved.looks === 0) {
+              saved.push({ entryId: unsaved.entryId, text: unsaved.text });
+              unsaved = null;
+            } else unsaved.looks -= 1;
+          }
+          return [...saved];
+        };
+        const echoes = () => ofType(omp.timeline(), "user_message");
+        for (const [index, { parts, savedAfter }] of messages.entries()) {
+          await omp.requireStartTurn(parts.join("\n\n"));
+          runtime.beginTurn();
+          unsaved = { entryId: `entry-${index}`, text: parts.join(""), looks: savedAfter };
+          runtime.emit({
+            type: "message_end",
+            message: { role: "user", content: parts.map((text) => ({ type: "text", text })) },
+          });
+          await until(() => echoes().length > index, "my message shows in the chat");
+          runtime.streamAssistantText("done", `omp-assistant-${index}`);
+          runtime.finishTurn();
+          await until(() => omp.completedTurnCount() > index, "the turn ends");
         }
-        return [...saved];
-      };
-      const echoes = () => ofType(omp.timeline(), "user_message");
-      for (const [index, { parts, savedAfter }] of messages.entries()) {
-        await omp.requireStartTurn(parts.join("\n\n"));
-        runtime.beginTurn();
-        unsaved = { entryId: `entry-${index}`, text: parts.join(""), looks: savedAfter };
-        runtime.emit({
-          type: "message_end",
-          message: { role: "user", content: parts.map((text) => ({ type: "text", text })) },
-        });
-        await until(() => echoes().length > index, "my message shows in the chat");
-        runtime.streamAssistantText("done", `omp-assistant-${index}`);
-        runtime.finishTurn();
-        await until(() => omp.completedTurnCount() > index, "the turn ends");
-      }
-      expect(echoes().map((echo) => echo.messageId)).toEqual(
-        messages.map((_, index) => `entry-${index}`),
-      );
-      await omp.close();
-    }),
+        expect(echoes().map((echo) => echo.messageId)).toEqual(
+          messages.map((_, index) => `entry-${index}`),
+        );
+        await omp.close();
+      },
+    ),
   );
 });
 

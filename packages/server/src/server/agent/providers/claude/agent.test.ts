@@ -4627,7 +4627,13 @@ describe("ClaudeAgentSession context window usage", () => {
           { persistSession: false },
         );
         await session.run("name this chat");
-        await session.close();
+        // A close that looks through the projects, which takes seconds on a big folder, fails here.
+        await fs.chmod(path.join(configDir, "projects"), 0o111);
+        try {
+          await session.close();
+        } finally {
+          await fs.chmod(path.join(configDir, "projects"), 0o755);
+        }
 
         expect(await fs.readdir(ownFolder)).toEqual([]);
         for (const folder of others) {
@@ -4836,6 +4842,8 @@ describe("ClaudeAgentSession context window usage", () => {
       text: constantFrom("", "The build finished."),
       // Claude can name the message the report answers; it is never the one I just sent.
       user_message_uuid: constantFrom(undefined, "older-message"),
+      // Zero when Claude only takes note of the work; more when it does something about it.
+      num_turns: constantFrom(0, 1, 3),
     });
     const answer = constantFrom("PONG", "Xong rồi 🏁", "a\n\nb", "x".repeat(5_000));
     // What Claude does in the next chat.
@@ -4848,11 +4856,11 @@ describe("ClaudeAgentSession context window usage", () => {
     await assertProperty(
       asyncProperty(array(report, { maxLength: 5 }), answer, async (reports, text) => {
         const messages: Array<Record<string, unknown>> = [];
-        for (const { text: result, user_message_uuid } of reports) {
+        for (const { text: result, user_message_uuid, num_turns } of reports) {
           messages.push(
             createInitMessage(),
             createSuccessResult({
-              num_turns: 0,
+              num_turns,
               result,
               origin: { kind: "task-notification" },
               user_message_uuid,

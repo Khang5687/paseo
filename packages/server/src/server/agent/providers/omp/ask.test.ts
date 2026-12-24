@@ -129,7 +129,13 @@ test("rule: OMP gets the options I tick and the text I type, commas and all", as
       labels: constantFrom(labels),
       multi: constantFrom(multi),
       ticked: subarray(labels, multi ? {} : { maxLength: 1 }),
-      typed: option(answerText),
+      // Often what trips a splitter: an option's own words, a comma, and more.
+      typed: option(
+        oneof(
+          answerText,
+          constantFrom(...labels).map((label) => `${label}, warm`),
+        ),
+      ),
     }),
   );
   await assertProperty(
@@ -521,19 +527,34 @@ function escapeHtml(text: string): string {
 
 test("rule: each choice of an OMP form is a card that marks what is picked already, and OMP ends with my picks", async () => {
   const word = constantFrom("Alpha", "Beta & co", "Gamma <3", "Đỏ", "🚀 Ship", "a, b");
-  const field = record({ labels: uniqueArray(word, { minLength: 1 }), multi: boolean() }).chain(
-    ({ labels, multi }) =>
-      record({
-        labels: constantFrom(labels),
-        multi: constantFrom(multi),
-        checked: subarray(labels, multi ? {} : { maxLength: 1 }),
-        mine: subarray(labels, multi ? {} : { minLength: 1, maxLength: 1 }),
-      }),
+  const kind = record({
+    labels: uniqueArray(word, { minLength: 1 }),
+    multi: boolean(),
+    dropdown: boolean(),
+  });
+  const field = kind.chain(({ labels, multi, dropdown }) =>
+    record({
+      labels: constantFrom(labels),
+      multi: constantFrom(multi),
+      dropdown: constantFrom(dropdown),
+      checked: subarray(labels, multi ? {} : { maxLength: 1 }),
+      mine: subarray(labels, multi ? {} : { minLength: 1, maxLength: 1 }),
+    }),
   );
   await assertProperty(
     asyncProperty(array(field, { minLength: 1, maxLength: 3 }), async (fields) => {
       const controls: string[] = [];
-      for (const [index, { labels, multi, checked }] of fields.entries()) {
+      for (const [index, { labels, multi, dropdown, checked }] of fields.entries()) {
+        if (dropdown) {
+          const options = labels.map(
+            (label) =>
+              `<option${checked.includes(label) ? " selected" : ""}>${escapeHtml(label)}</option>`,
+          );
+          controls.push(
+            `<label>Field ${index} <select name="f${index}"${multi ? " multiple" : ""}>${options.join("")}</select></label>`,
+          );
+          continue;
+        }
         controls.push(`<fieldset><legend>Field ${index}</legend>`);
         for (const label of labels) {
           const mark = checked.includes(label) ? " checked" : "";

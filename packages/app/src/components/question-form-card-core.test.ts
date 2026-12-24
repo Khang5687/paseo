@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  property,
+  string,
+  tuple,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import {
   NO_ANSWER_YET,
@@ -12,6 +21,34 @@ import {
   resolveDismissLabel,
   shouldSubmitEmptyOnDismiss,
 } from "./question-form-card-core";
+
+test("rule: the app sends each option I tick and each answer I type as one answer, commas and all", () => {
+  const words = constantFrom("Red", "Red, warm", "a,b", "Đỏ, xanh");
+  const option = tuple(words, boolean());
+  const options = uniqueArray(option, { selector: ([label]) => label, minLength: 1 });
+  assertProperty(
+    property(options, string(), (choices, typed) => {
+      const questions = parseQuestionFormQuestions({
+        questions: [
+          {
+            question: "Which colors?",
+            header: "Colors",
+            multiSelect: true,
+            allowOther: true,
+            options: choices.map(([label]) => ({ label })),
+          },
+        ],
+      });
+      if (!questions) throw new Error("questions did not parse");
+      const ticked = new Set(choices.flatMap(([, isTicked], index) => (isTicked ? [index] : [])));
+      const mine = choices.flatMap(([label, isTicked]) => (isTicked ? [label] : []));
+      if (typed.trim() !== "") mine.push(typed.trim());
+
+      const sent = buildQuestionFormAnswerLists(questions, { 0: ticked }, { 0: typed });
+      expect(sent.Colors ?? []).toEqual(mine);
+    }),
+  );
+});
 
 describe("question form card core", () => {
   test("treats optional input prompts as skippable empty answers", () => {

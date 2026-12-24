@@ -125,8 +125,13 @@ it("rule: the / menu is open 0.3 s after I type /, and stays open, whatever the 
         const composer = openComposer(isDraft);
         await composer.type(typed);
         await pass(300);
+        let more = typed;
         for (const wait of [0, 5_000, 60_000, 240_000]) {
           await pass(wait);
+          expect(composer.menu().isVisible).toBe(true);
+          // Another letter never makes the open menu blink away.
+          more += "e";
+          await composer.type(more);
           const { isVisible, options, status } = composer.menu();
           expect(isVisible).toBe(true);
           // Never an empty box: the list, or one line that says what is going on.

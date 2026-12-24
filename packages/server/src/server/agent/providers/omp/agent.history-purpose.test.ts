@@ -94,6 +94,8 @@ const text = oneof(
 const message = oneof(
   text.map((content) => ({ role: "user", content })),
   text.map((value) => ({ role: "assistant", content: [{ type: "text", text: value }] })),
+  // Shown as a tool row.
+  text.map((content) => ({ role: "custom", customType: "note", display: true, content })),
   array(
     text.map((content) => ({ content, status: "pending" })),
     { minLength: 1, maxLength: 4 },
@@ -154,10 +156,12 @@ test("rule: every row of an old chat, its to-do list too, keeps the time it happ
   await assertProperty(
     asyncProperty(chat, async (entries) => {
       const spoken = entries.filter((entry) => entry.message.role !== "toolResult");
-      const expected = spoken.map((entry) => [
-        entry.message.role === "user" ? "user_message" : "assistant_message",
-        entry.timestamp,
-      ]);
+      const rowOf: Record<string, string> = {
+        user: "user_message",
+        assistant: "assistant_message",
+        custom: "tool_call",
+      };
+      const expected = spoken.map((entry) => [rowOf[entry.message.role], entry.timestamp]);
       // A todo result has no row where it happened; the list stands once, after the last row.
       if (spoken.length < entries.length) expected.push(["todo", spoken.at(-1)!.timestamp]);
       expect(await replayedRows(directory, entries)).toEqual(expected);

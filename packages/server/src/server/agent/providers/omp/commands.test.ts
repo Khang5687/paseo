@@ -22,7 +22,7 @@ const COMPACT_MODES = [
   { name: "snapcompact", description: "Archive history onto images" },
 ];
 
-test("rule: every alias and choice a command has in OMP is in the / menu too", () => {
+test("rule: the app gets every alias and choice a command has in OMP", () => {
   const word = oneof(
     constantFrom("compact", "goal", "c", "skill:đọc", "⚡"),
     string({ minLength: 1 }),

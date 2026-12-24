@@ -11,6 +11,7 @@ import {
   asyncProperty,
   constant,
   constantFrom,
+  integer,
   nat,
   oneof,
   record as recordOf,
@@ -3506,6 +3507,51 @@ test("listDraftCommands shares one provider session across identical concurrent 
     draftCommand,
   ]);
   expect(client.createSessionCalls).toBe(3);
+});
+
+test("rule: a skill I install is in the / menu of a new chat five seconds later", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  onTestFinished(() => {
+    vi.useRealTimers();
+  });
+  const step = oneof(
+    recordOf({ do: constant("install" as const) }),
+    recordOf({ do: constant("wait" as const), ms: integer({ min: 0, max: 8_000 }) }),
+    recordOf({ do: constant("open menu" as const) }),
+  );
+  await assertProperty(
+    asyncProperty(array(step, { maxLength: 12 }), async (steps) => {
+      const installed: Array<{ name: string; at: number }> = [];
+      class SkillSession extends TestAgentSession {
+        override async listCommands(): Promise<AgentSlashCommand[]> {
+          return installed.map(({ name }) => ({
+            name,
+            description: "",
+            argumentHint: "",
+            kind: "skill",
+          }));
+        }
+      }
+      class SkillClient extends TestAgentClient {
+        override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+          return new SkillSession(config);
+        }
+      }
+      const manager = new AgentManager({ clients: { codex: new SkillClient() }, logger });
+      for (const action of [...steps, { do: "open menu" as const }]) {
+        if (action.do === "install") {
+          installed.push({ name: `skill-${installed.length}`, at: Date.now() });
+        } else if (action.do === "wait") {
+          await vi.advanceTimersByTimeAsync(action.ms);
+        } else {
+          const config = { provider: "codex", cwd: tmpdir(), model: "gpt-5.4" };
+          const names = (await manager.listDraftCommands(config)).map(({ name }) => name);
+          const due = installed.filter(({ at }) => Date.now() - at >= 5_000);
+          expect(names).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+        }
+      }
+    }),
+  );
 });
 
 test("listDraftControls does not start a fallback session without a model", async () => {
