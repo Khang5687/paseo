@@ -13423,7 +13423,11 @@ export class Session {
   private async handleAgentTodoDoneRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
   ): Promise<void> {
-    const result = await this.closeOwnerTodo(msg, (todo) => `done: ${todo.text}`);
+    const result = await this.closeOwnerTodo(
+      msg,
+      (agentId, todoId) => this.agentManager.markOwnerTodoDone(agentId, todoId),
+      (todo) => `done: ${todo.text}`,
+    );
     this.emit({
       type: "agent.todo.done.response",
       payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
@@ -13433,24 +13437,29 @@ export class Session {
   private async handleAgentTodoSkipRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.skip.request" }>,
   ): Promise<void> {
-    const result = await this.closeOwnerTodo(msg, (todo) => formatTodoSkip(todo, msg.reason));
+    const result = await this.closeOwnerTodo(
+      msg,
+      (agentId, todoId) => this.agentManager.skipOwnerTodo(agentId, todoId),
+      (todo) => formatTodoSkip(todo, msg.reason),
+    );
     this.emit({
       type: "agent.todo.skip.response",
       payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
     });
   }
 
-  // Ticks the to-do off first, so every device drops it at once, then tells the chat `message`
+  // Changes the list first, so every device drops the to-do at once, then tells the chat `message`
   // the way a queued user message goes: now when idle, after the turn when running.
   private async closeOwnerTodo(
     request: { agentId: string; todoId: string },
+    close: (agentId: string, todoId: string) => Promise<AgentOwnerTodo | null>,
     message: (todo: AgentOwnerTodo) => string,
   ): Promise<{ agentId: string; accepted: boolean; error: string | null }> {
     const resolved = await this.resolveAgentIdentifier(request.agentId);
     if (!resolved.ok) return { agentId: request.agentId, accepted: false, error: resolved.error };
     const agentId = resolved.agentId;
     try {
-      const todo = await this.agentManager.markOwnerTodoDone(agentId, request.todoId);
+      const todo = await close(agentId, request.todoId);
       if (todo) await this.queueTodoMessage(agentId, message(todo));
       return { agentId, accepted: todo !== null, error: null };
     } catch (error) {

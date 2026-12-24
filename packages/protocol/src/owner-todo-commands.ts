@@ -10,9 +10,14 @@ import type { AgentTodoRunResult } from "./messages.js";
 export function waitingCommandTodos<
   T extends { commands?: readonly { ranAt?: string }[]; old?: boolean },
 >(todos: readonly T[] | null | undefined): T[] {
-  return (todos ?? []).filter(
-    (todo) => !todo.old && (todo.commands ?? []).some((command) => !command.ranAt),
-  );
+  return (todos ?? []).filter((todo) => !todo.old && openTodoCommands(todo).length > 0);
+}
+
+/** The commands of a to-do that have not run yet: what Skip leaves out. */
+export function openTodoCommands<T extends { ranAt?: string }>(todo: {
+  commands?: readonly T[];
+}): T[] {
+  return (todo.commands ?? []).filter((command) => !command.ranAt);
 }
 
 /** How many of a chat's to-dos wait on the owner: the host's `needs_input` input. */

@@ -3648,6 +3648,8 @@ export const vi: TranslationResources = {
       skip: "Bỏ qua",
       skipLabel: "Bỏ qua {{commands}}",
       skipTitle: "Bỏ qua {{commands}}?",
+      skipItemTitle: "Bỏ qua việc này?",
+      skipped: "Đã bỏ qua {{commands}}",
       skipReason: "Lý do (không bắt buộc)",
       skipToast: "Đã bỏ qua trên mọi thiết bị · đã báo chat",
       skipFailed: "Không bỏ qua được",

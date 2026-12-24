@@ -3735,6 +3735,8 @@ export const ru: TranslationResources = {
       skip: "Пропустить",
       skipLabel: "Пропустить {{commands}}",
       skipTitle: "Пропустить {{commands}}?",
+      skipItemTitle: "Пропустить эту задачу?",
+      skipped: "Пропущено: {{commands}}",
       skipReason: "Причина (необязательно)",
       skipToast: "Пропущено на всех устройствах · чат уведомлён",
       skipFailed: "Не удалось пропустить",

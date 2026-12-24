@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { Text, View, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import Check from "lucide-react-native/icons/check";
 import { useCodeRunTarget } from "@/code-run/fence";
 import type { CodeRunScope } from "@/code-run/scope";
@@ -65,6 +66,23 @@ function useTargetHostLabel(target: CodeRunTarget): string {
   if (target.kind !== "ready") return target.hostLabel;
   const { serverId } = target.place;
   return hosts.find((host) => host.serverId === serverId)?.label ?? serverId;
+}
+
+/** "Skipped C21", on an item whose other job is still open. */
+export function SkippedCommands({
+  todo,
+  style,
+}: {
+  todo: AgentOwnerTodo;
+  style?: StyleProp<TextStyle>;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  if (!todo.skipped?.length) return null;
+  return (
+    <Text style={[styles.meta, style]}>
+      {t("needsYou.todos.skipped", { commands: todo.skipped.join(", ") })}
+    </Text>
+  );
 }
 
 /** "1." before a step, a tick once it ran. */

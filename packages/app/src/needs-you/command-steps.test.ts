@@ -6,6 +6,7 @@ import {
   commandSteps,
   pendingCommands,
   todoSentence,
+  type CommandStep,
 } from "./command-steps";
 
 const command = (
@@ -212,18 +213,32 @@ describe("addedSentence", () => {
 describe("todoSentence", () => {
   const titled = command("C7", "echo a", { title: "installs the app" });
 
+  const sentence = (text: string, steps: CommandStep[], skipped?: string[]) =>
+    todoSentence({ text, skipped }, steps);
+
   test("goes when the title of the one command says it, and else starts with a capital", () => {
-    expect(todoSentence("run C7 to install the app", commandSteps([titled]))).toBeNull();
-    expect(todoSentence("run C7, then restart it", commandSteps([titled]))).toBe(
+    expect(sentence("run C7 to install the app", commandSteps([titled]))).toBeNull();
+    expect(sentence("run C7, then restart it", commandSteps([titled]))).toBe(
       "Run C7, then restart it",
     );
   });
 
+  test("is the job that is left once he skipped the command", () => {
+    const skipped = ["C7"];
+    expect(sentence("pay the bill, and run C7 (above) to open it", [], skipped)).toBe(
+      "Pay the bill",
+    );
+    // The job after the command makes no sense alone.
+    const whole = "Pay the bill, and run C7, then restart it";
+    expect(sentence(whole, [], skipped)).toBe(whole);
+    expect(sentence("run C7, then restart it", [], skipped)).toBe("Run C7, then restart it");
+  });
+
   test("stays with several commands, with none, and with a host older than titles", () => {
     const both = commandSteps([titled, command("C8", "echo b", { title: "restarts it" })]);
-    expect(todoSentence("run C7 and C8", both)).toBe("Run C7 and C8");
-    expect(todoSentence("pay the bill", [])).toBe("Pay the bill");
-    expect(todoSentence("run C5", commandSteps([command("C5", "echo a")]))).toBe("Run C5");
+    expect(sentence("run C7 and C8", both)).toBe("Run C7 and C8");
+    expect(sentence("pay the bill", [])).toBe("Pay the bill");
+    expect(sentence("run C5", commandSteps([command("C5", "echo a")]))).toBe("Run C5");
   });
 });
 

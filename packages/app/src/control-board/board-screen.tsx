@@ -636,9 +636,11 @@ function BoardContent(): ReactElement {
         <View style={[styles.topBar, { paddingTop: 6 + insets.top }]}>
           <WashLayer on={washing} testID={null} />
           <Key label={t("board.back")} small onPress={handleBack} testID="board-back" />
-          <Text style={styles.topTitle}>{t("board.title")}</Text>
+          <Text style={styles.topTitle} numberOfLines={1}>
+            {t("board.title")}
+          </Text>
           {settingsKey}
-          <ClockReadout style={styles.topClock} />
+          <ClockReadout style={styles.topBarClock} />
         </View>
         {/* The street (docs/control-board.md, "The street") sits over the board's own parts. */}
         <StreetStack
@@ -1699,7 +1701,7 @@ const styles = StyleSheet.create((theme) => ({
   lowGap: {
     gap: LOW_GAP,
   },
-  // Wraps, so on a narrow phone with big text the clock does not run off the screen.
+  // Wraps, so on a narrow phone with big text the clock goes under the rest.
   topBar: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1713,14 +1715,20 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomColor: "#050506",
     boxShadow: "0 1px 0 rgba(255,255,255,0.05)",
   },
+  // Never narrower than its words: the row wraps before it squeezes them.
   topTitle: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 0,
+    maxWidth: "100%",
     color: BOARD.text,
     fontSize: 16,
     fontWeight: "700",
   },
   topClock: {
     alignSelf: "center",
+  },
+  topBarClock: {
+    marginLeft: "auto",
   },
   phoneContent: {
     gap: 12,

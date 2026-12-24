@@ -156,9 +156,16 @@ export function addedSentence(text: string, step: CommandStep): string | null {
 
 /**
  * The to-do's own sentence as a card shows it beside its steps. Null when the title of its one
- * command says it already.
+ * command says it already. With its commands skipped it is the job that is left.
  */
-export function todoSentence(text: string, steps: readonly CommandStep[]): string | null {
+export function todoSentence(
+  { text, skipped }: Pick<AgentOwnerTodo, "text" | "skipped">,
+  steps: readonly CommandStep[],
+): string | null {
+  if (skipped && steps.length === 0) {
+    const jobs = splitJobBeforeRun(text);
+    return sentenceCase(jobs && !hasJobBesideRun(jobs.run) ? jobs.job : text);
+  }
   const only = steps.length === 1 ? steps[0] : null;
   // Older than titles: the item's own words are all there is.
   if (!only || only.title.kind === "unknown") return sentenceCase(text);
