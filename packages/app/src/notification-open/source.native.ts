@@ -1,6 +1,10 @@
 import * as Notifications from "expo-notifications";
 import { i18n } from "@/i18n/i18next";
-import { SPEND_WARNING_CATEGORY, SPEND_WARNING_PAUSE_ACTION } from "./model";
+import {
+  SPEND_WARNING_CATEGORY,
+  SPEND_WARNING_MAIN_CATEGORY,
+  SPEND_WARNING_PAUSE_ACTION,
+} from "./model";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
 function toTap(response: Notifications.NotificationResponse): NotificationTap {
@@ -16,11 +20,11 @@ function toTap(response: Notifications.NotificationResponse): NotificationTap {
 }
 
 /**
- * The spend warning's Open and Pause it buttons (docs/spend.md). Both bring the app forward: the
- * pause needs the host connection, which only the running app has.
+ * The spend warning's Open and Pause it (or Put on hold) buttons (docs/spend.md). Both bring the
+ * app forward: the pause needs the host connection, which only the running app has.
  */
-function registerSpendWarningCategory(): void {
-  void Notifications.setNotificationCategoryAsync(SPEND_WARNING_CATEGORY, [
+function registerSpendWarningCategory(category: string, pauseTitle: string): void {
+  void Notifications.setNotificationCategoryAsync(category, [
     {
       identifier: "open",
       buttonTitle: i18n.t("spend.push.open", { defaultValue: "Open" }),
@@ -28,7 +32,7 @@ function registerSpendWarningCategory(): void {
     },
     {
       identifier: SPEND_WARNING_PAUSE_ACTION,
-      buttonTitle: i18n.t("spend.push.pause", { defaultValue: "Pause it" }),
+      buttonTitle: pauseTitle,
       options: { opensAppToForeground: true },
     },
   ]).catch(() => {});
@@ -44,7 +48,14 @@ export function createNotificationOpenSource(): NotificationOpenSource {
       shouldSetBadge: false,
     }),
   });
-  registerSpendWarningCategory();
+  registerSpendWarningCategory(
+    SPEND_WARNING_CATEGORY,
+    i18n.t("spend.push.pause", { defaultValue: "Pause it" }),
+  );
+  registerSpendWarningCategory(
+    SPEND_WARNING_MAIN_CATEGORY,
+    i18n.t("spend.push.hold", { defaultValue: "Put on hold" }),
+  );
   return {
     subscribe(onTap) {
       const subscription = Notifications.addNotificationResponseReceivedListener((response) =>

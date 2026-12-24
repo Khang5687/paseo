@@ -43,6 +43,12 @@ describe("deriveFaviconStatus", () => {
     ).toBe("running");
   });
 
+  it("stays quiet for an agent on hold, whatever it asks", () => {
+    const asks = { requiresAttention: true, pendingPermissions: [{}] } as Partial<Agent>;
+    expect(deriveFaviconStatus(stateWith(agent({ ...asks, id: "a" })))).toBe("attention");
+    expect(deriveFaviconStatus(stateWith(agent({ ...asks, id: "a", pausedBy: "a" })))).toBe("none");
+  });
+
   it("stays quiet for an idle agent that only has background work", () => {
     expect(
       deriveFaviconStatus(

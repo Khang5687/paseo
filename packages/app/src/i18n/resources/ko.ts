@@ -4352,9 +4352,13 @@ export const ko: TranslationResources = {
     pausedToast: "이번 턴 후 일시 중지됩니다",
     resumedToast: "재개됨",
     paused: "일시 중지됨",
+    onHold: "보류",
+    onHoldToast: "이번 턴 후 보류됩니다",
+    onHoldRemoteToast: "이번 턴 후 보류됩니다. 다른 호스트의 하위 에이전트는 계속 실행됩니다.",
     push: {
       open: "열기",
       pause: "일시 중지",
+      hold: "보류하기",
     },
     mute: {
       label: "지출 경고 끄기",

@@ -1,4 +1,4 @@
-import { isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
+import { isMainAgentLabels, isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
 import { getWorkspaceStateBucketPriority } from "@getpaseo/protocol/agent-state-bucket";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
@@ -17,8 +17,10 @@ export interface WorkspaceAgentActivity {
   waitingOn: string | null;
   /** "3 of 7 steps" while the shown agent works through its own to-do list; null otherwise. */
   steps?: { completed: number; total: number } | null;
-  /** A root agent here is paused after its turn (docs/spend.md): the row says "Paused". */
+  /** A root agent here is paused after its turn (docs/pause.md): the row says "Paused". */
   paused?: boolean;
+  /** The paused one is a main agent on hold with its subagents: the row says "On hold". */
+  onHold?: boolean;
   // Whether any root agent here is a new main agent the user has not opened yet. Any root agent,
   // not only the latest, so a second agent starting does not hide the first one's highlight.
   hasUnseenAgent: boolean;
@@ -79,6 +81,7 @@ function sameActivity(left: WorkspaceAgentActivity, right: WorkspaceAgentActivit
     left.steps?.completed === right.steps?.completed &&
     left.steps?.total === right.steps?.total &&
     Boolean(left.paused) === Boolean(right.paused) &&
+    Boolean(left.onHold) === Boolean(right.onHold) &&
     left.hasUnseenAgent === right.hasUnseenAgent
   );
 }
@@ -92,14 +95,21 @@ export function buildWorkspaceAgentActivityIndex(
   const nextRunAtByWorkspaceId = new Map<string, string>();
   const unseenWorkspaceIds = new Set<string>();
   const pausedWorkspaceIds = new Set<string>();
+  const onHoldWorkspaceIds = new Set<string>();
 
   for (const agent of agents.values()) {
     if (!isWorkspaceActivityRoot(agent, agents)) continue;
-    keepEarliest(nextRunAtByWorkspaceId, agent.workspaceId, agent.backgroundWork?.nextRunAt);
+    // A paused chat runs nothing on time, so its next run would be a promise it breaks.
+    if (!agent.pausedAt) {
+      keepEarliest(nextRunAtByWorkspaceId, agent.workspaceId, agent.backgroundWork?.nextRunAt);
+    }
     if (isUnseenAgentLabels(agent.labels)) {
       unseenWorkspaceIds.add(agent.workspaceId);
     }
     if (agent.pausedAt) pausedWorkspaceIds.add(agent.workspaceId);
+    if (agent.pausedBy && isMainAgentLabels(agent.labels)) {
+      onHoldWorkspaceIds.add(agent.workspaceId);
+    }
     const enteredAt = agent.attentionTimestamp ?? agent.updatedAt;
     const status = deriveSidebarStateBucket({
       status: workspaceAgentStatus(agent),
@@ -108,6 +118,7 @@ export function buildWorkspaceAgentActivityIndex(
       pendingPermissionCount: agent.pendingPermissions.length,
       requiresAttention: agent.requiresAttention,
       attentionReason: agent.attentionReason,
+      onHold: Boolean(agent.pausedBy),
     });
     const current = activityByWorkspaceId.get(agent.workspaceId);
     if (!outranks(status, enteredAt, current)) {
@@ -128,6 +139,7 @@ export function buildWorkspaceAgentActivityIndex(
     activity.nextRunAt = nextRunAtByWorkspaceId.get(workspaceId) ?? null;
     activity.hasUnseenAgent = unseenWorkspaceIds.has(workspaceId);
     if (pausedWorkspaceIds.has(workspaceId)) activity.paused = true;
+    if (onHoldWorkspaceIds.has(workspaceId)) activity.onHold = true;
     const previousActivity = previous?.get(workspaceId);
     if (!previousActivity || previousActivity.status !== activity.status) continue;
     // A working agent bumps `updatedAt` on every usage update, so with two of them in one

@@ -4357,9 +4357,13 @@ export const vi: TranslationResources = {
     pausedToast: "Sẽ tạm dừng sau lượt này",
     resumedToast: "Đã tiếp tục",
     paused: "Đã tạm dừng",
+    onHold: "Tạm hoãn",
+    onHoldToast: "Sẽ tạm hoãn sau lượt này",
+    onHoldRemoteToast: "Sẽ tạm hoãn sau lượt này. Các subagent trên máy khác vẫn chạy.",
     push: {
       open: "Mở",
       pause: "Tạm dừng",
+      hold: "Tạm hoãn",
     },
     mute: {
       label: "Tắt cảnh báo chi phí",

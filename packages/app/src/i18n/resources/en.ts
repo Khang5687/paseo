@@ -4351,9 +4351,13 @@ export const en = {
     pausedToast: "Paused after this turn",
     resumedToast: "Resumed",
     paused: "Paused",
+    onHold: "On hold",
+    onHoldToast: "On hold after this turn",
+    onHoldRemoteToast: "On hold after this turn. Subagents on other hosts keep running.",
     push: {
       open: "Open",
       pause: "Pause it",
+      hold: "Put on hold",
     },
     mute: {
       label: "Mute spend warning",

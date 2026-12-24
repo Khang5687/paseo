@@ -147,17 +147,17 @@ describe("withRunResults", () => {
     });
   });
 
-  it("adds the same text to a prompt with images as its own block", () => {
-    const prompt = promptWithRunResults(
-      [
-        { type: "text", text: "look" },
-        { type: "image", data: "x", mimeType: "image/png" },
-      ],
-      [ok],
-    );
-    expect(prompt).toEqual([
-      { type: "text", text: "look" },
-      { type: "image", data: "x", mimeType: "image/png" },
+  it("adds the same text to the owner's words in a prompt with images", () => {
+    const note = { type: "text", mimeType: "text/plain", text: "[Image #1]: /tmp/x.png" } as const;
+    const image = { type: "image", data: "x", mimeType: "image/png" } as const;
+    const words = { type: "text", text: "[Image #1]", placeholders: ["[Image #1]"] } as const;
+    expect(
+      promptWithRunResults([{ ...words, placeholders: ["[Image #1]"] }, note, image], [ok]),
+    ).toEqual([{ ...words, text: withRunResults("[Image #1]", [ok]) }, note, image]);
+    // A picture sent without a word: the results are the only text.
+    expect(promptWithRunResults([note, image], [ok])).toEqual([
+      note,
+      image,
       { type: "text", text: withRunResults("", [ok]) },
     ]);
   });

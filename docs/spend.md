@@ -54,26 +54,18 @@ is saved in `spend.json`, so a restart does not fire it again. A snoozed project
 is the off switch.
 
 The push reads `<chat>: $6.20 in 1 hour`, body `<project> › <chat> · about $1 a turn`, category
-`spend_warning`. It follows the same delivery rule as other attention events: a push when no client
-is active, an in-app notification otherwise. Its native buttons are Open and Pause it
+`spend_warning`, or `spend_warning_main` for a main agent. It follows the same delivery rule as other
+attention events: a push when no client is active, an in-app notification otherwise. Its native
+buttons are Open and Pause it, which reads Put on hold for a main agent
 (`packages/app/src/notification-open/source.native.ts`); both bring the app forward, since the pause
-needs the host connection.
+needs the host connection. The phone fixes a category's button words when the app registers it, so
+the two words need two categories. An app from before `spend_warning_main` shows a main agent's
+warning without buttons.
 
 ## Pause
 
-Pause lives on the agent record as `pausedAt` (`agent.pause.set.request`). The chat finishes its
-current turn; then:
-
-- the queue does not drain,
-- agent-to-agent messages are held in its inbox,
-- schedules and other non-owner prompts fail with `AgentPausedError`,
-- restart recovery does not resume it.
-
-The sidebar row shows "Paused". The pause ends when the owner sends a message (typed, spoken, queue
-add, queue send now, or `send_agent_message` with no source agent), or taps Resume in the chat's ⋯
-menu. A script's `paseo send` has no source agent either, so it opens with `<system-agent-home>`
-(`SCRIPT_MESSAGE` in `agent-manager.ts`): the daemon takes it the way it takes an agent's message, and
-it waits. Resuming drains the queue and held messages as usual.
+Pause it stops the chat after its turn, as the chat menu's Pause does. A main agent goes on hold
+with its subagents. See [pause.md](pause.md).
 
 ## Gating
 
@@ -83,8 +75,8 @@ Everything above is gated on `server_info.features.spend`. Older hosts: the Spen
 ## Check route
 
 Unit tests: `packages/server/src/server/spend/ledger.test.ts` (deltas, resets, rollup, prune),
-`tracker.test.ts` (window, one push per window, mute, restart), the paused chat case in
-`agent/agent-messages/delivery.test.ts`, and `packages/app/src/spend/model.test.ts`.
+`tracker.test.ts` (window, one push per window, mute, restart), and
+`packages/app/src/spend/model.test.ts`.
 
 End to end: `packages/app/e2e/browser/spend.spec.ts` creates mock chats with `mockTurnCostUsd` set,
 so each turn reports $2.50 more, then checks the Spend page (Today, This week, drill into a project,

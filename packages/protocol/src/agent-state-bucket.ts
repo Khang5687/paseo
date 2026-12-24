@@ -27,6 +27,11 @@ export interface AgentStateBucketInput {
    */
   waitingCommandCount?: number;
   waitingOn?: number | null;
+  /**
+   * The chat is on hold (`pausedBy`, docs/pause.md). It asks the user for nothing until it is
+   * resumed, so only what it is doing counts.
+   */
+  onHold?: boolean;
 }
 
 interface AgentActivityInput {
@@ -91,6 +96,10 @@ function hasUnreadError(input: AgentStateBucketInput): boolean {
 }
 
 export function deriveAgentStateBucket(input: AgentStateBucketInput): WorkspaceStateBucket {
+  if (input.onHold) {
+    if (isAgentTurnRunning(input)) return "running";
+    return isWaitingOnAnything(input) ? "waiting" : "done";
+  }
   if ((input.pendingPermissionCount ?? 0) > 0 || input.attentionReason === "permission") {
     return "needs_input";
   }
@@ -137,10 +146,13 @@ export function getWorkspaceStateBucketPriority(bucket: WorkspaceStateBucket): n
 }
 
 export function getAgentStatusPriority(input: AgentStateBucketInput): number {
-  if ((input.pendingPermissionCount ?? 0) > 0 || input.attentionReason === "permission") {
+  if (
+    !input.onHold &&
+    ((input.pendingPermissionCount ?? 0) > 0 || input.attentionReason === "permission")
+  ) {
     return 0;
   }
-  if (hasUnreadError(input)) {
+  if (!input.onHold && hasUnreadError(input)) {
     return 1;
   }
   // Lists keep every busy agent together; running versus waiting is a display distinction.
