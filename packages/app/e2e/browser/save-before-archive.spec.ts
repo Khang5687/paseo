@@ -163,8 +163,27 @@ async function seedManager(input: { prefix: string; title: string }) {
 async function shootBothThemes(page: Page, name: string) {
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
-    await page.screenshot({ path: test.info().outputPath(`${name}-${colorScheme}.png`) });
+    await page.screenshot({
+      path: test.info().outputPath(`${name}-${colorScheme}.png`),
+      animations: "disabled",
+    });
   }
+}
+
+/** Shoots the box in both themes. Each opens its own: a theme change slides an open sheet in anew. */
+async function shootBox(page: Page, name: string, open: () => Promise<void>) {
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await open();
+    await waitForSettledPosition(page.getByTestId("save-before-archive-save"));
+    await page.screenshot({
+      path: test.info().outputPath(`${name}-${colorScheme}.png`),
+      animations: "disabled",
+    });
+    await tapInSettledSheet(page, "save-before-archive-cancel");
+    await expect(page.getByTestId("save-before-archive-save")).toHaveCount(0);
+  }
+  await open();
 }
 
 const rowKey = (workspaceId: string) => `${getServerId()}:${workspaceId}`;
@@ -300,16 +319,16 @@ test.describe("phone width", () => {
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
       await waitForSidebarHydration(page);
 
-      await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
-      await expect(page.getByText("Who takes over?")).toBeVisible({ timeout: 10_000 });
+      await shootBox(page, "handover-box-390", async () => {
+        await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
+        await expect(page.getByText("Who takes over?")).toBeVisible({ timeout: 10_000 });
+      });
       await expect(page.getByText("Q12 which icon does the release card get?")).toBeVisible();
       await expect(page.getByText("and 2 more")).toBeVisible();
       const first = page.getByTestId("archive-handover-taker-taker-paseo");
       const second = page.getByTestId("archive-handover-taker-taker-board");
       await expect(first).toHaveAttribute("aria-checked", "true");
       await expect(page.getByTestId("archive-handover-taker-fresh")).toBeVisible();
-      await waitForSettledPosition(first);
-      await shootBothThemes(page, "handover-box-390");
 
       await tapInSettledSheet(page, "archive-handover-taker-taker-board");
       await expect(second).toHaveAttribute("aria-checked", "true");
@@ -350,7 +369,7 @@ test.describe("phone width", () => {
         timeout: 15_000,
       });
       await expect(page.getByTestId("app-toast-message")).toContainText(
-        "was not handed over: Release manager: Paseo manager did not take Q12. It stays.",
+        "was not handed over: Paseo manager did not take Q12. It stays.",
       );
       await shootBothThemes(page, "handover-failed-390");
 
@@ -383,11 +402,10 @@ test.describe("phone width", () => {
       await page.getByTestId(`sidebar-workspace-menu-select-${firstKey}`).tap();
       await page.getByTestId(`sidebar-workspace-row-${rowKey(board.workspaceId)}`).tap();
       await expect(page.getByTestId("workspace-selection-count")).toHaveText("2 selected");
-      await page.getByTestId("workspace-selection-archive").tap();
-
-      await expect(page.getByText("Who takes over?")).toHaveCount(2, { timeout: 10_000 });
-      await waitForSettledPosition(page.getByTestId("save-before-archive-save"));
-      await shootBothThemes(page, "handover-two-390");
+      await shootBox(page, "handover-two-390", async () => {
+        await page.getByTestId("workspace-selection-archive").tap();
+        await expect(page.getByText("Who takes over?")).toHaveCount(2, { timeout: 10_000 });
+      });
       await tapInSettledSheet(page, "save-before-archive-save");
       await expect(saveBadge(page, release.workspaceId)).toHaveText("Handing over…");
       await expect(saveBadge(page, board.workspaceId)).toHaveText("Handing over…");
@@ -422,7 +440,6 @@ test.describe("wide screen", () => {
     const manager = await seedManager({ prefix: "handover-wide-", title: "Release manager" });
     await fakeAgentHome.setHandoverCheck(manager.agentId, { ...MANAGER_CHECK, suggest: [] });
     try {
-      // Belongs to another chat already, as after the handover moved it.
       const subagent = await manager.client.createAgent({
         provider: "mock",
         cwd: manager.repoPath,
@@ -431,24 +448,28 @@ test.describe("wide screen", () => {
         modeId: "load-test",
         model: "e2e-fast-stream",
         initialPrompt: "Build it.",
-        labels: { [PARENT_AGENT_ID_LABEL]: "taker-paseo" },
+        labels: { [PARENT_AGENT_ID_LABEL]: manager.agentId },
       });
       await manager.client.waitForFinish(subagent.id, 30_000);
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
 
-      await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
-      await expect(page.getByTestId("archive-handover-taker-fresh")).toHaveAttribute(
-        "aria-checked",
-        "true",
-        { timeout: 10_000 },
-      );
-      await waitForSettledPosition(page.getByTestId("save-before-archive-save"));
-      await shootBothThemes(page, "handover-box-1440");
+      await shootBox(page, "handover-box-1440", async () => {
+        await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
+        await expect(page.getByTestId("archive-handover-taker-fresh")).toHaveAttribute(
+          "aria-checked",
+          "true",
+          { timeout: 10_000 },
+        );
+      });
       await tapInSettledSheet(page, "save-before-archive-save");
       await expect(saveBadge(page, manager.workspaceId)).toHaveText("Handing over…");
       await shootBothThemes(page, "handover-running-1440");
 
+      // The handover gives the subagent its new parent, then ends.
+      await manager.client.updateAgent(subagent.id, {
+        labels: { [PARENT_AGENT_ID_LABEL]: "taker-paseo" },
+      });
       await fakeAgentHome.setHandoverStatus(manager.agentId, { stage: "done" });
       await expect(saveBadge(page, manager.workspaceId)).toHaveText("Handed over", {
         timeout: 15_000,

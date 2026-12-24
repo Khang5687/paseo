@@ -106,7 +106,7 @@ export class HandoverRunner {
       if (resumed && !record.handovers.some((handover) => handover.started)) return NEVER_BEGAN;
       for (const handover of record.handovers) {
         const problem = await this.handOver(record, handover, resumed);
-        if (problem) return `${handover.name}: ${problem}`;
+        if (problem) return record.handovers.length > 1 ? `${handover.name}: ${problem}` : problem;
       }
       return null;
     });

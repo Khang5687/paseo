@@ -148,7 +148,7 @@ const styles = StyleSheet.create((theme) => ({
     height: 18,
     borderRadius: theme.borderRadius.full,
     borderWidth: 1,
-    borderColor: theme.colors.border,
+    borderColor: theme.colors.foregroundMuted,
   },
   radioSelected: {
     width: 18,

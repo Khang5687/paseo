@@ -219,7 +219,7 @@ describe("handing over before the archive", () => {
     await service.start(["ws1"], toTaker);
     await vi.waitFor(() => expect(service.state("ws1")?.status).toBe("failed"));
     expect(service.state("ws1")).toMatchObject({
-      reason: "Release manager: Q12 was not taken",
+      reason: "Q12 was not taken",
       handover: { done: false },
     });
     expect([archivedWorkspaces, archivedChats]).toEqual([[], []]);
