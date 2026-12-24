@@ -717,12 +717,10 @@ test.describe("send output to agent", () => {
       await expect(picture).toContainText("#1");
       await expectComposerText(page, /^\[Image #1\]\s*$/);
       await shotEverySize(page, "queued-edit-chips");
-      // The new layouts forgot the edit, so Enter sends to the running turn.
+      // The edit outlives every new layout: Enter still means the queue, not the running turn.
       await composerLocator(page).press("Enter");
       await expect(chipOf(page, "uptime")).toHaveCount(0, { timeout: 30_000 });
-      await expect(
-        page.getByTestId("todo-run-output-toggle").filter({ hasText: "uptime · exit 0" }),
-      ).toBeVisible({ timeout: 30_000 });
+      await expectHostHasQueued(page, "uptime · exit 0");
       await add("whoami");
       await expect(chipOf(page, "whoami")).toBeVisible({ timeout: 30_000 });
       await send.click();

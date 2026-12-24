@@ -922,6 +922,7 @@ export interface SwitchAgentProviderOptions {
   messageId?: string;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentProviderSwitchRequest["attachments"];
+  attachmentRefs?: AgentProviderSwitchRequest["attachmentRefs"];
   /** Wait in the host's message queue and switch after the running turn ends. */
   activeTurnBehavior?: "queue";
 }
@@ -6728,6 +6729,7 @@ export class DaemonClientCore {
       messageId,
       images: options.images,
       attachments: options.attachments,
+      attachmentRefs: options.attachmentRefs,
       ...(options.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
     });
     const payload: AgentProviderSwitchResponseMessage["payload"] = await this.sendRequest({

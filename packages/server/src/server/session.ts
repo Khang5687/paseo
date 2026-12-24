@@ -13639,12 +13639,13 @@ export class Session {
     // The run results waiting on the chat go with this message too, once it is admitted.
     let carriedRunResults: AgentTodoRunResult[] = [];
     try {
-      const { prompt, uploadedImages, clientUploadedImages, attachments } =
+      const { prompt, uploadedImages, clientUploadedImages, attachments, attachmentRefs } =
         await resolveAgentPrompt({
           paseoHome: this.paseoHome,
           text: msg.text,
           images: msg.images,
           attachments: msg.attachments,
+          attachmentRefs: msg.attachmentRefs,
           logger: this.sessionLogger,
         });
       const providerSwitch: QueuedProviderSwitch = {
@@ -13668,6 +13669,7 @@ export class Session {
       if (msg.activeTurnBehavior === "queue") {
         await this.queueProviderSwitch(agentId, msg, providerSwitch, request, {
           attachments,
+          attachmentRefs,
           takeText: async () => {
             carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
             return withRunResults(msg.text, carriedRunResults);
@@ -13712,6 +13714,7 @@ export class Session {
             prompt: promptWithRunResults(prompt, carriedRunResults),
             text: withRunResults(msg.text, carriedRunResults),
             attachments,
+            attachmentRefs,
             uploadedImages,
             identity,
             messageId: msg.messageId,
@@ -13836,6 +13839,7 @@ export class Session {
     request: Record<string, unknown>,
     message: {
       attachments: AgentAttachment[];
+      attachmentRefs?: InlineAttachmentRef[];
       /** The text to queue, read once the message is admitted. */
       takeText: () => Promise<string>;
     },
@@ -13862,6 +13866,7 @@ export class Session {
           fingerprint: fingerprintRequest(request),
           text: await message.takeText(),
           attachments: message.attachments,
+          attachmentRefs: message.attachmentRefs,
           ...(sender ? { author: sender } : {}),
           providerSwitch,
           activeTurnBehavior: "queue",

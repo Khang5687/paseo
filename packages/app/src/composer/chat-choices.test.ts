@@ -59,4 +59,16 @@ describe("composer choices when one composer switches chats", () => {
     hook.rerender("chat-a");
     expect(hook.result.current.isEditingQueuedMessage).toBe(true);
   });
+
+  it("still knows a queued message is under edit after a new layout mounts the composer again", () => {
+    const phone = openChat("chat-resized");
+    act(() => phone.result.current.setIsEditingQueuedMessage(true));
+    phone.unmount();
+
+    const desktop = openChat("chat-resized");
+    expect(desktop.result.current.isEditingQueuedMessage).toBe(true);
+    act(() => desktop.result.current.setIsEditingQueuedMessage(false));
+    desktop.unmount();
+    expect(openChat("chat-resized").result.current.isEditingQueuedMessage).toBe(false);
+  });
 });
