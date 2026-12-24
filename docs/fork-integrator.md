@@ -86,11 +86,13 @@ Remote daemons the owner reaches over SSH (Omen) run fork `main` too, or their a
 
 ### Going back past the move into `paseo.db`
 
-The first start of a build with upstream v0.22.4 moves every chat and workspace from JSON files into `paseo.db`. A build from before that stops at the changed database with `DatabaseSchemaTooNewError`, whatever files you rename, so `rollback` on its own leaves the host with no daemon. The automatic fallback does the same: when the new build does not answer in time (30 s on the Mac, 60 s on a systemd host), the script starts the old build, which stops too.
+The first start of a build with upstream v0.22.4 moves every chat and workspace from JSON files into `paseo.db`. A build from before that stops at the changed database with `DatabaseSchemaTooNewError`, whatever files you rename.
 
-`scripts/fork-storage-back.mjs` makes the home fit the old build again. It writes every chat and workspace back to the JSON files, chats made after the move included, and puts the accounts table in its old shape. Timelines, waiting messages and drafts are in place on both sides. It copies the database to `paseo.db.before-back` first, refuses while the daemon runs, and is safe to repeat. Run the steps from a terminal, not from a chat: the chats stop with the daemon. The script needs Node 22.13 or newer.
+`scripts/fork-storage-back.mjs` makes the home fit the old build again. It writes every chat and workspace back to the JSON files, chats made after the move included, and puts the accounts table in its old shape. Timelines, waiting messages and drafts are in place on both sides. It copies the database to `paseo.db.before-back` first, refuses while the daemon runs, and is safe to repeat.
 
-On a systemd host (Omen):
+`rollback` runs it between the stop and the start when the build it goes back to is from before the move, and so does the automatic fallback when a new build does not answer within 180 s. On the owner's chats (2.2 GB) it took 11 s.
+
+To go back by hand, for example when a switch died halfway, use a terminal, not a chat: the chats stop with the daemon. The script needs Node 22.13 or newer. On a systemd host (Omen):
 
 ```bash
 systemctl --user stop paseo.service
@@ -106,7 +108,7 @@ node ~/git/paseo-install/scripts/fork-storage-back.mjs ~/.paseo
 ~/.paseo/fork-daemon/bin/fork-daemon.sh rollback --now
 ```
 
-After an automatic fallback the links already point at the old build. Run the first two steps, then start it: `systemctl --user start paseo.service`, or `~/.paseo/fork-daemon/bin/fork-daemon.sh launch`.
+When the links already point at the old build, run the first two steps, then start it: `systemctl --user start paseo.service`, or `~/.paseo/fork-daemon/bin/fork-daemon.sh launch`.
 
 To go forward again, switch to the new build as usual. It moves the JSON files in once more, with what the old build changed, and renames them to `agents.migrated-2`. If the new build died in the middle of its move, the same steps work: the script keeps the JSON files of a store whose move had not finished.
 
