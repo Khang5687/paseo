@@ -27,6 +27,7 @@ const chat = (
   check,
   workspaceId: "ws1",
   parentId: null,
+  main: false,
   cwd: "/repo",
   reply: OPEN_REPLY,
   provider: "omp",
@@ -83,6 +84,17 @@ function setup(
       replies.set(agentId, answer);
       return Promise.resolve("idle");
     },
+    // Handovers: handover.test.ts.
+    handover: {
+      check: async () => null,
+      start: async () => ({ stage: "failed" }),
+      status: async () => ({ stage: "none" }),
+      cancel: async () => undefined,
+    },
+    handoverStore: { load: async () => [], save: async () => undefined },
+    listSubagents: async () => [],
+    archiveChat: async () => undefined,
+    isArchiving: () => false,
     archive: async (workspaceId) => {
       archived.push(workspaceId);
     },

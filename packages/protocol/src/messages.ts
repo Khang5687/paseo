@@ -1849,6 +1849,9 @@ export const WorkspaceArchiveSaveSchema = z.object({
   startedAt: z.string(),
   // Why the save failed, in words for the owner. Null while saving.
   reason: z.string().nullable(),
+  // COMPAT(archiveHandover): fork. Present when a chat hands its open work to another chat first.
+  // `done` with status `failed`: every handover finished, but the workspace stays (`reason`).
+  handover: z.object({ done: z.boolean() }).optional(),
 });
 
 export const WorkspaceOpenWorkChatSchema = z.object({
@@ -1856,6 +1859,14 @@ export const WorkspaceOpenWorkChatSchema = z.object({
   title: z.string().nullable(),
   // The open lines of the reply's last "Left to do" section.
   items: z.array(z.string()),
+  // COMPAT(archiveHandover): fork. A main agent with open work: another chat takes it over before
+  // the archive. `suggest` is best first. `error`: the host could not check who fits.
+  handover: z
+    .object({
+      suggest: z.array(z.object({ id: z.string(), title: z.string(), why: z.string() })),
+      error: z.string().nullable(),
+    })
+    .optional(),
 });
 
 export const WorkspaceArchiveGetOpenWorkRequestSchema = z.object({
@@ -1870,6 +1881,9 @@ export const WorkspaceArchiveSaveAndArchiveRequestSchema = z.object({
   type: z.literal("workspace.archive.save_and_archive.request"),
   requestId: z.string(),
   workspaceIds: z.array(z.string()),
+  // COMPAT(archiveHandover): fork. Who takes over each main agent: an agent id, or `fresh` for a
+  // new chat. The host archives only after the taker confirmed every open item.
+  handovers: z.array(z.object({ agentId: z.string(), to: z.string() })).optional(),
 });
 
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Where voice came from when the app moved it
@@ -11258,6 +11272,9 @@ export type WorkspaceArchiveSaveAndArchiveResponse = z.infer<
   typeof WorkspaceArchiveSaveAndArchiveResponseSchema
 >;
 export type WorkspaceArchiveSave = z.infer<typeof WorkspaceArchiveSaveSchema>;
+export type WorkspaceArchiveHandoverChoice = NonNullable<
+  z.infer<typeof WorkspaceArchiveSaveAndArchiveRequestSchema>["handovers"]
+>[number];
 export type WorkspaceOpenWorkChat = z.infer<typeof WorkspaceOpenWorkChatSchema>;
 export type WorkspaceArchiveInspectResponse = z.infer<typeof WorkspaceArchiveInspectResponseSchema>;
 export type WorkspaceCreateRequest = z.infer<typeof WorkspaceCreateRequestSchema>;

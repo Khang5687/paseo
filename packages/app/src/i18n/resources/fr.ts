@@ -6106,6 +6106,25 @@ export const fr: TranslationResources = {
     stillSaving:
       "« {{name}} » s’enregistre encore. Il sera archivé une fois ses discussions enregistrées.",
     failedToast: "« {{name}} » n’a pas été enregistré : {{reason}}. Il reste.",
+    introHandover: "Il reste du travail en cours :",
+    whoTakesOver: "Qui prend le relais ?",
+    takerCheckFailed: "Paseo n’a pas pu vérifier qui convient : {{reason}}",
+    freshChat: "Une nouvelle discussion",
+    freshChatWhy: "Une nouvelle discussion avec le même modèle et le même dossier",
+    moreItems: "et {{count}} de plus",
+    noteHandover:
+      "Elle ne se ferme qu’une fois que le nouveau responsable confirme avoir tout reçu.",
+    noteHandoverAndSave:
+      "Les agents principaux ne se ferment qu’une fois que le nouveau responsable confirme avoir tout reçu. Les autres discussions enregistrent d’abord.",
+    noteCleanNow: "{{count}} sans travail en cours sont archivées maintenant.",
+    handOver: "Transmettre, puis archiver",
+    handingOver: "Transmission…",
+    notHandedOver: "Non transmis",
+    handedOver: "Transmis",
+    stillHandingOver:
+      "« {{name}} » est encore en cours de transmission. Il sera archivé une fois que l’autre discussion aura tout reçu.",
+    notHandedOverToast: "« {{name}} » n’a pas été transmis : {{reason}}. Il reste.",
+    handedOverToast: "« {{name}} » a été transmis, mais il reste : {{reason}}.",
   },
   workspaceSwitcher: {
     title: "Espaces de travail récents",

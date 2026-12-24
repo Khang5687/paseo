@@ -14,7 +14,7 @@ Docs about what only the fork has. Open one before you touch its feature. The do
 | [docs/owner-todos.md](owner-todos.md)                     | Your to-dos on Needs you: which `Left to do` items count, Run and Skip on their commands, Done that tells the chat             |
 | [docs/control-board.md](control-board.md)                 | Control board: the full-screen `/board` page, what SEND hides, shared half answers, Start in board mode, check route           |
 | [docs/project-page.md](project-page.md)                   | Project page: one page per project, how it opens, where each part reads from, check route                                      |
-| [docs/save-before-archive.md](save-before-archive.md)     | Save before archive: the "save it first?" box, the host-side save and its 10-minute wait, "Not saved", check route             |
+| [docs/save-before-archive.md](save-before-archive.md)     | Save before archive: the "save it first?" box, the host-side save, the handover of a main agent, "Not saved", check route      |
 | [docs/script-jobs.md](script-jobs.md)                     | Script jobs: a long script as a chat pill with time left and its log, the death rule, the end push, agent steps                |
 | [docs/spend.md](spend.md)                                 | Spend: what counts, counter resets, unknown cost, the spend warning and its one-per-window rule, check route                   |
 | [docs/pause.md](pause.md)                                 | Pause and On hold: what stops, which subagents a hold takes and wakes, what goes quiet, timers, other hosts, check route       |
