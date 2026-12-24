@@ -6,10 +6,10 @@ import type {
   TextToSpeechProvider,
 } from "../../speech-provider.js";
 import type { ElevenLabsTtsConfig } from "./config.js";
-import { timeStretchPcm16 } from "./time-stretch.js";
+import { timeStretchPcm16 } from "../cloud/time-stretch.js";
 
 // `voice_settings.speed` accepts 0.7 to 1.2. A faster or slower read-back asks for the nearest
-// edge and the rest is applied to the audio here (see time-stretch.ts).
+// edge and the rest is applied to the audio here (see ../cloud/time-stretch.ts).
 export const ELEVENLABS_MIN_SPEED = 0.7;
 export const ELEVENLABS_MAX_SPEED = 1.2;
 

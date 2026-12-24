@@ -38,8 +38,9 @@ export async function openSpeechSite(page: Page, label: SpeechSiteLabel): Promis
   return sheet;
 }
 
-export function providerOption(sheet: Locator, provider: "Local" | "OpenAI"): Locator {
-  return sheet.getByRole("button", { name: provider, exact: true });
+/** The provider dropdown, named after the provider it shows. */
+export function providerDropdown(sheet: Locator, selected: "OpenAI"): Locator {
+  return sheet.getByRole("button", { name: `Provider: ${selected}`, exact: true });
 }
 
 export function apiKeyInput(sheet: Locator): Locator {

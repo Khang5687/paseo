@@ -99,7 +99,11 @@ import { ComposerInputPresentation } from "./presentation";
 import { ComposerResizeGrip } from "./resize-grip";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { convertLinkedPasteToMarkdown } from "@/composer/pasted-text";
-import { type PrimaryActionKind, showsVoiceModeBesidePrimary } from "@/composer/voice-mode-offer";
+import {
+  type PrimaryActionKind,
+  showsStopBesideSend,
+  showsVoiceModeBesidePrimary,
+} from "@/composer/voice-mode-offer";
 import type { NativePastedFile } from "@/composer/native-pasted-image";
 import {
   PromptEditor,
@@ -1139,6 +1143,7 @@ interface QueueMessageContext {
   value: string;
   spoken: boolean;
   attachments: ComposerAttachment[];
+  allowEmptySubmit: boolean;
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   replaceText: (text: string) => void;
@@ -1148,7 +1153,7 @@ interface QueueMessageContext {
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
-  if (!trimmed && ctx.attachments.length === 0) return;
+  if (!trimmed && ctx.attachments.length === 0 && !ctx.allowEmptySubmit) return;
   ctx.exitFullscreen();
   ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd, spoken: ctx.spoken });
   ctx.replaceText("");
@@ -1973,12 +1978,22 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           value: textInputRef.current?.getText() ?? valueRef.current,
           spoken: spokenDrafts.has(voiceTargetKey),
           attachments,
+          allowEmptySubmit,
           cwd,
           onQueue,
           replaceText,
           exitFullscreen,
         }),
-      [attachments, cwd, onQueue, replaceText, exitFullscreen, spokenDrafts, voiceTargetKey],
+      [
+        allowEmptySubmit,
+        attachments,
+        cwd,
+        onQueue,
+        replaceText,
+        exitFullscreen,
+        spokenDrafts,
+        voiceTargetKey,
+      ],
     );
 
     const sendActionContext = useMemo(
@@ -2093,11 +2108,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       isSubmitLoading,
       offersVoiceMode: voiceModeContent != null,
     });
-    const voiceModeBesidePrimary = showsVoiceModeBesidePrimary({
-      primaryActionKind,
-      allowEmptySubmit,
-      hasSendableContent,
-    });
+    let besidePrimaryContent: React.ReactNode = null;
+    if (
+      showsStopBesideSend({
+        primaryActionKind,
+        allowEmptySubmit,
+        hasSendableContent,
+        isAgentRunning,
+      })
+    )
+      besidePrimaryContent = activeActionContent;
+    else if (
+      showsVoiceModeBesidePrimary({ primaryActionKind, allowEmptySubmit, hasSendableContent })
+    )
+      besidePrimaryContent = voiceModeContent;
     const { canPressLoadingButton, isSendButtonDisabled, defaultActionQueues } =
       computeSendButtonState({
         disabled,
@@ -2486,8 +2510,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
                 voiceMuteToggleKeys={voiceMuteToggleKeys}
                 dictationToggleKeys={dictationToggleKeys}
               />
-              {/* Stop, or the new-chat screen's Send, takes the trailing disc; voice mode stays beside it. */}
-              {voiceModeBesidePrimary ? voiceModeContent : null}
+              {/* Stop, or a Send that needs no words, takes the trailing disc; what it replaced
+                  stays beside it. */}
+              {besidePrimaryContent}
               <View style={styles.trailingDisc}>{sendButton}</View>
             </View>
           </View>
@@ -2517,8 +2542,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         voiceMuteToggleKeys,
         dictationToggleKeys,
         sendButton,
-        voiceModeBesidePrimary,
-        voiceModeContent,
+        besidePrimaryContent,
       ],
     );
     const voiceOverlay = useMemo(

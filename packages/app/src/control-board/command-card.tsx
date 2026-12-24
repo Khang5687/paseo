@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactElement, type RefObject } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -18,8 +18,6 @@ import { commandPreview, type BigTodo } from "./todos";
 
 interface CardProps {
   phone: boolean;
-  /** On the step with the lit key, so the street leaves it room. */
-  ask: RefObject<View | null>;
   /** Null while the chat already shows beside the card. */
   onOpenChat: (() => void) | null;
   onRun: (focus: TodoRunFocus) => void;
@@ -70,7 +68,6 @@ function CardStep({
   lit,
   scope,
   phone,
-  ask,
   onOpenChat,
   onRun,
 }: CardProps & {
@@ -111,7 +108,7 @@ function CardStep({
     );
   }
   return (
-    <View ref={lit ? ask : null} style={styles.step} collapsable={false}>
+    <View style={styles.step}>
       {number === null ? null : (
         <StepMark number={number} ran={step.ran} style={styles.number} checkColor={BOARD.green} />
       )}

@@ -182,6 +182,14 @@ export const SpeechTtsConfigSchema = z.discriminatedUnion("provider", [
       voice: z.string().trim().min(1).optional(),
     })
     .strict(),
+  // Mistral Voxtral. The key comes from MISTRAL_VIBE_API_KEY in the daemon environment.
+  z
+    .object({
+      provider: z.literal("mistral"),
+      model: SpeechModelSchema,
+      voice: z.string().trim().min(1).optional(),
+    })
+    .strict(),
 ]);
 
 // Dictation can also follow voice mode's speech-to-text, whatever that is ("Same as voice mode",

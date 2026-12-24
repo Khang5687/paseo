@@ -2,7 +2,7 @@ import pino from "pino";
 import { Readable } from "node:stream";
 import { describe, expect, test, vi } from "vitest";
 import type { ElevenLabsTtsConfig } from "./config.js";
-import { CLOUD_TTS_RETRY_AFTER_MS, CloudWithLocalFallbackTts } from "./fallback-tts.js";
+import { CLOUD_TTS_RETRY_AFTER_MS, CloudWithLocalFallbackTts } from "../cloud/fallback-tts.js";
 import { ElevenLabsRequestError, ElevenLabsTTS } from "./tts.js";
 
 const CONFIG: ElevenLabsTtsConfig = {

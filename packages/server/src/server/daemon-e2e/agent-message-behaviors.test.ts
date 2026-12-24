@@ -132,6 +132,37 @@ test("an agent's steer joins the running turn at once", async () => {
   }
 });
 
+test("a run result with no words steers a running turn, and waits its turn when queued", async () => {
+  const { client, runtime, recipient, close } = await createWorkingRecipient();
+  const add = (command: string) =>
+    client.addAgentRunResult({
+      agentId: recipient.id,
+      command,
+      exitCode: 0,
+      runId: `run-${command}`,
+      lines: [],
+    });
+  try {
+    await add("uptime");
+    await client.sendAgentMessage(recipient.id, "", { activeTurnBehavior: "steer" });
+    await expect.poll(() => runtime.prompts.length).toBe(2);
+    expect(runtime.prompts[1]).toContain("```bash\nuptime\n```");
+
+    await add("whoami");
+    const queued = await client.sendAgentMessage(recipient.id, "", {
+      activeTurnBehavior: "queue",
+    });
+    expect(queued).toMatchObject({ deliveryStatus: "queued" });
+    expect((await client.fetchAgent(recipient.id))?.agent.runResults).toBeUndefined();
+    expect(runtime.prompts).toHaveLength(2);
+    runtime.finishExecution();
+    await expect.poll(() => runtime.prompts.length, { timeout: 10_000 }).toBe(3);
+    expect(runtime.prompts[2]).toContain("```bash\nwhoami\n```");
+  } finally {
+    await close();
+  }
+});
+
 test("an older client's agent steer still waits for the running turn to end", async () => {
   const { client, runtime, recipient, sender, close } = await createWorkingRecipient({
     olderClient: true,

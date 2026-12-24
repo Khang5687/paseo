@@ -3,7 +3,7 @@ import { describe, expect, test, vi } from "vitest";
 import type pino from "pino";
 import type { TextToSpeechProvider } from "../../speech-provider.js";
 import { CLOUD_TTS_RETRY_AFTER_MS, CloudWithLocalFallbackTts } from "./fallback-tts.js";
-import { ElevenLabsRequestError } from "./tts.js";
+import { ElevenLabsRequestError } from "../elevenlabs/tts.js";
 
 function voice(name: string) {
   return {

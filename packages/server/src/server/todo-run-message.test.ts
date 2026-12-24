@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AgentTodoRanRequest } from "@getpaseo/protocol/messages";
 import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
-import { promptWithRunResults, todoRunResult, withRunResults } from "./todo-run-message.js";
+import {
+  commandRunResult,
+  promptWithRunResults,
+  todoRunResult,
+  withRunResults,
+} from "./todo-run-message.js";
 
 const AT = "2026-12-22T00:00:00.000Z";
 
@@ -70,6 +75,44 @@ describe("todoRunResult", () => {
         output: { lines: ["", "  "], log: { path: "/tmp/C3.log", host: "mac" } },
       }),
     ).toBe("ran C3, exit 0\nfull log on mac: /tmp/C3.log");
+  });
+});
+
+describe("commandRunResult", () => {
+  const command = { text: "/opt/type-login shop --code", cNumber: null };
+
+  it("names a command without a C-number by its program and cleans its output", () => {
+    const result = commandRunResult(
+      { runId: "r", exitCode: 1, lines: ["\u001b[31mno login\u001b[0m\r", ""] },
+      command,
+      AT,
+    );
+    expect(result).toEqual({
+      id: "r",
+      label: "type-login shop",
+      command: "/opt/type-login shop --code",
+      exitCode: 1,
+      lines: ["no login"],
+      at: AT,
+    });
+  });
+
+  it("goes by the C-number alone when the chat gave the command one", () => {
+    const result = commandRunResult(
+      { runId: "r", exitCode: 0, lines: [] },
+      { ...command, cNumber: "C7" },
+      AT,
+    );
+    expect(result).toEqual({ id: "r", label: "C7", exitCode: 0, lines: [], at: AT });
+  });
+
+  it("tells the agent a stopped run was stopped, not that it failed", () => {
+    const result = commandRunResult({ runId: "r", lines: [] }, command, AT);
+    expect(result.stopped).toBe(true);
+    const text = withRunResults("", [result]);
+    expect(text).toContain("ran this command, stopped:");
+    expect(text).not.toContain("exit");
+    expect(splitTodoRunResults(text).runs[0]?.exitCode).toBeNull();
   });
 });
 

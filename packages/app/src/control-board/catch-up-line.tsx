@@ -21,11 +21,9 @@ const TONE: Record<CatchUpKind, LampTone> = { waiting: "ask", finished: "green",
 
 function PartKey({
   part,
-  large,
   onOpen,
 }: {
   part: CatchUpPart;
-  large: boolean;
   onOpen: (kind: CatchUpKind) => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -38,21 +36,17 @@ function PartKey({
       style={styles.part}
       highlightStyle={styles.partPressed}
     >
-      <Lamp on tone={TONE[part.kind]} small={!large} />
-      <Text style={[styles.partText, large ? styles.partTextLarge : null]}>
-        {catchUpPartWords(part, t)}
-      </Text>
+      <Lamp on tone={TONE[part.kind]} small />
+      <Text style={styles.partText}>{catchUpPartWords(part, t)}</Text>
     </PressHighlight>
   );
 }
 
 export function CatchUpLine({
   counts,
-  large = false,
   onOpen,
 }: {
   counts: CatchUpCounts;
-  large?: boolean;
   onOpen: (kind: CatchUpKind) => void;
 }): ReactElement {
   const { t } = useTranslation();
@@ -60,10 +54,8 @@ export function CatchUpLine({
   if (parts.length === 0) {
     return (
       <View style={styles.line} testID="board-catch-up" accessibilityLabel={t("board.idle")}>
-        <Lamp on={false} small={!large} />
-        <Text style={[styles.partText, styles.idleText, large ? styles.partTextLarge : null]}>
-          {t("board.idle")}
-        </Text>
+        <Lamp on={false} small />
+        <Text style={[styles.partText, styles.idleText]}>{t("board.idle")}</Text>
       </View>
     );
   }
@@ -72,7 +64,7 @@ export function CatchUpLine({
       {parts.map((part, index) => (
         <View key={part.kind} style={styles.partWrap}>
           {index > 0 ? <Text style={styles.dot}>·</Text> : null}
-          <PartKey part={part} large={large} onOpen={onOpen} />
+          <PartKey part={part} onOpen={onOpen} />
         </View>
       ))}
     </View>
@@ -107,9 +99,6 @@ const styles = StyleSheet.create({
     color: BOARD.text,
     fontSize: 14,
     fontWeight: "600",
-  },
-  partTextLarge: {
-    fontSize: 20,
   },
   idleText: {
     color: "#c9c9d2",

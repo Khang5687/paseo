@@ -246,7 +246,7 @@ nav: 配置
 | `PASEO_VOICE_MODE_ENABLED`                  | 覆盖 `features.voiceMode.enabled`。                                                                      |
 | `PASEO_VOICE_LLM_PROVIDER`                  | 覆盖 `features.voiceMode.llm.provider`。                                                                 |
 | `PASEO_VOICE_STT_PROVIDER`                  | 覆盖 `features.voiceMode.stt.provider`（`local`、`openai` 或 `elevenlabs`）。                            |
-| `PASEO_VOICE_TTS_PROVIDER`                  | 覆盖 `features.voiceMode.tts.provider`（`local`、`openai` 或 `elevenlabs`）。                            |
+| `PASEO_VOICE_TTS_PROVIDER`                  | 覆盖 `features.voiceMode.tts.provider`（`local`、`openai`、`elevenlabs` 或 `mistral`）。                 |
 | `PASEO_VOICE_TURN_DETECTION_PROVIDER`       | 覆盖 `features.voiceMode.turnDetection.provider`（`local` 或 `openai`）。                                |
 | `PASEO_VOICE_LOCAL_STT_MODEL`               | 覆盖本地语音模式 STT 模型 ID。                                                                           |
 | `PASEO_VOICE_LOCAL_TTS_MODEL`               | 覆盖本地语音模式 TTS 模型 ID。                                                                           |

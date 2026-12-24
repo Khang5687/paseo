@@ -1,6 +1,7 @@
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
 import { TODO_RUN_TAIL_LINES } from "@getpaseo/protocol/owner-todo-commands";
 import { shellFenceCommand } from "@/code-run/command";
+import { saveRunLog } from "@/code-run/run-log";
 import { parseFenceInfo, type FenceRunRequest } from "@/code-run/target";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
@@ -77,24 +78,4 @@ export function reportTodoRun(input: {
       }),
     )
     .catch((error) => console.error("Unable to report to-do run", error));
-}
-
-/** The full log's place, or null when the run's host cannot save one; the tail still goes. */
-async function saveRunLog(
-  run: { serverId: string; terminalId: string },
-  label: string,
-  nonce: string,
-): Promise<{ path: string; host: string } | null> {
-  const session = useSessionStore.getState().sessions[run.serverId];
-  if (!session?.client || !hostSupportsFeature(session.serverInfo, "commandRunLogs")) return null;
-  try {
-    return await session.client.saveTerminalRunLog({
-      terminalId: run.terminalId,
-      nonce,
-      name: label,
-    });
-  } catch (error) {
-    console.error("Unable to save run log", error);
-    return null;
-  }
 }
