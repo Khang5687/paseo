@@ -49,7 +49,7 @@ function hasSubagentsOnOtherHosts({ serverId, agentId }: SpendMenuChat): boolean
     useSessionStore.getState(),
     { serverId, parentAgentId: agentId },
     NO_PENDING_ARCHIVES,
-  ).some((row) => row.address.serverId !== serverId);
+  ).some((row) => row.kind === "paseo" && row.address.serverId !== serverId);
 }
 
 /**

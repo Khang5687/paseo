@@ -91,7 +91,9 @@ async function runHoldFlow(
       }
     };
     const questions = page.getByTestId("open-questions-pill");
-    const count = page.locator('[data-testid="sidebar-needs-you-count"]:visible');
+    const count = page.getByTestId(
+      width === "phone" ? "sidebar-needs-you-chip-count" : "sidebar-needs-you-count",
+    );
     const rowNote = page
       .getByTestId(`sidebar-workspace-row-${getServerId()}:${work.workspaceId}`)
       .getByTestId("sidebar-workspace-paused");
