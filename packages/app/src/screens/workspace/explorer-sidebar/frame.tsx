@@ -29,6 +29,7 @@ import {
 } from "@/stores/workspace-layout-store";
 import type { ExplorerFrameProps } from "./frame-props";
 import { scheduleExplorerIdleMount } from "./idle-mount";
+import { useOpensNext } from "./use-opens-next";
 
 /** Builds its children the first time they are needed, then keeps them and their state. */
 function MountOnFirstUse({ needed, children }: { needed: boolean; children: ReactNode }) {
@@ -66,6 +67,7 @@ function ExplorerFrameBase({
     });
   }, [overlay, previewReady, persistenceKey, getIsSwitchActive, subscribeSwitchActivity]);
   const active = isWorkspaceActive && (overlay ? settledOpen : dockOpen);
+  const opensNext = useOpensNext(isWorkspaceActive && overlay && previewReady);
   // `trailing` follows the route, so during a switch it can still say "dock" for the last
   // workspace. Only this workspace's own visibility may build its content.
   const openHere = useWorkspaceLayoutStore((state) =>
@@ -123,7 +125,7 @@ function ExplorerFrameBase({
     [insets.top, overlay],
   );
   return (
-    <RetainedPanelActivity active={active} opensNext={isWorkspaceActive && overlay && previewReady}>
+    <RetainedPanelActivity active={active} opensNext={opensNext}>
       <FileExplorerCloseGestureContext value={gestureRef}>
         <MobilePanelOverlay
           panel="file-explorer"

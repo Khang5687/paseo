@@ -24,20 +24,17 @@ interface RetainedPanelProps {
 
 interface RetainedPanelActivityProps {
   active: boolean;
-  /** A closed drawer: what is hidden in it is on screen as soon as it opens. */
+  /** A drawer that decides itself whether what is hidden in it is on screen as soon as it opens. */
   opensNext?: boolean;
   children: ReactNode;
 }
 
-export function RetainedPanelActivity({
-  active,
-  opensNext = false,
-  children,
-}: RetainedPanelActivityProps) {
+export function RetainedPanelActivity({ active, opensNext, children }: RetainedPanelActivityProps) {
   const parentActive = useRetainedPanelActive();
   const parentReach = useContext(RetainedPanelReachContext);
+  const reach = opensNext === undefined ? parentReach && active : opensNext || active;
   return (
-    <RetainedPanelReachContext value={parentReach && (active || opensNext)}>
+    <RetainedPanelReachContext value={reach}>
       <RetainedPanelActiveContext value={parentActive && active}>
         {children}
       </RetainedPanelActiveContext>

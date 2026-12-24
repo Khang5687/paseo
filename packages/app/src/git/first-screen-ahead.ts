@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 
-/** After a chat opens, or its Changes panel closes: that comes first. */
-export const FIRST_SCREEN_DELAY_MS = 1500;
+/** After the Changes panel closes: that comes first. */
+export const FIRST_SCREEN_DELAY_MS = 500;
 
 /**
  * Whether a hidden Changes panel may have its first screen of files kept ready, so it opens with
