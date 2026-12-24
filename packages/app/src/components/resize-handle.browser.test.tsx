@@ -98,7 +98,7 @@ const EXPLORER = (
       <MobilePanelsProvider>
         <View style={ROW}>
           <View role="main" style={FILL} />
-          <ExplorerFrame serverId="srv" isWorkspaceActive persistenceKey="workspace">
+          <ExplorerFrame isWorkspaceActive persistenceKey="workspace">
             <View testID="panel-content" style={FILL} />
           </ExplorerFrame>
         </View>

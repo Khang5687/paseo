@@ -51,7 +51,6 @@ async function showExplorer(root: Root, input: ShownExplorer) {
             <View style={WORKSPACE_STYLE}>
               <View role="main" style={FILL} />
               <ExplorerFrame
-                serverId="srv"
                 isWorkspaceActive={input.active ?? true}
                 persistenceKey={input.workspace}
               >
@@ -80,7 +79,7 @@ it("sizes dock allocation synchronously on Frame 1 from ShellLayout without onLa
     return (
       <View style={WORKSPACE_STYLE}>
         <View role="main" style={FILL} />
-        <ExplorerFrame serverId="srv" isWorkspaceActive persistenceKey="workspace">
+        <ExplorerFrame isWorkspaceActive persistenceKey="workspace">
           <View role="complementary" style={FILL} />
         </ExplorerFrame>
       </View>
@@ -216,7 +215,7 @@ it("applies minWidth non-destructively across tab switches and clamps live resiz
           <View style={WORKSPACE_STYLE}>
             <View role="main" style={FILL} />
             <Profiler id="explorer" onRender={onCommit}>
-              <ExplorerFrame serverId="srv" isWorkspaceActive persistenceKey="srv:ws">
+              <ExplorerFrame isWorkspaceActive persistenceKey="srv:ws">
                 <View role="complementary" style={FILL} />
               </ExplorerFrame>
             </Profiler>
