@@ -61,7 +61,7 @@ async function launch() {
   await sleep(6000);
 }
 
-const ROWS = "^(chat|needs-you)-todo-|^board-(todo|big)-|^board-question-";
+const ROWS = "^(chat|needs-you)-todo-|^board-(todo|big)-|^board-question-|^board-clock|^plugin";
 const chat = (title) => ask("go", { serverId, workspaceId: chats[title] });
 const SCREENS = {
   card: async () => {
@@ -73,7 +73,14 @@ const SCREENS = {
     await press("waiting-commands-pill");
   },
   "needs-you": () => ask("route", { path: "/needs-you" }),
-  board: () => ask("route", { path: "/board" }),
+  // The board paints late on this emulator.
+  board: () => ask("route", { path: "/board" }).then(() => sleep(12_000)),
+  "board-rows": async () => {
+    await ask("route", { path: "/board" });
+    await sleep(12_000);
+    for (let i = 0; i < 2; i += 1) shell("input swipe 60 1700 60 700 600");
+  },
+  plugins: () => ask("route", { path: "/plugins" }),
 };
 // [width in dp, text size]; the picture is 1080 x 2376, as on the owner's OnePlus 12.
 const SIZES = [
