@@ -157,6 +157,32 @@ describe("addedSentence", () => {
     expect(added(text, label, title)).toBe(text);
   });
 
+  test.each([
+    // The owner's own card (2026-12-24).
+    [
+      "Run C7 when the iPad is next to you, so it can install the app.",
+      "Run C7 when the iPad is next to you.",
+    ],
+    [
+      "run C7 with your iPad unlocked so that the app installs and you can test both pens",
+      "run C7 with your iPad unlocked",
+    ],
+  ])("the condition without its reason: %s", (text, shown) => {
+    const title = "Lets your iPad install the Bible app, so you can try the Apple Pencil page";
+    expect(added(text, "C7", title)).toBe(shown);
+    expect(added(text, "C7", "")).toBe(text);
+  });
+
+  test.each([
+    "run C7 when the iPad is near, so it can install the app, then open it",
+    "run C7 when the iPad is near, so it can install the app. Restart the phone",
+    "run C7 when the iPad is near, so the app installs, open it",
+    "run C7 when the iPad is near, so keep it unlocked",
+    "run C7 when you have done so on the iPad",
+  ])("the whole sentence when its end may hold a step: %s", (text) => {
+    expect(added(text, "C7", "installs the app")).toBe(text);
+  });
+
   test("the reason stays when the agent gave the command no words", () => {
     expect(added("run C5 so the app starts", "C5", "")).toBe("run C5 so the app starts");
     expect(added("run C5", "C5", "")).toBeNull();

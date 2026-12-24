@@ -94,6 +94,11 @@ const REASON = /^[\s,]*(?:so|to|because|which|để|vì)\s/iu;
 const HAS_SUBJECT =
   /^(?:the|your|my|our|its|this|that|it|we|they|agents|you (?:can|will|get|see)|bạn (?:có thể|sẽ))\s/iu;
 
+// Where a sentence turns to its reason: ", so it can install the app". Only "so" with a subject:
+// "to" and "để" ("leave it there") may start a step.
+const REASON_AT_END =
+  /[\s,]+so\s+(?:that\s+)?(?=(?:the|your|my|our|its|this|that|it|we|they|agents|you (?:can|will|get|see))\s)/giu;
+
 /** "so your iPad can install the app and you can test both pens": a reason, and surely no step. */
 function isReason(text: string): boolean {
   if (!REASON.test(text) || /[(;!?–—]|[.:]\s|\s-\s/.test(text)) return false;
@@ -104,10 +109,19 @@ function isReason(text: string): boolean {
   return more.every((part) => part === "" || HAS_SUBJECT.test(part));
 }
 
+/** "run C7 when the iPad is near, so it can install the app": the sentence up to its reason. */
+function withoutReasonAtEnd(text: string): string {
+  const sentence = text.replace(/[\s.]+$/, "");
+  const start = [...sentence.matchAll(REASON_AT_END)].at(-1)?.index;
+  if (start === undefined || !isReason(sentence.slice(start))) return text;
+  return sentence.slice(0, start) + text.slice(sentence.length);
+}
+
 /**
  * What the to-do's own sentence adds to the title of its one command: a step or a condition, as in
- * "run C19, then restart the phone". Null when it is "run C7" with the reason, or where it was
- * written. In doubt it is the whole sentence: hiding a step is worse than saying a thing twice.
+ * "run C19, then restart the phone", without the reason it may end with. Null when it is "run C7"
+ * with the reason, or where it was written. In doubt it is the whole sentence: hiding a step is
+ * worse than saying a thing twice.
  */
 export function addedSentence(
   text: string,
@@ -131,7 +145,8 @@ export function addedSentence(
     if (!lead) break;
     rest = rest.slice(lead[0].length);
   }
-  return isKnown(rest) ? null : text;
+  if (isKnown(rest)) return null;
+  return title.kind === "said" ? withoutReasonAtEnd(text) : text;
 }
 
 /**
