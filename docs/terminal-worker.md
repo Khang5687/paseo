@@ -50,7 +50,9 @@ Never more than two workers run. A new worker launches only when none is current
 
 **The frozen envelope never changes across versions:** the frame format (4-byte length + `v8.serialize`), `hello`/`helloAck`, the `listTerminals` info fields and `shutdown`. That is what lets any daemon close any worker: a kill stop sends `shutdown` to a newer worker it cannot otherwise drive. Protocol 5 hard cuts unreleased protocols 1 through 4, including the acknowledgement-based replay contract: those workers are obsolete and close. For future versions, keep a previous-version adapter so the draining worker can still be driven, and drop the adapter for the version before that.
 
-Protocol 8 moves manual title changes into the worker and acknowledges them after it applies them. Protocol 7 workers keep serving their existing terminals, but renaming one returns an error asking you to open a new terminal: those workers have no title-mutation request. Protocol 6 workers are now two versions old and close during startup.
+Protocol 9 adds `joinWrapped` to `captureTerminal`. A draining protocol 8 worker ignores it and answers with the screen's rows, so a long line in a Run card stays cut until that terminal closes. The daemon does not join the rows itself: a line that is exactly as wide as the terminal looks the same as a wrapped one. Protocol 7 workers are two versions old and close during startup.
+
+`terminal-worker-protocol.test.ts` holds a digest of every request type and fails when one changes without a new version. The numbers are shared with upstream: when a sync brings upstream's own next version, take the number after both, or a worker of one would be adopted as the other.
 
 Tests stand up other versions with `PASEO_TERMINAL_WORKER_PROTOCOL_OVERRIDE`, read by the worker. It is test-only.
 

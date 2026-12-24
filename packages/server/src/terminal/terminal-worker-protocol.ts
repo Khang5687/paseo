@@ -52,7 +52,7 @@ export interface WorkerCreateTerminalOptions {
 // `shutdown`. A daemon drives a worker of its own version, drains one a version older (no new
 // terminals; it exits after its last terminal), shuts down anything older, and leaves a newer
 // worker running untouched. See docs/terminal-worker.md.
-export const TERMINAL_WORKER_PROTOCOL_VERSION = 8;
+export const TERMINAL_WORKER_PROTOCOL_VERSION = 9;
 
 // Test-only: the protocol version a worker reports, so tests can stand up older and newer
 // workers from one build.
@@ -157,7 +157,7 @@ export type TerminalWorkerRequest =
       start?: number;
       end?: number;
       stripAnsi?: boolean;
-      /** A worker without it answers with the screen's rows. */
+      /** v9. A draining v8 worker ignores it and answers with the screen's rows. */
       joinWrapped?: boolean;
     }
   | {
