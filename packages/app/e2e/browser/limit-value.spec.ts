@@ -36,7 +36,7 @@ const test = base.extend<{ openAgentUsage: (limits: SeededLimits) => Promise<voi
     await provide(async (limits) => {
       writeUsageStore(storeFile, limits);
       host = await startIsolatedHostDaemon("limit-value", {
-        environment: { PASEO_USAGE_DB: storeFile },
+        environment: { ...process.env, PASEO_USAGE_DB: storeFile },
       });
       await gotoAppShell(page);
       await addConnectedHostAndReload(page, {
