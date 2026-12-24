@@ -3,6 +3,15 @@ import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync } from "node:fs
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+} from "fast-check";
 import { afterEach, describe, expect, test } from "vitest";
 
 import { createTestLogger } from "../test-utils/test-logger.js";
@@ -522,6 +531,47 @@ function threeProjects(worktreeCount: number): ProjectSpec[] {
     })),
   }));
 }
+
+test("rule: a new or changed icon file shows on every project of that folder, and nothing else does", async () => {
+  const size = integer({ min: 1, max: 1024 });
+  const icon = oneof(
+    constantFrom("favicon.ico", "favicon.svg", "icon.png", "app-icon.svg", "logo.png", "logo.svg"),
+    size.map((pixels) => `favicon-${pixels}x${pixels}.png`),
+    size.map((pixels) => `icon-${pixels}.png`),
+    size.map((pixels) => `apple-touch-icon-${pixels}x${pixels}.png`),
+  );
+  const other = constantFrom("README.md", "icon.txt", "my-logo.png", "logo.png~", "src", ".env");
+  const change = record({
+    folder: constantFrom("repo", "other"),
+    file: oneof(
+      icon.map((name) => ({ name, isIcon: true })),
+      other.map((name) => ({ name, isIcon: false })),
+    ),
+  });
+  const projectsOf = { repo: ["project-one", "project-two"], other: ["project-three"] };
+  const observed = new ObservedPlacements([
+    { id: "project-one", root: "repo" },
+    { id: "project-two", root: "repo" },
+    { id: "project-three", root: "other" },
+    { id: "project-archived", root: "repo", archived: true },
+  ]);
+  await observed.start();
+  await assertProperty(
+    asyncProperty(array(change, { maxLength: 8 }), async (changes) => {
+      const before = observed.projectUpdates.length;
+      for (const { folder, file } of changes) observed.change(folder, file.name);
+      await observed.advanceBy(DEBOUNCE_MS);
+      const shown = observed.projectUpdates
+        .slice(before)
+        .map((update) => (update.kind === "upsert" ? update.project.projectId : update));
+      const folders = new Set(
+        changes.filter(({ file }) => file.isIcon).map(({ folder }) => folder),
+      );
+      expect(shown.sort()).toEqual([...folders].flatMap((folder) => projectsOf[folder]).sort());
+    }),
+  );
+  observed.dispose();
+});
 
 describe("observed workspace placement", () => {
   test("installs and publishes a new project before add resolves without Git feedback", async () => {

@@ -1,6 +1,14 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
 import path from "node:path";
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  integer,
+  record,
+  tuple,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDesktopAttachmentManager } from "../features/attachments";
@@ -111,6 +119,28 @@ vi.mock("./cli/external.js", async (importOriginal) => ({
   runExternalCliTextCommand: mocks.runExternalCliTextCommand,
 }));
 
+/** A daemon that runs now and was started by the owner's own launcher, not by this app. */
+function runLaunchedDaemon(daemon: { daemonVersion: string; desktopManaged: boolean }): void {
+  mkdirSync(path.join(mocks.paseoHome, "fork-daemon"), { recursive: true });
+  writeFileSync(path.join(mocks.paseoHome, "fork-daemon", "launch"), "#!/bin/sh\nexit 0\n", {
+    mode: 0o755,
+  });
+  const lock = {
+    pid: process.ppid,
+    startedAt: new Date().toISOString(),
+    hostname: hostname(),
+    uid: process.getuid?.() ?? 0,
+    listen: "127.0.0.1:6799",
+    desktopManaged: daemon.desktopManaged,
+  };
+  writeFileSync(path.join(mocks.paseoHome, "paseo.pid"), JSON.stringify(lock));
+  mocks.runExternalCliJsonCommand.mockReset();
+  mocks.runExternalCliJsonCommand.mockImplementation(async (args: string[]) => {
+    if (args[1] !== "status") throw new Error("The launcher's daemon was asked to stop");
+    return { ...lock, ...daemon, serverId: "srv_mac", localDaemon: "running", hostname: "mac" };
+  });
+}
+
 describe("daemon-manager commands", () => {
   let fixtureRoot: string;
   let originalPaseoHome: string | undefined;
@@ -143,6 +173,23 @@ describe("daemon-manager commands", () => {
       process.env.PASEO_HOME = originalPaseoHome;
     }
     rmSync(fixtureRoot, { recursive: true, force: true });
+  });
+
+  it("rule: opening the app never stops a daemon my own launcher runs, whatever its version", async () => {
+    const part = integer({ min: 0, max: 30 });
+    const daemon = record({
+      daemonVersion: tuple(part, part, part).map((parts) => parts.join(".")),
+      desktopManaged: boolean(),
+    });
+    await assertProperty(
+      asyncProperty(daemon, async (running) => {
+        runLaunchedDaemon(running);
+        const status = await createDaemonCommandHandlers().start_desktop_daemon().catch(String);
+        const asked = mocks.runExternalCliJsonCommand.mock.calls.flat(2);
+        expect(asked).not.toContain("stop");
+        expect(status).toMatchObject({ status: "running", version: running.daemonVersion });
+      }),
+    );
   });
 
   it("returns the Electron main-process log tail from electron-log", () => {

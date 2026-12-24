@@ -1,5 +1,13 @@
 import { EventEmitter } from "node:events";
 import { readFileSync } from "node:fs";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  integer,
+  record as recordOf,
+} from "fast-check";
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -23,6 +31,7 @@ import {
 import type { WebSocketLike } from "./daemon-client-transport-types";
 import { createWebSocketTransportFactory } from "./daemon-client-websocket-transport";
 import { createHostChannelTransport } from "./hosts/index.js";
+import { createPaseoApi } from "./index.js";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
 import { ChunkedTransport } from "@getpaseo/protocol/chunked-transport";
 import { BROWSER_AUTOMATION_COMMAND_NAMES } from "@getpaseo/protocol/browser-automation/rpc-schemas";
@@ -4201,7 +4210,7 @@ class SlowLinkSocket extends EventEmitter {
   }
 }
 
-async function startUploadOverSlowLink(): Promise<{
+async function startUploadOverSlowLink(bytes = 6 * 1024 * 1024): Promise<{
   client: DaemonClient;
   socket: SlowLinkSocket;
 }> {
@@ -4218,9 +4227,73 @@ async function startUploadOverSlowLink(): Promise<{
   socket.open();
   await connection;
   // Six MiB at 100 KiB/s: about a minute on the wire, past two missed 15 s ping windows.
-  void client.sendAgentMessage("agent_slow_link", "x".repeat(6 * 1024 * 1024)).catch(() => {});
+  void client.sendAgentMessage("agent_slow_link", "x".repeat(bytes)).catch(() => {});
   return { client, socket };
 }
+
+test("rule: a big message goes out whole over a slow link, however long it takes to leave", async () => {
+  useHeartbeatClock();
+  // Below 64 KiB/s the last MiB, which the socket no longer reports on, outlasts two pings.
+  const stretch = recordOf({
+    seconds: integer({ min: 1, max: 30 }),
+    kibPerSecond: integer({ min: 64, max: 128 }),
+    // A phone that loses its signal for a moment sends nothing.
+    pauseSeconds: integer({ min: 0, max: 8 }),
+  });
+  await assertProperty(
+    asyncProperty(array(stretch, { minLength: 1, maxLength: 3 }), async (stretches) => {
+      const kib = stretches.reduce((sum, part) => sum + part.seconds * part.kibPerSecond, 0);
+      const { client, socket } = await startUploadOverSlowLink(kib * 1024);
+      for (const { seconds, kibPerSecond, pauseSeconds } of stretches) {
+        socket.bytesPerSecond = kibPerSecond * 1024;
+        await vi.advanceTimersByTimeAsync(seconds * 1_000);
+        socket.bytesPerSecond = 0;
+        await vi.advanceTimersByTimeAsync(pauseSeconds * 1_000);
+      }
+      expect(socket.closes).toEqual([]);
+      expect(client.getConnectionState()).toEqual({ status: "connected" });
+      await client.close();
+    }),
+    { numRuns: 30 },
+  );
+});
+
+test("rule: a message with pictures is not called failed before a slow link could deliver it", async () => {
+  useHeartbeatClock();
+  const pictures = array(integer({ min: 1, max: 1_000_000 }), { maxLength: 3 });
+  await assertProperty(
+    asyncProperty(pictures, boolean(), async (sizes, startsChat) => {
+      const mock = createMockTransport();
+      const client = new DaemonClient({
+        url: "ws://test",
+        clientId: "clsk_unit_test",
+        logger: noopLogger,
+        reconnect: { enabled: false },
+        livenessHeartbeat: false,
+        transportFactory: () => mock.transport,
+      });
+      const connecting = client.connect();
+      mock.triggerOpen();
+      await connecting;
+      const images = sizes.map((size) => ({ data: "a".repeat(size), mimeType: "image/jpeg" }));
+      const sent = startsChat
+        ? client.createAgent({ provider: "codex", cwd: "/repo", initialPrompt: "look", images })
+        : client.sendAgentMessage("agent-1", "look", { images });
+      let failed = false;
+      void sent.catch(() => (failed = true));
+
+      // 1 Mbit/s is slow; without pictures the host still gets this long to answer.
+      const deliveryMs = (sizes.reduce((sum, size) => sum + size, 0) * 8) / 1_000;
+      const answerMs = startsChat ? 60_000 : 150_000;
+      await vi.advanceTimersByTimeAsync(deliveryMs + answerMs - 2);
+      expect(failed).toBe(false);
+      // A message nobody answers still ends as failed.
+      await vi.advanceTimersByTimeAsync(4);
+      expect(failed).toBe(true);
+      await client.close();
+    }),
+  );
+});
 
 test("stays online while an upload drains for longer than two ping windows", async () => {
   useHeartbeatClock();
@@ -11540,6 +11613,137 @@ function serveProtectedDaemon(
     }
   })();
 }
+
+/** Makes the client's side of a link slow: one frame after the other, `bytesPerSecond` in all. */
+function slowUplink(base: DaemonTransport, bytesPerSecond: () => number): DaemonTransport {
+  const waiting: Array<{ data: Parameters<DaemonTransport["send"]>[0]; bytesLeft: number }> = [];
+  const progress = new Set<() => void>();
+  const network = setInterval(() => {
+    let room = bytesPerSecond();
+    if (room === 0 || waiting.length === 0) return;
+    while (room > 0 && waiting.length > 0) {
+      const leaving = Math.min(room, waiting[0].bytesLeft);
+      room -= leaving;
+      waiting[0].bytesLeft -= leaving;
+      if (waiting[0].bytesLeft === 0) void base.send(waiting.shift()!.data);
+    }
+    for (const handler of progress) handler();
+  }, 1_000);
+  return {
+    ...base,
+    send: (data) => {
+      const bytesLeft = typeof data === "string" ? data.length : data.byteLength;
+      waiting.push({ data, bytesLeft });
+    },
+    close: (...args) => {
+      clearInterval(network);
+      base.close(...args);
+    },
+    onSendProgress: (handler) => {
+      progress.add(handler);
+      return () => progress.delete(handler);
+    },
+  };
+}
+
+test("rule: a big message goes out whole over a slow link through the relay too", async () => {
+  useHeartbeatClock();
+  const keys = generateKeyPair();
+  const seconds = integer({ min: 1, max: 120 });
+  await assertProperty(
+    asyncProperty(seconds, async (secondsToLeave) => {
+      let bytesPerSecond = 1_000_000;
+      let link: ReturnType<typeof createRelayLink> | null = null;
+      const client = new DaemonClient({
+        url: "ws://relay.test/ws?role=client&serverId=srv_test&v=2",
+        clientId: "clsk_slow_relay",
+        logger: noopLogger,
+        e2ee: { enabled: true, daemonPublicKeyB64: exportPublicKey(keys.publicKey) },
+        reconnect: { enabled: false },
+        transportFactory: () => {
+          link = createRelayLink();
+          const { wire, transport, open } = link;
+          const opened = createDaemonChannel(wire, keys, {
+            onmessage: async (data) => {
+              const { type } = JSON.parse(String(data)) as { type?: string };
+              const channel = await opened;
+              if (type === "hello") {
+                void channel.send(serverInfoFrame({ ownedSubscriptions: true }));
+              }
+              if (type === "ping") void channel.send(JSON.stringify({ type: "pong" }));
+            },
+          });
+          setTimeout(open, 0);
+          return slowUplink(transport, () => bytesPerSecond);
+        },
+      });
+      const connecting = client.connect();
+      // The client loads its encryption when it first needs it, and that takes real time.
+      await vi.dynamicImportSettled();
+      await vi.advanceTimersByTimeAsync(5_000);
+      await connecting;
+
+      bytesPerSecond = 100;
+      const message = "x".repeat(secondsToLeave * bytesPerSecond);
+      void client.sendAgentMessage("agent-1", message).catch(() => {});
+      await vi.advanceTimersByTimeAsync(secondsToLeave * 1_000);
+      expect(link!.isClosed()).toBe(false);
+      expect(client.getConnectionState()).toEqual({ status: "connected" });
+      await client.close();
+    }),
+    { numRuns: 30 },
+  );
+});
+
+test("rule: the way to a chat on another machine stays open while a big message crawls there", async () => {
+  useHeartbeatClock();
+  await assertProperty(
+    asyncProperty(integer({ min: 1, max: 600 }), async (secondsOnTheWay) => {
+      const mock = createMockTransport();
+      const { transport } = mock;
+      const send = transport.send.bind(transport);
+      let isRouteOpen = false;
+      transport.send = (data) => {
+        void send(data);
+        const { message } = JSON.parse(String(data)) as {
+          message?: { type: string; requestId: string; routeId: string; data: string };
+        };
+        if (message?.type === "hosts.route.open.request") {
+          isRouteOpen = true;
+          const payload = { requestId: message.requestId, routeId: "route-1" };
+          mock.triggerMessage(wrapSessionMessage({ type: "hosts.route.open.response", payload }));
+        }
+        if (message?.type === "hosts.route.close.request") isRouteOpen = false;
+        // Behind the big message, nothing but the first greeting reaches the other machine.
+        if (message?.type !== "hosts.route.frame.request" || !message.data.includes("hello"))
+          return;
+        const payload = {
+          subscriptionId: message.routeId,
+          data: serverInfoFrame({ ownedSubscriptions: true }),
+          binary: false,
+        };
+        mock.triggerMessage(wrapSessionMessage({ type: "hosts.route.frame", payload }));
+      };
+      const origin = new DaemonClient({
+        url: "ws://origin",
+        clientId: "clsk_unit_test",
+        logger: noopLogger,
+        reconnect: { enabled: false },
+        transportFactory: () => transport,
+      });
+      const connecting = origin.connect();
+      mock.triggerOpen({ features: { ownedSubscriptions: true, connectedHosts: true } });
+      await connecting;
+      const machine = await createPaseoApi(origin).hosts.client("srv_far");
+
+      await vi.advanceTimersByTimeAsync(secondsOnTheWay * 1_000);
+      expect(isRouteOpen).toBe(true);
+      await machine.dispose();
+      expect(isRouteOpen).toBe(false);
+      await origin.close();
+    }),
+  );
+});
 
 test("connects in legacy mode to a daemon that only speaks the legacy construction", async () => {
   const keys = generateKeyPair();

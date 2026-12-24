@@ -11,6 +11,13 @@ import {
   writeFileSync,
 } from "node:fs";
 
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  shuffledSubarray,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { getCheckoutStatus } from "../../../utils/checkout-git.js";
@@ -148,6 +155,52 @@ beforeEach(async () => {
 
 afterEach(() => {
   rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("rule: every worktree of a repo I add joins that repo's one project, at the same folder in it", async () => {
+  const folder = constantFrom("packages", "app", "src", "my app");
+  // Worktrees sit next to the repo, inside it, or anywhere else.
+  const roots = ["repo", "repo-fix", "repo/.worktrees/fix", "elsewhere/fix"];
+  let run = 0;
+  await assertProperty(
+    asyncProperty(
+      array(folder, { maxLength: 3 }),
+      shuffledSubarray(roots, { minLength: 1 }),
+      async (inside, added) => {
+        const home = path.join(tmpDir, `run-${(run += 1)}`);
+        const registry = new FileBackedProjectRegistry(path.join(home, "projects.json"), logger);
+        await registry.initialize();
+        const checkoutOf = (cwd: string) =>
+          roots
+            .map((root) => path.join(home, root))
+            .filter((root) => cwd === root || cwd.startsWith(`${root}${path.sep}`))
+            .sort((a, b) => b.length - a.length)[0];
+        const service = createWorkspaceProvisioningService({
+          unarchiveWorkspaceAgents: async () => {},
+          workspaceRegistry,
+          projectRegistry: registry,
+          workspaceGitService: createNoopWorkspaceGitService({
+            getCheckout: async (cwd) => ({
+              cwd,
+              isGit: true,
+              currentBranch: "main",
+              remoteUrl: null,
+              worktreeRoot: checkoutOf(cwd),
+              isPaseoOwnedWorktree: false,
+              mainRepoRoot: path.join(home, "repo"),
+            }),
+          }),
+          isDirectory,
+          logger,
+        });
+        for (const root of added) {
+          await service.findOrCreateProjectForDirectory(path.join(home, root, ...inside));
+        }
+        const projects = (await registry.list()).map(({ rootPath }) => rootPath);
+        expect(projects).toEqual([path.join(home, "repo", ...inside)]);
+      },
+    ),
+  );
 });
 
 test("a workspace created during a base change records the new base", async () => {
