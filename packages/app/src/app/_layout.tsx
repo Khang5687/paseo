@@ -33,6 +33,7 @@ import { PortalProvider } from "@gorhom/portal";
 import { LucideProvider } from "lucide-react-native/context";
 import { useNavigationContainerRef, useRouter } from "expo-router";
 import {
+  startTransition,
   createContext,
   type ReactNode,
   useCallback,
@@ -505,7 +506,9 @@ function useIsFirstScreenDone(): boolean {
     const done = () => {
       if (!isGone) setIsDone(true);
     };
-    void whenLaunchDone().then(() => setTimeout(done, CLOSED_DRAWER_DELAY_MS));
+    // A transition, so what the host answers meanwhile is drawn first.
+    const doneInBackground = () => startTransition(done);
+    void whenLaunchDone().then(() => setTimeout(doneInBackground, CLOSED_DRAWER_DELAY_MS));
     const unsubscribe = subscribeNativeUserActivity(done);
     return () => {
       isGone = true;
