@@ -3546,6 +3546,9 @@ export const AgentProviderSwitchRequestSchema = z.object({
   messageId: z.string().min(1),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
+  // The `[Image #N]` and `[File #N]` numbers in the text. An older host ignores them and numbers
+  // the pictures by their order.
+  attachmentRefs: z.array(InlineAttachmentRefSchema).optional(),
   // Switch when the running turn ends instead of now. Hosts before `features.agentMessageQueue`
   // ignore it and refuse a running agent, so check the feature before sending it.
   activeTurnBehavior: z.literal("queue").optional(),
