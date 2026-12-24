@@ -5,6 +5,8 @@
     "packages/app/src/questions/question-lines.test.ts",
     "packages/app/src/runtime/replica-cache/index.test.ts",
     "packages/server/src/server/agent/question-elsewhere.test.ts",
+    "packages/server/src/server/agent/stored-record-restore.test.ts",
+    "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts",
     "packages/server/src/server/websocket-server.notifications.test.ts"
   ],
   "e2e": ["packages/app/e2e/browser/question-asked-elsewhere.spec.ts"]
