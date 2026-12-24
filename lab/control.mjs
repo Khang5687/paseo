@@ -68,7 +68,18 @@ async function type(words) {
   const [x, y] = input.box;
   shell(`input tap ${Math.round((x + 60) * dp)} ${Math.round((y + 24) * dp)}`);
   await sleep(2500);
+  // A draft from the size before.
+  shell("input keycombination 113 29");
+  shell("input keyevent 67");
   shell(`input text ${words.replaceAll("_", "%s")}`);
+}
+/** The pick stays from one screen to the next, and then there is nothing to press. */
+const pick = () => press("open-question-Q901-pick", 6).catch(() => {});
+/** Presses the first view whose test ID matches. */
+async function pressLike(pattern) {
+  const [found] = await ask("boxes", { pattern });
+  if (!found) throw new Error(`nothing called ${pattern}`);
+  await press(found.id);
 }
 /** Texts squeezed to a few letters a line, and texts that start on the screen and end off it. */
 function faults(texts, width) {
@@ -91,7 +102,7 @@ const SCREENS = {
   "needs-you": () => ask("route", { path: "/needs-you" }),
   "needs-you-picked": async () => {
     await ask("route", { path: "/needs-you" });
-    await press("open-question-Q901-pick");
+    await pick();
   },
   "needs-you-end": async () => {
     await ask("route", { path: "/needs-you" });
@@ -107,7 +118,7 @@ const SCREENS = {
   },
   "board-picked": async () => {
     await ask("route", { path: "/needs-you" });
-    await press("open-question-Q901-pick");
+    await pick();
     await ask("route", { path: "/board" });
     await sleep(12_000);
   },
@@ -133,7 +144,7 @@ const SCREENS = {
   "questions-picked": async () => {
     await chat("Login page");
     await press("open-questions-pill");
-    await press("open-question-Q901-pick");
+    await pick();
   },
   sidebar: async () => {
     await chat("School manager");
@@ -144,6 +155,24 @@ const SCREENS = {
   "settings-general": () => ask("route", { path: "/settings/general" }),
   "settings-appearance": () => ask("route", { path: "/settings/appearance" }),
   "settings-notifications": () => ask("route", { path: "/settings/notifications" }),
+};
+// Last, because they take the command off the School manager's to-do.
+const SKIP = "^needs-you-todo-skip-t";
+const SKIP_SCREENS = {
+  skipped: async () => {
+    await ask("route", { path: "/needs-you" });
+    await sleep(3000);
+    if ((await ask("texts")).some(({ words }) => words.startsWith("Skipped C21"))) return;
+    await pressLike(SKIP);
+    await press("needs-you-todo-skip-panel-send");
+    await sleep(6000);
+  },
+  "skip-again": async () => {
+    await ask("route", { path: "/needs-you" });
+    await sleep(3000);
+    await pressLike(SKIP);
+  },
+  "board-skipped": SCREENS["board-rows"],
 };
 // [width in dp, text size]; the picture is 1080 x 2376, as on the owner's OnePlus 12.
 const SIZES = [
@@ -162,11 +191,15 @@ for (const variant of variants) {
   let hasHost = false;
   // Before: big text only, that is where the faults are.
   const sizes = variant.startsWith("before") ? SIZES.slice(0, 2) : SIZES;
-  for (const [width, scale] of sizes) {
+  const passes = sizes.map((size) => [size, SCREENS]);
+  if (!variant.startsWith("before")) {
+    passes.push([SIZES[0], SKIP_SCREENS], [SIZES[3], SKIP_SCREENS]);
+  }
+  for (const [[width, scale], screens] of passes) {
     shell(`wm density ${Math.round((1080 / width) * 160)}`);
     shell(`settings put system font_scale ${scale}`);
     await sleep(2000);
-    for (const [screen, open] of Object.entries(SCREENS)) {
+    for (const [screen, open] of Object.entries(screens)) {
       const name = `${variant}-${width}${scale === 1 ? "" : `-text${scale}`}-${screen}`;
       try {
         await launch();
