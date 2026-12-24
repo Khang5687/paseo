@@ -445,12 +445,22 @@ in Settings, where Copy puts every number, the device and the layout on one line
 memory for the app's life.
 
 **The page.** `scene/runtime/`: `plan.js` (which building stands on which spot), `art.js` (the
-textures, painted on canvases), `street.js` (the street), `auto.js` and `entry.ts` (the bridge).
+textures, painted on canvases), `street.js` (the street), `glow.js` (the light of halos, beams and
+lamp cones), `auto.js` and `entry.ts` (the bridge).
 `three` is a dev dependency bundled by esbuild into the committed `runtime/html.gen.ts` (about
 650 KB, 180 KB gzipped). After any change in `runtime/`, `stats.ts`, `software-gpu.ts` or
 `street-model.ts`, run `npm run build:scene-runtime --workspace=@getpaseo/app`. On web and
 the desktop app the page is a sandboxed `srcdoc` iframe loaded through `import()`, so it stays out
 of the web entry chunk.
+
+In a fragment shader, round a kind that comes from a corner and clamp what goes into `pow()`: a GPU
+may hand over 1.0000001 for 1, and the bloom turns one "not a number" pixel into a dark square with
+the colour (0, 25, 34).
+
+After a size change the page stretches its last picture at once and draws the new size 140 ms after
+the last change. On a normal GPU nothing goes black (stretched within 16 ms, sharp after 144 to
+192 ms, RTX 3060). A software GPU needs one or two of its own frames first (0.7 to 1.4 s at 2 a
+second), which is what the iPad simulator shows.
 
 ## Keeping your place
 
@@ -553,7 +563,8 @@ on the page record as `screen_board`.
   shows), and the startup cases in `navigation/host-runtime-bootstrap.test.ts`. The street, in
   `scene/`: `street-model.test.ts` (0, 1, 15 and 100 projects against the board's counts, spots,
   seats, signs, what is sent), `street-crew.test.ts` (managers, subagents, drones),
-  `runtime/auto.test.ts` (Auto's moves on made-up devices), `runtime/messages.test.ts` (bad messages
+  `runtime/auto.test.ts` (Auto's moves on made-up devices), `runtime/glow.browser.test.ts` (beams and
+  lamp cones with corner values a hair off), `runtime/messages.test.ts` (bad messages
   from the page are ignored), `stats.test.ts` (fps, 1 % low, the screen's rate under a cap, touch
   p95), `host-model.test.ts` (warm and cold entries, a page that dies mid-entry or too often),
   `readout.test.ts` (the copied line).
