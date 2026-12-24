@@ -745,7 +745,7 @@ function RunControls({ runKey, record, client, lines, screen, secretInput }: Run
     if (client) pressCodeRunKey(client, record, "tab");
   }, [client, record]);
   const interrupt = useCallback(() => {
-    if (client) interruptCodeRun(client, runKey, record);
+    if (client) void interruptCodeRun(client, runKey, record);
   }, [client, record, runKey]);
   const answerYes = useCallback(() => answer("y"), [answer]);
   const answerNo = useCallback(() => answer("n"), [answer]);

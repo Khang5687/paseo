@@ -113,6 +113,11 @@ describe.runIf(process.platform === "linux")("a Run command in a real shell", ()
     expect(output).toMatchObject({ lines: ["first"], exitCode: 1 });
   });
 
+  it("reads as stopped when the shell is told to run nothing", async () => {
+    const { output } = await runInShell("(exit 130)");
+    expect(output).toMatchObject({ lines: [], exitCode: 130 });
+  });
+
   it("ends with 130 when Ctrl-C kills the command, and runs none of its later lines", async () => {
     const { output } = await runInShell("bash -c 'echo waiting; exec sleep 30'\necho too late", {
       at: "waiting",

@@ -115,6 +115,16 @@ export interface RunOutput {
   screen: boolean;
 }
 
+function startLinePattern(nonce: string): RegExp {
+  return new RegExp(`^\\[start (\\d+)\\] ${nonce}$`);
+}
+
+/** Whether the shell has read the whole typed command and begun to run it. */
+export function hasRunStarted(lines: readonly string[], nonce: string): boolean {
+  const startLine = startLinePattern(nonce);
+  return lines.some((line) => startLine.test(line));
+}
+
 /**
  * Reads a run's output from the terminal's captured text.
  *
@@ -131,7 +141,7 @@ export function readRunOutput(input: {
   settled: boolean;
 }): RunOutput {
   const { lines, nonce, complete, settled } = input;
-  const startLine = new RegExp(`^\\[start (\\d+)\\] ${nonce}$`);
+  const startLine = startLinePattern(nonce);
   const statusLine = new RegExp(`^\\[exit (\\d+) (\\d+)\\] ${nonce}$`);
   let echoEnd = -1;
   let statusIndex = -1;

@@ -1,5 +1,11 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { buildRunInput, createRunNonce, INTERRUPTED_EXIT_CODE, readRunOutput } from "./command";
+import {
+  buildRunInput,
+  createRunNonce,
+  hasRunStarted,
+  INTERRUPTED_EXIT_CODE,
+  readRunOutput,
+} from "./command";
 import { codeRunChatKey, fenceHashOfKey } from "./run-key";
 import { formatRunName, runTitle } from "./run-name";
 import { closeSpentRuns, spentRuns } from "./spent-runs";
@@ -95,9 +101,15 @@ export async function startCodeRun(input: {
       )
       .catch((error) => console.error("Unable to close finished run terminals", error));
   }
+  // Stopped while the shell still opened: his command never runs, and every device reads "Stopped".
+  const stopped = useCodeRunStore.getState().records[key]?.stopped === true;
   client.sendTerminalInput(terminalId, {
     type: "input",
-    data: buildRunInput(command, nonce, runTitle(command)),
+    data: buildRunInput(
+      stopped ? `(exit ${INTERRUPTED_EXIT_CODE})` : command,
+      nonce,
+      runTitle(command),
+    ),
   });
   setCodeRunLive(key, { kind: "output", lines: [] });
 }
@@ -178,7 +190,7 @@ export function observeCodeRun(input: {
   liveRestore: boolean;
   /**
    * Called once when this observation sees the run end, with the output it last read. `watched`:
-   * it saw the run going first, so the end is news.
+   * this app started the run or saw it going, so the end is news, however fast it came.
    */
   onFinish: (end: { exitCode: number; lines: readonly string[]; watched: boolean }) => void;
 }): () => void {
@@ -189,7 +201,7 @@ export function observeCodeRun(input: {
   let settleTimer: ReturnType<typeof setTimeout> | undefined;
   let capturing = false;
   let captureAgain = false;
-  let watched = false;
+  let watched = useCodeRunStore.getState().live[key] !== undefined;
 
   const subscription = client.observeTerminal(
     record.terminalId,
@@ -291,9 +303,39 @@ export function observeCodeRun(input: {
  * Ctrl-C, as if typed. A command may clean up first or go on, so the run ends only with its exit
  * line; until then the card says it is stopping and keeps its controls.
  */
-export function interruptCodeRun(client: CodeRunClient, key: string, record: CodeRunRecord): void {
-  client.sendTerminalInput(record.terminalId, { type: "input", data: "\u0003" });
+export async function interruptCodeRun(
+  client: CodeRunClient,
+  key: string,
+  record: CodeRunRecord,
+): Promise<void> {
   updateCodeRun(key, { stopped: true });
+  await waitForCommandStart(client, record).catch(console.error);
+  // Ended by itself, or closed, while this waited.
+  if (useCodeRunStore.getState().records[key]?.exitCode !== null) return;
+  client.sendTerminalInput(record.terminalId, { type: "input", data: "\u0003" });
+}
+
+/**
+ * A Ctrl-C that lands while the shell still reads the typed command drops it, wrapper and all, and
+ * then no exit line ever comes. So one pressed right after Run waits for the start line, and a
+ * moment more for the command's own process.
+ */
+async function waitForCommandStart(
+  client: CodeRunClient,
+  record: Pick<CodeRunRecord, "terminalId" | "nonce" | "startedAt">,
+): Promise<void> {
+  // An adopted run's start is on the host's clock, which may be ahead.
+  const deadline = Math.min(record.startedAt, Date.now()) + SCREEN_SETTLE_MS;
+  let started = false;
+  while (!started && Date.now() < deadline) {
+    const { lines } = await client.captureTerminal(record.terminalId, {
+      start: -CAPTURE_LINES,
+      stripAnsi: true,
+      joinWrapped: true,
+    });
+    started = hasRunStarted(lines, record.nonce);
+    await new Promise((resolve) => setTimeout(resolve, CAPTURE_COALESCE_MS));
+  }
 }
 
 /**

@@ -51,8 +51,8 @@ function recordingClient() {
 }
 
 /** A host with one terminal: `print` adds lines to its screen, as the shell or the command does. */
-function fakeHost() {
-  const lines = ["PROMPT>"];
+function fakeHost(screen: readonly string[] = ["PROMPT>"]) {
+  const lines = [...screen];
   const listeners = new Set<(event: { type: "output"; data: Uint8Array }) => void>();
   const sent: string[] = [];
   const created: string[] = [];
@@ -82,6 +82,17 @@ function fakeHost() {
     for (const listener of listeners) listener({ type: "output", data: new Uint8Array([1]) });
   };
   return { client, sent, created, print };
+}
+
+function startInput(client: CodeRunClient, key: string): Parameters<typeof startCodeRun>[0] {
+  const place = {
+    serverId: "host-a",
+    hostLabel: "omen",
+    cwd: "/repo",
+    workspaceId: "ws-1",
+    drawerAgentId: "agent-1",
+  } as unknown as Parameters<typeof startCodeRun>[0]["place"];
+  return { client, place, key, command: "npm test", shownTerminalId: null };
 }
 
 describe("a run's end", () => {
@@ -114,7 +125,11 @@ describe("a run's end", () => {
           };
           for (const step of steps) {
             if (step === "ctrl-c") {
-              interruptCodeRun(host.client, "run-1", useCodeRunStore.getState().records["run-1"]);
+              void interruptCodeRun(
+                host.client,
+                "run-1",
+                useCodeRunStore.getState().records["run-1"],
+              );
             } else {
               host.print("cleaning up");
             }
@@ -153,23 +168,60 @@ describe("a run's end", () => {
     });
   });
 
+  it("counts a run it started as watched, even when it ended before the first look", async () => {
+    const host = fakeHost();
+    const started = startCodeRun(startInput(host.client, "run-1"));
+    await vi.advanceTimersByTimeAsync(10);
+    await started;
+    const record = useCodeRunStore.getState().records["run-1"];
+    host.print(`[start 100] ${record.nonce}`, "ok", "", `[exit 0 100] ${record.nonce}`);
+    const onFinish = vi.fn();
+    observeCodeRun({ client: host.client, key: "run-1", record, liveRestore: false, onFinish });
+    await vi.advanceTimersByTimeAsync(200);
+    expect(onFinish).toHaveBeenCalledExactlyOnceWith({
+      exitCode: 0,
+      lines: ["ok"],
+      watched: true,
+    });
+  });
+
+  it("holds a Ctrl-C pressed right after Run until the command has started", async () => {
+    const host = fakeHost();
+    rememberCodeRun("run-1", { ...RECORD, startedAt: Date.now() });
+    void interruptCodeRun(host.client, "run-1", useCodeRunStore.getState().records["run-1"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(host.sent).toEqual([]);
+    expect(useCodeRunStore.getState().records["run-1"].stopped).toBe(true);
+    host.print(`[start 100] ${RECORD.nonce}`);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(host.sent).toEqual(["\u0003"]);
+  });
+
+  it("sends Ctrl-C after a while to a shell that never starts the command", async () => {
+    const host = fakeHost();
+    rememberCodeRun("run-1", { ...RECORD, startedAt: Date.now() });
+    void interruptCodeRun(host.client, "run-1", useCodeRunStore.getState().records["run-1"]);
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(host.sent).toEqual(["\u0003"]);
+  });
+
+  it("never types the command he stopped while the shell still opened", async () => {
+    const host = fakeHost([]);
+    const started = startCodeRun(startInput(host.client, "run-1"));
+    await vi.advanceTimersByTimeAsync(10);
+    void interruptCodeRun(host.client, "run-1", useCodeRunStore.getState().records["run-1"]);
+    host.print("PROMPT>");
+    await vi.advanceTimersByTimeAsync(10);
+    await started;
+    expect(host.sent).toHaveLength(1);
+    expect(host.sent[0]).toContain("\r(exit 130)\r");
+    expect(host.sent[0]).not.toContain("\rnpm test\r");
+  });
+
   it("opens a new terminal for a re-run, under a name other devices can read", async () => {
     const host = fakeHost();
     const key = codeRunKey("host-a", { agentId: "agent-1", messageKey: "msg-1" }, "h1");
-    const place = {
-      serverId: "host-a",
-      hostLabel: "omen",
-      cwd: "/repo",
-      workspaceId: "ws-1",
-      drawerAgentId: "agent-1",
-    } as unknown as Parameters<typeof startCodeRun>[0]["place"];
-    const input = {
-      client: host.client,
-      place,
-      key,
-      command: "npm test",
-      shownTerminalId: null,
-    };
+    const input = startInput(host.client, key);
     for (let count = 0; count < 2; count += 1) {
       const started = startCodeRun(input);
       await vi.advanceTimersByTimeAsync(10);
