@@ -10,6 +10,9 @@ import { createMessageCollector, type MessageCollector } from "../test-utils/mes
 // A to-do Run's result waits on the chat as a chip on every device and goes with the owner's
 // next message (owner decisions Q606, Q607).
 
+const ONE_PIXEL_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 let ctx: DaemonTestContext;
 let clientB: DaemonClient;
 let onB: MessageCollector;
@@ -332,4 +335,26 @@ test("the next message from any device carries every waiting result and clears t
   await ctx.client.sendMessage(agentId, "respond with exactly: again");
   await ctx.client.waitForFinish(agentId, 10000);
   expect((await userMessages(agentId)).at(-1)).toBe("respond with exactly: again");
+});
+
+test("a picture sent with waiting results leaves both readable in the chat", async () => {
+  const { agentId, todo } = await chatWithCommandTodo();
+  await ctx.client.reportAgentTodoRun({
+    agentId,
+    todoId: todo.id,
+    label: "C1",
+    exitCode: 0,
+    runId: "paseo-run-picture",
+    output: { lines: ["hi"] },
+  });
+
+  await ctx.client.sendMessage(agentId, "look at [Image #1]", {
+    images: [{ data: ONE_PIXEL_PNG, mimeType: "image/png" }],
+    attachmentRefs: [{ label: "Image #1", imageIndex: 0 }],
+  });
+  await ctx.client.waitForFinish(agentId, 10000);
+
+  const sent = splitTodoRunResults((await userMessages(agentId)).at(-1)!);
+  expect(sent.text).toBe("look at [Image #1]");
+  expect(sent.runs).toEqual([{ label: "C1", exitCode: 0, lines: ["hi"] }]);
 });

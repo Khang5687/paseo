@@ -88,14 +88,25 @@ export function splitRunResults(
   };
 }
 
-/** The same results added to a prompt already built from the owner's text. */
+/**
+ * The same results added to a prompt already built from the owner's text. They go in the block that
+ * holds the owner's words: blocks are joined with one line break in the chat's own copy of the
+ * message, and `splitTodoRunResults` needs the blank line.
+ */
 export function promptWithRunResults(
   prompt: AgentPromptInput,
   results: readonly AgentTodoRunResult[],
 ): AgentPromptInput {
   if (results.length === 0) return prompt;
   if (typeof prompt === "string") return withRunResults(prompt, results);
-  return [...prompt, { type: "text", text: withRunResults("", results) }];
+  // A text block with a mimeType is an attachment or a picture's label, not the owner's words.
+  const words = prompt.findIndex((block) => block.type === "text" && !("mimeType" in block));
+  if (words === -1) return [...prompt, { type: "text", text: withRunResults("", results) }];
+  return prompt.map((block, index) =>
+    index === words && block.type === "text"
+      ? { ...block, text: withRunResults(block.text, results) }
+      : block,
+  );
 }
 
 function oneLine(text: string): string {
