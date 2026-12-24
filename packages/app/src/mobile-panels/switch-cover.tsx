@@ -23,7 +23,6 @@ import Animated, {
 import { runOnUISync } from "react-native-worklets";
 import { NavigationContainerRefContext } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
-import { LoadingState } from "@/components/ui/loading-state";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { getFocusedWorkspaceSelection } from "@/navigation/workspace-route-navigation";
@@ -535,7 +534,9 @@ function SwitchDeck({
         style={[rnStyles.overlay, indicatorStyle]}
         collapsable={false}
       >
-        <LoadingState testID="workspace-switch-indicator" />
+        <View style={styles.still} testID="workspace-switch-indicator">
+          <View style={styles.stillRing} />
+        </View>
       </Animated.View>
     </View>
   );
@@ -549,6 +550,15 @@ const rnStyles = RNStyleSheet.create({
 });
 
 const styles = StyleSheet.create((theme) => ({
+  still: { flex: 1, alignItems: "center", justifyContent: "center" },
+  stillRing: {
+    width: 20,
+    height: 20,
+    borderRadius: 10,
+    borderWidth: 2,
+    borderColor: theme.colors.foregroundMuted,
+    opacity: 0.5,
+  },
   maskSurface: {
     flex: 1,
     backgroundColor: theme.colors.surface0,
