@@ -37,8 +37,9 @@ afterEach(async () => {
 
 const reportsSeen = () => prompts.filter((prompt) => prompt.includes("#1 is READY")).length;
 
-test("a script's message wakes an idle chat and waits in a paused one until the owner writes", async () => {
-  const { id } = await ctx.client.createAgent({ provider: "codex", cwd });
+test("a script's message wakes an idle chat and waits in one on hold until the owner writes", async () => {
+  // Pausing a main agent puts it on hold.
+  const { id } = await ctx.client.createAgent({ provider: "codex", cwd, labels: { role: "main" } });
 
   await ctx.client.sendAgentMessage(id, REPORT);
   await vi.waitFor(() => expect(reportsSeen()).toBe(1));
@@ -46,7 +47,7 @@ test("a script's message wakes an idle chat and waits in a paused one until the 
 
   await ctx.client.setAgentPaused(id, true);
   await ctx.client.sendAgentMessage(id, REPORT);
-  expect((await ctx.client.fetchAgent(id))?.agent.pausedAt).toBeDefined();
+  expect((await ctx.client.fetchAgent(id))?.agent.pausedBy).toBe(id);
   expect(reportsSeen()).toBe(1);
 
   await ctx.client.sendAgentMessage(id, "carry on");
