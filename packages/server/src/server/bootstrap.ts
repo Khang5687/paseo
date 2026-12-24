@@ -1782,6 +1782,8 @@ async function assemblePaseoDaemon({
             throw new Error(formatArchiveWarningsSummary(outcome.warnings));
           }
         },
+        isArchiving: (workspaceId) =>
+          workspaceArchiveOperations.getArchivingAt(workspaceId) !== null,
         publish: emitWorkspaceUpdatesExternal,
         logger,
       })
@@ -2773,6 +2775,7 @@ async function assemblePaseoDaemon({
               stopped: restartRecovery.crashStopped,
             });
             restartRecovery.resumePending();
+            await saveBeforeArchive?.resume();
             // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
             await agentSubscriptions.start();

@@ -14,6 +14,8 @@ interface FakeChat extends WorkspaceChat {
   provider?: string;
   /** Its answer to the fallback wake; undefined: it never answers. */
   answer?: string;
+  /** On hold: a message to it waits until its hold ends. */
+  held?: boolean;
 }
 
 const chat = (
@@ -27,6 +29,7 @@ const chat = (
   check,
   workspaceId: "ws1",
   parentId: null,
+  main: false,
   cwd: "/repo",
   reply: OPEN_REPLY,
   provider: "omp",
@@ -47,6 +50,7 @@ function setup(
   const prompted: string[] = [];
   const models: string[] = [];
   const archived: string[] = [];
+  const held = new Set(chats.filter((c) => c.held).map((c) => c.agentId));
   const service = new SaveBeforeArchive({
     listChats: async (workspaceId) => chats.filter((c) => c.workspaceId === workspaceId),
     readReply: async (agentId) => replies.get(agentId) ?? null,
@@ -71,6 +75,7 @@ function setup(
     },
     sendPrompt: async (agentId, text) => {
       expect(text.startsWith("Chat retire fallback (a job from")).toBe(true);
+      if (held.has(agentId)) await new Promise<never>(() => undefined);
       prompted.push(agentId);
     },
     waitForTurnEnd: (agentId, signal) => {
@@ -83,6 +88,21 @@ function setup(
       replies.set(agentId, answer);
       return Promise.resolve("idle");
     },
+    // Handovers: handover.test.ts.
+    handover: {
+      check: async () => null,
+      start: async () => ({ stage: "failed" }),
+      status: async () => ({ stage: "none" }),
+      cancel: async () => undefined,
+    },
+    handoverStore: { load: async () => [], save: async () => undefined },
+    listSubagents: async () => [],
+    pausedChat: async () => null,
+    endHold: async (agentId) => {
+      held.delete(agentId);
+    },
+    archiveChat: async () => undefined,
+    isArchiving: () => false,
     archive: async (workspaceId) => {
       archived.push(workspaceId);
     },
@@ -90,7 +110,7 @@ function setup(
     logger: pino({ level: "silent" }),
     timeoutMs: options.timeoutMs,
   });
-  return { service, checked, readerPrompts, prompted, models, archived };
+  return { service, checked, readerPrompts, prompted, models, archived, held };
 }
 
 const block = (agentId: string, sure: string, extra = "") =>
@@ -253,6 +273,27 @@ describe("SaveBeforeArchive", () => {
     await vi.waitFor(() => expect(archived).toEqual(["ws1"]));
     expect(prompted).toEqual([a]);
     expect(models).toEqual([`${a}:cheap`, `${a}:back`]);
+  });
+
+  test("a held chat with no transcript wakes for its save, and one it cannot save stays on hold", async () => {
+    const noTranscript = "needs-reader: no transcript: none";
+    const { service, prompted, archived, held } = setup(
+      [
+        chat("aaaa0001", "Held", noTranscript, { held: true, answer: block("aaaa0001", "yes") }),
+        chat("aaaa0002", "Held codex", noTranscript, {
+          workspaceId: "ws2",
+          held: true,
+          provider: "codex",
+        }),
+        chat("aaaa0003", "Held, sure", "sure", { workspaceId: "ws3", held: true }),
+      ],
+      { timeoutMs: 1_000 },
+    );
+    await service.start(["ws1", "ws2", "ws3"]);
+    await vi.waitFor(() => expect(service.state("ws2")?.status).toBe("failed"), 3_000);
+    await vi.waitFor(() => expect(archived.toSorted()).toEqual(["ws1", "ws3"]));
+    expect(prompted).toEqual(["aaaa0001"]);
+    expect([...held]).toEqual(["aaaa0002", "aaaa0003"]);
   });
 
   test("wakes at most 3 chats without a transcript per press, and never one without a cheap model", async () => {

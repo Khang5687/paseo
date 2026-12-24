@@ -38,6 +38,10 @@ switch, or `send_agent_message` with no source agent), or taps Resume. Then the 
 - Resume, or a message to the main agent, wakes the chats whose `pausedBy` names it. A message to one
   held subagent wakes that one.
 - A chat the owner starts himself is never held at birth, even with a parent label.
+- Archiving the held main agent wakes the chats that carry its mark and stay open, such as a subagent
+  that moved to another chat. Nothing else would wake them. One archived together with it keeps the
+  mark, so Undo brings the whole hold back.
+- [Handing over](save-before-archive.md#the-handover) a held main agent resumes it first.
 
 The cascade runs after the main agent's own change is saved, so a subagent that is slow to start
 delays nobody. Each step reads the main agent again: a Resume that overtakes a hold wins.
@@ -77,7 +81,8 @@ an older host pauses that one chat only, so its main agents still read Pause aft
 ## Check route
 
 Tests: `packages/server/src/server/daemon-e2e/chat-hold.e2e.test.ts` (the tree, one paused before,
-restart, one subagent woken, a subagent started in the last turn, silence),
+restart, one subagent woken, a subagent started in the last turn, silence, an archive and its Undo),
+`agent/chat-pause.test.ts` (a chat archived while its wake waits),
 `schedule/service.test.ts` ("while its chat is paused"), the paused chat case in
 `agent/agent-messages/delivery.test.ts`, `packages/app/src/needs-you/model.test.ts`,
 `packages/app/src/utils/workspace-agent-activity.test.ts`.

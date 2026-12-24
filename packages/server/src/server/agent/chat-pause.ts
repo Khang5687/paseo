@@ -19,6 +19,7 @@ export interface PausableChat extends ChatPause {
 export type PauseChange = (current: PausableChat) => ChatPause | null;
 
 export interface ChatPauseHost {
+  /** Null for an unknown chat, and for an archived one: it holds nothing and wakes for nothing. */
   read(agentId: string): Promise<PausableChat | null>;
   /** Every chat that is not archived. */
   list(): Promise<PausableChat[]>;
@@ -51,6 +52,14 @@ export class ChatPauses {
       this.host.inBackground(paused ? this.holdSubagents(agentId) : this.wakeSubagents(agentId));
     }
     return changed;
+  }
+
+  /**
+   * The chat was archived, and its own subagents with it. What it held and is still open wakes:
+   * nothing else would ever wake it.
+   */
+  holderArchived(agentId: string): void {
+    this.host.inBackground(this.wakeSubagents(agentId));
   }
 
   /**
@@ -96,6 +105,8 @@ export class ChatPauses {
   }
 
   private async wakeOne(agentId: string, rootId: string): Promise<void> {
+    // Archived together with its holder: it keeps the mark, so Undo brings the whole hold back.
+    if (!(await this.host.read(agentId))) return;
     await this.host.write(agentId, (current) => (current.pausedBy === rootId ? {} : null));
   }
 

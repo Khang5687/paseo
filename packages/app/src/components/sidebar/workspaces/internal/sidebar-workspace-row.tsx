@@ -216,8 +216,9 @@ function SidebarWorkspaceRowBound({
     workspaceId: workspace.workspaceId,
   });
 
+  // After a failed handover the archive asks again, so it is not "now".
   const archiveLabel =
-    workspace.archiveSaveStatus === "failed"
+    workspace.archiveSaveStatus === "failed" && workspace.archiveHandoverDone == null
       ? t("saveBeforeArchive.archiveNow")
       : t("sidebar.workspace.actions.archive");
   const menuActions = useMemo<SidebarWorkspaceMenuActions>(
