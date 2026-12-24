@@ -301,8 +301,9 @@ ticks a row off. Skip shows on rows that name a command and opens its reasons [i
 row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card (`BoardRunCard`), in the answer box or in the big area; its output
-streams there. A clean run ticks the item off on every device and the round comes back. A run that
-ended with another exit code shows "C35 ran, exit 1" in red on the row until it runs clean or Done.
+streams there. A clean run ticks the item off on every device, and its view stays open with the
+output until you leave it (`shownTodoRun`). A run that ended with another exit code shows
+"C35 ran, exit 1" in red on the row until it runs clean or Done.
 
 ## The new-ask alert
 

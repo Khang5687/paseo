@@ -212,7 +212,7 @@ export function ScriptLogView({
     <View style={phone ? styles.logViewPhone : styles.logView} testID="board-script-log">
       <BigViewHead title={t("board.scriptLog")} onClose={onClose} />
       <View style={styles.logHead}>
-        <Text style={styles.titleLarge} numberOfLines={2}>
+        <Text style={[styles.title, styles.titleLarge]} numberOfLines={2}>
           {item.description ?? ""}
         </Text>
         <View style={styles.barRow}>
@@ -227,7 +227,7 @@ export function ScriptLogView({
               />
             </View>
           )}
-          <Text style={styles.labelLarge}>{progress.label}</Text>
+          <Text style={[styles.label, styles.labelLarge]}>{progress.label}</Text>
           <View style={styles.window}>
             <MinutesText since={startedAt.getTime()} style={styles.elapsed} />
           </View>

@@ -1,0 +1,24 @@
+{
+  "pr": 502,
+  "title": "fix(app): terminal runs show on every device, stop for real, and clean up after themselves",
+  "tests": [
+    "packages/app/src/code-run/command.test.ts",
+    "packages/app/src/code-run/host-runs.test.ts",
+    "packages/app/src/code-run/runner.test.ts",
+    "packages/app/src/code-run/shell.test.ts",
+    "packages/app/src/code-run/spent-runs.test.ts",
+    "packages/app/src/control-board/script-log.browser.test.tsx",
+    "packages/app/src/control-board/todos.test.ts",
+    "packages/app/src/needs-you/todo-runs.test.ts",
+    "packages/app/src/screens/workspace/workspace-tab-menu.test.ts",
+    "packages/app/src/terminal-drawer/drawer-header.browser.test.tsx",
+    "packages/app/src/terminal-drawer/model.test.ts",
+    "packages/app/src/terminal-drawer/pick-chat.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}

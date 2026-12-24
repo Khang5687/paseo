@@ -238,6 +238,82 @@ test("answers a yes/no prompt with a chip", async ({ page }) => {
   }
 });
 
+test("a run shows on another device, stops when the job ends, and X asks first", async ({
+  page,
+}) => {
+  const cleaning = `bash -c 'trap "echo cleaning; sleep 5; echo clean; exit 3" INT; echo working; sleep 300 & wait'`;
+  const agent = await openCommandsChat(page, "run-devices-", [
+    "```bash",
+    cleaning,
+    "```",
+    "",
+    "```bash",
+    "sleep 300",
+    "```",
+  ]);
+  const other = await page.context().newPage();
+  try {
+    await other.setViewportSize(PHONE);
+    await openAgentRoute(other, agent);
+    await expect(other.getByTestId("code-block-run")).toHaveCount(2);
+
+    const mine = await runNext(page, 0, "click");
+    await expect(mine.getByTestId("code-run-output")).toContainText("working", { timeout: 20_000 });
+    const theirs = other.getByTestId("code-run-card").first();
+    await expect(theirs.getByTestId("code-run-output")).toContainText("working", {
+      timeout: 20_000,
+    });
+
+    // The other device stops it. It still cleans up, so no device calls it over yet.
+    await theirs.getByTestId("code-run-stop").click();
+    await expect(theirs.getByText("Stopping…")).toBeVisible();
+    await expect(theirs.getByTestId("code-run-output")).toContainText("cleaning");
+    await shot(other, "code-run-stopping-390");
+    for (const card of [mine, theirs]) {
+      await expect(card.getByText(/exit 3/)).toBeVisible({ timeout: 20_000 });
+      await expect(card.getByTestId("code-run-output")).toContainText("clean");
+    }
+
+    const sleeping = await runNext(page, 1, "click");
+    await expect(sleeping.getByTestId("code-run-stop")).toBeVisible({ timeout: 20_000 });
+    const asked: string[] = [];
+    page.once("dialog", (dialog) => {
+      asked.push(dialog.message());
+      void dialog.dismiss();
+    });
+    await sleeping.getByTestId("code-run-close").click();
+    expect(asked[0]).toContain("It is still running");
+    await expect(sleeping.getByTestId("code-run-stop")).toBeVisible();
+    page.once("dialog", (dialog) => void dialog.accept());
+    await sleeping.getByTestId("code-run-close").click();
+    await expect(page.getByTestId("code-run-card")).toHaveCount(1);
+  } finally {
+    await other.close();
+    await agent.cleanup();
+  }
+});
+
+test("a run's terminal is clean, and goes back into the chat after a pop-out", async ({ page }) => {
+  const agent = await openCommandsChat(page, "run-pop-out-", ["```bash", "echo hello-run", "```"]);
+  try {
+    const card = await runNext(page, 0, "click");
+    await expect(card.getByText(/Done · exit 0/)).toBeVisible({ timeout: 20_000 });
+    await card.getByTestId("code-run-open-terminal").click();
+    const drawer = page.getByTestId("terminal-drawer-pop-out");
+    await expect(drawer).toBeVisible({ timeout: 20_000 });
+    await page.screenshot({ path: test.info().outputPath("code-run-clean-terminal-390.png") });
+
+    await drawer.click();
+    await page.getByTestId("workspace-tab-switcher-trigger").click();
+    await page.locator('[data-testid^="workspace-tab-menu-terminal"]:visible').first().click();
+    await page.locator('[data-testid$="-move-into-chat"]:visible').click();
+    await expect(drawer).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByTestId("workspace-tab-switcher-trigger")).toContainText("1");
+  } finally {
+    await agent.cleanup();
+  }
+});
+
 test("shows a full-screen program's screen and its prompt", async ({ page }) => {
   const agent = await openSeededChat(page);
   try {

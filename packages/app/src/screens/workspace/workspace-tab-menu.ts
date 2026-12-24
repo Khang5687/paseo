@@ -1,4 +1,5 @@
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import type { MoveIntoChatAction } from "@/terminal-drawer/move-into-chat";
 import { i18n } from "@/i18n/i18next";
 import { encodeFilePathForPathSegment, encodeWorkspaceIdForPathSegment } from "@/utils/host-routes";
 import { buildDeterministicWorkspaceTabId } from "@/workspace-tabs/identity";
@@ -50,6 +51,7 @@ export type WorkspaceTabMenuEntry =
         | "arrow-right-to-line"
         | "copy-x"
         | "pencil"
+        | "message-square"
         | "archive"
         | "x";
       hint?: string;
@@ -83,6 +85,8 @@ interface BuildWorkspaceTabMenuEntriesInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
+  /** A terminal tab whose chat is known. */
+  moveIntoChat?: MoveIntoChatAction | null;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
@@ -101,6 +105,7 @@ interface BuildWorkspaceDesktopTabActionsInput {
   onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCopyAgentId: (agentId: string) => Promise<void> | void;
   onCopyTerminalId: (terminalId: string) => Promise<void> | void;
+  moveIntoChat?: MoveIntoChatAction | null;
   onReloadAgent: (agentId: string) => Promise<void> | void;
   onRenameTab: (tab: WorkspaceTabDescriptor) => void;
   onCloseTab: (tabId: string) => Promise<void> | void;
@@ -190,6 +195,7 @@ export function buildWorkspaceTabMenuEntries(
     onCopyResumeCommand,
     onCopyAgentId,
     onCopyTerminalId,
+    moveIntoChat,
     onReloadAgent,
     onRenameTab,
     onCloseTab,
@@ -241,6 +247,16 @@ export function buildWorkspaceTabMenuEntries(
         void onCopyTerminalId(terminalId);
       },
     });
+    if (moveIntoChat) {
+      entries.push({
+        kind: "item",
+        key: "move-into-chat",
+        label: moveIntoChat.label,
+        icon: "message-square",
+        testID: `${menuTestIDBase}-move-into-chat`,
+        onSelect: moveIntoChat.onSelect,
+      });
+    }
   }
 
   if (tab.target.kind === "file") {
@@ -342,6 +358,7 @@ export function buildWorkspaceDesktopTabActions(
       onCopyResumeCommand: input.onCopyResumeCommand,
       onCopyAgentId: input.onCopyAgentId,
       onCopyTerminalId: input.onCopyTerminalId,
+      moveIntoChat: input.moveIntoChat,
       onReloadAgent: input.onReloadAgent,
       onRenameTab: input.onRenameTab,
       onCloseTab: input.onCloseTab,

@@ -438,21 +438,25 @@ test.describe("Rewind sheet", () => {
       await expectComposerVisible(page);
 
       const cases = [
-        { label: "with text", prompt: "Review these attachments", expectedCount: 1 },
-        { label: "attachments only", prompt: "", expectedCount: 2 },
+        // Two names: a second file with the same name gets a number, so the pills stay apart.
+        {
+          label: "with text",
+          prompt: "Review these attachments",
+          fileName: "notes.txt",
+          expectedCount: 1,
+        },
+        { label: "attachments only", prompt: "", fileName: "summary.txt", expectedCount: 2 },
       ];
-      for (const { label, prompt, expectedCount } of cases) {
+      for (const { label, prompt, fileName, expectedCount } of cases) {
         await test.step(`restores images and files after rewind (${label})`, async () => {
           await attachComposerTestImage(page);
           await attachFileFromMenu(page, {
-            name: "notes.txt",
+            name: fileName,
             mimeType: "text/plain",
             buffer: Buffer.from("Review notes"),
           });
           await expect(page.getByTestId("composer-image-attachment-pill")).toBeVisible();
-          await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(
-            "notes.txt",
-          );
+          await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(fileName);
           await fillComposerDraft(page, prompt);
           await page.getByRole("button", { name: "Send message", exact: true }).click();
           await expectUserMessageCount(page, expectedCount);
@@ -461,20 +465,18 @@ test.describe("Rewind sheet", () => {
           await expectAcceptedImage(page, session, expectedCount);
 
           const sentMessage = page.getByTestId("user-message").last();
-          await sentMessage.getByText("notes.txt", { exact: true }).hover();
+          await sentMessage.getByText(fileName, { exact: true }).hover();
           await sentMessage.getByTestId("rewind-menu-trigger").click();
           await selectRewindOption(page, "Remove the messages from here on");
           await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
           await expectUserMessageCount(page, expectedCount - 1);
           await expectComposerText(page, prompt);
           await expect(page.getByTestId("composer-image-attachment-pill")).toBeVisible();
-          await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(
-            "notes.txt",
-          );
+          await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(fileName);
 
           await page.getByRole("button", { name: "Send message", exact: true }).click();
           await expectUserMessageCount(page, expectedCount);
-          await expect(page.getByTestId("user-message").last()).toContainText("notes.txt");
+          await expect(page.getByTestId("user-message").last()).toContainText(fileName);
           await expect(
             page
               .getByTestId("user-message")
@@ -615,7 +617,8 @@ test.describe("Rewind sheet", () => {
       await expect(earlierRewind).toBeEnabled();
       gate.releaseHeldServerMessage("file.upload.response");
       await expectAttachmentPill(page, "composer-file-attachment-pill");
-      await expectComposerText(page, "");
+      // The label the upload itself writes, and nothing of the rewound prompt.
+      await expectComposerText(page, "[File #1] ");
     } finally {
       gate.restore();
       await session.cleanup();
@@ -639,7 +642,7 @@ test.describe("Rewind sheet", () => {
       },
       {
         name: "an uploaded file",
-        text: "",
+        text: "[File #1] ",
         fileCount: 1,
         prepare: async (targetPage: Page) => {
           await attachFileFromMenu(targetPage, {

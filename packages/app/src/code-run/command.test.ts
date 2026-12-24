@@ -42,20 +42,26 @@ describe("shellFenceCommand", () => {
 
 describe("buildRunInput", () => {
   it("groups the block so stdin readers cannot consume the status line", () => {
-    expect(buildRunInput("sudo true\necho ok", NONCE)).toBe(
-      [
-        `: ${NONCE}; setopt interactive_comments 2>/dev/null`,
-        `{ printf '[start %s] %s\\n' "$(date +%s)" ${NONCE}`,
-        "sudo true",
-        "echo ok",
-        `}; printf '\\n[exit %s %s] %s\\n' "$?" "$(date +%s)" ${NONCE}`,
-        "",
-      ].join("\r"),
-    );
+    const typed = buildRunInput("sudo true\necho ok", NONCE, "sudo true").split("\r");
+    expect(typed.map((line) => line.split(" ")[0])).toEqual([":", "{", "sudo", "echo", "};", ""]);
+    expect(typed.at(-2)).toBe(`}; _paseo_precmd_run ${NONCE}`);
   });
 });
 
 describe("readRunOutput", () => {
+  it("shows nothing while the shell still echoes the typed wrapper", () => {
+    const lines = [
+      `$ : ${NONCE}; setopt interactive_comments 2>/dev/null`,
+      `$ { _paseo_precmd_run() { printf '[exit]' ${NONCE}; }`,
+      "> npm test",
+    ];
+    expect(readRunOutput({ lines, nonce: NONCE, complete: true, settled: true })).toEqual({
+      lines: [],
+      exitCode: null,
+      durationSeconds: null,
+      screen: false,
+    });
+  });
   const screen = [
     `me@host app % : ${NONCE}; setopt interactive_comments 2>/dev/null`,
     `me@host app % { printf '[start %s] %s\\n' "$(date +%s)" ${NONCE}`,
