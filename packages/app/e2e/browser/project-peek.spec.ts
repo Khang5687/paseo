@@ -112,8 +112,8 @@ test.describe("phone width", () => {
       await peek.locator('[data-testid$="-send"]').tap();
       await expect(peek.locator('[data-testid$="-sent"]')).toBeVisible({ timeout: 30_000 });
       await page.screenshot({ path: test.info().outputPath("peek-phone-sent.png") });
-      // Tap the dimmed backdrop above the sheet to close it.
-      await page.touchscreen.tap(195, 300);
+      // Close the sheet from its backdrop, near the top: after Send the sheet is still sliding down.
+      await page.touchscreen.tap(195, 24);
       await expect(page.locator('[data-testid^="sidebar-project-chip-peek-"]')).toHaveCount(0);
       await expectAnswerSent(page, seeded, before, "Khang Works");
     } finally {
