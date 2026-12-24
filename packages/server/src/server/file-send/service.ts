@@ -56,8 +56,31 @@ export function sentFilePushPayload(input: {
 export class FileSendService {
   constructor(private readonly deps: FileSendDeps) {}
 
+  /**
+   * The devices to pick from: connected ones first, then the ones a push reaches, then the last
+   * seen. An unreachable entry with the name and kind of one above it is left out: it is an old
+   * registration of that device, or one that cannot be sent to now anyway.
+   */
   listDevices(): FileSendDevice[] {
-    return this.deps.registry.list().map((record) => this.describe(record));
+    const listed = new Set<string>();
+    return this.deps.registry
+      .list()
+      .map((record) => {
+        const connected = this.deps.liveTargets(record.deviceId).length > 0;
+        return { connected, device: describe(record, connected) };
+      })
+      .sort(
+        (a, b) =>
+          Number(b.connected) - Number(a.connected) ||
+          Number(b.device.reachable) - Number(a.device.reachable),
+      )
+      .map(({ device }) => device)
+      .filter((device) => {
+        const key = nameAndKind(device);
+        if (listed.has(key) && !device.reachable) return false;
+        listed.add(key);
+        return true;
+      });
   }
 
   async send(input: { deviceId: string; path: string }): Promise<FileSendResult> {
@@ -103,26 +126,48 @@ export class FileSendService {
         : `${device.name} is not connected. Open Paseo on it, then try again.`,
     );
   }
+}
 
-  private describe(record: FileDeviceRecord): FileSendDevice {
-    const live = this.deps.liveTargets(record.deviceId).length > 0;
-    return {
-      deviceId: record.deviceId,
-      name: record.name,
-      kind: record.kind,
-      reachable: live || (record.kind === "phone" && record.pushToken !== null),
-      lastSeenAt: new Date(record.lastSeenAt).toISOString(),
-    };
-  }
+function describe(record: FileDeviceRecord, connected: boolean): FileSendDevice {
+  return {
+    deviceId: record.deviceId,
+    name: record.name,
+    kind: record.kind,
+    reachable: connected || (record.kind === "phone" && record.pushToken !== null),
+    lastSeenAt: new Date(record.lastSeenAt).toISOString(),
+  };
+}
+
+function nameAndKind(device: FileSendDevice): string {
+  return JSON.stringify([device.kind, device.name.toLowerCase()]);
+}
+
+function quoteNames(devices: FileSendDevice[]): string {
+  return devices.map((device) => `"${device.name}"`).join(", ");
+}
+
+function quoteNamesWithLastSeen(devices: FileSendDevice[]): string {
+  return devices
+    .map((device) => {
+      const lastSeen = device.lastSeenAt.slice(0, 16).replace("T", " ");
+      return `"${device.name}" (last seen ${lastSeen} UTC)`;
+    })
+    .join(", ");
 }
 
 /**
- * Picks the device an agent means. Without a name, the one reachable phone; with several the
- * agent must ask the user by name. A name matches a device name exactly, else as a unique
- * substring (case-insensitive), else a kind ("phone").
+ * Picks the device an agent means from `listDevices`. Without a name, the one reachable phone;
+ * with several the agent must ask the user by name. A name matches a device name exactly, else as
+ * a unique substring (case-insensitive), else a kind ("phone"). Entries with one name and kind
+ * cannot be told apart by asking, so the first one listed stands for them all.
  */
-export function pickSendTarget(devices: FileSendDevice[], wanted?: string): FileSendDevice {
-  const list = (items: FileSendDevice[]) => items.map((device) => `"${device.name}"`).join(", ");
+export function pickSendTarget(listed: FileSendDevice[], wanted?: string): FileSendDevice {
+  const byNameAndKind = new Map<string, FileSendDevice>();
+  for (const device of listed) {
+    const key = nameAndKind(device);
+    if (!byNameAndKind.has(key)) byNameAndKind.set(key, device);
+  }
+  const devices = [...byNameAndKind.values()];
   const query = wanted?.trim().toLowerCase();
   if (!query) {
     const phones = devices.filter((device) => device.kind === "phone" && device.reachable);
@@ -131,10 +176,12 @@ export function pickSendTarget(devices: FileSendDevice[], wanted?: string): File
       throw new FileSendError(
         devices.length === 0
           ? "No device has registered with this host. Open Paseo on the target device first."
-          : `No phone can be reached. Name a device: ${list(devices)}.`,
+          : `No phone can be reached. Name a device: ${quoteNames(devices)}.`,
       );
     }
-    throw new FileSendError(`Several phones are registered. Ask the user which: ${list(phones)}.`);
+    throw new FileSendError(
+      `Several phones are registered. Ask the user which: ${quoteNamesWithLastSeen(phones)}.`,
+    );
   }
   const exact = devices.filter((device) => device.name.toLowerCase() === query);
   if (exact.length === 1) return exact[0];
@@ -144,9 +191,11 @@ export function pickSendTarget(devices: FileSendDevice[], wanted?: string): File
   const matches = exact.length > 1 ? exact : partial;
   if (matches.length === 1) return matches[0];
   if (matches.length === 0) {
-    throw new FileSendError(`No device matches "${wanted}". Known devices: ${list(devices)}.`);
+    throw new FileSendError(
+      `No device matches "${wanted}". Known devices: ${quoteNames(devices)}.`,
+    );
   }
   throw new FileSendError(
-    `"${wanted}" matches several devices: ${list(matches)}. Use a full name.`,
+    `"${wanted}" matches several devices: ${quoteNamesWithLastSeen(matches)}. Use a full name.`,
   );
 }

@@ -1,5 +1,6 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { getPushToken } from "@/push-notifications";
+import { getOrCreateClientId } from "@/utils/client-id";
 import { getFileDeviceIdentity } from "./identity";
 
 /**
@@ -15,11 +16,15 @@ export function startFileDeviceRegistration(input: {
     if (stopped || !input.client.isConnected) return;
     void (async () => {
       const identity = getFileDeviceIdentity();
-      const pushToken = await getPushToken(input.serverId);
+      const [pushToken, installId] = await Promise.all([
+        getPushToken(input.serverId),
+        getOrCreateClientId(),
+      ]);
       if (stopped || !input.client.isConnected) return;
       await input.client.registerFileDevice({
         name: identity.name,
         kind: identity.kind,
+        installId,
         ...(pushToken ? { pushToken } : {}),
       });
     })().catch((error) => console.warn("[SendTo] Failed to register this device", error));
