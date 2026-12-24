@@ -4357,6 +4357,7 @@ export const en = {
     push: {
       open: "Open",
       pause: "Pause it",
+      hold: "Put on hold",
     },
     mute: {
       label: "Mute spend warning",

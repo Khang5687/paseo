@@ -4358,6 +4358,7 @@ export const ko: TranslationResources = {
     push: {
       open: "열기",
       pause: "일시 중지",
+      hold: "보류하기",
     },
     mute: {
       label: "지출 경고 끄기",

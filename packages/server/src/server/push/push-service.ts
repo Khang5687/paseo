@@ -4,7 +4,10 @@ export interface PushPayload {
   title: string;
   body: string;
   data?: Record<string, unknown>;
-  /** Notification category: the app registers its action buttons (spend_warning: Open, Pause it). */
+  /**
+   * Notification category: the app registers its action buttons (spend_warning: Open, Pause it;
+   * spend_warning_main: Open, Put on hold).
+   */
   categoryId?: string;
 }
 

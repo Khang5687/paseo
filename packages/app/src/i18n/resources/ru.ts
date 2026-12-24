@@ -4479,6 +4479,7 @@ export const ru: TranslationResources = {
     push: {
       open: "Открыть",
       pause: "Поставить на паузу",
+      hold: "Отложить",
     },
     mute: {
       label: "Отключить предупреждение о расходах",
