@@ -1,4 +1,6 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useContext, useMemo, useState, type ReactNode } from "react";
+import { Animated as NativeAnimated } from "react-native";
+import { KeyboardContext } from "react-native-keyboard-controller";
 import Animated, {
   useAnimatedReaction,
   useAnimatedStyle,
@@ -12,6 +14,12 @@ function roomOver(shift: number, below: number): number {
   "worklet";
   return resolveKeyboardLift({ shift, enabled: true, bottomClearance: below, keyboardGap: 0 });
 }
+
+/** What the iOS `KeyboardTranslateView` reads: the keyboard's own values, not the shift above. */
+const CLOSED_KEYBOARD = {
+  height: new NativeAnimated.Value(0),
+  progress: new NativeAnimated.Value(0),
+};
 
 /**
  * A region that ignores the keyboard because the layout around it already shrinks for it
@@ -27,12 +35,16 @@ export function KeyboardStillRegion({ children }: { children: ReactNode }) {
     () => ({ shift, layoutShift, isMoving, bottomInset }),
     [bottomInset, isMoving, layoutShift, shift],
   );
+  const keyboard = useContext(KeyboardContext);
+  const closedKeyboard = useMemo(() => ({ ...keyboard, animated: CLOSED_KEYBOARD }), [keyboard]);
   return (
-    <KeyboardShiftContext.Provider value={value}>
-      <KeyboardTargetShiftContext.Provider value={0}>
-        {children}
-      </KeyboardTargetShiftContext.Provider>
-    </KeyboardShiftContext.Provider>
+    <KeyboardContext.Provider value={closedKeyboard}>
+      <KeyboardShiftContext.Provider value={value}>
+        <KeyboardTargetShiftContext.Provider value={0}>
+          {children}
+        </KeyboardTargetShiftContext.Provider>
+      </KeyboardShiftContext.Provider>
+    </KeyboardContext.Provider>
   );
 }
 

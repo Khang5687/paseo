@@ -20,7 +20,8 @@ function Shade(): ReactElement {
   const id = `board-shade-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <View style={styles.shade} pointerEvents="none">
-      <Svg width="100%" height="100%" preserveAspectRatio="none">
+      {/* A view box, as iOS keeps the old size of a rect in percent when he turns the iPad. */}
+      <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
         <Defs>
           <LinearGradient id={id} x1="0%" y1="0%" x2="0%" y2="100%">
             <Stop offset={0} stopColor={SHADE} stopOpacity={0} />
@@ -28,7 +29,7 @@ function Shade(): ReactElement {
             <Stop offset={1} stopColor={SHADE} stopOpacity={0.96} />
           </LinearGradient>
         </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+        <Rect x="0" y="0" width="100" height="100" fill={`url(#${id})`} />
       </Svg>
     </View>
   );

@@ -123,14 +123,15 @@ function BodyFade(): ReactElement {
   const id = `board-fade-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   return (
     <View style={styles.fade} pointerEvents="none">
-      <Svg width="100%" height="100%" preserveAspectRatio="none">
+      {/* A view box, as iOS keeps the old size of a rect in percent when he turns the iPad. */}
+      <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
         <Defs>
           <LinearGradient id={id} x1="0%" y1="0%" x2="0%" y2="100%">
             <Stop offset={0} stopColor={FACE} stopOpacity={0} />
             <Stop offset={1} stopColor={FACE} stopOpacity={1} />
           </LinearGradient>
         </Defs>
-        <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${id})`} />
+        <Rect x="0" y="0" width="100" height="100" fill={`url(#${id})`} />
       </Svg>
     </View>
   );
