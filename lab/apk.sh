@@ -5,6 +5,8 @@ df -h / | tail -1
 first=${VARIANTS%% *}
 mkdir -p /tmp/apk
 git switch --quiet --detach --force "${first#*=}"
+# The restored node_modules lacks what the postinstall scripts fetch for the native code.
+npm ci --no-audit --no-fund
 NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
 export APP_VARIANT=development NODE_ENV=production JAVA_HOME=$JAVA_HOME_21_X64
 cd packages/app
