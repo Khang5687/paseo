@@ -968,6 +968,7 @@ export class TypeProgram {
     // A source that stands in for its declaration cannot be written out in the whole program either.
     const tells = ({ file: at, code }) => {
       const name = back(path.resolve(this.root, this.packageDir, at));
+      if (isOtherPackageType(name)) return false;
       return batch.includes(name) || !inexact.get(name)?.has(code);
     };
     if (!everything && (errors.some(tells) || this.lacksGlobals({ info, names, batch }))) {
@@ -1184,6 +1185,9 @@ export class TypeProgram {
     const errorsOf = new Map();
     for (const { file, at, code, text } of errors) {
       const name = path.posix.join(this.packageDir, file);
+      // Another package's source, here because its declaration is not exact, was checked with that
+      // package's settings. This one's can be stricter, and its plain check reads no source of it.
+      if (isOtherPackageType(name)) continue;
       // The package's own check writes no declarations, so it does not report these.
       if (!this.state.config.reportsDeclarationErrors && inexact.get(name)?.has(code)) continue;
       errorsOf.set(name, [
