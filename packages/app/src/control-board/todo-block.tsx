@@ -4,10 +4,12 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import type { CommandStep } from "@/needs-you/command-steps";
+import type { CodeRunScope } from "@/code-run/scope";
+import { todoSentence, type CommandStep } from "@/needs-you/command-steps";
 import { chatLabel } from "@/needs-you/model";
 import { daysSinceListed, TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
 import { useTodoSkip, type TodoSkip } from "@/needs-you/skip-todo";
+import { StepMeta, StepTitle } from "@/needs-you/todo-step";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { BOARD } from "./board-colors";
@@ -143,20 +145,30 @@ function RunKey({
   );
 }
 
-/** What the next command does; the command itself when the agent did not say. */
-function NextStepLine({ step }: { step: CommandStep }): ReactElement {
-  const { command, title } = step;
-  if (title.kind === "said") {
-    return (
-      <Text style={styles.nextStep} numberOfLines={1}>
-        {`${command.label} · ${title.text}`}
-      </Text>
-    );
-  }
+/** What a command does and where it runs, with the command itself when the agent did not say. */
+function RowStep({
+  step,
+  scope,
+  leads,
+}: {
+  step: CommandStep;
+  scope: CodeRunScope;
+  /** Its title is the row's main text; else it stands under the item's own words. */
+  leads: boolean;
+}): ReactElement {
+  const { kind } = step.title;
   return (
-    <Text style={[styles.nextStep, styles.command]} numberOfLines={1}>
-      {`${command.label}  ${commandPreview(command.code)}`}
-    </Text>
+    <>
+      {kind === "unknown" ? null : (
+        <StepTitle step={step} style={leads ? styles.rowTitle : styles.nextStep} />
+      )}
+      <StepMeta step={step} scope={scope} style={styles.rowMeta} />
+      {kind === "said" ? null : (
+        <Text style={styles.command} numberOfLines={1}>
+          {commandPreview(step.command.code)}
+        </Text>
+      )}
+    </>
   );
 }
 
@@ -172,15 +184,29 @@ function TodoRow({
   const { t } = useTranslation();
   const skip = useTodoSkip(todo.row);
   const skipping = skip.available && skip.open;
-  const next = todo.steps.find((step) => step.current) ?? todo.steps.find((step) => step.run);
+  const scope = useTodoRunScope(todo.row);
+  const { steps } = todo;
+  const only = steps.length === 1 ? steps[0] : null;
+  const shown = only ?? steps.find((step) => step.current) ?? steps.find((step) => step.run);
+  // Older than titles: the item's own words are all there is.
+  const titled = only !== null && only.title.kind !== "unknown";
+  const sentence = todoSentence(todo.row.todo.text, steps);
   const chat = chatLabel(todo.row);
   return (
     <View style={styles.row} testID={`board-todo-row-${todo.row.todo.id}`}>
       <View style={styles.rowMain}>
         <View style={styles.rowText}>
-          <Text style={styles.rowTitle} numberOfLines={2}>
-            {todo.row.todo.text}
-          </Text>
+          {titled ? null : (
+            <Text style={styles.rowTitle} numberOfLines={2}>
+              {sentence}
+            </Text>
+          )}
+          {shown ? <RowStep step={shown} scope={scope} leads={titled} /> : null}
+          {titled && sentence ? (
+            <Text style={styles.nextStep} numberOfLines={2}>
+              {sentence}
+            </Text>
+          ) : null}
           <View style={styles.rowSub}>
             <HostChip label={hostLabel} small />
             <Text style={styles.rowChat} numberOfLines={1}>
@@ -189,7 +215,6 @@ function TodoRow({
                 : chat}
             </Text>
           </View>
-          {next ? <NextStepLine step={next} /> : null}
           <FailedLine todo={todo} />
         </View>
         <View style={styles.rowKeys}>
@@ -406,11 +431,17 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.muted,
     fontSize: 12,
   },
+  rowMeta: {
+    color: BOARD.muted,
+    fontSize: 12,
+  },
   nextStep: {
     color: BOARD.tagText,
     fontSize: 12.5,
+    fontWeight: "400",
   },
   command: {
+    color: BOARD.tagText,
     fontFamily: theme.fontFamily.mono,
     fontSize: 12,
   },
