@@ -4226,7 +4226,10 @@ export const ptBR: TranslationResources = {
       tapHint: "toque em uma barra",
       empty: "O limite subiu menos de 1% neste tempo.",
       unrecorded: "Nem todo o uso foi registrado",
-      note: "Limite semanal. Com várias contas, o usado é a soma e o restante é a média. O trabalho na mesma conta fora destas máquinas, como o app do {{plan}} ou outra pessoa, deixa as barras mais baixas.",
+      unknownLogin: "{{amount}} de uso do {{limit}} não têm conta conhecida e ficam de fora.",
+      note: "Limite semanal, uma conta por vez. É uma estimativa: um único dia pode ficar bem longe do real, então compare semanas. Os agentes em execução contam todas as contas. O trabalho na mesma conta fora destas máquinas, como o app do {{plan}} ou outra pessoa, deixa as barras mais baixas.",
+      needsLogins:
+        "Os dados de uso em {{host}} ainda não dizem qual conta pagou o {{limit}}. São necessários dados mais novos.",
       needsUpdate: "Atualize o Paseo em {{host}} para ver o que 1% do limite compra.",
     },
     title: "Uso de agentes",
