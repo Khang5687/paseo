@@ -66,6 +66,8 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   archiveSaveStatus?: "saving" | "failed" | null;
   /** Why the save failed; null otherwise. */
   archiveSaveReason?: string | null;
+  /** True once its main agents handed over, false before; null when nothing is handed over. */
+  archiveHandoverDone?: boolean | null;
   diffStat: { additions: number; deletions: number } | null;
   prHint: PrHint | null;
   archiveHasUncommittedChanges: boolean | null;
@@ -192,8 +194,7 @@ export function createSidebarWorkspaceEntry(input: {
     createdAt: input.workspace.createdAt,
     lastUserMessageAt: input.workspace.lastUserMessageAt,
     archivingAt: input.workspace.archivingAt,
-    archiveSaveStatus: input.workspace.archiveSave?.status ?? null,
-    archiveSaveReason: input.workspace.archiveSave?.reason ?? null,
+    ...archiveSaveFields(input.workspace.archiveSave),
     diffStat: input.workspace.diffStat,
     prHint: selectPrHintFromStatus(
       input.workspace.githubRuntime?.pullRequest,
@@ -204,6 +205,16 @@ export function createSidebarWorkspaceEntry(input: {
     scripts: input.workspace.scripts,
     hasRunningScripts: input.workspace.scripts.some((script) => script.lifecycle === "running"),
     ...activityFields(activity),
+  };
+}
+
+function archiveSaveFields(
+  save: WorkspaceDescriptor["archiveSave"],
+): Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason" | "archiveHandoverDone"> {
+  return {
+    archiveSaveStatus: save?.status ?? null,
+    archiveSaveReason: save?.reason ?? null,
+    archiveHandoverDone: save?.handover?.done ?? null,
   };
 }
 
