@@ -1,6 +1,12 @@
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
 import { describe, expect, test } from "vitest";
-import { addedSentence, commandName, commandSteps, pendingCommands } from "./command-steps";
+import {
+  addedSentence,
+  commandName,
+  commandSteps,
+  pendingCommands,
+  todoSentence,
+} from "./command-steps";
 
 const command = (
   label: string,
@@ -154,6 +160,24 @@ describe("addedSentence", () => {
   test("the reason stays when the agent gave the command no words", () => {
     expect(added("run C5 so the app starts", "C5", "")).toBe("run C5 so the app starts");
     expect(added("run C5", "C5", "")).toBeNull();
+  });
+});
+
+describe("todoSentence", () => {
+  const titled = command("C7", "echo a", { title: "installs the app" });
+
+  test("goes when the title of the one command says it, and else starts with a capital", () => {
+    expect(todoSentence("run C7 to install the app", commandSteps([titled]))).toBeNull();
+    expect(todoSentence("run C7, then restart it", commandSteps([titled]))).toBe(
+      "Run C7, then restart it",
+    );
+  });
+
+  test("stays with several commands, with none, and with a host older than titles", () => {
+    const both = commandSteps([titled, command("C8", "echo b", { title: "restarts it" })]);
+    expect(todoSentence("run C7 and C8", both)).toBe("Run C7 and C8");
+    expect(todoSentence("pay the bill", [])).toBe("Pay the bill");
+    expect(todoSentence("run C5", commandSteps([command("C5", "echo a")]))).toBe("Run C5");
   });
 });
 
