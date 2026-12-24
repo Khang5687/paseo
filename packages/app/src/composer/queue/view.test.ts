@@ -36,6 +36,18 @@ function present(
 }
 
 describe("presentQueue", () => {
+  it("shows a message's run results by name, not as the text the agent gets", () => {
+    const run = "ran this command, stopped:\n```bash\n/opt/type-login shop --code\n```";
+    const queue = present([
+      item("a", { text: `look at this\n\n${run}` }),
+      item("b", { text: "ran C7, exit 0" }),
+    ]);
+    expect(queue.rows.map((row) => row.preview)).toEqual([
+      "look at this\ntype-login shop · stopped",
+      "C7 · exit 0",
+    ]);
+  });
+
   it("lists a user message with its attachments and lets it be edited", () => {
     const queue = present([
       item("a", {

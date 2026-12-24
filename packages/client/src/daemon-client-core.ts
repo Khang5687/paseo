@@ -3499,6 +3499,33 @@ export class DaemonClientCore {
   }
 
   /**
+   * Puts a finished run of any command on the chat as a waiting result, for the owner's next
+   * message. `exitCode` is absent for a run that was stopped. False when the run already waits.
+   * Needs `features.runResultAdd`.
+   */
+  async addAgentRunResult(
+    input: {
+      agentId: string;
+      command: string;
+      exitCode?: number;
+      runId: string;
+      lines: string[];
+      log?: { path: string; host: string };
+    },
+    requestId?: string,
+  ): Promise<boolean> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"agent.run_result.add.response">({
+        requestId,
+        message: { type: "agent.run_result.add.request", ...input },
+      });
+    if (response.error) {
+      throw new Error(response.error);
+    }
+    return response.added;
+  }
+
+  /**
    * Drops one run result waiting on the chat (its chip's ✕), on every device. False when it no
    * longer waits. Needs `features.runResultChips`.
    */

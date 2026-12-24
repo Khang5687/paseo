@@ -3481,6 +3481,8 @@ export class VoiceAssistantWebSocketServer {
         ownerTodoSkip: true,
         // COMPAT(runResultChips): fork, a Run's result waits on the chat for the next message.
         runResultChips: true,
+        // COMPAT(runResultAdd): fork, any finished run waits on the chat; results send alone.
+        runResultAdd: true,
         // COMPAT(commandRunLogs): fork, a Run's full output saved to a `.log` file here.
         commandRunLogs: true,
         // COMPAT(notes): added in v0.15.0, remove gate after 2027-05-01.

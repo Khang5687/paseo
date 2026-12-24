@@ -257,6 +257,28 @@ describe("user message identity", () => {
     expect(echo("looks good, rewritten")).toMatchObject({ text: "looks good" });
   });
 
+  it("takes the host's text for a send of only run results this device knew fewer of", () => {
+    const known = "ran C1, exit 0";
+    const hostText = `${known}\n\nran C2, exit 1`;
+    const echoed = applyStreamEvent({
+      tail: [
+        createUserMessage({
+          clientMessageId: "chips-client",
+          text: known,
+          timestamp: new Date("2026-08-15T10:00:00Z"),
+        }),
+      ],
+      head: [],
+      event: {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: hostText, clientMessageId: "chips-client" },
+      },
+      timestamp: new Date("2026-08-15T10:00:01Z"),
+    }).tail[0];
+    expect(echoed).toMatchObject({ kind: "user_message", text: hostText });
+  });
+
   it("leaves turn membership omitted when a legacy canonical row has no turnId", () => {
     const optimistic = createUserMessage({
       clientMessageId: "hello-client",

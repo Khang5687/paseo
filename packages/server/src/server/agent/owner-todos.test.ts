@@ -3,6 +3,7 @@ import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import {
   applyReplyTodos,
+  findCommandLabel,
   foldOldTodos,
   formatTodoSkip,
   isTodoSkipMessage,
@@ -112,6 +113,24 @@ describe("parseReplyCommands", () => {
       info: "",
       title: "",
     });
+  });
+});
+
+describe("findCommandLabel", () => {
+  const replies = ["Use C21 now.\n\nC21: again\n```bash\nls -la\n```", REPLY, "C2: `ls -la`"];
+  const find = (command: string) =>
+    findCommandLabel(command, async (visit) => {
+      for (const reply of replies) if (visit(reply)) return;
+    });
+
+  it("finds the newest C-number a chat gave the command that ran", async () => {
+    expect(await find("rm -rf ~/tmp/old\n")).toBe("C19");
+    expect(await find("ls -la")).toBe("C21");
+  });
+
+  it("gives an edited or unnumbered command none", async () => {
+    expect(await find("rm -rf ~/tmp/old --verbose")).toBeNull();
+    expect(await find("whoami")).toBeNull();
   });
 });
 
