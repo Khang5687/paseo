@@ -9,6 +9,7 @@ import {
   AgentFeatureSchema,
   AgentMetricSchema,
   AgentOptionControlSchema,
+  AgentElsewhereQuestionSchema,
   AgentOpenQuestionSchema,
   AgentOwnerTodoSchema,
   AgentTodoRunResultSchema,
@@ -172,6 +173,10 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   awaitingAnswer: z.boolean().optional(),
   internal: z.boolean().optional(),
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  // Fork (docs/questions.md): questions this chat asked that another chat had open.
+  elsewhereQuestions: z
+    .array(AgentElsewhereQuestionSchema.extend({ waiting: AgentOpenQuestionSchema.optional() }))
+    .optional(),
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
   // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
   ownerTodosDone: z.array(z.string()).optional(),

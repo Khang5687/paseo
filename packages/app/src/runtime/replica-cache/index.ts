@@ -318,6 +318,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   // What the board, Needs you and the sidebar show for a chat nobody opened. The daemon sends
   // only changed chats to a current cursor, so what is not saved here stays gone after a restart.
   openQuestions: AgentSnapshotPayloadSchema.shape.openQuestions,
+  elsewhereQuestions: AgentSnapshotPayloadSchema.shape.elsewhereQuestions,
   ownerTodos: AgentSnapshotPayloadSchema.shape.ownerTodos,
   runResults: AgentSnapshotPayloadSchema.shape.runResults,
   todoProgress: AgentSnapshotPayloadSchema.shape.todoProgress,

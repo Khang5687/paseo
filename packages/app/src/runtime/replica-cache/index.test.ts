@@ -1871,6 +1871,9 @@ function agentWithEveryField(): Required<Agent> {
     openQuestions: [
       { id: "Q1", label: "Q1", title: "Colors", body: "Which one?", pick: "blue", askedAt: iso },
     ],
+    elsewhereQuestions: [
+      { label: "Q2", line: "❓ Q2 - Port?", agentId: "agent-2", title: "Other" },
+    ],
     ownerTodos: [
       {
         id: "todo-1",

@@ -25,6 +25,7 @@ import { splitQuestionLines } from "@/questions/question-lines";
 import { AnsweredQuestionLine } from "@/questions/answered-line";
 import { HeldQuestionLines, HeldQuestionsContext, HeldQuestionTag } from "@/questions/held-line";
 import { WithdrawnQuestionLines } from "@/questions/withdrawn-line";
+import { ElsewhereQuestionLine, ElsewhereQuestionsContext } from "@/questions/elsewhere-line";
 import { useHostFeature } from "@/runtime/host-features";
 import {
   isRewindableMessage,
@@ -1295,6 +1296,7 @@ export const AssistantMessage = memo(function AssistantMessage({
   // COMPAT(questionAnswered): the same for ✅ lines on a host that does not close answered questions.
   const answeredSupported = useHostFeature(serverId, "questionAnswered");
   const heldLabels = useContext(HeldQuestionsContext);
+  const elsewhere = useContext(ElsewhereQuestionsContext);
   const segments = useMemo(
     () =>
       splitQuestionLines(revealedMessage, streaming, {
@@ -1302,8 +1304,17 @@ export const AssistantMessage = memo(function AssistantMessage({
         hold: holdSupported,
         answered: answeredSupported,
         heldLabels,
+        elsewhereLines: elsewhere,
       }),
-    [answeredSupported, heldLabels, holdSupported, revealedMessage, streaming, withdrawSupported],
+    [
+      answeredSupported,
+      elsewhere,
+      heldLabels,
+      holdSupported,
+      revealedMessage,
+      streaming,
+      withdrawSupported,
+    ],
   );
 
   const measureMessage = useStableEvent((event: import("react-native").LayoutChangeEvent) => {
@@ -1361,6 +1372,12 @@ export const AssistantMessage = memo(function AssistantMessage({
                 );
               case "heldTag":
                 return <HeldQuestionTag key={`held-tag-${segment.label}`} label={segment.label} />;
+              case "elsewhere": {
+                const mark = elsewhere?.get(segment.line);
+                return mark ? (
+                  <ElsewhereQuestionLine key={`elsewhere-${segment.line}`} mark={mark} />
+                ) : null;
+              }
             }
           })}
         </MarkdownBlockStack>

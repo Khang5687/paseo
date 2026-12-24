@@ -146,6 +146,7 @@ import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
+import { useElsewhereQuestionMarks } from "@/questions/elsewhere-line";
 import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
 import { MarkUpChatProvider } from "@/markup/chat-context";
 import { findQuestionMessageId } from "@/questions/question-lines";
@@ -1508,6 +1509,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const heldLabels = useHeldQuestionLabels(resolvedServerId, agentId);
+    const elsewhereQuestions = useElsewhereQuestionMarks(resolvedServerId, agentId);
     // A withdrawn question's gray line jumps to the question that replaced it.
     const jumpToQuestion = useStableEvent((label: string) => {
       const messageId = findQuestionMessageId(findItems, label);
@@ -1539,6 +1541,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         <ChatScopes
           jumpToQuestion={jumpToQuestion}
           heldLabels={heldLabels}
+          elsewhere={elsewhereQuestions}
           serverId={resolvedServerId}
           agentId={agentId}
         >
@@ -1612,12 +1615,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 function ChatScopes({
   jumpToQuestion,
   heldLabels,
+  elsewhere,
   serverId,
   agentId,
   children,
 }: ComponentProps<typeof ChatQuestionsProvider> & { serverId: string; agentId: string }) {
   return (
-    <ChatQuestionsProvider jumpToQuestion={jumpToQuestion} heldLabels={heldLabels}>
+    <ChatQuestionsProvider
+      jumpToQuestion={jumpToQuestion}
+      heldLabels={heldLabels}
+      elsewhere={elsewhere}
+    >
       <MarkUpChatProvider serverId={serverId} agentId={agentId}>
         {children}
       </MarkUpChatProvider>

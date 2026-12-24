@@ -3365,6 +3365,8 @@ export const en = {
     heldLine: "{{labels}} on hold",
     heldLineReason: "{{labels}} on hold: {{reason}}",
     heldTag: "on hold",
+    askedIn: "Asked in {{chat}}",
+    askedInAnotherChat: "Asked in another chat",
     heldPill_one: "{{count}} on hold",
     heldPill_other: "{{count}} on hold",
     heldPanelTitle: "Questions on hold",

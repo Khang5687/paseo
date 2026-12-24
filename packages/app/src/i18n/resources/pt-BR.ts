@@ -3385,6 +3385,8 @@ export const ptBR: TranslationResources = {
     heldLine: "{{labels}} em espera",
     heldLineReason: "{{labels}} em espera: {{reason}}",
     heldTag: "em espera",
+    askedIn: "Perguntado em {{chat}}",
+    askedInAnotherChat: "Perguntado em outro chat",
     heldPill_one: "{{count}} em espera",
     heldPill_other: "{{count}} em espera",
     heldPanelTitle: "Perguntas em espera",

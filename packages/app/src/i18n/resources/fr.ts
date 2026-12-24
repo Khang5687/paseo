@@ -3435,6 +3435,8 @@ export const fr: TranslationResources = {
     heldLine: "{{labels}} en attente",
     heldLineReason: "{{labels}} en attente : {{reason}}",
     heldTag: "en attente",
+    askedIn: "Posée dans {{chat}}",
+    askedInAnotherChat: "Posée dans une autre discussion",
     heldPill_one: "{{count}} en attente",
     heldPill_other: "{{count}} en attente",
     heldPanelTitle: "Questions en attente",

@@ -55,6 +55,17 @@ To check it again: `npx vitest run src/server/agent/agent-manager.test.ts -t "mi
 
 An idle agent with open questions is `needs_input` (`deriveAgentStateBucket`, `openQuestionCount`) even after its chat is read, unlike the `awaitingAnswer` flag, which clears with the attention. A running agent shows as running. For a read chat the workspace's `statusEnteredAt` is when the newest open question was asked. Held questions do not count: `openQuestionCount` comes from `countUnheldQuestions`, so an agent that only holds questions is not waiting on you. A to-do that names a command waits the same way ([docs/owner-todos.md](owner-todos.md)).
 
+## One question, one box
+
+Only the chat that owns a topic asks you about it (owner decision Q447). A reply that asks a question another chat on the host has open makes no box, purple count or question push in the second chat. Its `❓` words stay readable, with one gray line above them, "Asked in <chat title>", that opens the other chat. The daemon does this (`packages/server/src/server/agent/question-elsewhere.ts`), and agent-home's `hooks/question-log` uses the same rule, which stays as the fallback for older hosts. Change one with the other.
+
+- **The same question** is the same label in the same project. A chat's project is the one `agent-home q next` gave it that number in (`~/.local/state/agent-home/q-issued.jsonl`), else the repository of its folder, worktrees included. A chat that never drew a number repeats another chat's question wherever that chat drew it. A question without a label is never matched.
+- **The first chat** is one that is not archived and has it open, held or not. A chat that asks its own open question again replaces its own copy. Once the first chat answers, drops or closes it, a re-ask elsewhere opens as usual.
+- **The second chat's copy waits** when the first lets go without an answer: a `✖️ Q12: moved to …` line, an archive or a delete opens it there. A line that names an agent id picks that chat; else the chat that asked last gets it. "Dropped" and "→ Q13" move nothing.
+- Chats are checked one at a time, so two that ask at once get one box. An unarchived chat whose question opened elsewhere meanwhile marks it the same way.
+
+To check it again: `npx vitest run src/server/agent/question-elsewhere.test.ts` from `packages/server` (the last test is a property over random chats, projects and numbers); `npx vitest run src/questions/question-lines.test.ts` from `packages/app`; `npx playwright test --project=browser e2e/browser/question-asked-elsewhere.spec.ts` from `packages/app`, which saves phone and desktop screenshots under `test-results/`.
+
 ## Withdrawn questions
 
 A `✖️` line shows in the chat as one small gray line, "Q630 withdrawn → Q653", without the agent's reason; the old `❓` question keeps its words. Tapping a line that names a replacement jumps to the newest loaded reply that asks it: on web to the question's own line, which flashes once; on native to the top of that reply. A replacement that is not in the loaded chat shows a toast. Hosts without `features.questionWithdraw` do not close withdrawn questions, so the app shows their `✖️` lines as plain Markdown.

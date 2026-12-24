@@ -3408,6 +3408,8 @@ export const es: TranslationResources = {
     heldLine: "{{labels}} en espera",
     heldLineReason: "{{labels}} en espera: {{reason}}",
     heldTag: "en espera",
+    askedIn: "Preguntado en {{chat}}",
+    askedInAnotherChat: "Preguntado en otro chat",
     heldPill_one: "{{count}} en espera",
     heldPill_other: "{{count}} en espera",
     heldPanelTitle: "Preguntas en espera",

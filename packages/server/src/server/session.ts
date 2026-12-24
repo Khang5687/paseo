@@ -5792,6 +5792,7 @@ export class Session {
             workspaceId: knownAgent.workspaceId,
             internal: knownAgent.internal,
             title,
+            openQuestions: knownAgent.openQuestions,
           },
           preClosure,
         );
