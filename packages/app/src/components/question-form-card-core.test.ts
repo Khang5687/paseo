@@ -41,7 +41,7 @@ test("rule: the app sends each option I tick and each answer I type as one answe
       });
       if (!questions) throw new Error("questions did not parse");
       const ticked = new Set(choices.flatMap(([, isTicked], index) => (isTicked ? [index] : [])));
-      const mine = choices.flatMap(([label, isTicked]) => (isTicked ? [label] : []));
+      const mine: string[] = choices.flatMap(([label, isTicked]) => (isTicked ? [label] : []));
       if (typed.trim() !== "") mine.push(typed.trim());
 
       const sent = buildQuestionFormAnswerLists(questions, { 0: ticked }, { 0: typed });
