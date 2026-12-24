@@ -110,14 +110,25 @@ export function SidebarListScroll({
   const viewportRef = useRef<View>(null);
   const contentRef = useRef<View>(null);
   const scrollRef = useRef<ScrollView>(null);
+  const bottomInsets = useSidebarListBottomInsets();
+  const scrollToRow = useCallback(
+    (y: number) => scrollRef.current?.scrollTo({ y, animated: false }),
+    [],
+  );
+  const { show, replaced, contentChanged, scrolledByApp } = useRevealInScroll({
+    viewportRef,
+    contentRef,
+    endInset: bottomInsets.list,
+    scrollTo: scrollToRow,
+  });
   const prevScrollResetKeyRef = useRef(scrollResetKey);
   useEffect(() => {
     if (scrollResetKey !== undefined && prevScrollResetKeyRef.current !== scrollResetKey) {
       prevScrollResetKeyRef.current = scrollResetKey;
       scrollRef.current?.scrollTo({ y: 0, animated: false });
+      scrolledByApp(0);
     }
-  }, [scrollResetKey]);
-  const bottomInsets = useSidebarListBottomInsets();
+  }, [scrollResetKey, scrolledByApp]);
   const topScrimHeight = useContext(TopScrimHeightContext);
   const endClearanceStyle = useMemo(() => ({ height: bottomInsets.list }), [bottomInsets.list]);
   const topScrimStyle = useMemo(
@@ -140,24 +151,14 @@ export function SidebarListScroll({
     scrollRef.current?.scrollTo({ y: offset + distance, animated: true });
   }, []);
 
-  const scrollToRow = useCallback(
-    (y: number) => scrollRef.current?.scrollTo({ y, animated: false }),
-    [],
-  );
-  const { show, contentChanged } = useRevealInScroll({
-    viewportRef,
-    contentRef,
-    endInset: bottomInsets.list,
-    scrollTo: scrollToRow,
-  });
   const shownKey = useRef<string | null>(null);
   const showOpenRow = useCallback<ShowOpenRow>(
     (key, row) => {
-      if (shownKey.current === key) return;
+      if (shownKey.current === key) return replaced(row);
       shownKey.current = key;
       show(row);
     },
-    [show],
+    [replaced, show],
   );
 
   const content = (

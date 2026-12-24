@@ -1,9 +1,16 @@
-import { useCallback, useMemo, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { View } from "react-native";
 import { resolveRevealOffset } from "@/components/sidebar/reveal-offset";
 
-/** Rows and chips keep landing for a while after a start; the item is held on the screen until then. */
-const HOLD_MS = 5000;
+/**
+ * Rows and chips keep landing for a while after a start, the far rows of a long list last (10 s,
+ * `near-rows-context.ts`). Until then the item is held on the screen.
+ */
+const HOLD_MS = 15_000;
+/** A drawer that starts to open has no size yet. */
+const RETRY_MS = 100;
+/** A native scroll lands a few frames after the call; until then the list stands where it was. */
+const SETTLE_MS = 300;
 
 interface Box {
   start: number;
@@ -19,11 +26,23 @@ function measureAlong(view: View | null, horizontal: boolean): Promise<Box | nul
   });
 }
 
+interface Held {
+  item: View;
+  /** Where the last reveal left the list; null before the first one. */
+  offset: number | null;
+  scrolledAt: number;
+  until: number;
+}
+
 export interface RevealInScroll {
-  /** Scrolls the item into the middle, unless it is on the screen already. */
+  /** Scrolls the item onto the screen, and holds it there while the content still grows. */
   show: (item: View) => void;
+  /** The same item in a new view: a row that moved to another group mounts again. */
+  replaced: (item: View) => void;
   /** Call when the content changed size: what landed before the item may have pushed it out. */
   contentChanged: () => void;
+  /** Call when the app itself scrolled the list, so it does not count as his scroll. */
+  scrolledByApp: (offset: number) => void;
 }
 
 export function useRevealInScroll({
@@ -46,39 +65,72 @@ export function useRevealInScroll({
   readContentSize?: () => number;
   scrollTo: (offset: number) => void;
 }): RevealInScroll {
-  const held = useRef<{ item: View; offset: number; until: number } | null>(null);
-  const reveal = useCallback(
-    async (item: View, heldOffset: number | null) => {
-      const [viewport, content, box] = await Promise.all([
-        measureAlong(viewportRef.current, horizontal),
-        measureAlong(contentRef.current, horizontal),
-        measureAlong(item, horizontal),
-      ]);
-      if (!viewport?.size || !content || !box?.size) return;
-      const contentStart = content.start - contentInset;
-      const offset = viewport.start - contentStart;
-      // He scrolled since: the list is his now.
-      if (heldOffset !== null && Math.abs(offset - heldOffset) > 1) return;
-      const target = resolveRevealOffset({
-        viewSize: viewport.size,
-        endInset,
-        contentSize: readContentSize?.() ?? content.size,
-        offset,
-        start: box.start - contentStart,
-        size: box.size,
-      });
-      if (target !== null) scrollTo(target);
-      const until = heldOffset === null ? Date.now() + HOLD_MS : (held.current?.until ?? 0);
-      held.current = { item, offset: target ?? offset, until };
+  const held = useRef<Held | null>(null);
+  const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const lastPass = useRef(0);
+  const reveal = useCallback(async () => {
+    const current = held.current;
+    if (!current || Date.now() > current.until) return;
+    clearTimeout(retry.current);
+    const pass = ++lastPass.current;
+    const [viewport, content, box] = await Promise.all([
+      measureAlong(viewportRef.current, horizontal),
+      measureAlong(contentRef.current, horizontal),
+      measureAlong(current.item, horizontal),
+    ]);
+    // A later pass measured what this one would scroll.
+    if (held.current !== current || pass !== lastPass.current) return;
+    if (!viewport?.size || !content || !box?.size) {
+      retry.current = setTimeout(reveal, RETRY_MS);
+      return;
+    }
+    const contentStart = content.start - contentInset;
+    const offset = viewport.start - contentStart;
+    if (current.offset !== null && Math.abs(offset - current.offset) > 1) {
+      if (Date.now() - current.scrolledAt < SETTLE_MS) {
+        retry.current = setTimeout(reveal, RETRY_MS);
+      } else {
+        // He scrolled since: the list is his now.
+        held.current = null;
+      }
+      return;
+    }
+    const target = resolveRevealOffset({
+      viewSize: viewport.size,
+      endInset,
+      contentSize: readContentSize?.() ?? content.size,
+      offset,
+      start: box.start - contentStart,
+      size: box.size,
+    });
+    if (target !== null) {
+      scrollTo(target);
+      current.scrolledAt = Date.now();
+    }
+    current.offset = target ?? offset;
+  }, [contentInset, contentRef, endInset, horizontal, readContentSize, scrollTo, viewportRef]);
+  useEffect(
+    () => () => {
+      held.current = null;
+      clearTimeout(retry.current);
     },
-    [contentInset, contentRef, endInset, horizontal, readContentSize, scrollTo, viewportRef],
+    [],
   );
   return useMemo(
     () => ({
-      show: (item) => void reveal(item, null),
-      contentChanged: () => {
-        const current = held.current;
-        if (current && Date.now() <= current.until) void reveal(current.item, current.offset);
+      show: (item) => {
+        held.current = { item, offset: null, scrolledAt: 0, until: Date.now() + HOLD_MS };
+        void reveal();
+      },
+      replaced: (item) => {
+        if (!held.current) return;
+        held.current = { ...held.current, item };
+        void reveal();
+      },
+      contentChanged: () => void reveal(),
+      scrolledByApp: (offset) => {
+        if (held.current) held.current = { ...held.current, offset, scrolledAt: Date.now() };
+        void reveal();
       },
     }),
     [reveal],

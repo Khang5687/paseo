@@ -50,6 +50,7 @@ describe("SidebarListScroll top scrim", () => {
 });
 
 const ROW_STYLE = { height: 56 };
+const HIDDEN_STYLE = { display: "none" };
 const LIST_STYLE = { height: 600, display: "flex", flexDirection: "column" } as const;
 
 function Row({ name, isOpen }: { name: string; isOpen: boolean }) {
@@ -84,6 +85,18 @@ describe("SidebarListScroll open row", () => {
     const box = row.getBoundingClientRect();
     return box.top >= view.top - 1 && box.bottom <= view.bottom + 1;
   };
+
+  it("finds the open chat's row when it lands in another group, and in a list that was hidden", async () => {
+    const list = (open: string, start: readonly string[], hidden: boolean) => (
+      <div style={hidden ? HIDDEN_STYLE : undefined}>{chatList([...start, ...names], open)}</div>
+    );
+    const { getByTestId, rerender } = render(list("chat-50", ["a"], true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    rerender(list("chat-50", ["a"], false));
+    await vi.waitFor(() =>
+      expect(isOnScreen(getByTestId("list"), getByTestId("chat-50"))).toBe(true),
+    );
+  });
 
   it("opens on the open chat, follows it while rows land above, and then leaves the list alone", async () => {
     const { getByTestId, rerender } = render(chatList(names, "chat-50"));

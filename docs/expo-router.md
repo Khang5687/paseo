@@ -49,9 +49,8 @@ dynamic params exist before any nested workspace leaf is selected.
 
 ## Dead links
 
-A link that leads nowhere says so on its own page (`src/navigation/dead-link-view.tsx`) and offers
-New chat. It never opens New chat by itself: you would not know the link was wrong. Four cases use
-it: a host this device does not have (the host layout, `unknownHost` in
+A link that leads nowhere says so on its own page (`src/navigation/dead-link-view.tsx`), with a
+Back button. It never opens New chat instead: you would type into the wrong chat. Four cases use it: a host this device does not have (the host layout, `unknownHost` in
 `host-runtime-bootstrap.ts`), a chat that is not on its host (`agent/[agentId].tsx`), a workspace id
 that does not decode (`readWorkspaceLink`), and any other address (`app/+not-found.tsx`).
 
