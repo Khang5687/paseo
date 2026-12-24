@@ -13,7 +13,10 @@ import React, {
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
-import { lastOpenWorkspaceKeys } from "@/components/sidebar/project-last-chat";
+import {
+  findProjectForWorkspace,
+  lastOpenWorkspaceKeys,
+} from "@/components/sidebar/project-last-chat";
 import { usePublishProjectOrderKeys } from "@/components/sidebar/project-order";
 import { resolveQuietKeep, splitQuietProjects } from "@/components/sidebar/quiet-projects";
 import { sortProjectsByUrgency } from "@/components/sidebar/urgent-sort";
@@ -251,6 +254,12 @@ function areWorkspaceRefsEqual(a: WorkspaceRef | null, b: WorkspaceRef | null): 
 class SidebarSelectionStoreController {
   private snapshot: SidebarSelectionSnapshot = EMPTY_SELECTION_SNAPSHOT;
   private readonly keyedListeners = new KeyedListeners();
+  private readonly listeners = new Set<() => void>();
+
+  subscribe = (listener: () => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
 
   getEffectiveKey = (): string | null => this.snapshot.effectiveKey;
 
@@ -285,6 +294,7 @@ class SidebarSelectionStoreController {
     if (prevEffectiveKey !== null) changedKeys.push(prevEffectiveKey);
     if (nextEffectiveKey !== null) changedKeys.push(nextEffectiveKey);
     this.keyedListeners.notifyKeys(changedKeys);
+    for (const listener of this.listeners) listener();
   }
 }
 
@@ -954,14 +964,25 @@ function SidebarVisualProducerCore({
   );
 
   const lastChatByProject = useSidebarLastChatStore((state) => state.byProject);
+  // Changes only when the open chat is of another project, so a switch inside one stays cheap.
+  const getOpenProject = useCallback(() => {
+    const open = stores.selectionStore.getEffectiveSelection();
+    return open && findProjectForWorkspace(data.filteredProjects, open);
+  }, [data.filteredProjects, stores]);
+  const openProjectViewKey = useSyncExternalStore(
+    stores.selectionStore.subscribe,
+    getOpenProject,
+    getOpenProject,
+  );
   const lastOpenKeys = useMemo(
     () =>
       lastOpenWorkspaceKeys({
         byProject: lastChatByProject,
         projectViewKeys: data.filteredProjects.map((project) => project.viewKey),
         groupedByProject: data.groupMode === "project",
+        openProjectViewKey,
       }),
-    [data.filteredProjects, data.groupMode, lastChatByProject],
+    [data.filteredProjects, data.groupMode, lastChatByProject, openProjectViewKey],
   );
 
   const projection = useMemo(

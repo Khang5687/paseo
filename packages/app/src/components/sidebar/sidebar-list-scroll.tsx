@@ -19,10 +19,10 @@ import { isNative } from "@/constants/platform";
 const RevealContext = createContext<((block: View) => Promise<void>) | null>(null);
 
 /**
- * Brings the open chat's row on the screen: once per chat, so he can scroll away from it, or
- * `again` because the list itself opened. Null outside the sidebar's list.
+ * Brings the open chat's row on the screen, once per chat: a list he scrolled keeps its place when
+ * he closes and opens it. Null outside the sidebar's list.
  */
-type ShowOpenRow = (key: string, row: View, again: boolean) => void;
+type ShowOpenRow = (key: string, row: View) => void;
 const ShowOpenRowContext = createContext<ShowOpenRow | null>(null);
 
 export function useShowOpenRow(): ShowOpenRow | null {
@@ -152,8 +152,8 @@ export function SidebarListScroll({
   });
   const shownKey = useRef<string | null>(null);
   const showOpenRow = useCallback<ShowOpenRow>(
-    (key, row, again) => {
-      if (shownKey.current === key && !again) return;
+    (key, row) => {
+      if (shownKey.current === key) return;
       shownKey.current = key;
       show(row);
     },

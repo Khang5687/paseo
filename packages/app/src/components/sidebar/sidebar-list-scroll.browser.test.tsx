@@ -56,7 +56,7 @@ function Row({ name, isOpen }: { name: string; isOpen: boolean }) {
   const ref = useRef<View>(null);
   const showOpenRow = useShowOpenRow();
   useEffect(() => {
-    if (isOpen && ref.current) showOpenRow?.(name, ref.current, false);
+    if (isOpen && ref.current) showOpenRow?.(name, ref.current);
   }, [isOpen, name, showOpenRow]);
   return (
     <View ref={ref} style={ROW_STYLE} testID={name}>

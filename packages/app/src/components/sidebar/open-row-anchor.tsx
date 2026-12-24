@@ -20,17 +20,13 @@ function AnchorWhenOpen({ workspaceKey }: { workspaceKey: string }) {
 function Anchor({ workspaceKey }: { workspaceKey: string }) {
   const showOpenRow = useShowOpenRow();
   const ref = useRef<View>(null);
-  const show = useCallback(
-    (again: boolean) => {
-      if (ref.current) showOpenRow?.(workspaceKey, ref.current, again);
-    },
-    [showOpenRow, workspaceKey],
-  );
-  const showAgain = useCallback(() => show(true), [show]);
-  const isListOpen = useChatListOpened(showAgain);
+  const show = useCallback(() => {
+    if (ref.current) showOpenRow?.(workspaceKey, ref.current);
+  }, [showOpenRow, workspaceKey]);
+  const isListOpen = useChatListOpened(show);
   // A closed list waits until it opens: building the rows around this one would slow the chat.
   useEffect(() => {
-    if (isListOpen()) show(false);
+    if (isListOpen()) show();
   }, [isListOpen, show]);
   return <View ref={ref} style={styles.anchor} pointerEvents="none" collapsable={false} />;
 }

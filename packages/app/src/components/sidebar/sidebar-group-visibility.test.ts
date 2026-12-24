@@ -60,6 +60,7 @@ function foldedRows(items: readonly Item[], lastOpen: Item): readonly Item[] {
     byProject: { shop: lastOpen, site: { serverId, workspaceId: "elsewhere" } },
     projectViewKeys: ["shop", "site"],
     groupedByProject: true,
+    openProjectViewKey: "site",
   });
   const entries = new Map(items.map((item) => [item.key, item]));
   const policy = createWorkspaceVisibilityPolicy<{ workspaceKey: string; item: Item }>(
@@ -100,11 +101,23 @@ it("keeps a read chat that sits at row 22 of 25 when he opens a chat elsewhere",
 
 it("keeps only the chosen project's last open chat when the list is not grouped by project", () => {
   const byProject = { shop: { serverId, workspaceId: "a" }, site: { serverId, workspaceId: "b" } };
-  const flat = { byProject, groupedByProject: false };
+  const flat = { byProject, groupedByProject: false, openProjectViewKey: null };
   expect(lastOpenWorkspaceKeys({ ...flat, projectViewKeys: ["shop", "site"] })).toEqual(new Set());
   expect(lastOpenWorkspaceKeys({ ...flat, projectViewKeys: ["site"] })).toEqual(
     new Set([`${serverId}:b`]),
   );
+});
+
+it("leaves the open project to the row its folded group leads with", () => {
+  const byProject = { shop: { serverId, workspaceId: "a" }, site: { serverId, workspaceId: "b" } };
+  expect(
+    lastOpenWorkspaceKeys({
+      byProject,
+      groupedByProject: true,
+      projectViewKeys: ["shop", "site"],
+      openProjectViewKey: "site",
+    }),
+  ).toEqual(new Set([`${serverId}:a`]));
 });
 
 describe("partitionSidebarGroupRows & resolveSidebarGroupVisibility", () => {
