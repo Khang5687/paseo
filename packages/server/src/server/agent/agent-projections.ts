@@ -176,6 +176,7 @@ export function toStoredAgentRecord(
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...projectRunResults(agent.runResults),
     ...projectChatPause(agent),
+    ...(agent.compactTurn ? { compactTurn: true } : {}),
     ...projectHiddenChat(agent),
   } satisfies StoredAgentRecord;
 }
@@ -244,6 +245,7 @@ export function toAgentPayload(
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
     ...projectChatPause(agent),
+    compactingSince: agent.compactingSince ?? null,
     ...projectHiddenChat(agent),
     ...projectOpenQuestions(agent.openQuestions),
     ...projectElsewhereQuestions(agent.elsewhereQuestions),
@@ -525,6 +527,7 @@ function buildStoredAgentPayload(
     ...visibilityFlags(record),
     labels: normalizeLabels(record.labels),
     ...projectChatPause(record),
+    compactingSince: null,
     ...projectHiddenChat(record),
     ...projectOpenQuestions(record.openQuestions),
     ...projectElsewhereQuestions(record.elsewhereQuestions),

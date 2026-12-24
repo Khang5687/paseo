@@ -318,6 +318,11 @@ interface Dependencies {
   ) => Promise<void>;
   /** Includes admitted starts and provider turns, including compaction. */
   isRunning?: (recipientId: string) => boolean;
+  /**
+   * The recipient's context is being compacted. Everything waits for the end, steers and
+   * interrupts included; only a Send now stops the compaction.
+   */
+  isCompacting?: (recipientId: string) => boolean;
   /** The recipient's provider can take a message into a running turn. */
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
@@ -729,6 +734,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   /** Recipients nobody wrote to since the start that left them stopped. */
   const stoppedRecipients = new Set<string>();
   const isPaused = (recipientId: string): boolean => Boolean(dependencies.isPaused?.(recipientId));
+  const isCompacting = (recipientId: string): boolean =>
+    Boolean(dependencies.isCompacting?.(recipientId));
 
   function noteUnclearedIds(recipientId: string, ids: Iterable<string>): void {
     const existing = unclearedIds.get(recipientId) ?? new Set<string>();
@@ -782,6 +789,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           isHeld(recipientId) ||
           Boolean(inboxes.get(recipientId)?.restoring) ||
           isRunning(recipientId) ||
+          isCompacting(recipientId) ||
           isPaused(recipientId) ||
           Boolean(dependencies.hasPendingPermission?.(recipientId));
         if (closed || !isQueued(message) || waitsOnPurpose) return;
@@ -1075,6 +1083,9 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     }
     if (inbox?.restoring) {
       return queuedReceiptFor(item, { reason: "restoring", activeTurnBehavior: "queue" });
+    }
+    if (isCompacting(item.recipientId)) {
+      return queuedReceiptFor(item, { reason: "compacting", activeTurnBehavior: "queue" });
     }
     if (item.steerRefused) {
       return queuedReceiptFor(item, { reason: "steer_refused", activeTurnBehavior: "queue" });
@@ -1544,6 +1555,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     const ahead = inLineOrder(recipientId, admitted);
     if (stopped() || inbox.restoring || isPaused(recipientId)) return;
     const urgent = ahead.filter(isUrgent);
+    // They keep their urgency, so a steer still enters the turn an automatic compaction pauses.
+    if (isCompacting(recipientId) && !urgent.some((message) => message.promoted)) return;
     if (urgent.length) {
       // A command the provider runs beside the turn replaces nothing, so it takes nothing along.
       await offerOutOfBand(recipientId, beforeSwitch(urgent), stopped, () => true, onDispatched);
@@ -1727,7 +1740,12 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     activeTurnBehavior: AgentMessageBehavior,
     source: AgentPromptSource | null,
   ): Pick<AgentMessageReceipt, "activeTurnBehavior" | "guidance"> {
-    return describeQueuedMessage(recipientId, source, { reason: "queued", activeTurnBehavior });
+    return isCompacting(recipientId)
+      ? describeQueuedMessage(recipientId, source, {
+          reason: "compacting",
+          activeTurnBehavior: "queue",
+        })
+      : describeQueuedMessage(recipientId, source, { reason: "queued", activeTurnBehavior });
   }
 
   /** The store is called before this first yields. */
@@ -2264,8 +2282,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       const stopped = () => (inboxes.get(recipientId)?.stops ?? 0) !== stopsBefore;
       const hasHeldMessages = (): boolean =>
         Boolean(inboxes.get(recipientId)?.messages.some((message) => message.held));
-      const queuedBehindCurrentProvider = (): { insertBeforeId: string | undefined } | null => {
-        if (closed || !direct.providerSwitch) return null;
+      const placeInQueue = (): { insertBeforeId: string | undefined } | null => {
+        if (closed) return null;
+        if (isCompacting(recipientId) && !direct.resumesTurn) return { insertBeforeId: undefined };
+        if (!direct.providerSwitch) return null;
         const current = [...(inboxes.get(recipientId)?.messages ?? [])];
         const ahead = beforeSwitch(current);
         return ahead.some(isQueued) ? { insertBeforeId: current[ahead.length]?.id } : null;
@@ -2273,7 +2293,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
 
       // A direct provider switch must not move queued messages meant for the current provider
       // onto the target provider, so queue it right after them and release them first.
-      const boundary = queuedBehindCurrentProvider();
+      const boundary = placeInQueue();
       if (boundary) {
         const receipt = await enqueueDirect({ direct, insertBeforeId: boundary.insertBeforeId });
         return toDirectReceiptResult(receipt);
@@ -2284,7 +2304,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
           let result: Result;
           let joined: JoinedPrompt;
           try {
-            const deferredBoundary = queuedBehindCurrentProvider();
+            const deferredBoundary = placeInQueue();
             if (deferredBoundary) {
               const receipt = await enqueueDirect({
                 direct,
@@ -2379,8 +2399,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       changed(recipientId);
       return "moved";
     },
-    async promote(recipientId, messageId, urgency) {
+    async promote(recipientId, messageId, requested) {
       if (closed) throw new Error("Agent message delivery is closed");
+      // A provider may take a steer during a compaction and hold it until the end.
+      const urgency = isCompacting(recipientId) ? "interrupt" : requested;
       const before = inboxes.get(recipientId);
       const stopped = before ? watchForStop(before) : () => false;
       const result = await store.promote(recipientId, messageId, urgency);

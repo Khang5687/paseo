@@ -12,6 +12,7 @@ export type QueuedMessageReason =
   | "blocked"
   | "held"
   | "restoring"
+  | "compacting"
   | "dispatch_pending";
 
 export type AgentMessageOutcome =
@@ -73,6 +74,9 @@ export function describeAgentMessage(outcome: AgentMessageOutcome): string {
   }
   if (reason === "restoring") {
     return "Queued, not delivered yet. The agent is still restoring, so your message will be dispatched once restore finishes.";
+  }
+  if (reason === "compacting") {
+    return `Queued, not delivered yet. The agent is compacting its context, so your message is sent when that is done. A steer or an interrupt waits for it too. ${DO_NOT_REPEAT}`;
   }
   if (reason === "dispatch_pending") {
     return "Queued, dispatch is still in progress. The message has not been confirmed as delivered yet; wait for updates or check agent status before assuming it was received.";

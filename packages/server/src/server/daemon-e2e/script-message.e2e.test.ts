@@ -55,13 +55,16 @@ test("a script's message wakes an idle chat and waits in one on hold until the o
   expect((await ctx.client.fetchAgent(id))?.agent.pausedAt).toBeUndefined();
 });
 
-test("a script's message leaves a running turn to finish, then arrives", async () => {
+test.each([
+  ["running turn", "hold"],
+  ["compaction", "/compact hold"],
+])("a script's message leaves a %s to finish, then arrives", async (_name, prompt) => {
   const { id } = await ctx.client.createAgent({ provider: "codex", cwd });
   const canceled: string[] = [];
   ctx.client.on("agent_stream", ({ payload }) => {
     if (payload.event.type === "turn_canceled") canceled.push(payload.agentId);
   });
-  await ctx.client.sendAgentMessage(id, "hold");
+  await ctx.client.sendAgentMessage(id, prompt);
   await vi.waitFor(() => expect(prompts).toHaveLength(1));
 
   await ctx.client.sendAgentMessage(id, REPORT);

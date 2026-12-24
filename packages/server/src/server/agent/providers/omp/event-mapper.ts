@@ -13,6 +13,7 @@ import {
   type OmpGoal,
   type OmpGoalUpdatedEvent,
 } from "./rpc-types.js";
+import type { CompactionEnd } from "../compact-command.js";
 import { OmpXdevMountNotices, parseXdevMountNotice } from "./xdev-mount-notice.js";
 
 type OmpTelemetryToolCallItem = Extract<AgentTimelineItem, { type: "tool_call" }>;
@@ -249,15 +250,13 @@ function mapAutoCompactionEndEvent(event: unknown): OmpRuntimeEventMapping {
   if (!parsed.success) {
     return { handled: true, item: null, logReason: "malformed_omp_auto_compaction_end" };
   }
-  const preTokens = readCompactionPreTokens(parsed.data.result);
-  // Wire compaction items only support loading/completed, so every end event clears loading.
   return {
     handled: true,
     item: {
       type: "compaction",
       status: "completed",
       trigger: "auto",
-      ...(preTokens !== undefined ? { preTokens } : {}),
+      ...readOmpCompactionEnd(parsed.data),
     },
   };
 }
@@ -310,11 +309,24 @@ function readEventType(value: unknown): string | null {
   return typeof value.type === "string" ? value.type : null;
 }
 
-function readCompactionPreTokens(value: unknown): number | undefined {
-  if (!isRecord(value)) {
-    return undefined;
+/** How a compaction ended, from an event that carries its result, its error, or neither. */
+export function readOmpCompactionEnd(event: {
+  result?: unknown;
+  aborted?: boolean;
+  skipped?: boolean;
+  errorMessage?: string;
+}): CompactionEnd {
+  if (event.aborted) return { outcome: "canceled" };
+  if (event.errorMessage || event.skipped) {
+    return { outcome: "failed", ...(event.errorMessage ? { reason: event.errorMessage } : {}) };
   }
-  return typeof value.tokensBefore === "number" ? value.tokensBefore : undefined;
+  return readOmpCompactionResult(event.result);
+}
+
+export function readOmpCompactionResult(result: unknown): CompactionEnd {
+  return isRecord(result) && typeof result.tokensBefore === "number"
+    ? { preTokens: result.tokensBefore }
+    : {};
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

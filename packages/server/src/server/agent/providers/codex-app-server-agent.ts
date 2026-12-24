@@ -134,6 +134,7 @@ import {
   type CodexAppServerTraceContext,
 } from "./codex/app-server-transport.js";
 import { codexAppServerStartup } from "./codex/app-server-startup.js";
+import { compactionEndEvents, type CompactionEnd } from "./compact-command.js";
 import { type CodexUserMessageTurnIndex, revertCodexConversation } from "./codex/rewind.js";
 import {
   type CodexHistoryRow,
@@ -4072,6 +4073,13 @@ interface ConsumedRootCompaction {
   itemId?: string;
 }
 
+/** How a turn's end closes the compactions still open in it. */
+function readCompactionEnd(turn: { status: string; errorMessage?: string | null }): CompactionEnd {
+  if (turn.status === "interrupted") return { outcome: "canceled" };
+  if (turn.status !== "failed") return {};
+  return { outcome: "failed", ...(turn.errorMessage ? { reason: turn.errorMessage } : {}) };
+}
+
 export class CodexAppServerAgentSession implements AgentSession {
   readonly provider = CODEX_PROVIDER;
   readonly capabilities = CODEX_APP_SERVER_CAPABILITIES;
@@ -6352,7 +6360,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   private settleInterruptedTurn(): void {
     this.clearPendingPermissions();
-    this.completePendingRootCompactions();
+    this.completePendingRootCompactions({ outcome: "canceled" });
     this.finishInterruptedTurn();
   }
 
@@ -6620,13 +6628,14 @@ export class CodexAppServerAgentSession implements AgentSession {
     if (parsed.commandName === "compact") {
       return {
         run: async ({ emit }) => {
-          const error = await this.executeCompactCommand();
-          if (error) {
-            emit({
-              type: "timeline",
-              provider: CODEX_PROVIDER,
-              item: { type: "assistant_message", text: formatOutOfBandStatusMessage(error) },
-            });
+          const reason = await this.startCompaction();
+          if (reason === null) return;
+          for (const event of compactionEndEvents({
+            provider: CODEX_PROVIDER,
+            turnId: undefined,
+            end: { outcome: "failed", reason },
+          })) {
+            emit(event);
           }
         },
       };
@@ -6647,7 +6656,8 @@ export class CodexAppServerAgentSession implements AgentSession {
     };
   }
 
-  private async executeCompactCommand(): Promise<string | null> {
+  /** Codex compacts in a turn of its own. Resolves with the reason when that turn cannot start. */
+  private async startCompaction(): Promise<string | null> {
     try {
       await this.connect();
       if (this.currentThreadId) {
@@ -6669,8 +6679,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       }
       return null;
     } catch (error) {
-      const message = error instanceof Error ? error.message : "unknown error";
-      return `Failed to compact context: ${message}`;
+      return error instanceof Error ? error.message : "unknown error";
     }
   }
 
@@ -7793,13 +7802,17 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.emitSubAgentActivityUpdate(subAgentCallId, status);
       return;
     }
-    this.completePendingRootCompactions();
+    const closedManualCompaction = this.completePendingRootCompactions(readCompactionEnd(parsed));
     // What a turn that was not interrupted leaves running, it left on purpose; no later
     // interrupt may end it.
     if (parsed.status !== "interrupted" && this.currentTurnId) {
       this.terminalProcessIdsByTurnId.delete(this.currentTurnId);
     }
-    if (parsed.status === "failed") {
+    if (parsed.status === "failed" && closedManualCompaction) {
+      // The turn was the `/compact` itself, and its row already says why it failed.
+      this.settleStreamRetry({ status: "completed" });
+      this.emitEvent({ type: "turn_completed", provider: CODEX_PROVIDER });
+    } else if (parsed.status === "failed") {
       const error = parsed.errorMessage ?? "Codex turn failed";
       this.settleStreamRetry({ status: "failed", error });
       this.emitEvent({
@@ -8065,25 +8078,31 @@ export class CodexAppServerAgentSession implements AgentSession {
     return undefined;
   }
 
-  private completePendingRootCompactions(): void {
+  /** Returns whether one of them was a `/compact`, which Codex runs as a turn of its own. */
+  private completePendingRootCompactions(end: CompactionEnd): boolean {
+    let closedManual = false;
+    const close = (itemId?: string) => {
+      const item = this.createContextCompactionTimelineItem("completed", itemId);
+      if (item.trigger !== "manual") {
+        this.emitEvent({ type: "timeline", provider: CODEX_PROVIDER, item: { ...item, ...end } });
+        return;
+      }
+      closedManual = true;
+      for (const event of compactionEndEvents({
+        provider: CODEX_PROVIDER,
+        turnId: undefined,
+        end,
+      })) {
+        this.emitEvent(event);
+      }
+    };
     // Some Codex builds end a turn without completing the contextCompaction
     // item. Close every loading timeline row before emitting the terminal turn.
-    for (const itemId of this.pendingRootCompactionItemIds) {
-      this.emitEvent({
-        type: "timeline",
-        provider: CODEX_PROVIDER,
-        item: this.createContextCompactionTimelineItem("completed", itemId),
-      });
-    }
-    for (let index = 0; index < this.pendingAnonymousRootCompactions; index += 1) {
-      this.emitEvent({
-        type: "timeline",
-        provider: CODEX_PROVIDER,
-        item: this.createContextCompactionTimelineItem("completed"),
-      });
-    }
+    for (const itemId of this.pendingRootCompactionItemIds) close(itemId);
+    for (let index = 0; index < this.pendingAnonymousRootCompactions; index += 1) close();
     this.pendingRootCompactionItemIds.clear();
     this.pendingAnonymousRootCompactions = 0;
+    return closedManual;
   }
 
   private createContextCompactionTimelineItem(

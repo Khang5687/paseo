@@ -2335,8 +2335,17 @@ export class Session {
 
   // COMPAT(timelineItemCapabilities): plugin items added in v0.8.0, notifications in v0.7.2,
   // provider switches in v0.18.0. Remove each gate after its client floor advances.
-  private supportsTimelineItem(item: { type: string }, source?: object): boolean {
+  private supportsTimelineItem(
+    item: { type: string; compaction?: unknown },
+    source?: object,
+  ): boolean {
     let capability: ClientCapability;
+    if (item.type === "error" && item.compaction === true) {
+      const readsOutcome = source
+        ? this.supportsForSource(CLIENT_CAPS.compactionOutcomes, source)
+        : this.supports(CLIENT_CAPS.compactionOutcomes);
+      return !readsOutcome;
+    }
     if (item.type === "notification") capability = CLIENT_CAPS.timelineNotifications;
     else if (item.type === "plugin") capability = CLIENT_CAPS.pluginTimelineItems;
     else if (item.type === "provider_switch") capability = CLIENT_CAPS.timelineProviderSwitches;

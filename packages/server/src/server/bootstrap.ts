@@ -1434,9 +1434,11 @@ async function assemblePaseoDaemon({
       enabled: daemonConfigStore.get().resumeOnStartup === true,
       prompt: daemonConfigStore.get().resumePrompt ?? "Resume working.",
     }),
-    // A chat the owner paused (docs/pause.md) stays stopped across a restart.
+    // A chat the owner paused (docs/pause.md) stays stopped across a restart, and a cut
+    // `/compact` leaves no work that "Resume working." could mean.
     eligible: async (record) =>
       !record.pausedAt &&
+      !record.compactTurn &&
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
     noteStopped: (agentId, message) =>
       agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),

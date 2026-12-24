@@ -191,6 +191,7 @@ export class FakePiSession implements PiRuntimeSession {
   setSessionNameError: Error | null = null;
   compactError: Error | null = null;
   compactCompletion: Promise<void> | null = null;
+  compactResult: { tokensBefore: number; estimatedTokensAfter?: number } | undefined;
   emitCompactEnd = true;
   getStateError: Error | null = null;
   getSessionStatsError: Error | null = null;
@@ -310,16 +311,23 @@ export class FakePiSession implements PiRuntimeSession {
     }
   }
 
-  async compact(customInstructions?: string): Promise<void> {
+  async compact(customInstructions?: string): Promise<unknown> {
     this.compactRequests.push(customInstructions === undefined ? {} : { customInstructions });
     this.emit({ type: "compaction_start", reason: "manual" });
     await this.compactCompletion;
+    const error = this.abortRequested ? new Error("Compaction cancelled") : this.compactError;
     if (this.emitCompactEnd) {
-      this.emit({ type: "compaction_end", reason: "manual" });
+      this.emit({
+        type: "compaction_end",
+        reason: "manual",
+        ...(this.abortRequested ? { aborted: true } : {}),
+        ...(error && !this.abortRequested ? { errorMessage: error.message } : {}),
+      });
     }
-    if (this.compactError) {
-      throw this.compactError;
+    if (error) {
+      throw error;
     }
+    return this.compactResult;
   }
 
   async setAutoCompaction(enabled: boolean): Promise<void> {

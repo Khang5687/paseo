@@ -557,13 +557,20 @@ function buildOptimisticQueueItem(input: {
  * Hands a message to the host's queue. The timeline gets no row until the host dispatches it;
  * until then the queue track shows it optimistically while the send is in flight. A staged
  * provider switch goes with the message: the host switches when the message's turn comes.
+ *
+ * `activeTurnBehavior` is what the host does with the message once nothing keeps it waiting. It
+ * matters while the agent compacts: a steer still steers the answer the compaction interrupted.
  */
 export async function enqueueComposerAgentMessage(
   input: Omit<
     DispatchComposerAgentMessageInput,
     "submission" | "activeTurnBehavior" | "onProviderSwitchCommitted"
-  > & { onProviderSwitchQueued?: () => void },
+  > & {
+    activeTurnBehavior?: DispatchComposerAgentMessageInput["activeTurnBehavior"];
+    onProviderSwitchQueued?: () => void;
+  },
 ): Promise<void> {
+  const activeTurnBehavior: AgentActiveTurnBehavior = input.activeTurnBehavior ?? "queue";
   const trimmed = input.text.trim();
   const text = agentMessageText(trimmed, input.spoken);
   const shownText = text || appendTodoRunResults("", input.runResults ?? []);
@@ -590,7 +597,7 @@ export async function enqueueComposerAgentMessage(
     const outboxEntry = buildOutboxEntry(input, {
       id: messageId,
       text: trimmed,
-      activeTurnBehavior: "queue",
+      activeTurnBehavior,
     });
     if (outboxEntry && input.outbox) {
       await input.outbox.send(outboxEntry);
@@ -599,13 +606,14 @@ export async function enqueueComposerAgentMessage(
     }
     const queued = {
       messageId,
-      activeTurnBehavior: "queue" as const,
+      activeTurnBehavior,
       ...(await prepareMessageFiles(input, wirePayload)),
     };
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
       await input.client.switchAgentProvider(input.agentId, {
         ...input.stagedProviderSwitch,
         ...queued,
+        activeTurnBehavior: "queue",
         text,
       });
       optimistic?.commit();

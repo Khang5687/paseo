@@ -222,6 +222,7 @@ import { ComposerRunResultChips } from "@/composer/run-results/run-result-chips"
 import { useWaitingRunResults, waitingRunMessages } from "@/composer/run-results/waiting";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
+import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
 import { ComposerInputCap } from "@/composer/dock";
 import { useHostFeature } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
@@ -1729,6 +1730,9 @@ function ComposerContentImpl({
     (state) => selectAgentTurnPresentation(state.sessions[serverId], agentId).isCancelling,
   );
   const isAgentRunning = hasActiveTurn;
+  const agentCompacts = useSessionStore((state) =>
+    isCompacting(selectCompactingAgent(state.sessions[serverId], agentId)),
+  );
   // Queueing behind a permission prompt would strand the message: the turn is
   // parked until the request is answered.
   const hasPendingPermission = useSessionStore((state) => {
@@ -1756,7 +1760,12 @@ function ComposerContentImpl({
   const hasAgent = agentState.status !== null;
 
   const enqueueMessage = useCallback(
-    async (text: string, queuedAttachments: ComposerAttachment[], spoken: boolean) => {
+    async (
+      text: string,
+      queuedAttachments: ComposerAttachment[],
+      spoken: boolean,
+      activeTurnBehavior?: ActiveTurnBehavior,
+    ) => {
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
@@ -1768,6 +1777,7 @@ function ComposerContentImpl({
         text,
         spoken,
         attachments: queuedAttachments,
+        activeTurnBehavior,
         attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
           supportsForgeAttachments: supportsForgeSearch,
         }),
@@ -1797,12 +1807,18 @@ function ComposerContentImpl({
       activeTurnBehavior?: ActiveTurnBehavior,
       spoken = false,
     ) => {
+      // The host holds every message while the chat compacts, so it goes straight to the queue
+      // instead of showing as a sent bubble first.
+      const waitsForCompaction = isCompacting(
+        selectCompactingAgent(useSessionStore.getState().sessions[serverId], agentIdRef.current),
+      );
+      const mustQueue = (stagedSwitch && isAgentRunning) || waitsForCompaction;
       const result = await submitAgentInput({
         message: outgoingMessage,
         attachments: outgoingAttachments,
         hasExternalContent,
         allowEmptySubmit,
-        forceSend: stagedSwitch && isAgentRunning ? false : forceSend,
+        forceSend: mustQueue ? false : forceSend,
         submitBehavior,
         isAgentRunning: isAgentRunning && supportsQueue,
         // Parent-managed submits are still valid submit paths even when the
@@ -1812,7 +1828,12 @@ function ComposerContentImpl({
           if (submitBehavior !== "preserve-and-lock") {
             beginSubmit(queuedAttachments);
           }
-          await enqueueMessage(queuedText, queuedAttachments, spoken);
+          await enqueueMessage(
+            queuedText,
+            queuedAttachments,
+            spoken,
+            waitsForCompaction ? activeTurnBehavior : undefined,
+          );
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
           if (submitBehavior !== "preserve-and-lock") {
@@ -1869,6 +1890,7 @@ function ComposerContentImpl({
       replaceUserInput,
       boundInput,
       setIsProcessing,
+      serverId,
       setSendError,
       setSendOriginalImages,
       stagedSwitch,
@@ -2818,7 +2840,11 @@ function ComposerContentImpl({
         onSubmit={handleSubmit}
         hasExternalContent={hasExternalContent}
         allowEmptySubmit={allowEmptySubmit}
-        submitButtonAccessibilityLabel={submitButtonAccessibilityLabel}
+        submitButtonAccessibilityLabel={
+          agentCompacts && !isSubmitLoadingVisible
+            ? t("composer.input.queueMessage")
+            : submitButtonAccessibilityLabel
+        }
         submitButtonTestID={submitButtonTestID}
         submitIcon={submitIcon}
         isSubmitDisabled={isSubmitDisabled}

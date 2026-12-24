@@ -95,6 +95,8 @@ function findTurnFooterSource(input: {
   boundaryAboveIndex?: number | null;
 }): TurnFooterSource | null {
   let fallback: TurnFooterSource | null = null;
+  // A turn that did nothing but compact gets no footer: its line already gives the time.
+  let hasWork = false;
   let items = input.items;
   let index = input.startIndex;
   let canCrossBoundary = true;
@@ -108,12 +110,15 @@ function findTurnFooterSource(input: {
     ) {
       const item = items[index];
       if (!item || (laterItem && !continuesResponse(item, laterItem))) {
-        return fallback;
+        return hasWork ? fallback : null;
       }
       if (getAssistantReply(item)) {
         return { item, items, index };
       }
-      if (!fallback && !isTurnTrigger(item)) fallback = { item, items, index };
+      if (!isTurnTrigger(item)) {
+        fallback ??= { item, items, index };
+        hasWork ||= item.kind !== "compaction";
+      }
       laterItem = item;
     }
 
@@ -123,7 +128,7 @@ function findTurnFooterSource(input: {
       input.boundaryAboveIndex === null ||
       input.boundaryAboveIndex === undefined
     ) {
-      return fallback;
+      return hasWork ? fallback : null;
     }
 
     items = input.boundaryAboveItems;

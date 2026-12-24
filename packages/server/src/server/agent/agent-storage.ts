@@ -186,6 +186,9 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   // theirs or Resume. Absent = not paused. `pausedBy`: the main agent whose hold paused it, itself
   // or one above it; absent for a chat paused on its own.
   pausedAt: z.string().optional(),
+  // The turn that was running is a `/compact`, so there is no work to resume after a restart. It
+  // belongs to that turn and not to the chat, so a chat that opens again drops it.
+  compactTurn: z.boolean().optional(),
   pausedBy: z.string().optional(),
   // Fork (docs/hidden-chats.md): hidden from every agent; absent = visible. Drafts hidden chats
   // left for the owner to send here, oldest first; absent = none.

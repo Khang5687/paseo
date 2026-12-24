@@ -131,13 +131,19 @@ describe("resolveOmpCompactRequest", () => {
     });
   });
 
-  test("keeps focus text and plain compaction on the compact RPC", () => {
-    expect(resolveOmpCompactRequest(undefined, COMPACT_MODES)).toEqual({ kind: "rpc" });
-    expect(resolveOmpCompactRequest("softly keep tests", COMPACT_MODES)).toEqual({
-      kind: "rpc",
-      customInstructions: "softly keep tests",
+  test("sends plain compaction and focus text the same way, so Stop can reach them", () => {
+    expect(resolveOmpCompactRequest(undefined, COMPACT_MODES)).toEqual({
+      kind: "prompt",
+      message: "/compact",
     });
-    // An OMP that advertises no modes treats every argument as focus text.
+    expect(resolveOmpCompactRequest("softly keep tests", COMPACT_MODES)).toEqual({
+      kind: "prompt",
+      message: "/compact softly keep tests",
+    });
+  });
+
+  test("uses the compact RPC when OMP advertises no modes", () => {
+    expect(resolveOmpCompactRequest(undefined, [])).toEqual({ kind: "rpc" });
     expect(resolveOmpCompactRequest("snapcompact", [])).toEqual({
       kind: "rpc",
       customInstructions: "snapcompact",
