@@ -283,6 +283,22 @@ mkdir -p packages/expo-two-way-audio/build`,
   chmodSync(path.join(spare, "node_modules/.fork-packages-stamp"), 0o444);
   spareWith("two\n");
   assert.equal(readFileSync(path.join(spare, "packages/protocol/dist/index.js"), "utf8"), "two\n");
+
+  const lockfileOnly = () => {
+    const made = worktree("spare", "--lockfile");
+    assert.ok(made.ok, made.output);
+    return git(spare, "rev-parse", "HEAD") === git(main, "rev-parse", "HEAD");
+  };
+  const moveBase = (file) => {
+    write(main, file, "three\n");
+    git(main, "add", ".");
+    git(main, "commit", "-qm", "newest");
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  };
+  moveBase("packages/protocol/src/index.ts");
+  assert.equal(lockfileOnly(), false, "nothing to install");
+  moveBase("package-lock.json");
+  assert.equal(lockfileOnly(), true, "a new lockfile");
 });
 
 test("a new worktree that is cancelled stops its install", async (t) => {
