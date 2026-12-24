@@ -5997,6 +5997,26 @@ export const vi: TranslationResources = {
     notSaved: "Chưa lưu",
     stillSaving: "“{{name}}” vẫn đang lưu. Sẽ được lưu trữ khi các chat đã lưu xong.",
     failedToast: "“{{name}}” chưa được lưu: {{reason}}. Vẫn giữ lại.",
+    introHandover: "Vẫn còn việc chưa xong:",
+    whoTakesOver: "Ai tiếp quản?",
+    handoverWakes:
+      "Chat đang tạm hoãn. Khi bàn giao, chat và các subagent của nó được đánh thức trước.",
+    takerCheckFailed: "Paseo không kiểm tra được ai phù hợp: {{reason}}",
+    freshChat: "Một chat mới",
+    freshChatWhy: "Một chat mới với cùng model và thư mục",
+    moreItems: "và {{count}} việc nữa",
+    noteHandover: "Chat chỉ đóng sau khi bên nhận xác nhận đã có đủ mọi thứ.",
+    noteHandoverAndSave:
+      "Agent chính chỉ đóng sau khi bên nhận xác nhận đã có đủ mọi thứ. Các chat khác lưu trước.",
+    noteCleanNow: "{{count}} chat không còn việc được lưu trữ ngay.",
+    handOver: "Bàn giao rồi lưu trữ",
+    handingOver: "Đang bàn giao…",
+    notHandedOver: "Chưa bàn giao",
+    handedOver: "Đã bàn giao",
+    stillHandingOver:
+      "“{{name}}” vẫn đang bàn giao. Sẽ được lưu trữ khi chat kia đã có đủ mọi thứ.",
+    notHandedOverToast: "“{{name}}” chưa được bàn giao: {{reason}}. Vẫn giữ lại.",
+    handedOverToast: "“{{name}}” đã bàn giao, nhưng vẫn giữ lại: {{reason}}.",
   },
   workspaceSwitcher: {
     title: "Workspace gần đây",

@@ -11700,10 +11700,11 @@ export class Session {
     try {
       const service = this.saveBeforeArchive;
       if (!service) throw new Error("Save before archive is not available on this host");
+      const workspaceIds = [...new Set(msg.workspaceIds)];
       const workspaces = await Promise.all(
-        [...new Set(msg.workspaceIds)].map(async (workspaceId) => ({
+        workspaceIds.map(async (workspaceId) => ({
           workspaceId,
-          chats: await service.openWork(workspaceId),
+          chats: await service.openWork(workspaceId, workspaceIds),
         })),
       );
       this.emit({
@@ -11733,7 +11734,7 @@ export class Session {
       if (!this.saveBeforeArchive) {
         throw new Error("Save before archive is not available on this host");
       }
-      const started = await this.saveBeforeArchive.start(msg.workspaceIds);
+      const started = await this.saveBeforeArchive.start(msg.workspaceIds, msg.handovers);
       this.emit({
         type: "workspace.archive.save_and_archive.response",
         payload: { requestId: msg.requestId, started, error: null },

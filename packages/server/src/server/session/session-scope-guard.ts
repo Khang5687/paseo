@@ -768,8 +768,16 @@ export const INBOUND_SCOPE_CHECKERS: {
   "sidebar.workspace_order.set.request": "deny_scoped",
   "workspace.archive.get_open_work.request": (msg, ctx) =>
     checkAllIds(msg.workspaceIds, (id) => ctx.allowsWorkspaceId(id), "Workspace"),
-  "workspace.archive.save_and_archive.request": (msg, ctx) =>
-    checkAllIds(msg.workspaceIds, (id) => ctx.allowsWorkspaceId(id), "Workspace"),
+  "workspace.archive.save_and_archive.request": async (msg, ctx) => {
+    const workspaces = await checkAllIds(
+      msg.workspaceIds,
+      (id) => ctx.allowsWorkspaceId(id),
+      "Workspace",
+    );
+    if (!workspaces.allowed) return workspaces;
+    const takers = (msg.handovers ?? []).map(({ to }) => to).filter((to) => to !== "fresh");
+    return checkAllIds(takers, (id) => ctx.allowsAgentId(id), "Agent");
+  },
   "voice.navigate.find_chats.response": "unrestricted",
   "voice.attach_media.response": "unrestricted",
   "voice.wake": "unrestricted",

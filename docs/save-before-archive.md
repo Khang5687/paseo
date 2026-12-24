@@ -5,6 +5,10 @@ archive now. Saving keeps what only the chat knows (the owner's answers, lessons
 files, then archives the workspace. A chat archived without it loses decisions and to-dos that lived
 only in its replies.
 
+A main agent (label `role=main`) with open work is handed over instead: another chat takes its open
+questions, timers, promises and subagents first, and the archive waits until it has them all
+([The handover](#the-handover)).
+
 Saving never wakes a chat (owner Q307). Waking a quiet chat re-reads its whole history at full
 price, about $1.20 for a 150k-token Opus chat. The host follows the agent-home chat-retire skill
 (`~/git/agent-home/skills/chat-retire/SKILL.md`, steps 3-5): a free script check per chat, then one
@@ -22,6 +26,10 @@ same.
   "none" or a dash is not work.
 - A reply with `RETIRE <id>` and `Sure: yes` is already saved: no ask. `Sure: no` counts as open.
 - Subagents of a chat in the same workspace are not listed. The save checks them too.
+- For a main agent the host also runs `agent-home handover check <id> --json`, about 2 seconds, no
+  model. `open: true` lists what the check found instead of the reply's lines. `open: false`, or an
+  agent-home without `handover`, leaves the reply rule above. A check that fails still asks, and
+  says why no taker is suggested.
 
 Nothing open: the archive asks as before.
 
@@ -40,6 +48,11 @@ confirm dialog has two buttons; this needs three.
 - **Archive now**: today's archive. A dirty worktree, or running agents the archive would stop,
   still get their warning.
 - **Cancel**: nothing happens.
+
+For a main agent with open work the box shows its first 5 items and adds "Who takes over?": the
+suggested chats, the first one picked, then "A fresh chat". The main button reads "Hand over, then
+archive". A suggested chat that the same press archives, or that is on hold or paused, is not
+offered. A main agent on hold gets one more line: handing over wakes it and its subagents first.
 
 Archiving several selected workspaces asks once. The box lists the open work of every selected
 chat. Save hands the open ones to their hosts as one press and archives the clean ones at once,
@@ -62,6 +75,8 @@ The host does the save, not the app, so it carries on while the phone sleeps
 3. **Fallback.** A chat whose check says `needs-reader: no transcript` is the only one ever woken:
    switched to Haiku 5.5, sent the skill's "Chat retire fallback" text, and switched back after its
    reply. At most 3 per press, and only on an OMP chat; any other no-transcript chat is not saved.
+   One on hold is resumed right before that message, since a held chat takes none, and stays awake
+   when the save fails.
 4. **Archive.** A workspace archives only when every chat in it is sure: the check said `sure`, or
    its block says `Sure: yes`, no question `still open`, and no subagent kept.
 
@@ -76,11 +91,45 @@ All chats saved: the host archives the workspace without force, so a dirty workt
 left on disk instead of deleted. There is no Undo toast for it; restore it from Archived. A chat
 with a dirty or unpushed worktree is not `sure` at the check, so in practice the reader decides it.
 
+## The handover
+
+agent-home does the handover (`~/git/agent-home/briefs/main-agent-handover.md` is the contract); the
+host starts it, watches it and archives (`save-before-archive/handover.ts`). For one workspace:
+
+1. **Save the others.** The workspace's other top chats go through the save above. One that is not
+   saved stops here: nothing is handed over.
+2. **Hand over.** `agent-home handover start <id> --to <chat id>|fresh --no-archive --json`, then
+   `handover status` every 5 seconds. The row shows "Handing over…". Handovers run one at a time on a
+   host, whatever number you select. A chat on hold is resumed right before its own turn
+   ([Pause and On hold](pause.md)): agent-home wakes it for what only it knows, and a held chat takes
+   no messages. Until then it stays on hold, also when the save in step 1 fails. Only `done` goes on. `failed`, `none`, a status that cannot be
+   read for a minute, or 60 minutes without an end keeps the workspace; the last two also run
+   `handover cancel`.
+3. **Check the subagents.** Paseo archives a chat's children with it, so a chat that still has a live
+   subagent, in any workspace, is not archived.
+4. **Archive.** Moved subagents get the taker as parent but still live in the old workspace, and
+   archiving a workspace archives every chat in it. While any chat is left that was neither saved nor
+   handed over, the host archives the old chat alone. The row reads "Handed over" and names who still
+   works there. When the last of them closes, the host archives the workspace, without force: a dirty
+   worktree keeps the row, with the reason.
+
+A handover that stopped shows "Not handed over", and every app that saw it running toasts the reason.
+Archive then opens the box again, so you can pick another chat or Archive now. A chat that was on
+hold stays open and awake after a failed handover: put it on hold again if you want that. After a failed save it
+archives at once.
+
+The records are in `$PASEO_HOME/archive-handovers.json`. After a daemon restart the host asks
+`handover status` and goes on; a press whose handover had not begun is marked failed.
+
+`archiveSave.status` on the wire stays `saving` or `failed`, because an older app cannot parse a new
+value. `archiveSave.handover` tells a handover apart from a save. An older app shows "Saving…" and
+"Not saved" for it, and saves a main agent the old way.
+
 The reader and fallback texts are copies of the skill's "Reader message" and "Fallback" blocks
 (`save-before-archive/retire.ts`). Change both together. Never make the daemon send a chat the old
 `Chat retire (a job from` wake: agent-home's claim-check hook blocks that text.
 
-The saving and failed marks live in the daemon's memory. A daemon restart drops them: a save in
+The marks of a save live in the daemon's memory. A daemon restart drops them: a save in
 flight stops, and a failed row goes back to a plain row. The reader's full text is in the daemon log
 (`save_before_archive.reader_done`).
 
@@ -97,9 +146,12 @@ flight stops, and a failed row goes back to a plain row. The reader's full text 
    "Archive now".
 5. Select two workspaces, one clean and one with open work, and tap Archive. One box lists the
    open one; Save archives the clean one at once.
+6. For a handover, give the chat the label `role=main` and tap Archive. Pick who takes over, tap Hand
+   over, then archive, and watch the row go from "Handing over…" to archived or "Handed over".
 
 Without a real agent-home, point `PASEO_AGENT_HOME_BIN` at a script that prints `sure` or
-`needs-reader: ...` for `retire check`; the e2e spec does that.
+`needs-reader: ...` for `retire check` and JSON for `handover check|start|status`; the e2e spec does
+that. Never try a handover on a chat somebody uses: it wakes the chat and moves its subagents.
 
 Tests: `packages/server/src/server/save-before-archive/*.test.ts`,
 `packages/app/src/sidebar-selection/internal/archive-selected.test.ts` and
