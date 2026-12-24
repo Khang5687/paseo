@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
 import { RetainedPanel } from "@/components/retained-panel";
@@ -10,7 +10,6 @@ import { useHostWorkspaceRoute } from "@/screens/workspace/use-host-workspace-ro
 import {
   areWorkspaceSelectionsEqual,
   getNextWorkspaceDeckExpirationDelay,
-  orderWorkspaceSelectionsForStableRender,
   reconcileRetainedWorkspaceSelections,
   type RetainedWorkspaceSelection,
   resolveWorkspaceDeckEntries,
@@ -104,13 +103,26 @@ function WorkspaceDeck({
     }));
   }, []);
 
-  const renderedSelections = useMemo(
-    () =>
-      orderWorkspaceSelectionsForStableRender(
-        currentRetainedSelections.map((entry) => entry.selection),
-      ),
-    [currentRetainedSelections],
-  );
+  const slotsRef = useRef<ReadonlyMap<string, number>>(new Map());
+  const renderedSelections = useMemo(() => {
+    const selections = currentRetainedSelections.map((entry) => entry.selection);
+    const before = slotsRef.current;
+    const now = new Map<string, number>();
+    for (const { key } of selections) {
+      const slot = before.get(key);
+      if (slot !== undefined) now.set(key, slot);
+    }
+    const taken = new Set(now.values());
+    let next = 0;
+    for (const { key } of selections) {
+      if (now.has(key)) continue;
+      while (taken.has(next)) next += 1;
+      taken.add(next);
+      now.set(key, next);
+    }
+    slotsRef.current = now;
+    return selections.sort((a, b) => now.get(a.key)! - now.get(b.key)!);
+  }, [currentRetainedSelections]);
   const renderedEntries = useMemo(
     () => resolveWorkspaceDeckEntries({ selections: renderedSelections, activeSelection }),
     [activeSelection, renderedSelections],
@@ -150,7 +162,7 @@ function WorkspaceDeck({
     <RenderProfile id="WorkspaceDeck">
       <View style={styles.deck}>
         {renderedEntries.map(({ selection: workspace, active }) => {
-          const slotKey = slots.deckSlotKey(workspace);
+          const slotKey = `workspace-deck-slot-${slotsRef.current.get(workspace.key)}`;
           return (
             <WorkspaceDeckEntry
               key={slotKey}

@@ -17,7 +17,7 @@ export interface PlatformResourceBudgets {
 // One screen, rebound to the next workspace: on a phone a second kept workspace made every open
 // slower than it made going back faster.
 const MOBILE_RESOURCE_BUDGETS: PlatformResourceBudgets = {
-  workspaceDeckRetentionLimit: 1,
+  workspaceDeckRetentionLimit: 2,
   mountedTabsPerPane: 3,
   hiddenTimelineRetentionLimit: 6,
   sourceFileBudgets: { highlighted: 1024 * 1024, plain: 10 * 1024 * 1024 },
