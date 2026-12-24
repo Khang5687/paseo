@@ -128,6 +128,8 @@ function shouldInspectWorkspaceRecovery(input: {
   archive: ArchivedWorkspaceLookup;
 }): boolean {
   if (!input.hasHydratedWorkspaces || input.workspace !== null) return false;
+  // Asked beside the archive lookup, not after it: the notice needs both answers.
+  if (input.archive.pending) return true;
   // A lookup the host failed leaves the question open, and inspection can ask it again.
   if (input.archive.workspace !== null || input.archive.failed) return true;
   return input.pendingOpenTarget?.kind === "agent";
