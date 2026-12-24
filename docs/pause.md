@@ -27,7 +27,10 @@ The chat finishes its current turn; then:
 - restart recovery does not resume it.
 
 The pause ends when the owner sends a message (typed, spoken, queue add, queue send now, a provider
-switch, or `send_agent_message` with no source agent), or taps Resume. Then the queue drains.
+switch, or `send_agent_message` with no source agent), or taps Resume. Then the queue drains. A
+script's `paseo send` has no source agent either, so it opens with `<system-agent-home>`
+(`SCRIPT_MESSAGE` in `agent-manager.ts`): the daemon takes it the way it takes an agent's message,
+and it waits.
 
 ## Which subagents a hold takes
 

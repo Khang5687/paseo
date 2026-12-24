@@ -33,7 +33,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { acquireLock, gitRoot, paseoCli } from "./fork-build-lib.mjs";
+import { acquireLock, gitRoot, paseoCli, scriptMessage } from "./fork-build-lib.mjs";
 import { FEATURES_DIR, validateFeatures } from "./fork-lib.mjs";
 import {
   checkVerdict,
@@ -148,6 +148,8 @@ function main() {
     } else {
       mkdirSync(path.dirname(featurePath), { recursive: true });
       writeFileSync(featurePath, `${JSON.stringify(proposed, null, 2)}\n`);
+      // The commit hook checks the formatter's layout, which puts a short list on one line.
+      must(path.join(root, "node_modules/.bin/oxfmt"), [featureFile], { cwd: root });
       process.stdout.write(`Wrote ${featureFile} from the tests this branch touched. Check it.\n`);
     }
   }
@@ -400,12 +402,8 @@ async function runWorker(dir) {
   const rerun = `cd ${job.root} && node ~/git/paseo/scripts/fork-ready.mjs --notify ${job.notify}${job.alone ? " --alone" : ""}`;
   const messagePath = path.join(dir, "message.md");
   const included = job.prs.filter((pr) => pr !== job.pr);
-  writeFileSync(
-    messagePath,
-    [readyMessage({ verdict, pr: job.pr, included, output, moved, rerun, logPath }), ...notes].join(
-      "\n",
-    ),
-  );
+  const message = readyMessage({ verdict, pr: job.pr, included, output, moved, rerun, logPath });
+  writeFileSync(messagePath, scriptMessage([message, ...notes].join("\n")));
   const sent = run(paseoCli(), ["send", job.notify, "--prompt-file", messagePath, "--no-wait"]);
   writeFileSync(path.join(dir, "send.log"), `exit ${sent.code}\n${sent.out}\n${sent.err}\n`);
   return sent.ok ? 0 : 1;

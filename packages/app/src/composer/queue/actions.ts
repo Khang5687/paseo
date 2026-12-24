@@ -1,4 +1,5 @@
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { AgentQueueModel } from "@/agent-queue";
 import type { UserComposerAttachment } from "@/attachments/types";
@@ -44,7 +45,7 @@ export async function editQueuedMessage(
     return;
   }
   const spokenWords = unwrapSpokenInput(result.item.text);
-  const text = spokenWords ?? result.item.text;
+  const text = spokenWords ?? unwrapScriptMessage(result.item.text) ?? result.item.text;
   input.restore({
     text,
     spoken: spokenWords !== null,

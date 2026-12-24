@@ -20,6 +20,7 @@ import {
   gitRoot,
   paseoCli,
   parseSyncBgArgs,
+  scriptMessage,
   syncBgMessage,
   syncBusyReason,
   syncOutcome,
@@ -187,17 +188,15 @@ async function runWorker() {
       : syncArgs[worktreeIndex + 1],
   );
   const messagePath = path.join(workerDir, "message.md");
-  writeFileSync(
-    messagePath,
-    syncBgMessage({
-      code,
-      syncArgs,
-      reportPath: path.join(syncDir, "last-report.md"),
-      logPath: stderrPath,
-      checkout,
-      worktree,
-    }),
-  );
+  const message = syncBgMessage({
+    code,
+    syncArgs,
+    reportPath: path.join(syncDir, "last-report.md"),
+    logPath: stderrPath,
+    checkout,
+    worktree,
+  });
+  writeFileSync(messagePath, scriptMessage(message));
   const sent = spawnSync(
     paseoCli(),
     ["send", notifyId, "--prompt-file", messagePath, "--no-wait"],

@@ -238,6 +238,7 @@ import {
   AgentManager,
   AgentProviderSwitchStartError,
   AgentRunCancellationError,
+  SCRIPT_MESSAGE,
 } from "./agent/agent-manager.js";
 import { buildTimelinePromptIndex } from "./agent/timeline-prompt-index.js";
 import { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
@@ -13985,6 +13986,9 @@ export class Session {
       );
       const requested = msg.activeTurnBehavior;
       const agentSource = await this.agentSourceOf(msg);
+      // A script's message ends no pause, takes no run results and cuts no turn: like an
+      // agent's, it goes through the queue.
+      const notOwner = Boolean(agentSource) || SCRIPT_MESSAGE.test(msg.text);
       // The caller's input, not the resolved prompt: saving pasted images names each copy
       // by a counter, so a retry's prompt differs from the first one's.
       const request = {
@@ -13996,16 +14000,16 @@ export class Session {
         sourceAgentServerId: msg.sourceAgentServerId,
         ...(agentSource?.kind === "owner-relay" ? { ownerRelay: true } : {}),
         sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (agentSource ? "steer" : "interrupt"),
+        activeTurnBehavior: msg.activeTurnBehavior ?? (notOwner ? "steer" : "interrupt"),
       };
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
-      const author = agentSource ? undefined : this.accessSession?.promptAuthor();
+      const author = notOwner ? undefined : this.accessSession?.promptAuthor();
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       const sender = toQueuedSenderFromIdentity(identity);
       let messageReceipt: AgentMessageReceipt | undefined;
       const prepareOwnerMessage = async () => {
-        if (agentSource) return;
+        if (notOwner) return;
         await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
         await this.resumePausedForOwner(agentId);
         carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
@@ -14015,7 +14019,7 @@ export class Session {
           agentId,
           text: msg.text,
           source: agentSource ? "agent" : "queue",
-          activeTurnBehavior: agentSource ? this.agentSenderBehavior(requested) : "queue",
+          activeTurnBehavior: notOwner ? this.agentSenderBehavior(requested) : "queue",
           messageId,
           caller: identity?.caller,
         });
@@ -14029,7 +14033,7 @@ export class Session {
           attachmentRefs,
           ...(sender ? { author: sender } : {}),
           ...(agentSource ? { source: agentSource } : {}),
-          activeTurnBehavior: agentSource ? this.agentSenderBehavior(requested) : "queue",
+          activeTurnBehavior: notOwner ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: false,
         });
@@ -14090,7 +14094,7 @@ export class Session {
           );
         }
       };
-      if (agentSource || requested === "queue") {
+      if (notOwner || requested === "queue") {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (messageId)
           await this.messageReceipts.accept({

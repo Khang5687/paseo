@@ -1,5 +1,6 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
@@ -80,7 +81,7 @@ function presentSender(
   const { sender } = item;
   if (sender.kind === "user") {
     const { text, runs } = splitTodoRunResults(item.text);
-    const words = unwrapSpokenInput(text) ?? text;
+    const words = unwrapSpokenInput(text) ?? unwrapScriptMessage(text) ?? text;
     const preview = [words, ...runs.map((run) => runTitle(run, t))].filter(Boolean).join("\n");
     return { icon: null, label: null, preview };
   }
