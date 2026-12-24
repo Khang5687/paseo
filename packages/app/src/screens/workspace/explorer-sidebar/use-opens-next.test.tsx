@@ -1,0 +1,34 @@
+/**
+ * @vitest-environment jsdom
+ */
+import { act, renderHook } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { OPENS_NEXT_DELAY_MS, useOpensNext } from "./use-opens-next";
+
+describe("useOpensNext", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("follows the workspace a moment later, and not at all when he is back before that", () => {
+    const hook = renderHook((canOpen: boolean) => useOpensNext(canOpen), { initialProps: true });
+    const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    expect(hook.result.current).toBe(false);
+    wait(OPENS_NEXT_DELAY_MS);
+    expect(hook.result.current).toBe(true);
+
+    hook.rerender(false);
+    wait(OPENS_NEXT_DELAY_MS - 1);
+    expect(hook.result.current).toBe(true);
+    hook.rerender(true);
+    wait(OPENS_NEXT_DELAY_MS);
+    expect(hook.result.current).toBe(true);
+
+    hook.rerender(false);
+    wait(OPENS_NEXT_DELAY_MS);
+    expect(hook.result.current).toBe(false);
+  });
+});
