@@ -171,7 +171,8 @@ async function sampledNative(variant, part, run, thread = "mqt_v_js") {
 async function tapSession(variant, drawer) {
   shell("settings put system show_touches 1");
   const home = chats[3];
-  let unopened = 60;
+  // The first rows of the sidebar are always built.
+  let unopened = 4;
   const tapAfter = (part, chat, delay, how) =>
     attempt(variant, part, async () => {
       if (how === "row") await drawer();
@@ -191,6 +192,8 @@ async function tapSession(variant, drawer) {
         ...(how === "row" ? opening(workspaceId) : { go: { serverId, workspaceId } }),
         ms: 4000,
       });
+      // A miss here is a result, not a crash of the run.
+      traced.catch(() => {});
       await sleep(delay);
       const [before, after] = shell("date +%s%3N; input tap 280 1070; date +%s%3N")
         .trim()
@@ -214,8 +217,16 @@ async function tapSession(variant, drawer) {
       await ask("go", { serverId, workspaceId: home.workspaceId });
       await sleep(2500);
     });
-  for (const how of ["go", "row"])
-    for (const delay of [0, 250, 500, 700, 900, 1200, 1800]) {
+  for (const how of ["row"])
+    for (const delay of [0, 150, 300, 500, 700, 900, 1200, 1800]) {
+      if (delay === 0) {
+        shell(`am force-stop ${APP}; find ${FILES} -name 'paseo*.db*' -delete`);
+        await launch();
+        // The rest of the sidebar's rows come 10 s after a start.
+        await sleep(16_000);
+        await ask("go", { serverId, workspaceId: home.workspaceId });
+        await sleep(3000);
+      }
       if (how === "go") {
         // The long chat with nothing of it on the phone, as at the misses of phonebootsoon1typing.
         shell(`am force-stop ${APP}; find ${FILES} -name 'paseo*.db*' -delete`);
