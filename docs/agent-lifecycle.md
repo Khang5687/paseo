@@ -741,8 +741,9 @@ Rows take these commands:
 
 - **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not cancel the turn).
 - **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
-  draft with its text and attachments, and stages the row's provider switch again. If the host
-  already started sending the row, the draft stays as it is.
+  draft with its text and attachments, and stages the row's provider switch again. The queue holds
+  files ahead of images, so the app puts them back in the order their `[Image #1]` and `[File #2]`
+  tokens number them. If the host already started sending the row, the draft stays as it is.
 - **Cancel** withdraws the row.
 
 A message you send directly (`steer` or `interrupt`) runs right away without sweeping the queue track;

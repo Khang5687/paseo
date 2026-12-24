@@ -1753,18 +1753,41 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
 function toOpenedChatState(record: StoredAgentRecord) {
   return {
     metadata: record.metadata,
-    attention: extractAttention(record),
-    pausedAt: record.pausedAt,
-    pausedBy: record.pausedBy,
     // Shown until the reopened session reports its own.
     sessionMetrics: record.sessionMetrics,
-    openQuestions: record.openQuestions,
-    ownerTodos: record.ownerTodos,
-    ownerTodosDone: record.ownerTodosDone,
-    runResults: record.runResults,
-    hiddenFromAgents: record.hiddenFromAgents,
-    ownerDrafts: record.ownerDrafts,
     storedRuntimeInfo: record.runtimeInfo,
+    ...chatMarks({ ...record, attention: extractAttention(record) }),
+  };
+}
+
+type ChatMarks = Pick<
+  ActiveManagedAgent,
+  | "attention"
+  | "pausedAt"
+  | "pausedBy"
+  | "openQuestions"
+  | "ownerTodos"
+  | "ownerTodosDone"
+  | "runResults"
+  | "hiddenFromAgents"
+  | "ownerDrafts"
+>;
+
+/**
+ * What belongs to the chat and not to its provider session. Each path that gives a chat another
+ * session takes these from here: reopening a stored chat, a reload, a provider switch.
+ */
+function chatMarks(chat: ChatMarks): ChatMarks {
+  return {
+    attention: chat.attention,
+    pausedAt: chat.pausedAt,
+    pausedBy: chat.pausedBy,
+    openQuestions: chat.openQuestions,
+    ownerTodos: chat.ownerTodos,
+    ownerTodosDone: chat.ownerTodosDone,
+    runResults: chat.runResults,
+    hiddenFromAgents: chat.hiddenFromAgents,
+    ownerDrafts: chat.ownerDrafts,
   };
 }
 
@@ -4177,14 +4200,17 @@ export class AgentManager {
       },
       raw.storedTitle,
     );
-    // Fork (docs/hidden-chats.md): a provider switch keeps the chat hidden and its drafts.
-    const hiddenSource = existingLive ?? storedRecord;
-    return {
-      ...raw,
-      persistedTitle,
-      hiddenFromAgents: hiddenSource?.hiddenFromAgents,
-      ownerDrafts: hiddenSource?.ownerDrafts,
-    };
+    return { ...raw, persistedTitle };
+  }
+
+  /** The chat's marks as they are now: the owner can change them while the target opens. */
+  private async currentChatMarks(
+    agentId: string,
+    existingLive: ActiveManagedAgent | null,
+  ): Promise<Partial<ChatMarks>> {
+    if (existingLive) return chatMarks(existingLive);
+    const record = await this.registry?.get(agentId);
+    return record ? chatMarks({ ...record, attention: extractAttention(record) }) : {};
   }
 
   private async closeLiveSessionForSwitch(
@@ -4474,6 +4500,7 @@ export class AgentManager {
         storedRecord?.previousSessions,
         source.fromPersistence,
       );
+      const marks = await this.currentChatMarks(agentId, existingLive);
       handedToRegistration = true;
       const switchedAgent = await this.registerSession(targetSession, storedConfig, agentId, {
         launchedOptions,
@@ -4488,8 +4515,7 @@ export class AgentManager {
         lastUserMessageAt: source.lastUserMessageAt,
         initialTitle: source.persistedTitle,
         previousSessions,
-        hiddenFromAgents: source.hiddenFromAgents,
-        ownerDrafts: source.ownerDrafts,
+        ...marks,
         restoring: true,
       });
       this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -4695,15 +4721,8 @@ export class AgentManager {
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
+        ...chatMarks(existing),
         attention: preservedAttention,
-        pausedAt: existing.pausedAt,
-        pausedBy: existing.pausedBy,
-        hiddenFromAgents: existing.hiddenFromAgents,
-        ownerDrafts: existing.ownerDrafts,
-        openQuestions: existing.openQuestions,
-        ownerTodos: existing.ownerTodos,
-        ownerTodosDone: existing.ownerTodosDone,
-        runResults: existing.runResults,
         restoring: true,
       }).then((snapshot) => {
         this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);

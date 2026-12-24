@@ -122,7 +122,10 @@ export function createAgentQueueModel({
     },
     setActive: store.setActive,
     retry: store.retry,
-    withdraw: (messageId: string, options?: { optimistic?: boolean }) =>
+    withdraw: (
+      messageId: string,
+      options?: { optimistic?: boolean; restoreRunResults?: boolean },
+    ) =>
       command(messageId, async (client) => {
         if (options?.optimistic) {
           const overlay = optimisticRemoveAgentQueueItem(client, agentId, messageId);
@@ -136,7 +139,9 @@ export function createAgentQueueModel({
             throw error;
           }
         }
-        const result = await client.withdrawAgentQueueItem(agentId, messageId);
+        const result = await client.withdrawAgentQueueItem(agentId, messageId, {
+          restoreRunResults: options?.restoreRunResults,
+        });
         // The host confirmed the removal. Hide the row now so it is not pressable again
         // between this answer and the next update.
         if (result.withdrawn) optimisticRemoveAgentQueueItem(client, agentId, messageId).commit();

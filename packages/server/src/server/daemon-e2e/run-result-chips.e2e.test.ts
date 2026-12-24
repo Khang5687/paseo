@@ -14,13 +14,17 @@ let ctx: DaemonTestContext;
 let clientB: DaemonClient;
 let onB: MessageCollector;
 let cwd: string;
+/** Holds a turn open while it is unsettled. */
+let turnGate: Promise<void>;
 
 beforeEach(async () => {
+  turnGate = Promise.resolve();
   ctx = await createDaemonTestContext({
     agentClients: createTestAgentClients({
       beforeSetMode: async (modeId) => {
         if (modeId === "broken") throw new Error("Requested mode failure");
       },
+      beforeTurnComplete: () => turnGate,
     }),
   });
   clientB = new DaemonClient({ url: `ws://127.0.0.1:${ctx.daemon.port}/ws` });
@@ -189,6 +193,80 @@ test("a message that did not go gives its results back to every device", async (
   expect((await userMessages(agentId)).at(-1)).toBe(
     "ran this command, exit 0:\n```bash\nmake build\n```",
   );
+});
+
+test.each([
+  ["at once", undefined],
+  ["from the queue", "queue" as const],
+])("a message that switches the provider %s carries every waiting result", async (_name, when) => {
+  const { agentId } = await chatWithCommandTodo();
+  const run = { agentId, command: "make", exitCode: 2, runId: "paseo-run-switch", lines: ["no"] };
+  await ctx.client.addAgentRunResult(run);
+  await waitOnB(agentId, (snapshot) => snapshot.runResults?.length === 1);
+
+  await ctx.client.switchAgentProvider(agentId, {
+    provider: "claude",
+    text: "respond with exactly: moved",
+    messageId: "switch-with-chips",
+    ...(when ? { activeTurnBehavior: when } : {}),
+  });
+  await waitOnB(agentId, (snapshot) => snapshot.provider === "claude" && !snapshot.runResults);
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect(splitTodoRunResults((await userMessages(agentId)).at(-1)!)).toEqual({
+    text: "respond with exactly: moved",
+    runs: [{ label: "make", command: "make", exitCode: 2, lines: ["no"] }],
+  });
+});
+
+test("a switch that did not go gives its results back", async () => {
+  const { agentId } = await chatWithCommandTodo();
+  await ctx.client.addAgentRunResult({
+    agentId,
+    command: "make",
+    exitCode: 0,
+    runId: "paseo-run-no-switch",
+    lines: [],
+  });
+  await expect(
+    ctx.client.switchAgentProvider(agentId, {
+      provider: "no-such-provider",
+      text: "move",
+      messageId: "switch-refused",
+    }),
+  ).rejects.toThrow();
+  const back = (await clientB.fetchAgent(agentId))?.agent.runResults;
+  expect(back?.map((result) => result.id)).toEqual(["paseo-run-no-switch"]);
+});
+
+test("a queued message taken back to edit puts its results back as chips; a cancelled one does not", async () => {
+  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Queued chips" });
+  const agentId = agent.id;
+  const release = Promise.withResolvers<void>();
+  turnGate = release.promise;
+  try {
+    await ctx.client.sendMessage(agentId, "work on this");
+    const queueWith = async (runId: string, messageId: string) => {
+      await ctx.client.addAgentRunResult({ agentId, command: "make", runId, lines: ["half"] });
+      await ctx.client.sendMessage(agentId, "look", { messageId, activeTurnBehavior: "queue" });
+      expect((await ctx.client.fetchAgent(agentId))?.agent.runResults).toBeUndefined();
+    };
+
+    await queueWith("paseo-run-cancelled", "queued-cancelled");
+    const cancelled = await ctx.client.withdrawAgentQueueItem(agentId, "queued-cancelled");
+    expect(cancelled).toMatchObject({ item: { text: expect.stringContaining("ran this") } });
+    expect((await ctx.client.fetchAgent(agentId))?.agent.runResults).toBeUndefined();
+
+    await queueWith("paseo-run-edited", "queued-edited");
+    const edited = await ctx.client.withdrawAgentQueueItem(agentId, "queued-edited", {
+      restoreRunResults: true,
+    });
+    expect(edited).toMatchObject({ withdrawn: true, item: { text: "look" } });
+    expect((await clientB.fetchAgent(agentId))?.agent.runResults).toMatchObject([
+      { label: "make", command: "make", stopped: true, lines: ["half"] },
+    ]);
+  } finally {
+    release.resolve();
+  }
 });
 
 test("a skipped command leaves every device, tells the chat why, and stays away", async () => {

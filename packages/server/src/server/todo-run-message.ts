@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import stripAnsi from "strip-ansi";
 import type {
   AgentRunResultAddRequest,
@@ -7,6 +8,7 @@ import type {
 import {
   appendTodoRunResults,
   runCommandLabel,
+  splitTodoRunResults,
   todoRunMessage,
   todoRunTail,
 } from "@getpaseo/protocol/owner-todo-commands";
@@ -66,6 +68,24 @@ function cleanOutput(
 /** The owner's message with the run results that waited for it, as the chat and agent see it. */
 export function withRunResults(text: string, results: readonly AgentTodoRunResult[]): string {
   return appendTodoRunResults(text, results.map(todoRunMessage));
+}
+
+/** Takes a message apart again: the owner's words, and its run results to wait on the chat. */
+export function splitRunResults(
+  message: string,
+  at: string,
+): { text: string; results: AgentTodoRunResult[] } {
+  const { text, runs } = splitTodoRunResults(message);
+  return {
+    text,
+    results: runs.map(({ exitCode, ...run }) =>
+      Object.assign(
+        { id: randomUUID(), at },
+        run,
+        exitCode === null ? { exitCode: -1, stopped: true } : { exitCode },
+      ),
+    ),
+  };
 }
 
 /** The same results added to a prompt already built from the owner's text. */
