@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -19,7 +20,8 @@ import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
-const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "fork-remote-daemon.sh");
+const here = path.dirname(fileURLToPath(import.meta.url));
+const script = path.join(here, "fork-remote-daemon.sh");
 const hostProgram = readFileSync(script, "utf8").match(/<<'REMOTE'\n([\s\S]*?)\nREMOTE\n/)[1];
 
 function writeExecutable(file, body) {
@@ -56,7 +58,10 @@ esac`,
     `pid="$(cat "$HOME/pid")"
 case "$*" in
   *MainPID*) echo "$pid" ;;
-  *ActiveState*) if [[ $pid == 0 ]]; then echo inactive; else echo active; fi ;;
+  *ActiveState*)
+    if [[ -e $HOME/crashes && $(readlink "$HOME/paseo-fork/current") == */new ]]; then
+      printf 'activating\\nauto-restart\\n'
+    elif [[ $pid == 0 ]]; then echo inactive; else echo active; fi ;;
   "--user stop"*) echo 0 >"$HOME/pid" ;;
   "--user start"*) if [[ $pid == 0 ]]; then echo >>"$HOME/starts"; echo "$(($(wc -l <"$HOME/starts") + 1))00" >"$HOME/pid"; fi ;;
 esac`,
@@ -74,10 +79,14 @@ esac`,
     },
   };
   return {
+    home,
     root,
+    options,
     current: () => path.basename(readlinkSync(path.join(root, "current"))),
+    next: () => path.basename(readlinkSync(path.join(root, "next"))),
     daemonPid: () => readFileSync(path.join(home, "pid"), "utf8").trim(),
-    run: (action) => spawnSync("bash", [program, action, "", "", ""], options),
+    run: (action, now = "", sha = "", origin = "") =>
+      spawnSync("bash", [program, action, now, sha, origin], options),
     start: (action) => spawn("bash", [program, action, "", "", ""], options),
   };
 }
@@ -137,6 +146,88 @@ esac`,
   assert.equal(host.current(), "old");
   assert.equal(host.daemonPid(), "300");
   assert.equal(backLog(), "~/.paseo pid 0\n");
+});
+
+test("a new build that crashes is left at once, not when the wait runs out", (t) => {
+  const host = setup(t);
+  writeFileSync(path.join(host.home, "crashes"), "");
+  host.options.env.FORK_DAEMON_SERVING_SECONDS = "600";
+  host.options.timeout = 30_000;
+  const result = host.run("nightly-check");
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  assert.match(result.stdout, /the daemon ended right after its start/);
+  assert.match(result.stdout, /new did not come up; rolling back to old/);
+  assert.equal(host.current(), "old");
+});
+
+/** A finished build of fork `main` whose `paseo daemon run` is `daemonRun`, and the build action. */
+function finishedBuild(t, daemonRun) {
+  const host = setup(t, { waiting: "old" });
+  const repo = path.join(host.root, "repo");
+  const git = (...args) => {
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    const done = spawnSync("git", ["-C", repo, ...identity, ...args], { encoding: "utf8" });
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout.trim();
+  };
+  mkdirSync(repo);
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "main");
+  git("remote", "add", "origin", repo);
+  const sha = git("rev-parse", "HEAD");
+  const release = path.join(host.root, "releases", sha);
+  writeExecutable(
+    path.join(release, "packages/cli/bin/paseo"),
+    `case "$*" in
+  "daemon run") echo "$HOME $PASEO_HOME $PASEO_LISTEN \${PASEO_AGENT_ID:-none}" >"$(dirname "$0")/ran"; ${daemonRun} ;;
+  "daemon status --json") echo '{"localDaemon":"running","connectedDaemon":"reachable"}' ;;
+esac`,
+  );
+  writeFileSync(path.join(release, ".fork-built"), "");
+  mkdirSync(path.join(release, "packages/server/node_modules/@scope/moved/dist"), {
+    recursive: true,
+  });
+  mkdirSync(path.join(host.root, "bin"));
+  copyFileSync(
+    path.join(here, "fork-try-daemon.mjs"),
+    path.join(host.root, "bin/fork-try-daemon.mjs"),
+  );
+  host.options.env.PASEO_AGENT_ID = "caller";
+  return { host, sha, release, build: () => host.run("build", "", sha, repo) };
+}
+
+test("a build becomes the next one after its daemon answered on a home of its own", (t) => {
+  const { host, sha, release, build } = finishedBuild(t, "exec sleep 60");
+  const result = build();
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(host.next(), sha);
+  assert.equal(host.daemonPid(), "100");
+  const ran = path.join(release, "packages/cli/bin/ran");
+  const [home, paseoHome, listen, agent] = readFileSync(ran, "utf8").trimEnd().split(" ");
+  assert.equal(home, paseoHome);
+  assert.notEqual(home, host.home);
+  assert.equal(existsSync(home), false);
+  assert.match(listen, /^127\.0\.0\.1:(?!6767$)\d+$/);
+  assert.equal(agent, "none");
+  assert.equal(existsSync(path.join(release, "packages/server/node_modules")), false);
+
+  rmSync(ran);
+  assert.equal(build().status, 0);
+  assert.equal(existsSync(ran), false, "a build that started once is not tried again");
+});
+
+test("a build whose daemon does not start fails with its error and is not switched to", (t) => {
+  const { host, release, build } = finishedBuild(
+    t,
+    `echo "node:internal/modules:1" >&2; echo "Error [ERR_MODULE_NOT_FOUND]: Cannot find module x" >&2; echo "bye" >&2; exit 1`,
+  );
+  const result = build();
+  assert.equal(result.status, 1, result.stdout + result.stderr);
+  const last = result.stderr.trim().split("\n").pop();
+  assert.match(last, /does not start: Error \[ERR_MODULE_NOT_FOUND\]: Cannot find module x$/);
+  assert.equal(host.next(), "old");
+  assert.equal(host.daemonPid(), "100");
+  assert.equal(existsSync(path.join(release, ".fork-built")), false);
 });
 
 test("a rollback hands the chats back, and the way forward leaves them alone", (t) => {
