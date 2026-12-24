@@ -1,0 +1,10 @@
+{
+  "pr": 507,
+  "title": "fix(server): long links in a Run card stay whole after an update",
+  "tests": [
+    "packages/server/src/terminal/terminal-worker-protocol.test.ts",
+    "packages/server/src/terminal/worker-terminal-manager.test.ts",
+    "packages/server/src/terminal/terminal-session-controller.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}
