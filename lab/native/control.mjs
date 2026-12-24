@@ -1332,6 +1332,7 @@ async function caseSession(variant) {
     extras: `--es google.message_id lab-${Date.now()} --es body '${JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" })}'`,
   });
   const times = async (part, count, run) => {
+    if (process.env.LABEL.includes("archivedonly") && part !== "archived") return;
     for (let time = 0; time < count; time += 1) await attempt(variant, part, () => run(time));
   };
   await times("plain", 6, (time) =>
