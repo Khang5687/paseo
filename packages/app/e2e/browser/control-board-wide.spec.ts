@@ -6,10 +6,12 @@ import {
   expectInReach,
   expectInside,
   expectNoStreet,
+  expectReplyInsideChat,
   expectStreetLive,
   focusChat,
   openBoard,
   pickGraphics,
+  sendFromReview,
   tapPerson,
 } from "../support/helpers/control-board";
 import {
@@ -258,6 +260,7 @@ test.describe("many chats on the wide board", () => {
           const panel = await boxOf(panelOf(page, chat));
           expect(panel.x).toBeGreaterThan(list.x + list.width);
           expect(panel.x + panel.width).toBeLessThanOrEqual(size.width);
+          if (chat === word) await expectReplyInsideChat(panelOf(page, word));
           await shoot(page, `many-${at}-${name}`);
         }
         await page.getByTestId("board-count-ready").click();
@@ -468,7 +471,8 @@ test.describe("the owner's round on the wide board", () => {
       const legend = page.getByTestId("board-send-review");
       await expect(legend).toContainText("2 answers");
       await expect(legend).toContainText("2 chats");
-      await page.getByTestId("board-send").click();
+      await sendFromReview(page, false);
+      await shoot(page, "sent-from-review");
       await expect(rowOf(page, beta)).toHaveCount(0, { timeout: 30_000 });
       const left = await openRow(page, alpha);
       await expect(left.getByTestId("board-question-Q401")).toBeVisible();

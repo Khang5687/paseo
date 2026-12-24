@@ -288,10 +288,13 @@ export function SetKeys({
  */
 export function BoardQuestionCard({
   low,
+  onlyWords = false,
   ...input
 }: QuestionAnswerInput & {
   /** On a phone on its side: a compact card with its keys on one row. */
   low?: boolean;
+  /** Take pick leaves its place on the row to the box. */
+  onlyWords?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
   const isNarrow = useIsCompactFormFactor() && !low;
@@ -316,7 +319,7 @@ export function BoardQuestionCard({
   return (
     <View
       ref={field.card}
-      style={[styles.card, isCompact ? styles.cardCompact : null]}
+      style={[styles.card, isCompact ? styles.cardCompact : null, low ? styles.cardLow : null]}
       testID={testId}
       collapsable={false}
     >
@@ -331,7 +334,7 @@ export function BoardQuestionCard({
       {question.pick ? (
         <PickNote
           pick={question.pick}
-          style={styles.pick}
+          style={low ? styles.pickLow : styles.pick}
           textStyle={isCompact ? styles.bodyCompact : null}
         />
       ) : null}
@@ -340,7 +343,7 @@ export function BoardQuestionCard({
         style={[styles.answerRow, isCompact ? styles.answerRowCompact : null]}
         collapsable={false}
       >
-        {question.pick ? (
+        {question.pick && !onlyWords ? (
           <Key
             label={t("board.takePick")}
             tone="lit"
@@ -484,6 +487,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingBottom: 8,
     borderRadius: 12,
   },
+  cardLow: {
+    paddingTop: 8,
+  },
   folded: {
     flexDirection: "row",
     alignItems: "center",
@@ -554,6 +560,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   pick: {
     marginTop: 12,
+  },
+  pickLow: {
+    marginTop: 8,
   },
   pickNote: {
     backgroundColor: BOARD.pickFace,

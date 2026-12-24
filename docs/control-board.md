@@ -103,15 +103,14 @@ What the box shows:
 - **A phone on its side** (wider than high, under 500 px high) has no room for side lists. The
   question starts right under one thin row (project, chat, wait timer, Open chat, Next chat), so
   its Take pick shows without scrolling. The counts, gauges, To do, Next up and Running now follow
-  further down the same page. The strip stays at the bottom, thinner and without gauges. The chat
-  beside the question and the Mark up pad keep their own layouts there, since each needs the whole
-  height.
+  further down the same page. The strip stays at the bottom, thin and without gauges. The chat
+  beside the question and the Mark up pad each take the whole height above it.
 - **Lists in the big area.** The review, READY, a project, a to-do's Run card and a script's log
   open in the big area in place of the round, each with a Close key that returns to it. SEND stays
   where it is.
 
 With nothing waiting the big area shows a large clock, the date, the gauges and the running script
-sized up, and the catch-up line; the strip leaves the gauges and script out then.
+sized up, and the catch-up line; the page leaves the gauges and script out then.
 
 ## Chat beside the question
 
@@ -125,7 +124,10 @@ unless one is named.
 - **Phone upright:** the chat fills the screen, the question is a bar at the bottom naming the first
   card still open. Tap it or pull it up to answer; SEND sits under the question there, so once every
   card has its answer the bar says "Answered, tap SEND" (`question-bar.ts`).
-- **Phone on its side:** the question left, the chat right, one line of counts above them.
+- **Phone on its side:** the question left, the chat right, half the width each. The question has
+  the same thin row as alone, less the project and the host, which the chat's own head shows. All
+  picks sits under the last card, and the counts stand in the strip as numbers, in the place of
+  Settings, so the card's keys have the height.
 
 Rules:
 
@@ -144,7 +146,8 @@ Rules:
   the board sent you to, that comes back to the same round. Android's Back does the same there,
   after whatever is open over the chat (a sheet, the sidebar, the explorer) has closed.
 - **Typing an answer beside the chat, on a phone, takes the whole question side.** The question's
-  head, the picks and Next chat step aside until the keyboard closes, and the card scrolls until the
+  head, All picks and Next chat step aside until the keyboard closes (beside the chat on a phone on
+  its side Take pick too, so the box has the row), and the card scrolls until the
   whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under the keyboard. On the
   one-page board nothing steps aside: the page ends at the keyboard and scrolls to the card.
   The boxes set `disableFullscreenUI`: Android else covers a phone on its side with a white typing
@@ -170,7 +173,9 @@ in `model.ts`); projects count by name. Tapping it opens the review, grouped by 
 each answer with Change (focuses that chat, on that question) and Take out (`review.ts`,
 `takeOutAnswer`). Take out saves an empty answer instead of deleting this device's copy, so a host's
 older copy of the same answer can not come back. SEND sends for every chat whatever the review
-shows; after a SEND from the review the round comes back.
+shows. A SEND from the review brings the round back at once, and the answers it took stay on the
+cards until the whole SEND is over (`holdSendingAnswers` in `model.ts`): each message clears this
+device's answers as it goes, so the review would empty and the cards open again in between.
 
 ## READY
 

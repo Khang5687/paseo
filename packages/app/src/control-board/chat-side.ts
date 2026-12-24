@@ -7,7 +7,7 @@ import { buildBoardQueue, type BoardQueue } from "./model";
 /** Where the two halves sit and how big they are. Change the layout here and nowhere else. */
 export const BOARD_CHAT_LAYOUT = {
   /** A phone on its side: the question's share of the row, on the left; the chat gets the rest. */
-  sideQuestionShare: 0.4,
+  sideQuestionShare: 0.5,
   /** Phone: the question bar at the bottom, without the safe area. */
   phoneBarHeight: 68,
   /** Phone: what the pulled-up question leaves of the chat, under the status bar. */
