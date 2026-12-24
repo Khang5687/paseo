@@ -13,6 +13,7 @@ const CAP_MS = 5_000;
 const HOSTS_WAIT_CAP_MS = 2_000;
 
 let controller: NativeSplashController | null = null;
+let isHostsWaitOn = true;
 let stopHostsWait = () => {};
 const hostsWait = new Promise<void>((resolve) => {
   stopHostsWait = resolve;
@@ -54,16 +55,17 @@ export function keepNativeSplash(): void {
 }
 
 /**
- * Settles once the first screen is drawn from what the phone has saved, or once that screen needs a
- * host after all. A phone parses the hosts' answers on the thread that builds that screen, so work
- * for later, like those answers, waits for it.
+ * What a host sends waits for this at a launch: the first screen, drawn from what the phone has
+ * saved. The phone parses that data on the thread that builds the screen, so data in between makes
+ * the screen late. Null once it is drawn, or when that screen needs a host after all.
  */
-export function whenSavedScreenShown(): Promise<void> {
-  return isNative && controller ? hostsWait : Promise.resolve();
+export function untilSavedScreenShown(): Promise<void> | null {
+  return isNative && controller && isHostsWaitOn ? hostsWait : null;
 }
 
-/** Ends the wait of `whenSavedScreenShown`: only a host has what this start is for. */
+/** Ends the wait of `untilSavedScreenShown`: only a host has what this start is for. */
 export function letHostsIn(): void {
+  isHostsWaitOn = false;
   stopHostsWait();
 }
 

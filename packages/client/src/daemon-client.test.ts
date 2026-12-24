@@ -225,6 +225,49 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+test("keeps what comes after the sign-in until told, then handles it in order", async () => {
+  const mock = createMockTransport();
+  const wait = Promise.withResolvers<void>();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "hold_data_test",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    holdDataUntil: () => wait.promise,
+  });
+  clients.push(client);
+  const connectPromise = client.connect();
+  mock.triggerOpen({ preserveSent: true });
+  await connectPromise;
+
+  const answered: string[] = [];
+  const answer = (requestId: string) =>
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "fetch_agents_response",
+        payload: {
+          requestId,
+          entries: [],
+          pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+        },
+      }),
+    );
+  const ask = (requestId: string) =>
+    client.fetchAgents({ requestId, scope: "active" }).then(() => answered.push(requestId));
+  const all = [ask("first"), ask("second"), ask("third")];
+  answer("first");
+  answer("second");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(answered).toEqual([]);
+
+  wait.resolve();
+  await wait.promise;
+  // Comes while the kept ones are still being handled.
+  answer("third");
+  await Promise.all(all);
+  expect(answered).toEqual(["first", "second", "third"]);
+});
+
 test("traces WebSocket frames, message types, and JSON parse duration", async () => {
   const mock = createMockTransport();
   const recorder = createTraceRecorder();
