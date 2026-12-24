@@ -31,6 +31,8 @@ interface PresentQueueContext {
   providerLabel: (provider: string) => string;
   /** Accepted message ids already committed to the live timeline (only hides `dispatching` rows). */
   deliveredIds?: ReadonlySet<string>;
+  /** The running compaction is all that holds the queue. */
+  waitsForCompaction?: boolean;
 }
 
 export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueContext): QueueView {
@@ -59,11 +61,16 @@ export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueCon
       canEdit: item.sender.kind === "user",
       disabled: item.state === "dispatching" || queue.busy.has(item.id),
     })),
-    notice:
-      queue.held && visibleItems.length > 0 && !anyDelivered
-        ? context.t("composer.queue.paused")
-        : null,
+    notice: visibleItems.length > 0 && !anyDelivered ? presentNotice(queue, context) : null,
   };
+}
+
+function presentNotice(
+  { held }: AgentQueueSnapshot,
+  { t, waitsForCompaction }: PresentQueueContext,
+): string | null {
+  if (held) return t("composer.queue.paused");
+  return waitsForCompaction ? t("composer.queue.compacting") : null;
 }
 
 function presentSender(

@@ -822,9 +822,9 @@ describe("OMP CLI runtime", () => {
       const command = await pending;
       await vi.advanceTimersByTimeAsync(101);
       child.stdout.write(
-        `${JSON.stringify({ id: command.id, type: "response", command: "compact", success: true, data: {} })}\n`,
+        `${JSON.stringify({ id: command.id, type: "response", command: "compact", success: true, data: { tokensBefore: 120_000 } })}\n`,
       );
-      await expect(compact).resolves.toBeUndefined();
+      await expect(compact).resolves.toEqual({ tokensBefore: 120_000 });
     } finally {
       vi.useRealTimers();
       await session.close();

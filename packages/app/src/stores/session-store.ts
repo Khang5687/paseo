@@ -139,6 +139,8 @@ export interface Agent {
   todoProgress?: { completed: number; total: number };
   /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
   pausedAt?: string;
+  /** When the running compaction started, null when none runs, absent on a host that never says. */
+  compactingSince?: string | null;
   /** The owner hid this chat from every agent (docs/hidden-chats.md); absent when visible. */
   hiddenFromAgents?: boolean;
   /** Messages hidden chats left for the owner to send here, oldest first; absent when none. */

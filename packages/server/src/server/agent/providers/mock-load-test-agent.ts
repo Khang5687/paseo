@@ -35,6 +35,7 @@ import type {
 } from "../agent-sdk-types.js";
 import { RewindNotAppliedError } from "../agent-sdk-types.js";
 import { importSessionFromPersistence } from "../provider-session-import.js";
+import { compactionEndEvents, parseCompactCommand, type CompactionEnd } from "./compact-command.js";
 import { getAgentProviderDefinition } from "@getpaseo/protocol/provider-manifest";
 
 export const MOCK_LOAD_TEST_PROVIDER_ID = "mock";
@@ -207,8 +208,35 @@ function nextBurstSize(profile: BurstProfile, sequence: number): number {
   return profile.minTokens + ((hash >>> 0) % span);
 }
 
+interface MockCompaction {
+  ms: number;
+  preTokens?: number;
+  postTokens?: number;
+  /** Why it fails; it works when this is unset. */
+  error?: string;
+}
+
+const DEFAULT_MOCK_COMPACTION: MockCompaction = {
+  ms: 3_000,
+  preTokens: 248_000,
+  postTokens: 21_000,
+};
+const MOCK_COMPACTION_IN_ANSWER_PROMPT = "Compact in the middle of the answer.";
+
+/** `mockCompactions`: how each compaction of the session goes, in order. */
+function getConfiguredCompactions(config: AgentSessionConfig): MockCompaction[] {
+  const value = config.providerOptions?.mockCompactions;
+  return Array.isArray(value) ? [...(value as MockCompaction[])] : [];
+}
+
+function parseCompactionTrigger(prompt: AgentPromptInput): "manual" | "auto" | null {
+  if (parseCompactCommand(prompt)) return "manual";
+  return promptToText(prompt) === MOCK_COMPACTION_IN_ANSWER_PROMPT ? "auto" : null;
+}
+
 interface ActiveTurn {
   permission?: AgentPermissionRequest;
+  compactionTrigger?: "manual" | "auto";
   turnId: string;
   assistantMessageId: string;
   prompt: AgentPromptInput;
@@ -930,6 +958,7 @@ export class MockLoadTestAgentSession implements AgentSession {
   private readonly rewindError: string | null;
   private remainingPromptRejections: number;
   private remainingSteerFailures: number;
+  private readonly compactions: MockCompaction[];
   /** `mockTurnCostUsd`: dollars each finished turn adds to a running cost total (spend e2e). */
   private readonly turnCostUsd: number;
   private totalCostUsd = 0;
@@ -978,6 +1007,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     this.remainingSteerFailures = getPositiveFeatureInteger(
       options.config.providerOptions?.mockSteerAmbiguousFailures,
     );
+    this.compactions = getConfiguredCompactions(options.config);
     this.turnCostUsd = getMockTurnCostUsd(options.config);
   }
 
@@ -1117,6 +1147,12 @@ export class MockLoadTestAgentSession implements AgentSession {
         },
       });
     };
+    const compactionTrigger = parseCompactionTrigger(prompt);
+    if (compactionTrigger) {
+      setTimeout(emitUserMessage, 0).unref?.();
+      this.scheduleCompaction(turn, compactionTrigger);
+      return { turnId };
+    }
     if (shouldEmitUserMessageBeforeTurnAcceptance(prompt)) {
       emitUserMessage();
       scheduleTurn();
@@ -1261,6 +1297,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     }
     this.clearTurnTimer(turn);
     this.activeTurn = null;
+    this.endCompaction(turn, { outcome: "canceled" });
     const event: AgentStreamEvent = {
       type: "turn_canceled",
       provider: this.provider,
@@ -1435,6 +1472,52 @@ export class MockLoadTestAgentSession implements AgentSession {
       turn.timer.unref?.();
     }, 0);
     turn.timer.unref?.();
+  }
+
+  private scheduleCompaction(turn: ActiveTurn, trigger: "manual" | "auto"): void {
+    const { ms, error, ...tokens } = this.compactions.shift() ?? DEFAULT_MOCK_COMPACTION;
+    // The user message goes out first.
+    turn.timer = setTimeout(() => {
+      if (this.activeTurn !== turn) return;
+      if (trigger === "auto") {
+        this.emitTimeline(turn.turnId, {
+          type: "assistant_message",
+          text: "Reading the rest of the files first.",
+          messageId: turn.assistantMessageId,
+        });
+      }
+      turn.compactionTrigger = trigger;
+      this.emitTimeline(turn.turnId, { type: "compaction", status: "loading", trigger });
+      turn.timer = setTimeout(() => {
+        if (this.activeTurn !== turn) return;
+        this.clearTurnTimer(turn);
+        this.endCompaction(turn, error ? { outcome: "failed", reason: error } : { ...tokens });
+        if (trigger === "auto") {
+          this.emitSettledAssistantTurn(turn, "Done, the answer went on after the compaction.");
+        } else {
+          this.finishTurnWithText(turn, "");
+        }
+      }, ms);
+      turn.timer.unref?.();
+    }, 0);
+    turn.timer.unref?.();
+  }
+
+  private endCompaction(turn: ActiveTurn, end: CompactionEnd): void {
+    if (!turn.compactionTrigger) return;
+    const trigger = turn.compactionTrigger;
+    delete turn.compactionTrigger;
+    if (trigger === "manual") {
+      for (const event of compactionEndEvents({
+        provider: this.provider,
+        turnId: turn.turnId,
+        end,
+      })) {
+        this.emit(event);
+      }
+      return;
+    }
+    this.emitTimeline(turn.turnId, { type: "compaction", status: "completed", trigger, ...end });
   }
 
   private scheduleHeldToolCallTurn(turn: ActiveTurn, holdMs: number): void {

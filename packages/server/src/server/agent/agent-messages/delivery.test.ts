@@ -1424,6 +1424,7 @@ function createRecipient(
   const settleListeners = new Set<(recipientId: string) => void>();
   const stopListeners = new Set<(recipientId: string) => void>();
   let running = options.running ?? true;
+  let compacting = false;
   const answered = Promise.resolve();
   let providerAnswer: Promise<void> = answered;
   let managerReady: Promise<void> = answered;
@@ -1432,6 +1433,7 @@ function createRecipient(
     store: options.store ?? createMemoryAgentMessageQueueStore(),
     schedule: clock.schedule,
     isRunning: () => running,
+    isCompacting: () => compacting,
     canSteer: () => options.canSteer ?? true,
     onPrompt: options.onPrompt,
     readHistory: async () => options.history ?? [],
@@ -1606,6 +1608,9 @@ function createRecipient(
             ? (parseAgentMessages(sentPrompt)?.map((message) => message.id) ?? null)
             : null,
       };
+    },
+    setCompacting(value: boolean) {
+      compacting = value;
     },
     async endTurn() {
       running = false;
@@ -2152,6 +2157,87 @@ test("Stop holds the messages queued before it until the recipient's next prompt
       mode: undefined,
     },
   ]);
+  await recipient.delivery.close();
+});
+
+test.each(["queue", "steer", "interrupt"] as const)(
+  "an agent's %s message waits for a /compact turn to end",
+  async (behavior) => {
+    const recipient = createRecipient();
+    recipient.setCompacting(true);
+    recipient.send(behavior, "next");
+    await recipient.settle();
+    await recipient.tick();
+    expect(recipient.sent).toEqual([]);
+
+    recipient.setCompacting(false);
+    await recipient.endTurn();
+    await recipient.tick();
+    expect(recipient.ids()).toEqual(["next"]);
+    await recipient.delivery.close();
+  },
+);
+
+test("a person's prompt during a compaction is queued, says why, and goes when it ends", async () => {
+  const recipient = createRecipient();
+  recipient.setCompacting(true);
+
+  const { prompt, result } = await recipient.person("continue", "person-1");
+  expect(prompt).toBeUndefined();
+  expect(result).toMatchObject({ disposition: "queued" });
+  await recipient.tick();
+  expect(recipient.received).toEqual([]);
+
+  recipient.setCompacting(false);
+  await recipient.endTurn();
+  expect(recipient.received).toEqual(["person-1"]);
+  await recipient.delivery.close();
+});
+
+test("a steer sent while a running answer compacts enters that answer once the compaction ends", async () => {
+  const recipient = createRecipient();
+  recipient.setCompacting(true);
+  recipient.send("steer", "course-correction");
+  await recipient.tick();
+  expect(recipient.sent).toEqual([]);
+
+  recipient.setCompacting(false);
+  await recipient.tick();
+  expect(recipient.sent).toMatchObject([
+    { ids: ["course-correction"], behavior: "steer", replaceRunning: false },
+  ]);
+  await recipient.delivery.close();
+});
+
+test.each(["steer", "interrupt"] as const)("Send now (%s) ends the compaction", async (urgency) => {
+  const recipient = createRecipient();
+  recipient.setCompacting(true);
+  await recipient.person("continue", "person-1");
+  expect(recipient.sent).toEqual([]);
+
+  await expect(recipient.delivery.promote("recipient", "person-1", urgency)).resolves.toMatchObject(
+    { status: "promoted" },
+  );
+  await recipient.settle();
+  expect(recipient.sent).toMatchObject([
+    { ids: ["person-1"], behavior: "interrupt", replaceRunning: true },
+  ]);
+  await recipient.delivery.close();
+});
+
+test("Stop during a compaction keeps the messages that waited for it", async () => {
+  const recipient = createRecipient();
+  recipient.setCompacting(true);
+  await recipient.person("continue", "person-1");
+
+  recipient.setCompacting(false);
+  await recipient.stop();
+  await recipient.tick(60_000);
+  expect(recipient.received).toEqual([]);
+
+  await recipient.person("go on", "person-2");
+  await recipient.endTurn();
+  expect(recipient.received).toEqual(["person-2", "person-1"]);
   await recipient.delivery.close();
 });
 

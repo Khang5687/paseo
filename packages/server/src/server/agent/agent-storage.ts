@@ -180,6 +180,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
   // theirs or Resume. Absent = not paused.
   pausedAt: z.string().optional(),
+  // The turn that was running is a `/compact`, so there is no work to resume after a restart.
+  compactTurn: z.boolean().optional(),
   // Fork (docs/hidden-chats.md): hidden from every agent; absent = visible. Drafts hidden chats
   // left for the owner to send here, oldest first; absent = none.
   hiddenFromAgents: z.boolean().optional(),

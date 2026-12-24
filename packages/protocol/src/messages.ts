@@ -1084,6 +1084,8 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
   z.object({
     type: z.literal("error"),
     message: z.string(),
+    // COMPAT(compactionOutcomes): sent only to clients without the capability.
+    compaction: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("notification"),
@@ -1095,6 +1097,11 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     status: z.enum(["loading", "completed"]),
     trigger: z.enum(["auto", "manual"]).optional(),
     preTokens: z.number().optional(),
+    // Set on a "completed" marker when the compaction ended without compacting. A new status
+    // value would break older apps' parsing; they read this marker as a finished compaction.
+    outcome: z.enum(["failed", "canceled"]).optional(),
+    postTokens: z.number().optional(),
+    reason: z.string().optional(),
   }),
   z.object({
     type: z.literal("plugin"),
@@ -1493,6 +1500,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
   // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
   pausedAt: z.string().optional(),
+  // When the running compaction started; null when none runs. Hosts before v0.23.0 leave it out,
+  // and an app then shows the marker as it did before.
+  compactingSince: z.string().nullable().optional(),
   // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
   // agent (docs/hidden-chats.md). Absent = visible.
   hiddenFromAgents: z.boolean().optional(),
@@ -11761,6 +11771,7 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.timelineNotifications]: z.boolean().optional(),
       [CLIENT_CAPS.pluginTimelineItems]: z.boolean().optional(),
       [CLIENT_CAPS.timelineProviderSwitches]: z.boolean().optional(),
+      [CLIENT_CAPS.compactionOutcomes]: z.boolean().optional(),
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
       [CLIENT_CAPS.projectlessWorkspaces]: z.boolean().optional(),
       [CLIENT_CAPS.workspaceArchiveWarnings]: z.boolean().optional(),

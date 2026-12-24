@@ -438,7 +438,10 @@ describe("PiCliRuntime", () => {
         estimatedTokensAfter: 20_000,
       });
 
-      await expect(compactPromise).resolves.toBeUndefined();
+      await expect(compactPromise).resolves.toMatchObject({
+        tokensBefore: 120_000,
+        estimatedTokensAfter: 20_000,
+      });
     } finally {
       vi.useRealTimers();
       await session.close();

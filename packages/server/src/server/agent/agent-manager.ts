@@ -90,6 +90,7 @@ import {
   type SteerResult,
   type AgentStreamEvent,
   type AgentTimelineItem,
+  type CompactionTimelineItem,
   type TimelineDelivery,
   type AgentMetric,
   type AgentUsage,
@@ -155,6 +156,7 @@ import type {
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
 import { startAgentRun } from "./agent-prompt.js";
+import { parseCompactCommand } from "./providers/compact-command.js";
 import {
   appendUniquePreviousSession,
   toSearchableMessage,
@@ -1248,6 +1250,10 @@ interface ManagedAgentBase {
    * refuses. Persisted with the record; absent when not paused.
    */
   pausedAt?: string;
+  /** When the compaction that is running now started. */
+  compactingSince?: string;
+  /** The running turn is a `/compact` and nothing else. */
+  compactTurn?: boolean;
   /**
    * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. A filter only: the
    * id, parent and labels never change, so showing it again restores everything. Persisted.
@@ -2433,6 +2439,11 @@ export class AgentManager {
    */
   canSteer(agentId: string): boolean {
     return Boolean(this.agents.get(agentId)?.session?.steerActiveTurn);
+  }
+
+  /** A compaction runs, or a `/compact` was accepted and is about to. */
+  isCompacting(agentId: string): boolean {
+    return Boolean(this.agents.get(agentId)?.compactingSince) || this.runs.isCompactRun(agentId);
   }
 
   private reserveProviderSwitch(
@@ -4905,6 +4916,7 @@ export class AgentManager {
       !this.runs.hasRun(agent.id) &&
       !this.providerSwitchReservations.has(agent.id) &&
       !agent.pendingTurnClaim &&
+      !agent.compactingSince &&
       agent.pendingPermissions.size === 0 &&
       agent.inFlightPermissionResponses.size === 0 &&
       (this.collectingRuntimes.has(agent.id) || !this.lifecycleMutationTails.has(agent.id)) &&
@@ -6828,7 +6840,8 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     prompt: AgentPromptInput,
   ): Promise<AgentPromptInput> {
-    if (promptHasChatHistoryAttachment(prompt)) return prompt;
+    // An attachment would hide the command from the provider; the next prompt carries it.
+    if (promptHasChatHistoryAttachment(prompt) || parseCompactCommand(prompt)) return prompt;
     const scope: TimelineScope = { agentId: agent.id };
     const head = await this.timeline.describe(scope);
     if (!head || head.activeSegmentStartSeq <= 0) return prompt;
@@ -7139,6 +7152,7 @@ export class AgentManager {
     const pendingRun = this.runs.createPendingRun(agentId, {
       notificationOnly: notificationSources !== null,
       notificationOnlySources: notificationSources,
+      compacts: parseCompactCommand(prompt) !== null,
     });
     promptStart?.bind(pendingRun);
     if (switchReservationToken) {
@@ -7169,6 +7183,7 @@ export class AgentManager {
       agent.pendingTurnClaim = null;
       const turnStartedAt = new Date();
       agent.activeForegroundTurnId = turnId;
+      agent.compactTurn = pendingRun.compacts;
       this.openActiveTurn(agent, turnId, turnStartedAt, options?.caller);
       agent.attention = { requiresAttention: false };
       agent.lifecycle = "running";
@@ -7354,6 +7369,7 @@ export class AgentManager {
       this.runs.rememberFinalizedTurn(mutableAgent, turnId);
     }
     mutableAgent.activeForegroundTurnId = null;
+    mutableAgent.compactTurn = false;
     this.applyActiveTurnTerminal(mutableAgent, turnId);
     const terminalError = mutableAgent.lastError;
     const hasReplacementClaim = mutableAgent.pendingTurnClaim === "replacement" && !terminalError;
@@ -9343,6 +9359,7 @@ export class AgentManager {
     this.agentStreamCoalescer.flushAndDiscard(agent.id);
     // The flushed output belongs before the closed state.
     await this.timeline.settled({ agentId: agent.id });
+    await this.closeOpenCompaction(agent, "canceled");
     this.agents.delete(agent.id);
     this.timeline.forgetResidentSizes(agent.id);
     this.previousStatuses.delete(agent.id);
@@ -9881,6 +9898,15 @@ export class AgentManager {
         eventTurnId,
         options?.fromHistory === true,
       );
+      // Claude can end a turn of its own while its compaction goes on, and closes the row itself.
+      const compactionGoesOn = event.type === "turn_completed" && !isForegroundEvent;
+      if (terminalDisposition !== "stale" && !compactionGoesOn) {
+        await this.closeOpenCompaction(
+          agent,
+          event.type === "turn_canceled" ? "canceled" : "failed",
+          eventTurnId,
+        );
+      }
     }
 
     const flags: StreamEventFlags = { shouldDispatchEvent: true, shouldNotifyWaiters: true };
@@ -9909,6 +9935,22 @@ export class AgentManager {
     this.traceHandleStreamEventEnd(agent, event, eventTurnId, flags);
 
     return flags.shouldNotifyWaiters;
+  }
+
+  /** Ends the row of a compaction that its provider left open. */
+  private async closeOpenCompaction(
+    agent: LiveManagedAgent,
+    outcome: "failed" | "canceled",
+    turnId?: string,
+  ): Promise<void> {
+    if (!agent.compactingSince) return;
+    agent.compactingSince = undefined;
+    await this.recordAndDispatchTimelineItem(
+      agent.id,
+      { type: "compaction", status: "completed", outcome },
+      agent.provider,
+      turnId,
+    );
   }
 
   private finishStreamEvent(
@@ -10257,13 +10299,32 @@ export class AgentManager {
         continue;
       }
 
+      if (item.type === "compaction" && !this.admitCompactionRow(agent, item)) continue;
+
       await this.recordAndDispatchTimelineItem(agent.id, item, event.provider, event.turnId, {
         delivery: options?.delivery,
         onRecorded: () => {
           flags.shouldNotifyWaiters = true;
         },
       });
+
+      if (item.type === "compaction" && item.status === "completed") {
+        agent.compactingSince = undefined;
+        this.emitState(agent);
+      }
     }
+  }
+
+  /** Notes that a compaction starts. False for an end that comes after the row was closed. */
+  private admitCompactionRow(agent: ActiveManagedAgent, item: CompactionTimelineItem): boolean {
+    // The turn end already closed this row, so the provider's own late word would add a second.
+    if (item.status === "completed") return !item.outcome || Boolean(agent.compactingSince);
+    if (!agent.compactingSince) {
+      // Told before the row goes out, so no client shows the row as a compaction that died.
+      agent.compactingSince = new Date().toISOString();
+      this.emitState(agent);
+    }
+    return true;
   }
 
   /**

@@ -97,6 +97,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...(agent.compactingSince !== undefined ? { compactingSince: agent.compactingSince } : {}),
     ...projectHiddenChat(agent),
     ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
@@ -199,6 +200,8 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     todoProgress: snapshot.todoProgress,
     // COMPAT(spend): fork; absent on daemons without `features.spend`.
     pausedAt: snapshot.pausedAt,
+    // COMPAT(compactingSince): added in v0.23.0, absent on older daemons.
+    compactingSince: snapshot.compactingSince,
     // COMPAT(hiddenChats): fork; absent on daemons without `features.hiddenChats`.
     hiddenFromAgents: snapshot.hiddenFromAgents === true,
     ownerDrafts: snapshot.ownerDrafts,

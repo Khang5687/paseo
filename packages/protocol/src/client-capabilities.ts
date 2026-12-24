@@ -97,6 +97,10 @@ export const CLIENT_CAPS = {
   // The daemon leaves plugin service accounts out of the account list for clients without it: they show
   // each one as a person with owner rights and offer to revoke it, which stops the plugin for good.
   accessServiceAccounts: "access_service_accounts",
+  // COMPAT(compactionOutcomes): added in v0.23.0, remove after 2027-06-24 once client floor >= v0.23.0.
+  // Clients without it cannot read a failed compaction's `outcome` and `reason`, so the daemon
+  // also sends them the failure as an error row.
+  compactionOutcomes: "compaction_outcomes",
   deviceAuth: "device_auth",
 } as const;
 
