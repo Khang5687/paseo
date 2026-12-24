@@ -184,12 +184,16 @@ function SkipReason({
   );
 }
 
-/** A to-do row's buttons: small with a mouse, a full touch target under a finger. */
-export const todoButtonStyles = StyleSheet.create({
+export const todoButtonStyles = StyleSheet.create((theme) => ({
+  /** Small with a mouse, a full touch target under a finger. */
   button: {
     minHeight: bySizing({ touch: TOUCH_TARGET, pointer: 28 }),
   },
-});
+  /** Skip and Done have no border: a grey label would read as one more line of small text. */
+  quietLabel: {
+    color: theme.colors.foreground,
+  },
+}));
 
 const styles = StyleSheet.create((theme) => ({
   panel: {

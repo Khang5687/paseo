@@ -1,5 +1,6 @@
 import type { TFunction } from "i18next";
 import { permissionRequestTitle } from "@/agent-stream/permission-title";
+import { commandName } from "@/needs-you/command-steps";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import type { PendingPermission } from "@/types/shared";
@@ -135,8 +136,7 @@ function describeCommands(chat: NeedsYouChat, todos: readonly BoardTodo[], t: TF
     .flatMap((todo) => todo.steps);
   const at = steps.findIndex((step) => step.current);
   if (at < 0) return (chat.waitingCommandNames ?? chat.waitingCommands).join(", ");
-  const { command, title } = steps[at];
-  const what = title.kind === "said" ? title.text : command.label;
+  const what = commandName(steps[at].command);
   return steps.length > 1
     ? t("board.wide.runStep", { step: at + 1, total: steps.length, what })
     : t("board.wide.runOne", { what });

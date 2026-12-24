@@ -158,7 +158,7 @@ test.describe("a chat that waits on commands, iPad", () => {
       await openBoard(page, steps);
       const card = await focusChat(page, steps, false);
       await expect(card).toContainText("make the token, then run C4, C5, C6");
-      await expect(card).toContainText("make the Cloudflare token the site needs");
+      await expect(card).toContainText("Make the Cloudflare token the site needs");
       await expect(card).toContainText("C4 · Runs on ");
       await expect(card).toContainText(/C5 · Runs on [^·]+ · needs your password/);
       await expect(card).not.toContainText("Waiting on you");
