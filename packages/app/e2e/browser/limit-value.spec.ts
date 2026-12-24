@@ -25,7 +25,13 @@ const CLAUDE = {
     { hoursAgo: 1, points: 1, costUsd: 50, agents: 5 },
   ],
 };
-const CHATGPT = { firstHoursAgo: 61, steps: [{ hoursAgo: 4, points: 5, costUsd: 10 }] };
+const CHATGPT = {
+  firstHoursAgo: 61,
+  steps: [
+    { hoursAgo: 4, points: 5, costUsd: 10 },
+    { hoursAgo: 2, points: 3 },
+  ],
+};
 
 /** Opens Agent usage on a host of its own whose usage store has these limits. */
 const test = base.extend<{ openAgentUsage: (limits: SeededLimits) => Promise<void> }>({
@@ -97,6 +103,11 @@ test.describe("What 1% of the limit buys", () => {
 
       await page.getByTestId("limit-value-limit-chatgpt").tap();
       await expect(total).toHaveText("$2.00");
+      // The bar of 2 hours ago is still chosen: ChatGPT rose then too, by use the store missed.
+      await expect(readout).toContainText("Not all use was recorded");
+      await expect(readout).toContainText("3%");
+      await expect(readout).not.toContainText("$");
+      await shot(page, "limit-value-unrecorded-phone.png");
     });
 
     test("a limit that never rose says so", async ({ page, openAgentUsage }) => {

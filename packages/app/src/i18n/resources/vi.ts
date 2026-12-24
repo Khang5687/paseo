@@ -4207,6 +4207,7 @@ export const vi: TranslationResources = {
       steps_other: "{{count}} bậc",
       tapHint: "chạm vào một cột",
       empty: "Hạn mức tăng chưa tới 1% trong khoảng này.",
+      unrecorded: "Không phải mọi lượt dùng đều được ghi lại",
       note: "Hạn mức tuần. Nếu có nhiều tài khoản, phần đã dùng là tổng và phần còn lại là trung bình. Việc làm bằng cùng tài khoản ngoài các máy này, như ứng dụng {{plan}} hay người khác, làm cột thấp hơn.",
       needsUpdate: "Cập nhật Paseo trên {{host}} để xem 1% hạn mức mua được gì.",
     },

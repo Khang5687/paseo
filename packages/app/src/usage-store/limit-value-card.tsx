@@ -7,14 +7,11 @@ import {
   type LayoutChangeEvent,
   type PointerEvent,
 } from "react-native";
-import Svg, { Line, Path, Rect } from "react-native-svg";
+import Svg, { Circle, Line, Path, Rect } from "react-native-svg";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import type {
-  UsageStoreLimitStep,
-  UsageStoreLimitValue,
-} from "@getpaseo/protocol/usage-store/schemas";
+import type { UsageStoreLimitValue } from "@getpaseo/protocol/usage-store/schemas";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import type { Theme } from "@/styles/theme";
 import {
@@ -24,6 +21,7 @@ import {
   nearestBar,
   timeTicks,
   viewLimitValue,
+  type LimitBarStep,
   type LimitChart,
   type LimitRange,
   type LimitTotals,
@@ -107,7 +105,7 @@ function LimitValueBody({
     <>
       <View style={styles.totalLine}>
         <Text style={styles.total} testID="limit-value-total">
-          {totals ? formatDollars(totals.costUsd / totals.points) : "–"}
+          {dollars(totals?.valueUsd)}
         </Text>
         <Text style={styles.muted}>{t("usageStore.listPrice")}</Text>
       </View>
@@ -139,6 +137,11 @@ function LimitValueBody({
       </Text>
     </>
   );
+}
+
+/** Unknown dollars read as a dash, never as $0. */
+function dollars(value: number | null | undefined): string {
+  return value == null ? "–" : formatDollars(value);
 }
 
 function changeText(changePct: number | null, t: TFunction): string {
@@ -204,8 +207,13 @@ function LimitValueChart({
   if (step) heading = stepTime(step, i18n.language);
   else if (steps.length > 0) heading += ` · ${t("usageStore.limitValue.tapHint")}`;
   const shown: LimitTotals | null = step ?? totals;
-  const value = shown ? formatDollars(shown.costUsd / shown.points) : "–";
-  const accessibilityValue = useMemo(() => ({ text: `${heading}: ${value}` }), [heading, value]);
+  const value = dollars(shown?.valueUsd);
+  const unrecorded =
+    shown && shown.pricedPoints < shown.points ? t("usageStore.limitValue.unrecorded") : null;
+  const accessibilityValue = useMemo(
+    () => ({ text: [`${heading}: ${value}`, unrecorded].filter(Boolean).join(". ") }),
+    [heading, unrecorded, value],
+  );
   const dollarStep = chart.dollarTicks[1]!;
 
   return (
@@ -249,7 +257,7 @@ function LimitValueChart({
             ) : null}
           </View>
           {chart.bars.map((bar) =>
-            bar.labelled ? (
+            bar.labelled && bar.height !== null && bar.step.valueUsd !== null ? (
               <Text
                 key={bar.step.endMs}
                 style={[
@@ -267,9 +275,9 @@ function LimitValueChart({
                 ]}
                 numberOfLines={1}
               >
-                {bar.valueUsd >= 10
-                  ? `$${Math.round(bar.valueUsd).toLocaleString("en-US")}`
-                  : `$${bar.valueUsd.toFixed(2)}`}
+                {bar.step.valueUsd >= 10
+                  ? `$${Math.round(bar.step.valueUsd).toLocaleString("en-US")}`
+                  : `$${bar.step.valueUsd.toFixed(2)}`}
               </Text>
             ) : null,
           )}
@@ -314,10 +322,7 @@ function LimitValueChart({
           <Text style={styles.readoutValue}>{value}</Text>
         </View>
         <View style={styles.facts}>
-          <Fact
-            label={t("usageStore.limitValue.spent")}
-            value={shown ? formatDollars(shown.costUsd) : "–"}
-          />
+          <Fact label={t("usageStore.limitValue.spent")} value={dollars(shown?.costUsd)} />
           <Fact
             label={t("usageStore.limitValue.used")}
             value={shown ? `${Math.round(shown.points)}%` : "–"}
@@ -331,6 +336,12 @@ function LimitValueChart({
             value={shown ? String(Math.round(shown.agents * 10) / 10) : "–"}
           />
         </View>
+        {/* Keeps its line in a range that needs it, so moving over the bars does not move the page. */}
+        {totals && totals.pricedPoints < totals.points ? (
+          <Text style={styles.muted} testID="limit-value-unrecorded">
+            {unrecorded ?? " "}
+          </Text>
+        ) : null}
       </View>
     </>
   );
@@ -344,7 +355,7 @@ function tickPlace(index: number): { bottom: number } {
 }
 
 /** "Wed 14:00 – 15:00", or with the second day's name when the step runs past midnight. */
-function stepTime(step: UsageStoreLimitStep, language: string): string {
+function stepTime(step: LimitBarStep, language: string): string {
   const start = new Date(step.startMs);
   const end = new Date(step.endMs);
   const time = { hour: "numeric", minute: "2-digit" } as const;
@@ -409,17 +420,30 @@ const ChartDrawing = withUnistyles(function ChartDrawing({
           <Line key={tick} x1={0} x2={width} y1={y} y2={y} stroke={gridColor} strokeWidth={1} />
         );
       })}
-      {chart.bars.map((bar, index) => (
-        <Rect
-          key={bar.x}
-          x={bar.x}
-          y={PLOT_HEIGHT - bar.height}
-          width={bar.width}
-          height={bar.height}
-          fill={barColor}
-          fillOpacity={chosen === -1 || chosen === index ? 1 : 0.4}
-        />
-      ))}
+      {chart.bars.map((bar, index) => {
+        const fillOpacity = chosen === -1 || chosen === index ? 1 : 0.4;
+        // A dot where the limit rose but nobody recorded the dollars, so it differs from a quiet hour.
+        return bar.height === null ? (
+          <Circle
+            key={bar.x}
+            cx={bar.x + bar.width / 2}
+            cy={PLOT_HEIGHT - 3}
+            r={chosen === index ? 2.5 : 1.5}
+            fill={lineColor}
+            fillOpacity={fillOpacity}
+          />
+        ) : (
+          <Rect
+            key={bar.x}
+            x={bar.x}
+            y={PLOT_HEIGHT - bar.height}
+            width={bar.width}
+            height={bar.height}
+            fill={barColor}
+            fillOpacity={fillOpacity}
+          />
+        );
+      })}
       {/* A slanted cut near the top says that the bar goes on. */}
       {chart.bars.map((bar) =>
         bar.cut ? (

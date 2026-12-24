@@ -4244,6 +4244,7 @@ export const es: TranslationResources = {
       steps_other: "{{count}} pasos",
       tapHint: "toca una barra",
       empty: "El límite subió menos del 1% en este tiempo.",
+      unrecorded: "No se registró todo el uso",
       note: "Límite semanal. Con varias cuentas, lo usado es la suma y lo restante es la media. El trabajo con la misma cuenta fuera de estas máquinas, como la app de {{plan}} u otra persona, baja las barras.",
       needsUpdate: "Actualiza Paseo en {{host}} para ver lo que compra el 1% del límite.",
     },

@@ -4222,6 +4222,7 @@ export const ptBR: TranslationResources = {
       steps_other: "{{count}} etapas",
       tapHint: "toque em uma barra",
       empty: "O limite subiu menos de 1% neste tempo.",
+      unrecorded: "Nem todo o uso foi registrado",
       note: "Limite semanal. Com várias contas, o usado é a soma e o restante é a média. O trabalho na mesma conta fora destas máquinas, como o app do {{plan}} ou outra pessoa, deixa as barras mais baixas.",
       needsUpdate: "Atualize o Paseo em {{host}} para ver o que 1% do limite compra.",
     },

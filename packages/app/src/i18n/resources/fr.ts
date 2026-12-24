@@ -4278,6 +4278,7 @@ export const fr: TranslationResources = {
       steps_other: "{{count}} paliers",
       tapHint: "touchez une barre",
       empty: "La limite a augmenté de moins de 1 % pendant ce temps.",
+      unrecorded: "Toute l’utilisation n’a pas été enregistrée",
       note: "Limite de la semaine. Avec plusieurs comptes, l’utilisé est leur somme et le restant leur moyenne. Le travail sur le même compte hors de ces machines, comme l’app {{plan}} ou une autre personne, fait baisser les barres.",
       needsUpdate: "Mettez à jour Paseo sur {{host}} pour voir ce qu’achète 1 % de la limite.",
     },

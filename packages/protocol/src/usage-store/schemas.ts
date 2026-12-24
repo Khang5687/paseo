@@ -234,8 +234,11 @@ export type UsageStoreSource = z.infer<typeof UsageStoreSourceSchema>;
 export const UsageStoreLimitStepSchema = z.object({
   startMs: z.number(),
   endMs: z.number(),
-  /** List-price dollars spent on the limit's models in the stretch. */
-  costUsd: z.number(),
+  /**
+   * List-price dollars spent on the limit's models in the stretch; null when the store holds no
+   * request on them, so whatever raised the limit was not recorded.
+   */
+  costUsd: z.number().nullable(),
   /** How far the limit rose, in points, all logins added up; at least 1. */
   points: z.number(),
   /** Share of the limit left at the end, the mean over its logins. */

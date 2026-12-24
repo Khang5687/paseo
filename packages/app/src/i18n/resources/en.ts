@@ -4253,6 +4253,7 @@ export const en = {
       steps_other: "{{count}} steps",
       tapHint: "tap a bar",
       empty: "The limit rose less than 1% in this time.",
+      unrecorded: "Not all use was recorded",
       note: "Week limit. With several logins, used adds them up and left is their average. Work on the same login outside these machines, like the {{plan}} app or another person, makes the bars lower.",
       needsUpdate: "Update Paseo on {{host}} to see what 1% of the limit buys.",
     },

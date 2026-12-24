@@ -51,6 +51,18 @@ test("a step closes at the first reading a full point up, with every dollar sinc
   ]);
 });
 
+test("the rise from one reading to the next belongs to the hour that starts at the first", () => {
+  const steps = stepsOf(
+    "claude",
+    [reading(14, 10), reading(15, 12), reading(16, 13)],
+    [spend(13, 1), spend(14, 20), spend(15, 300), spend(16, 4000)],
+  );
+  expect(steps?.map((step) => [step.startMs, step.costUsd, step.points])).toEqual([
+    [at(14), 20, 2],
+    [at(15), 300, 1],
+  ]);
+});
+
 test("dollars from before the first reading and after the last one count nowhere", () => {
   const steps = stepsOf(
     "claude",
@@ -127,9 +139,31 @@ test("a gap in the readings is one long step with all of its dollars", () => {
   ]);
 });
 
-test("a rise without dollars is a step of $0", () => {
-  const steps = stepsOf("claude", [reading(0, 10), reading(1, 14)]);
-  expect(steps?.map((step) => [step.costUsd, step.points])).toEqual([[0, 4]]);
+test("a rise without any request has unknown dollars; one free request makes it $0", () => {
+  const readings = [reading(0, 10), reading(1, 14), reading(2, 15), reading(4, 18)];
+  const runs = [{ startedMs: at(0), endedMs: at(1), model: "anthropic/claude-opus-5-6" }];
+  const steps = stepsOf(
+    "claude",
+    readings,
+    [spend(0, 5, "openai-codex/gpt-6.3-astra"), spend(1, 0), spend(3, 7)],
+    runs,
+  );
+  expect(steps?.map((step) => [step.costUsd, step.points])).toEqual([
+    [null, 4],
+    [0, 1],
+    // One of its two hours is recorded.
+    [7, 3],
+  ]);
+});
+
+test("Fable's rise is unknown when only other Claude models have requests", () => {
+  const window = "fable:week";
+  const steps = stepsOf(
+    "fable",
+    [reading(0, 10, { window }), reading(1, 12, { window })],
+    [spend(0, 30)],
+  );
+  expect(steps?.map((step) => step.costUsd)).toEqual([null]);
 });
 
 test("two windows whose names end alike stay apart, and Fable's counts only Fable's dollars", () => {
@@ -156,10 +190,33 @@ test("one login read by two providers counts once", () => {
       reading(0, 10, { provider: "omp-chatgpt" }),
       reading(1, 13, { provider: "codex" }),
       reading(1, 13, { provider: "omp-chatgpt" }),
+      // Only one of the two could be read this hour.
+      reading(2, 14, { provider: "codex" }),
+      reading(3, 16, { provider: "omp-chatgpt" }),
     ],
-    [spend(0, 9, "openai-codex/gpt-6.3-astra")],
+    [0, 1, 2].map((hour) => spend(hour, 9, "openai-codex/gpt-6.3-astra")),
   );
-  expect(steps?.map((step) => [step.costUsd, step.points])).toEqual([[9, 3]]);
+  expect(steps?.map((step) => [step.costUsd, step.points, step.leftPct])).toEqual([
+    [9, 3, 87],
+    [9, 1, 86],
+    [9, 2, 84],
+  ]);
+});
+
+test("a Claude login read under two provider names counts once, next to another login", () => {
+  const steps = stepsOf(
+    "claude",
+    [
+      reading(0, 10),
+      reading(0, 10, { provider: "claude" }),
+      reading(0, 50, { account: "two" }),
+      reading(1, 13),
+      reading(1, 13, { provider: "claude" }),
+      reading(1, 51, { account: "two" }),
+    ],
+    [spend(0, 80)],
+  );
+  expect(steps?.map((step) => [step.costUsd, step.points, step.leftPct])).toEqual([[80, 4, 68]]);
 });
 
 test("only a plan's own models count for it, not the same model from an API gateway", () => {

@@ -15,8 +15,14 @@ const BASELINE_MS = 7 * DAY_MS;
 const COMPARE_MIN_POINTS = 10;
 
 export interface LimitTotals {
-  costUsd: number;
+  /** Recorded dollars; null when no step has any. */
+  costUsd: number | null;
+  /** The whole rise, also where nobody recorded what caused it. */
   points: number;
+  /** Dollars per point over the steps with recorded dollars only; null without one. */
+  valueUsd: number | null;
+  /** The rise of those steps; less than `points` when some use was not recorded. */
+  pricedPoints: number;
   leftPct: number;
   agents: number;
 }
@@ -28,30 +34,42 @@ export interface LimitValueView {
   steps: readonly UsageStoreLimitStep[];
   /** All steps together; null with none. */
   totals: LimitTotals | null;
-  /** The range's dollars per point against the 7 days before it, in percent; null when too few. */
+  /** The range's recorded dollars per point against the 7 days before it, in percent; null when too few. */
   changePct: number | null;
 }
 
 function sumSteps(steps: readonly UsageStoreLimitStep[]): LimitTotals | null {
   const last = steps.at(-1);
   if (!last) return null;
-  let costUsd = 0;
+  let costUsd: number | null = null;
   let points = 0;
+  let pricedPoints = 0;
   let agentMs = 0;
   let lengthMs = 0;
   for (const step of steps) {
-    costUsd += step.costUsd;
+    // Unknown dollars are not $0: such a rise stays out of the average on both sides.
+    if (step.costUsd !== null) {
+      costUsd = (costUsd ?? 0) + step.costUsd;
+      pricedPoints += step.points;
+    }
     points += step.points;
     agentMs += step.agents * (step.endMs - step.startMs);
     lengthMs += step.endMs - step.startMs;
   }
-  return { costUsd, points, leftPct: last.leftPct, agents: agentMs / lengthMs };
+  return {
+    costUsd,
+    points,
+    valueUsd: costUsd === null ? null : costUsd / pricedPoints,
+    pricedPoints,
+    leftPct: last.leftPct,
+    agents: agentMs / lengthMs,
+  };
 }
 
 /**
  * One range of a limit's steps, up to the last whole hour: the store has one reading an hour. The
- * average is all dollars over all points, never the mean of the bars: a step of one point would
- * weigh as much as a step of nine.
+ * average is all recorded dollars over the points they paid for, never the mean of the bars: a step
+ * of one point would weigh as much as a step of nine.
  */
 export function viewLimitValue(
   steps: readonly UsageStoreLimitStep[],
@@ -66,14 +84,12 @@ export function viewLimitValue(
   const baseline = sumSteps(before);
   let changePct: number | null = null;
   if (
-    totals &&
-    baseline &&
-    totals.points >= COMPARE_MIN_POINTS &&
-    baseline.points >= COMPARE_MIN_POINTS &&
-    baseline.costUsd > 0
+    totals?.valueUsd != null &&
+    baseline?.valueUsd &&
+    totals.pricedPoints >= COMPARE_MIN_POINTS &&
+    baseline.pricedPoints >= COMPARE_MIN_POINTS
   ) {
-    const ratio = totals.costUsd / totals.points / (baseline.costUsd / baseline.points);
-    changePct = Math.round((ratio - 1) * 100);
+    changePct = Math.round((totals.valueUsd / baseline.valueUsd - 1) * 100);
   }
   return { fromMs, toMs, steps: shown, totals, changePct };
 }
@@ -90,13 +106,18 @@ const SLOT_HOURS = [1, 2, 3, 4, 6, 12, 24] as const;
 /** Below this a bar and its gap run together, so neighbours share one bar. */
 const MIN_SLOT_WIDTH = 6;
 
+/** The step a bar stands for, or several neighbours as one. */
+export interface LimitBarStep extends LimitTotals {
+  startMs: number;
+  endMs: number;
+}
+
 export interface LimitBar {
-  /** The step the bar stands for, or several neighbours as one. */
-  step: UsageStoreLimitStep;
+  step: LimitBarStep;
   x: number;
   width: number;
-  height: number;
-  valueUsd: number;
+  /** Null when the step's dollars are unknown: there is no bar to draw, only a place to press. */
+  height: number | null;
   /** The value is above the axis; the bar stops at the top and its label says the value. */
   cut: boolean;
   labelled: boolean;
@@ -127,7 +148,7 @@ function axisTicks(max: number, wholeSteps: boolean): number[] {
 }
 
 /** Neighbouring steps as one: all their dollars and points, from the first start to the last end. */
-function mergeSteps(steps: readonly UsageStoreLimitStep[]): UsageStoreLimitStep {
+function mergeSteps(steps: readonly UsageStoreLimitStep[]): LimitBarStep {
   return { ...sumSteps(steps)!, startMs: steps[0]!.startMs, endMs: steps.at(-1)!.endMs };
 }
 
@@ -152,22 +173,24 @@ export function layoutLimitChart(view: LimitValueView, width: number, height: nu
   }
   const drawn = [...bySlot].map(([slot, group]) => ({ slot, step: mergeSteps(group) }));
 
-  const highest = Math.max(0, ...drawn.map(({ step }) => step.costUsd / step.points));
-  const cap = totals ? (totals.costUsd / totals.points) * OUTLIER_FACTOR : 0;
+  const highest = Math.max(0, ...drawn.map(({ step }) => step.valueUsd ?? 0));
+  const cap = (totals?.valueUsd ?? 0) * OUTLIER_FACTOR;
   const dollarTicks = axisTicks(Math.min(highest, cap), false);
   const agentTicks = axisTicks(Math.max(0, ...drawn.map(({ step }) => step.agents)), true);
   const topUsd = dollarTicks[AXIS_GAPS]!;
   const topAgents = agentTicks[AXIS_GAPS]!;
 
   const bars = drawn.map(({ slot, step }): LimitBar => {
-    const valueUsd = step.costUsd / step.points;
+    const { valueUsd } = step;
     return {
       step,
       x: width - (slot + 1) * slotWidth + gap / 2,
       width: slotWidth - gap,
-      height: Math.max(MIN_BAR_HEIGHT, Math.min(1, valueUsd / topUsd) * height),
-      valueUsd,
-      cut: valueUsd > topUsd,
+      height:
+        valueUsd === null
+          ? null
+          : Math.max(MIN_BAR_HEIGHT, Math.min(1, valueUsd / topUsd) * height),
+      cut: valueUsd !== null && valueUsd > topUsd,
       labelled: false,
       line: {
         fromX: (Math.max(step.startMs, fromMs) - fromMs) * perMs,
@@ -181,6 +204,7 @@ export function layoutLimitChart(view: LimitValueView, width: number, height: nu
   const allFit = slotWidth >= LABEL_WIDTH;
   let lastLabelX = Number.NEGATIVE_INFINITY;
   for (const bar of bars) {
+    if (bar.height === null) continue;
     const center = bar.x + bar.width / 2;
     bar.labelled = allFit || (bar.cut && center - lastLabelX >= LABEL_WIDTH);
     if (bar.labelled) lastLabelX = center;

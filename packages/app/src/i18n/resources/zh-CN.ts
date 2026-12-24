@@ -4143,6 +4143,7 @@ export const zhCN: TranslationResources = {
       steps_other: "{{count}} 段",
       tapHint: "点按一根柱子",
       empty: "这段时间内限额上升不到 1%。",
+      unrecorded: "并非所有用量都有记录",
       note: "周限额。有多个登录时，已用为总和，剩余为平均值。在这些机器之外使用同一登录（例如 {{plan}} 应用或其他人）会让柱子变低。",
       needsUpdate: "请更新 {{host}} 上的 Paseo 以查看 1% 限额能买到什么。",
     },

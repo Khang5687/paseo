@@ -30,7 +30,8 @@ const PLANS = {
 export interface SeededLimitStep {
   hoursAgo: number;
   points: number;
-  costUsd: number;
+  /** Absent when the store missed the requests that raised the limit. */
+  costUsd?: number;
   /** Agent runs that filled the hour before the reading. */
   agents?: number;
 }
@@ -68,7 +69,9 @@ export function writeUsageStore(file: string, limits: SeededLimits): void {
       for (const step of limit.steps) {
         used += step.points;
         insertLimit.run(iso(step.hoursAgo), provider, used, resetsAt);
-        insertSpend.run(iso(step.hoursAgo + 1), model, step.costUsd);
+        if (step.costUsd !== undefined) {
+          insertSpend.run(iso(step.hoursAgo + 1), model, step.costUsd);
+        }
         for (let run = 0; run < (step.agents ?? 0); run += 1) {
           const id = `${plan}-${step.hoursAgo}-${run}`;
           insertRun.run(id, iso(step.hoursAgo + 1), iso(step.hoursAgo), model);

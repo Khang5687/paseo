@@ -4203,6 +4203,7 @@ export const ko: TranslationResources = {
       steps_other: "{{count}}단계",
       tapHint: "막대를 탭하세요",
       empty: "이 기간에 한도가 1%도 오르지 않았습니다.",
+      unrecorded: "일부 사용량이 기록되지 않았습니다",
       note: "주간 한도입니다. 로그인이 여러 개면 사용량은 합계, 남은 양은 평균입니다. {{plan}} 앱이나 다른 사람처럼 이 기기들 밖에서 같은 로그인을 쓰면 막대가 낮아집니다.",
       needsUpdate: "한도 1%로 쓸 수 있는 금액을 보려면 {{host}}의 Paseo를 업데이트하세요.",
     },

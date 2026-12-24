@@ -4211,6 +4211,7 @@ export const ja: TranslationResources = {
       steps_other: "{{count}} 段階",
       tapHint: "棒をタップ",
       empty: "この期間に上限は 1% も増えていません。",
+      unrecorded: "一部の使用は記録されていません",
       note: "週の上限です。ログインが複数ある場合、使った分は合計、残りは平均です。{{plan}} アプリや他の人など、これらのマシンの外で同じログインを使うと棒は低くなります。",
       needsUpdate: "上限の 1% で使える金額を見るには {{host}} の Paseo を更新してください。",
     },

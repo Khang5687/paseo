@@ -66,18 +66,26 @@ sums them per range.
 - **A step ends at the first reading where the limit rose by at least a point.** The limits are whole
   points read once an hour, so a step is an hour or longer, and one step's number is rough. The
   range's average is all dollars over all points, never the mean of the bars.
+- **A reading belongs to the hour in its `at`, though it is taken some 7 minutes later.** The rise
+  from the 14:00 reading to the 15:00 one stands against the `spend` hour that starts at 14:00.
+- **A rise without any request has unknown dollars, not $0.** The collector misses runs that save no
+  session (`codex exec --ephemeral`), so when `spend` has no row on the limit's models in a whole
+  step, `costUsd` is null. The chart then has a grey dot and no bar, the average and the 7-day
+  comparison leave out the step's rise, and the numbers under the chart say "Not all use was
+  recorded". "Limit used" still counts the rise. A step with at least one request counts as recorded,
+  so a partly missed one reads too low.
 - **A reset counts nothing.** A login that reads lower, or whose window ended since its last reading,
   goes on from the new value. When no login could be measured, that stretch's dollars are left out
   too.
 - **Week windows only, by full name.** The 5-hour limit drains while it fills. `week` counts every
   model of the plan. `fable:week`, the Claude plan's own limit for Fable, counts only Fable's
-  dollars; with all of them, 1% of Fable would show what Opus spent. The collector does not store
-  `fable:week` yet, so Fable is not in the picker until it does.
+  dollars; with all of them, 1% of Fable would show what Opus spent. The store has it since
+  2026-12-24.
 - **A plan pays only for its own provider's models**: `anthropic/…` for Claude, `openai-codex/…` and
   `codex/…` for ChatGPT, and bare names from tools with one provider. The same model from an API
   gateway uses no plan.
 - **Limits read under two providers count once** when the account label is the same (`codex` and
-  `omp-chatgpt`).
+  `omp-chatgpt`). Two different labels are two logins.
 - "x% more than the 7 days before" compares with the 7 days before the range, and only when both
   sides rose by 10 points or more. Below that it compares rounding.
 - A bar more than three times the average is cut at the top of the chart and labelled with its value.

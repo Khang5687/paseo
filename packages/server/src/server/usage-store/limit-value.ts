@@ -25,14 +25,14 @@ interface WeekLimit {
 
 const WEEK_LIMITS: readonly WeekLimit[] = [
   { limit: "claude", plan: "claude", window: "week" },
-  // With all of Claude's dollars, 1% of Fable would show what Opus spent. The collector does not
-  // store this window yet (docs/usage-page.md).
+  // With all of Claude's dollars, 1% of Fable would show what Opus spent.
   { limit: "fable", plan: "claude", window: "fable:week", models: /fable/ },
   { limit: "chatgpt", plan: "chatgpt", window: "week" },
 ];
 
 /** One reading of one login's limit. */
 export interface LimitSnapshot {
+  /** The whole hour the reading belongs to; it was taken a few minutes after. */
   atMs: number;
   provider: string;
   account: string;
@@ -42,7 +42,7 @@ export interface LimitSnapshot {
   resetsAtMs: number;
 }
 
-/** List-price dollars of one model in the hour that starts at `hourMs`. */
+/** List-price dollars of one model's requests in the hour that starts at `hourMs`. */
 export interface HourSpend {
   hourMs: number;
   model: string;
@@ -85,7 +85,8 @@ function fillsLimit(limit: WeekLimit, model: string): boolean {
 }
 
 interface Hour {
-  costUsd: number;
+  /** Null without a request. */
+  costUsd: number | null;
   /** Run time inside the hour, all runs added up. */
   runMs: number;
 }
@@ -93,7 +94,7 @@ interface Hour {
 function hourAt(hours: Map<number, Hour>, hourMs: number): Hour {
   let hour = hours.get(hourMs);
   if (!hour) {
-    hour = { costUsd: 0, runMs: 0 };
+    hour = { costUsd: null, runMs: 0 };
     hours.set(hourMs, hour);
   }
   return hour;
@@ -109,7 +110,8 @@ function hoursOfLimit(
   const hours = new Map<number, Hour>();
   for (const row of spend) {
     if (row.hourMs < fromMs || row.hourMs >= toMs || !fillsLimit(limit, row.model)) continue;
-    hourAt(hours, row.hourMs).costUsd += row.costUsd;
+    const hour = hourAt(hours, row.hourMs);
+    hour.costUsd = (hour.costUsd ?? 0) + row.costUsd;
   }
   for (const run of runs) {
     if (!fillsLimit(limit, run.model)) continue;
@@ -167,6 +169,18 @@ function round(value: number, digits: number): number {
   return Math.round(value * scale) / scale;
 }
 
+interface OpenStep {
+  startMs: number;
+  /** Null until an hour with a request. */
+  costUsd: number | null;
+  runMs: number;
+  points: number;
+}
+
+function openStep(startMs: number): OpenStep {
+  return { startMs, costUsd: null, runMs: 0, points: 0 };
+}
+
 /** Null when the store has no reading of the limit. */
 function stepsOfLimit(
   limit: WeekLimit,
@@ -183,7 +197,7 @@ function stepsOfLimit(
   const steps: UsageStoreLimitStep[] = [];
   const logins = new Map<string, LimitSnapshot>();
   let nextHour = 0;
-  let open = { startMs: first[0], costUsd: 0, runMs: 0, points: 0 };
+  let open = openStep(first[0]);
 
   for (const [atMs, now] of readings) {
     let measured = false;
@@ -194,28 +208,29 @@ function stepsOfLimit(
       measured = true;
       open.points += snapshot.usedPct - before.usedPct;
     }
-    // Each stored hour is used once, by the first reading after it starts.
+    // Each stored hour is used once, by the first reading after it: the rise from the 14:00 reading
+    // to the 15:00 one is the work of the hour that starts at 14:00.
     while (nextHour < hours.length && hours[nextHour]![0] < atMs) {
       const hour = hours[nextHour]![1];
-      open.costUsd += hour.costUsd;
+      if (hour.costUsd !== null) open.costUsd = (open.costUsd ?? 0) + hour.costUsd;
       open.runMs += hour.runMs;
       nextHour += 1;
     }
     // Only new or reset logins: this stretch's rise is unknown, so its dollars count nowhere.
     if (!measured) {
-      open = { startMs: atMs, costUsd: 0, runMs: 0, points: 0 };
+      open = openStep(atMs);
       continue;
     }
     if (open.points < 1) continue;
     steps.push({
       startMs: open.startMs,
       endMs: atMs,
-      costUsd: round(open.costUsd, 2),
+      costUsd: open.costUsd === null ? null : round(open.costUsd, 2),
       points: round(open.points, 2),
       leftPct: round(leftPercent(logins, atMs), 1),
       agents: round(open.runMs / (atMs - open.startMs), 1),
     });
-    open = { startMs: atMs, costUsd: 0, runMs: 0, points: 0 };
+    open = openStep(atMs);
   }
   return steps;
 }
