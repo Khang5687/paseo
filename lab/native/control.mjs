@@ -1380,14 +1380,16 @@ async function caseSession(variant) {
     shell(`am force-stop ${APP}`);
     const { error } = await client.archiveWorkspace(chat.workspaceId, undefined, { force: true });
     if (error) throw new Error(String(error));
-    await startCase(variant, "archived", {
-      film: time === 2,
-      expect: {
-        ...shows(chat),
-        ids: ["workspace-archived-name"],
-        wanted: ["workspace-archived-name"],
-      },
-    });
+    const start = () =>
+      startCase(variant, "archived", {
+        film: time === 2,
+        expect: {
+          ...shows(chat),
+          ids: ["workspace-archived-name"],
+          wanted: ["workspace-archived-name"],
+        },
+      });
+    await (variant.startsWith("prof") ? sampled(variant, `archived-${time}`, start) : start());
   });
   await goTo(home);
   await times("host-away", 3, () =>
