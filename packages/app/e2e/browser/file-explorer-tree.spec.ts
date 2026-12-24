@@ -662,7 +662,7 @@ test.describe("file explorer context actions", () => {
     await page.getByRole("menuitem", { name: "Download", exact: true }).click();
 
     await expect(
-      page.getByText("Failed to download file (HTTP 404).", { exact: true }),
+      page.getByText("Could not download the file: it is not there any more.", { exact: true }),
     ).toBeVisible();
     expect(page.url()).toBe(workspaceUrl);
 

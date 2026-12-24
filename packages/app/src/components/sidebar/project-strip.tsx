@@ -63,6 +63,7 @@ import {
   useProjectStatusLabel,
 } from "./project-status-dots";
 import { useNeedsYouCount } from "@/needs-you/use-needs-you";
+import { badgeCountText } from "./badge-count";
 import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "./sidebar-badge";
 import {
   PluginProjectRailItems,
@@ -608,11 +609,6 @@ function RailAllButton({
   );
 }
 
-/** The count on Needs you: "9+" past nine. */
-function needsYouBadgeText(count: number): string {
-  return count > 9 ? "9+" : String(count);
-}
-
 function useOpenNeedsYou(beforeOpen?: () => void) {
   const pathname = usePathname();
   const selected = pathname === buildNeedsYouRoute();
@@ -672,7 +668,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
               pointerEvents="none"
               testID="sidebar-needs-you-count"
             >
-              <Text style={styles.needsYouCountText}>{needsYouBadgeText(count)}</Text>
+              <Text style={styles.needsYouCountText}>{badgeCountText(count)}</Text>
             </View>
           ) : null}
         </PressHighlight>
@@ -753,7 +749,7 @@ function NeedsYouChip() {
       <Text style={styles.chipText}>{t("needsYou.title")}</Text>
       {count > 0 ? (
         <View style={styles.needsYouCount} testID="sidebar-needs-you-chip-count">
-          <Text style={styles.needsYouCountText}>{needsYouBadgeText(count)}</Text>
+          <Text style={styles.needsYouCountText}>{badgeCountText(count)}</Text>
         </View>
       ) : null}
     </PressHighlight>

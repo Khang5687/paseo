@@ -36,12 +36,12 @@ answer box hold, `layout.ts` has every size.
 - **Head.** Back, the [plan limits](#plan-limits) as bars, Settings. A tap on the bars opens their
   names, percents and reset times under them, as wide as the list: the street's web view paints over
   the right side and would cut anything wider.
-- **Three lamps** switch the one list under them: Need you, Finished (READY; failed chats first) and
-  Working. Need you counts the chats you are not done with, so an answered chat leaves the count
+- **Three lamps** switch the one list under them: Needs you, Finished (READY, labelled "Done or failed"; failed chats first) and
+  Working. Needs you counts the chats you are not done with, so an answered chat leaves the count
   while it waits for SEND, and it flashes on [a new ask](#the-new-ask-alert).
 - **A row** has the chat, its project and host, how long, and one line: what it asks, which command
   is next, "2 of 6 answered", "Answered. Press Send", "Not sent", why it failed, or the first words
-  of its last reply. Under the waiting chats Need you lists the chats with a [to-do](#to-do) that
+  of its last reply. Under the waiting chats Needs you lists the chats with a [to-do](#to-do) that
   hold nobody up, then the closed Older group.
 - **Foot.** New chat and Big street, then the answers window and SEND. The window opens the
   [review](#answer-review).
@@ -97,7 +97,7 @@ What the box shows:
 - **Working timers** count from the start of the chat's turn, on the board and in the Watch column.
   The host keeps its status time per connection, so a reconnect starts that one over at the chat's
   last activity.
-- **Under it:** the [catch-up line](#catch-up-line), three counts (Need you, READY, Working), the
+- **Under it:** the [catch-up line](#catch-up-line), three counts (Needs you, READY, Working), the
   gauges and the running script, To do, Next up (tap a row to focus that chat) and Running now.
 - **Bars.** Back, Settings and the clock at the top; New chat, SEND's legend and SEND at the bottom.
   With big text on a narrow phone each takes a second line; "Board" and SEND are never squeezed.
@@ -292,7 +292,7 @@ There is no Stop key on the board; stop a script from its chat.
 
 The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
 [old](owner-todos.md#old-asks) ones last, in a closed "Older (4)" group that no count includes. The
-wide board has them as chats in Need you's list, each with its to-dos in the answer box. A phone has
+wide board has them as chats in Needs you's list, each with its to-dos in the answer box. A phone has
 a To do block. A row with one command leads with what it does, then the small line, then the item's
 sentence only when it [adds something](owner-todos.md#what-a-command-is-for). A row with several has
 the sentence, then the same two lines for the next command only. Under that come the host and chat,
@@ -309,7 +309,7 @@ output until you leave it (`shownTodoRun`). A run that ended with another exit c
 ## The new-ask alert
 
 When a chat starts to wait, the board washes in the asking colour (1.2 s ease in), one chime plays
-and the Need you lamp flashes. After the settle time (3 minutes, or 20 s in the settings) with no
+and the Needs you lamp flashes. After the settle time (3 minutes, or 20 s in the settings) with no
 touch, the wash settles: the board is dark again with a wide edge in the asking colour that
 breathes (.45 to 1, 3.6 s, back and forth). A touch anywhere on the board, or nothing left
 waiting, ends all of it at once.
@@ -539,7 +539,7 @@ though the views on screen stayed the same. So nothing on the board renders each
 - **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
   "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
   for all of them. The big timer's minutes turn at their own second and cost one more.
-- **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
+- **What blinks or breathes is not React state.** The Needs you flash and the alert's edge run on the
   platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
 
 This slows the growth, and Hermes cleans up late. A forced collection on the Android emulator gave

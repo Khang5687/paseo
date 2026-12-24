@@ -1,3 +1,4 @@
+import { assert as assertProperty, integer, property, tuple } from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildBulkCloseConfirmationMessage,
@@ -33,6 +34,34 @@ function makeFileTab(path: string): WorkspaceTabDescriptor {
   };
 }
 
+const howMany = integer({ min: 0, max: 4 });
+
+it("rule: the close question counts as a person does: 1 agent, 2 agents, never agent(s)", () => {
+  assertProperty(
+    property(
+      tuple(howMany, howMany, howMany).filter((counts) => counts.some((count) => count > 0)),
+      ([agents, terminals, tabs]) => {
+        const message = buildBulkCloseConfirmationMessage(
+          classifyBulkClosableTabs([
+            ...Array.from({ length: agents }, (_, index) => makeAgentTab(`a${index}`)),
+            ...Array.from({ length: terminals }, (_, index) => makeTerminalTab(`t${index}`)),
+            ...Array.from({ length: tabs }, (_, index) => makeFileTab(`/repo/${index}.md`)),
+          ]),
+        );
+        const said = message.match(/\d+ (?:agent|terminal|tab)\S*/g) ?? [];
+        const expected = [
+          [agents, "agent"],
+          [terminals, "terminal"],
+          [tabs, "tab"],
+        ].flatMap(([count, noun]) =>
+          count === 0 ? [] : [`${count} ${noun}${count === 1 ? "" : "s"}`],
+        );
+        expect(said.map((words) => words.replace(/[.,]$/, ""))).toEqual(expected);
+      },
+    ),
+  );
+});
+
 describe("workspace bulk close helpers", () => {
   it("classifies agent, terminal, and passive tabs for shared bulk close handling", () => {
     const groups = classifyBulkClosableTabs([
@@ -65,7 +94,7 @@ describe("workspace bulk close helpers", () => {
       layoutOnlyAgentTabs: [{ tabId: "agent_child", agentId: "child" }],
     });
     expect(buildBulkCloseConfirmationMessage(groups)).toBe(
-      "This will archive 1 agent(s) and close 1 tab(s).",
+      "This will archive 1 agent and close 1 tab.",
     );
   });
 
@@ -80,7 +109,7 @@ describe("workspace bulk close helpers", () => {
     );
 
     expect(message).toBe(
-      "This will archive 2 agent(s), close 1 terminal(s), and close 1 tab(s). Any running process in a closed terminal will be stopped immediately.",
+      "This will archive 2 agents, close 1 terminal, and close 1 tab. Any running process in a closed terminal will be stopped immediately.",
     );
   });
 
@@ -90,7 +119,7 @@ describe("workspace bulk close helpers", () => {
     );
 
     expect(message).toBe(
-      "This will close 1 terminal(s). Any running process in a closed terminal will be stopped immediately.",
+      "This will close 1 terminal. Any running process in a closed terminal will be stopped immediately.",
     );
   });
 

@@ -414,7 +414,7 @@ async function closeAgentTab(page: Page, agentId: string) {
   });
   await page.getByTestId(`workspace-tab-context-agent_${agentId}-close`).click();
   await expect(page.getByTestId(`workspace-tab-agent_${agentId}`)).toHaveCount(0);
-  expect(confirmMessage).toContain("You can restore it from Archived.");
+  expect(confirmMessage).toContain("You can bring it back from Archived with Unarchive.");
 }
 
 async function expectFeedbackUnavailable(page: Page) {
