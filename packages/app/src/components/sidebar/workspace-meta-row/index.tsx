@@ -81,6 +81,7 @@ export function WorkspaceMetaRow({
   waitingOn = null,
   steps = null,
   paused = false,
+  onHold = false,
   labels = EMPTY_LABELS,
   workspace = null,
 }: {
@@ -95,8 +96,10 @@ export function WorkspaceMetaRow({
   waitingOn?: string | null;
   /** How far the working chat is through its own to-do list. Previews have none. */
   steps?: { completed: number; total: number } | null;
-  /** A chat here is paused after its turn (docs/spend.md). Previews have none. */
+  /** A chat here is paused after its turn (docs/pause.md). Previews have none. */
   paused?: boolean;
+  /** The paused chat is a main agent on hold with its subagents. */
+  onHold?: boolean;
   labels?: readonly WorkspaceLabelDefinition[];
   /** The real workspace behind the row; previews leave it out and get no plugin items. */
   workspace?: { serverId: string; workspaceId: string } | null;
@@ -112,6 +115,7 @@ export function WorkspaceMetaRow({
     waitingOn,
     steps,
     paused,
+    onHold,
     labels,
     visible: rowItems,
     checksDisplay,
@@ -210,17 +214,17 @@ function MetaItemNode({
     );
   }
   if (item.kind === "paused") {
-    return <PausedItem />;
+    return <PausedItem onHold={item.onHold} />;
   }
   return <ServiceItem summary={item.summary} />;
 }
 
-function PausedItem() {
+function PausedItem({ onHold }: { onHold: boolean }) {
   const { t } = useTranslation();
   return (
     <View style={styles.waitingItem} testID="sidebar-workspace-paused">
       <Text style={styles.prText} numberOfLines={1}>
-        {t("spend.paused")}
+        {onHold ? t("spend.onHold") : t("spend.paused")}
       </Text>
     </View>
   );

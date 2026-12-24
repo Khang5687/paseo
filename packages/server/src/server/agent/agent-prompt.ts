@@ -46,7 +46,7 @@ export class AgentTurnBusyError extends Error {}
 export class AgentTurnChangedError extends MessageNotSubmittedError {}
 
 /**
- * Fork (docs/spend.md): the owner paused the chat. Only the owner's own message starts a turn on
+ * Fork (docs/pause.md): the owner paused the chat. Only the owner's own message starts a turn on
  * it, and that path resumes the chat before sending.
  */
 export class AgentPausedError extends Error {}

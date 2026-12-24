@@ -1434,7 +1434,7 @@ async function assemblePaseoDaemon({
       enabled: daemonConfigStore.get().resumeOnStartup === true,
       prompt: daemonConfigStore.get().resumePrompt ?? "Resume working.",
     }),
-    // A chat the owner paused (docs/spend.md) stays stopped across a restart.
+    // A chat the owner paused (docs/pause.md) stays stopped across a restart.
     eligible: async (record) =>
       !record.pausedAt &&
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
@@ -1737,6 +1737,7 @@ async function assemblePaseoDaemon({
     providerSnapshotManager,
     createPaseoWorktree: createPaseoWorktreeForTools,
     ensureWorkspaceForCreate: ensureWorkspaceForCreateAndBroadcastExternal,
+    agentMessages: () => wsServer?.agentMessages,
   };
   const createAgent = (input: Parameters<typeof createAgentCommand>[1]) =>
     createAgentCommand(createAgentCommandDependencies, input);
