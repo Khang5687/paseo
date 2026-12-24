@@ -1,4 +1,4 @@
-import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
+import { Canvas, Group, Picture, rect, type SkPicture } from "@shopify/react-native-skia";
 import {
   useCallback,
   useEffect,
@@ -776,45 +776,44 @@ function NativeCanvasSlabView({
     <View pointerEvents="none" style={style} testID={`git-diff-canvas-${slab.key}`}>
       <Canvas style={StyleSheet.absoluteFill}>
         <Picture picture={pictures.fixed} />
-      </Canvas>
-      <NativeSlabCode
-        picture={pictures.content.unified}
-        path={slab.path}
-        horizontalOffsets={horizontalOffsets}
-        wrapLines={model.wrapLines}
-        clipX={unifiedClip.x}
-        clipWidth={unifiedClip.width}
-        height={slab.height}
-      />
-      {model.layout === "split" ? (
-        <>
-          <NativeSlabCode
-            picture={pictures.content.left}
-            path={slab.path}
-            horizontalOffsets={horizontalOffsets}
-            wrapLines={model.wrapLines}
-            clipX={file.gutterWidth + CODE_LEFT_PADDING}
-            clipWidth={splitClipWidth}
-            height={slab.height}
-          />
-          <NativeSlabCode
-            picture={pictures.content.right}
-            path={slab.path}
-            horizontalOffsets={horizontalOffsets}
-            wrapLines={model.wrapLines}
-            clipX={columnWidth + file.gutterWidth + CODE_LEFT_PADDING}
-            clipWidth={splitClipWidth}
-            height={slab.height}
-          />
-        </>
-      ) : null}
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
+        <NativeSlabCode
+          picture={pictures.content.unified}
+          path={slab.path}
+          horizontalOffsets={horizontalOffsets}
+          wrapLines={model.wrapLines}
+          clipX={unifiedClip.x}
+          clipWidth={unifiedClip.width}
+          height={slab.height}
+        />
+        {model.layout === "split" ? (
+          <>
+            <NativeSlabCode
+              picture={pictures.content.left}
+              path={slab.path}
+              horizontalOffsets={horizontalOffsets}
+              wrapLines={model.wrapLines}
+              clipX={file.gutterWidth + CODE_LEFT_PADDING}
+              clipWidth={splitClipWidth}
+              height={slab.height}
+            />
+            <NativeSlabCode
+              picture={pictures.content.right}
+              path={slab.path}
+              horizontalOffsets={horizontalOffsets}
+              wrapLines={model.wrapLines}
+              clipX={columnWidth + file.gutterWidth + CODE_LEFT_PADDING}
+              clipWidth={splitClipWidth}
+              height={slab.height}
+            />
+          </>
+        ) : null}
         <Picture picture={pictures.gutter} />
       </Canvas>
     </View>
   );
 }
 
+/** The code of one column. It is drawn at its place in the slab and scrolls sideways behind a clip. */
 function NativeSlabCode({
   picture,
   path,
@@ -832,31 +831,17 @@ function NativeSlabCode({
   clipWidth: number;
   height: number;
 }) {
-  const pictureTransform = useDerivedValue(() => [
-    {
-      translateX: -clipX - (wrapLines ? 0 : horizontalOffsetForPath(horizontalOffsets.value, path)),
-    },
+  const transform = useDerivedValue(() => [
+    { translateX: wrapLines ? 0 : -horizontalOffsetForPath(horizontalOffsets.value, path) },
   ]);
-  const clipStyle = useMemo<ViewStyle>(
-    () => ({
-      position: "absolute",
-      top: 0,
-      left: clipX,
-      width: clipWidth,
-      height,
-      overflow: "hidden",
-    }),
-    [clipWidth, clipX, height],
-  );
+  const clip = useMemo(() => rect(clipX, 0, clipWidth, height), [clipWidth, clipX, height]);
   if (clipWidth <= 0 || height <= 0) return null;
   return (
-    <View pointerEvents="none" style={clipStyle}>
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Group transform={pictureTransform}>
-          <Picture picture={picture} />
-        </Group>
-      </Canvas>
-    </View>
+    <Group clip={clip}>
+      <Group transform={transform}>
+        <Picture picture={picture} />
+      </Group>
+    </Group>
   );
 }
 
