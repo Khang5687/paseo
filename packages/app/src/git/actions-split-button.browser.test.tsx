@@ -142,6 +142,16 @@ it("rule: while the menu is open, the row under the finger stays the action he t
   );
 }, 60_000);
 
+it("closes when the action failed, so it does not cover the message", async () => {
+  render([action("commit"), action("push")]);
+  await openMenu();
+  click(rows()[0]);
+  render([action("commit", "pending"), action("push")]);
+
+  render([action("commit"), action("push")]);
+  await expect.poll(() => rows().length).toBe(0);
+});
+
 it("shows Commit while it runs and is gone before Push takes its place", async () => {
   render([action("commit"), action("push")]);
   await openMenu();

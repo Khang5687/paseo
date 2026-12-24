@@ -93,11 +93,19 @@ function useActionsMenu(actions: readonly GitAction[], run: (action: GitAction) 
     setOpen(next);
   }, []);
   const onSelect = (action: GitAction) => {
-    picked.current = { index: actions.indexOf(action), id: action.id, label: action.label };
+    picked.current = {
+      ran: false,
+      index: actions.indexOf(action),
+      id: action.id,
+      label: action.label,
+    };
     run(action);
   };
   useLayoutEffect(() => {
-    if (picked.current && isPickedGitActionOver(picked.current, actions)) onOpenChange(false);
+    const row = picked.current;
+    if (!row) return;
+    if (isPickedGitActionOver(row, actions)) onOpenChange(false);
+    else row.ran ||= actions[row.index]?.status === "pending";
   }, [actions, onOpenChange]);
   return { open, onOpenChange, onSelect };
 }
