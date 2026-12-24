@@ -75,7 +75,8 @@ async function launch({ extras = "", isHostAway = false } = {}) {
   shell(`am force-stop ${APP}`);
   await sleep(1500);
   adb("reverse", "tcp:6900", "tcp:6900");
-  if (isHostAway) adb("reverse", "--remove", "tcp:6812");
+  // It fails when the phone has forgotten the way to the host by itself, which is the same.
+  if (isHostAway) (shell("true"), await adbAnyway("reverse", "--remove", "tcp:6812"));
   else adb("reverse", "tcp:6812", "tcp:6812");
   const hello = new Promise((resolve) => (onHello = resolve));
   const cold = new Promise((resolve) => (onCold = (at, detail) => resolve({ at, ...detail })));
@@ -1264,6 +1265,9 @@ async function warmSession(variant) {
   await plainStarts("expo", "lab.expo");
   shell("pm uninstall lab.expo || true");
 }
+function adbAnyway(...args) {
+  return new Promise((resolve) => spawn("adb", args).on("exit", resolve));
+}
 /** One start that ends on something else than the saved chat; every time in ms after Android was asked for the app. */
 async function startCase(variant, part, { film, expect, ...how }) {
   shell("input keyevent HOME");
@@ -1286,11 +1290,12 @@ async function startCase(variant, part, { film, expect, ...how }) {
   await sleep(2500);
   const { zero, steps } = startSteps(`${APP}/.MainActivity`);
   for (const [name, at] of Object.entries(found)) steps[name] = at - zero;
+  const stamps = (await ask("stamps")).map(([name, at]) => [name, Math.round(at - zero)]);
   if (film) {
     await ended;
     adb("pull", "/sdcard/case.mp4", `${out}/${variant}-${part}-${Date.now()}.mp4`);
   }
-  record(variant, part, { steps });
+  record(variant, part, { steps, stamps });
   writeFileSync(
     `${out}/${variant}-${part}.png`,
     execFileSync("adb", ["exec-out", "screencap", "-p"]),
@@ -1318,9 +1323,21 @@ async function caseSession(variant) {
   const times = async (part, count, run) => {
     for (let time = 0; time < count; time += 1) await attempt(variant, part, () => run(time));
   };
-  await times("plain", 3, () =>
-    startCase(variant, "plain", { expect: { ...shows(home), wanted: ["shown", "news"] } }),
+  await times("plain", 6, (time) =>
+    startCase(variant, "plain", {
+      film: time > 2,
+      expect: { ...shows(home), wanted: ["shown", "news"] },
+    }),
   );
+  await times("nothing-saved", 4, async (time) => {
+    await goTo(home);
+    shell(`am force-stop ${APP}`);
+    shell(`find ${FILES} -name 'paseo*.db*' -delete`);
+    await startCase(variant, "nothing-saved", {
+      film: time === 3,
+      expect: { ...shows(home), wanted: ["shown", "news"] },
+    });
+  });
   await times("tap-not-saved", 4, async (time) => {
     await goTo(home);
     // Every one a chat this app has never opened.

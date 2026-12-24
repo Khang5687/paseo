@@ -1,5 +1,10 @@
 // Lab only, never shipped. Loaded first in the Android bundle. Presses things and says when the result was drawn.
 const PROFILE = false;
+/** Every mark of the app itself, on the phone's clock. */
+const stamps = [];
+global.__stamp = (name) => {
+  if (stamps.length < 400) stamps.push([name, Date.now()]);
+};
 const hook = {
   supportsFiber: true,
   renderers: new Map(),
@@ -537,6 +542,7 @@ commands.tapTrace = async ({ chat, go, testID, ms }) => {
   stop();
   return { start, log };
 };
+commands.stamps = () => stamps;
 commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
 const loaded = performance.now();
