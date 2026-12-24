@@ -35,6 +35,7 @@ const PLOT_HEIGHT = 140;
 /** Above the plot, for the label of a bar that reaches the top. */
 const LABEL_HEIGHT = 18;
 const TIME_LABEL_WIDTH = 56;
+const DOLLAR_AXIS_WIDTH = 48;
 type Limit = UsageStoreLimitValue["limit"];
 /** `app` is where else the same login is used. */
 const LIMIT_NAMES: Record<Limit, { name: string; app: string }> = {
@@ -208,6 +209,7 @@ function LoginRow({
       onPress={handlePress}
       accessibilityRole="radio"
       accessibilityState={accessibilityState}
+      aria-checked={selected}
       accessibilityLabel={[plan, login.account, value].filter(Boolean).join(", ")}
       testID={`limit-value-login-${login.account}`}
     >
@@ -312,7 +314,11 @@ function LimitValueChart({
       <View style={styles.plotRow}>
         <View style={styles.dollarAxis}>
           {chart.dollarTicks.map((tick, index) => (
-            <Text key={tick} style={[styles.axisLabel, styles.dollarLabel, tickPlace(index)]}>
+            <Text
+              key={tick}
+              style={[styles.axisLabel, styles.dollarLabel, tickPlace(index)]}
+              numberOfLines={1}
+            >
               {formatAxisDollars(tick, dollarStep)}
             </Text>
           ))}
@@ -637,7 +643,7 @@ const styles = StyleSheet.create((theme) => ({
     pointerEvents: "none",
   },
   dollarAxis: {
-    width: 40,
+    width: DOLLAR_AXIS_WIDTH,
   },
   agentAxis: {
     width: 24,
@@ -685,7 +691,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   timeAxis: {
     height: LABEL_HEIGHT,
-    marginLeft: 40 + theme.spacing[2],
+    marginLeft: DOLLAR_AXIS_WIDTH + theme.spacing[2],
   },
   timeLabel: {
     position: "absolute",

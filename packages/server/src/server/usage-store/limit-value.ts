@@ -202,13 +202,18 @@ export function computeLimitValue(
   spend: readonly HourSpend[],
   runs: readonly RunSpan[],
 ): UsageStoreLimitValue[] {
-  const planNames = new Map<string, { atMs: number; plan: string }>();
-  const readLogins: Record<Plan, Set<string>> = { claude: new Set(), chatgpt: new Set() };
-  for (const { provider, account, plan, atMs } of snapshots) {
-    const paidBy = planOfProvider(provider);
-    if (paidBy) readLogins[paidBy].add(account);
-    const known = planNames.get(account);
-    if (plan && (!known || atMs > known.atMs)) planNames.set(account, { atMs, plan });
+  // Per plan: one email address can be a Claude login and a ChatGPT one.
+  const logins: Record<Plan, Map<string, { atMs: number; name: string }>> = {
+    claude: new Map(),
+    chatgpt: new Map(),
+  };
+  for (const { provider, account, plan: name, atMs } of snapshots) {
+    const plan = planOfProvider(provider);
+    if (!plan) continue;
+    const known = logins[plan].get(account);
+    if (!known || (name && (!known.name || atMs > known.atMs))) {
+      logins[plan].set(account, { atMs, name });
+    }
   }
 
   const values: UsageStoreLimitValue[] = [];
@@ -225,7 +230,7 @@ export function computeLimitValue(
       loginKnown ||= row.account !== "";
       if (!fillsLimit(limit, row.model)) continue;
       // A login nobody reads the limit of has no rise to stand against, like one without a name.
-      if (row.account === "" || !readLogins[limit.plan].has(row.account)) {
+      if (row.account === "" || !logins[limit.plan].has(row.account)) {
         addCost(unknown, row);
         continue;
       }
@@ -248,7 +253,7 @@ export function computeLimitValue(
           ? []
           : [...readings].map(([account, loginReadings]) => ({
               account,
-              plan: planNames.get(account)?.plan ?? "",
+              plan: logins[limit.plan].get(account)?.name ?? "",
               steps: stepsOfLogin(loginReadings, costs.get(account), runTime),
             })),
       unknownLogin: [...unknown]

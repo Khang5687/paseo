@@ -203,6 +203,20 @@ test("the plan name is the newest one known, also on readings from before it was
   expect(value?.logins?.map((login) => login.plan)).toEqual(["Max 20x"]);
 });
 
+test("one email with a Claude and a ChatGPT login keeps both apart", () => {
+  const snapshots = [
+    reading(0, 10),
+    reading(1, 12),
+    reading(0, 10, { provider: "codex", plan: "plus" }),
+    reading(1, 13, { provider: "codex", plan: "plus" }),
+  ];
+  const hours = [spend(0, 60), spend(0, 3, "openai-codex/gpt-6.3-astra")];
+  const shown = (limit: string) =>
+    valueOf(limit, snapshots, hours)?.logins?.map(({ plan, steps }) => [plan, steps[0]?.costUsd]);
+  expect(shown("claude")).toEqual([["Max 20x", 60]]);
+  expect(shown("chatgpt")).toEqual([["plus", 3]]);
+});
+
 test("a reset drops that stretch's dollars with its unknown rise", () => {
   const steps = stepsOf(
     "claude",
