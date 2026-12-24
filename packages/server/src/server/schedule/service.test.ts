@@ -1056,6 +1056,7 @@ describe("ScheduleService", () => {
       dispatch: async (agentId) => {
         resumed.push(agentId);
       },
+      noteStopped: async () => {},
       report: (_agentId, error) => {
         throw error;
       },

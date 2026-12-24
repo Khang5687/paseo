@@ -61,6 +61,36 @@ test.describe("Destructive confirmations for running work", () => {
     }
   });
 
+  test("asks before a rewind stops a working agent, and changes nothing on a no", async ({
+    page,
+  }) => {
+    const prompt = "Keep working while I open the rewind menu";
+    const workspace = await seedRunningMockAgentWorkspace({
+      repoPrefix: "confirm-rewind-",
+      title: "Running turn during rewind",
+      model: "five-minute-stream",
+      initialPrompt: prompt,
+    });
+
+    try {
+      await openAgentRoute(page, workspace);
+      const message = page.getByTestId("user-message").filter({ hasText: prompt });
+      await message.getByRole("button", { name: "Rewind to this message" }).press("Enter");
+
+      const readQuestion = captureNextDialog(page, "dismiss");
+      await page.getByTestId("rewind-menu-conversation").click();
+      await expect.poll(readQuestion).not.toBeNull();
+      expect(readQuestion()).toContain("This stops the agent. It is working now.");
+      expect(readQuestion()).toContain("It removes this message and everything after it.");
+
+      await expect(message).toBeVisible();
+      const fetched = await workspace.client.fetchAgent({ agentId: workspace.agentId });
+      expect(fetched?.agent.status).toBe("running");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
   test("confirms with workspace and running-agent counts before removing a project", async ({
     page,
   }) => {

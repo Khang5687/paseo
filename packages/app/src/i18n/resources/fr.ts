@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1215,12 +1216,8 @@ export const fr: TranslationResources = {
           "{{count}} onglet(s) contiennent des modifications non enregistrées. Les fermer supprimera ces brouillons.",
         close: "Fermer",
         cancel: "Annuler",
-        archive: "Archiver",
         closeTerminalTitle: "Fermer le terminal ?",
         closeTerminalMessage: "Tout processus en cours dans ce terminal sera arrêté immédiatement.",
-        archiveRunningAgentTitle: "Archiver l’agent en cours ?",
-        archiveRunningAgentMessage:
-          "Cet agent est toujours en cours d’exécution. L’archiver arrêtera l’agent et fermera l’onglet.",
         closeTabsLeftTitle: "Fermer les onglets à gauche ?",
         closeTabsRightTitle: "Fermer les onglets à droite ?",
         closeOtherTabsTitle: "Fermer les autres onglets ?",
@@ -3152,7 +3149,6 @@ export const fr: TranslationResources = {
   },
   rewind: {
     tooltip: "Revenir à ce message",
-    warning: "Cette action est irréversible",
     actions: {
       conversation: "Revenir en arrière sur la conversation",
       files: "Revenir en arrière sur les fichiers",
@@ -4265,6 +4261,30 @@ export const fr: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "Ce qu’achète 1 % de la limite",
+      ranges: {
+        "6h": "6 heures",
+        "24h": "24 heures",
+        "7d": "7 jours",
+      },
+      more: "{{percent}} % de plus que les 7 jours d’avant",
+      less: "{{percent}} % de moins que les 7 jours d’avant",
+      same: "Comme les 7 jours d’avant",
+      noChange: "Trop peu pour comparer aux 7 jours d’avant",
+      perPoint: "$ par 1 %",
+      agents: "Agents actifs",
+      spent: "Dépensé",
+      used: "Limite utilisée",
+      left: "Limite restante",
+      steps_one: "{{count}} palier",
+      steps_other: "{{count}} paliers",
+      tapHint: "touchez une barre",
+      empty: "La limite a augmenté de moins de 1 % pendant ce temps.",
+      unrecorded: "Toute l’utilisation n’a pas été enregistrée",
+      note: "Limite de la semaine. Avec plusieurs comptes, l’utilisé est leur somme et le restant leur moyenne. Le travail sur le même compte hors de ces machines, comme l’app {{plan}} ou une autre personne, fait baisser les barres.",
+      needsUpdate: "Mettez à jour Paseo sur {{host}} pour voir ce qu’achète 1 % de la limite.",
+    },
     title: "Usage des agents",
     tabs: {
       agents: "Agents",
@@ -5582,7 +5602,7 @@ export const fr: TranslationResources = {
         unavailable: "Connectez-vous à cet hôte pour gérer les agents",
         resumeOnStartup: {
           title: "Reprendre les agents après un redémarrage",
-          info: "Rouvre les agents qui travaillaient lorsque l’hôte s’est arrêté et envoie le message de reprise. S’applique après un redémarrage normal ou un plantage.",
+          info: "Rouvre les agents qui travaillaient lorsque l’hôte s’est arrêté et envoie le message de reprise. S’applique après un redémarrage normal ou un plantage.\n\nActivé par défaut. Si vous le désactivez, ces agents restent arrêtés jusqu’à ce que vous envoyiez un message.",
           hint: "Continuer automatiquement le travail interrompu.",
           prompt: "Message de reprise",
           edit: "Modifier",
@@ -5715,8 +5735,6 @@ export const fr: TranslationResources = {
           hint: "Redémarre le processus du daemon. L’application se reconnectera automatiquement",
           confirm: "Redémarrer",
           confirmTitle: "Redémarrer {{name}}",
-          confirmMessage:
-            "Le daemon va redémarrer. Les agents qui y tournent continueront de s’exécuter et l’application se reconnectera automatiquement.",
           restarting: "Redémarrage…",
           unableToReconnectTitle: "Impossible de se reconnecter",
           unableToReconnectMessage:
@@ -5732,8 +5750,6 @@ export const fr: TranslationResources = {
             "Impossible d’envoyer la demande de redémarrage. Paseo se reconnecte automatiquement : réessayez quand l’hôte apparaît en ligne.",
           closeTerminals: "Redémarrer et fermer les terminaux",
           closeTerminalsHint: "Redémarre et ferme aussi tous les terminaux ouverts sur cet hôte.",
-          closeTerminalsConfirmMessage:
-            "Le daemon va redémarrer et fermer tous ses terminaux, ce qui arrêtera les programmes qui y tournent. L'app se reconnectera automatiquement.",
           dialogFailedMessage:
             "Impossible d’ouvrir la boîte de dialogue de confirmation du redémarrage.",
         },
@@ -5744,8 +5760,7 @@ export const fr: TranslationResources = {
           hint: "Met à jour le daemon vers la dernière version puis le redémarre",
           confirm: "Mettre à jour",
           confirmTitle: "Mettre à jour {{name}}",
-          confirmMessage:
-            "Le daemon va être mis à jour vers la dernière version puis redémarré. Les agents en cours seront brièvement interrompus.",
+          confirmMessage: "Le daemon va être mis à jour vers la dernière version puis redémarré.",
           updating: "Mise à jour…",
           phaseStarting: "Préparation de la mise à jour…",
           phaseDownloading: "Téléchargement des paquets…",
@@ -6089,4 +6104,5 @@ export const fr: TranslationResources = {
     retry: "Réessayer",
   },
   mcpServer: mcpServer.fr,
+  consequences: consequences.fr,
 };

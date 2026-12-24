@@ -247,16 +247,37 @@ function main() {
     insertWait.run(project, `Q${question}`, agent, new Date(askedMs).toISOString(), answered);
   }
 
-  // Plan limits: one snapshot an hour for the last two days.
+  // Plan limits: one snapshot an hour for the last 15 days. The week limit rises with what the
+  // account spent, about a point per `pointUsd`, and starts again every 7 days.
   const limitSeats = [
-    ["claude", "Claude 1", 18, 25],
-    ["claude", "Claude 2", 41, 37],
-    ["codex", "ChatGPT", 0, 51],
-  ];
-  for (let hourMs = lastHourMs - 48 * 3_600_000; hourMs <= lastHourMs; hourMs += 3_600_000) {
-    for (const [provider, account, fiveHour, week] of limitSeats) {
+    ["claude", "Claude 1", 18, 14],
+    ["claude", "Claude 2", 41, 9],
+    ["codex", "ChatGPT", 0, 3],
+  ].map(([provider, account, fiveHour, pointUsd], index) => ({
+    provider,
+    account,
+    fiveHour,
+    pointUsd,
+    used: 0,
+    resetsMs: lastHourMs - (12 - index) * 24 * 3_600_000,
+  }));
+  const spentInHour = db.prepare(
+    "SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM spend WHERE account = ? AND hour = ?",
+  );
+  const limitHours = Math.min(args.days, 15) * 24;
+  for (let back = limitHours; back >= 0; back -= 1) {
+    const hourMs = lastHourMs - back * 3_600_000;
+    for (const seat of limitSeats) {
+      const { provider, account, fiveHour } = seat;
       const at = new Date(hourMs).toISOString();
-      const drift = hourMs === lastHourMs ? 0 : Math.floor(random() * 10);
+      const drift = back === 0 ? 0 : Math.floor(random() * 10);
+      if (hourMs >= seat.resetsMs) {
+        seat.used = 0;
+        seat.resetsMs += 7 * 24 * 3_600_000;
+      } else {
+        const { usd } = spentInHour.get(account, hourKey(hourMs - 3_600_000));
+        seat.used = Math.min(100, seat.used + (usd / seat.pointUsd) * (0.8 + random() * 0.4));
+      }
       insertLimit.run(
         at,
         provider,
@@ -270,8 +291,8 @@ function main() {
         provider,
         account,
         "week",
-        Math.max(0, week - drift),
-        new Date(hourMs + 4 * 24 * 3_600_000).toISOString(),
+        Math.floor(seat.used),
+        new Date(seat.resetsMs).toISOString(),
       );
     }
   }
@@ -281,7 +302,7 @@ function main() {
   insertSource.run("omp", "omen", newest, collected, spendRows);
   insertSource.run("claude-code", "macbook", newest, collected, 0);
   insertSource.run("codex", "omen", newest, collected, 0);
-  insertSource.run("limits", "omen", newest, collected, limitSeats.length * 2 * 49);
+  insertSource.run("limits", "omen", newest, collected, limitSeats.length * 2 * (limitHours + 1));
   insertSource.run("runs", "omen", newest, collected, runId);
   insertSource.run("waits", "omen", newest, collected, question - 100);
   db.exec("COMMIT");

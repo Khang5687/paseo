@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1214,13 +1215,9 @@ export const es: TranslationResources = {
           "{{count}} pestaña(s) tienen cambios sin guardar. Al cerrar se descartarán esos borradores.",
         close: "Cerrar",
         cancel: "Cancelar",
-        archive: "Archivo",
         closeTerminalTitle: "¿Cerrar terminal?",
         closeTerminalMessage:
           "Cualquier proceso en ejecución en esta terminal se detendrá inmediatamente.",
-        archiveRunningAgentTitle: "¿Agente de ejecución de archivos?",
-        archiveRunningAgentMessage:
-          "Este agente todavía está ejecutándose. Archivarlo detendrá al agente y cerrará la pestaña.",
         closeTabsLeftTitle: "¿Cerrar pestañas a la izquierda?",
         closeTabsRightTitle: "¿Cerrar pestañas a la derecha?",
         closeOtherTabsTitle: "¿Cerrar otras pestañas?",
@@ -3132,7 +3129,6 @@ export const es: TranslationResources = {
   },
   rewind: {
     tooltip: "Rebobinar a este mensaje",
-    warning: "Esta acción no se puede deshacer.",
     actions: {
       conversation: "Rebobinar conversación",
       files: "Rebobinar archivos",
@@ -4231,6 +4227,30 @@ export const es: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "Lo que compra el 1% del límite",
+      ranges: {
+        "6h": "6 horas",
+        "24h": "24 horas",
+        "7d": "7 días",
+      },
+      more: "{{percent}}% más que los 7 días anteriores",
+      less: "{{percent}}% menos que los 7 días anteriores",
+      same: "Igual que los 7 días anteriores",
+      noChange: "Muy poco para comparar con los 7 días anteriores",
+      perPoint: "$ por 1%",
+      agents: "Agentes activos",
+      spent: "Gastado",
+      used: "Límite usado",
+      left: "Límite restante",
+      steps_one: "{{count}} paso",
+      steps_other: "{{count}} pasos",
+      tapHint: "toca una barra",
+      empty: "El límite subió menos del 1% en este tiempo.",
+      unrecorded: "No se registró todo el uso",
+      note: "Límite semanal. Con varias cuentas, lo usado es la suma y lo restante es la media. El trabajo con la misma cuenta fuera de estas máquinas, como la app de {{plan}} u otra persona, baja las barras.",
+      needsUpdate: "Actualiza Paseo en {{host}} para ver lo que compra el 1% del límite.",
+    },
     title: "Uso de agentes",
     tabs: {
       agents: "Agentes",
@@ -5491,7 +5511,7 @@ export const es: TranslationResources = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Reanudar agentes tras reiniciar",
-          info: "Vuelve a abrir los agentes que estaban trabajando cuando se detuvo el host y envía el mensaje de reanudación. Se aplica tras reinicios normales y fallos.",
+          info: "Vuelve a abrir los agentes que estaban trabajando cuando se detuvo el host y envía el mensaje de reanudación. Se aplica tras reinicios normales y fallos.\n\nActivado de forma predeterminada. Si lo desactivas, esos agentes siguen detenidos hasta que envíes un mensaje.",
           hint: "Continuar automáticamente el trabajo interrumpido.",
           prompt: "Mensaje de reanudación",
           edit: "Editar",
@@ -5621,8 +5641,6 @@ export const es: TranslationResources = {
           hint: "Reinicia el proceso del demonio. La aplicación se volverá a conectar automáticamente",
           confirm: "Reiniciar",
           confirmTitle: "Reiniciar{{name}}",
-          confirmMessage:
-            "Esto reiniciará el demonio. Los agentes que se ejecutan en él seguirán funcionando; la aplicación se volverá a conectar automáticamente.",
           restarting: "Reiniciando...",
           unableToReconnectTitle: "No se puede volver a conectar",
           unableToReconnectMessage:
@@ -5639,8 +5657,6 @@ export const es: TranslationResources = {
           closeTerminals: "Reiniciar y cerrar terminales",
           closeTerminalsHint:
             "Reinicia y además cierra todas las terminales abiertas en este host.",
-          closeTerminalsConfirmMessage:
-            "Esto reiniciará el daemon y cerrará todas sus terminales, terminando los programas que se ejecutan en ellas. La app se reconectará automáticamente.",
           dialogFailedMessage:
             "No se puede abrir el cuadro de diálogo de confirmación de reinicio.",
         },
@@ -5651,8 +5667,7 @@ export const es: TranslationResources = {
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
           confirmTitle: "Update {{name}}",
-          confirmMessage:
-            "This will update the daemon to the latest version and restart it. Running agents will be briefly interrupted.",
+          confirmMessage: "This will update the daemon to the latest version and restart it.",
           updating: "Updating...",
           phaseStarting: "Preparing update...",
           phaseDownloading: "Downloading packages...",
@@ -5990,4 +6005,5 @@ export const es: TranslationResources = {
     retry: "Reintentar",
   },
   mcpServer: mcpServer.es,
+  consequences: consequences.es,
 };

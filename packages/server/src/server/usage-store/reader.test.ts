@@ -173,6 +173,44 @@ describe("UsageStoreReader", () => {
     expect(report.sources).toEqual([]);
   });
 
+  test("what 1% of a limit buys comes from the last 14 days of limits, spend and runs", async () => {
+    const thisHour = NOW;
+    writeStore((db) => {
+      const addLimit = (atMs: number, usedPct: number) =>
+        db
+          .prepare(`INSERT INTO limits VALUES (?,'omp-claude','one','week',?,?)`)
+          .run(hour(atMs), usedPct, iso(NOW + DAY));
+      addLimit(thisHour - 16 * DAY, 1);
+      addLimit(thisHour - 15 * DAY, 9);
+      addLimit(thisHour - 3 * HOUR, 20);
+      addLimit(thisHour - HOUR, 24);
+      const model = "anthropic/claude-opus-5-6";
+      addSpend(db, thisHour - 3 * HOUR, { model, project: "a" }, 60);
+      addSpend(db, thisHour - 2 * HOUR, { model, project: "b" }, 100);
+      addSpend(db, thisHour - HOUR, { model }, 999);
+      db.prepare(`INSERT INTO runs VALUES ('r','omen',?,?,'omp',?,'high','build','ok',3600)`).run(
+        iso(thisHour - 3 * HOUR),
+        iso(thisHour - 2 * HOUR),
+        model,
+      );
+    });
+    expect((await read()).limitValue).toEqual([
+      {
+        limit: "claude",
+        steps: [
+          {
+            startMs: thisHour - 3 * HOUR,
+            endMs: thisHour - HOUR,
+            costUsd: 160,
+            points: 4,
+            leftPct: 76,
+            agents: 0.5,
+          },
+        ],
+      },
+    ]);
+  });
+
   test("a store without some tables reads the missing ones as empty", async () => {
     writeStore((db) => addSpend(db, TODAY + HOUR, {}, 2), SCHEMA.split(";").slice(0, 1).join(";"));
     const report = await read();

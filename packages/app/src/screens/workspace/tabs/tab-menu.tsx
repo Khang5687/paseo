@@ -2,6 +2,7 @@ import React, { Fragment, useCallback, useMemo } from "react";
 import { Text } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import Archive from "lucide-react-native/icons/archive";
 import ArrowLeftToLine from "lucide-react-native/icons/arrow-left-to-line";
 import ArrowRightToLine from "lucide-react-native/icons/arrow-right-to-line";
 import Copy from "lucide-react-native/icons/copy";
@@ -27,6 +28,7 @@ import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-
 import type { Theme } from "@/styles/theme";
 import { useMoveIntoChat } from "@/terminal-drawer/move-into-chat";
 import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
+import { useTabCloseArchivesChat } from "@/workspace-tabs/close";
 import type { WorkspaceRef } from "@/workspace/ref";
 
 const DROPDOWN_WIDTH = 220;
@@ -39,6 +41,7 @@ const ThemedArrowRightToLine = withUnistyles(ArrowRightToLine);
 const ThemedCopyX = withUnistyles(CopyX);
 const ThemedPencil = withUnistyles(Pencil);
 const ThemedMessageSquare = withUnistyles(MessageSquare);
+const ThemedArchive = withUnistyles(Archive);
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 interface TabMenuProps extends TabMenuContext {
@@ -60,6 +63,7 @@ export function TabMenu({
   const { t } = useTranslation();
   const workspace = useWorkspaceRef();
   const { commands, dialogs } = useWorkspaceScreenModel();
+  const closeArchivesChat = useTabCloseArchivesChat(workspace.serverId, tab.target);
   const labels = useMemo<WorkspaceTabMenuLabels>(
     () => ({
       copyResumeCommand: t("workspace.tabs.menu.copyResumeCommand"),
@@ -74,6 +78,7 @@ export function TabMenu({
       reloadAgent: t("workspace.tabs.menu.reloadAgent"),
       reloadAgentTooltip: t("workspace.tabs.menu.reloadAgentTooltip"),
       close: t("workspace.tabs.menu.close"),
+      archiveChat: t("consequences.archiveChat"),
     }),
     [t],
   );
@@ -101,9 +106,21 @@ export function TabMenu({
         onCloseTabsToLeft: (tabId) => commands.tabs.closeToLeft(tabId, paneId),
         onCloseTabsToRight: (tabId) => commands.tabs.closeToRight(tabId, paneId),
         onCloseOtherTabs: (tabId) => commands.tabs.closeOthers(tabId, paneId),
+        closeArchivesChat,
         labels,
       }),
-    [commands, handleRename, index, labels, moveIntoChat, onReloadAgent, paneId, tab, tabCount],
+    [
+      closeArchivesChat,
+      commands,
+      handleRename,
+      index,
+      labels,
+      moveIntoChat,
+      onReloadAgent,
+      paneId,
+      tab,
+      tabCount,
+    ],
   );
   const content = { workspace, tab, testId: contextMenuTestId, entries: menuEntries };
 
@@ -177,6 +194,8 @@ function TabContextMenuItem({
         return <ThemedPencil size={16} uniProps={mutedColorMapping} />;
       case "message-square":
         return <ThemedMessageSquare size={16} uniProps={mutedColorMapping} />;
+      case "archive":
+        return <ThemedArchive size={16} uniProps={mutedColorMapping} />;
       case "x":
         return <ThemedX size={16} uniProps={mutedColorMapping} />;
       default:
