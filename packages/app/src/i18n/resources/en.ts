@@ -4250,7 +4250,10 @@ export const en = {
       tapHint: "tap a bar",
       empty: "The limit rose less than 1% in this time.",
       unrecorded: "Not all use was recorded",
-      note: "Week limit. With several logins, used adds them up and left is their average. Work on the same login outside these machines, like the {{plan}} app or another person, makes the bars lower.",
+      unknownLogin: "{{amount}} of {{limit}} use has no known login and is left out.",
+      note: "Week limit, one login at a time. An estimate: one day can be far off, so compare weeks. Agents running counts all logins. Work on the same login outside these machines, like the {{plan}} app or another person, makes the bars lower.",
+      needsLogins:
+        "The usage data on {{host}} does not say yet which login paid for {{limit}}. This needs newer data.",
       needsUpdate: "Update Paseo on {{host}} to see what 1% of the limit buys.",
     },
     taps: {

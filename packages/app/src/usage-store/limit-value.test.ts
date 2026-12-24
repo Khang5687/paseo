@@ -5,6 +5,7 @@ import {
   layoutLimitChart,
   nearestBar,
   timeTicks,
+  viewLimitLogins,
   viewLimitValue,
 } from "./limit-value";
 
@@ -88,6 +89,40 @@ describe("viewLimitValue", () => {
 
   test("a range without steps has no totals", () => {
     expect(viewLimitValue([step(20, 10)], "6h", NOW)).toMatchObject({ steps: [], totals: null });
+  });
+});
+
+describe("viewLimitLogins", () => {
+  const login = (account: string, steps: UsageStoreLimitStep[]) => ({ account, plan: "", steps });
+  const lost = (hoursAgo: number, costUsd: number) => ({ hourMs: NOW - hoursAgo * HOUR, costUsd });
+
+  test("each login keeps its own value, and the most dollars in the range comes first", () => {
+    const logins = [
+      login("small", [step(30, 900, 100), step(2, 40, 5)]),
+      login("idle", []),
+      login("big", [step(1, 64, 2)]),
+    ];
+    const values = (range: "6h" | "7d") =>
+      viewLimitLogins({ limit: "claude", steps: [], logins }, range, NOW).logins.map((entry) => [
+        entry.login.account,
+        entry.view.totals?.valueUsd ?? null,
+      ]);
+    expect(values("6h")).toEqual([
+      ["big", 32],
+      ["small", 8],
+      ["idle", null],
+    ]);
+    expect(values("7d")[0]![0]).toBe("small");
+  });
+
+  test("dollars without a login are named only above 5% of the range", () => {
+    const logins = [login("one", [step(2, 95, 5)])];
+    const unknown = (unknownLogin: { hourMs: number; costUsd: number }[]) =>
+      viewLimitLogins({ limit: "claude", steps: [], logins, unknownLogin }, "6h", NOW).unknownUsd;
+    expect(unknown([lost(3, 5)])).toBeNull();
+    expect(unknown([lost(3, 4), lost(1, 2)])).toBe(6);
+    // Outside the range: before it, and in the hour still running.
+    expect(unknown([lost(7, 50), lost(0, 50)])).toBeNull();
   });
 });
 

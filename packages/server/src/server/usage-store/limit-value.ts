@@ -4,10 +4,11 @@ import type {
 } from "@getpaseo/protocol/usage-store/schemas";
 
 /**
- * What one point (1%) of a week limit buys, step by step: list-price dollars spent while the
- * limit rose by at least one point. All logins of a plan are pooled, because no source records which
- * login a request used. Week limits only: the 5-hour one drains while it fills, so its rise says
- * nothing about dollars. See docs/usage-page.md.
+ * What one point (1%) of a login's week limit buys, step by step: the list-price dollars that login
+ * spent while its limit rose by at least one point. Logins are never added up: two plan sizes pay a
+ * different amount per point, so a sum would move whenever work moves between them. Week limits only:
+ * the 5-hour one drains while it fills, so its rise says nothing about dollars. See
+ * docs/usage-page.md.
  */
 
 const HOUR_MS = 3_600_000;
@@ -36,16 +37,20 @@ export interface LimitSnapshot {
   atMs: number;
   provider: string;
   account: string;
+  /** "Max 20x"; empty when the store does not know it. */
+  plan: string;
   window: string;
   usedPct: number;
   /** NaN when unknown. */
   resetsAtMs: number;
 }
 
-/** List-price dollars of one model's requests in the hour that starts at `hourMs`. */
+/** List-price dollars of one login's requests to one model in the hour that starts at `hourMs`. */
 export interface HourSpend {
   hourMs: number;
   model: string;
+  /** The label of `LimitSnapshot.account`; empty when unknown. */
+  account: string;
   costUsd: number;
 }
 
@@ -84,84 +89,57 @@ function fillsLimit(limit: WeekLimit, model: string): boolean {
   return planOfModel(model) === limit.plan && (limit.models?.test(model) ?? true);
 }
 
-interface Hour {
-  /** Null without a request. */
-  costUsd: number | null;
-  /** Run time inside the hour, all runs added up. */
-  runMs: number;
+/** Dollars per hour; an hour without a request has no entry. */
+type HourCosts = Map<number, number>;
+
+function addCost(costs: HourCosts, row: HourSpend): void {
+  costs.set(row.hourMs, (costs.get(row.hourMs) ?? 0) + row.costUsd);
 }
 
-function hourAt(hours: Map<number, Hour>, hourMs: number): Hour {
-  let hour = hours.get(hourMs);
-  if (!hour) {
-    hour = { costUsd: null, runMs: 0 };
-    hours.set(hourMs, hour);
-  }
-  return hour;
-}
-
-function hoursOfLimit(
-  limit: WeekLimit,
-  spend: readonly HourSpend[],
-  runs: readonly RunSpan[],
-  fromMs: number,
-  toMs: number,
-): [number, Hour][] {
-  const hours = new Map<number, Hour>();
-  for (const row of spend) {
-    if (row.hourMs < fromMs || row.hourMs >= toMs || !fillsLimit(limit, row.model)) continue;
-    const hour = hourAt(hours, row.hourMs);
-    hour.costUsd = (hour.costUsd ?? 0) + row.costUsd;
-  }
+/** Run time inside each hour, all runs on the limit's models added up. No run names its login. */
+function runTimeByHour(limit: WeekLimit, runs: readonly RunSpan[]): Map<number, number> {
+  const hours = new Map<number, number>();
   for (const run of runs) {
     if (!fillsLimit(limit, run.model)) continue;
-    const endMs = Math.min(run.endedMs, toMs);
-    let atMs = Math.max(run.startedMs, fromMs);
-    while (atMs < endMs) {
+    let atMs = run.startedMs;
+    while (atMs < run.endedMs) {
       const hourMs = Math.floor(atMs / HOUR_MS) * HOUR_MS;
-      const nextMs = Math.min(hourMs + HOUR_MS, endMs);
-      hourAt(hours, hourMs).runMs += nextMs - atMs;
+      const nextMs = Math.min(hourMs + HOUR_MS, run.endedMs);
+      hours.set(hourMs, (hours.get(hourMs) ?? 0) + nextMs - atMs);
       atMs = nextMs;
     }
   }
-  return [...hours].sort(([a], [b]) => a - b);
+  return hours;
 }
 
-/** Readings by time, oldest first; one login read by two providers counts once, the fuller one. */
-function readingsOfLimit(
+/** Each login's readings, oldest first; two providers reading it at once count once, the fuller. */
+function readingsByLogin(
   limit: WeekLimit,
   snapshots: readonly LimitSnapshot[],
-): [number, Map<string, LimitSnapshot>][] {
-  const byTime = new Map<number, Map<string, LimitSnapshot>>();
+): Map<string, LimitSnapshot[]> {
+  const logins = new Map<string, Map<number, LimitSnapshot>>();
   for (const snapshot of snapshots) {
     if (snapshot.window !== limit.window) continue;
     if (planOfProvider(snapshot.provider) !== limit.plan) continue;
-    let logins = byTime.get(snapshot.atMs);
-    if (!logins) {
-      logins = new Map();
-      byTime.set(snapshot.atMs, logins);
+    let byTime = logins.get(snapshot.account);
+    if (!byTime) {
+      byTime = new Map();
+      logins.set(snapshot.account, byTime);
     }
-    const other = logins.get(snapshot.account);
-    if (!other || snapshot.usedPct > other.usedPct) logins.set(snapshot.account, snapshot);
+    const other = byTime.get(snapshot.atMs);
+    if (!other || snapshot.usedPct > other.usedPct) byTime.set(snapshot.atMs, snapshot);
   }
-  return [...byTime].sort(([a], [b]) => a - b);
+  return new Map(
+    [...logins].map(([account, byTime]) => [
+      account,
+      [...byTime.values()].sort((a, b) => a.atMs - b.atMs),
+    ]),
+  );
 }
 
 /** A lower reading, or one after the window ended, starts a new window. */
 function isReset(before: LimitSnapshot, now: LimitSnapshot): boolean {
   return now.usedPct < before.usedPct || now.atMs >= before.resetsAtMs;
-}
-
-/** Mean share left over the logins whose last known window still runs. */
-function leftPercent(logins: ReadonlyMap<string, LimitSnapshot>, atMs: number): number {
-  let left = 0;
-  let count = 0;
-  for (const login of logins.values()) {
-    if (login.atMs !== atMs && login.resetsAtMs <= atMs) continue;
-    left += Math.max(0, 100 - login.usedPct);
-    count += 1;
-  }
-  return count === 0 ? 0 : left / count;
 }
 
 function round(value: number, digits: number): number {
@@ -181,56 +159,39 @@ function openStep(startMs: number): OpenStep {
   return { startMs, costUsd: null, runMs: 0, points: 0 };
 }
 
-/** Null when the store has no reading of the limit. */
-function stepsOfLimit(
-  limit: WeekLimit,
-  snapshots: readonly LimitSnapshot[],
-  spend: readonly HourSpend[],
-  runs: readonly RunSpan[],
-): UsageStoreLimitStep[] | null {
-  const readings = readingsOfLimit(limit, snapshots);
-  const first = readings[0];
-  const last = readings.at(-1);
-  if (!first || !last) return null;
-  // Dollars outside the readings have no rise to stand against, so both are cut to the same range.
-  const hours = hoursOfLimit(limit, spend, runs, first[0], last[0]);
+function stepsOfLogin(
+  readings: readonly LimitSnapshot[],
+  costs: HourCosts | undefined,
+  runTime: ReadonlyMap<number, number>,
+): UsageStoreLimitStep[] {
   const steps: UsageStoreLimitStep[] = [];
-  const logins = new Map<string, LimitSnapshot>();
-  let nextHour = 0;
-  let open = openStep(first[0]);
-
-  for (const [atMs, now] of readings) {
-    let measured = false;
-    for (const [account, snapshot] of now) {
-      const before = logins.get(account);
-      logins.set(account, snapshot);
-      if (!before || isReset(before, snapshot)) continue;
-      measured = true;
-      open.points += snapshot.usedPct - before.usedPct;
-    }
-    // Each stored hour is used once, by the first reading after it: the rise from the 14:00 reading
-    // to the 15:00 one is the work of the hour that starts at 14:00.
-    while (nextHour < hours.length && hours[nextHour]![0] < atMs) {
-      const hour = hours[nextHour]![1];
-      if (hour.costUsd !== null) open.costUsd = (open.costUsd ?? 0) + hour.costUsd;
-      open.runMs += hour.runMs;
-      nextHour += 1;
-    }
-    // Only new or reset logins: this stretch's rise is unknown, so its dollars count nowhere.
-    if (!measured) {
-      open = openStep(atMs);
+  let before = readings[0]!;
+  let open = openStep(before.atMs);
+  for (const now of readings.slice(1)) {
+    const last = before;
+    before = now;
+    // This stretch's rise is unknown, so its dollars count nowhere.
+    if (isReset(last, now)) {
+      open = openStep(now.atMs);
       continue;
+    }
+    open.points += now.usedPct - last.usedPct;
+    // The rise from the 14:00 reading to the 15:00 one is the work of the hour that starts at 14:00.
+    for (let hourMs = last.atMs; hourMs < now.atMs; hourMs += HOUR_MS) {
+      const costUsd = costs?.get(hourMs);
+      if (costUsd !== undefined) open.costUsd = (open.costUsd ?? 0) + costUsd;
+      open.runMs += runTime.get(hourMs) ?? 0;
     }
     if (open.points < 1) continue;
     steps.push({
       startMs: open.startMs,
-      endMs: atMs,
+      endMs: now.atMs,
       costUsd: open.costUsd === null ? null : round(open.costUsd, 2),
       points: round(open.points, 2),
-      leftPct: round(leftPercent(logins, atMs), 1),
-      agents: round(open.runMs / (atMs - open.startMs), 1),
+      leftPct: round(Math.max(0, 100 - now.usedPct), 1),
+      agents: round(open.runMs / (now.atMs - open.startMs), 1),
     });
-    open = openStep(atMs);
+    open = openStep(now.atMs);
   }
   return steps;
 }
@@ -241,10 +202,59 @@ export function computeLimitValue(
   spend: readonly HourSpend[],
   runs: readonly RunSpan[],
 ): UsageStoreLimitValue[] {
+  const planNames = new Map<string, { atMs: number; plan: string }>();
+  const readLogins: Record<Plan, Set<string>> = { claude: new Set(), chatgpt: new Set() };
+  for (const { provider, account, plan, atMs } of snapshots) {
+    const paidBy = planOfProvider(provider);
+    if (paidBy) readLogins[paidBy].add(account);
+    const known = planNames.get(account);
+    if (plan && (!known || atMs > known.atMs)) planNames.set(account, { atMs, plan });
+  }
+
   const values: UsageStoreLimitValue[] = [];
   for (const limit of WEEK_LIMITS) {
-    const steps = stepsOfLimit(limit, snapshots, spend, runs);
-    if (steps) values.push({ limit: limit.limit, steps });
+    const readings = readingsByLogin(limit, snapshots);
+    if (readings.size === 0) continue;
+    const costs = new Map<string, HourCosts>();
+    const unknown: HourCosts = new Map();
+    let paid = false;
+    let loginKnown = false;
+    for (const row of spend) {
+      if (planOfModel(row.model) !== limit.plan) continue;
+      paid = true;
+      loginKnown ||= row.account !== "";
+      if (!fillsLimit(limit, row.model)) continue;
+      // A login nobody reads the limit of has no rise to stand against, like one without a name.
+      if (row.account === "" || !readLogins[limit.plan].has(row.account)) {
+        addCost(unknown, row);
+        continue;
+      }
+      let loginCosts = costs.get(row.account);
+      if (!loginCosts) {
+        loginCosts = new Map();
+        costs.set(row.account, loginCosts);
+      }
+      addCost(loginCosts, row);
+    }
+    const runTime = runTimeByHour(limit, runs);
+    values.push({
+      limit: limit.limit,
+      // COMPAT(limitValuePooled): added in fork build 2026-12-24, remove after 2027-06-24. Apps from
+      // before `logins` need the field; empty, because the pooled number they drew was wrong.
+      steps: [],
+      // A store from before the login was recorded: every rise would read as unrecorded.
+      logins:
+        paid && !loginKnown
+          ? []
+          : [...readings].map(([account, loginReadings]) => ({
+              account,
+              plan: planNames.get(account)?.plan ?? "",
+              steps: stepsOfLogin(loginReadings, costs.get(account), runTime),
+            })),
+      unknownLogin: [...unknown]
+        .sort(([a], [b]) => a - b)
+        .map(([hourMs, costUsd]) => ({ hourMs, costUsd: round(costUsd, 2) })),
+    });
   }
   return values;
 }

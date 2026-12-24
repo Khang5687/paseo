@@ -11,11 +11,13 @@ import {
 } from "../support/helpers/isolated-host-daemon";
 import { writeUsageStore, type SeededLimits } from "../support/helpers/usage-store";
 
-// "What 1% of the limit buys" on Agent usage: a bar per step of the week limit, its average for the
-// range, and one bar's numbers on a tap or under the mouse. See docs/usage-page.md.
+// "What 1% of the limit buys" on Agent usage: a bar per step of one login's week limit, its average
+// for the range, and one bar's numbers on a tap or under the mouse. See docs/usage-page.md.
 
 // Nothing ends near 6 or 24 hours ago, so an hour that turns during the test moves no step.
 const CLAUDE = {
+  account: "max20@example.com",
+  plan: "Max 20x",
   firstHoursAgo: 61,
   steps: [
     { hoursAgo: 60, points: 10, costUsd: 200 },
@@ -25,7 +27,19 @@ const CLAUDE = {
     { hoursAgo: 1, points: 1, costUsd: 50, agents: 5 },
   ],
 };
+/** A plan a quarter the size: $8 per 1% in the hours the other pays $40. */
+const CLAUDE_SMALL = {
+  account: "max5@example.com",
+  plan: "Max 5x",
+  firstHoursAgo: 61,
+  steps: [
+    { hoursAgo: 3, points: 5, costUsd: 40 },
+    { hoursAgo: 2, points: 2, costUsd: 16 },
+  ],
+};
 const CHATGPT = {
+  account: "gpt@example.com",
+  plan: "plus",
   firstHoursAgo: 61,
   steps: [
     { hoursAgo: 4, points: 5, costUsd: 10 },
@@ -82,7 +96,7 @@ test.describe("What 1% of the limit buys", () => {
       page,
       openAgentUsage,
     }) => {
-      await openAgentUsage({ claude: CLAUDE, chatgpt: CHATGPT });
+      await openAgentUsage({ claude: [CLAUDE_SMALL, CLAUDE], chatgpt: [CHATGPT] });
       const total = page.getByTestId("limit-value-total");
       const readout = page.getByTestId("limit-value-readout");
       // $400 for 12 points in the last day, against $200 for 10 points before it.
@@ -111,11 +125,51 @@ test.describe("What 1% of the limit buys", () => {
     });
 
     test("a limit that never rose says so", async ({ page, openAgentUsage }) => {
-      await openAgentUsage({ claude: { firstHoursAgo: 5, steps: [] } });
+      await openAgentUsage({ claude: [{ ...CLAUDE, firstHoursAgo: 5, steps: [] }] });
       await expect(page.getByTestId("limit-value-empty")).toBeVisible();
       await expect(page.getByTestId("limit-value-total")).toHaveText("–");
-      // One limit needs no picker.
+      // One limit needs no picker, and neither does one login.
       await expect(page.getByTestId("limit-value-limits")).toHaveCount(0);
+      await expect(page.getByTestId("limit-value-login")).toHaveText("Max 20x · max20@example.com");
+    });
+
+    test("two logins have a number each, and a tap shows the other one", async ({
+      page,
+      openAgentUsage,
+    }) => {
+      await openAgentUsage({ claude: [CLAUDE_SMALL, CLAUDE] });
+      const total = page.getByTestId("limit-value-total");
+      const big = page.getByTestId("limit-value-login-max20@example.com");
+      const small = page.getByTestId("limit-value-login-max5@example.com");
+      await page.getByTestId("limit-value-range-6h").tap();
+      // The login with the most dollars is shown first.
+      await expect(big).toHaveAttribute("aria-checked", "true");
+      await expect(big).toContainText("$40.00");
+      await expect(small).toContainText("$8.00");
+      await expect(total).toHaveText("$40.00");
+      await small.tap();
+      await expect(small).toHaveAttribute("aria-checked", "true");
+      await expect(total).toHaveText("$8.00");
+      await expect(page.getByTestId("limit-value-readout")).toContainText("2 steps");
+      await expect(page.getByTestId("limit-value-unknown-login")).toHaveCount(0);
+      await shot(page, "limit-value-two-logins-phone.png");
+    });
+
+    test("spend without a login is named, and a store with no logins at all says so", async ({
+      page,
+      openAgentUsage,
+    }) => {
+      await openAgentUsage({
+        claude: [CLAUDE, { ...CLAUDE_SMALL, unnamedSpend: true }],
+        chatgpt: [{ ...CHATGPT, unnamedSpend: true }],
+      });
+      await expect(page.getByTestId("limit-value-total")).toHaveText("$33.33");
+      await expect(page.getByTestId("limit-value-unknown-login")).toContainText("$56.00 of Claude");
+      await expect(page.getByTestId("limit-value-login-max5@example.com")).toContainText("–");
+      await page.getByTestId("limit-value-limit-chatgpt").tap();
+      await expect(page.getByTestId("limit-value-message")).toContainText("needs newer data");
+      await expect(page.getByTestId("limit-value-total")).toHaveCount(0);
+      await shot(page, "limit-value-no-logins-phone.png");
     });
   });
 
@@ -126,7 +180,7 @@ test.describe("What 1% of the limit buys", () => {
       page,
       openAgentUsage,
     }) => {
-      await openAgentUsage({ claude: CLAUDE });
+      await openAgentUsage({ claude: [CLAUDE] });
       const readout = page.getByTestId("limit-value-readout");
       await page.getByTestId("limit-value-range-6h").click();
       await expect(readout).toContainText("3 steps");

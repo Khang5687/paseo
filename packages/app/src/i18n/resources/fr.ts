@@ -4275,7 +4275,11 @@ export const fr: TranslationResources = {
       tapHint: "touchez une barre",
       empty: "La limite a augmenté de moins de 1 % pendant ce temps.",
       unrecorded: "Toute l’utilisation n’a pas été enregistrée",
-      note: "Limite de la semaine. Avec plusieurs comptes, l’utilisé est leur somme et le restant leur moyenne. Le travail sur le même compte hors de ces machines, comme l’app {{plan}} ou une autre personne, fait baisser les barres.",
+      unknownLogin:
+        "{{amount}} d’utilisation de {{limit}} n’ont pas de compte connu et ne sont pas comptés.",
+      note: "Limite de la semaine, un compte à la fois. C’est une estimation : un seul jour peut être très loin du compte, comparez donc des semaines. Les agents actifs comptent tous les comptes. Le travail sur le même compte hors de ces machines, comme l’app {{plan}} ou une autre personne, fait baisser les barres.",
+      needsLogins:
+        "Les données d’utilisation de {{host}} ne disent pas encore quel compte a payé {{limit}}. Il faut des données plus récentes.",
       needsUpdate: "Mettez à jour Paseo sur {{host}} pour voir ce qu’achète 1 % de la limite.",
     },
     title: "Usage des agents",

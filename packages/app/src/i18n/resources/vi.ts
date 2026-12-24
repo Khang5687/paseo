@@ -4205,7 +4205,10 @@ export const vi: TranslationResources = {
       tapHint: "chạm vào một cột",
       empty: "Hạn mức tăng chưa tới 1% trong khoảng này.",
       unrecorded: "Không phải mọi lượt dùng đều được ghi lại",
-      note: "Hạn mức tuần. Nếu có nhiều tài khoản, phần đã dùng là tổng và phần còn lại là trung bình. Việc làm bằng cùng tài khoản ngoài các máy này, như ứng dụng {{plan}} hay người khác, làm cột thấp hơn.",
+      unknownLogin: "{{amount}} lượt dùng {{limit}} không rõ tài khoản nên không được tính.",
+      note: "Hạn mức tuần, mỗi lần một tài khoản. Đây là ước tính: một ngày riêng lẻ có thể lệch nhiều, nên hãy so sánh theo tuần. Số agent đang chạy tính mọi tài khoản. Việc làm bằng cùng tài khoản ngoài các máy này, như ứng dụng {{plan}} hay người khác, làm cột thấp hơn.",
+      needsLogins:
+        "Dữ liệu sử dụng trên {{host}} chưa cho biết tài khoản nào đã trả cho {{limit}}. Cần dữ liệu mới hơn.",
       needsUpdate: "Cập nhật Paseo trên {{host}} để xem 1% hạn mức mua được gì.",
     },
     title: "Mức dùng agent",

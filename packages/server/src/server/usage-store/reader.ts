@@ -359,17 +359,21 @@ export class UsageStoreReader {
   private limitValue(db: DatabaseSync, tables: Set<string>, nowMs: number): UsageStoreLimitValue[] {
     if (!tables.has("limits")) return [];
     const from = isoBound(nowMs - LIMIT_VALUE_MS);
+    // A store from before plan names lacks the column.
+    const hasPlan = db
+      .prepare("SELECT 1 FROM pragma_table_info('limits') WHERE name = 'plan'")
+      .get();
     const snapshots = db
       .prepare(
-        `SELECT at, provider, account, "window" AS win, used_pct, resets_at FROM limits
-        WHERE at >= ?`,
+        `SELECT at, provider, account, ${hasPlan ? "plan" : "'' AS plan"}, "window" AS win, used_pct,
+          resets_at FROM limits WHERE at >= ?`,
       )
       .all(from) as Row[];
     const spend = tables.has("spend")
       ? (db
           .prepare(
-            `SELECT hour, model, SUM(cost_usd) AS cost FROM spend WHERE hour >= ?
-            GROUP BY hour, model`,
+            `SELECT hour, model, account, SUM(cost_usd) AS cost FROM spend WHERE hour >= ?
+            GROUP BY hour, model, account`,
           )
           .all(from) as Row[])
       : [];
@@ -381,6 +385,7 @@ export class UsageStoreReader {
         atMs: Date.parse(text(row.at)),
         provider: text(row.provider),
         account: text(row.account),
+        plan: text(row.plan),
         window: text(row.win),
         usedPct: num(row.used_pct),
         resetsAtMs: Date.parse(text(row.resets_at)),
@@ -388,6 +393,7 @@ export class UsageStoreReader {
       spend.map((row) => ({
         hourMs: Date.parse(text(row.hour)),
         model: text(row.model),
+        account: text(row.account),
         costUsd: num(row.cost),
       })),
       runs.map((row) => ({
