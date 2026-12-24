@@ -330,7 +330,7 @@ it("rule: closing a file saves the words in it, and asks only when they could no
           return tabId;
         });
         const unsaved = files.filter((file) => file.typed && !file.saves).length;
-        dialog.answer(...Array<boolean>(how === "together" ? 1 : unsaved).fill(true));
+        dialog.answer(...files.map(() => true));
         if (how === "together") {
           await closeTabs(WORKSPACE_KEY, tabIds, "others");
           expect(dialog.prompts).toHaveLength(1);
