@@ -836,6 +836,7 @@ export class WorkspaceDirectory {
         waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
         backgroundWork: agent.backgroundWork,
         waitingOn: agent.waitingOn,
+        onHold: Boolean(agent.pausedBy),
       };
       const bucket = deriveAgentStateBucket(bucketInput);
 
@@ -987,6 +988,7 @@ export class WorkspaceDirectory {
           waitingCommandCount: countWaitingCommandTodos(agent.ownerTodos),
           backgroundWork: agent.backgroundWork,
           waitingOn: agent.waitingOn,
+          onHold: Boolean(agent.pausedBy),
         });
         return derived === winningBucket;
       })

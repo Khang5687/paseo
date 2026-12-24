@@ -34,6 +34,8 @@ export function deriveFaviconStatus(
       if (agent.background || agent.archivedAt) continue;
       if (!options.showBackground && isInBackgroundWorkspace(agent, session)) continue;
       if (agent.status === "running") return "running";
+      // On hold: it asks the owner for nothing until it is resumed (docs/pause.md).
+      if (agent.pausedBy) continue;
       if (agent.requiresAttention) hasAttention = true;
       if (agent.pendingPermissions.length > 0) hasNeedsInput = true;
     }

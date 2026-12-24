@@ -26,7 +26,7 @@ export type MetaRowItem =
   | { kind: "nextRun"; at: string }
   | { kind: "waiting"; title: string }
   | { kind: "steps"; completed: number; total: number }
-  | { kind: "paused" }
+  | { kind: "paused"; onHold: boolean }
   | { kind: "labels"; labels: readonly WorkspaceLabelDefinition[] };
 
 /**
@@ -41,8 +41,8 @@ export type MetaRowItem =
  */
 export function selectMetaRowItems(input: MetaRowInput): MetaRowItem[] {
   const items = selectRowItems(input);
-  // Paused leads the line: it is why the chat sits still (docs/spend.md).
-  return input.paused ? [{ kind: "paused" }, ...items] : items;
+  // Paused leads the line: it is why the chat sits still (docs/pause.md).
+  return input.paused ? [{ kind: "paused", onHold: input.onHold === true }, ...items] : items;
 }
 
 interface MetaRowInput {
@@ -57,8 +57,10 @@ interface MetaRowInput {
   waitingOn: string | null;
   /** How far the working chat is through its own to-do list. Status, not a preference. */
   steps?: { completed: number; total: number } | null;
-  /** A chat here is paused after its turn (docs/spend.md). Status, not a preference. */
+  /** A chat here is paused after its turn (docs/pause.md). Status, not a preference. */
   paused?: boolean;
+  /** The paused chat is a main agent on hold: the line says "On hold" instead. */
+  onHold?: boolean;
   labels: readonly WorkspaceLabelDefinition[];
   visible: SidebarRowItems;
   checksDisplay: SidebarChecksDisplay;

@@ -4359,6 +4359,9 @@ export const ja: TranslationResources = {
     pausedToast: "このターンの後に一時停止します",
     resumedToast: "再開しました",
     paused: "一時停止中",
+    onHold: "保留",
+    onHoldToast: "このターンの後に保留します",
+    onHoldRemoteToast: "このターンの後に保留します。他のホストのサブエージェントは動き続けます。",
     push: {
       open: "開く",
       pause: "一時停止",

@@ -242,6 +242,7 @@ import {
   type DaemonBackgroundWorkKey,
 } from "./background-work/index.js";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
+import { ChatPauses, type ChatPause, type PausableChat, type PauseChange } from "./chat-pause.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import {
@@ -502,6 +503,7 @@ interface ResumeAgentOptions {
   background?: boolean;
   attention?: AttentionState;
   pausedAt?: string;
+  pausedBy?: string;
   /** Fork (docs/hidden-chats.md): a new agent made from a hidden chat starts hidden. */
   hiddenFromAgents?: boolean;
   openQuestions?: AgentOpenQuestion[];
@@ -960,6 +962,11 @@ export interface CreateAgentOptions {
   background?: boolean;
   /** Fork (docs/hidden-chats.md): the chat starts hidden from every agent. */
   hiddenFromAgents?: boolean;
+  /**
+   * Fork (docs/pause.md): an agent creates this one, so it is on hold from the start when its
+   * parent is. Left unset for a chat the owner starts.
+   */
+  followsParentHold?: boolean;
   /** Run as a one-shot answer with no tools; see `AgentCreateSessionOptions.toolless`. */
   toolless?: boolean;
   /** Initiating caller context for create/open hooks; never pollutes active turn caller. */
@@ -969,6 +976,8 @@ export interface CreateAgentOptions {
 interface CreateAgentRegistrationOptions {
   history: "discard" | "keep";
   publishWhenReady?: boolean;
+  /** The stored chat's pause, for one brought back in a new provider session. */
+  pause?: ChatPause;
 }
 
 export interface AgentManagerOptions {
@@ -1243,11 +1252,16 @@ interface ManagedAgentBase {
    */
   labels: Record<string, string>;
   /**
-   * Fork (docs/spend.md): when the owner paused the chat. While set, nothing but the owner's own
+   * Fork (docs/pause.md): when the owner paused the chat. While set, nothing but the owner's own
    * message starts a turn: the queue does not drain, agent messages wait, and `startAgentRun`
    * refuses. Persisted with the record; absent when not paused.
    */
   pausedAt?: string;
+  /**
+   * Fork (docs/pause.md): the main agent whose hold paused the chat, itself or one above it. The
+   * chat then asks the owner for nothing. Absent for a chat paused on its own.
+   */
+  pausedBy?: string;
   /**
    * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. A filter only: the
    * id, parent and labels never change, so showing it again restores everything. Persisted.
@@ -1844,6 +1858,15 @@ export class AgentManager {
   private readonly pendingProviderStarts = new Set<Promise<unknown>>();
   private readonly runningProviderSubagents = new Map<string, Set<string>>();
   private readonly backgroundWork = new AgentBackgroundWorkStore();
+  private readonly chatPauses = new ChatPauses({
+    read: (agentId) => this.readPausableChat(agentId),
+    list: () => this.listPausableChats(),
+    write: (agentId, change) => this.writeChatPause(agentId, change),
+    inLane: (agentId, task) => this.runLifecycleMutation(agentId, task),
+    inBackground: (task) => this.trackBackgroundTask(task),
+    onChildError: (agentId, err) =>
+      this.logger.warn({ err, agentId }, "Failed to change a subagent's pause"),
+  });
   private awaitedAgents?: AwaitedAgents;
   private readonly agentsAwaitingInitialSnapshotPersist = new Set<string>();
   private readonly sessionEventTails = new Map<string, Promise<void>>();
@@ -3337,9 +3360,12 @@ export class AgentManager {
   ): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
     return this.trackAgentRegistrationOperation(
-      this.runLifecycleMutation(resolvedAgentId, () =>
-        this.createAgentInternal(config, resolvedAgentId, options),
-      ),
+      this.runLifecycleMutation(resolvedAgentId, async () => {
+        const agent = await this.createAgentInternal(config, resolvedAgentId, options);
+        if (!options.followsParentHold || agent.internal) return agent;
+        await this.chatPauses.holdNewSubagent(resolvedAgentId);
+        return this.getAgent(resolvedAgentId) ?? agent;
+      }),
     );
   }
 
@@ -3375,7 +3401,11 @@ export class AgentManager {
         ...(options?.caller ? { caller: options.caller } : {}),
       },
       // The stored agent's history is still its own; registration keeps it.
-      { history: "keep", publishWhenReady: options?.publishWhenReady },
+      {
+        history: "keep",
+        publishWhenReady: options?.publishWhenReady,
+        pause: { pausedAt: record.pausedAt, pausedBy: record.pausedBy },
+      },
     );
   }
 
@@ -3397,7 +3427,7 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    { history, publishWhenReady }: CreateAgentRegistrationOptions,
+    { history, publishWhenReady, pause }: CreateAgentRegistrationOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     config = this.withConvertedOptions(config);
@@ -3486,6 +3516,7 @@ export class AgentManager {
       owner: options.owner,
       background: options.background,
       ...(options.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+      ...pause,
       launchEnv: options.env ? { ...options.env } : undefined,
       publishWhenReady,
     });
@@ -3715,6 +3746,7 @@ export class AgentManager {
             metadata: record.metadata,
             attention: extractAttention(record),
             pausedAt: record.pausedAt,
+            pausedBy: record.pausedBy,
             // Shown until the reopened session reports its own.
             sessionMetrics: record.sessionMetrics,
             openQuestions: record.openQuestions,
@@ -4643,6 +4675,7 @@ export class AgentManager {
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
         attention: preservedAttention,
         pausedAt: existing.pausedAt,
+        pausedBy: existing.pausedBy,
         hiddenFromAgents: existing.hiddenFromAgents,
         ownerDrafts: existing.ownerDrafts,
         openQuestions: existing.openQuestions,
@@ -5841,34 +5874,54 @@ export class AgentManager {
   }
 
   /**
-   * Pauses the chat after its current turn, or resumes it (docs/spend.md). The current turn is
-   * left alone. Works on a stored-only agent too, so a chat can be resumed before it loads.
-   * Returns false when nothing changed.
+   * Pauses the chat after its current turn, or resumes it (docs/pause.md). The current turn is
+   * left alone. A main agent takes its subagents with it. Works on a stored-only agent too, so a
+   * chat can be resumed before it loads. Returns false when nothing changed.
    */
   async setPaused(agentId: string, paused: boolean): Promise<boolean> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const pausedAt = paused ? new Date().toISOString() : undefined;
-      const agent = this.agents.get(agentId);
-      if (!agent) {
-        const registry = this.requireRegistry();
-        const record = await registry.get(agentId);
-        if (!record) throw new Error(`Agent not found: ${agentId}`);
-        if (Boolean(record.pausedAt) === paused) return false;
-        const { pausedAt: _previous, ...rest } = record;
-        const nextRecord: StoredAgentRecord = {
-          ...rest,
-          updatedAt: this.nextStoredUpdatedAt(record),
-          ...(pausedAt ? { pausedAt } : {}),
-        };
-        await registry.upsert(nextRecord);
-        this.dispatchStoredAgentUpdated(nextRecord);
-        return true;
-      }
-      if (Boolean(agent.pausedAt) === paused) return false;
-      agent.pausedAt = pausedAt;
+    return await this.chatPauses.set(agentId, paused);
+  }
+
+  private async readPausableChat(agentId: string): Promise<PausableChat | null> {
+    return this.agents.get(agentId) ?? (await this.registry?.get(agentId)) ?? null;
+  }
+
+  private async listPausableChats(): Promise<PausableChat[]> {
+    const chats = new Map<string, PausableChat>();
+    for (const record of (await this.registry?.listActive()) ?? []) {
+      if (!record.archivedAt && !record.internal) chats.set(record.id, record);
+    }
+    for (const agent of this.agents.values()) {
+      if (!agent.internal) chats.set(agent.id, agent);
+    }
+    return [...chats.values()];
+  }
+
+  /** The caller is in the chat's lifecycle lane. */
+  private async writeChatPause(agentId: string, change: PauseChange): Promise<boolean> {
+    const agent = this.agents.get(agentId);
+    if (agent) {
+      const pause = change(agent);
+      if (!pause) return false;
+      agent.pausedAt = pause.pausedAt;
+      agent.pausedBy = pause.pausedBy;
       await this.persistAndEmitState(agent);
       return true;
-    });
+    }
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record) throw new Error(`Agent not found: ${agentId}`);
+    const pause = change(record);
+    if (!pause) return false;
+    const { pausedAt: _pausedAt, pausedBy: _pausedBy, ...rest } = record;
+    const nextRecord: StoredAgentRecord = {
+      ...rest,
+      updatedAt: this.nextStoredUpdatedAt(record),
+      ...pause,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentUpdated(nextRecord);
+    return true;
   }
 
   /**
@@ -8930,6 +8983,7 @@ export class AgentManager {
       lastSettledTurnId?: string | null;
       attention?: AttentionState;
       pausedAt?: string;
+      pausedBy?: string;
       hiddenFromAgents?: boolean;
       ownerDrafts?: AgentOwnerDraft[];
       openQuestions?: AgentOpenQuestion[];
@@ -9267,6 +9321,7 @@ export class AgentManager {
           workspaceId?: string;
           owner?: AgentOwner;
           pausedAt?: string;
+          pausedBy?: string;
           hiddenFromAgents?: boolean;
           ownerDrafts?: AgentOwnerDraft[];
           openQuestions?: AgentOpenQuestion[];
@@ -9327,6 +9382,7 @@ export class AgentManager {
       background: params.background,
       ...agentEntityData(options),
       pausedAt: options.pausedAt,
+      pausedBy: options.pausedBy,
       hiddenFromAgents: options.hiddenFromAgents,
       ownerDrafts: options.ownerDrafts,
       openQuestions: options.openQuestions,
@@ -11275,6 +11331,11 @@ export class AgentManager {
     finishedTurnId?: string,
   ): void {
     if (isDelegatedAgent(agent)) {
+      return;
+    }
+
+    // On hold (docs/pause.md): the unread mark is still saved, and shows again after Resume.
+    if (agent.pausedBy) {
       return;
     }
 

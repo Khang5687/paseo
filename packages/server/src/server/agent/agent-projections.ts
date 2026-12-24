@@ -174,7 +174,7 @@ export function toStoredAgentRecord(
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...projectRunResults(agent.runResults),
-    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectChatPause(agent),
     ...projectHiddenChat(agent),
   } satisfies StoredAgentRecord;
 }
@@ -266,7 +266,11 @@ export function toAgentPayload(
     payload.lastError = agent.lastError;
   }
 
-  return Object.assign(payload, projectAttention(agent.attention));
+  // On hold the unread mark stays in the record only, so it is back after Resume (docs/pause.md).
+  return Object.assign(
+    payload,
+    projectAttention(agent.pausedBy ? { requiresAttention: false } : agent.attention),
+  );
 }
 
 type AttentionPayload = Pick<
@@ -290,7 +294,10 @@ function projectAttention(attention: ManagedAgent["attention"]): AttentionPayloa
 function projectStoredAwaitingAnswer(
   record: StoredAgentRecord,
 ): Pick<AttentionPayload, "awaitingAnswer"> {
-  return record.requiresAttention && record.attentionReason === "finished" && record.awaitingAnswer
+  return record.requiresAttention &&
+    record.attentionReason === "finished" &&
+    record.awaitingAnswer &&
+    !record.pausedBy
     ? { awaitingAnswer: true }
     : {};
 }
@@ -449,9 +456,12 @@ interface ProjectedAttention {
  * `attentionTimestamp` is missing (unlike `extractAttention` for live agents).
  */
 export function projectStoredAttention(
-  record: Pick<StoredAgentRecord, "requiresAttention" | "attentionReason" | "attentionTimestamp">,
+  record: Pick<
+    StoredAgentRecord,
+    "requiresAttention" | "attentionReason" | "attentionTimestamp" | "pausedBy"
+  >,
 ): ProjectedAttention {
-  if (!record.requiresAttention) {
+  if (!record.requiresAttention || record.pausedBy) {
     return {
       requiresAttention: false,
       attentionReason: null,
@@ -524,11 +534,15 @@ function buildStoredAgentPayload(
   };
 }
 
-// Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
+// Fork (docs/pause.md): the chat is paused until the owner's next message or Resume.
 function projectChatPause(
-  record: Pick<StoredAgentRecord, "pausedAt">,
-): Pick<AgentSnapshotPayload, "pausedAt"> {
-  return record.pausedAt ? { pausedAt: record.pausedAt } : {};
+  record: Pick<StoredAgentRecord, "pausedAt" | "pausedBy">,
+): Pick<StoredAgentRecord, "pausedAt" | "pausedBy"> {
+  if (!record.pausedAt) return {};
+  return {
+    pausedAt: record.pausedAt,
+    ...(record.pausedBy ? { pausedBy: record.pausedBy } : {}),
+  };
 }
 
 // Fork (docs/hidden-chats.md): hidden from agents, and drafts waiting for the owner.

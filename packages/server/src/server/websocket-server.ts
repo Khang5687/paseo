@@ -4120,6 +4120,8 @@ export class VoiceAssistantWebSocketServer {
         scriptJobs: true,
         // COMPAT(spend): fork-only, spend page, spend warning and Pause (docs/spend.md).
         spend: true,
+        // COMPAT(chatHold): fork-only, On hold for a main agent and its subagents (docs/pause.md).
+        chatHold: true,
         // COMPAT(hiddenChats): fork-only, chats hidden from agents (docs/hidden-chats.md).
         hiddenChats: true,
         // COMPAT(ownerRelay): fork-only, the owner's ask from a hidden chat of a connected host.
@@ -6097,10 +6099,11 @@ export class VoiceAssistantWebSocketServer {
   // Fork-only (docs/script-jobs.md): one alert when a script job ends, opening its agent's chat.
   // It rides agent_attention_required so the app's alert and push tap paths need nothing new.
   private async broadcastScriptJobEnded(event: ScriptJobEndedEvent): Promise<void> {
-    const workspaceId =
-      this.agentManager.getAgent(event.agentId)?.workspaceId ??
-      (await this.agentStorage.get(event.agentId))?.workspaceId;
-    if (!workspaceId) return;
+    const chat =
+      this.agentManager.getAgent(event.agentId) ?? (await this.agentStorage.get(event.agentId));
+    const workspaceId = chat?.workspaceId;
+    // A chat on hold tells the owner nothing (docs/pause.md).
+    if (!workspaceId || chat.pausedBy) return;
     const entries: Array<{ ws: WebSocketLike; session: Session; state: ClientPresenceState }> = [];
     for (const [ws, connection] of this.sessions) {
       // An older app would take the event for the agent's own finish; only modern sources get it.
@@ -6158,6 +6161,8 @@ export class VoiceAssistantWebSocketServer {
   // Open and Pause it. It rides agent_attention_required like a script job's end, so an open app
   // shows it through its usual alert path. Snoozed projects still get it; Mute is its off switch.
   private async broadcastSpendWarning(event: SpendWarningEvent): Promise<void> {
+    // On hold: already paused, and it tells the owner nothing (docs/pause.md).
+    if (this.agentManager.getAgent(event.agentId)?.pausedBy) return;
     const workspace = event.workspaceId
       ? await this.workspaceRegistry.get(event.workspaceId)
       : null;
