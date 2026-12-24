@@ -72,13 +72,7 @@ export function useBoardGauges(max: number): { gauges: BoardGauge[]; readers: Re
   return { gauges, readers };
 }
 
-export function SegmentGauge({
-  gauge,
-  large = false,
-}: {
-  gauge: BoardGauge;
-  large?: boolean;
-}): ReactElement {
+export function SegmentGauge({ gauge }: { gauge: BoardGauge }): ReactElement {
   const { t } = useTranslation();
   const now = useNow(MINUTE_MS);
   const lit = Math.round(gauge.usedPct / (100 / SEGMENTS));
@@ -88,7 +82,7 @@ export function SegmentGauge({
   const valueTone = valueStyleFor(gauge.tone);
   return (
     <View
-      style={[styles.gauge, large ? null : styles.gaugeSmall]}
+      style={[styles.gauge, styles.gaugeSmall]}
       testID={`board-gauge-${gauge.key}`}
       accessibilityLabel={t("board.limitLabel", {
         account: gauge.account,
@@ -98,26 +92,22 @@ export function SegmentGauge({
       })}
     >
       <View style={styles.labelRow}>
-        <Engraved style={large ? styles.labelLarge : styles.label}>{gauge.label}</Engraved>
+        <Engraved style={styles.label}>{gauge.label}</Engraved>
         {reset ? (
           // The strip has room for the time only; the idle view says "resets".
-          <Text style={[styles.reset, large ? styles.resetLarge : null]} numberOfLines={1}>
-            {large ? t("board.resets", { time: reset }) : reset}
+          <Text style={styles.reset} numberOfLines={1}>
+            {reset}
           </Text>
         ) : null}
       </View>
       <View style={styles.meterRow}>
-        <View style={[styles.window, large ? styles.windowLarge : null]}>
+        <View style={styles.window}>
           <View style={styles.segments}>
             {Array.from({ length: SEGMENTS }, (_, index) => (
               <View
                 // oxlint-disable-next-line react/no-array-index-key -- Segments are fixed slots.
                 key={index}
-                style={[
-                  styles.segment,
-                  large ? styles.segmentLarge : null,
-                  index < lit ? litStyle : null,
-                ]}
+                style={[styles.segment, index < lit ? litStyle : null]}
               />
             ))}
           </View>
@@ -130,11 +120,8 @@ export function SegmentGauge({
             <View style={styles.zoneRed} />
           </View>
         </View>
-        <View style={[styles.valueWindow, large ? styles.valueWindowLarge : null]}>
-          <Text
-            style={[styles.value, large ? styles.valueLarge : null, valueTone]}
-            testID={`board-gauge-value-${gauge.key}`}
-          >
+        <View style={styles.valueWindow}>
+          <Text style={[styles.value, valueTone]} testID={`board-gauge-value-${gauge.key}`}>
             {`${percent}%`}
           </Text>
         </View>
@@ -163,16 +150,10 @@ const styles = StyleSheet.create((theme) => ({
   label: {
     fontSize: 10,
   },
-  labelLarge: {
-    fontSize: 12.5,
-  },
   reset: {
     color: BOARD.muted,
     fontSize: 10.5,
     fontFamily: theme.fontFamily.mono,
-  },
-  resetLarge: {
-    fontSize: 13,
   },
   meterRow: {
     flexDirection: "row",
@@ -187,11 +168,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.window,
     boxShadow: BOARD.windowShadow,
   },
-  windowLarge: {
-    paddingTop: 6,
-    paddingHorizontal: 6,
-    paddingBottom: 12,
-  },
   segments: {
     flexDirection: "row",
     gap: 2,
@@ -201,11 +177,6 @@ const styles = StyleSheet.create((theme) => ({
     height: 16,
     borderRadius: 1,
     backgroundColor: "#202026",
-  },
-  segmentLarge: {
-    width: 6,
-    height: 28,
-    borderRadius: 1.5,
   },
   segmentOn: {
     backgroundColor: "#dfe1e8",
@@ -261,11 +232,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.window,
     boxShadow: BOARD.windowShadow,
   },
-  valueWindowLarge: {
-    minWidth: 76,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
   value: {
     textAlign: "right",
     color: BOARD.lcd,
@@ -275,9 +241,6 @@ const styles = StyleSheet.create((theme) => ({
     textShadowColor: BOARD.lcdGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,
-  },
-  valueLarge: {
-    fontSize: 24,
   },
   valueAmber: {
     color: "#ffe7a8",

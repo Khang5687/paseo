@@ -647,6 +647,7 @@ const UNAVAILABLE_SURFACE: ConversationSurface = {
   composer: null,
   isActive: true,
   readsAgent: true,
+  timelineOnly: false,
   claimFocus: () => {},
 };
 

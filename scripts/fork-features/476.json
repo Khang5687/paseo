@@ -2,5 +2,8 @@
   "pr": 476,
   "title": "fix(app): the board's street rests on a software GPU so the keys answer",
   "tests": [],
-  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+  "e2e": [
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts"
+  ]
 }

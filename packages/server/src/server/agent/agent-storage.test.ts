@@ -36,9 +36,9 @@ describe("AgentStorage", () => {
     return new AgentStorage(storagePath, logger, database && { database });
   }
 
-  function openDatabase(): DaemonDatabase {
+  function openDatabase(file = ":memory:"): DaemonDatabase {
     const database = openDaemonDatabase({
-      path: ":memory:",
+      path: file,
       modules: [agentStorageSchema],
       logger,
     });
@@ -975,6 +975,18 @@ describe("AgentStorage", () => {
     expect(existsSync(path.join(`${storagePath}.migrated-2`, "project", "corrupt.json"))).toBe(
       true,
     );
+  });
+
+  test("a power cut right after the JSON files are put away keeps the agents", async () => {
+    await writeRecordFile("agent.json", { id: "agent" });
+    const live = path.join(tmpDir, "paseo.db");
+    await openStorage(openDatabase(live)).initialize();
+    expect(existsSync(storagePath)).toBe(false);
+    // A power cut can lose the write-ahead log, never what a checkpoint wrote to the file.
+    const after = path.join(tmpDir, "after.db");
+    await fs.copyFile(live, after);
+
+    expect(await openStorage(openDatabase(after)).countAll()).toBe(1);
   });
 
   test("resumes an import that stopped between batches", async () => {

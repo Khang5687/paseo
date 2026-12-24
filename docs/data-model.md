@@ -209,7 +209,9 @@ parse is logged, skipped, and kept in the renamed directory.
 
 A daemon from before the move does not see agents stored in `paseo.db`. To go back to one, rename the
 backup to `agents`; that restores the agents as they were at the move. Updating again returns to
-`paseo.db` and ignores what the older daemon changed.
+`paseo.db` and ignores what the older daemon changed. The rename alone is not enough for a build from
+before v0.22.4: use the script in
+[fork-integrator.md](fork-integrator.md#going-back-past-the-move-into-paseodb).
 
 Anything that copies a home's metadata has to take the agents from `paseo.db`
 (`scripts/copy-stored-agents.mjs`).

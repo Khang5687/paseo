@@ -5,6 +5,7 @@ import type { PaseoOpenAIConfig, PaseoSpeechConfig } from "../bootstrap.js";
 import { resolveLocalSpeechConfig } from "./providers/local/config.js";
 import { resolveElevenLabsSpeechConfig } from "./providers/elevenlabs/config.js";
 import { resolveElevenLabsSttConfig } from "./providers/elevenlabs/stt-config.js";
+import { resolveMistralTtsConfig } from "./providers/mistral/tts-config.js";
 import { resolveMistralSttConfig } from "./providers/mistral/stt-config.js";
 import { resolveOpenAiSpeechConfig } from "./providers/openai/config.js";
 import {
@@ -246,6 +247,8 @@ export function resolveSpeechConfig(params: {
 
   const mistralStt = resolveMistralSttConfig({ env, persisted, providers });
 
+  const mistralTts = resolveMistralTtsConfig({ env, persisted, providers });
+
   return {
     openai,
     speech: {
@@ -256,6 +259,7 @@ export function resolveSpeechConfig(params: {
       ...(elevenlabs ? { elevenlabs } : {}),
       ...(elevenlabsStt ? { elevenlabsStt } : {}),
       ...(mistralStt ? { mistralStt } : {}),
+      ...(mistralTts ? { mistralTts } : {}),
     },
   };
 }

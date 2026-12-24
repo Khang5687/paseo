@@ -55,6 +55,8 @@ export interface AccessSessionOptions {
   delivery: SessionDelivery;
   emit: (message: SessionOutboundMessage) => void;
   caller: () => AccessCallerContext;
+  /** Whether the app that sent the current request tells service accounts from people. */
+  knowsServiceAccounts: () => boolean;
   logger: Logger;
   onPolicyApplied?: (event: AccessPolicyAppliedEvent) => Promise<number> | number;
   beforePolicyChange?: (input: {
@@ -87,6 +89,7 @@ export class AccessSession {
   private readonly delivery: SessionDelivery;
   private readonly emit: AccessSessionOptions["emit"];
   private readonly caller: AccessSessionOptions["caller"];
+  private readonly knowsServiceAccounts: AccessSessionOptions["knowsServiceAccounts"];
   private readonly logger: Logger;
   private readonly onPolicyApplied: AccessSessionOptions["onPolicyApplied"];
   private readonly beforePolicyChange: AccessSessionOptions["beforePolicyChange"];
@@ -100,6 +103,7 @@ export class AccessSession {
     this.delivery = options.delivery;
     this.emit = options.emit;
     this.caller = options.caller;
+    this.knowsServiceAccounts = options.knowsServiceAccounts;
     this.logger = options.logger;
     this.onPolicyApplied = options.onPolicyApplied;
     this.beforePolicyChange = options.beforePolicyChange;
@@ -387,16 +391,20 @@ export class AccessSession {
     });
   }
 
-  private directoryFor(caller: AccessCallerContext) {
+  private directoryFor(caller: AccessCallerContext, includeServiceAccounts: boolean) {
     const snapshot = this.accessService.listAccounts(caller);
-    return { ...snapshot, accounts: snapshot.accounts.map(withKind) };
+    const accounts = includeServiceAccounts
+      ? snapshot.accounts
+      : snapshot.accounts.filter((account) => !account.service);
+    return { ...snapshot, accounts: accounts.map(withKind) };
   }
 
   private listAccounts(
     message: AccessRequest<"access.accounts.list.request">,
     caller: AccessCallerContext,
   ): void {
-    const snapshot = this.directoryFor(caller);
+    const includeServiceAccounts = this.knowsServiceAccounts();
+    const snapshot = this.directoryFor(caller, includeServiceAccounts);
     if (!message.observe) {
       this.emit({
         type: "access.accounts.list.response",
@@ -415,7 +423,7 @@ export class AccessSession {
       if (event.kind !== "accounts_changed") {
         return;
       }
-      const nextSnapshot = this.directoryFor(this.caller());
+      const nextSnapshot = this.directoryFor(this.caller(), includeServiceAccounts);
       owner.emit({
         type: "access.accounts.changed",
         payload: {

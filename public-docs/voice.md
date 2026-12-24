@@ -10,11 +10,11 @@ category: Features
 
 Paseo includes built-in voice support for dictating prompts into the composer and holding hands-free voice mode conversations with your coding environment.
 
-Voice is local-first. You can run speech recognition and synthesis completely on your own machine with local ONNX models, or configure OpenAI (or any OpenAI-compatible endpoint) per site, or ElevenLabs for the spoken voice and for listening, or Mistral Voxtral for listening. For voice mode reasoning and orchestration, Paseo reuses any agent provider already installed and authenticated on your host.
+Voice is local-first. You can run speech recognition and synthesis completely on your own machine with local ONNX models, or configure OpenAI (or any OpenAI-compatible endpoint) per site, or ElevenLabs or Mistral Voxtral for the spoken voice and for listening. For voice mode reasoning and orchestration, Paseo reuses any agent provider already installed and authenticated on your host.
 
 ## How voice works
 
-- **Speech I/O:** dictation speech-to-text (`features.dictation.stt`), voice mode listening (`features.voiceMode.stt`), and voice mode speaking (`features.voiceMode.tts`) each choose `local`, `openai`, or `elevenlabs` independently; the two listening sites can also choose `mistral`. Turn detection is always local.
+- **Speech I/O:** dictation speech-to-text (`features.dictation.stt`), voice mode listening (`features.voiceMode.stt`), and voice mode speaking (`features.voiceMode.tts`) each choose `local`, `openai`, `elevenlabs`, or `mistral` independently. Turn detection is always local.
 - **Local speech runtime:** ONNX models executed on CPU by default.
 - **Voice mode conversation:** the chat's own agent, reloaded with a voice prompt. It answers aloud by calling the [`speak`](/docs/reference/mcp#speak) tool.
 - **Tooling path:** `speak` is part of the [Paseo tools](/docs/reference/mcp). Providers with a native tool interface (OMP) receive it directly; the others receive it through the Paseo MCP server.
@@ -321,6 +321,14 @@ Choose **Voxtral** under **Settings > Voice > Listening** (voice mode) or **Spee
 - **`keyterms`** are extra words Voxtral should expect. They are added to the same built-in list as for Scribe.
 - **`language`** sets one language, such as `"en"`, in place of the English and Vietnamese pair.
 - **The voice trace says who heard each turn**, as with Scribe.
+
+Voxtral can also be the spoken voice (TTS 3.1). Choose **Voxtral** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"mistral"` (or `PASEO_VOICE_TTS_PROVIDER=mistral`). It needs the same `MISTRAL_VIBE_API_KEY`. Mistral charges about $13 per million characters.
+
+- **One voice for every language.** The default is Rob; Settings lists Mistral's preset voices. `voice` in `config.json` also takes a voice saved in your Mistral workspace.
+- **Short Vietnamese lines can come out garbled**, mostly very short ones or ones full of English words. Setting `"model": "voxtral-mini-tts-3-0"` next to `provider` read Vietnamese much better in our test.
+- **It starts later than ElevenLabs**, usually by half a second to a second and a half per sentence.
+- **The local voice stands by.** If Voxtral fails or gives no audio within 3 seconds, Paseo reads that sentence in the local voice and keeps using it for 30 seconds. The voice trace has a `tts.fallback` line with the reason.
+- **Speaking speed works**: Paseo speeds the audio up or slows it down without changing the pitch.
 
 ## What voice reads aloud
 

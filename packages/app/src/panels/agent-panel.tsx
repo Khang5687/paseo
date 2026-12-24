@@ -418,6 +418,11 @@ export type ConversationSurface =
       readsAgent: boolean;
       /** Makes this embed the one that owns the composer's keys. */
       claimFocus: () => void;
+      /**
+       * The host around the embed shows what the agent asks and says whose chat it is, so the
+       * conversation is the timeline alone: no permission cards, and nothing in place of a composer.
+       */
+      timelineOnly: boolean;
     };
 
 export interface EmbeddedComposer {
@@ -445,6 +450,10 @@ export function surfaceClearsAttention(
 /** The track's pills open tabs and sheets of the workspace, which an embed is not in. */
 function surfaceShowsTrack(surface: ConversationSurface, hasActiveComposer: boolean): boolean {
   return hasActiveComposer && surface.kind === "pane";
+}
+
+function surfaceIsTimelineOnly(surface: ConversationSurface): boolean {
+  return surface.kind === "embed" && surface.timelineOnly;
 }
 
 function surfaceShowsComposer(surface: ConversationSurface): boolean {
@@ -1351,6 +1360,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
 }) {
   const { t } = useTranslation();
   const showsComposer = draft !== null || surfaceShowsComposer(surface);
+  const timelineOnly = surfaceIsTimelineOnly(surface);
   // The dock lays out fullscreen for the same session the composer edits in.
   const composerEditingSession = useComposerEditingSession("chat");
   const isComposerFullscreen = useComposerFullscreen(composerEditingSession);
@@ -1456,9 +1466,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       composerState,
     ],
   );
-  const parentCallout = parentAgentId ? (
-    <ParentAgentCallout serverId={serverId} parentAgentId={parentAgentId} />
-  ) : null;
+  const parentCallout =
+    parentAgentId && !timelineOnly ? (
+      <ParentAgentCallout serverId={serverId} parentAgentId={parentAgentId} />
+    ) : null;
   const agentComposerSection = showsComposer ? (
     <RenderProfile id={`AgentComposerSection:${agentId}`}>
       <AgentComposerSection
@@ -1520,7 +1531,9 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       pointerEvents="box-none"
       onStartShouldSetResponderCapture={handleAttentionInteraction}
     >
-      {showsComposer ? null : <SheetAgentFacts serverId={serverId} agentId={agentId} />}
+      {showsComposer || timelineOnly ? null : (
+        <SheetAgentFacts serverId={serverId} agentId={agentId} />
+      )}
       {draft || hasHistory ? (
         <RenderProfile id={`AgentStreamSection:${agentId}`}>
           <AgentStreamSection
@@ -1539,6 +1552,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
             revealInitialHistory={historyPresentation.revealInitialHistory}
             suppressInitialHide={historyPresentation.suppressInitialHide}
             reservesTrack={showsTrack && !tracksInStatusLine}
+            hidesPermissionCards={timelineOnly}
             onInitialHistoryVisibilityChange={historyPresentation.onInitialHistoryVisibilityChange}
             toast={toastApi}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
@@ -1956,6 +1970,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   revealInitialHistory,
   suppressInitialHide,
   reservesTrack,
+  hidesPermissionCards,
   onInitialHistoryVisibilityChange,
   toast,
   onOpenWorkspaceFile,
@@ -1974,6 +1989,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
   suppressInitialHide: boolean;
   /** Whether the composer's track bar sits over the bottom of the stream. */
   reservesTrack: boolean;
+  hidesPermissionCards: boolean;
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   toast: ReturnType<typeof useToastHost>["api"];
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
@@ -2066,6 +2082,7 @@ const AgentStreamSection = memo(function AgentStreamSection({
       context={agent}
       streamItems={streamItems}
       pendingPermissions={pendingPermissions}
+      hidesPermissionCards={hidesPermissionCards}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
       isInitialHistoryLoading={isInitialHistoryLoading}

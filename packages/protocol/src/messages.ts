@@ -1390,14 +1390,20 @@ export const AgentOwnerTodoSchema = z.object({
 export type AgentOwnerTodo = z.infer<typeof AgentOwnerTodoSchema>;
 
 /**
- * A finished Run of a to-do's command that waits in the chat's composer as a chip (owner decisions
- * Q606, Q607). The host keeps it on the chat and adds it to the owner's next message.
+ * A finished Run that waits in the chat's composer as a chip (owner decisions Q606, Q607): a
+ * to-do's command when it ends, any other when the owner sends its output (`agent.run_result.add`).
+ * The host keeps it on the chat and adds it to the owner's next message.
  */
 export const AgentTodoRunResultSchema = z.object({
   /** The run's nonce. */
   id: z.string(),
-  /** "C19". */
+  /** "C19", or the program's name and first word when the command has no C-number. */
   label: z.string(),
+  // COMPAT(runResultAdd): fork, optional. The whole command, only when it has no C-number.
+  command: z.string().optional(),
+  // COMPAT(runResultAdd): fork, optional. The run was stopped and never reported a code.
+  // `exitCode` is then -1 and means nothing: apps from before this field need a number there.
+  stopped: z.boolean().optional(),
   exitCode: z.number(),
   /** The end of the output, cleaned and trimmed by the host. */
   lines: z.array(z.string()),
@@ -4611,6 +4617,24 @@ export const AgentTodoRanRequestSchema = z.object({
     .optional(),
 });
 
+// COMPAT(runResultAdd): fork, gated on `features.runResultAdd`. Puts a finished run of any command
+// on the chat as a waiting result ("Send output to agent"), as a to-do's Run does by itself.
+export const AgentRunResultAddRequestSchema = z.object({
+  type: z.literal("agent.run_result.add.request"),
+  requestId: z.string(),
+  agentId: z.string(),
+  /** The command as it ran. The host finds its C-number when the chat gave it one. */
+  command: z.string(),
+  /** Absent when the run was stopped before it reported a code. */
+  exitCode: z.number().optional(),
+  /** The run's nonce; a run that already waits is not added again. */
+  runId: z.string(),
+  /** The end of the output, which the host cleans and trims itself. */
+  lines: z.array(z.string()),
+  /** The full log, on the host that ran the command (`terminal.run_log.save`). */
+  log: z.object({ path: z.string(), host: z.string() }).optional(),
+});
+
 // COMPAT(runResultChips): fork, gated on `features.runResultChips`. Drops one waiting run result
 // (its chip's ✕) on every device.
 export const AgentRunResultDropRequestSchema = z.object({
@@ -5580,6 +5604,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionCloseRequestSchema,
   AgentTodoDoneRequestSchema,
   AgentTodoSkipRequestSchema,
+  AgentRunResultAddRequestSchema,
   AgentRunResultDropRequestSchema,
   AgentTodoRanRequestSchema,
   AgentPermissionDraftSetRequestSchema,
@@ -6095,6 +6120,10 @@ export const ServerInfoStatusPayloadSchema = z
         // Hosts with it accept "mistral" as the same two providers (Voxtral realtime, local
         // model behind it).
         voiceMistralStt: z.boolean().optional(),
+        // COMPAT(voiceMistralTts): added after v0.21.5, remove gate after 2027-12-24.
+        // Hosts with it accept `features.voiceMode.tts.provider: "mistral"` (Voxtral speaks,
+        // local voice behind it).
+        voiceMistralTts: z.boolean().optional(),
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         // Hosts with it accept `features.dictation.stt.provider: "voice"` (dictation uses voice
         // mode's speech-to-text, the default when unset) and report `sttFollowsVoiceMode`.
@@ -6381,6 +6410,10 @@ export const ServerInfoStatusPayloadSchema = z
         // goes with the owner's next message instead of being sent at once; agent.run_result.drop
         // drops one. Without it the host sends `ran C19, exit <n>` when the run ends.
         runResultChips: z.boolean().optional(),
+        // COMPAT(runResultAdd): fork. The app can put any finished run on the chat as a waiting
+        // result (agent.run_result.add), and a message may carry waiting results and no words.
+        // Without it "Send output to agent" pastes the output into the composer.
+        runResultAdd: z.boolean().optional(),
         // COMPAT(commandRunLogs): fork. The host saves a Run's full output to a `.log` file
         // (terminal.run_log.save). Without it a to-do run reports its tail with no log path.
         commandRunLogs: z.boolean().optional(),
@@ -8197,6 +8230,18 @@ export const AgentTodoRanResponseSchema = z.object({
     accepted: z.boolean(),
     // True when the run ticked the to-do off (exit 0).
     ticked: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const AgentRunResultAddResponseSchema = z.object({
+  type: z.literal("agent.run_result.add.response"),
+  payload: z.object({
+    requestId: z.string(),
+    agentId: z.string(),
+    runId: z.string(),
+    // False when the run already waits.
+    added: z.boolean(),
     error: z.string().nullable(),
   }),
 });
@@ -10854,6 +10899,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentQuestionCloseResponseSchema,
   AgentTodoDoneResponseSchema,
   AgentTodoSkipResponseSchema,
+  AgentRunResultAddResponseSchema,
   AgentRunResultDropResponseSchema,
   AgentTodoRanResponseSchema,
   AgentPermissionDraftSetResponseSchema,
@@ -11553,6 +11599,7 @@ export type AgentQuestionAnswerSetRequest = z.infer<typeof AgentQuestionAnswerSe
 export type AgentTodoDoneRequest = z.infer<typeof AgentTodoDoneRequestSchema>;
 export type AgentTodoSkipRequest = z.infer<typeof AgentTodoSkipRequestSchema>;
 export type AgentTodoRanRequest = z.infer<typeof AgentTodoRanRequestSchema>;
+export type AgentRunResultAddRequest = z.infer<typeof AgentRunResultAddRequestSchema>;
 export type AgentPermissionDraftSetRequest = z.infer<typeof AgentPermissionDraftSetRequestSchema>;
 export type FileExplorerRequest = z.infer<typeof FileExplorerRequestSchema>;
 export type FileExplorerResponse = z.infer<typeof FileExplorerResponseSchema>;

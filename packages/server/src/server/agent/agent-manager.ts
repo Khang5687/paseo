@@ -139,6 +139,7 @@ import {
 } from "./text-questions.js";
 import {
   applyReplyTodos,
+  findCommandLabel,
   foldOldTodos,
   isTodoSkipMessage,
   markTodoDone,
@@ -6119,8 +6120,15 @@ export class AgentManager {
     }
   }
 
+  /** The C-number the chat's replies gave this command, or null when they gave it none. */
+  async findCommandLabel(agentId: string, command: string): Promise<string | null> {
+    return findCommandLabel(command, (visit) =>
+      this.timeline.scanAssistantMessagesNewestFirst({ agentId }, visit),
+    );
+  }
+
   /**
-   * Keeps a finished to-do Run on the chat until the owner's next message
+   * Keeps a finished Run on the chat until the owner's next message
    * (`features.runResultChips`), so every device shows its chip. The newest
    * `MAX_WAITING_RUN_RESULTS` stay. False when the chat is gone or the run is already there.
    */

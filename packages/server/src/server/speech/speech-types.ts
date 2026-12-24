@@ -4,8 +4,12 @@ import { z } from "zod";
 export const SpeechProviderIdSchema = z.enum(["openai", "local"]);
 export type SpeechProviderId = z.infer<typeof SpeechProviderIdSchema>;
 
-// Voice read-back can also use ElevenLabs text-to-speech.
-export const VoiceTtsProviderIdSchema = z.enum([...SpeechProviderIdSchema.options, "elevenlabs"]);
+// Voice read-back can also use ElevenLabs or Mistral Voxtral text-to-speech.
+export const VoiceTtsProviderIdSchema = z.enum([
+  ...SpeechProviderIdSchema.options,
+  "elevenlabs",
+  "mistral",
+]);
 export type VoiceTtsProviderId = z.infer<typeof VoiceTtsProviderIdSchema>;
 
 // Speech-to-text can also use ElevenLabs Scribe or Mistral Voxtral, with the local model behind

@@ -862,6 +862,7 @@ export class AgentStorage {
       }));
     if (imported.legacyDir === "pending") {
       try {
+        this.database.flush();
         await moveToBackup(this.baseDir);
         table.markLegacyImport({ ...imported, legacyDir: "retired" });
       } catch (error) {

@@ -108,6 +108,8 @@ self="$root/bin/fork-remote-daemon-host.sh"
 lock_dir="$root/swap.lock"
 poll_seconds="${FORK_DAEMON_POLL_SECONDS:-30}"
 confirm_seconds="${FORK_DAEMON_CONFIRM_SECONDS:-5}"
+# A first start can move every chat into the database, on a busy host, with nothing cached yet.
+serving_seconds="${FORK_DAEMON_SERVING_SECONDS:-180}"
 
 say() { echo "[$(hostname) $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
@@ -176,7 +178,7 @@ wait_until_serving() {
   if [[ -f $dropin ]]; then
     expected="$(node -p 'require(process.argv[1]).version' "$root/current/packages/cli/package.json" 2>/dev/null || true)"
   fi
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 "$serving_seconds"); do
     sleep 1
     after="$(daemon_pid)"
     [[ $after != "0" && $after != "$before" ]] || continue
@@ -192,7 +194,7 @@ wait_until_serving() {
       return 0
     fi
   done
-  say "daemon did not come back within 60s; see: journalctl --user -u paseo.service -n 50"
+  say "daemon did not come back within ${serving_seconds}s; see: journalctl --user -u paseo.service -n 50"
   return 1
 }
 
@@ -216,8 +218,20 @@ wait_until_stopped() {
   return 1
 }
 
+# Between the stop and the start of a switch back from build $1 to $2: a build from before v0.22.4
+# cannot open a paseo.db with chats in it, so they go back to the JSON files it reads
+# (docs/fork-integrator.md, "Going back past the move into paseo.db").
+storage_back() {
+  local from="$1" to="$2"
+  [[ -f $from/scripts/fork-storage-back.mjs && ! -f $to/scripts/fork-storage-back.mjs ]] || return 0
+  stopping=1
+  systemctl --user stop paseo.service || true
+  node "$from/scripts/fork-storage-back.mjs" "$HOME/.paseo" ||
+    say "could not make ~/.paseo fit $(basename "$to"); see docs/fork-integrator.md"
+}
+
 # Stops the running daemon keeping its terminals, then starts the unit with what the drop-in
-# (or its absence) now points at.
+# (or its absence) now points at. On the way back, $2 is the build it leaves and $3 the older one.
 restart_daemon() {
   local before stop_cli
   before="$(daemon_pid)"
@@ -234,6 +248,7 @@ restart_daemon() {
       systemctl --user restart paseo.service
     fi
   fi
+  if [[ $# -ge 3 ]]; then storage_back "$2" "$3"; fi
   say "starting paseo.service"
   systemctl --user start paseo.service
   stopping=0
@@ -293,7 +308,7 @@ switch() {
       say "$(basename "$next") did not come up; rolling back to $(basename "$current")"
       link "$current" "$root/current"
       link "$current" "$root/next"
-      restart_daemon "$(cli_of "$next")" || true
+      restart_daemon "$(cli_of "$next")" "$next" "$current" || true
       return 1
       ;;
     rollback)
@@ -306,7 +321,7 @@ switch() {
       link "$current" "$root/previous"
       link "$previous" "$root/next"
       write_dropin
-      restart_daemon "$stop_cli"
+      restart_daemon "$stop_cli" "$current" "$previous"
       ;;
     npm)
       local stop_cli

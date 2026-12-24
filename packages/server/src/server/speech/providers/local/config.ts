@@ -80,7 +80,7 @@ function persistedLocalFeatureModel(
 export function usesLocalVoiceTts(providers: RequestedSpeechProviders): boolean {
   return (
     providers.voiceTts.enabled !== false &&
-    (providers.voiceTts.provider === "local" || providers.voiceTts.provider === "elevenlabs")
+    ["local", "elevenlabs", "mistral"].includes(providers.voiceTts.provider)
   );
 }
 

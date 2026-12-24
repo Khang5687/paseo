@@ -59,8 +59,10 @@ async function readSpeechClip(
   tts: TextToSpeechProvider,
   text: string,
   speed: number | undefined,
+  onFallback: (reason: string) => void,
 ): Promise<SpeechClip> {
-  const { stream, format } = await tts.synthesizeSpeech(text, speechOptions(speed));
+  const { stream, format, fallbackReason } = await tts.synthesizeSpeech(text, speechOptions(speed));
+  if (fallbackReason) onFallback(fallbackReason);
   const buffers: Buffer[] = [];
   for await (const chunk of stream) {
     buffers.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
@@ -175,20 +177,22 @@ export class TTSManager {
   private readonly logger: pino.Logger;
   private readonly resolveTts: () => TextToSpeechProvider | null;
   private readonly resolveSpeed: () => number | undefined;
+  private readonly onFallback: (reason: string) => void;
 
   /**
    * `speed` is read at every synthesis, so a settings change applies to the next sentence of a
-   * running voice session.
+   * running voice session. `onFallback` hears why a sentence did not get the chosen cloud voice.
    */
   constructor(
     sessionId: string,
     logger: pino.Logger,
     tts: Resolvable<TextToSpeechProvider | null>,
-    options?: { speed?: () => number | undefined },
+    options?: { speed?: () => number | undefined; onFallback?: (reason: string) => void },
   ) {
     this.logger = logger.child({ module: "agent", component: "tts-manager", sessionId });
     this.resolveTts = toResolver(tts);
     this.resolveSpeed = options?.speed ?? (() => undefined);
+    this.onFallback = options?.onFallback ?? (() => {});
   }
   /**
    * Play ready-made audio (a cue tone) through the same path as speech and wait for the client
@@ -227,7 +231,7 @@ export class TTSManager {
     const voice = tts.activeVoice?.();
     const cached = clips.get(text);
     if (cached && cached.speed === speed && cached.voice === voice) return cached.clip;
-    const clip = readSpeechClip(tts, text, speed);
+    const clip = readSpeechClip(tts, text, speed, this.onFallback);
     const entry = { speed, voice, clip };
     clips.set(text, entry);
     const forget = clips;
@@ -385,10 +389,11 @@ export class TTSManager {
     }
 
     const synthStart = Date.now();
-    const { stream, format } = await tts.synthesizeSpeech(
+    const { stream, format, fallbackReason } = await tts.synthesizeSpeech(
       segment.text,
       speechOptions(this.resolveSpeed()),
     );
+    if (fallbackReason) this.onFallback(fallbackReason);
     this.logger.info(
       {
         segmentIndex: segment.index,

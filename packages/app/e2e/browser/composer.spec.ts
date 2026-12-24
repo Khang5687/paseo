@@ -1192,6 +1192,8 @@ test.describe("Composer attachments", () => {
 
       await removeAttachmentPill(page, "composer-image-attachment-pill", "Remove image attachment");
       await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+      // A fourth chip would fold the row into its summary.
+      await removeAttachmentPill(page, "composer-file-attachment-pill", "Remove file attachment");
       const clipboardJson = { ...TEST_JSON, name: "clipboard.json" };
       await pasteFilesIntoComposer(page, [clipboardJson, TEST_IMAGE]);
       await expect(

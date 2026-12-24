@@ -77,13 +77,17 @@ function openReadyChat(chat: ReadyChat): void {
     chat.replyAgentId ??
     findChatAgentId(useSessionStore.getState().sessions[serverId], workspaceId);
   if (agentId) {
-    openListedChat({ key, serverId, workspaceId, agentId, projectId, projectName, title });
+    openListedChat(
+      { key, serverId, workspaceId, agentId, projectId, projectName, title },
+      { tab: "finished" },
+    );
   } else {
     openFullChat(chat);
   }
 }
 
-function useLastReply(chat: ReadyChat) {
+/** The last thing a finished chat said; null for one that failed or said nothing. */
+export function useLastReply(chat: ReadyChat) {
   const client = useHostRuntimeClient(chat.serverId);
   const agentId = chat.replyAgentId ?? "";
   return useFetchQuery<string | null>({
@@ -114,7 +118,8 @@ export function ReadyView({
   filter: ReadyFilter;
   hostLabels: ReadonlyMap<string, string>;
   phone: boolean;
-  onClose: () => void;
+  /** Null on the wide board, whose head has Close. */
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const shown = useMemo(() => filterReady(chats, filter), [chats, filter]);

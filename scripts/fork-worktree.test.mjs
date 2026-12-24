@@ -82,6 +82,8 @@ function createRepo(t) {
   write(main, "node_modules/.fork-install-stamp", keys.install);
   write(main, "node_modules/.fork-packages-stamp", keys.packages);
   write(main, "packages/protocol/dist/index.js", "built\n");
+  // Never the real one: what goes on in the background would wait in the line of this machine.
+  env.PATH = fakeProgram({ home, env, write }, "heavy", `HEAVY_HELD=1 exec "$@"`);
   const script = path.join(scripts, "fork-worktree.mjs");
   const worktree = (...args) => run(main, process.execPath, script, ...args);
   /** Starts the script without waiting for it; `extra` is added to its environment. */
@@ -166,6 +168,20 @@ test("a new worktree starts at the base when its spare is behind, and two adds g
   }
 });
 
+test("a `spare` in a heavy job waits for another one that works", async (t) => {
+  const { home, main, git, start } = createRepo(t);
+  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  const lock = path.join(home, ".paseo-fork-build/worktree-store/spares.lock");
+  mkdirSync(path.dirname(lock), { recursive: true });
+  writeFileSync(lock, String(process.pid));
+  const spare = start(["spare"]);
+  const ended = once(spare, "exit");
+  await sleep(3000);
+  assert.equal(spare.exitCode, null);
+  rmSync(lock);
+  assert.deepEqual(await ended, [0, null]);
+});
+
 test("a spare that waits for its turn in `heavy` holds up no new worktree", async (t) => {
   const repo = createRepo(t);
   const { home, main, git, write, worktree, start } = repo;
@@ -177,7 +193,9 @@ test("a spare that waits for its turn in `heavy` holds up no new worktree", asyn
   const PATH = fakeProgram(
     repo,
     "heavy",
-    `echo x >> "$HOME/waiting"\nwhile [ ! -e "$HOME/go" ]; do sleep 0.05; done\nHEAVY_HELD=1 exec "$@"`,
+    `echo x >> "$HOME/waiting"
+while [ ! -e "$HOME/go" ]; do [ -d "$HOME" ] || exit 1; sleep 0.05; done
+HEAVY_HELD=1 exec "$@"`,
   );
   fakeProgram(
     repo,
@@ -208,6 +226,15 @@ mkdir -p packages/expo-two-way-audio/build`,
     assert.equal(built(slug), "built\n");
   }
   assert.equal(spare.exitCode, null);
+
+  // A job that has the turn would wait for ever: the first spare gets its turn only after it.
+  const inTurn = start(["spare"], { PATH });
+  const [refused] = await Promise.race([
+    once(inTurn, "exit"),
+    sleep(15_000, ["still waiting"], { ref: false }),
+  ]);
+  inTurn.kill();
+  assert.equal(refused, 1);
 
   // The second one's packages are built once it is their turn.
   await until("its build waits", () => readFileSync(waiting, "utf8").length >= 4);

@@ -1,0 +1,5 @@
+{
+  "pr": 491,
+  "title": "fix(app): no dark squares or specks in the board's street",
+  "tests": ["packages/app/src/control-board/scene/runtime/glow.browser.test.ts"]
+}

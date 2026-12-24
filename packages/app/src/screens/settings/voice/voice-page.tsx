@@ -95,15 +95,23 @@ export function HostVoicePage({ serverId }: { serverId: string }) {
   const elevenLabsTtsSupported = useHostFeature(serverId, "voiceElevenLabs");
   const elevenLabsSttSupported = useHostFeature(serverId, "voiceElevenLabsStt");
   const mistralSttSupported = useHostFeature(serverId, "voiceMistralStt");
+  const mistralTtsSupported = useHostFeature(serverId, "voiceMistralTts");
   const followVoiceSupported = useHostFeature(serverId, "dictationSttFollowsVoice");
   const providerSupport = useMemo(
     () => ({
       tts: elevenLabsTtsSupported,
       stt: elevenLabsSttSupported,
       mistralStt: mistralSttSupported,
+      mistralTts: mistralTtsSupported,
       followVoice: followVoiceSupported,
     }),
-    [elevenLabsSttSupported, elevenLabsTtsSupported, followVoiceSupported, mistralSttSupported],
+    [
+      elevenLabsSttSupported,
+      elevenLabsTtsSupported,
+      followVoiceSupported,
+      mistralSttSupported,
+      mistralTtsSupported,
+    ],
   );
   const sendBeepSupported = useHostFeature(serverId, "voiceSendBeep");
   const thinkingSoundSupported = useHostFeature(serverId, "voiceThinkingSound");

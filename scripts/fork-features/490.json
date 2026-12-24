@@ -1,0 +1,6 @@
+{
+  "pr": 490,
+  "title": "test(server): fix the voice settings spec and config schema after Voxtral",
+  "tests": ["packages/server/src/server/persisted-config-json-schema.test.ts"],
+  "e2e": ["packages/app/e2e/browser/voice-settings.spec.ts"]
+}
