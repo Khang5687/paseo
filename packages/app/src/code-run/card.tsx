@@ -97,6 +97,7 @@ const ANSWER_MAX_LINES = 6;
 const ONE_WEB_ROW = isWeb ? { rows: 1 } : {};
 
 const MutedX = withUnistyles(X, mutedIconColorMapping);
+const MutedTerminal = withUnistyles(SquareTerminal, mutedIconColorMapping);
 const MutedCopy = withUnistyles(Copy, mutedIconColorMapping);
 const MutedCheck = withUnistyles(Check, mutedIconColorMapping);
 const MutedEye = withUnistyles(Eye, mutedIconColorMapping);
@@ -441,6 +442,7 @@ function RunSession({
   onClose,
 }: RunSessionProps) {
   const { t } = useTranslation();
+  const compact = useIsCompactFormFactor();
   const live = useCodeRunStore((state) => state.live[runKey]);
   const composer = useCodeRunComposer();
   const [closeState, setCloseState] = useState<ActionState>("idle");
@@ -513,6 +515,7 @@ function RunSession({
 
   const toggleExpanded = useCallback(() => setExpanded((open) => !open), []);
   const collapsible = !running;
+  const terminalLabel = record.inDrawer ? t("codeRun.showInDrawer") : t("codeRun.openTerminal");
   return (
     <>
       <View style={styles.header}>
@@ -523,16 +526,27 @@ function RunSession({
           onToggle={toggleExpanded}
         />
         <View style={styles.headerActions}>
-          <Button
-            variant="ghost"
-            size="sm"
-            leftIcon={SquareTerminal}
-            disabled={terminalClosed}
-            onPress={openTerminal}
-            testID="code-run-open-terminal"
-          >
-            {record.inDrawer ? t("codeRun.showInDrawer") : t("codeRun.openTerminal")}
-          </Button>
+          {compact ? (
+            <ToolbarButton
+              label={terminalLabel}
+              onPress={openTerminal}
+              disabled={terminalClosed}
+              testID="code-run-open-terminal"
+            >
+              <MutedTerminal size={14} />
+            </ToolbarButton>
+          ) : (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={SquareTerminal}
+              disabled={terminalClosed}
+              onPress={openTerminal}
+              testID="code-run-open-terminal"
+            >
+              {terminalLabel}
+            </Button>
+          )}
           <ToolbarButton
             label={t("codeRun.close")}
             onPress={close}
@@ -1032,6 +1046,7 @@ function statusLabel(status: RunStatus, t: TFunction): string {
 
 const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
+  const outputLineHeight = Math.round(theme.fontSize.code * 1.45);
   return {
     card: {
       marginTop: theme.spacing[2],
@@ -1051,19 +1066,22 @@ const styles = StyleSheet.create((theme) => {
     },
     header: {
       flexDirection: "row",
+      flexWrap: "wrap",
       alignItems: "center",
-      justifyContent: "space-between",
-      gap: theme.spacing[2],
+      columnGap: theme.spacing[2],
     },
+    // Neither half shrinks: a row too narrow for both, as with large text, wraps instead.
     status: {
       flexDirection: "row",
       alignItems: "center",
       gap: theme.spacing[1],
-      flexShrink: 1,
+      flexShrink: 0,
       minHeight: 32,
       borderRadius: theme.borderRadius.md,
     },
     headerActions: {
+      flexShrink: 0,
+      marginLeft: "auto",
       flexDirection: "row",
       alignItems: "center",
       gap: theme.spacing[1],
@@ -1092,7 +1110,7 @@ const styles = StyleSheet.create((theme) => {
     output: {
       fontFamily: theme.fontFamily.mono,
       fontSize: theme.fontSize.code,
-      lineHeight: Math.round(theme.fontSize.code * 1.45),
+      lineHeight: outputLineHeight,
       color: theme.colors.foreground,
       padding: theme.spacing[2],
       paddingRight: theme.spacing[8],
@@ -1100,10 +1118,13 @@ const styles = StyleSheet.create((theme) => {
     outputLink: {
       color: theme.colors.accentBright,
     },
+    // As tall as a one-line box, so the icon stands level with the first line at any button size.
     outputCopy: {
       position: "absolute",
-      top: theme.spacing[1],
+      top: 0,
       right: theme.spacing[1],
+      height: outputLineHeight + theme.spacing[2] * 2,
+      justifyContent: "center",
     },
     chips: {
       flexDirection: "row",
