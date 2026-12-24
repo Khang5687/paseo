@@ -1,0 +1,6 @@
+{
+  "pr": 522,
+  "title": "fix(fork): format the feature file fork-ready writes",
+  "tests": [],
+  "untested": "the step runs the real formatter inside a run that opens a PR; checked by running the script on this PR (PR body)"
+}
