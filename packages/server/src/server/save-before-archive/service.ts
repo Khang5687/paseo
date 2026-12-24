@@ -57,6 +57,10 @@ export interface SaveBeforeArchiveDeps {
   handoverStore: HandoverStore;
   /** The chats not archived, in any workspace, whose parent is this chat. */
   listSubagents: (agentId: string) => Promise<Array<Pick<WorkspaceChat, "agentId" | "title">>>;
+  /** The chat when it is on hold or paused (docs/pause.md), else null. */
+  pausedChat: (agentId: string) => Promise<Pick<WorkspaceChat, "agentId" | "title"> | null>;
+  /** Resumes a chat that is on hold or paused, and what its hold took along. */
+  endHold: (agentId: string) => Promise<void>;
   /** Archives one chat and leaves its workspace. */
   archiveChat: (agentId: string) => Promise<void>;
   /** An archive of the workspace is running, whoever started it. */
@@ -82,6 +86,14 @@ function displayItem(item: string): string {
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** agent-home starts a subagent or timer with its id, which tells the owner nothing. */
+function handoverItem({ kind, text }: HandoverCheck["items"][number]): string {
+  const named = text.replace(/^[0-9a-f]{8}(-[0-9a-f-]+)? /, "");
+  if (kind === "subagent" && named !== text) return displayItem(`Subagent ${named}`);
+  if (kind === "timer" && named !== text) return displayItem(`Timer ${named}`);
+  return displayItem(text);
 }
 
 /** What a reply leaves open: its Left to do lines, or a RETIRE block that is not sure. */
@@ -178,6 +190,7 @@ export class SaveBeforeArchive {
     this.now = deps.now ?? (() => new Date());
     this.handovers = new HandoverRunner({
       cli: deps.handover,
+      endHold: deps.endHold,
       store: deps.handoverStore,
       logger: deps.logger,
       pollMs: deps.handoverPollMs,
@@ -219,24 +232,34 @@ export class SaveBeforeArchive {
     const reply = await this.deps.readReply(agentId);
     const items = reply ? replyOpenWork(reply) : [];
     if (chat.main) {
+      const onHold = (await this.deps.pausedChat(agentId)) ? { onHold: true } : {};
       let check: HandoverCheck | null;
       try {
         check = await this.deps.handover.check(agentId);
       } catch (error) {
         this.deps.logger.warn({ err: error, agentId }, "archive_handover.check_failed");
-        return { agentId, title, items, handover: { suggest: [], error: getErrorMessage(error) } };
+        return {
+          agentId,
+          title,
+          items,
+          handover: { suggest: [], error: getErrorMessage(error), ...onHold },
+        };
       }
       if (check?.open) {
-        const found = check.items.map((item) => displayItem(item.text)).filter(Boolean);
+        const found = check.items.map(handoverItem).filter(Boolean);
         const lists = await Promise.all(archiving.map((id) => this.deps.listChats(id)));
         const leaving = new Set(lists.flat().map((other) => other.agentId));
+        const paused = await Promise.all(
+          check.suggest.map((taker) => this.deps.pausedChat(taker.id)),
+        );
         return {
           agentId,
           title,
           items: found.length > 0 ? found : items,
           handover: {
-            suggest: check.suggest.filter((taker) => !leaving.has(taker.id)),
+            suggest: check.suggest.filter((taker, i) => !leaving.has(taker.id) && !paused[i]),
             error: null,
+            ...onHold,
           },
         };
       }
@@ -330,6 +353,10 @@ export class SaveBeforeArchive {
     handovers: readonly WorkspaceArchiveHandoverChoice[],
     startedAt: string,
   ): Promise<Map<string, HandoverRecord>> {
+    for (const { to } of handovers) {
+      const paused = to === "fresh" ? null : await this.deps.pausedChat(to);
+      if (paused) throw new Error(`${chatName(paused)} is on hold, so it cannot take over`);
+    }
     const records = new Map<string, HandoverRecord>();
     for (const workspaceId of workspaceIds) {
       const chats = await this.deps.listChats(workspaceId);
@@ -586,6 +613,8 @@ export class SaveBeforeArchive {
       const prompt = buildFallbackPrompt(
         subagents.map((subagent) => ({ agentId: subagent.agentId, name: chatName(subagent) })),
       );
+      // A chat on hold takes no messages: this one would wait in its queue until the time is up.
+      await this.deps.endHold(chat.agentId);
       await abortable(this.deps.sendPrompt(chat.agentId, prompt), signal);
       const end = await this.deps.waitForTurnEnd(chat.agentId, signal);
       if (end === "permission") return `${name} waits on a permission box`;

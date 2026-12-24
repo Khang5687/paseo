@@ -6085,6 +6085,7 @@ export const en = {
     failedToast: "“{{name}}” was not saved: {{reason}}. It stays.",
     introHandover: "It still has open work:",
     whoTakesOver: "Who takes over?",
+    handoverWakes: "It is on hold. Handing over wakes it and its subagents first.",
     takerCheckFailed: "Paseo could not check who fits: {{reason}}",
     freshChat: "A fresh chat",
     freshChatWhy: "A new chat with the same model and folder",

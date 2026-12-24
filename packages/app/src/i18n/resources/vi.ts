@@ -5999,6 +5999,8 @@ export const vi: TranslationResources = {
     failedToast: "“{{name}}” chưa được lưu: {{reason}}. Vẫn giữ lại.",
     introHandover: "Vẫn còn việc chưa xong:",
     whoTakesOver: "Ai tiếp quản?",
+    handoverWakes:
+      "Chat đang tạm hoãn. Khi bàn giao, chat và các subagent của nó được đánh thức trước.",
     takerCheckFailed: "Paseo không kiểm tra được ai phù hợp: {{reason}}",
     freshChat: "Một chat mới",
     freshChatWhy: "Một chat mới với cùng model và thư mục",

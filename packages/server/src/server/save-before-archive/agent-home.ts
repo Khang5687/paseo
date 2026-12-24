@@ -74,7 +74,7 @@ export function runRetireCheck(input: {
 
 const HandoverCheckSchema = z.object({
   open: z.boolean(),
-  items: z.array(z.object({ text: z.string() })).default([]),
+  items: z.array(z.object({ kind: z.string().optional(), text: z.string() })).default([]),
   suggest: z.array(z.object({ id: z.string(), title: z.string(), why: z.string() })).default([]),
 });
 export type HandoverCheck = z.infer<typeof HandoverCheckSchema>;

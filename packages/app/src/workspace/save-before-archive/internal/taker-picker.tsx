@@ -32,6 +32,11 @@ export function TakerPicker({
           {t("saveBeforeArchive.takerCheckFailed", { reason: handover.error })}
         </Text>
       ) : null}
+      {handover.onHold ? (
+        <Text style={styles.why} testID={`archive-handover-on-hold-${agentId}`}>
+          {t("saveBeforeArchive.handoverWakes")}
+        </Text>
+      ) : null}
       <View
         style={settingsStyles.card}
         accessibilityRole="radiogroup"

@@ -1860,11 +1860,13 @@ export const WorkspaceOpenWorkChatSchema = z.object({
   // The open lines of the reply's last "Left to do" section.
   items: z.array(z.string()),
   // COMPAT(archiveHandover): fork. A main agent with open work: another chat takes it over before
-  // the archive. `suggest` is best first. `error`: the host could not check who fits.
+  // the archive. `suggest` is best first. `error`: the host could not check who fits. `onHold`: the
+  // chat is on hold or paused, and handing over resumes it first.
   handover: z
     .object({
       suggest: z.array(z.object({ id: z.string(), title: z.string(), why: z.string() })),
       error: z.string().nullable(),
+      onHold: z.boolean().optional(),
     })
     .optional(),
 });

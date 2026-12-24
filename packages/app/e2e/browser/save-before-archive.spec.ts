@@ -2,6 +2,7 @@ import { chmod, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { expect, test as base, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -222,6 +223,70 @@ async function tapInSettledSheet(page: Page, testId: string) {
   await button.tap();
 }
 
+/** On hold until the handover starts: the box says so, offers no held taker, and pressing it wakes both. */
+async function runHeldHandover(page: Page, fakeAgentHome: FakeAgentHome, width: 390 | 1440) {
+  const prefix = `handover-held-${width}-`;
+  const manager = await seedManager({ prefix, title: "Release manager" });
+  const board = await seedManager({ prefix: `${prefix}taker-`, title: "Home board" });
+  await fakeAgentHome.setHandoverCheck(manager.agentId, {
+    ...MANAGER_CHECK,
+    suggest: [
+      { id: board.agentId, title: "Home board", why: "Shares words: release, card" },
+      { id: "taker-paseo", title: "Paseo manager", why: "Same project" },
+    ],
+  });
+  const pausedBy = async (agentId: string) => {
+    const found = await manager.client.fetchAgent({ agentId });
+    return (found?.agent as Pick<AgentSnapshotPayload, "pausedBy"> | undefined)?.pausedBy;
+  };
+  try {
+    const subagent = await manager.client.createAgent({
+      provider: "mock",
+      cwd: manager.repoPath,
+      workspaceId: manager.workspaceId,
+      title: "Windows build",
+      modeId: "load-test",
+      model: "e2e-fast-stream",
+      initialPrompt: "Build it.",
+      labels: { [PARENT_AGENT_ID_LABEL]: manager.agentId },
+    });
+    await manager.client.waitForFinish(subagent.id, 30_000);
+    await manager.client.setAgentPaused(manager.agentId, true);
+    await board.client.setAgentPaused(board.agentId, true);
+    await expect.poll(() => pausedBy(subagent.id)).toBe(manager.agentId);
+
+    await gotoAppShell(page);
+    if (width === 390) await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+    await waitForSidebarHydration(page);
+    await shootBox(page, `handover-held-${width}`, async () => {
+      await (await openArchiveFromMenu(page, manager.workspaceId)).tap();
+      await expect(page.getByTestId(`archive-handover-on-hold-${manager.agentId}`)).toHaveText(
+        "It is on hold. Handing over wakes it and its subagents first.",
+        { timeout: 10_000 },
+      );
+    });
+    await expect(page.getByTestId("archive-handover-taker-taker-paseo")).toBeVisible();
+    await expect(page.getByTestId(`archive-handover-taker-${board.agentId}`)).toHaveCount(0);
+    expect(await pausedBy(manager.agentId)).toBe(manager.agentId);
+
+    await tapInSettledSheet(page, "save-before-archive-save");
+    await expect(saveBadge(page, manager.workspaceId)).toHaveText("Handing over…");
+    await expect.poll(() => pausedBy(manager.agentId)).toBeUndefined();
+    await expect.poll(() => pausedBy(subagent.id)).toBeUndefined();
+    await fakeAgentHome.setHandoverStatus(manager.agentId, {
+      stage: "failed",
+      why: "Paseo manager did not take Q12",
+    });
+    await expect(saveBadge(page, manager.workspaceId)).toHaveText("Not handed over", {
+      timeout: 15_000,
+    });
+    expect(await pausedBy(manager.agentId)).toBeUndefined();
+  } finally {
+    await manager.cleanup();
+    await board.cleanup();
+  }
+}
+
 test.describe("phone width", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
@@ -394,6 +459,13 @@ test.describe("phone width", () => {
     }
   });
 
+  test("the box says a main agent is on hold, and handing over wakes it", async ({
+    page,
+    fakeAgentHome,
+  }) => {
+    await runHeldHandover(page, fakeAgentHome, 390);
+  });
+
   test("two selected main agents each get their own taker", async ({ page, fakeAgentHome }) => {
     const release = await seedManager({ prefix: "handover-two-a-", title: "Release manager" });
     const board = await seedManager({ prefix: "handover-two-b-", title: "Voice manager" });
@@ -442,6 +514,13 @@ test.describe("phone width", () => {
 
 test.describe("wide screen", () => {
   test.use({ viewport: { width: 1440, height: 900 }, hasTouch: true });
+
+  test("the box says a main agent is on hold, and handing over wakes it", async ({
+    page,
+    fakeAgentHome,
+  }) => {
+    await runHeldHandover(page, fakeAgentHome, 1440);
+  });
 
   test("a handed-over chat's row stays while its subagent works there, then goes by itself", async ({
     page,

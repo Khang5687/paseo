@@ -5959,6 +5959,7 @@ export const ja: TranslationResources = {
     failedToast: "「{{name}}」は保存されませんでした: {{reason}}。そのまま残ります。",
     introHandover: "まだ未完了の作業があります:",
     whoTakesOver: "誰が引き継ぎますか?",
+    handoverWakes: "保留中です。引き継ぐと、先にこのチャットとサブエージェントを再開します。",
     takerCheckFailed: "引き継ぎ先を確認できませんでした: {{reason}}",
     freshChat: "新しいチャット",
     freshChatWhy: "同じモデルとフォルダーの新しいチャット",

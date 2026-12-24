@@ -6145,6 +6145,7 @@ export const ar: TranslationResources = {
     failedToast: "لم يُحفظ “{{name}}”: {{reason}}. سيبقى.",
     introHandover: "ما زال فيها عمل مفتوح:",
     whoTakesOver: "من يتولى العمل؟",
+    handoverWakes: "المحادثة مؤجلة. التسليم يوقظها هي ووكلاءها الفرعيين أولًا.",
     takerCheckFailed: "تعذّر على Paseo معرفة من يناسب: {{reason}}",
     freshChat: "محادثة جديدة",
     freshChatWhy: "محادثة جديدة بالنموذج والمجلد نفسيهما",

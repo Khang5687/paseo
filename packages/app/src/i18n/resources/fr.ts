@@ -6108,6 +6108,8 @@ export const fr: TranslationResources = {
     failedToast: "« {{name}} » n’a pas été enregistré : {{reason}}. Il reste.",
     introHandover: "Il reste du travail en cours :",
     whoTakesOver: "Qui prend le relais ?",
+    handoverWakes:
+      "Elle est en attente. La transmission la réveille d’abord, avec ses sous-agents.",
     takerCheckFailed: "Paseo n’a pas pu vérifier qui convient : {{reason}}",
     freshChat: "Une nouvelle discussion",
     freshChatWhy: "Une nouvelle discussion avec le même modèle et le même dossier",

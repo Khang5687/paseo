@@ -5996,6 +5996,7 @@ export const ko: TranslationResources = {
     failedToast: "“{{name}}”이(가) 저장되지 않았습니다: {{reason}}. 그대로 남습니다.",
     introHandover: "아직 남은 일이 있습니다:",
     whoTakesOver: "누가 이어받을까요?",
+    handoverWakes: "보류 중입니다. 인계하면 먼저 이 채팅과 하위 에이전트를 깨웁니다.",
     takerCheckFailed: "누가 맞는지 확인하지 못했습니다: {{reason}}",
     freshChat: "새 채팅",
     freshChatWhy: "같은 모델과 폴더를 쓰는 새 채팅",

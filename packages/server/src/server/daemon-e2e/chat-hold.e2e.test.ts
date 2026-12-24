@@ -170,6 +170,68 @@ test("the owner's message wakes one held subagent alone, and the main chat's wak
   await expectPauses({ [main]: AWAKE, [first]: AWAKE, [second]: AWAKE });
 }, 60_000);
 
+const moveTo = (agentId: string, parentId: string) =>
+  owner.updateAgent(agentId, { labels: { [PARENT_AGENT_ID_LABEL]: parentId } });
+
+test.each([
+  ["loaded", async () => undefined],
+  [
+    "only stored, after a restart",
+    async () => {
+      await stopDaemon();
+      await startDaemon();
+    },
+  ],
+])(
+  "archiving a held main agent wakes the subagent that moved away (%s)",
+  async (_name, before) => {
+    const main = await createChat("Manager", { role: "main" });
+    const taker = await createChat("Other manager", { role: "main" });
+    const moved = await createSubagent("Builder", main);
+    const alone = await createSubagent("Parked", main);
+    await owner.setAgentPaused(alone, true);
+    await owner.setAgentPaused(main, true);
+    await expectPauses({ [moved]: heldBy(main), [alone]: PAUSED_ALONE });
+    await moveTo(moved, taker);
+    await moveTo(alone, taker);
+    await callToolAs(taker, "send_agent_prompt", { agentId: moved, prompt: "Report to me" });
+    await before();
+
+    await owner.archiveAgent(main);
+    await expectPauses({ [moved]: AWAKE, [alone]: PAUSED_ALONE, [taker]: AWAKE });
+    await vi.waitFor(() => expect(prompts.join()).toContain("Report to me"), 20_000);
+  },
+  90_000,
+);
+
+test("Undo brings back a hold whose chats were archived together", async () => {
+  const taker = await createChat("Other manager", { role: "main" });
+  const main = await createChat("Manager", { role: "main" });
+  const workspaceId = (await owner.fetchAgent(main))!.agent.workspaceId!;
+  const near = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    workspaceId,
+    title: "Builder",
+    labels: { role: "helper", [PARENT_AGENT_ID_LABEL]: main },
+    initialPrompt: "Hello Builder",
+  });
+  await owner.waitForFinish(near.id, 30_000);
+  await owner.setAgentPaused(main, true);
+  const held = { [main]: heldBy(main), [near.id]: heldBy(main) };
+  await expectPauses(held);
+  await moveTo(near.id, taker);
+
+  const archived = await owner.archiveWorkspace(workspaceId, undefined, { force: true });
+  expect(archived.error).toBeNull();
+  await owner.undoWorkspaceArchive(workspaceId);
+  await vi.waitFor(async () => {
+    const open = (await owner.fetchAgents()).entries.map(({ agent }) => agent.id);
+    expect(open).toEqual(expect.arrayContaining([main, near.id]));
+  }, 20_000);
+  await expectPauses(held);
+}, 60_000);
+
 test("a chat that is no main agent pauses alone", async () => {
   const chat = await createChat("Helper chat");
   const sub = await createSubagent("Builder", chat);
