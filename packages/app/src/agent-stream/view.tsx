@@ -1,6 +1,6 @@
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import type { ChatFindProps } from "@/agent-stream/chat-find/types";
-import { permissionRequestTitle } from "@/agent-stream/permission-title";
+import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   forwardRef,
@@ -26,7 +26,6 @@ import {
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useMutation } from "@tanstack/react-query";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import Check from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -49,12 +48,7 @@ import { readTurnFailure } from "@/types/turn-failure";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
 import type { PendingPermission } from "@/types/shared";
-import type {
-  AgentCapabilityFlags,
-  AgentPermissionAction,
-  AgentPermissionDraft,
-  AgentPermissionResponse,
-} from "@getpaseo/protocol/agent-types";
+import type { AgentCapabilityFlags, AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/hooks/use-revealed-text";
@@ -157,7 +151,6 @@ import { findQuestionMessageId } from "@/questions/question-lines";
 import { jumpToQuestionMessage } from "@/questions/jump";
 import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat-footer-items";
 import { useInstalledPlugins } from "@/plugins/registry";
-import { recordTap } from "@/usage-store/taps";
 
 function renderLiveAuxiliaryNode(input: {
   pendingPermissions: ReactNode;
@@ -308,6 +301,8 @@ export interface AgentStreamViewProps {
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
   readOnly?: boolean;
+  /** The pending permissions have their keys outside the timeline, so it draws no cards for them. */
+  hidesPermissionCards?: boolean;
   historyPagination?: {
     hasOlder: boolean;
     isLoadingOlder: boolean;
@@ -492,6 +487,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onOpenWorkspaceFile,
       onOpenWorkspaceDirectory,
       readOnly = false,
+      hidesPermissionCards,
       historyPagination,
     },
     ref,
@@ -1288,10 +1284,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
-          pendingPermissions: pendingPermissionItems,
+          pendingPermissions: hidesPermissionCards ? [] : pendingPermissionItems,
           client,
         }),
-      [client, pendingPermissionItems],
+      [client, hidesPermissionCards, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>
@@ -1741,6 +1737,7 @@ const STREAM_VIEW_SHALLOW_PROPS = [
   "onOpenWorkspaceFile",
   "onOpenWorkspaceDirectory",
   "readOnly",
+  "hidesPermissionCards",
 ] as const satisfies ReadonlyArray<keyof AgentStreamViewProps>;
 
 function agentStreamViewPropsEqual(
@@ -1921,138 +1918,9 @@ export function PermissionRequestCard({
   const isMobile = useIsCompactFormFactor();
 
   const { request } = permission;
-  const isPlanRequest = request.kind === "plan";
-  const title = isPlanRequest
-    ? t("agentStream.permission.plan")
-    : (permissionRequestTitle(request) ?? t("agentStream.permission.required"));
-  const description = request.description ?? "";
-  const resolvedToolCallDetail = useMemo(
-    () =>
-      request.detail ?? {
-        type: "unknown" as const,
-        input: request.input ?? null,
-        output: null,
-      },
-    [request.detail, request.input],
-  );
-  const resolvedActions = useMemo((): AgentPermissionAction[] => {
-    if (request.kind === "question") {
-      return [];
-    }
-    if (Array.isArray(request.actions) && request.actions.length > 0) {
-      return request.actions;
-    }
-    return [
-      {
-        id: "reject",
-        label: t("agentStream.permission.deny"),
-        behavior: "deny",
-        variant: "danger",
-        intent: "dismiss",
-      },
-      {
-        id: "accept",
-        label: isPlanRequest
-          ? t("agentStream.permission.implement")
-          : t("agentStream.permission.accept"),
-        behavior: "allow",
-        variant: "primary",
-      },
-    ];
-  }, [isPlanRequest, request, t]);
-
-  const planMarkdown = useMemo(() => {
-    if (!request) {
-      return undefined;
-    }
-    const planFromMetadata =
-      typeof request.metadata?.planText === "string" ? request.metadata.planText : undefined;
-    if (planFromMetadata) {
-      return planFromMetadata;
-    }
-    const candidate = request.input?.["plan"];
-    if (typeof candidate === "string") {
-      return candidate;
-    }
-    return undefined;
-  }, [request]);
-
-  const permissionMutation = useMutation({
-    mutationFn: async (input: {
-      agentId: string;
-      requestId: string;
-      response: AgentPermissionResponse;
-    }) => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      return client.respondToPermissionAndWait(
-        input.agentId,
-        input.requestId,
-        input.response,
-        15000,
-      );
-    },
-  });
-  const {
-    reset: resetPermissionMutation,
-    mutateAsync: respondToPermission,
-    isPending: isResponding,
-  } = permissionMutation;
-
-  const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
-
-  useEffect(() => {
-    resetPermissionMutation();
-    setRespondingActionId(null);
-  }, [permission.request.id, resetPermissionMutation]);
-  const handleResponse = useCallback(
-    (response: AgentPermissionResponse) => {
-      recordTap("permission_answer");
-      respondToPermission({
-        agentId: permission.agentId,
-        requestId: permission.request.id,
-        response,
-      }).catch((error) => {
-        console.error("[PermissionRequestCard] Failed to respond to permission:", error);
-      });
-    },
-    [permission.agentId, permission.request.id, respondToPermission],
-  );
-  const handleActionPress = useCallback(
-    (action: AgentPermissionAction) => {
-      setRespondingActionId(action.id);
-      if (action.behavior === "allow") {
-        handleResponse({
-          behavior: "allow",
-          selectedActionId: action.id,
-        });
-        return;
-      }
-      handleResponse({
-        behavior: "deny",
-        selectedActionId: action.id,
-        message: "Denied by user",
-      });
-    },
-    [handleResponse],
-  );
-  // COMPAT(questionBoxDrafts): older hosts cannot keep a box's picks; they stay on this device.
-  const handleDraftChange = useCallback(
-    (draft: AgentPermissionDraft) => {
-      if (client?.getLastServerInfoMessage()?.features?.questionBoxDrafts !== true) return;
-      client
-        .setAgentPermissionDraft({
-          agentId: permission.agentId,
-          permissionId: permission.request.id,
-          draft,
-        })
-        .catch((error) => {
-          console.error("[PermissionRequestCard] Failed to save question box picks:", error);
-        });
-    },
-    [client, permission.agentId, permission.request.id],
-  );
+  const answer = usePermissionAnswer(permission, client);
+  const { isPlanRequest, title, description, detail, actions, planMarkdown } = answer;
+  const { isResponding, respondingActionId, respond, takeAction } = answer;
 
   const optionsContainerStyle = useMemo(
     () => [
@@ -2073,20 +1941,16 @@ export function PermissionRequestCard({
   );
 
   if (request.kind === "question") {
-    const responseFailed =
-      permissionMutation.isError &&
-      permissionMutation.variables?.agentId === permission.agentId &&
-      permissionMutation.variables?.requestId === permission.request.id;
-    const responseError = responseFailed ? t("message.question.responseFailed") : null;
+    const responseError = answer.failed ? t("message.question.responseFailed") : null;
     return (
       <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
         <QuestionFormCard
           permission={permission}
-          onRespond={handleResponse}
+          onRespond={respond}
           isResponding={isResponding}
           responseError={responseError}
           client={client}
-          onDraftChange={handleDraftChange}
+          onDraftChange={answer.saveDraft}
         />
       </MarkdownOccurrenceContext.Provider>
     );
@@ -2099,15 +1963,10 @@ export function PermissionRequestCard({
       </Text>
 
       <View style={optionsContainerStyle}>
-        {resolvedActions.map((action) => {
+        {actions.map((action) => {
           const isPrimary = action.variant === "primary";
           const isRespondingAction = respondingActionId === action.id;
           const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
-          let testID: string;
-          if (action.behavior === "deny") testID = "permission-request-deny";
-          else if (action.id === "accept" || action.id === "implement")
-            testID = "permission-request-accept";
-          else testID = `permission-request-action-${action.id}`;
 
           return (
             <PermissionActionButton
@@ -2117,8 +1976,8 @@ export function PermissionRequestCard({
               isResponding={isResponding}
               isPrimary={isPrimary}
               Icon={Icon}
-              testID={testID}
-              onPress={handleActionPress}
+              testID={permissionActionTestId(action)}
+              onPress={takeAction}
             />
           );
         })}
@@ -2158,9 +2017,7 @@ export function PermissionRequestCard({
           />
         ) : null}
 
-        {!isPlanRequest ? (
-          <ToolCallDetailsContent detail={resolvedToolCallDetail} maxHeight={200} />
-        ) : null}
+        {!isPlanRequest ? <ToolCallDetailsContent detail={detail} maxHeight={200} /> : null}
 
         {footer}
       </View>

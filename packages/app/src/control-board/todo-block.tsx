@@ -1,14 +1,5 @@
-import { useCallback, useRef, useState, type ReactElement, type ReactNode } from "react";
-import {
-  ScrollView,
-  Text,
-  View,
-  type LayoutChangeEvent,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
-  type StyleProp,
-  type ViewStyle,
-} from "react-native";
+import { useCallback, useState, type ReactElement, type ReactNode } from "react";
+import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
@@ -48,10 +39,15 @@ export function FailedLine({ todo }: { todo: BoardTodo }): ReactElement | null {
 
 export function DoneKey({
   todo,
+  label,
+  small = true,
   style,
   testID,
 }: {
   todo: BoardTodo;
+  /** "Done" when left out. */
+  label?: string;
+  small?: boolean;
   style?: StyleProp<ViewStyle>;
   testID: string;
 }): ReactElement {
@@ -75,8 +71,8 @@ export function DoneKey({
   }, [agentId, client, t, toast, todoId]);
   return (
     <Key
-      label={t("needsYou.todos.done")}
-      small
+      label={label ?? t("needsYou.todos.done")}
+      small={small}
       tone={client ? "plain" : "dark"}
       disabled={!client || marking}
       onPress={handleDone}
@@ -89,10 +85,12 @@ export function DoneKey({
 /** Opens the "Skip C4?" panel, then cancels it; nothing on an item that cannot be skipped. */
 export function SkipKey({
   skip,
+  small = true,
   style,
   testID,
 }: {
   skip: TodoSkip;
+  small?: boolean;
   style?: StyleProp<ViewStyle>;
   testID: string;
 }): ReactElement | null {
@@ -101,7 +99,7 @@ export function SkipKey({
   return (
     <Key
       label={t(skip.open ? "common.actions.cancel" : "needsYou.todos.skip")}
-      small
+      small={small}
       tone={skip.disabled ? "dark" : "plain"}
       disabled={skip.disabled}
       onPress={skip.toggle}
@@ -166,21 +164,14 @@ function TodoRow({
   todo,
   hostLabel,
   onRun,
-  reveal,
 }: {
   todo: BoardTodo;
   hostLabel: string;
   onRun: (focus: TodoRunFocus) => void;
-  /** Scrolls the block to what a row opened under itself. */
-  reveal: (opened: View) => void;
 }): ReactElement {
   const { t } = useTranslation();
   const skip = useTodoSkip(todo.row);
   const skipping = skip.available && skip.open;
-  const panel = useRef<View>(null);
-  const revealPanel = useCallback(() => {
-    if (panel.current) reveal(panel.current);
-  }, [reveal]);
   const next = todo.steps.find((step) => step.current) ?? todo.steps.find((step) => step.run);
   const chat = chatLabel(todo.row);
   return (
@@ -221,83 +212,16 @@ function TodoRow({
           )}
         </View>
       </View>
-      {skipping ? (
-        <View ref={panel} onLayout={revealPanel} collapsable={false}>
-          <BoardSkipPanel skip={skip} testID="board-todo-skip-panel" />
-        </View>
-      ) : null}
+      {skipping ? <BoardSkipPanel skip={skip} testID="board-todo-skip-panel" /> : null}
     </View>
   );
 }
 
-/**
- * The block's rows in their own scroll. The block can be shorter than one open row (820 px wide),
- * so what a row opens is scrolled in, or the key that opened it seems to do nothing.
- */
-function useRevealScroll(): {
-  reveal: (opened: View) => void;
-  scrollRows: (rows: ReactNode) => ReactElement;
-} {
-  const scroll = useRef<ScrollView>(null);
-  const content = useRef<View>(null);
-  const offset = useRef(0);
-  const height = useRef(0);
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    height.current = event.nativeEvent.layout.height;
-  }, []);
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    offset.current = event.nativeEvent.contentOffset.y;
-  }, []);
-  const reveal = useCallback((opened: View) => {
-    if (!content.current) return;
-    opened.measureLayout(content.current, (_x, top, _width, openedHeight) => {
-      const bottom = top + openedHeight;
-      if (bottom <= offset.current + height.current) return;
-      // Its top wins when it is taller than the block.
-      scroll.current?.scrollTo({ y: Math.min(top, bottom - height.current), animated: false });
-    });
-  }, []);
-  const scrollRows = (rows: ReactNode) => (
-    <ScrollView
-      ref={scroll}
-      style={styles.blockScroll}
-      onLayout={handleLayout}
-      onScroll={handleScroll}
-      scrollEventThrottle={16}
-      keyboardShouldPersistTaps="handled"
-    >
-      <View ref={content} style={styles.blockRows} collapsable={false}>
-        {rows}
-      </View>
-    </ScrollView>
-  );
-  return { reveal, scrollRows };
-}
-
 /** To-dos no reply has listed for 7 days (docs/owner-todos.md, "Old asks"): closed until he opens it. */
-function OlderTodos({
-  count,
-  reveal,
-  children,
-}: {
-  count: number;
-  reveal: (opened: View) => void;
-  children: ReactNode;
-}): ReactElement {
+function OlderTodos({ count, children }: { count: number; children: ReactNode }): ReactElement {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
-  const rows = useRef<View>(null);
-  const shown = useRef(false);
-  const toggle = useCallback(() => {
-    shown.current = false;
-    setOpen((value) => !value);
-  }, []);
-  // Once per opening: a row that grows later scrolls to what it opened itself.
-  const showRows = useCallback(() => {
-    if (shown.current || !rows.current) return;
-    shown.current = true;
-    reveal(rows.current);
-  }, [reveal]);
+  const toggle = useCallback(() => setOpen((value) => !value), []);
   return (
     <>
       <PressHighlight
@@ -311,11 +235,7 @@ function OlderTodos({
         <Text style={[styles.olderArrow, open ? styles.olderArrowOpen : null]}>›</Text>
         <Text style={styles.olderText}>{t("needsYou.todos.older", { total: count })}</Text>
       </PressHighlight>
-      {open ? (
-        <View ref={rows} onLayout={showRows} style={styles.blockRows} collapsable={false}>
-          {children}
-        </View>
-      ) : null}
+      {open ? <View style={styles.blockRows}>{children}</View> : null}
     </>
   );
 }
@@ -324,17 +244,12 @@ export function TodoBlock({
   todos,
   hostLabels,
   onRun,
-  scrolls,
-  style,
 }: {
   todos: readonly BoardTodo[];
   hostLabels: ReadonlyMap<string, string>;
   onRun: (focus: TodoRunFocus) => void;
-  scrolls: boolean;
-  style?: StyleProp<ViewStyle>;
 }): ReactElement | null {
   const { t } = useTranslation();
-  const { reveal, scrollRows } = useRevealScroll();
   if (todos.length === 0) return null;
   const list = (listed: readonly BoardTodo[]) =>
     listed.map((todo) => (
@@ -343,7 +258,6 @@ export function TodoBlock({
         todo={todo}
         hostLabel={hostLabels.get(todo.row.serverId) ?? todo.row.serverId}
         onRun={onRun}
-        reveal={reveal}
       />
     ));
   const current = todos.filter((todo) => !todo.row.todo.old);
@@ -351,60 +265,65 @@ export function TodoBlock({
   const rows = (
     <>
       {list(current)}
-      {old.length > 0 ? (
-        <OlderTodos count={old.length} reveal={reveal}>
-          {list(old)}
-        </OlderTodos>
-      ) : null}
+      {old.length > 0 ? <OlderTodos count={old.length}>{list(old)}</OlderTodos> : null}
     </>
   );
   return (
-    <Panel style={[styles.block, style]} testID="board-todos">
+    <Panel style={styles.block} testID="board-todos">
       <View style={styles.blockHead}>
         <Engraved>{t("board.toDo")}</Engraved>
         <Text style={styles.blockCount}>{current.length}</Text>
       </View>
-      {scrolls ? scrollRows(rows) : <View style={styles.blockRows}>{rows}</View>}
+      <View style={styles.blockRows}>{rows}</View>
     </Panel>
   );
 }
 
-/** The big area while a to-do's command runs: the to-do, then the chat's Run card. */
+/** The chat's own Run card for one command of a to-do. */
+export function BoardRunCard({
+  todo,
+  label,
+  onClose,
+}: {
+  todo: BoardTodo;
+  label: string;
+  onClose: () => void;
+}): ReactElement | null {
+  const scope = useTodoRunScope(todo.row);
+  const entry = todo.steps.find((step) => step.command.label === label)?.run;
+  if (!entry) return null;
+  // In the app's own theme, not a dark ScopedTheme: on web a scoped theme reaches only what renders
+  // with its parent, and the card re-renders alone as output streams, so half of it would switch.
+  // Its own app-theme surface, so the card reads as it does in the chat on either theme.
+  return (
+    <View style={styles.cardSurface}>
+      <TodoRunCard scope={scope} entry={entry} open onClose={onClose} />
+    </View>
+  );
+}
+
+/** The phone's big area while a to-do's command runs: the to-do, then the chat's Run card. */
 export function TodoRunView({
   todo,
   label,
   hostLabel,
-  phone,
   onClose,
 }: {
   todo: BoardTodo;
   label: string;
   hostLabel: string;
-  phone: boolean;
   onClose: () => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const scope = useTodoRunScope(todo.row);
-  const entry = todo.steps.find((step) => step.command.label === label)?.run;
-  // In the app's own theme, not a dark ScopedTheme: on web a scoped theme reaches only what renders
-  // with its parent, and the card re-renders alone as output streams, so half of it would switch.
-  // Its own app-theme surface, so the card reads as it does in the chat on either theme.
-  const card = entry ? (
-    <View style={styles.cardSurface}>
-      <TodoRunCard scope={scope} entry={entry} open onClose={onClose} />
-    </View>
-  ) : null;
   return (
-    <View style={phone ? null : styles.flex} testID={`board-todo-run-view-${todo.row.todo.id}`}>
+    <View testID={`board-todo-run-view-${todo.row.todo.id}`}>
       <View style={styles.head}>
         <View style={styles.headText}>
           <View style={styles.headLabel}>
             <Lamp on />
             <Engraved>{t("board.toDoRun", { command: label })}</Engraved>
           </View>
-          <Text style={[styles.headTitle, phone ? styles.headTitlePhone : null]}>
-            {todo.row.todo.text}
-          </Text>
+          <Text style={styles.headTitle}>{todo.row.todo.text}</Text>
           <View style={styles.rowSub}>
             <HostChip label={hostLabel} />
             <Text style={styles.headChat} numberOfLines={1}>
@@ -415,22 +334,14 @@ export function TodoRunView({
         </View>
         <Key label={t("board.close")} small onPress={onClose} testID="board-todo-run-close" />
       </View>
-      {phone ? (
-        <View style={styles.cardPhone}>{card}</View>
-      ) : (
-        <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent}>
-          {card}
-        </ScrollView>
-      )}
+      <View style={styles.card}>
+        <BoardRunCard todo={todo} label={label} onClose={onClose} />
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
-  flex: {
-    flex: 1,
-    minHeight: 0,
-  },
   block: {
     gap: 6,
     paddingTop: 8,
@@ -448,10 +359,6 @@ const styles = StyleSheet.create((theme) => ({
     color: "#e6e6ee",
     fontFamily: theme.fontFamily.mono,
     fontSize: 12,
-  },
-  blockScroll: {
-    flexShrink: 1,
-    minHeight: 0,
   },
   blockRows: {
     gap: 6,
@@ -564,12 +471,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   headTitle: {
     color: "#ffffff",
-    fontSize: 20,
-    fontWeight: "600",
-    lineHeight: 27,
-  },
-  headTitlePhone: {
     fontSize: 16.5,
+    fontWeight: "600",
     lineHeight: 22,
   },
   headChat: {
@@ -577,16 +480,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.muted,
     fontSize: 13,
   },
-  body: {
-    flex: 1,
-    minHeight: 0,
-    marginTop: 14,
-  },
-  bodyContent: {
-    paddingHorizontal: 4,
-    paddingBottom: 8,
-  },
-  cardPhone: {
+  card: {
     marginTop: 12,
   },
   cardSurface: {

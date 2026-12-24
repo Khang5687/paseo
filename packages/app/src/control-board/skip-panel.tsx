@@ -15,47 +15,67 @@ import { Key } from "./keycap";
  */
 export function BoardSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string }): ReactElement {
   const { t } = useTranslation();
-  const { autoFocus, onChangeText, onSkip } = useSkipPanel(skip);
-  const busy = skip.disabled || skip.sending;
-  const placeholder = t("needsYou.todos.skipReason");
   return (
     <View style={styles.panel} testID={testID}>
       <Text style={styles.title}>{t("needsYou.todos.skipTitle", { commands: skip.labels })}</Text>
-      {skip.reasons.length > 0 ? (
-        <View style={styles.reasons}>
-          {skip.reasons.map((reason) => (
-            <Reason key={reason} reason={reason} skip={skip} testID={`${testID}-reason`} />
-          ))}
-        </View>
-      ) : null}
-      <View style={styles.own}>
-        <FormTextInput
-          size="md"
-          autoFocus={autoFocus}
-          onChangeText={onChangeText}
-          onSubmitEditing={onSkip}
-          returnKeyType="done"
-          placeholder={placeholder}
-          placeholderTextColor={BOARD.muted}
-          accessibilityLabel={placeholder}
-          frameStyle={styles.field}
-          inputStyle={styles.fieldText}
-          testID={`${testID}-text`}
-        />
-        <Key
-          label={t("needsYou.todos.skip")}
-          small
-          tone={busy ? "dark" : "lit"}
-          disabled={busy}
-          onPress={onSkip}
-          testID={`${testID}-send`}
-        />
-      </View>
+      <SkipReasons skip={skip} testID={testID} />
+      <SkipField skip={skip} testID={testID} />
     </View>
   );
 }
 
-function Reason({
+/** The agent's reasons, each sent with one tap. */
+export function SkipReasons({
+  skip,
+  testID,
+}: {
+  skip: TodoSkip;
+  testID: string;
+}): ReactElement | null {
+  if (skip.reasons.length === 0) return null;
+  return (
+    <View style={styles.reasons}>
+      {skip.reasons.map((reason) => (
+        <SkipReason key={reason} reason={reason} skip={skip} testID={`${testID}-reason`} />
+      ))}
+    </View>
+  );
+}
+
+/** His own reason, and Skip. */
+export function SkipField({ skip, testID }: { skip: TodoSkip; testID: string }): ReactElement {
+  const { t } = useTranslation();
+  const { autoFocus, onChangeText, onSkip } = useSkipPanel(skip);
+  const busy = skip.disabled || skip.sending;
+  const placeholder = t("needsYou.todos.skipReason");
+  return (
+    <View style={styles.own}>
+      <FormTextInput
+        size="md"
+        autoFocus={autoFocus}
+        onChangeText={onChangeText}
+        onSubmitEditing={onSkip}
+        returnKeyType="done"
+        placeholder={placeholder}
+        placeholderTextColor={BOARD.muted}
+        accessibilityLabel={placeholder}
+        frameStyle={styles.field}
+        inputStyle={styles.fieldText}
+        testID={`${testID}-text`}
+      />
+      <Key
+        label={t("needsYou.todos.skip")}
+        small
+        tone={busy ? "dark" : "lit"}
+        disabled={busy}
+        onPress={onSkip}
+        testID={`${testID}-send`}
+      />
+    </View>
+  );
+}
+
+function SkipReason({
   reason,
   skip,
   testID,
