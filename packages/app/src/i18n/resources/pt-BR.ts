@@ -4380,6 +4380,7 @@ export const ptBR: TranslationResources = {
     push: {
       open: "Abrir",
       pause: "Pausar",
+      hold: "Colocar em espera",
     },
     mute: {
       label: "Silenciar aviso de gastos",

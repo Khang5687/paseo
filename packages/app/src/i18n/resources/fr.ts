@@ -4440,6 +4440,7 @@ export const fr: TranslationResources = {
     push: {
       open: "Ouvrir",
       pause: "Mettre en pause",
+      hold: "Mettre en attente",
     },
     mute: {
       label: "Couper l'alerte de dépenses",

@@ -3209,6 +3209,10 @@ export const AgentQueueWithdrawRequestMessageSchema = z.object({
   type: z.literal("agent.queue.withdraw.request"),
   agentId: z.string(),
   messageId: z.string(),
+  // COMPAT(queueEditRunResults): fork, optional. The message goes back to the composer, so the
+  // host makes the run results it carried wait on the chat again and leaves them out of the
+  // returned text. A host from before this field returns the text with the results written out.
+  restoreRunResults: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -8014,7 +8018,8 @@ export const AgentAttentionRequiredMessageSchema = z.object({
         title: z.string(),
         body: z.string(),
         // COMPAT(spend): fork. The notification's action buttons, e.g. "spend_warning" (Open,
-        // Pause it). Absent = a plain notification.
+        // Pause it) and "spend_warning_main" (Open, Put on hold). Absent, or one the app does not
+        // know = a plain notification.
         categoryId: z.string().optional(),
         data: z.object({
           serverId: z.string(),

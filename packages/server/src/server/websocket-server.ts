@@ -47,6 +47,7 @@ import {
   createWorkspaceBaseBranchService,
   type WorkspaceBaseBranchService,
 } from "./session/workspace-base-branch/service.js";
+import { isMainAgentLabels } from "@getpaseo/protocol/agent-labels";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import {
   parseHelloRejectedAction,
@@ -6168,11 +6169,13 @@ export class VoiceAssistantWebSocketServer {
   }
 
   // Fork-only (docs/spend.md): the spend warning. One push per chat per window, with the actions
-  // Open and Pause it. It rides agent_attention_required like a script job's end, so an open app
-  // shows it through its usual alert path. Snoozed projects still get it; Mute is its off switch.
+  // Open and Pause it (Put on hold for a main agent). It rides agent_attention_required like a
+  // script job's end, so an open app shows it through its usual alert path. Snoozed projects still
+  // get it; Mute is its off switch.
   private async broadcastSpendWarning(event: SpendWarningEvent): Promise<void> {
     // On hold: already paused, and it tells the owner nothing (docs/pause.md).
-    if (this.agentManager.getAgent(event.agentId)?.pausedBy) return;
+    const agent = this.agentManager.getAgent(event.agentId);
+    if (agent?.pausedBy) return;
     const workspace = event.workspaceId
       ? await this.workspaceRegistry.get(event.workspaceId)
       : null;
@@ -6189,7 +6192,8 @@ export class VoiceAssistantWebSocketServer {
       ]
         .filter(Boolean)
         .join(" · "),
-      categoryId: "spend_warning",
+      // The button names what it does: a main agent goes on hold with its subagents.
+      categoryId: isMainAgentLabels(agent?.labels) ? "spend_warning_main" : "spend_warning",
       data: {
         serverId: this.serverId,
         ...(event.workspaceId ? { workspaceId: event.workspaceId } : {}),

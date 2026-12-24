@@ -4301,6 +4301,7 @@ export const zhCN: TranslationResources = {
     push: {
       open: "打开",
       pause: "暂停",
+      hold: "搁置",
     },
     mute: {
       label: "静音花费提醒",

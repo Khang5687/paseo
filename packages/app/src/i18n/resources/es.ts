@@ -4404,6 +4404,7 @@ export const es: TranslationResources = {
     push: {
       open: "Abrir",
       pause: "Pausar",
+      hold: "Poner en espera",
     },
     mute: {
       label: "Silenciar aviso de gasto",

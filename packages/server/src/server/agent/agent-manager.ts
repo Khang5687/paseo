@@ -253,7 +253,7 @@ import {
   type DaemonBackgroundWorkKey,
 } from "./background-work/index.js";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
-import { ChatPauses, type ChatPause, type PausableChat, type PauseChange } from "./chat-pause.js";
+import { ChatPauses, type PausableChat, type PauseChange } from "./chat-pause.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import {
@@ -1010,10 +1010,12 @@ export interface CreateAgentOptions {
 }
 
 interface CreateAgentRegistrationOptions {
-  history: "discard" | "keep";
   publishWhenReady?: boolean;
-  /** The stored chat's pause, for one brought back in a new provider session. */
-  pause?: ChatPause;
+  /**
+   * A stored chat brought back in a new provider session, for one that has none to resume. It keeps
+   * its history and everything on its record. Absent for a new agent.
+   */
+  stored?: StoredAgentRecord;
 }
 
 export interface AgentManagerOptions {
@@ -1778,6 +1780,73 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
     background: storedRecord.background,
     lastSettledTurnId: storedRecord.lastSettledTurnId ?? null,
     approveProjectResources: !storedRecord.archivedAt,
+  };
+}
+
+/**
+ * What a stored chat keeps when it opens again, whether its provider session resumes or a new one
+ * starts. A new field of the record that a live agent holds belongs here;
+ * `stored-record-restore.test.ts` fails until it does.
+ */
+function toOpenedChatState(record: StoredAgentRecord) {
+  return {
+    metadata: record.metadata,
+    // Shown until the reopened session reports its own.
+    sessionMetrics: record.sessionMetrics,
+    storedRuntimeInfo: record.runtimeInfo,
+    ...chatMarks({ ...record, attention: extractAttention(record) }),
+  };
+}
+
+type ChatMarks = Pick<
+  ActiveManagedAgent,
+  | "attention"
+  | "pausedAt"
+  | "pausedBy"
+  | "openQuestions"
+  | "elsewhereQuestions"
+  | "ownerTodos"
+  | "ownerTodosDone"
+  | "runResults"
+  | "hiddenFromAgents"
+  | "ownerDrafts"
+>;
+
+/**
+ * What belongs to the chat and not to its provider session. Each path that gives a chat another
+ * session takes these from here: reopening a stored chat, a reload, a provider switch.
+ */
+function chatMarks(chat: ChatMarks): ChatMarks {
+  return {
+    attention: chat.attention,
+    pausedAt: chat.pausedAt,
+    pausedBy: chat.pausedBy,
+    openQuestions: chat.openQuestions,
+    elsewhereQuestions: chat.elsewhereQuestions,
+    ownerTodos: chat.ownerTodos,
+    ownerTodosDone: chat.ownerTodosDone,
+    runResults: chat.runResults,
+    hiddenFromAgents: chat.hiddenFromAgents,
+    ownerDrafts: chat.ownerDrafts,
+  };
+}
+
+/** What a chat has when its first provider session registers: a new one, or a stored one's own. */
+function toCreatedChatState(
+  { labels, internal }: { labels?: Record<string, string>; internal?: boolean },
+  stored: StoredAgentRecord | undefined,
+) {
+  if (!stored) return { labels: internal ? labels : stampUnseenMainAgentLabel(labels) };
+  const { createdAt, updatedAt, lastUserMessageAt, lastSettledTurnId } =
+    toResumeOptionsFromStored(stored);
+  return {
+    labels,
+    createdAt,
+    updatedAt,
+    lastUserMessageAt,
+    lastSettledTurnId,
+    ...toOpenedChatState(stored),
+    restoring: true,
   };
 }
 
@@ -3440,12 +3509,7 @@ export class AgentManager {
         env: record.launchEnv,
         ...(options?.caller ? { caller: options.caller } : {}),
       },
-      // The stored agent's history is still its own; registration keeps it.
-      {
-        history: "keep",
-        publishWhenReady: options?.publishWhenReady,
-        pause: { pausedAt: record.pausedAt, pausedBy: record.pausedBy },
-      },
+      { publishWhenReady: options?.publishWhenReady, stored: record },
     );
   }
 
@@ -3453,7 +3517,7 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    registration: CreateAgentRegistrationOptions = { history: "discard" },
+    registration: CreateAgentRegistrationOptions = {},
   ): Promise<ManagedAgent> {
     return this.warnWhenSlow(
       resolvedAgentId,
@@ -3467,7 +3531,7 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    { history, publishWhenReady, pause }: CreateAgentRegistrationOptions,
+    { publishWhenReady, stored }: CreateAgentRegistrationOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     config = this.withConvertedOptions(config);
@@ -3497,7 +3561,7 @@ export class AgentManager {
     }
     this.launchSteps.set(resolvedAgentId, "preparing the settings");
     config = await this.withInheritedToolPolicy(config, options.labels);
-    if (history === "keep") this.discardRuntimeState(resolvedAgentId);
+    if (stored) this.discardRuntimeState(resolvedAgentId);
     else await this.deleteAgentState(resolvedAgentId);
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       config,
@@ -3548,15 +3612,14 @@ export class AgentManager {
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     this.launchSteps.set(resolvedAgentId, "registering the session");
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
+      ...toCreatedChatState({ labels: options.labels, internal: config.internal }, stored),
       launchedOptions,
-      labels: config.internal ? options.labels : stampUnseenMainAgentLabel(options.labels),
       metadata: options.metadata,
       initialTitle: options.initialTitle,
       workspaceId: options.workspaceId,
       owner: options.owner,
       background: options.background,
       ...(options.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
-      ...pause,
       launchEnv: options.env ? { ...options.env } : undefined,
       publishWhenReady,
     });
@@ -3781,24 +3844,7 @@ export class AgentManager {
       ...options,
       // Stored loads pass the single in-lane snapshot here; explicit-handle callers may have
       // read metadata and attention before a queued write updated the stored record.
-      ...(record
-        ? {
-            metadata: record.metadata,
-            attention: extractAttention(record),
-            pausedAt: record.pausedAt,
-            pausedBy: record.pausedBy,
-            // Shown until the reopened session reports its own.
-            sessionMetrics: record.sessionMetrics,
-            openQuestions: record.openQuestions,
-            elsewhereQuestions: record.elsewhereQuestions,
-            ownerTodos: record.ownerTodos,
-            ownerTodosDone: record.ownerTodosDone,
-            runResults: record.runResults,
-            hiddenFromAgents: record.hiddenFromAgents,
-            ownerDrafts: record.ownerDrafts,
-            storedRuntimeInfo: record.runtimeInfo,
-          }
-        : {}),
+      ...(record ? toOpenedChatState(record) : {}),
       workspaceId,
       launchEnv,
       persistence:
@@ -4196,14 +4242,17 @@ export class AgentManager {
       },
       raw.storedTitle,
     );
-    // Fork (docs/hidden-chats.md): a provider switch keeps the chat hidden and its drafts.
-    const hiddenSource = existingLive ?? storedRecord;
-    return {
-      ...raw,
-      persistedTitle,
-      hiddenFromAgents: hiddenSource?.hiddenFromAgents,
-      ownerDrafts: hiddenSource?.ownerDrafts,
-    };
+    return { ...raw, persistedTitle };
+  }
+
+  /** The chat's marks as they are now: the owner can change them while the target opens. */
+  private async currentChatMarks(
+    agentId: string,
+    existingLive: ActiveManagedAgent | null,
+  ): Promise<Partial<ChatMarks>> {
+    if (existingLive) return chatMarks(existingLive);
+    const record = await this.registry?.get(agentId);
+    return record ? chatMarks({ ...record, attention: extractAttention(record) }) : {};
   }
 
   private async closeLiveSessionForSwitch(
@@ -4493,6 +4542,7 @@ export class AgentManager {
         storedRecord?.previousSessions,
         source.fromPersistence,
       );
+      const marks = await this.currentChatMarks(agentId, existingLive);
       handedToRegistration = true;
       const switchedAgent = await this.registerSession(targetSession, storedConfig, agentId, {
         launchedOptions,
@@ -4507,8 +4557,7 @@ export class AgentManager {
         lastUserMessageAt: source.lastUserMessageAt,
         initialTitle: source.persistedTitle,
         previousSessions,
-        hiddenFromAgents: source.hiddenFromAgents,
-        ownerDrafts: source.ownerDrafts,
+        ...marks,
         restoring: true,
       });
       this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -4714,16 +4763,8 @@ export class AgentManager {
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
+        ...chatMarks(existing),
         attention: preservedAttention,
-        pausedAt: existing.pausedAt,
-        pausedBy: existing.pausedBy,
-        hiddenFromAgents: existing.hiddenFromAgents,
-        ownerDrafts: existing.ownerDrafts,
-        openQuestions: existing.openQuestions,
-        elsewhereQuestions: existing.elsewhereQuestions,
-        ownerTodos: existing.ownerTodos,
-        ownerTodosDone: existing.ownerTodosDone,
-        runResults: existing.runResults,
         restoring: true,
       }).then((snapshot) => {
         this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);

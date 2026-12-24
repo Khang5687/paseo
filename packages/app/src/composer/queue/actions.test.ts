@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createAgentQueueModel } from "@/agent-queue/model";
 import { startAgentQueueDaemon, type AgentQueueDaemon } from "@/test/agent-queue-daemon";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import type { UserComposerAttachment } from "@/attachments/types";
+import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
 import { cancelQueuedMessage, editQueuedMessage, sendQueuedMessageNow } from "./actions";
 
 const upload = {
@@ -45,7 +47,11 @@ async function queueHolding(
   model.subscribe(() => {});
   await daemon.settle();
 
-  const restored: Array<{ text: string; spoken: boolean; attachments: unknown[] }> = [];
+  const restored: Array<{
+    text: string;
+    spoken: boolean;
+    attachments: UserComposerAttachment[];
+  }> = [];
   let alreadySending = 0;
   return {
     model,
@@ -53,9 +59,9 @@ async function queueHolding(
       daemon.commands().map((command) => `${command.messageId}:${command.activeTurnBehavior}`),
     restored,
     alreadySendingCount: () => alreadySending,
+    commands: () => daemon.commands(),
     composer: {
-      restore: (value: { text: string; spoken: boolean; attachments: unknown[] }) =>
-        restored.push(value),
+      restore: (value: (typeof restored)[number]) => restored.push(value),
       alreadySending: () => {
         alreadySending += 1;
       },
@@ -79,6 +85,48 @@ describe("editQueuedMessage", () => {
     ]);
     expect(queue.alreadySendingCount()).toBe(0);
     expect(queue.model.getSnapshot().items).toEqual([]);
+  });
+
+  it("asks the host to put its run results back as chips; cancel does not", async () => {
+    const edited = await queueHolding(queued);
+    await editQueuedMessage({ model: edited.model, messageId: "a", ...edited.composer });
+    expect(edited.commands()).toMatchObject([{ restoreRunResults: true }]);
+
+    const cancelled = await queueHolding(queued);
+    await cancelQueuedMessage({ model: cancelled.model, messageId: "a", ...cancelled.composer });
+    expect(cancelled.commands()[0]).not.toHaveProperty("restoreRunResults");
+  });
+
+  // Files reach the host ahead of images, so the queued order is not the numbered one.
+  it.each([
+    ["[Image #1] next to [File #2] and [Image #3]", ["Image #1", "File #2", "Image #3"]],
+    ["[File #1] then [Image #2] then [Image #3]", ["File #1", "Image #2", "Image #3"]],
+    ["the first two lost their token, [Image #3]", ["Image #1", "File #2", "Image #3"]],
+    ["only [File #3] kept its token", ["Image #1", "Image #2", "File #3"]],
+  ])("keeps naming its pictures and files: %s", async (text, labels) => {
+    const report = {
+      type: "uploaded_file" as const,
+      id: "report",
+      fileName: "report.pdf",
+      mimeType: "application/pdf",
+      size: 1,
+      path: "/tmp/report.pdf",
+    };
+    const second = { ...upload, id: "upload-2" };
+    const queue = await queueHolding({ ...queued, text, attachments: [report, upload, second] });
+
+    await editQueuedMessage({ model: queue.model, messageId: "a", ...queue.composer });
+
+    // Sent again as it is, every number still names the same upload.
+    const again = splitComposerAttachmentsForSubmit(queue.restored[0]!.attachments);
+    const byLabel = again.attachmentRefs.map(({ label, attachmentIndex }) => {
+      const attachment = again.attachments[attachmentIndex!]!;
+      return [label, "id" in attachment ? attachment.id : null];
+    });
+    const images = [upload.id, second.id];
+    expect(byLabel).toEqual(
+      labels.map((label) => [label, label.startsWith("File") ? report.id : images.shift()]),
+    );
   });
 
   it("gives back a dictated message as its words, still marked as spoken", async () => {
