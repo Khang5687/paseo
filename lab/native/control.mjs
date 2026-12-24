@@ -1366,8 +1366,11 @@ async function caseSession(variant) {
   const tapOn = ({ workspaceId, agentId }) => ({
     extras: `--es google.message_id lab-${Date.now()} --es body '${JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" })}'`,
   });
+  // Many of the two starts whose spread is too wide for a few: no films, they slow the emulator.
+  const isUncertain = process.env.LABEL.includes("uncertain");
   const times = async (part, count, run) => {
     if (process.env.LABEL.includes("archivedonly") && part !== "archived") return;
+    if (isUncertain && part !== "archived" && part !== "host-away") return;
     for (let time = 0; time < count; time += 1) await attempt(variant, part, () => run(time));
   };
   await times("plain", 6, (time) =>
@@ -1408,7 +1411,7 @@ async function caseSession(variant) {
       expect: { ...shows(chat), wanted: ["shown", "news"] },
     });
   });
-  await times("archived", 3, async (time) => {
+  await times("archived", isUncertain ? 8 : 3, async (time) => {
     // Another chat in every session: the host keeps it archived.
     const chat = archivable.pop();
     await goTo(chat);
@@ -1417,7 +1420,7 @@ async function caseSession(variant) {
     if (error) throw new Error(String(error));
     const start = () =>
       startCase(variant, "archived", {
-        film: time === 2,
+        film: time === 2 && !isUncertain,
         expect: {
           ...shows(chat),
           ids: ["workspace-archived-name"],
@@ -1427,7 +1430,7 @@ async function caseSession(variant) {
     await (variant.startsWith("prof") ? sampled(variant, `archived-${time}`, start) : start());
   });
   await goTo(home);
-  await times("host-away", 3, () =>
+  await times("host-away", isUncertain ? 8 : 3, () =>
     startCase(variant, "host-away", {
       isHostAway: true,
       expect: { ...shows(home), wanted: ["shown"] },
