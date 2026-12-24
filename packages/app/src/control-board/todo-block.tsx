@@ -410,7 +410,7 @@ const styles = StyleSheet.create((theme) => ({
     rowGap: 8,
   },
   rowText: {
-    flexGrow: 1,
+    flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 170,
     minWidth: 170,
@@ -451,7 +451,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 12.5,
     fontWeight: "700",
   },
+  // Grows by a hair, like the buttons of `needs-you/owner-todos.tsx`.
   rowKeys: {
+    flexGrow: 1,
     flexDirection: "row",
     flexWrap: "wrap",
     maxWidth: "100%",

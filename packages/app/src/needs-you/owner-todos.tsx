@@ -427,7 +427,7 @@ const styles = StyleSheet.create((theme) => ({
   // The buttons go under the text when it would get less than this beside them. A phone needs the
   // minWidth for it (docs/design.md, "Responsiveness").
   text: {
-    flexGrow: 1,
+    flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 200,
     minWidth: 200,
@@ -477,7 +477,10 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   // Never wider than the row, so with big text the buttons wrap instead of running off the screen.
+  // The 1 to the text's 9999 is a hair of room: at exactly the buttons' width a rounding error in
+  // Yoga puts the last one on a line of its own.
   actions: {
+    flexGrow: 1,
     maxWidth: "100%",
     flexDirection: "row",
     flexWrap: "wrap",
