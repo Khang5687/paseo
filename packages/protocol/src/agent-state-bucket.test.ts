@@ -212,10 +212,12 @@ describe("deriveAgentStateBucket", () => {
     expect(deriveAgentStateBucket({ status: "running", waitingCommandCount: 1 })).toBe("running");
     expect(
       countWaitingCommandTodos([
-        { commands: [{ label: "C35" }] },
+        { commands: [{}] },
         { commands: [] },
         {},
-        { commands: [{ label: "C1" }, { label: "C2" }] },
+        { commands: [{ ranAt: "2026-12-24T00:00:00Z" }, {}] },
+        // Its command ran and its other job is open.
+        { commands: [{ ranAt: "2026-12-24T00:00:00Z" }] },
       ]),
     ).toBe(2);
     expect(countWaitingCommandTodos(undefined)).toBe(0);

@@ -22,7 +22,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
-import { commandSteps, todoSentence, type CommandStep } from "./command-steps";
+import { commandSteps, leadsWithOwnJob, todoSentence, type CommandStep } from "./command-steps";
 import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
@@ -91,9 +91,9 @@ export function daysSinceListed(todo: OwnerTodoRow["todo"]): number {
 
 /**
  * One to-do with its Run buttons, Skip and Done. An item with one command leads with what that
- * command does; one with several lists them as steps under its own words. On Needs you the text
- * opens its chat and names it; in the chat's own "Waiting on you" panel (`inChat`) the chat is
- * already open, so it shows the text alone.
+ * command does; one with several, or with a job of its own beside the command, lists them as steps
+ * under its own words. On Needs you the text opens its chat and names it; in the chat's own "Waiting
+ * on you" panel (`inChat`) the chat is already open, so it shows the text alone.
  */
 export function OwnerTodoRowView({
   row,
@@ -108,7 +108,7 @@ export function OwnerTodoRowView({
   const client = useHostRuntimeClient(row.serverId);
   const [marking, setMarking] = useState(false);
   const steps = useMemo(() => commandSteps(row.todo.commands), [row.todo.commands]);
-  const only = steps.length === 1 ? steps[0] : null;
+  const only = steps.length === 1 && !leadsWithOwnJob(row.todo.text, steps) ? steps[0] : null;
   const titled = only !== null && only.title.kind !== "unknown";
   const sentence = todoSentence(row.todo.text, steps);
   const { serverId, workspaceId, agentId } = row;
@@ -216,7 +216,7 @@ export function OwnerTodoRowView({
             <TodoStepView
               key={step.command.label}
               step={step}
-              number={index + 1}
+              number={steps.length > 1 ? index + 1 : null}
               scope={scope}
               ids={ids}
               todoId={row.todo.id}
@@ -238,17 +238,21 @@ interface StepInput {
   handleOpen: () => void;
 }
 
-/** One of several commands an item names, with its own Run. */
+/** A command under the item's own words, with its own Run. */
 function TodoStepView({
   number,
   ...input
-}: StepInput & { step: CommandStep; number: number }): ReactElement {
+}: StepInput & {
+  step: CommandStep;
+  /** Null when the item names one command. */
+  number: number | null;
+}): ReactElement {
   const { step, scope, ids, todoId } = input;
   const { buttons, card } = useStep(input);
   return (
     <View style={styles.item} testID={`${ids}-step-${todoId}-${step.command.label}`}>
       <View style={styles.step}>
-        <StepMark number={number} ran={step.ran} />
+        {number !== null || step.ran ? <StepMark number={number ?? 1} ran={step.ran} /> : null}
         <View style={[styles.row, styles.stepRow]}>
           <View style={styles.text}>
             <StepTitle step={step} />
@@ -420,12 +424,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
-  // The buttons go under the text when it would get less than this beside them.
+  // The buttons go under the text when it would get less than this beside them. A phone needs the
+  // minWidth for it (docs/design.md, "Responsiveness").
   text: {
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 200,
-    minWidth: 0,
+    minWidth: 200,
     gap: theme.spacing[1],
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],

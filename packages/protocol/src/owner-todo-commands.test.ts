@@ -17,11 +17,52 @@ import {
   appendTodoRunResults,
   cleanRunCommand,
   formatTodoRunMessage,
+  hasJobBesideRun,
   runCommandLabel,
+  splitJobBeforeRun,
   splitTodoRunResults,
   todoRunTail,
   type TodoRunMessage,
 } from "./owner-todo-commands.js";
+
+describe("an item with a job beside its command", () => {
+  it.each([
+    ["send the email, and run C21 (above) to delete the copy", "send the email"],
+    ["unlock the iPad and please run C7", "unlock the iPad"],
+    ["answer Q12; and run C4 and C5", "answer Q12"],
+    ["gửi email cho thầy, và chạy C3", "gửi email cho thầy"],
+  ])("gives the job that comes first: %s", (text, job) => {
+    expect(splitJobBeforeRun(text)?.job).toBe(job);
+    expect(hasJobBesideRun(text)).toBe(true);
+  });
+
+  it.each([
+    "run C19, then restart the phone",
+    "run C19 (above) and then restart the phone",
+    "run C7 and paste the code in this chat",
+    "run C4, C5 and C6, then open the page",
+    "chạy C3 rồi khởi động lại điện thoại",
+  ])("sees the job that comes last: %s", (text) => {
+    expect(splitJobBeforeRun(text)).toBeNull();
+    expect(hasJobBesideRun(text)).toBe(true);
+  });
+
+  it.each([
+    "run C19",
+    "run C5 and C6",
+    "run C4, and run C5",
+    "make the token, then run C4",
+    "run C5 (stops the broker, then starts it again)",
+    "run C5, then I publish the site",
+    "run C5, and the site goes live",
+    "run C5, then Paseo restarts",
+    "run C7 so the iPad gets the app and you can test both pens",
+    "chạy C3 rồi mình đăng bản mới",
+    "pay the invoice",
+  ])("has none once the commands ran: %s", (text) => {
+    expect(hasJobBesideRun(text)).toBe(false);
+  });
+});
 
 const failed = {
   label: "C41",

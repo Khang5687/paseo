@@ -1,5 +1,9 @@
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
-import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
+import {
+  hasJobBesideRun,
+  splitJobBeforeRun,
+  waitingCommandTodos,
+} from "@getpaseo/protocol/owner-todo-commands";
 import type { TFunction } from "i18next";
 import { commandRisk } from "@/code-run/command";
 import { runnableCommands, type RunnableCommand } from "./todo-runs";
@@ -82,9 +86,10 @@ const STEP_WORDS = wordSet(
     "cần chỉ hoặc khi không lại nhớ nếu phải rồi sau trước xong đừng",
 );
 const RUN_COMMAND = /^(?:please\s+)?(?:run|chạy)\s+(C\d+)(?![\p{L}\p{N}])/iu;
-// "in my 08:10 report", "above".
+// "in my 08:10 report", "earlier message", "above".
 const WHERE =
   "(?:see\\s+)?(?:above|below|(?:in|from)\\s+(?:[^\\s(),;]+\\s+){0,4}(?:report|reply|message|answer)|" +
+  "(?:(?:an|my|the)\\s+)?earlier\\s+(?:report|reply|message|answer)|" +
   "(?:ở|bên)\\s+(?:trên|dưới)|trong\\s+(?:báo cáo|tin nhắn)(?:\\s+[\\d:]+)?)";
 const LEADING_WHERE = new RegExp(`^[\\s,]*(?:\\(${WHERE}\\)|${WHERE}(?![\\p{L}\\p{N}]))`, "iu");
 const LEADING_BRACKET = /^[\s,]*\(([^()]*)\)/;
@@ -119,14 +124,14 @@ function withoutReasonAtEnd(text: string): string {
 
 /**
  * What the to-do's own sentence adds to the title of its one command: a step or a condition, as in
- * "run C19, then restart the phone", without the reason it may end with. Null when it is "run C7"
- * with the reason, or where it was written. In doubt it is the whole sentence: hiding a step is
- * worse than saying a thing twice.
+ * "run C19, then restart the phone", without the reason it may end with. Of "send the email, and run
+ * C7" it is the other job. Null when it is "run C7" with the reason, or where it was written. In
+ * doubt it is the whole sentence: hiding a step is worse than saying a thing twice.
  */
-export function addedSentence(
-  text: string,
-  { command, title, needsPassword }: CommandStep,
-): string | null {
+export function addedSentence(text: string, step: CommandStep): string | null {
+  const jobs = splitJobBeforeRun(text);
+  if (jobs) return addedSentence(jobs.run, step) === null ? jobs.job : text;
+  const { command, title, needsPassword } = step;
   const known = new Set([command.label.toLowerCase(), ...wordsOf(command.title ?? "")]);
   const addsNothing = (part: string) =>
     wordsOf(part).every((word) => known.has(word) || FILLER.has(word));
@@ -159,6 +164,14 @@ export function todoSentence(text: string, steps: readonly CommandStep[]): strin
   if (!only || only.title.kind === "unknown") return sentenceCase(text);
   const added = addedSentence(text, only);
   return added === null ? null : sentenceCase(added);
+}
+
+/**
+ * Whether the item's own sentence is a job beside its one command, so the command stands under it as
+ * a step and not over it as the row's title.
+ */
+export function leadsWithOwnJob(text: string, steps: readonly CommandStep[]): boolean {
+  return steps.length === 1 && steps[0].title.kind !== "unknown" && hasJobBesideRun(text);
 }
 
 /** "install the updated broker +2 more": the first name, and how many wait after it. */

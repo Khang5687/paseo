@@ -588,7 +588,7 @@ const styles = StyleSheet.create({
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 200,
-    minWidth: 0,
+    minWidth: 200,
     color: "#c6c6cf",
     fontSize: 14.5,
     lineHeight: 20,

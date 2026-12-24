@@ -199,7 +199,7 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
     flexShrink: 1,
     flexBasis: 220,
-    minWidth: 0,
+    minWidth: 220,
     gap: 3,
   },
   number: {
