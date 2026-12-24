@@ -81,7 +81,8 @@ What the box shows:
 - **Pages** (the review, a project, a script's log, the Mark-up pad) open in the chat's place with a
   Close key. The review has a hold key for the agent's pick on everything you left open.
 - **The keyboard** takes its height from the right side only. The answer box then takes the room it
-  needs and the chat gets the rest.
+  needs and the chat gets the rest. The chat inside stays still (`KeyboardStillRegion`): on its own
+  screen it rides up with the keyboard, and in a box that already shrank it would leave the box.
 
 ## The phone's board
 
@@ -517,11 +518,11 @@ though the views on screen stayed the same. So nothing on the board renders each
 - **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
   platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
 
-This slows the growth and does not end it. On the Android emulator an untouched board gains about 4 MB
-a minute, where it gained 48 to 120 before. That is late collection and no leak: a forced collection
-gave back all of it, 817 MB at the start, 820 MB after 10 minutes and 820 MB after 30 more. Hermes did
-not collect by itself in those 30 minutes, which ended at 947 MB. Where it levels off over hours is not
-measured.
+This slows the growth, and Hermes cleans up late. A forced collection on the Android emulator gave
+back all of it, so it is no leak. Untouched for 200 minutes with the street off, the app went from
+814 MB to 939 MB, its highest. Hermes collected by itself three times in the first 70 minutes, back to
+about 800 MB each time, then memory climbed about 1.1 MB a minute for 130 minutes with no collection.
+The app was still alive.
 Making Hermes collect sooner with a 2 MB buffer per tick did not hold: with the buffer dropped at
 once, memory climbed 67 MB a minute.
 
@@ -579,7 +580,7 @@ on the page record as `screen_board`.
 - The wide board, on an iPad: pick a question and tap "Or your own words": the box and its keys stand
   right above the keyboard, the street is the slice behind the name, and the chat keeps the rest. Tap
   Message and type in the chat's own box: it stays above the keyboard. Turn the iPad: the same chat and
-  the same half answer.
+  the same half answer, and the shade behind the name as wide as the street.
 - Chat beside the question, on a device (a web page cannot show these): tap the chat's message box
   with the soft keyboard up, the box stays visible above it and the question does not jump; tap "Or
   your own words" and type: the question and the whole box show right above the keyboard with no

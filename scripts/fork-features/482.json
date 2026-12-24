@@ -4,7 +4,8 @@
   "tests": [
     "packages/app/src/control-board/chat-side.test.ts",
     "packages/app/src/control-board/wide/layout.test.ts",
-    "packages/app/src/control-board/wide/model.test.ts"
+    "packages/app/src/control-board/wide/model.test.ts",
+    "packages/app/src/keyboard/shift/internal/still.browser.test.tsx"
   ],
   "e2e": [
     "packages/app/e2e/browser/back-forward.spec.ts",
