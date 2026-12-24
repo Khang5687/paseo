@@ -126,14 +126,21 @@ const MANAGER_CHECK: HandoverCheck = {
     { kind: "question", text: "Q12 which icon does the release card get?" },
     { kind: "subagent", text: "Subagent “Windows build” is still running" },
     { kind: "timer", text: "Heartbeat: check the store review every morning" },
-    { kind: "left-to-do", text: "Me: open the upstream PR for the sidebar order" },
+    {
+      kind: "left-to-do",
+      text: "Me: open the upstream PR for the sidebar order once its maintainer answers",
+    },
     { kind: "left-to-do", text: "You: run C4 so the Mac app updates" },
     { kind: "promise", text: "Told Board it hears when the release is out" },
     { kind: "command", text: "C5 was never run" },
   ],
   suggest: [
     { id: "taker-paseo", title: "Paseo manager", why: "Same project" },
-    { id: "taker-board", title: "Home board", why: "Shares words: release, card" },
+    {
+      id: "taker-board",
+      title: "Home board and the task cards on the Omen",
+      why: "Shares words: release, card, sidebar, store, maintainer",
+    },
   ],
 };
 
@@ -160,7 +167,10 @@ async function seedManager(input: { prefix: string; title: string }) {
   }
 }
 
-async function shootBothThemes(page: Page, name: string) {
+async function shootRow(page: Page, name: string) {
+  await expect(page.getByTestId("save-before-archive-save")).toHaveCount(0);
+  // Hover fades a row's badge under its menu button.
+  await page.mouse.move(0, 0);
   for (const colorScheme of ["dark", "light"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.screenshot({
@@ -339,7 +349,7 @@ test.describe("phone width", () => {
       await expect
         .poll(() => fakeAgentHome.calls())
         .toContain(`handover start ${manager.agentId} --to taker-board --no-archive --json`);
-      await shootBothThemes(page, "handover-running-390");
+      await shootRow(page, "handover-running-390");
       await fakeAgentHome.setHandoverStatus(manager.agentId, { stage: "done" });
       await expectWorkspaceAbsentFromSidebar(page, manager.workspaceId);
     } finally {
@@ -371,7 +381,7 @@ test.describe("phone width", () => {
       await expect(page.getByTestId("app-toast-message")).toContainText(
         "was not handed over: Paseo manager did not take Q12. It stays.",
       );
-      await shootBothThemes(page, "handover-failed-390");
+      await shootRow(page, "handover-failed-390");
 
       const item = await openArchiveFromMenu(page, manager.workspaceId);
       await expect(item).not.toContainText("Archive now");
@@ -464,7 +474,7 @@ test.describe("wide screen", () => {
       });
       await tapInSettledSheet(page, "save-before-archive-save");
       await expect(saveBadge(page, manager.workspaceId)).toHaveText("Handing over…");
-      await shootBothThemes(page, "handover-running-1440");
+      await shootRow(page, "handover-running-1440");
 
       // The handover gives the subagent its new parent, then ends.
       await manager.client.updateAgent(subagent.id, {
@@ -477,7 +487,7 @@ test.describe("wide screen", () => {
       await expect(page.getByTestId("app-toast-message")).toContainText(
         "was handed over, but it stays: still working here: Windows build.",
       );
-      await shootBothThemes(page, "handover-kept-1440");
+      await shootRow(page, "handover-kept-1440");
 
       await manager.client.archiveAgent(subagent.id);
       await expectWorkspaceAbsentFromSidebar(page, manager.workspaceId);
