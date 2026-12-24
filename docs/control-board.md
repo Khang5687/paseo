@@ -103,15 +103,14 @@ What the box shows:
 - **A phone on its side** (wider than high, under 500 px high) has no room for side lists. The
   question starts right under one thin row (project, chat, wait timer, Open chat, Next chat), so
   its Take pick shows without scrolling. The counts, gauges, To do, Next up and Running now follow
-  further down the same page. The strip stays at the bottom, thinner and without gauges. The chat
-  beside the question and the Mark up pad keep their own layouts there, since each needs the whole
-  height.
+  further down the same page. The strip stays at the bottom, thin and without gauges. The chat
+  beside the question and the Mark up pad each take the whole height above it.
 - **Lists in the big area.** The review, READY, a project, a to-do's Run card and a script's log
   open in the big area in place of the round, each with a Close key that returns to it. SEND stays
   where it is.
 
 With nothing waiting the big area shows a large clock, the date, the gauges and the running script
-sized up, and the catch-up line; the strip leaves the gauges and script out then.
+sized up, and the catch-up line; the page leaves the gauges and script out then.
 
 ## Chat beside the question
 
@@ -125,7 +124,10 @@ unless one is named.
 - **Phone upright:** the chat fills the screen, the question is a bar at the bottom naming the first
   card still open. Tap it or pull it up to answer; SEND sits under the question there, so once every
   card has its answer the bar says "Answered, tap SEND" (`question-bar.ts`).
-- **Phone on its side:** the question left, the chat right, one line of counts above them.
+- **Phone on its side:** the question left, the chat right, half the width each. The question has
+  the same thin row as alone, less the project and the host, which the chat's own head shows. All
+  picks sits under the last card, and the counts stand in the strip as numbers, in the place of
+  Settings, so the card's keys have the height.
 
 Rules:
 
@@ -144,7 +146,8 @@ Rules:
   the board sent you to, that comes back to the same round. Android's Back does the same there,
   after whatever is open over the chat (a sheet, the sidebar, the explorer) has closed.
 - **Typing an answer beside the chat, on a phone, takes the whole question side.** The question's
-  head, the picks and Next chat step aside until the keyboard closes, and the card scrolls until the
+  head, All picks and Next chat step aside until the keyboard closes (beside the chat on a phone on
+  its side Take pick too, so the box has the row), and the card scrolls until the
   whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under the keyboard. On the
   one-page board nothing steps aside: the page ends at the keyboard and scrolls to the card.
   The boxes set `disableFullscreenUI`: Android else covers a phone on its side with a white typing
@@ -170,7 +173,9 @@ in `model.ts`); projects count by name. Tapping it opens the review, grouped by 
 each answer with Change (focuses that chat, on that question) and Take out (`review.ts`,
 `takeOutAnswer`). Take out saves an empty answer instead of deleting this device's copy, so a host's
 older copy of the same answer can not come back. SEND sends for every chat whatever the review
-shows; after a SEND from the review the round comes back.
+shows. A SEND from the review brings the round back at once, and the answers it took stay on the
+cards until the whole SEND is over (`holdSendingAnswers` in `model.ts`): each message clears this
+device's answers as it goes, so the review would empty and the cards open again in between.
 
 ## READY
 
@@ -445,12 +450,22 @@ in Settings, where Copy puts every number, the device and the layout on one line
 memory for the app's life.
 
 **The page.** `scene/runtime/`: `plan.js` (which building stands on which spot), `art.js` (the
-textures, painted on canvases), `street.js` (the street), `auto.js` and `entry.ts` (the bridge).
+textures, painted on canvases), `street.js` (the street), `glow.js` (the light of halos, beams and
+lamp cones), `auto.js` and `entry.ts` (the bridge).
 `three` is a dev dependency bundled by esbuild into the committed `runtime/html.gen.ts` (about
 650 KB, 180 KB gzipped). After any change in `runtime/`, `stats.ts`, `software-gpu.ts` or
 `street-model.ts`, run `npm run build:scene-runtime --workspace=@getpaseo/app`. On web and
 the desktop app the page is a sandboxed `srcdoc` iframe loaded through `import()`, so it stays out
 of the web entry chunk.
+
+In a fragment shader, round a kind that comes from a corner and clamp what goes into `pow()`: a GPU
+may hand over 1.0000001 for 1, and the bloom turns one "not a number" pixel into a dark square with
+the colour (0, 25, 34).
+
+After a size change the page stretches its last picture at once and draws the new size 140 ms after
+the last change. On a normal GPU nothing goes black (stretched within 16 ms, sharp after 144 to
+192 ms, RTX 3060). A software GPU needs one or two of its own frames first (0.7 to 1.4 s at 2 a
+second), which is what the iPad simulator shows.
 
 ## Keeping your place
 
@@ -553,7 +568,8 @@ on the page record as `screen_board`.
   shows), and the startup cases in `navigation/host-runtime-bootstrap.test.ts`. The street, in
   `scene/`: `street-model.test.ts` (0, 1, 15 and 100 projects against the board's counts, spots,
   seats, signs, what is sent), `street-crew.test.ts` (managers, subagents, drones),
-  `runtime/auto.test.ts` (Auto's moves on made-up devices), `runtime/messages.test.ts` (bad messages
+  `runtime/auto.test.ts` (Auto's moves on made-up devices), `runtime/glow.browser.test.ts` (beams and
+  lamp cones with corner values a hair off), `runtime/messages.test.ts` (bad messages
   from the page are ignored), `stats.test.ts` (fps, 1 % low, the screen's rate under a cap, touch
   p95), `host-model.test.ts` (warm and cold entries, a page that dies mid-entry or too often),
   `readout.test.ts` (the copied line).
