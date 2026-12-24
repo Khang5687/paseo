@@ -130,6 +130,7 @@ import {
   useSettingsRouteEntry,
 } from "@/navigation/settings-presentation";
 import { AppRootStack } from "@/navigation/root-stack";
+import { PagesAhead } from "@/navigation/pages-ahead";
 import { VisitHistoryHost } from "@/navigation/visit-history/host";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
@@ -1005,6 +1006,7 @@ function AppShell() {
           <AppContainer chromeEnabled={shouldShowAppChrome}>
             <WorkspaceRouteNavigationBridge />
             <RootStack />
+            <PagesAhead />
           </AppContainer>
         </HorizontalScrollProvider>
       </MobilePanelsProvider>
