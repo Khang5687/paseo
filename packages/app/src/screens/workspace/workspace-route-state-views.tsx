@@ -48,6 +48,7 @@ export function renderWorkspaceRouteGate(input: {
   isRouteFocused: boolean;
   actions: WorkspaceRouteStateActions;
 }): ReactElement {
+  (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`gate-${input.state.kind}`);
   switch (input.state.kind) {
     case "loading":
       return <WorkspaceLoading waitingFor={input.state.waitingFor} />;
