@@ -48,7 +48,8 @@ test("rule: Keep mine replaces only a version he was shown", async () => {
   await assertProperty(
     asyncProperty(
       array(constantFrom("type", "agent writes", "autosave", "look", "keep mine"), {
-        maxLength: 14,
+        maxLength: 24,
+        size: "max",
       }),
       async (steps) => {
         const { session, model, clock, disk } = await openEditor("start\n");
@@ -78,6 +79,7 @@ test("rule: Keep mine replaces only a version he was shown", async () => {
         model.dispose({ flush: false });
       },
     ),
+    { numRuns: 300 },
   );
 });
 
@@ -86,6 +88,7 @@ test("rule: closing keeps every word he typed, or says that some are not saved",
     asyncProperty(
       array(constantFrom("type", "autosave", "agent writes", "disk full", "delete", "wait"), {
         maxLength: 10,
+        size: "max",
       }),
       async (steps) => {
         const { session, model, clock, disk } = await openEditor("start\n");
@@ -109,7 +112,7 @@ test("rule: closing keeps every word he typed, or says that some are not saved",
 test("rule: a file deleted while open can always be saved again with his words in it", async () => {
   await assertProperty(
     asyncProperty(
-      array(constantFrom("type", "delete", "save again", "wait"), { maxLength: 10 }),
+      array(constantFrom("type", "delete", "save again", "wait"), { maxLength: 10, size: "max" }),
       async (steps) => {
         const { session, model, disk } = await openEditor("start\n");
         for (const [index, step] of steps.entries()) {

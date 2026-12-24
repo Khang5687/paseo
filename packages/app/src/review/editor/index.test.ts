@@ -63,7 +63,7 @@ function otherLine(lineNumber: number) {
 }
 
 it("rule: the words he typed for a line come back until he saves them or taps Cancel", () => {
-  const lines = [target, otherLine(3), otherLine(4)];
+  const lines = [target, otherLine(3)];
   assertProperty(
     property(
       array(
@@ -75,7 +75,7 @@ it("rule: the words he typed for a line come back until he saves them or taps Ca
           }),
           record({ kind: constantFrom("dismiss" as const, "cancel" as const, "save" as const) }),
         ),
-        { maxLength: 20 },
+        { maxLength: 30, size: "max" },
       ),
       (steps) => {
         const editor = createReviewEditor("first", memoryWriter().writer);

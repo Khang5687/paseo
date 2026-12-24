@@ -317,6 +317,7 @@ it("rule: closing a file saves the words in it, and asks only when they could no
       array(fileRecord({ typed: boolean(), saves: boolean() }), { minLength: 1, maxLength: 4 }),
       constantFrom("one by one", "together"),
       async (files, how) => {
+        useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
         const { closeTab, closeTabs, dialog } = setup();
         open({ kind: "file", path: "src/stays.ts" });
         const stays = openTabIds();

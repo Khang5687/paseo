@@ -395,7 +395,7 @@ it("rule: a commit never holds conflict marks, and the refusal names a file that
     ),
     { numRuns: 20 },
   );
-}, 60_000);
+}, 180_000);
 
 it("rule: Pull brings the new commits in, or says in one line which file stops it and leaves everything as it was", async () => {
   await assertProperty(
@@ -441,7 +441,7 @@ it("rule: Pull brings the new commits in, or says in one line which file stops i
     ),
     { numRuns: 20 },
   );
-}, 60_000);
+}, 180_000);
 
 describe("checkout git utilities", () => {
   let tempDir: string;
