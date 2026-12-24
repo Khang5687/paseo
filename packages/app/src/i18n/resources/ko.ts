@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1194,7 +1195,6 @@ export const ko: TranslationResources = {
       confirmations: {
         close: "닫기",
         cancel: "취소",
-        archive: "보관",
         unsavedTitle: "저장되지 않은 변경사항",
         unsavedMessage: "이 탭에는 저장되지 않은 변경사항이 있습니다. 닫으면 초안이 삭제됩니다.",
         closeWithoutSaving: "저장하지 않고 닫기",
@@ -1203,9 +1203,6 @@ export const ko: TranslationResources = {
           "탭 {{count}}개에 저장되지 않은 변경 사항이 있습니다. 탭을 닫으면 해당 초안이 삭제됩니다.",
         closeTerminalTitle: "터미널을 닫을까요?",
         closeTerminalMessage: "이 터미널에서 실행 중인 프로세스가 즉시 중지됩니다.",
-        archiveRunningAgentTitle: "실행 중인 에이전트를 보관할까요?",
-        archiveRunningAgentMessage:
-          "이 에이전트는 아직 실행 중입니다. 보관하면 에이전트가 중지되고 탭이 닫힙니다.",
         closeTabsLeftTitle: "왼쪽 탭을 닫을까요?",
         closeTabsRightTitle: "오른쪽 탭을 닫을까요?",
         closeOtherTabsTitle: "다른 탭을 닫을까요?",
@@ -3095,7 +3092,6 @@ export const ko: TranslationResources = {
   },
   rewind: {
     tooltip: "이 메시지로 되감기",
-    warning: "이 작업은 되돌릴 수 없습니다",
     actions: {
       conversation: "대화 되감기",
       files: "파일 되감기",
@@ -4193,6 +4189,30 @@ export const ko: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "한도 1%로 쓸 수 있는 금액",
+      ranges: {
+        "6h": "6시간",
+        "24h": "24시간",
+        "7d": "7일",
+      },
+      more: "이전 7일보다 {{percent}}% 많음",
+      less: "이전 7일보다 {{percent}}% 적음",
+      same: "이전 7일과 같음",
+      noChange: "이전 7일과 비교하기에는 데이터가 적습니다",
+      perPoint: "1%당 $",
+      agents: "실행 중인 에이전트",
+      spent: "사용 금액",
+      used: "사용한 한도",
+      left: "남은 한도",
+      steps_one: "{{count}}단계",
+      steps_other: "{{count}}단계",
+      tapHint: "막대를 탭하세요",
+      empty: "이 기간에 한도가 1%도 오르지 않았습니다.",
+      unrecorded: "일부 사용량이 기록되지 않았습니다",
+      note: "주간 한도입니다. 로그인이 여러 개면 사용량은 합계, 남은 양은 평균입니다. {{plan}} 앱이나 다른 사람처럼 이 기기들 밖에서 같은 로그인을 쓰면 막대가 낮아집니다.",
+      needsUpdate: "한도 1%로 쓸 수 있는 금액을 보려면 {{host}}의 Paseo를 업데이트하세요.",
+    },
     title: "에이전트 사용량",
     tabs: {
       agents: "에이전트",
@@ -5491,7 +5511,7 @@ export const ko: TranslationResources = {
         unavailable: "에이전트를 관리하려면 이 호스트에 연결하세요",
         resumeOnStartup: {
           title: "재시작 후 에이전트 재개",
-          info: "호스트가 중지될 때 작업 중이던 에이전트를 다시 열고 재개 메시지를 보냅니다. 정상 재시작과 비정상 종료 후 모두 적용됩니다.",
+          info: "호스트가 중지될 때 작업 중이던 에이전트를 다시 열고 재개 메시지를 보냅니다. 정상 재시작과 비정상 종료 후 모두 적용됩니다.\n\n기본으로 켜져 있습니다. 끄면 메시지를 보낼 때까지 해당 에이전트는 멈춰 있습니다.",
           hint: "중단된 작업을 자동으로 계속합니다.",
           prompt: "재개 메시지",
           edit: "편집",
@@ -5621,8 +5641,6 @@ export const ko: TranslationResources = {
           hint: "데몬 프로세스를 재시작합니다. 앱이 자동으로 다시 연결됩니다",
           confirm: "재시작",
           confirmTitle: "{{name}} 재시작",
-          confirmMessage:
-            "데몬을 재시작합니다. 데몬에서 실행 중인 에이전트는 계속 동작하며 앱이 자동으로 다시 연결됩니다.",
           restarting: "재시작 중...",
           unableToReconnectTitle: "다시 연결할 수 없습니다",
           unableToReconnectMessage:
@@ -5638,8 +5656,6 @@ export const ko: TranslationResources = {
             "재시작 요청을 보내지 못했습니다. Paseo가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
           closeTerminals: "재시작하고 터미널 닫기",
           closeTerminalsHint: "재시작하면서 이 호스트의 모든 터미널도 닫습니다.",
-          closeTerminalsConfirmMessage:
-            "데몬을 재시작하고 모든 터미널을 닫습니다. 터미널에서 실행 중인 프로그램은 종료됩니다. 앱은 자동으로 다시 연결됩니다.",
           dialogFailedMessage: "재시작 확인 대화 상자를 열 수 없습니다.",
         },
         update: {
@@ -5649,8 +5665,7 @@ export const ko: TranslationResources = {
           hint: "데몬을 최신 버전으로 업데이트하고 다시 시작하세요.",
           confirm: "업데이트",
           confirmTitle: "{{name}} 업데이트",
-          confirmMessage:
-            "그러면 데몬이 최신 버전으로 업데이트되고 다시 시작됩니다. 실행 중인 에이전트가 잠시 중단됩니다.",
+          confirmMessage: "그러면 데몬이 최신 버전으로 업데이트되고 다시 시작됩니다.",
           updating: "업데이트 중...",
           phaseStarting: "업데이트 준비 중...",
           phaseDownloading: "패키지 다운로드 중...",
@@ -5985,4 +6000,5 @@ export const ko: TranslationResources = {
     retry: "다시 시도",
   },
   mcpServer: mcpServer.ko,
+  consequences: consequences.ko,
 };
