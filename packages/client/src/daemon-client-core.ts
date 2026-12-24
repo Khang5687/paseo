@@ -198,6 +198,7 @@ import type {
   VoiceArrival,
   VoiceNavigateFindChatsResponsePayload,
   VoiceAttachMediaResponsePayload,
+  WorkspaceArchiveHandoverChoice,
   WorkspaceOpenWorkChat,
   AccessAccountAvatarGetResponse,
   AccessAccountAvatarSetResponse,
@@ -5876,13 +5877,22 @@ export class DaemonClientCore {
   /**
    * Has the host save each workspace's chats, then archive it; returns once the saves started.
    * The workspace's `archiveSave` shows the progress. Needs `features.saveBeforeArchive`.
+   * The main agents in `handovers` (from the open work's `handover`) are handed over instead.
    */
-  async saveAndArchiveWorkspaces(workspaceIds: string[], requestId?: string): Promise<string[]> {
+  async saveAndArchiveWorkspaces(
+    workspaceIds: string[],
+    handovers?: WorkspaceArchiveHandoverChoice[],
+    requestId?: string,
+  ): Promise<string[]> {
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"workspace.archive.save_and_archive.response">(
         {
           requestId,
-          message: { type: "workspace.archive.save_and_archive.request", workspaceIds },
+          message: {
+            type: "workspace.archive.save_and_archive.request",
+            workspaceIds,
+            ...(handovers?.length ? { handovers } : {}),
+          },
         },
       );
     if (payload.error) throw new Error(payload.error);
