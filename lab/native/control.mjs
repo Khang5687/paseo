@@ -1,6 +1,6 @@
 // Lab only. control.mjs <out> <rounds> <variant...>: drives the app on the emulator through driver.js and prints a table.
 import { execFileSync, spawn } from "node:child_process";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -101,7 +101,25 @@ async function launch({ extras = "", isHostAway = false } = {}) {
   if (!helloAt) throw new Error("the app never said hello");
   return { start, helloAt, cold };
 }
+/** Processor time of the machine the emulator runs on, in ms: by program, and what others took from it. */
+function machine() {
+  const [, , , , idle, , , , steal] = readFileSync("/proc/stat", "utf8").split("\n")[0].split(/\s+/);
+  const used = { idle: Number(idle) * 10, steal: Number(steal) * 10 };
+  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    let line;
+    try {
+      line = readFileSync(`/proc/${pid}/stat`, "utf8");
+    } catch {
+      continue; // it ended meanwhile
+    }
+    const match = /^\d+ \((.*)\) (.*)$/s.exec(line);
+    const fields = match[2].split(" ");
+    used[match[1]] = (used[match[1]] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
+  }
+  return used;
+}
 async function measured(variant, part, args) {
+  const machineBefore = machine();
   const before = threads();
   const sample = await ask("measure", args);
   const after = threads();
@@ -111,7 +129,12 @@ async function measured(variant, part, args) {
       .filter(([, ms]) => ms >= 30)
       .sort((a, b) => b[1] - a[1]),
   );
-  record(variant, part, { ...sample, cpu });
+  const host = Object.fromEntries(
+    Object.entries(machine())
+      .map(([name, ms]) => [name, ms - (machineBefore[name] ?? 0)])
+      .filter(([name, ms]) => ms >= 30 || name === "steal"),
+  );
+  record(variant, part, { ...sample, cpu, host });
   return sample;
 }
 async function attempt(variant, part, run) {
@@ -935,8 +958,10 @@ async function session(variant, count) {
     if (!back.workspaceId) throw new Error(`no row to go back to among ${rows.length}`);
     await ask("press", opening(back.workspaceId));
     await sleep(6000);
-    for (let delay = 0; delay <= 4000; delay += 400)
-      for (let time = 0; time < 2; time += 1)
+    // "built": only once what is kept ready is there, many times.
+    const isBuilt = process.env.LABEL.includes("built");
+    for (let delay = isBuilt ? 2600 : 0; delay <= (isBuilt ? 2600 : 4000); delay += 400)
+      for (let time = 0; time < (isBuilt ? 16 : 2); time += 1)
         await attempt(variant, `when-${delay}`, async () => {
           await ask("go", { serverId, workspaceId: big.workspaceId });
           await sleep(delay);

@@ -9,7 +9,10 @@ yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image" > 
 export ANDROID_AVD_HOME=/tmp/avd
 mkdir -p "$ANDROID_AVD_HOME"
 echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n lab -k "$image" -d pixel_7 > /dev/null
-emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 \
+# "tight": one core less, so that work beside a tap always costs the tap.
+cores=3
+[[ $LABEL == *tight* ]] && cores=2
+emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores $cores \
   > "$out/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
 adb root; sleep 3; adb wait-for-device
