@@ -2594,9 +2594,9 @@ export class Session {
     return metadata;
   }
 
-  /** The client id this session's app said hello with. For a file send it is the device id. */
+  /** The id this session's app is listed under in the file device registry. */
   public getDeviceId(): string {
-    return this.clientId;
+    return this.fileSendSession?.deviceId() ?? this.clientId;
   }
 
   public getClientActivity(source = this.delivery.currentSource): ClientActivity | null {

@@ -406,6 +406,24 @@ describe("recordTodoRun", () => {
     expect(last?.todos).toEqual([]);
   });
 
+  it("ticks only the command of an item with another job, which stays until Done", async () => {
+    // The owner's own item (2026-12-24).
+    const reply = [
+      "C21: `echo deleted` deletes the spare copy of your school sign-in",
+      "Left to do:",
+      "- **You:** send the code-link email to Dr. Dwight from Outlook Drafts, and run C21 (earlier message) to delete the spare copy of your school sign-in.",
+    ].join("\n");
+    const todos = (await apply(reply)) ?? [];
+    expect(waitingCommandTodos(todos)).toHaveLength(1);
+    const run = { todoId: todos[0].id, label: "C21", exitCode: 0, runId: "a", at: LATER };
+    const result = recordTodoRun(todos, [], run);
+    expect(result?.kind).toBe("step");
+    expect(result?.todos[0].commands?.[0].ranAt).toBe(LATER);
+    // The chat waits on no command any more, also after a reply that lists the item again.
+    expect(waitingCommandTodos(result?.todos)).toEqual([]);
+    expect(waitingCommandTodos(await apply(reply, { previous: result?.todos }))).toEqual([]);
+  });
+
   it("turns old 7 days after the last reply that listed it, and comes back when listed", async () => {
     const DAY = 24 * 60 * 60 * 1000;
     const first = (await apply(RUN_REPLY)) ?? [];

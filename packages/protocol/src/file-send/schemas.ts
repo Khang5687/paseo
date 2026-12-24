@@ -5,7 +5,7 @@ import { z } from "zod";
 // on `server_info.features.sendToDevice`.
 
 /**
- * A device that can be sent to. `deviceId` is the client id the app says hello with.
+ * A device that can be sent to. `deviceId` is the id the app keeps for its install.
  * `kind` is `phone`, `desktop` or `web`; it is open so a later kind does not break old apps.
  */
 export const FileDeviceSchema = z.object({
@@ -23,6 +23,9 @@ export const FileDevicesRegisterRequestSchema = z.object({
   requestId: z.string(),
   name: z.string(),
   kind: z.string(),
+  // The id the app keeps in its own storage. The client id in hello cannot stand in for it: a
+  // connection routed through another host arrives with a new client id every time.
+  installId: z.string().optional(),
   pushToken: z.string().optional(),
 });
 
