@@ -7,9 +7,14 @@ import { describe, expect, test } from "vitest";
 
 // A real supervisor with scripted workers. Each worker generation logs what it sees to an
 // events file; `cleanupTerminals` logs "cleanup". The order of events is the contract: a kill
-// intent cleans up before the next worker starts, a keep intent or a crash never cleans up.
+// intent cleans up before the next worker starts, a keep intent, a crash or a daemon that never
+// was ready never cleans up.
 
-async function runSupervisorWith(workerScript: string, timeoutMs = 8_000) {
+async function runSupervisorWith(
+  workerScript: string,
+  timeoutMs = 8_000,
+  { onWorkerReady = "undefined" } = {},
+) {
   const home = await mkdtemp(path.join(tmpdir(), "paseo-terminal-cleanup-"));
   const workerPath = path.join(home, "worker.mjs");
   const runnerPath = path.join(home, "runner.mjs");
@@ -36,6 +41,7 @@ async function runSupervisorWith(workerScript: string, timeoutMs = 8_000) {
     runSupervisor({
       name: "TerminalCleanupTest", startupMessage: "starting", restartOnCrash: true,
       resolveWorkerEntry: () => ${JSON.stringify(workerPath)}, workerArgs: [], workerExecArgv: [],
+      onWorkerReady: ${onWorkerReady},
       cleanupTerminals: async () => {
         appendFileSync(${JSON.stringify(eventsPath)}, JSON.stringify("cleanup") + "\\n");
       },
@@ -161,6 +167,54 @@ describe("supervisor terminal cleanup", () => {
       { started: 1 },
       { started: 2 },
       { graceful: 2, keepTerminals: true },
+    ]);
+  });
+
+  test("a daemon that fails before it is ready keeps terminals", async () => {
+    const result = await runSupervisorWith(`process.exit(1);`);
+    expect(result.code, result.output).toBe(1);
+    expect(result.events).toEqual([{ started: 1 }]);
+  });
+
+  test("a crash whose replacement never gets ready keeps terminals", async () => {
+    const result = await runSupervisorWith(`
+      if (generation === 2) process.exit(1);
+      process.send({ type: "paseo:ready", listen: "endpoint", serverId: "srv" }, () => process.exit(1));
+    `);
+    expect(result.code, result.output).toBe(1);
+    expect(result.events).toEqual([{ started: 1 }, { started: 2 }]);
+  });
+
+  test("a daemon that cannot publish its endpoint keeps terminals", async () => {
+    const result = await runSupervisorWith(scriptedWorker(""), undefined, {
+      onWorkerReady: `async () => { throw new Error("disk full"); }`,
+    });
+    expect(result.code, result.output).toBe(1);
+    expect(result.events).toEqual([{ started: 1 }, { graceful: 1, keepTerminals: true }]);
+  });
+
+  test("a daemon that is stopped before it was ready keeps terminals", async () => {
+    const result = await runSupervisorWith(`
+      process.on("message", (message) => {
+        if (message.type !== "paseo:graceful-shutdown") return;
+        record({ graceful: generation, keepTerminals: message.keepTerminals });
+        process.exit(0);
+      });
+      process.kill(process.ppid, "SIGTERM");
+    `);
+    expect(result.code, result.output).toBe(0);
+    expect(result.events).toEqual([{ started: 1 }, { graceful: 1, keepTerminals: true }]);
+  });
+
+  test("SIGTERM to a daemon that was ready cleans up", async () => {
+    const result = await runSupervisorWith(scriptedWorker(""), undefined, {
+      onWorkerReady: `async () => { process.kill(process.pid, "SIGTERM"); }`,
+    });
+    expect(result.code, result.output).toBe(0);
+    expect(result.events).toEqual([
+      { started: 1 },
+      { graceful: 1, keepTerminals: false },
+      "cleanup",
     ]);
   });
 
