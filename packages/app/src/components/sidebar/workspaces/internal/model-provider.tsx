@@ -13,6 +13,7 @@ import React, {
 import { QueryClientContext, type QueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { useSidebarRowItems } from "@/components/sidebar/display-preferences/model";
+import { lastOpenWorkspaceKeys } from "@/components/sidebar/project-last-chat";
 import { usePublishProjectOrderKeys } from "@/components/sidebar/project-order";
 import { resolveQuietKeep, splitQuietProjects } from "@/components/sidebar/quiet-projects";
 import { sortProjectsByUrgency } from "@/components/sidebar/urgent-sort";
@@ -53,6 +54,7 @@ import type { ShortcutBadgeTarget } from "@/keyboard/shortcut-badges";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSidebarCollapsedSectionsStore } from "@/stores/sidebar-collapsed-sections-store";
+import { useSidebarLastChatStore } from "@/stores/sidebar-last-chat-store";
 import { useSidebarOrderStore } from "@/stores/sidebar-order-store";
 import { useSidebarQuietFoldStore } from "@/stores/sidebar-quiet-fold-store";
 import {
@@ -951,6 +953,17 @@ function SidebarVisualProducerCore({
     [data.listQuietCount, data.quietOpen],
   );
 
+  const lastChatByProject = useSidebarLastChatStore((state) => state.byProject);
+  const lastOpenKeys = useMemo(
+    () =>
+      lastOpenWorkspaceKeys({
+        byProject: lastChatByProject,
+        projectViewKeys: data.filteredProjects.map((project) => project.viewKey),
+        groupedByProject: data.groupMode === "project",
+      }),
+    [data.filteredProjects, data.groupMode, lastChatByProject],
+  );
+
   const projection = useMemo(
     () =>
       buildSidebarProjection(
@@ -983,6 +996,7 @@ function SidebarVisualProducerCore({
           isInitialLoad: data.list.isInitialLoad,
           projectNameHints: data.projectNameHints,
           quietFold,
+          lastOpenKeys,
         },
         stores.visualStore.getSnapshot().projection,
       ),
@@ -1011,6 +1025,7 @@ function SidebarVisualProducerCore({
       effectiveExpanded,
       hasActiveFilter,
       icons,
+      lastOpenKeys,
       pinning,
       quietFold,
       sidebarFilterEmpty,

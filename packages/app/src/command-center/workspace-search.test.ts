@@ -1,6 +1,8 @@
+import { assert as assertProperty, constantFrom, property, tuple, uniqueArray } from "fast-check";
 import { describe, expect, it } from "vitest";
+import type { ProjectSummary } from "@/utils/projects";
 import type { CommandCenterWorkspaceAgent, CommandCenterWorkspaceResult } from "./results";
-import { createWorkspaceRanker } from "./workspace-search";
+import { createWorkspaceRanker, projectLabelsForSearch } from "./workspace-search";
 
 function workspace(input: {
   id: string;
@@ -33,6 +35,43 @@ function workspace(input: {
 function agent(id: string, title: string): CommandCenterWorkspaceAgent {
   return { id, title, provider: "mock" };
 }
+
+function folder(path: string) {
+  const name = path.split("/").at(-1)!;
+  return {
+    viewKey: path,
+    projectName: name,
+    hosts: [{ repoRoot: path }] as unknown as ProjectSummary["hosts"],
+  };
+}
+
+const folderPaths = uniqueArray(
+  tuple(
+    constantFrom("one", "two", "work"),
+    constantFrom("a", "b"),
+    constantFrom("site", "shop"),
+  ).map((parts) => `/${parts.join("/")}`),
+  { minLength: 1, maxLength: 8 },
+);
+
+it("rule: in search, chats of two folders with the same name can be told apart", () => {
+  assertProperty(
+    property(folderPaths, (paths) => {
+      const labels = projectLabelsForSearch(paths.map(folder));
+      expect(new Set(labels.values()).size).toBe(paths.length);
+      for (const path of paths) expect(labels.get(path)).toMatch(/^(site|shop)/);
+    }),
+  );
+});
+
+it("names two find-chat-site folders as the sidebar does, and leaves a lone name alone", () => {
+  const paths = ["/work/find-chat-one/find-chat-site", "/work/two/find-chat-site", "/work/shop"];
+  expect([...projectLabelsForSearch(paths.map(folder)).values()]).toEqual([
+    "find-chat-site · find-chat-one",
+    "find-chat-site · two",
+    "shop",
+  ]);
+});
 
 /** The device's visit order for workspaces that `workspace()` made, most recent first. */
 function visits(visitedIds: readonly string[]) {

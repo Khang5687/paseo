@@ -912,6 +912,18 @@ export const fr: TranslationResources = {
         unavailableTitle: "Espace de travail indisponible",
         checkFailedTitle: "Impossible de vérifier l’espace de travail",
       },
+      deadLink: {
+        unknownHostTitle: "Impossible d'ouvrir ce lien",
+        unknownHost:
+          "Il mène à un ordinateur que cet appareil ne connaît pas. Ajoutez d'abord cet ordinateur dans les réglages.",
+        agentNotFoundTitle: "Discussion introuvable",
+        agentNotFound:
+          "Le lien est ancien ou tronqué. Cherchez la discussion dans la barre latérale ou la recherche.",
+        brokenWorkspace:
+          "Le lien est tronqué ou incorrect. Cherchez la discussion dans la barre latérale ou la recherche.",
+        unknownPageTitle: "Page introuvable",
+        unknownPage: "Paseo n'a aucune page à cette adresse.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "Scripts de l’espace de travail",

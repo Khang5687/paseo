@@ -903,6 +903,17 @@ export const en = {
         unavailableTitle: "Workspace unavailable",
         checkFailedTitle: "Couldn't check workspace",
       },
+      deadLink: {
+        unknownHostTitle: "Can't open this link",
+        unknownHost:
+          "It goes to a computer this device does not have. Add that computer in Settings first.",
+        agentNotFoundTitle: "Chat not found",
+        agentNotFound: "The link is old or cut off. Look for the chat in the sidebar or in Search.",
+        brokenWorkspace:
+          "The link is cut off or wrong. Look for the chat in the sidebar or in Search.",
+        unknownPageTitle: "Page not found",
+        unknownPage: "Paseo has no page at this link.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "Workspace scripts",

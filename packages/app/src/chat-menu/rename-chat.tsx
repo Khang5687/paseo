@@ -5,9 +5,13 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { AdaptiveRenameModal } from "@/components/rename-modal";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { isOnlyRootAgent } from "@/subagents/thread-children";
 import type { ChatMenuChat } from "./chat-menu-items";
 
-/** Renames one agent and refreshes the lists that show its name. */
+/**
+ * Renames one agent and refreshes the lists that show its name. A workspace with only this chat
+ * takes the name too: its sidebar row and the title at the top show the workspace's name.
+ */
 export async function renameAgent(input: {
   client: DaemonClient;
   queryClient: QueryClient;
@@ -15,7 +19,17 @@ export async function renameAgent(input: {
   agentId: string;
   name: string;
 }): Promise<void> {
-  await input.client.updateAgent(input.agentId, { name: input.name.trim() });
+  const name = input.name.trim();
+  await input.client.updateAgent(input.agentId, { name });
+  const session = useSessionStore.getState().sessions[input.serverId];
+  const workspaceId = session?.agents.get(input.agentId)?.workspaceId;
+  if (
+    name &&
+    workspaceId &&
+    isOnlyRootAgent(session.threadAgents.get(workspaceId), input.agentId)
+  ) {
+    await input.client.setWorkspaceTitle(workspaceId, name);
+  }
   void input.queryClient.invalidateQueries({ queryKey: ["sidebarAgentsList", input.serverId] });
   void input.queryClient.invalidateQueries({ queryKey: ["allAgents", input.serverId] });
 }
@@ -28,7 +42,8 @@ export interface ChatRename {
 }
 
 /**
- * The chat menu's Rename: renames the chat itself, not its workspace. The chat is read when
+ * The chat menu's Rename: renames the chat, and its row when the row holds only this chat. A row
+ * with more chats keeps its name, which "Rename workspace" changes. The chat is read when
  * Rename is pressed, so a sidebar row does not watch its thread's agents to offer it.
  */
 export function useChatRename(resolveChat: () => ChatMenuChat | null, testID: string): ChatRename {

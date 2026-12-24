@@ -78,7 +78,7 @@ import {
   getWorktreeSupportForHostProject,
   hostProjectFromRoute,
   hostProjectFromWorkspace,
-  resolveHostProjectCandidate,
+  resolveRouteProject,
   useHostProjects,
   type HostProjectListItem,
 } from "@/projects/host-projects";
@@ -827,6 +827,7 @@ interface NewWorkspaceInitialContextState {
   openHostPicker: () => void;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
+  routeProjectMissing: boolean;
   routeProjectContextViewKey: string | null;
   lastActiveProject: HostProjectListItem | null;
 }
@@ -841,26 +842,20 @@ function useNewWorkspaceInitialContext({
   const allServerIds = useMemo(() => allHosts.map((h) => h.serverId), [allHosts]);
   const projects = useHostProjects(allServerIds);
   const routeDisplayName = displayNameProp?.trim() ?? "";
-  const routePlacement = useMemo(
-    () =>
-      hostProjectFromRoute({
-        serverId,
-        projectId,
-        displayName: routeDisplayName,
-        sourceDirectory: sourceDirectoryProp,
-      }),
+  const route = useMemo(
+    () => ({
+      serverId,
+      projectId,
+      displayName: routeDisplayName,
+      sourceDirectory: sourceDirectoryProp,
+    }),
     [projectId, routeDisplayName, serverId, sourceDirectoryProp],
   );
-  const routeProject = useMemo(() => {
-    if (!routePlacement) return null;
-    return (
-      resolveHostProjectCandidate({
-        candidate: routePlacement,
-        projects,
-        serverId,
-      }) ?? routePlacement
-    );
-  }, [projects, routePlacement, serverId]);
+  const routePlacement = useMemo(() => hostProjectFromRoute(route), [route]);
+  const { project: routeProject, missing: routeProjectMissing } = useMemo(
+    () => resolveRouteProject({ route, projects }),
+    [projects, route],
+  );
   const lastWorkspaceSelection = useLastWorkspaceSelection();
   const lastWorkspaceServerId = useMemo(
     () =>
@@ -904,6 +899,7 @@ function useNewWorkspaceInitialContext({
     openHostPicker,
     projects,
     routeProject,
+    routeProjectMissing,
     routeProjectContextViewKey: routePlacement?.viewKey ?? null,
     lastActiveProject,
   };
@@ -938,6 +934,7 @@ export function NewWorkspaceScreen({
     openHostPicker,
     projects,
     routeProject,
+    routeProjectMissing,
     routeProjectContextViewKey,
     lastActiveProject,
   } = useNewWorkspaceInitialContext({
@@ -1069,6 +1066,7 @@ export function NewWorkspaceScreen({
     selectedServerId,
     projects,
     routeProject,
+    routeProjectMissing,
     routeProjectContextViewKey,
     lastActiveProject,
     allowAllProjects: supportsWorkspaceMultiplicity,

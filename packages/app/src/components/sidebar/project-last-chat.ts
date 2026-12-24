@@ -39,3 +39,21 @@ export function resolveProjectLastChat(
     ? { serverId: remembered.serverId, workspaceId: remembered.workspaceId }
     : null;
 }
+
+/**
+ * Workspace keys of the chats last open in the projects shown. Grouped by project, each group keeps
+ * its own; grouped any other way, only the one project picked with a chip has a "last open" row.
+ */
+export function lastOpenWorkspaceKeys(input: {
+  byProject: Readonly<Record<string, ProjectLastChat>>;
+  projectViewKeys: readonly string[];
+  groupedByProject: boolean;
+}): ReadonlySet<string> {
+  const keys = new Set<string>();
+  if (!input.groupedByProject && input.projectViewKeys.length !== 1) return keys;
+  for (const viewKey of input.projectViewKeys) {
+    const chat = input.byProject[viewKey];
+    if (chat) keys.add(`${chat.serverId}:${chat.workspaceId}`);
+  }
+  return keys;
+}

@@ -13,9 +13,21 @@ import { NestableScrollContainer } from "react-native-draggable-flatlist";
 import { StyleSheet } from "react-native-unistyles";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { SidebarToastClearance } from "@/components/sidebar/sidebar-toast-region";
+import { useRevealInScroll } from "@/components/sidebar/use-reveal-in-scroll";
 import { isNative } from "@/constants/platform";
 
 const RevealContext = createContext<((block: View) => Promise<void>) | null>(null);
+
+/**
+ * Brings the open chat's row on the screen: once per chat, so he can scroll away from it, or
+ * `again` because the list itself opened. Null outside the sidebar's list.
+ */
+type ShowOpenRow = (key: string, row: View, again: boolean) => void;
+const ShowOpenRowContext = createContext<ShowOpenRow | null>(null);
+
+export function useShowOpenRow(): ShowOpenRow | null {
+  return useContext(ShowOpenRowContext);
+}
 
 /** The native container is a one-cell list, and that cell has to fill it like the content does. */
 function FillingCell({ children, style, onLayout }: CellRendererProps<number>) {
@@ -128,11 +140,33 @@ export function SidebarListScroll({
     scrollRef.current?.scrollTo({ y: offset + distance, animated: true });
   }, []);
 
+  const scrollToRow = useCallback(
+    (y: number) => scrollRef.current?.scrollTo({ y, animated: false }),
+    [],
+  );
+  const { show, contentChanged } = useRevealInScroll({
+    viewportRef,
+    contentRef,
+    endInset: bottomInsets.list,
+    scrollTo: scrollToRow,
+  });
+  const shownKey = useRef<string | null>(null);
+  const showOpenRow = useCallback<ShowOpenRow>(
+    (key, row, again) => {
+      if (shownKey.current === key && !again) return;
+      shownKey.current = key;
+      show(row);
+    },
+    [show],
+  );
+
   const content = (
-    <View ref={contentRef} style={FILL} collapsable={false}>
+    <View ref={contentRef} style={FILL} collapsable={false} onLayout={contentChanged}>
       {leading}
       <View style={styles.rows}>
-        <RevealContext.Provider value={reveal}>{children}</RevealContext.Provider>
+        <RevealContext.Provider value={reveal}>
+          <ShowOpenRowContext.Provider value={showOpenRow}>{children}</ShowOpenRowContext.Provider>
+        </RevealContext.Provider>
       </View>
       <SidebarToastClearance />
       {bottomInsets.list > 0 ? <View style={endClearanceStyle} /> : null}

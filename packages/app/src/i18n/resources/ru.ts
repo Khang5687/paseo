@@ -923,6 +923,18 @@ export const ru: TranslationResources = {
         unavailableTitle: "Рабочая область недоступна",
         checkFailedTitle: "Не удалось проверить рабочее пространство",
       },
+      deadLink: {
+        unknownHostTitle: "Не удалось открыть ссылку",
+        unknownHost:
+          "Ссылка ведёт на компьютер, которого нет на этом устройстве. Сначала добавьте его в настройках.",
+        agentNotFoundTitle: "Чат не найден",
+        agentNotFound:
+          "Ссылка устарела или обрезана. Найдите чат в боковой панели или через поиск.",
+        brokenWorkspace:
+          "Ссылка обрезана или неверна. Найдите чат в боковой панели или через поиск.",
+        unknownPageTitle: "Страница не найдена",
+        unknownPage: "В Paseo нет страницы по этой ссылке.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "Скрипты рабочего пространства",

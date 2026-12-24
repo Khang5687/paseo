@@ -178,7 +178,7 @@ export const ar: TranslationResources = {
       searchingFiles: "جارٍ البحث في الملفات...",
       searchingArchived: "جارٍ البحث في المؤرشفة…",
       clearSearch: "مسح البحث",
-      noMatches: "لا توجد مباريات",
+      noMatches: "لا توجد نتائج",
       actions: "الإجراءات",
       agent: "الوكيل",
       files: "الملفات",
@@ -931,6 +931,16 @@ export const ar: TranslationResources = {
         unarchivingAction: "جارٍ إلغاء الأرشفة...",
         unavailableTitle: "مساحة العمل غير متاحة",
         checkFailedTitle: "تعذر التحقق من مساحة العمل",
+      },
+      deadLink: {
+        unknownHostTitle: "تعذر فتح هذا الرابط",
+        unknownHost:
+          "يؤدي إلى جهاز كمبيوتر غير مضاف على هذا الجهاز. أضف ذلك الكمبيوتر من الإعدادات أولاً.",
+        agentNotFoundTitle: "لم يتم العثور على المحادثة",
+        agentNotFound: "الرابط قديم أو مقطوع. ابحث عن المحادثة في الشريط الجانبي أو في البحث.",
+        brokenWorkspace: "الرابط مقطوع أو خاطئ. ابحث عن المحادثة في الشريط الجانبي أو في البحث.",
+        unknownPageTitle: "الصفحة غير موجودة",
+        unknownPage: "لا توجد صفحة في Paseo لهذا الرابط.",
       },
     },
     hoverCard: {

@@ -906,6 +906,15 @@ export const ko: TranslationResources = {
         unavailableTitle: "워크스페이스를 사용할 수 없습니다",
         checkFailedTitle: "워크스페이스를 확인하지 못했습니다",
       },
+      deadLink: {
+        unknownHostTitle: "이 링크를 열 수 없습니다",
+        unknownHost: "이 기기에 없는 컴퓨터로 연결됩니다. 먼저 설정에서 그 컴퓨터를 추가하세요.",
+        agentNotFoundTitle: "채팅을 찾을 수 없습니다",
+        agentNotFound: "링크가 오래되었거나 잘렸습니다. 사이드바나 검색에서 채팅을 찾아보세요.",
+        brokenWorkspace: "링크가 잘렸거나 잘못되었습니다. 사이드바나 검색에서 채팅을 찾아보세요.",
+        unknownPageTitle: "페이지를 찾을 수 없습니다",
+        unknownPage: "Paseo에 이 링크의 페이지가 없습니다.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "워크스페이스 스크립트",
