@@ -58,7 +58,7 @@ function threads() {
   return used;
 }
 /** What the app holds, in MB: the whole, and Android's own parts of it. */
-const memory = () => {
+const memoryParts = () => {
   const info = shell(`dumpsys meminfo ${APP}`);
   const mb = (pattern) => Math.round(Number(pattern.exec(info)?.[1] ?? NaN) / 102.4) / 10;
   return {
@@ -72,6 +72,7 @@ const memory = () => {
     egl: mb(/EGL mtrack\s+(\d+)/),
   };
 };
+const memory = () => memoryParts().memory;
 
 const results = [];
 const archivable = chats.slice(100, 180);
@@ -839,7 +840,7 @@ async function session(variant, count) {
         await launch();
         await sleep(6000);
         await measure("changes", { testID: "workspace-explorer-toggle", until: { diff: true } });
-        record(variant, "memory-changes", memory());
+        record(variant, "memory-changes", memoryParts());
         if (time > 0) return;
         writeFileSync(
           `${out}/${variant}-changes.png`,
@@ -941,7 +942,7 @@ async function session(variant, count) {
         until: deck(workspaceId),
       });
       opened.push(workspaceId);
-      record(variant, "memory", memory());
+      record(variant, "memory", memoryParts());
     }
   });
   if (process.env.LABEL.includes("film")) {
@@ -1073,7 +1074,7 @@ async function session(variant, count) {
       go: { serverId, workspaceId: big.workspaceId },
       until: deck(big.workspaceId),
     });
-    record(variant, "memory", memory());
+    record(variant, "memory", memoryParts());
   });
   await attempt(variant, "scroll", async () => {
     await sleep(1000);
