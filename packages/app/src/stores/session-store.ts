@@ -25,6 +25,7 @@ import {
 } from "@/composer/submission/model";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import type {
@@ -611,7 +612,7 @@ export function selectAgentTimelineState(
 
 /**
  * Text of the loaded user messages, newest first, with back-to-back repeats collapsed. A spoken
- * message gives its words, without the spoken-input tag.
+ * message gives its words, without the spoken-input tag. A script's message was not sent by the user.
  */
 export function selectAgentSentMessages(
   session: SessionState | undefined,
@@ -625,7 +626,7 @@ export function selectAgentSentMessages(
   const messages: string[] = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (item.kind !== "user_message") continue;
+    if (item.kind !== "user_message" || unwrapScriptMessage(item.text) !== null) continue;
     const text = unwrapSpokenInput(item.text) ?? item.text;
     if (text.trim().length === 0) continue;
     if (messages[messages.length - 1] === text) continue;

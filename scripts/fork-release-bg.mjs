@@ -15,7 +15,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { gitRoot, paseoCli } from "./fork-build-lib.mjs";
+import { gitRoot, paseoCli, scriptMessage } from "./fork-build-lib.mjs";
 import { releaseMessage } from "./fork-release-lib.mjs";
 
 const argv = process.argv.slice(2);
@@ -143,7 +143,8 @@ async function runWorker() {
     scriptJob(["end", jobId, "--status", ok ? "ok" : "failed", "--summary", line]);
   }
   const messagePath = path.join(workerDir, "message.md");
-  writeFileSync(messagePath, releaseMessage({ result, exitCode, notifyId, logDir: workerDir }));
+  const message = releaseMessage({ result, exitCode, notifyId, logDir: workerDir });
+  writeFileSync(messagePath, scriptMessage(message));
   const sent = spawnSync(
     paseoCli(),
     ["send", notifyId, "--prompt-file", messagePath, "--no-wait"],
