@@ -1382,7 +1382,7 @@ export const es: TranslationResources = {
           pullNoRemote:
             "Pull no está disponible aquí porque esta rama aún no está conectada a un control remoto",
           pullDirty:
-            "La extracción no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "La extracción no está disponible mientras tenga cambios locales, así que confírmelos primero",
           pullUpToDate: "La extracción no está disponible porque esta rama ya está actualizada",
           pushNoRemote:
             "Push no está disponible aquí porque esta rama aún no está conectada a un control remoto",
@@ -1394,7 +1394,7 @@ export const es: TranslationResources = {
           pullAndPushNoRemote:
             "Tirar y empujar no está disponible aquí porque esta rama aún no está conectada a un control remoto",
           pullAndPushDirty:
-            "Tirar y empujar no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "Tirar y empujar no está disponible mientras tenga cambios locales, así que confírmelos primero",
           pullAndPushNoIncoming:
             "Pull and push no está disponible porque no hay cambios entrantes que traer primero",
           pullAndPushInSync:
@@ -1408,13 +1408,13 @@ export const es: TranslationResources = {
           mergeNoBase:
             "La combinación no está disponible porque no pudimos determinar la rama base",
           mergeDirty:
-            "La combinación no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "La combinación no está disponible mientras tenga cambios locales, así que confírmelos primero",
           mergeNothing:
             "La combinación no está disponible porque esta rama aún no tiene nada nuevo que fusionar",
           updateNoBase:
             "La actualización no está disponible porque no pudimos determinar la rama base",
           updateDirty:
-            "La actualización no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "La actualización no está disponible mientras tenga cambios locales, así que confírmelos primero",
           updateCurrent:
             "La actualización no está disponible porque esta rama ya está actualizada con{{baseRef}}",
           mergePrNoGithub:
@@ -1541,6 +1541,11 @@ export const es: TranslationResources = {
           loadError: "Error al cargar los commits",
           empty: "Aún no hay commits",
         },
+        picture: "La imagen cambió. Abre el archivo para verla.",
+        movedFrom: "Movido desde:",
+        emptyAdded: "Archivo nuevo vacío",
+        emptyDeleted: "Archivo eliminado. Estaba vacío.",
+        noLines: "Solo cambiaron espacios o permisos",
       },
       openInEditor: {
         open: "Abierto",
@@ -2353,7 +2358,6 @@ export const es: TranslationResources = {
     uncommittedTitle: "Cambios no confirmados",
     uncommittedMessage: "Tienes cambios no confirmados. ¿Guardarlos antes de cambiar de sucursal?",
     stashAndSwitch: "Guardar y cambiar",
-    failedToStash: "No se pudieron ocultar los cambios",
     failedToSwitch: "No se pudo cambiar de sucursal",
     restoreStashTitle: "¿Restaurar cambios ocultos?",
     restoreStashMessage:
@@ -2361,6 +2365,9 @@ export const es: TranslationResources = {
     restore: "Restaurar",
     later: "Más tarde",
     stashRestored: "Se restauraron los cambios ocultos",
+    restoreSaved: "Restaurar cambios guardados",
+    failedToRestore: "No se pudieron restaurar los cambios",
+    noBranch: "Sin rama",
   },
   agentAutocomplete: {
     searchingWorkspace: "Buscando espacio de trabajo...",
@@ -3785,15 +3792,16 @@ export const es: TranslationResources = {
         unsavedChanges: "Cambios sin guardar",
         saving: "Guardando...",
         saveFailed: "Error al guardar",
-        changedOnDisk: "Cambiado en disco",
+        changedOnDisk: "Este archivo cambió mientras escribías",
         vimMode: "Modo Vim {{mode}}",
         cursor: "Línea {{line}}, columna {{column}}",
         deletedTitle: "Archivo eliminado del disco",
-        preservedDescription: "La copia abierta se ha conservado.",
-        conflictDescription: "Se conservó el búfer local. Elige qué versión mantener.",
-        overwrite: "Sobrescribir",
-        reload: "Recargar",
-        reloadTitle: "¿Recargar desde el disco?",
+        preservedDescription: "Tu copia sigue aquí. Guárdala de nuevo para recuperar el archivo.",
+        conflictDescription:
+          "Lo que escribiste aún no está guardado. Mira la diferencia y elige una versión.",
+        overwrite: "Conservar la mía",
+        reload: "Usar la del agente",
+        reloadTitle: "¿Usar la versión del agente?",
         live: {
           addRow: "Fila",
           addColumn: "Columna",
@@ -3819,7 +3827,11 @@ export const es: TranslationResources = {
             hide: "Ocultar teclado",
           },
         },
-        reloadMessage: "Se perderán tus cambios locales.",
+        reloadMessage: "Se perderá lo que escribiste.",
+        compare: "Ver la diferencia",
+        compareTitle: "Qué es diferente",
+        compareLegend: "En rojo, lo tuyo. En verde, lo que escribió el agente.",
+        saveAgain: "Guardar de nuevo",
       },
     },
     files: {

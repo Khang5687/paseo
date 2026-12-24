@@ -1368,8 +1368,7 @@ export const en = {
             "View {{noun}} isn't available right now because {{brand}} isn't connected",
           pullNoRemote:
             "Pull isn't available here because this branch is not connected to a remote yet",
-          pullDirty:
-            "Pull isn't available while you have local changes so commit or stash them first",
+          pullDirty: "Pull isn't available while you have local changes so commit them first",
           pullUpToDate: "Pull isn't available because this branch is already up to date",
           pushNoRemote:
             "Push isn't available here because this branch is not connected to a remote yet",
@@ -1380,7 +1379,7 @@ export const en = {
           pullAndPushNoRemote:
             "Pull and push isn't available here because this branch is not connected to a remote yet",
           pullAndPushDirty:
-            "Pull and push isn't available while you have local changes so commit or stash them first",
+            "Pull and push isn't available while you have local changes so commit them first",
           pullAndPushNoIncoming:
             "Pull and push isn't available because there are no incoming changes to pull first",
           pullAndPushInSync: "Pull and push isn't available because this branch is already in sync",
@@ -1391,13 +1390,11 @@ export const en = {
           createPrNoCommits:
             "Create PR isn't available because this branch doesn't have any new commits yet",
           mergeNoBase: "Merge isn't available because we couldn't determine the base branch",
-          mergeDirty:
-            "Merge isn't available while you have local changes so commit or stash them first",
+          mergeDirty: "Merge isn't available while you have local changes so commit them first",
           mergeNothing:
             "Merge isn't available because this branch doesn't have anything new to merge yet",
           updateNoBase: "Update isn't available because we couldn't determine the base branch",
-          updateDirty:
-            "Update isn't available while you have local changes so commit or stash them first",
+          updateDirty: "Update isn't available while you have local changes so commit them first",
           updateCurrent:
             "Update isn't available because this branch is already up to date with {{baseRef}}",
           mergePrNoGithub: "Merge PR isn't available right now because GitHub isn't connected",
@@ -1516,6 +1513,11 @@ export const en = {
           loadError: "Failed to load commits",
           empty: "No commits yet",
         },
+        picture: "Picture changed. Open the file to see it.",
+        movedFrom: "Moved from:",
+        emptyAdded: "New file with nothing in it",
+        emptyDeleted: "Deleted file. It had nothing in it.",
+        noLines: "Only spaces or permissions changed",
       },
       openInEditor: {
         open: "Open",
@@ -2329,7 +2331,6 @@ export const en = {
     uncommittedTitle: "Uncommitted changes",
     uncommittedMessage: "You have uncommitted changes. Stash them before switching branches?",
     stashAndSwitch: "Stash & Switch",
-    failedToStash: "Failed to stash changes",
     failedToSwitch: "Failed to switch branch",
     restoreStashTitle: "Restore stashed changes?",
     restoreStashMessage:
@@ -2337,6 +2338,9 @@ export const en = {
     restore: "Restore",
     later: "Later",
     stashRestored: "Stashed changes restored",
+    restoreSaved: "Restore saved changes",
+    failedToRestore: "Couldn't restore the changes",
+    noBranch: "No branch",
   },
   agentAutocomplete: {
     searchingWorkspace: "Searching workspace...",
@@ -3745,15 +3749,15 @@ export const en = {
         unsavedChanges: "Unsaved changes",
         saving: "Saving...",
         saveFailed: "Save failed",
-        changedOnDisk: "Changed on disk",
+        changedOnDisk: "This file changed while you were typing",
         vimMode: "Vim mode {{mode}}",
         cursor: "Line {{line}}, column {{column}}",
         deletedTitle: "File deleted on disk",
-        preservedDescription: "The open copy is preserved.",
-        conflictDescription: "The local buffer was preserved. Choose which version to keep.",
-        overwrite: "Overwrite",
-        reload: "Reload",
-        reloadTitle: "Reload from disk?",
+        preservedDescription: "Your copy is still here. Save it again to put the file back.",
+        conflictDescription: "Your words are not saved yet. Look at the difference, then pick one.",
+        overwrite: "Keep mine",
+        reload: "Use the agent's",
+        reloadTitle: "Use the agent's version?",
         live: {
           addRow: "Row",
           addColumn: "Column",
@@ -3779,7 +3783,11 @@ export const en = {
             hide: "Hide keyboard",
           },
         },
-        reloadMessage: "Your local changes will be lost.",
+        reloadMessage: "The words you typed will be lost.",
+        compare: "See the difference",
+        compareTitle: "What is different",
+        compareLegend: "Red is yours. Green is what the agent wrote.",
+        saveAgain: "Save it again",
       },
     },
     files: {

@@ -186,6 +186,7 @@ function ReadonlyTextFile({
 function EditableTextFile({
   file,
   tab,
+  onSaveReady,
   params,
   revision,
   workspaceId,
@@ -209,6 +210,10 @@ function EditableTextFile({
   useEffect(() => {
     tab.setModified(snapshot.modified);
   }, [snapshot.modified, tab]);
+  useEffect(() => {
+    onSaveReady(model.saveAll);
+    return () => onSaveReady(undefined);
+  }, [model, onSaveReady]);
 
   const handleReload = useCallback(() => {
     if (!snapshot.modified) {
@@ -246,11 +251,13 @@ function EditableTextFile({
 
   const callout = getFileConflictCallout(snapshot);
   let conflict: FileConflictAlertState | null = null;
-  if (callout?.kind === "deleted") conflict = { kind: "deleted" };
+  if (callout?.kind === "deleted") conflict = { kind: "deleted", onSaveAgain: handleOverwrite };
   else if (callout) {
     conflict = {
       kind: "changed",
       canOverwrite: callout.canOverwrite,
+      mine: snapshot.content,
+      disk: snapshot.disk,
       onReload: handleReload,
       onOverwrite: handleOverwrite,
     };

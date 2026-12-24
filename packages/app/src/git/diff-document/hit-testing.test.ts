@@ -10,6 +10,7 @@ import {
   selectedSourceText,
 } from "./hit-testing";
 import { buildDiffDocumentModel } from "./model";
+import { testDiffLabels } from "./testing";
 import type { BuildDiffDocumentModelInput, DiffCell, DiffSelection } from "./types";
 
 const measurer = { measure: (text: string) => Array.from(text).length * 10 };
@@ -290,7 +291,7 @@ function buildModel(changedContent: string, overrides: Partial<BuildDiffDocument
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { arriving: "Loading", binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
     ...overrides,
   });
 }

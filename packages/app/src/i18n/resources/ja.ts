@@ -1376,8 +1376,7 @@ export const ja: TranslationResources = {
           viewPrNoForge: "{{brand}}が接続されていないため、{{noun}}の表示は現在利用できません",
           pullNoRemote:
             "このブランチはまだリモートに接続されていないため、プルはここでは利用できません",
-          pullDirty:
-            "ローカルに変更があるためプルは利用できません。先にコミットまたはスタッシュしてください",
+          pullDirty: "ローカルに変更があるためプルは利用できません。先にコミットしてください",
           pullUpToDate: "このブランチはすでに最新のため、プルは利用できません",
           pushNoRemote:
             "このブランチはまだリモートに接続されていないため、プッシュはここでは利用できません",
@@ -1388,7 +1387,7 @@ export const ja: TranslationResources = {
           pullAndPushNoRemote:
             "このブランチはまだリモートに接続されていないため、プル＆プッシュはここでは利用できません",
           pullAndPushDirty:
-            "ローカルに変更があるためプル＆プッシュは利用できません。先にコミットまたはスタッシュしてください",
+            "ローカルに変更があるためプル＆プッシュは利用できません。先にコミットしてください",
           pullAndPushNoIncoming: "先にプルする受信変更がないため、プル＆プッシュは利用できません",
           pullAndPushInSync:
             "このブランチはすでに同期されているため、プル＆プッシュは利用できません",
@@ -1397,12 +1396,10 @@ export const ja: TranslationResources = {
           createPrNoForge: "{{brand}}が接続されていないため、{{noun}}の作成は現在利用できません",
           createPrNoCommits: "このブランチにまだ新しいコミットがないため、PRの作成は利用できません",
           mergeNoBase: "ベースブランチを特定できなかったため、マージは利用できません",
-          mergeDirty:
-            "ローカルに変更があるためマージは利用できません。先にコミットまたはスタッシュしてください",
+          mergeDirty: "ローカルに変更があるためマージは利用できません。先にコミットしてください",
           mergeNothing: "このブランチにまだマージするものがないため、マージは利用できません",
           updateNoBase: "ベースブランチを特定できなかったため、更新は利用できません",
-          updateDirty:
-            "ローカルに変更があるため更新は利用できません。先にコミットまたはスタッシュしてください",
+          updateDirty: "ローカルに変更があるため更新は利用できません。先にコミットしてください",
           updateCurrent: "このブランチはすでに{{baseRef}}と最新の状態のため、更新は利用できません",
           mergePrNoGithub: "GitHubが接続されていないため、PRのマージは現在利用できません",
           archiveNotWorktree:
@@ -1521,6 +1518,11 @@ export const ja: TranslationResources = {
           loadError: "コミットの読み込みに失敗しました",
           empty: "コミットはまだありません",
         },
+        picture: "画像が変更されました。ファイルを開くと表示されます。",
+        movedFrom: "移動元:",
+        emptyAdded: "新しい空のファイル",
+        emptyDeleted: "削除されたファイル（中身は空でした）",
+        noLines: "空白または権限だけが変わりました",
       },
       openInEditor: {
         open: "開く",
@@ -2323,7 +2325,6 @@ export const ja: TranslationResources = {
     uncommittedTitle: "未コミットの変更",
     uncommittedMessage: "未コミットの変更があります。ブランチを切り替える前にスタッシュしますか？",
     stashAndSwitch: "スタッシュして切り替え",
-    failedToStash: "変更のスタッシュに失敗しました",
     failedToSwitch: "ブランチの切り替えに失敗しました",
     restoreStashTitle: "スタッシュした変更を復元しますか？",
     restoreStashMessage:
@@ -2331,6 +2332,9 @@ export const ja: TranslationResources = {
     restore: "復元",
     later: "後で",
     stashRestored: "スタッシュした変更を復元しました",
+    restoreSaved: "保存した変更を復元",
+    failedToRestore: "変更を復元できませんでした",
+    noBranch: "ブランチなし",
   },
   agentAutocomplete: {
     searchingWorkspace: "ワークスペースを検索中...",
@@ -3750,15 +3754,16 @@ export const ja: TranslationResources = {
         unsavedChanges: "未保存の変更",
         saving: "保存中...",
         saveFailed: "保存に失敗しました",
-        changedOnDisk: "ディスク上で変更されました",
+        changedOnDisk: "入力中にこのファイルが変更されました",
         vimMode: "Vim モード {{mode}}",
         cursor: "{{line}} 行、{{column}} 列",
         deletedTitle: "ファイルはディスク上から削除されました",
-        preservedDescription: "開いているコピーは保持されています。",
-        conflictDescription: "ローカルの内容は保持されています。残すバージョンを選択してください。",
-        overwrite: "上書き",
-        reload: "再読み込み",
-        reloadTitle: "ディスクから再読み込みしますか？",
+        preservedDescription: "コピーは残っています。もう一度保存するとファイルが元に戻ります。",
+        conflictDescription:
+          "入力した内容はまだ保存されていません。違いを確認して、どちらかを選んでください。",
+        overwrite: "自分の内容を残す",
+        reload: "エージェントの内容を使う",
+        reloadTitle: "エージェントの内容を使いますか？",
         live: {
           addRow: "行",
           addColumn: "列",
@@ -3784,7 +3789,11 @@ export const ja: TranslationResources = {
             hide: "キーボードを隠す",
           },
         },
-        reloadMessage: "ローカルの変更は失われます。",
+        reloadMessage: "入力した内容は失われます。",
+        compare: "違いを見る",
+        compareTitle: "違い",
+        compareLegend: "赤が自分の内容、緑がエージェントの書いた内容です。",
+        saveAgain: "もう一度保存",
       },
     },
     files: {

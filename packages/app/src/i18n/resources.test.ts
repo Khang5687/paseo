@@ -429,17 +429,11 @@ describe("translation resources", () => {
     }
   });
 
-  it("distinguishes Git stashing from staging in Chinese action and restore guidance", () => {
-    const unavailable = zhCN.workspace.git.actions.unavailable;
+  it("distinguishes Git stashing from staging in Chinese switch and restore guidance", () => {
     const branchSwitcher = zhCN.branchSwitcher;
     const stashGuidance = [
-      unavailable.pullDirty,
-      unavailable.pullAndPushDirty,
-      unavailable.mergeDirty,
-      unavailable.updateDirty,
       branchSwitcher.uncommittedMessage,
       branchSwitcher.stashAndSwitch,
-      branchSwitcher.failedToStash,
       branchSwitcher.restoreStashTitle,
       branchSwitcher.restoreStashMessage,
       branchSwitcher.stashRestored,
@@ -909,7 +903,6 @@ describe("translation resources", () => {
       "You have uncommitted changes. Stash them before switching branches?",
     );
     expect(en.branchSwitcher.stashAndSwitch).toBe("Stash & Switch");
-    expect(en.branchSwitcher.failedToStash).toBe("Failed to stash changes");
     expect(en.branchSwitcher.failedToSwitch).toBe("Failed to switch branch");
     expect(en.workspaceSetup.errors.failedCreateWorktree).toBe("Failed to create worktree");
     expect(en.workspaceSetup.errors.failedOpenProject).toBe("Failed to open project");
