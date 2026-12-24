@@ -38,7 +38,7 @@ const metroTest = base.extend({
 });
 
 const daemonTest = metroTest.extend<
-  { projectOwnership: void; sharedSidebarSort: void },
+  { projectOwnership: void; sharedSidebarSort: void; sharedWorkspaceLabels: void },
   {
     e2eDaemonConfig: Record<string, unknown> | undefined;
     e2eDaemonEnvironment: Record<string, string>;
@@ -128,6 +128,15 @@ const daemonTest = metroTest.extend<
         projects: {},
         sort: { value: "created", updatedAt: Math.max(Date.now(), sort.updatedAt + 1) },
       });
+    },
+    { auto: true },
+  ],
+  // A label outlives its workspace, and any label adds a Labels row to the sidebar's display menu.
+  sharedWorkspaceLabels: [
+    async ({ e2eWorkerClient }, provide) => {
+      await provide();
+      const { labels } = await e2eWorkerClient.listWorkspaceLabels();
+      for (const { name } of labels) await e2eWorkerClient.deleteWorkspaceLabel({ name });
     },
     { auto: true },
   ],

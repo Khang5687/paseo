@@ -1,6 +1,6 @@
 import type { AttachmentMetadata } from "@/attachments/types";
 import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
-import type { UserMessageItem } from "@/types/stream";
+import type { UserMessageImageAttachment, UserMessageItem } from "@/types/stream";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -22,7 +22,7 @@ interface UseRewindAgentMutationInput {
   messageId?: string;
   clientMessageId?: string;
   client?: DaemonClient | null;
-  images: UserMessageItem["images"];
+  images: readonly UserMessageImageAttachment[] | undefined;
   attachments: UserMessageItem["attachments"];
 }
 

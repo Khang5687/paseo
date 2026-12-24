@@ -535,6 +535,8 @@ export const ja: TranslationResources = {
     newTerminal: "新しいターミナル",
     closeTerminal: "ターミナルを閉じる",
     popOut: "タブで開く",
+    moveIntoChat: "チャットに移動",
+    moveIntoChatFailed: "ターミナルをチャットに移動できませんでした",
     maximize: "ターミナルを最大化",
     restore: "ターミナルを元に戻す",
     backToChat: "チャット",
@@ -620,7 +622,12 @@ export const ja: TranslationResources = {
     running: "実行中",
     done: "完了 · 終了コード {{code}}",
     failed: "失敗 · 終了コード {{code}}",
+    stopping: "停止中…",
     stopped: "停止しました",
+    stopTitle: "このジョブを停止しますか？",
+    stopMessage: "まだ実行中です。カードを閉じると停止します。",
+    stopConfirm: "停止して閉じる",
+    stopKeep: "実行を続ける",
     terminalClosed: "ターミナルは閉じられました",
     close: "閉じる",
     expand: "出力を表示",
@@ -1369,8 +1376,7 @@ export const ja: TranslationResources = {
           viewPrNoForge: "{{brand}}が接続されていないため、{{noun}}の表示は現在利用できません",
           pullNoRemote:
             "このブランチはまだリモートに接続されていないため、プルはここでは利用できません",
-          pullDirty:
-            "ローカルに変更があるためプルは利用できません。先にコミットまたはスタッシュしてください",
+          pullDirty: "ローカルに変更があるためプルは利用できません。先にコミットしてください",
           pullUpToDate: "このブランチはすでに最新のため、プルは利用できません",
           pushNoRemote:
             "このブランチはまだリモートに接続されていないため、プッシュはここでは利用できません",
@@ -1381,7 +1387,7 @@ export const ja: TranslationResources = {
           pullAndPushNoRemote:
             "このブランチはまだリモートに接続されていないため、プル＆プッシュはここでは利用できません",
           pullAndPushDirty:
-            "ローカルに変更があるためプル＆プッシュは利用できません。先にコミットまたはスタッシュしてください",
+            "ローカルに変更があるためプル＆プッシュは利用できません。先にコミットしてください",
           pullAndPushNoIncoming: "先にプルする受信変更がないため、プル＆プッシュは利用できません",
           pullAndPushInSync:
             "このブランチはすでに同期されているため、プル＆プッシュは利用できません",
@@ -1390,12 +1396,10 @@ export const ja: TranslationResources = {
           createPrNoForge: "{{brand}}が接続されていないため、{{noun}}の作成は現在利用できません",
           createPrNoCommits: "このブランチにまだ新しいコミットがないため、PRの作成は利用できません",
           mergeNoBase: "ベースブランチを特定できなかったため、マージは利用できません",
-          mergeDirty:
-            "ローカルに変更があるためマージは利用できません。先にコミットまたはスタッシュしてください",
+          mergeDirty: "ローカルに変更があるためマージは利用できません。先にコミットしてください",
           mergeNothing: "このブランチにまだマージするものがないため、マージは利用できません",
           updateNoBase: "ベースブランチを特定できなかったため、更新は利用できません",
-          updateDirty:
-            "ローカルに変更があるため更新は利用できません。先にコミットまたはスタッシュしてください",
+          updateDirty: "ローカルに変更があるため更新は利用できません。先にコミットしてください",
           updateCurrent: "このブランチはすでに{{baseRef}}と最新の状態のため、更新は利用できません",
           mergePrNoGithub: "GitHubが接続されていないため、PRのマージは現在利用できません",
           archiveNotWorktree:
@@ -1514,6 +1518,11 @@ export const ja: TranslationResources = {
           loadError: "コミットの読み込みに失敗しました",
           empty: "コミットはまだありません",
         },
+        picture: "画像が変更されました。ファイルを開くと表示されます。",
+        movedFrom: "移動元:",
+        emptyAdded: "新しい空のファイル",
+        emptyDeleted: "削除されたファイル（中身は空でした）",
+        noLines: "空白または権限だけが変わりました",
       },
       openInEditor: {
         open: "開く",
@@ -2316,7 +2325,6 @@ export const ja: TranslationResources = {
     uncommittedTitle: "未コミットの変更",
     uncommittedMessage: "未コミットの変更があります。ブランチを切り替える前にスタッシュしますか？",
     stashAndSwitch: "スタッシュして切り替え",
-    failedToStash: "変更のスタッシュに失敗しました",
     failedToSwitch: "ブランチの切り替えに失敗しました",
     restoreStashTitle: "スタッシュした変更を復元しますか？",
     restoreStashMessage:
@@ -2324,6 +2332,9 @@ export const ja: TranslationResources = {
     restore: "復元",
     later: "後で",
     stashRestored: "スタッシュした変更を復元しました",
+    restoreSaved: "保存した変更を復元",
+    failedToRestore: "変更を復元できませんでした",
+    noBranch: "ブランチなし",
   },
   agentAutocomplete: {
     searchingWorkspace: "ワークスペースを検索中...",
@@ -3743,15 +3754,16 @@ export const ja: TranslationResources = {
         unsavedChanges: "未保存の変更",
         saving: "保存中...",
         saveFailed: "保存に失敗しました",
-        changedOnDisk: "ディスク上で変更されました",
+        changedOnDisk: "入力中にこのファイルが変更されました",
         vimMode: "Vim モード {{mode}}",
         cursor: "{{line}} 行、{{column}} 列",
         deletedTitle: "ファイルはディスク上から削除されました",
-        preservedDescription: "開いているコピーは保持されています。",
-        conflictDescription: "ローカルの内容は保持されています。残すバージョンを選択してください。",
-        overwrite: "上書き",
-        reload: "再読み込み",
-        reloadTitle: "ディスクから再読み込みしますか？",
+        preservedDescription: "コピーは残っています。もう一度保存するとファイルが元に戻ります。",
+        conflictDescription:
+          "入力した内容はまだ保存されていません。違いを確認して、どちらかを選んでください。",
+        overwrite: "自分の内容を残す",
+        reload: "エージェントの内容を使う",
+        reloadTitle: "エージェントの内容を使いますか？",
         live: {
           addRow: "行",
           addColumn: "列",
@@ -3777,7 +3789,11 @@ export const ja: TranslationResources = {
             hide: "キーボードを隠す",
           },
         },
-        reloadMessage: "ローカルの変更は失われます。",
+        reloadMessage: "入力した内容は失われます。",
+        compare: "違いを見る",
+        compareTitle: "違い",
+        compareLegend: "赤が自分の内容、緑がエージェントの書いた内容です。",
+        saveAgain: "もう一度保存",
       },
     },
     files: {
@@ -4208,7 +4224,10 @@ export const ja: TranslationResources = {
       tapHint: "棒をタップ",
       empty: "この期間に上限は 1% も増えていません。",
       unrecorded: "一部の使用は記録されていません",
-      note: "週の上限です。ログインが複数ある場合、使った分は合計、残りは平均です。{{plan}} アプリや他の人など、これらのマシンの外で同じログインを使うと棒は低くなります。",
+      unknownLogin: "{{limit}} の使用のうち {{amount}} はログインが不明なため、含まれていません。",
+      note: "週の上限を、ログインごとに表示します。これは推定値です。1 日だけでは大きくずれることがあるので、週どうしで比べてください。実行中のエージェントは全ログインの合計です。{{plan}} アプリや他の人など、これらのマシンの外で同じログインを使うと棒は低くなります。",
+      needsLogins:
+        "{{host}} の使用データには、{{limit}} をどのログインで使ったかがまだありません。新しいデータが必要です。",
       needsUpdate: "上限の 1% で使える金額を見るには {{host}} の Paseo を更新してください。",
     },
     title: "エージェント使用量",

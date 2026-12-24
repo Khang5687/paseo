@@ -13,6 +13,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { formatRunReport } from "./command";
 import { saveRunLog } from "./run-log";
+import { wasInterrupted } from "./runner";
 import type { CodeRunScope } from "./scope";
 import type { CodeRunRecord } from "./store";
 
@@ -33,7 +34,8 @@ async function addRunToChat(
 ): Promise<void> {
   const client = useSessionStore.getState().sessions[chat.serverId]?.client;
   if (!client) throw new Error("The chat's host is not connected");
-  const { command, exitCode, nonce, terminalId } = record;
+  const { command, nonce, terminalId } = record;
+  const exitCode = wasInterrupted(record) ? null : record.exitCode;
   const log = await saveRunLog({ serverId, terminalId }, runCommandLabel(command), nonce);
   await client.addAgentRunResult({
     agentId: chat.agentId,
@@ -71,7 +73,7 @@ export function SendOutputButton({
         formatRunReport({
           command: run.record.command,
           output: run.lines,
-          exitCode: run.record.exitCode,
+          exitCode: wasInterrupted(run.record) ? null : run.record.exitCode,
           labels: {
             exitStatus: t("codeRun.report.exitStatus"),
             stopped: t("codeRun.report.stopped"),

@@ -1,9 +1,18 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import {
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  option,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   buildDiffDocumentModel,
   captureScrollAnchor,
   FILE_HEADER_HEIGHT,
+  fileStatusLabel,
   graphemeBoundaries,
   measureFragments,
   resolveScrollAnchor,
@@ -12,6 +21,7 @@ import {
   shouldApplyRelayoutScroll,
 } from "./model";
 import { resolveVisibleFileSections } from "./header-layout";
+import { testDiffLabels } from "./testing";
 import type { BuildDiffDocumentModelInput, DiffCell, TextMeasurer } from "./types";
 
 const measurer: TextMeasurer = { measure: (text) => Array.from(text).length * 10 };
@@ -67,10 +77,47 @@ function input(overrides: Partial<BuildDiffDocumentModelInput> = {}): BuildDiffD
       statusWarning: "orange",
       syntax: {},
     },
-    labels: { arriving: "Loading", binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
     ...overrides,
   };
 }
+
+it("rule: a changed file with no lines to show says why under its name", () => {
+  assertProperty(
+    property(
+      record({
+        path: constantFrom("src/a.ts", "img/logo.png", "run.sh"),
+        status: constantFrom("ok" as const, "binary" as const, "too_large" as const),
+        isNew: boolean(),
+        isDeleted: boolean(),
+        oldPath: option(constantFrom("src/old.ts"), { nil: undefined }),
+        hunks: constantFrom([], file().hunks),
+      }),
+      (changed) => {
+        const document = buildDiffDocumentModel(
+          input({ files: [{ ...changed, additions: 0, deletions: 0 }] }),
+        );
+        const rows = document.rows.filter((row) => row.kind === "status");
+        const hasLines = changed.status === "ok" && changed.hunks.length > 0;
+        expect(rows.map((row) => row.label.length > 0)).toEqual(hasLines ? [] : [true]);
+        const isPlainMove = changed.status === "ok" && !hasLines && changed.oldPath !== undefined;
+        if (isPlainMove) expect(rows[0]?.label).toContain(changed.oldPath);
+      },
+    ),
+  );
+});
+
+it("tells a picture, an empty new file and a new file mode apart", () => {
+  const label = (overrides: Partial<ParsedDiffFile>) =>
+    fileStatusLabel({ ...file(), hunks: [], ...overrides }, testDiffLabels);
+
+  expect(label({ path: "logo.png", status: "binary" })).toBe("Picture");
+  expect(label({ path: "data.bin", status: "binary" })).toBe("Binary");
+  expect(label({ isNew: true })).toBe("Empty");
+  expect(label({ isDeleted: true })).toBe("Deleted empty");
+  expect(label({ oldPath: "src/b.ts" })).toBe("Moved from: src/b.ts");
+  expect(label({})).toBe("No lines");
+});
 
 describe("files that are still arriving", () => {
   const arriving = (path: string) => ({ ...file(path), hunks: [], isArriving: true as const });

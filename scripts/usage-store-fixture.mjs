@@ -19,7 +19,7 @@ CREATE TABLE spend (
   PRIMARY KEY (hour, host, tool, project, agent, model, account));
 CREATE TABLE limits (
   at TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,
-  used_pct REAL NOT NULL, resets_at TEXT NOT NULL,
+  used_pct REAL NOT NULL, resets_at TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (at, provider, account, window));
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, host TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL,
@@ -155,7 +155,7 @@ function main() {
       cost_usd = cost_usd + excluded.cost_usd`);
   const insertRun = db.prepare(`INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)`);
   const insertWait = db.prepare(`INSERT INTO waits VALUES (?,?,?,?,?)`);
-  const insertLimit = db.prepare(`INSERT INTO limits VALUES (?,?,?,?,?,?)`);
+  const insertLimit = db.prepare(`INSERT INTO limits VALUES (?,?,?,?,?,?,?)`);
   const insertSource = db.prepare(`INSERT INTO sources VALUES (?,?,?,?,?)`);
   const insertTap = db.prepare(`INSERT INTO taps VALUES (?,?,?,?,?)
     ON CONFLICT DO UPDATE SET count = count + excluded.count`);
@@ -250,12 +250,13 @@ function main() {
   // Plan limits: one snapshot an hour for the last 15 days. The week limit rises with what the
   // account spent, about a point per `pointUsd`, and starts again every 7 days.
   const limitSeats = [
-    ["claude", "Claude 1", 18, 14],
-    ["claude", "Claude 2", 41, 9],
-    ["codex", "ChatGPT", 0, 3],
-  ].map(([provider, account, fiveHour, pointUsd], index) => ({
+    ["claude", "Claude 1", "Max 20x", 18, 14],
+    ["claude", "Claude 2", "Max 5x", 41, 9],
+    ["codex", "ChatGPT", "plus", 0, 3],
+  ].map(([provider, account, plan, fiveHour, pointUsd], index) => ({
     provider,
     account,
+    plan,
     fiveHour,
     pointUsd,
     used: 0,
@@ -268,7 +269,7 @@ function main() {
   for (let back = limitHours; back >= 0; back -= 1) {
     const hourMs = lastHourMs - back * 3_600_000;
     for (const seat of limitSeats) {
-      const { provider, account, fiveHour } = seat;
+      const { provider, account, plan, fiveHour } = seat;
       const at = new Date(hourMs).toISOString();
       const drift = back === 0 ? 0 : Math.floor(random() * 10);
       if (hourMs >= seat.resetsMs) {
@@ -285,6 +286,7 @@ function main() {
         "5h",
         Math.max(0, fiveHour - drift),
         new Date(hourMs + 3 * 3_600_000).toISOString(),
+        plan,
       );
       insertLimit.run(
         at,
@@ -293,6 +295,7 @@ function main() {
         "week",
         Math.floor(seat.used),
         new Date(seat.resetsMs).toISOString(),
+        plan,
       );
     }
   }

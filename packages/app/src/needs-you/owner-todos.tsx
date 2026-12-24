@@ -9,9 +9,11 @@ import SkipForward from "lucide-react-native/icons/skip-forward";
 import { CodeRunCard } from "@/code-run/card";
 import { hashCode } from "@/code-run/command";
 import { useCodeRunTarget } from "@/code-run/fence";
-import { codeRunKey, type CodeRunScope } from "@/code-run/scope";
+import { codeRunKey } from "@/code-run/run-key";
+import type { CodeRunScope } from "@/code-run/scope";
 import { useCodeRunStore } from "@/code-run/store";
 import { targetServerId } from "@/code-run/target";
+import { useAdoptHostRun } from "@/code-run/use-host-run";
 import { Button } from "@/components/ui/button";
 import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -383,6 +385,7 @@ export function TodoRunCard({
 }): ReactElement | null {
   const target = useCodeRunTarget(scope, entry.request);
   const runKey = codeRunKey(targetServerId(target) ?? "", scope, hashCode(entry.command.code));
+  useAdoptHostRun(scope, runKey, entry.shell);
   const hasRun = useCodeRunStore(
     (state) => state.records[runKey] !== undefined || state.live[runKey] !== undefined,
   );

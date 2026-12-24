@@ -28,6 +28,7 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useMoveIntoChat } from "@/terminal-drawer/move-into-chat";
 import { useTabCloseArchivesChat } from "@/workspace-tabs/close";
 
 // The trigger draws at 32pt beside its island neighbours, so only vertical slop is free.
@@ -261,6 +262,7 @@ function MobileWorkspaceTabOption({
   );
   const closeArchivesChat = useTabCloseArchivesChat(workspace.serverId, tab.target);
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
+  const moveIntoChat = useMoveIntoChat(workspace, tab);
   const menuEntries = buildWorkspaceTabMenuEntries({
     surface: "mobile",
     tab,
@@ -270,6 +272,15 @@ function MobileWorkspaceTabOption({
     onCopyResumeCommand,
     onCopyAgentId,
     onCopyTerminalId,
+    moveIntoChat: moveIntoChat
+      ? {
+          ...moveIntoChat,
+          onSelect: () => {
+            onDismissSwitcher();
+            moveIntoChat.onSelect();
+          },
+        }
+      : null,
     onReloadAgent,
     onRenameTab,
     onCloseTab,

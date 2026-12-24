@@ -52,6 +52,7 @@ import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type {
+  DaemonUploadedImageAttachment,
   ResolvedAuthor,
   TaskActivity,
   TodoEntry,
@@ -395,7 +396,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
 const MESSAGE_TEXT_DATASET = { messageText: "true" };
 
 interface UserMessageAttachmentsProps {
-  images: UserMessageImageAttachment[];
+  images: readonly UserMessageImageAttachment[];
   attachments: AgentAttachment[];
   hostFiles: readonly UserMessageAttachmentFile[];
   hasText: boolean;
@@ -586,25 +587,24 @@ export const UserMessage = memo(function UserMessage({
     [ownImages],
   );
   const ownDaemonImages = useMemo(
-    () => ownImages.filter((image) => image.storageType === "daemon-upload"),
+    () =>
+      ownImages.filter(
+        (image): image is DaemonUploadedImageAttachment => image.storageType === "daemon-upload",
+      ),
     [ownImages],
   );
-  const {
-    images: fileImages,
-    imagesByLabel,
-    hostFiles,
-  } = useUserMessageFiles({
+  const { images, imagesByLabel, hostFiles } = useUserMessageFiles({
     serverId,
     client,
     localImages: ownLocalImages.length > 0 ? ownLocalImages : indexedImages,
     hasLocalAttachments: attachments.length > 0,
     attachmentFiles,
+    uploadedImages: ownDaemonImages,
   });
   // An `[Image #N]` chip in the text opens its image here; the attachment line has its own viewer.
   const openInlineImage = useCallback((image: UserMessageImageAttachment) => {
     if (image.storageType !== "daemon-upload") setLightboxMetadata(image);
   }, []);
-  const images = useMemo(() => [...fileImages, ...ownDaemonImages], [fileImages, ownDaemonImages]);
   const hasAttachments = images.length > 0 || attachments.length + hostFiles.length > 0;
   const attachmentRoom = useMeasuredWidth();
   const handleColumnLayout = useCallback(

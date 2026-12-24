@@ -185,9 +185,11 @@ describe("UsageStoreReader", () => {
       addLimit(thisHour - 3 * HOUR, 20);
       addLimit(thisHour - HOUR, 24);
       const model = "anthropic/claude-opus-5-6";
-      addSpend(db, thisHour - 3 * HOUR, { model, project: "a" }, 60);
-      addSpend(db, thisHour - 2 * HOUR, { model, project: "b" }, 100);
-      addSpend(db, thisHour - HOUR, { model }, 999);
+      const account = "one";
+      addSpend(db, thisHour - 3 * HOUR, { model, account, project: "a" }, 60);
+      addSpend(db, thisHour - 3 * HOUR, { model, project: "a" }, 5);
+      addSpend(db, thisHour - 2 * HOUR, { model, account, project: "b" }, 100);
+      addSpend(db, thisHour - HOUR, { model, account }, 999);
       db.prepare(`INSERT INTO runs VALUES ('r','omen',?,?,'omp',?,'high','build','ok',3600)`).run(
         iso(thisHour - 3 * HOUR),
         iso(thisHour - 2 * HOUR),
@@ -197,17 +199,38 @@ describe("UsageStoreReader", () => {
     expect((await read()).limitValue).toEqual([
       {
         limit: "claude",
-        steps: [
+        steps: [],
+        logins: [
           {
-            startMs: thisHour - 3 * HOUR,
-            endMs: thisHour - HOUR,
-            costUsd: 160,
-            points: 4,
-            leftPct: 76,
-            agents: 0.5,
+            account: "one",
+            plan: "",
+            steps: [
+              {
+                startMs: thisHour - 3 * HOUR,
+                endMs: thisHour - HOUR,
+                costUsd: 160,
+                points: 4,
+                leftPct: 76,
+                agents: 0.5,
+              },
+            ],
           },
         ],
+        unknownLogin: [{ hourMs: thisHour - 3 * HOUR, costUsd: 5 }],
       },
+    ]);
+  });
+
+  test("a login's plan name comes from the limits table once it has the column", async () => {
+    writeStore((db) => {
+      db.exec("ALTER TABLE limits ADD COLUMN plan TEXT NOT NULL DEFAULT ''");
+      db.prepare(`INSERT INTO limits VALUES (?,'omp-claude','one','week',20,?,'Max 5x')`).run(
+        hour(NOW - HOUR),
+        iso(NOW + DAY),
+      );
+    });
+    expect((await read()).limitValue?.[0]?.logins).toEqual([
+      { account: "one", plan: "Max 5x", steps: [] },
     ]);
   });
 

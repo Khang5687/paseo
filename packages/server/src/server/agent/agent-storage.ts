@@ -814,6 +814,14 @@ export class AgentStorage {
     );
   }
 
+  async readDaemonRun(): Promise<string | null> {
+    return (await this.load()).readDaemonRun();
+  }
+
+  async writeDaemonRun(run: string): Promise<void> {
+    (await this.load()).writeDaemonRun(run);
+  }
+
   async setTitle(agentId: string, title: string): Promise<void> {
     await this.load();
     await this.queueRecordMutation(agentId, (existing) => {

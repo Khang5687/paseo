@@ -13,7 +13,7 @@ CREATE TABLE spend (
   PRIMARY KEY (hour, host, tool, project, agent, model, account));
 CREATE TABLE limits (
   at TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,
-  used_pct REAL NOT NULL, resets_at TEXT NOT NULL,
+  used_pct REAL NOT NULL, resets_at TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (at, provider, account, window));
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, host TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL,
@@ -36,12 +36,19 @@ export interface SeededLimitStep {
   agents?: number;
 }
 
-export type SeededLimits = Partial<
-  Record<keyof typeof PLANS, { firstHoursAgo: number; steps: readonly SeededLimitStep[] }>
->;
+export interface SeededLogin {
+  account: string;
+  plan: string;
+  firstHoursAgo: number;
+  steps: readonly SeededLimitStep[];
+  /** The store does not say that this login paid, like one from before logins were recorded. */
+  unnamedSpend?: boolean;
+}
+
+export type SeededLimits = Partial<Record<keyof typeof PLANS, readonly SeededLogin[]>>;
 
 /**
- * Writes a usage store whose week limits rose by these steps, oldest first. Each step's dollars fall
+ * Writes a usage store whose logins' week limits rose by these steps, oldest first. Each step's dollars fall
  * in the hour before its reading. A first reading stands `firstHoursAgo` hours back.
  */
 export function writeUsageStore(file: string, limits: SeededLimits): void {
@@ -52,31 +59,36 @@ export function writeUsageStore(file: string, limits: SeededLimits): void {
   try {
     db.exec(SCHEMA);
     db.exec("BEGIN");
-    const insertLimit = db.prepare("INSERT INTO limits VALUES (?,?,'Made-up login','week',?,?)");
+    const insertLimit = db.prepare("INSERT INTO limits VALUES (?,?,?,'week',?,?,?)");
     const insertSpend = db.prepare(
-      "INSERT INTO spend VALUES (?,'host','omp','made-up','manager',?,'',1,1000,100,0,0,?)",
+      "INSERT INTO spend VALUES (?,'host','omp','made-up','manager',?,?,1,1000,100,0,0,?)",
     );
     const insertRun = db.prepare(
       "INSERT INTO runs VALUES (?,'host',?,?,'omp',?,'high','implement','ok',3600)",
     );
-    for (const plan of ["claude", "chatgpt"] as const) {
-      const limit = limits[plan];
-      if (!limit) continue;
+    const resetsAt = iso(-48);
+    const seedLogin = (plan: keyof typeof PLANS, login: SeededLogin) => {
       const { provider, model } = PLANS[plan];
-      const resetsAt = iso(-48);
+      const { account } = login;
       let used = 1;
-      insertLimit.run(iso(limit.firstHoursAgo), provider, used, resetsAt);
-      for (const step of limit.steps) {
+      const read = (hoursAgo: number) =>
+        insertLimit.run(iso(hoursAgo), provider, account, used, resetsAt, login.plan);
+      read(login.firstHoursAgo);
+      for (const step of login.steps) {
         used += step.points;
-        insertLimit.run(iso(step.hoursAgo), provider, used, resetsAt);
+        read(step.hoursAgo);
         if (step.costUsd !== undefined) {
-          insertSpend.run(iso(step.hoursAgo + 1), model, step.costUsd);
+          const payer = login.unnamedSpend ? "" : account;
+          insertSpend.run(iso(step.hoursAgo + 1), model, payer, step.costUsd);
         }
         for (let run = 0; run < (step.agents ?? 0); run += 1) {
-          const id = `${plan}-${step.hoursAgo}-${run}`;
+          const id = `${account}-${step.hoursAgo}-${run}`;
           insertRun.run(id, iso(step.hoursAgo + 1), iso(step.hoursAgo), model);
         }
       }
+    };
+    for (const plan of ["claude", "chatgpt"] as const) {
+      for (const login of limits[plan] ?? []) seedLogin(plan, login);
     }
     db.exec("COMMIT");
   } finally {

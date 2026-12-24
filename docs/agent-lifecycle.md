@@ -21,11 +21,22 @@ a host that already has `false` there stays off. Customize the prompt with `agen
 the same settings page.
 Disabling recovery consumes pending intent; enabling it later does not revive old work.
 
+A planned restart always resumes: an update, Settings, `daemon stop`, a systemd stop. After a crash
+the next start resumes once. If that run crashes too, within 10 minutes of its start, the start
+after it resumes nothing, because the resumed work may be what brings the daemon down; `daemon.log`
+then says "Daemon crashed twice in a row". A run that lives 10 minutes clears this. The daemon saves
+how its run stands as `daemon_run` in the `agent_storage_meta` table of `paseo.db`; a missing or
+broken value resumes. A daemon that reports a failed start, such as a taken port, has not crashed.
+The chats it leaves stopped, one a queued message was on its way to included, start on nothing the
+daemon sends by itself: their saved queue is held, and finish notices and change-request updates
+join it, until someone writes to the chat or presses Resume or Send now. A heartbeat still runs and
+leaves the queue held.
+
 A turn the restart cut off and nothing resumed never reads as finished. The chat gets the error
 "Stopped by a restart before it was done. Send a message to go on." and the same line in its
-timeline, for a disabled recovery, an ineligible agent and a failed reopen alike. A background agent
-gets the error without the attention mark, since it reports to its creator. The Restart and Update
-questions in Settings say how many agents stop and whether this host resumes them
+timeline, for a disabled recovery, a second crash, an ineligible agent and a failed reopen alike. A
+background agent gets the error without the attention mark, since it reports to its creator. The
+Restart and Update questions in Settings say how many agents stop and whether this host resumes them
 (`packages/app/src/screens/settings/daemon-restart-confirm.ts`).
 
 Only agents recorded as running qualify. Idle and initializing agents stay inactive. Archived
@@ -261,7 +272,8 @@ else stays saved, held messages included. Closing an idle runtime keeps the queu
 deleting the agent clears it.
 
 Bootstrap restores queues before restart recovery resumes agents, and before agent subscriptions,
-change-request watches, and ingress start. A held queue stays held. Other queues are sent, after the
+change-request watches, and ingress start. A held queue stays held, and so does that of a chat
+[a second crash](#daemon-restart-recovery) left stopped. Other queues are sent, after the
 resume prompt for an agent that restart recovery resumes. A crash can leave a message marked
 `dispatching`, so the daemon looks for it in the recipient's history: a message found there is
 removed, and one not found, or whose history cannot be read, is sent again.
