@@ -980,7 +980,7 @@ test.describe("Workspace tabs on a phone", () => {
           .click();
         // Closing a root agent's tab archives it, which asks first.
         const confirmed = acceptNextDialog(page);
-        await tapSettledRow(page.getByRole("menuitem", { name: "Close", exact: true }));
+        await tapSettledRow(page.getByRole("menuitem", { name: "Archive chat", exact: true }));
         await confirmed;
 
         await expect(page.getByText("Agent archived", { exact: true })).toBeVisible();

@@ -122,7 +122,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   // Level with the title, which sits this far down in its press area.
   mark: {
-    width: 20,
+    // Wider with big text, so the dot stays beside its number.
+    minWidth: 20,
+    flexShrink: 0,
     paddingTop: theme.spacing[1],
   },
   number: {

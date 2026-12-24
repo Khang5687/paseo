@@ -240,9 +240,11 @@ only finished chats, failed READY with only failed ones. The READY count opens a
 
 A chat in focus that waits only on commands (no question, no permission) shows its to-dos where a
 question would be: in the answer box on the wide board (`dock-todo.tsx`), as a card under the crumb
-on a phone (`CommandCard`, `bigCommandTodos` in `todos.ts`). Each has the item's sentence in full,
-then its [steps](owner-todos.md#what-a-command-is-for) with what each does, its machine and "needs
-your password", then Skip and Done. A C-number alone says nothing, so it is only in the small line.
+on a phone (`CommandCard`, `bigCommandTodos` in `todos.ts`). Each has the item's sentence, then its
+[steps](owner-todos.md#what-a-command-is-for) with what each does, its machine and "needs your
+password", then Skip and Done. With one command the sentence shows only when it adds something to
+the title, by the same rule as Needs you. A C-number alone says nothing, so it is only in the small
+line.
 
 - **One lit key:** Run on the first step not run yet, over all the chat's to-dos. Every other key is
   quiet and works.
@@ -252,7 +254,8 @@ your password", then Skip and Done. A C-number alone says nothing, so it is only
   where Needs you lights Run: here you decide without the chat in sight.
 - **A step that ran** shows a tick, and one whose last run failed shows Run again.
 - **Skip opens in place of the steps**, so its reasons are in sight on a short card. While it is
-  open the Skip key reads Cancel and Done is gone, in the To do block too.
+  open the sentence always shows, to say what you skip, the Skip key reads Cancel and Done is gone,
+  in the To do block too.
 
 Run opens the same Run card as To do. The running script is a key: it opens the script's log
 (progress, start time, summary, log path and the last output). A script that ends while open says so
@@ -289,10 +292,12 @@ There is no Stop key on the board; stop a script from its chat.
 The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
 [old](owner-todos.md#old-asks) ones last, in a closed "Older (4)" group that no count includes. The
 wide board has them as chats in Need you's list, each with its to-dos in the answer box. A phone has
-a To do block. Its row has the item, its host and chat, what the next command does, and its keys in
-one line under it. Run on the next step is lit once the agent said what it does. Run keys show only
-for hosts with `features.ownerTodoCommands`, since only they take the run report that ticks a row
-off. Skip shows on rows that name a command and opens its reasons [inside the
+a To do block. A row with one command leads with what it does, then the small line, then the item's
+sentence only when it [adds something](owner-todos.md#what-a-command-is-for). A row with several has
+the sentence, then the same two lines for the next command only. Under that come the host and chat,
+and the keys in one line. Run on the next step is lit once the agent said what it does. Run keys
+show only for hosts with `features.ownerTodoCommands`, since only they take the run report that
+ticks a row off. Skip shows on rows that name a command and opens its reasons [inside the
 row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card (`BoardRunCard`), in the answer box or in the big area; its output

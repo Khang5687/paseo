@@ -92,7 +92,7 @@ import {
   useAgentScreenStateMachine,
   type AgentScreenReadySyncState,
 } from "@/hooks/use-agent-screen-state-machine";
-import { confirmArchive } from "@/utils/archive-confirm";
+import { archiveChatByCommand } from "@/client-slash-commands/archive-chat";
 import { useArchiveAgent } from "@/hooks/use-archive-agent";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { useToast } from "@/contexts/toast-context";
@@ -2362,23 +2362,23 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
         return;
       }
 
-      if (!(await confirmArchive({ subject: "agent", name: agent.title }))) {
-        return;
-      }
-
-      unpinWorkspaceAgent(workspace.key, agentId);
-
-      if (command.kind === "replace-agent-with-draft") {
-        retargetCurrentTab({
-          kind: "draft",
-          draftId: generateDraftId(),
-          setup: buildDraftAgentSetup(agent),
-        });
-      } else {
-        closeWorkspaceTab(workspace.key, tabId);
-      }
-
-      await archiveAgent({ serverId, agentId });
+      await archiveChatByCommand({
+        serverId,
+        agent,
+        leaveChat: () => {
+          unpinWorkspaceAgent(workspace.key, agentId);
+          if (command.kind === "replace-agent-with-draft") {
+            retargetCurrentTab({
+              kind: "draft",
+              draftId: generateDraftId(),
+              setup: buildDraftAgentSetup(agent),
+            });
+          } else {
+            closeWorkspaceTab(workspace.key, tabId);
+          }
+        },
+        archive: () => archiveAgent({ serverId, agentId }),
+      });
     },
     [
       agentId,
@@ -2437,17 +2437,28 @@ function EmbeddedAgentComposer({
         await openSideTopics({ serverId, workspaceId: agent.workspaceId, agentId, question: args });
         return;
       }
-      if (command.kind === "replace-agent-with-draft") {
-        if (!agent.workspaceId) {
-          throw new Error("This agent has no workspace to start a draft in");
-        }
-        navigateToWorkspace({
-          serverId,
-          workspaceId: agent.workspaceId,
-          target: { kind: "draft", draftId: generateDraftId(), setup: buildDraftAgentSetup(agent) },
-        });
+      const { workspaceId: draftWorkspaceId } = agent;
+      const startsDraft = command.kind === "replace-agent-with-draft";
+      if (startsDraft && !draftWorkspaceId) {
+        throw new Error("This agent has no workspace to start a draft in");
       }
-      await archiveAgent({ serverId, agentId });
+      await archiveChatByCommand({
+        serverId,
+        agent,
+        leaveChat: () => {
+          if (!startsDraft || !draftWorkspaceId) return;
+          navigateToWorkspace({
+            serverId,
+            workspaceId: draftWorkspaceId,
+            target: {
+              kind: "draft",
+              draftId: generateDraftId(),
+              setup: buildDraftAgentSetup(agent),
+            },
+          });
+        },
+        archive: () => archiveAgent({ serverId, agentId }),
+      });
     },
     [agentId, archiveAgent, serverId],
   );

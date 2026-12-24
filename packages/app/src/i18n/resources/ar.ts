@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -1226,12 +1227,8 @@ export const ar: TranslationResources = {
           "تحتوي {{count}} علامة تبويب على تغييرات غير محفوظة. سيؤدي الإغلاق إلى تجاهل المسودات.",
         close: "يغلق",
         cancel: "يلغي",
-        archive: "أرشيف",
         closeTerminalTitle: "إغلاق المحطة؟",
         closeTerminalMessage: "سيتم إيقاف أي عملية جارية في هذه المحطة على الفور.",
-        archiveRunningAgentTitle: "وكيل تشغيل الأرشيف؟",
-        archiveRunningAgentMessage:
-          "هذا الوكيل لا يزال قيد التشغيل. ستؤدي أرشفته إلى إيقاف الوكيل وإغلاق علامة التبويب.",
         closeTabsLeftTitle: "هل تريد إغلاق علامات التبويب على اليسار؟",
         closeTabsRightTitle: "هل تريد إغلاق علامات التبويب على اليمين؟",
         closeOtherTabsTitle: "هل تريد إغلاق علامات التبويب الأخرى؟",
@@ -3111,7 +3108,6 @@ export const ar: TranslationResources = {
   },
   rewind: {
     tooltip: "الترجيع إلى هذه الرسالة",
-    warning: "لا يمكن التراجع عن هذا الإجراء",
     actions: {
       conversation: "ترجيع المحادثة",
       files: "ترجيع الملفات",
@@ -4358,6 +4354,34 @@ export const ar: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "ما يشتريه 1% من الحد",
+      ranges: {
+        "6h": "6 ساعات",
+        "24h": "24 ساعة",
+        "7d": "7 أيام",
+      },
+      more: "أكثر بنسبة {{percent}}% من الأيام السبعة السابقة",
+      less: "أقل بنسبة {{percent}}% من الأيام السبعة السابقة",
+      same: "مثل الأيام السبعة السابقة",
+      noChange: "البيانات أقل من أن تُقارن بالأيام السبعة السابقة",
+      perPoint: "$ لكل 1%",
+      agents: "وكلاء قيد التشغيل",
+      spent: "الإنفاق",
+      used: "المستخدم من الحد",
+      left: "المتبقي من الحد",
+      steps_one: "خطوة واحدة ({{count}})",
+      steps_other: "{{count}} خطوة",
+      steps_zero: "{{count}} خطوة",
+      steps_two: "خطوتان ({{count}})",
+      steps_few: "{{count}} خطوات",
+      steps_many: "{{count}} خطوة",
+      tapHint: "اضغط على عمود",
+      empty: "ارتفع الحد أقل من 1% في هذه المدة.",
+      unrecorded: "لم يُسجَّل كل الاستخدام",
+      note: "الحد الأسبوعي. مع عدة حسابات، المستخدم هو مجموعها والمتبقي هو متوسطها. العمل بالحساب نفسه خارج هذه الأجهزة، مثل تطبيق {{plan}} أو شخص آخر، يخفض الأعمدة.",
+      needsUpdate: "حدّث Paseo على {{host}} لرؤية ما يشتريه 1% من الحد.",
+    },
     title: "استخدام الوكلاء",
     tabs: {
       agents: "الوكلاء",
@@ -5618,7 +5642,7 @@ export const ar: TranslationResources = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "استئناف الوكلاء بعد إعادة التشغيل",
-          info: "إعادة فتح الوكلاء الذين كانوا يعملون عند توقف المضيف وإرسال طلب الاستئناف. ينطبق ذلك بعد إعادة التشغيل العادية والتعطّل.",
+          info: "إعادة فتح الوكلاء الذين كانوا يعملون عند توقف المضيف وإرسال طلب الاستئناف. ينطبق ذلك بعد إعادة التشغيل العادية والتعطّل.\n\nمفعّل افتراضيًا. عند إيقافه، يبقى هؤلاء الوكلاء متوقفين حتى ترسل رسالة.",
           hint: "متابعة العمل المنقطع تلقائيًا.",
           prompt: "طلب الاستئناف",
           edit: "تحرير",
@@ -5759,8 +5783,6 @@ export const ar: TranslationResources = {
           hint: "إعادة تشغيل عملية البرنامج الخفي. سيتم إعادة الاتصال بالتطبيق تلقائيًا",
           confirm: "إعادة التشغيل",
           confirmTitle: "أعد تشغيل{{name}}",
-          confirmMessage:
-            "سيؤدي هذا إلى إعادة تشغيل البرنامج الخفي. سيستمر العملاء الذين يعملون عليه؛ سيتم إعادة الاتصال بالتطبيق تلقائيًا.",
           restarting: "جارٍ إعادة التشغيل...",
           unableToReconnectTitle: "غير قادر على إعادة الاتصال",
           unableToReconnectMessage: "لم يعد{{name}}متصلاً بالإنترنت. يرجى التحقق من إعادة تشغيله.",
@@ -5775,8 +5797,6 @@ export const ar: TranslationResources = {
             "فشل في إرسال طلب إعادة التشغيل.  يقوم Paseo بإعادة الاتصال تلقائيًا - حاول مرة أخرى بمجرد ظهور المضيف على أنه متصل بالإنترنت.",
           closeTerminals: "إعادة التشغيل وإغلاق الطرفيات",
           closeTerminalsHint: "يعيد التشغيل ويغلق أيضًا كل الطرفيات المفتوحة على هذا المضيف.",
-          closeTerminalsConfirmMessage:
-            "سيُعاد تشغيل الخدمة وتُغلق كل طرفياتها، مما ينهي البرامج التي تعمل فيها. سيعيد التطبيق الاتصال تلقائيًا.",
           dialogFailedMessage: "غير قادر على فتح مربع حوار تأكيد إعادة التشغيل.",
         },
         update: {
@@ -5786,8 +5806,7 @@ export const ar: TranslationResources = {
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
           confirmTitle: "Update {{name}}",
-          confirmMessage:
-            "This will update the daemon to the latest version and restart it. Running agents will be briefly interrupted.",
+          confirmMessage: "This will update the daemon to the latest version and restart it.",
           updating: "Updating...",
           phaseStarting: "Preparing update...",
           phaseDownloading: "Downloading packages...",
@@ -6121,4 +6140,5 @@ export const ar: TranslationResources = {
     retry: "إعادة المحاولة",
   },
   mcpServer: mcpServer.ar,
+  consequences: consequences.ar,
 };

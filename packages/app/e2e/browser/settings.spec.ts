@@ -522,12 +522,9 @@ test.describe("Settings host page and connections", () => {
       await expectRetiredSidebarSectionsAbsent(page);
     });
 
-    await test.step("restart recovery defaults off and persists opt-in and custom prompt", async () => {
+    await test.step("restart recovery defaults on and persists opt-out and custom prompt", async () => {
       await openSettingsHost(page, serverId);
       await openHostSection(page, serverId, "daemon");
-      await expectRestartRecoveryEnabled(page, false);
-      await setRestartRecoveryEnabled(page, true);
-      await page.reload();
       await expectRestartRecoveryEnabled(page, true);
       await expectRestartRecoveryPrompt(page, "Resume working.");
       await editRestartRecoveryPrompt(page, "Continue the interrupted work.");

@@ -406,7 +406,7 @@ async function startAgentRunInner(
  * an archived agent unarchives it the same way.
  */
 export async function unarchiveAgentState(
-  _agentStorage: AgentStorage,
+  _agentStorage: Pick<AgentStorage, "get">,
   agentManager: AgentUnarchiveController,
   agentId: string,
   updates?: { workspaceId?: string; labels?: Record<string, string | null> },
