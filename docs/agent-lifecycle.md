@@ -198,8 +198,8 @@ Accepting new work after an ambiguous interruption would create a split-brain se
 
 `pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
 nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
-a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
-see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+a message or taps Resume. A paused main agent is on hold: its subagents pause with it, marked by
+`pausedBy`. See [pause.md](pause.md). The message queue is described under [Relationships](#relationships)
 and [The queue track](#the-queue-track).
 
 ## Relationships

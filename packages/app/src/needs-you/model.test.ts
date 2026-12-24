@@ -156,6 +156,45 @@ describe("Needs you", () => {
     expect(b?.permissions.map((entry) => entry.key)).toEqual(["other:p1"]);
   });
 
+  test("a chat on hold asks him nothing: no cards, no to-dos, no gray line, no number", () => {
+    const ask = (onHold: boolean) => {
+      const omen = session({
+        workspaces: [workspace("chat", "failed", "2026-01-01T09:00:00Z")],
+        agents: {
+          main: {
+            workspaceId: "chat",
+            openQuestions: [
+              question("Q1"),
+              { ...question("Q2"), hold: { reason: "demo", heldAt: "2026-01-01" } },
+            ],
+          },
+        },
+        permissions: [permissionBox("main", "box")],
+      });
+      const main = omen.agents.get("main")!;
+      omen.agents.set("main", {
+        ...main,
+        ownerTodos: [{ id: "t1", text: "Buy a cable", listedAt: "2026-01-01" }],
+        ...(onHold ? { pausedAt: "2026-01-01", pausedBy: "main" } : {}),
+      });
+      const features = { ownerTodos: true } as NonNullable<
+        NonNullable<NeedsYouSessionInput["serverInfo"]>["features"]
+      >;
+      const sessions = {
+        omen: { ...omen, serverInfo: { features } as NeedsYouSessionInput["serverInfo"] },
+      };
+      return {
+        count: countNeedsYouChats(sessions),
+        chats: listNeedsYouChats(sessions, () => true).length,
+        todos: listOwnerTodos(sessions).length,
+        heldLines: listHeldQuestionChats(sessions).length,
+      };
+    };
+
+    expect(ask(false)).toEqual({ count: 1, chats: 1, todos: 1, heldLines: 1 });
+    expect(ask(true)).toEqual({ count: 0, chats: 0, todos: 0, heldLines: 0 });
+  });
+
   test("held questions are not cards; a chat that holds questions gets one gray line", () => {
     const held = (id: string, reason: string, heldAt: string): AgentOpenQuestion => ({
       ...question(id),

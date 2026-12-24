@@ -140,8 +140,10 @@ export interface Agent {
   runResults?: AgentTodoRunResult[];
   /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
   todoProgress?: { completed: number; total: number };
-  /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
+  /** When the chat was paused after its turn (docs/pause.md); absent when it runs freely. */
   pausedAt?: string;
+  /** The main agent whose hold paused it, itself or one above it; absent when paused alone. */
+  pausedBy?: string;
   /** The owner hid this chat from every agent (docs/hidden-chats.md); absent when visible. */
   hiddenFromAgents?: boolean;
   /** Messages hidden chats left for the owner to send here, oldest first; absent when none. */

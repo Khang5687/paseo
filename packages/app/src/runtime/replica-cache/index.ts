@@ -323,6 +323,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   runResults: AgentSnapshotPayloadSchema.shape.runResults,
   todoProgress: AgentSnapshotPayloadSchema.shape.todoProgress,
   pausedAt: AgentSnapshotPayloadSchema.shape.pausedAt,
+  pausedBy: AgentSnapshotPayloadSchema.shape.pausedBy,
   hiddenFromAgents: AgentSnapshotPayloadSchema.shape.hiddenFromAgents,
   ownerDrafts: AgentSnapshotPayloadSchema.shape.ownerDrafts,
 });
@@ -881,6 +882,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     ...(agent.runtimeInfo !== undefined ? { runtimeInfo: agent.runtimeInfo } : {}),
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...(agent.pausedBy ? { pausedBy: agent.pausedBy } : {}),
     ...projectHiddenChat(agent),
     ...projectReplyLists(agent),
     title: agent.title,

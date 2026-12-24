@@ -1508,6 +1508,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
   // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
   pausedAt: z.string().optional(),
+  // COMPAT(chatHold): fork, gated on `features.chatHold`. The main agent whose hold paused the
+  // chat: its own id, or that of the one above it (docs/pause.md). Absent = paused on its own.
+  pausedBy: z.string().optional(),
   // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
   // agent (docs/hidden-chats.md). Absent = visible.
   hiddenFromAgents: z.boolean().optional(),
@@ -6434,6 +6437,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
+        // COMPAT(chatHold): fork. Pausing a main agent puts its subagents on hold with it and keeps
+        // it quiet (pausedBy). Without it, Pause stops that one chat only.
+        chatHold: z.boolean().optional(),
         // COMPAT(hiddenChats): fork. Chats hidden from agents (agent.hidden.set,
         // hiddenFromAgents) and old owner drafts (agent.owner_drafts.take).
         hiddenChats: z.boolean().optional(),

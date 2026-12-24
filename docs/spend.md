@@ -61,17 +61,8 @@ needs the host connection.
 
 ## Pause
 
-Pause lives on the agent record as `pausedAt` (`agent.pause.set.request`). The chat finishes its
-current turn; then:
-
-- the queue does not drain,
-- agent-to-agent messages are held in its inbox,
-- schedules and other non-owner prompts fail with `AgentPausedError`,
-- restart recovery does not resume it.
-
-The sidebar row shows "Paused". The pause ends when the owner sends a message (typed, spoken, queue
-add, queue send now, or `send_agent_message` with no source agent), or taps Resume in the chat's ⋯
-menu. Resuming drains the queue and held messages as usual.
+Pause it stops the chat after its turn, as the chat menu's Pause does. A main agent goes on hold
+with its subagents. See [pause.md](pause.md).
 
 ## Gating
 
@@ -81,8 +72,8 @@ Everything above is gated on `server_info.features.spend`. Older hosts: the Spen
 ## Check route
 
 Unit tests: `packages/server/src/server/spend/ledger.test.ts` (deltas, resets, rollup, prune),
-`tracker.test.ts` (window, one push per window, mute, restart), the paused chat case in
-`agent/agent-messages/delivery.test.ts`, and `packages/app/src/spend/model.test.ts`.
+`tracker.test.ts` (window, one push per window, mute, restart), and
+`packages/app/src/spend/model.test.ts`.
 
 End to end: `packages/app/e2e/browser/spend.spec.ts` creates mock chats with `mockTurnCostUsd` set,
 so each turn reports $2.50 more, then checks the Spend page (Today, This week, drill into a project,

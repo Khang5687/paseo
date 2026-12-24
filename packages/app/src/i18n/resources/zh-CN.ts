@@ -4295,6 +4295,9 @@ export const zhCN: TranslationResources = {
     pausedToast: "本轮结束后暂停",
     resumedToast: "已继续",
     paused: "已暂停",
+    onHold: "搁置",
+    onHoldToast: "本轮结束后搁置",
+    onHoldRemoteToast: "本轮结束后搁置。其他主机上的子代理会继续运行。",
     push: {
       open: "打开",
       pause: "暂停",

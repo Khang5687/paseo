@@ -177,9 +177,11 @@ function snapshotPriority(
     | "pendingPermissions"
     | "backgroundWork"
     | "waitingOn"
+    | "pausedBy"
   >,
 ) {
   return getAgentStatusPriority({
+    onHold: Boolean(agent.pausedBy),
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,
