@@ -21,7 +21,6 @@
     "packages/app/e2e/browser/agent-message-rewind.spec.ts",
     "packages/app/e2e/browser/destructive-confirmations.spec.ts",
     "packages/app/e2e/browser/provider-switching.spec.ts",
-    "packages/app/e2e/browser/rewind.spec.ts",
     "packages/app/e2e/browser/settings.spec.ts",
     "packages/app/e2e/browser/subagents.spec.ts",
     "packages/app/e2e/browser/workspace-lifecycle-and-archive.spec.ts",
