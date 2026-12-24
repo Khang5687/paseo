@@ -55,6 +55,9 @@ const PREFERENCES = {
 const MODE = { kind: "commit" as const };
 const SILENT_TOASTS: ToastApi = { show: () => () => {}, copied: () => {}, error: () => {} };
 
+// The tests stub this to hold the surface's paints back, and still need the browser's own frames.
+const browserFrame = window.requestAnimationFrame.bind(window);
+
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
 let loadFonts: () => void;
@@ -111,9 +114,14 @@ async function showFiles(files: ChangedFile[]) {
   });
 }
 
-/** Lets the size, the fonts and React's own work land, without letting a frame paint. */
+/**
+ * Lets the size, the fonts and React's own work land, without letting the surface paint. The
+ * browser reports a size once per frame, after the frame's callbacks.
+ */
 async function settle() {
-  await new Promise((resolve) => setTimeout(resolve, 5));
+  await new Promise(browserFrame);
+  await document.fonts.ready;
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function paintFrame() {
