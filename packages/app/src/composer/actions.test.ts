@@ -530,6 +530,24 @@ describe("dispatchComposerAgentMessage", () => {
     expect(client.calls[0]?.text).toBe(wrapSpokenInput("fix the login bug", "dictation"));
   });
 
+  it("shows a message with no words as the run results the host will add to it", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    const runResults = [{ label: "C7", exitCode: 0, lines: ["ok"] }];
+    const send = { client, agentId: "agent", attachments: [], runResults };
+
+    await dispatchComposerAgentMessage({ ...send, text: "", submission: stream });
+    await enqueueComposerAgentMessage({ ...send, text: "" });
+    await dispatchComposerAgentMessage({ ...send, text: "see this", submission: stream });
+
+    expect(client.calls.map((call) => call.text)).toEqual(["", "", "see this"]);
+    const shown = [...(stream.tail.get("agent") ?? []), ...(stream.head.get("agent") ?? [])];
+    expect(shown.flatMap((row) => (row.kind === "user_message" ? [row.text] : []))).toEqual([
+      "ran C7, exit 0, last 1 line:\n```text\nok\n```",
+      "see this",
+    ]);
+  });
+
   it("never stamps a client-guessed turnId on optimistic user messages", async () => {
     const steerClient = createFakeSendClient();
     const steerStream = createFakeStream();
@@ -1332,7 +1350,8 @@ describe("enqueueComposerAgentMessage", () => {
       },
       agentId: "agent",
       text: "do Z",
-      attachments: [],
+      attachments: [{ kind: "image", metadata: imageWithId("img-switch") }],
+      uploadImages: passthroughUploadImages,
       stagedProviderSwitch: {
         provider: "codex",
         model: "gpt-5.4",
@@ -1346,7 +1365,7 @@ describe("enqueueComposerAgentMessage", () => {
     };
     await enqueueComposerAgentMessage(input);
     // Nothing to send leaves the switch with the composer.
-    await enqueueComposerAgentMessage({ ...input, text: " " });
+    await enqueueComposerAgentMessage({ ...input, text: " ", attachments: [] });
 
     expect(queuedSwitches).toBe(1);
     expect(client.calls).toEqual([]);
@@ -1362,7 +1381,8 @@ describe("enqueueComposerAgentMessage", () => {
           text: "do Z",
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
-          attachments: [],
+          attachments: [expect.objectContaining({ id: "upload_img-switch", role: "image" })],
+          attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
         },
       },
     ]);
@@ -1952,7 +1972,7 @@ describe("file upload preparation", () => {
       size: 2,
       path: "/uploads/sample.bin",
     };
-    acknowledge({ requestId: "req-1", file, error: null });
+    acknowledge({ file, error: null });
     await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
   });
 

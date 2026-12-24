@@ -2,6 +2,7 @@ import React, {
   forwardRef,
   useCallback,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useReducer,
   useState,
@@ -34,6 +35,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     const {
       initialValue = "",
       onChangeText,
+      onSelectionChange,
       onPasteImages,
       onPasteError,
       variant = isInsideBottomSheet ? "bottom-sheet" : "default",
@@ -63,6 +65,15 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
     // `replaceText` renders again too: Android drops a text command sent to an input in a
     // hidden tab, and only the changed prop puts the new text on screen when the tab shows.
     const [, bumpTextRevision] = useReducer((revision: number) => revision + 1, 0);
+
+    // A caller can replace this whole editor while the native input still has events queued.
+    const isMountedRef = useRef(true);
+    useLayoutEffect(() => {
+      isMountedRef.current = true;
+      return () => {
+        isMountedRef.current = false;
+      };
+    }, []);
 
     const assignInputRef = useCallback((input: NativeInput | null) => {
       inputRef.current = input;
@@ -141,6 +152,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
 
     const handleChangeText = useCallback(
       (nextText: string) => {
+        if (!isMountedRef.current) return;
         textRef.current = nextText;
         // Soft and hardware keyboards type without touching the app's root view.
         reportNativeUserActivity();
@@ -148,6 +160,12 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         bumpTextRevision();
       },
       [onChangeText],
+    );
+    const handleSelectionChange = useCallback(
+      (event: Parameters<NonNullable<typeof onSelectionChange>>[0]) => {
+        if (isMountedRef.current) onSelectionChange?.(event);
+      },
+      [onSelectionChange],
     );
     const handlePaste = useCallback(
       (error: string | null | undefined, files: PastedFile[]) => {
@@ -171,6 +189,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           ref={assignInputRef as React.Ref<PasteTextInputInstance>}
           defaultValue={textRef.current}
           onChangeText={handleChangeText}
+          onSelectionChange={handleSelectionChange}
           onPaste={handlePaste}
         />
       );
@@ -184,6 +203,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
           ref={assignInputRef as unknown as React.Ref<never>}
           defaultValue={textRef.current}
           onChangeText={handleChangeText}
+          onSelectionChange={handleSelectionChange}
         />
       );
     }
@@ -195,6 +215,7 @@ export const EditingTextInput = forwardRef<EditingTextInputHandle, EditingTextIn
         ref={assignInputRef as React.Ref<TextInput>}
         defaultValue={textRef.current}
         onChangeText={handleChangeText}
+        onSelectionChange={handleSelectionChange}
       />
     );
   },

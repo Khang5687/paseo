@@ -24,8 +24,8 @@ export interface PluginFile {
   url(): Promise<string>;
   /**
    * Writes the file if it has not changed since this handle last read or wrote it. Otherwise
-   * rejects with `PluginFileConflictError`; `force: true` writes anyway. Rejects with
-   * `PluginFileDeletedError` when the file is gone.
+   * rejects with `PluginFileConflictError`, or with `PluginFileDeletedError` when the file is gone.
+   * `force: true` writes anyway, and creates the file again when it is gone.
    */
   writeText(text: string, options?: PluginFileWriteOptions): Promise<void>;
   writeBytes(bytes: Uint8Array, options?: PluginFileWriteOptions): Promise<void>;

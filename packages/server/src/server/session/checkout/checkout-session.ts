@@ -83,6 +83,7 @@ export interface CheckoutSessionHost {
   isWorkspaceObserved(cwd: string): boolean;
   noteWorkspaceDemand(cwd: string, options?: { ensureObserved?: boolean }): Promise<void> | void;
   retainWorkspaceDemand(key: string, cwd: string): () => void;
+  isPathAllowed?(cwd: string): boolean;
 }
 
 type CurrentWorkspacePullRequest = NonNullable<
@@ -387,7 +388,6 @@ export class CheckoutSession {
 
     try {
       const resolvedCwd = expandTilde(cwd);
-      assertSafeGitRef(branchName, "branch");
 
       const resolution = await this.workspaceGitService.validateBranchRef(resolvedCwd, branchName);
       switch (resolution.kind) {
@@ -509,6 +509,7 @@ export class CheckoutSession {
         );
       },
       `diff:${msg.subscriptionId}`,
+      this.host.isPathAllowed ? { allow: () => this.host.isPathAllowed!(resolvedCwd) } : undefined,
     );
     if (!owner.signal.aborted) {
       releaseDemand = this.host.retainWorkspaceDemand(`checkout-diff:${owner.id}`, resolvedCwd);
@@ -817,7 +818,12 @@ export class CheckoutSession {
     const { cwd, requestId } = msg;
     const paseoOnly = msg.paseoOnly !== false;
     try {
-      const entries = await this.workspaceGitService.listStashes(cwd, { paseoOnly });
+      // The client pops by index, and every stash made or restored since moves the indexes.
+      const entries = await this.workspaceGitService.listStashes(
+        cwd,
+        { paseoOnly },
+        { force: true, reason: "stash-list-request" },
+      );
 
       this.host.emit({
         type: "stash_list_response",

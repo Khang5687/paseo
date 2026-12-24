@@ -4,8 +4,19 @@ import type { InlineReviewActions } from "@/review";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import type { DiffHorizontalOffsets } from "./horizontal-offsets";
 
+/** A line of a diff, found again whatever the heights of the lines above it. */
+export interface ScrollPosition {
+  path: string;
+  /** -1 for the file's header. */
+  rowIndex: number;
+  /** How far below the row, or the header, the top of the viewport sits. */
+  into: number;
+}
+
 export interface DiffScrollState {
   verticalOffset: number;
+  /** Set by the surface whose line heights are not known until mounted. */
+  verticalPosition?: ScrollPosition;
   horizontalOffsets: DiffHorizontalOffsets;
 }
 
@@ -195,6 +206,19 @@ export interface TextMeasurer {
   measureWidth?(graphemes: readonly string[]): number;
 }
 
+/** The words that stand in for the lines of a file that has none to show. */
+export interface DiffStatusLabels {
+  arriving: string;
+  binary: string;
+  picture: string;
+  tooLarge: string;
+  /** Followed by the old path. */
+  movedFrom: string;
+  emptyAdded: string;
+  emptyDeleted: string;
+  noLines: string;
+}
+
 export interface BuildDiffDocumentModelInput {
   files: readonly ChangedFile[];
   hideFileHeaders?: boolean;
@@ -206,7 +230,7 @@ export interface BuildDiffDocumentModelInput {
   measureText: TextMeasurer;
   palette: DiffPalette;
   reviewActions?: InlineReviewActions;
-  labels: { arriving: string; binary: string; tooLarge: string };
+  labels: DiffStatusLabels;
   materializationWindow?: { top: number; height: number };
   /** Also measure the anchored row so relayout can restore its exact fragment. */
   materializationAnchor?: DiffScrollAnchor | null;

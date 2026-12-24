@@ -1,8 +1,15 @@
 import { create } from "zustand";
-import type { WorkspaceOpenWorkChat } from "@getpaseo/protocol/messages";
+import type {
+  WorkspaceArchiveHandoverChoice,
+  WorkspaceOpenWorkChat,
+} from "@getpaseo/protocol/messages";
 import { useSessionStore } from "@/stores/session-store";
 
-export type SaveBeforeArchiveChoice = "save" | "now";
+/**
+ * "Archive now", or save first. A save names who takes over each main agent of the box; the other
+ * chats are saved.
+ */
+export type SaveBeforeArchiveChoice = "now" | { handovers: WorkspaceArchiveHandoverChoice[] };
 
 export interface SaveBeforeArchiveAsk {
   /** The workspaces whose chats still list open work, with what each lists. */

@@ -1,0 +1,6 @@
+{
+  "pr": 497,
+  "title": "fix(app): lead the board's to-do rows with what the command does",
+  "tests": ["packages/app/src/needs-you/command-steps.test.ts"],
+  "e2e": ["packages/app/e2e/browser/control-board-commands.spec.ts"]
+}

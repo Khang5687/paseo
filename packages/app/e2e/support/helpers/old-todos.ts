@@ -1,25 +1,32 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
-/** Moves every to-do of the stored chat back, as if its last reply was `days` days ago. */
-export async function ageStoredTodos(
-  paseoHome: string,
-  agentId: string,
-  days: number,
-): Promise<void> {
-  const root = path.join(paseoHome, "agents");
-  const file = (await readdir(root, { recursive: true })).find(
-    (entry) => path.basename(entry) === `${agentId}.json`,
-  );
-  if (!file) throw new Error(`No stored chat ${agentId} under ${root}`);
-  const record: { ownerTodos: { listedAt: string; lastListedAt?: string }[] } = JSON.parse(
-    await readFile(path.join(root, file), "utf8"),
-  );
-  const then = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
-  record.ownerTodos = record.ownerTodos.map((todo) => ({
-    ...todo,
-    listedAt: then,
-    lastListedAt: then,
-  }));
-  await writeFile(path.join(root, file), JSON.stringify(record));
+interface StoredTodos {
+  ownerTodos: { listedAt: string; lastListedAt?: string }[];
+}
+
+/**
+ * Moves every to-do of the stored chat back, as if its last reply was `days` days ago.
+ * Call it while the daemon is stopped: a running one writes its own copy over this.
+ */
+export function ageStoredTodos(paseoHome: string, agentId: string, days: number): void {
+  const database = new DatabaseSync(path.join(paseoHome, "paseo.db"));
+  try {
+    const row = database.prepare("SELECT record_json FROM agents WHERE id = ?").get(agentId);
+    if (typeof row?.record_json !== "string") {
+      throw new Error(`No stored chat ${agentId} in ${paseoHome}`);
+    }
+    const record: StoredTodos = JSON.parse(row.record_json);
+    const then = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    record.ownerTodos = record.ownerTodos.map((todo) => ({
+      ...todo,
+      listedAt: then,
+      lastListedAt: then,
+    }));
+    database
+      .prepare("UPDATE agents SET record_json = ? WHERE id = ?")
+      .run(JSON.stringify(record), agentId);
+  } finally {
+    database.close();
+  }
 }

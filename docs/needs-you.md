@@ -22,10 +22,14 @@ still open keeps its red dot, and waits here all the same.
 - "Nothing is waiting" shows only when every connected host has sent its chats. Before that the
   page says it is loading. A host that is away is named in a gray line, since its chats may be
   missing.
-- Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`).
+- Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
+  of its chat. A notification does the same; the sidebar opens a chat where he was reading it
+  (`packages/app/src/navigation/open-latest.ts`).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
+- A chat the owner put on hold is not listed and does not count, whatever it asks. Its questions and
+  to-dos stay in the chat and count again after Resume ([docs/pause.md](pause.md)).
 - Questions an agent put on hold are not cards and do not make a chat wait. Each chat that holds
   some gets one gray line at the bottom, "On hold: project › chat · 3 · reason", that opens the
   chat (`listHeldQuestionChats`; [docs/questions.md](questions.md#questions-on-hold)).

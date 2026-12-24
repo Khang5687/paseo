@@ -2,13 +2,18 @@ import { formatSystemNotificationPrompt } from "../agent/agent-messages/index.js
 import { randomUUID } from "node:crypto";
 import { stat } from "node:fs/promises";
 import { join } from "node:path";
-import type { Logger } from "pino";
+import { SCHEDULE_PLUGIN_ACCOUNT, type DaemonCaller } from "../authorization/index.js";
 import type { AgentManager } from "../agent/agent-manager.js";
 import type { AgentSessionConfig } from "../agent/agent-sdk-types.js";
 import type { AgentStorage } from "../agent/agent-storage.js";
 import { curateAgentActivity } from "../agent/activity-curator.js";
-import { ensureAgentLoaded } from "../agent/agent-loading.js";
-import { startAgentRun, type AgentRunController } from "../agent/agent-prompt.js";
+import { ensureAgentLoaded, type AgentLoaderManager } from "../agent/agent-loading.js";
+import {
+  AgentPausedError,
+  startAgentRun,
+  takeOverOnceAccepted,
+  type AgentRunController,
+} from "../agent/agent-prompt.js";
 import { resolveCreateAgentTitles } from "../agent/create-agent-title.js";
 import { type BoundCreateAgentCommand, formatProviderModel } from "../agent/create-agent/create.js";
 import type { PersistedWorkspaceRecord } from "../workspace-registry.js";
@@ -190,6 +195,14 @@ function shouldCompleteSchedule(schedule: StoredSchedule, now: Date): boolean {
   return countCompletedRuns(schedule) >= schedule.maxRuns;
 }
 
+/** A schedule that runs once and whose time came before it expired. */
+function isOneTimeRunDue(schedule: StoredSchedule, now: Date): boolean {
+  if (schedule.status !== "active" || schedule.maxRuns !== 1 || !schedule.nextRunAt) return false;
+  const dueAt = new Date(schedule.nextRunAt).getTime();
+  if (schedule.expiresAt && new Date(schedule.expiresAt).getTime() <= dueAt) return false;
+  return dueAt <= now.getTime();
+}
+
 function requireSchedule(schedule: StoredSchedule | null, id: string): StoredSchedule {
   if (!schedule) {
     throw new ScheduleNotFoundError(id);
@@ -270,23 +283,27 @@ type ScheduleAgentManager = Pick<
   | "steerOrReplaceActiveTurn"
   | "streamAgent"
 > &
+  AgentLoaderManager &
   Pick<
     AgentManager,
-    | "createAgentFromRecord"
-    | "getRegisteredProviderIds"
-    | "resumeAgentFromPersistence"
     | "runAgent"
     | "waitForAgentEvent"
-    | "waitForAgentClose"
     | "setDaemonBackgroundWork"
     | "removeDaemonBackgroundWork"
+    | "supersedePendingResume"
   >;
 
 interface ScheduleWorkspaceCreateInput {
   cwd: string;
   firstAgentContext: FirstAgentContext;
+  caller?: DaemonCaller;
 }
 
+import type { Logger } from "pino";
+
+function defaultScheduleCaller(scheduleId: string): DaemonCaller {
+  return { account: SCHEDULE_PLUGIN_ACCOUNT, origin: { scheduleId } };
+}
 export interface ScheduleServiceOptions {
   paseoHome: string;
   logger: Logger;
@@ -331,6 +348,8 @@ export class ScheduleService {
     runId: string,
   ) => Promise<ScheduleExecutionResult>;
   private readonly runningScheduleIds = new Set<string>();
+  /** Fork (docs/pause.md): one-time runs that fell due while their chat was paused. */
+  private readonly owedRuns = new Set<string>();
   private readonly heartbeatStops = new Map<string, () => Promise<void>>();
   private recovering = false;
   private recovery: Promise<void> | null = null;
@@ -710,15 +729,53 @@ export class ScheduleService {
       if (this.runningScheduleIds.has(schedule.id)) {
         continue;
       }
-      if (shouldCompleteSchedule(schedule, now)) {
+      const isDue = new Date(schedule.nextRunAt).getTime() <= now.getTime();
+      if (!isDue) this.owedRuns.delete(schedule.id);
+      if (!this.owedRuns.has(schedule.id) && shouldCompleteSchedule(schedule, now)) {
         await this.completeScheduleIfDue(schedule.id, now);
         continue;
       }
-      if (new Date(schedule.nextRunAt).getTime() > now.getTime()) {
+      if (!isDue || (await this.waitsOutPause(schedule, now))) {
         continue;
       }
-      await this.runSchedule(schedule, now);
+      const owed = this.owedRuns.delete(schedule.id);
+      await this.runSchedule(schedule, now, { owed });
     }
+  }
+
+  private async isTargetPaused(schedule: StoredSchedule): Promise<boolean> {
+    if (schedule.target.type !== "agent") return false;
+    const { agentId } = schedule.target;
+    const chat = this.agentManager.getAgent(agentId) ?? (await this.agentStorage.get(agentId));
+    return Boolean(chat?.pausedAt);
+  }
+
+  /**
+   * Fork (docs/pause.md): a due run of a paused chat. A one-time run waits and is owed after
+   * Resume; any other is skipped without a trace, and the next one is planned.
+   */
+  private async waitsOutPause(schedule: StoredSchedule, now: Date): Promise<boolean> {
+    if (schedule.target.type !== "agent") return false;
+    if (!(await this.isTargetPaused(schedule))) {
+      // The message that ended the pause may still have its turn running.
+      return (
+        this.owedRuns.has(schedule.id) && this.agentManager.hasInFlightRun(schedule.target.agentId)
+      );
+    }
+    if (schedule.maxRuns === 1) {
+      this.owedRuns.add(schedule.id);
+      return true;
+    }
+    await this.store.update(schedule.id, (current) =>
+      current.status === "active" && current.nextRunAt === schedule.nextRunAt
+        ? {
+            ...current,
+            nextRunAt: nextRunAfterSlot(current, undefined, now),
+            updatedAt: now.toISOString(),
+          }
+        : current,
+    );
+    return true;
   }
 
   private async completeScheduleIfDue(scheduleId: string, now: Date): Promise<void> {
@@ -748,7 +805,11 @@ export class ScheduleService {
       agentId: string | null;
       runId: string;
     }> = [];
-    await this.store.update(scheduleId, (current) => {
+    await this.store.update(scheduleId, async (current) => {
+      if (isOneTimeRunDue(current, now) && (await this.isTargetPaused(current))) {
+        this.owedRuns.add(scheduleId);
+        return current;
+      }
       let updated = { ...current };
       let dirty = false;
 
@@ -845,7 +906,7 @@ export class ScheduleService {
   private async runSchedule(
     schedule: StoredSchedule,
     now: Date,
-    options?: { manual?: boolean },
+    options?: { manual?: boolean; owed?: boolean },
   ): Promise<void> {
     const manual = options?.manual === true;
     // Reserve before store I/O; persisted history cannot prove a run is still alive.
@@ -867,7 +928,7 @@ export class ScheduleService {
         };
         scheduleWithRun = await this.appendRunningRun(schedule.id, runningRun);
       } else {
-        const claimed = await this.claimDueRun(schedule.id, now);
+        const claimed = await this.claimDueRun(schedule.id, now, options?.owed === true);
         if (!claimed) {
           return;
         }
@@ -887,6 +948,10 @@ export class ScheduleService {
           manual,
         });
       } catch (error) {
+        if (error instanceof AgentPausedError && !manual) {
+          await this.releaseRun(schedule.id, runId);
+          return;
+        }
         await this.finishRun({
           scheduleId: schedule.id,
           runId,
@@ -903,16 +968,42 @@ export class ScheduleService {
     }
   }
 
+  /**
+   * Fork (docs/pause.md): the chat was paused between the claim and the start, so the run never
+   * happened. A one-time run gets its slot back, and the next tick finds it owed.
+   */
+  private async releaseRun(scheduleId: string, runId: string): Promise<void> {
+    await this.store.update(scheduleId, (schedule) => {
+      const run = schedule.runs.find((entry) => entry.id === runId);
+      if (!run) return schedule;
+      const now = this.now();
+      let { nextRunAt } = schedule;
+      if (schedule.status === "active") {
+        nextRunAt =
+          schedule.maxRuns === 1
+            ? run.scheduledFor
+            : nextRunAfterSlot(schedule, run.scheduledFor, now);
+      }
+      return {
+        ...schedule,
+        nextRunAt,
+        updatedAt: now.toISOString(),
+        runs: schedule.runs.filter((entry) => entry.id !== runId),
+      };
+    });
+  }
+
   private async claimDueRun(
     scheduleId: string,
     now: Date,
+    owed: boolean,
   ): Promise<{ schedule: StoredSchedule; runId: string } | null> {
     let claimed: { schedule: StoredSchedule; runId: string } | null = null;
     await this.store.update(scheduleId, (schedule) => {
       if (
         schedule.status !== "active" ||
         !schedule.nextRunAt ||
-        shouldCompleteSchedule(schedule, now) ||
+        (!owed && shouldCompleteSchedule(schedule, now)) ||
         new Date(schedule.nextRunAt).getTime() > now.getTime()
       ) {
         return schedule;
@@ -1063,17 +1154,25 @@ export class ScheduleService {
         throw new ScheduleTargetGoneError(`Agent ${schedule.target.agentId} is archived`);
       }
 
+      const caller = defaultScheduleCaller(schedule.id);
       const agent = await ensureAgentLoaded(schedule.target.agentId, {
         agentManager: this.agentManager,
         agentStorage: this.agentStorage,
+        caller,
         logger: this.logger,
       });
       if (this.agentManager.hasInFlightRun(agent.id)) {
         throw new Error(`Agent ${agent.id} already has an active run`);
       }
-      await startAgentRun(this.agentManager, agent.id, wrappedPrompt, this.logger, {
+      const result = await startAgentRun(this.agentManager, agent.id, wrappedPrompt, this.logger, {
         replaceRunning: true,
         activeTurnBehavior: "steer",
+        caller,
+      });
+      void takeOverOnceAccepted({
+        prompt: wrappedPrompt,
+        result,
+        takeOver: () => this.agentManager.supersedePendingResume(agent.id),
       });
       const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
         waitForActive: true,
@@ -1099,10 +1198,11 @@ export class ScheduleService {
       throw new Error(`Schedule ${schedule.id} target changed during execution`);
     }
     await this.assertNewAgentCwdDirectory(config.cwd);
+    const caller = defaultScheduleCaller(schedule.id);
     let workspace: PersistedWorkspaceRecord | null = null;
     let agentId: string | null = null;
     try {
-      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt);
+      workspace = await this.createScheduleRunWorkspace(config, schedule.prompt, caller);
       await this.recordRunWorkspace({
         scheduleId: schedule.id,
         runId,
@@ -1126,6 +1226,7 @@ export class ScheduleService {
         unattended: true,
         promptFailure: "return-error",
         subscribe: false,
+        caller,
       });
       const agent = created.snapshot;
       agentId = agent.id;
@@ -1138,7 +1239,7 @@ export class ScheduleService {
       if (created.initialPromptError) {
         throw created.initialPromptError;
       }
-      const result = await this.agentManager.runAgent(agent.id, schedule.prompt);
+      const result = await this.agentManager.runAgent(agent.id, schedule.prompt, { caller });
       const waitResult = await this.agentManager.waitForAgentEvent(agent.id, {
         waitForActive: true,
       });
@@ -1186,14 +1287,16 @@ export class ScheduleService {
   private async createScheduleRunWorkspace(
     config: Extract<ScheduleTarget, { type: "new-agent" }>["config"],
     prompt: string,
+    caller: DaemonCaller,
   ): Promise<PersistedWorkspaceRecord> {
     const firstAgentContext = { prompt };
     switch (config.isolation ?? "local") {
       case "local":
-        return this.createDirectoryWorkspace({ cwd: config.cwd, firstAgentContext });
+        return this.createDirectoryWorkspace({ cwd: config.cwd, firstAgentContext, caller });
       case "worktree":
-        return (await this.createPaseoWorktreeWorkspace({ cwd: config.cwd, firstAgentContext }))
-          .workspace;
+        return (
+          await this.createPaseoWorktreeWorkspace({ cwd: config.cwd, firstAgentContext, caller })
+        ).workspace;
     }
   }
 

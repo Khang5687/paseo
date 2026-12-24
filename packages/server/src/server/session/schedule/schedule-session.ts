@@ -3,6 +3,7 @@ import type { ScheduleTarget } from "@getpaseo/protocol/schedule/types";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import { ScheduleNotFoundError, type ScheduleService } from "../../schedule/service.js";
 import type { SocketAgentView } from "../../hidden-chats/session-view.js";
+import { toScheduleScopeTarget, type ScheduleScopeTarget } from "../session-scope-guard.js";
 
 export interface ScheduleSessionHost {
   emit(msg: SessionOutboundMessage): void;
@@ -51,6 +52,15 @@ export class ScheduleSession {
     if (!this.view.isAgentFacing()) return;
     if (this.isOutOfSight(await this.scheduleService.inspect(id)))
       throw new ScheduleNotFoundError(id);
+  }
+
+  async inspectScheduleTarget(scheduleId: string): Promise<ScheduleScopeTarget | undefined> {
+    try {
+      const schedule = await this.scheduleService.inspect(scheduleId);
+      return toScheduleScopeTarget(schedule.target);
+    } catch {
+      return undefined;
+    }
   }
 
   private toScheduleSummary(

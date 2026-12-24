@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { Fragment, memo, useMemo, type ReactNode } from "react";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BackToBoardButton } from "@/control-board/back-to-board-button";
@@ -69,6 +69,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
     () =>
       actionsInBar ? null : (
         <WorkspaceHeaderMenuDesktop
+          key={workspace.key}
           workspace={workspace}
           {...menuActions}
           activeChat={activeChat}
@@ -88,7 +89,8 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   );
   const trailing = useMemo(
     () => (
-      <>
+      // Its menus and pending actions belong to the workspace they were opened from.
+      <Fragment key={workspace.key}>
         {agentTaskUrl ? <AgentTaskLinkButton url={agentTaskUrl} /> : null}
         {actionsInBar ? null : <HostRefusalHeaderButton serverId={serverId} />}
         <PluginHeaderButtons serverId={serverId} workspaceId={workspaceId} />
@@ -111,9 +113,10 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
             {actionsInBar ? null : explorerAction}
           </>
         ) : null}
-      </>
+      </Fragment>
     ),
     [
+      workspace.key,
       agentTaskUrl,
       chatTerminalToggle,
       actionsInBar,

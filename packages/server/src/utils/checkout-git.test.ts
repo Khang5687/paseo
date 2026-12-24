@@ -13,7 +13,15 @@ import {
 } from "fs";
 import { join } from "path";
 import { win32 } from "node:path";
-import { tmpdir } from "os";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record,
+  uniqueArray,
+} from "fast-check";
 import pino from "pino";
 import { base64EncryptedWireByteLength, maxSecuredPlaintextByteLength } from "@getpaseo/relay";
 import {
@@ -41,9 +49,11 @@ import {
   MergeConflictError,
   MergeFromBaseConflictError,
   NotGitRepoError,
+  PullConflictError,
   pullCurrentBranch,
   pushCurrentBranch,
   resolveBranchCheckout,
+  UnresolvedConflictError,
   parseWorktreeList,
   renameCurrentBranch,
   isPaseoWorktreePath,
@@ -99,6 +109,7 @@ import {
   readPaseoWorktreeMetadata,
   writePaseoWorktreeMetadata,
 } from "./worktree-metadata.js";
+import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
 
 let templateRepoRoot: string | null = null;
 let templateRepoDir: string | null = null;
@@ -107,7 +118,7 @@ let templateInitialHeadSha: string | null = null;
 
 function getTemplateRepoDir(): string {
   if (templateRepoDir) return templateRepoDir;
-  templateRepoRoot = realpathSync.native(mkdtempSync(join(tmpdir(), "checkout-git-template-")));
+  templateRepoRoot = createTempDirSync("checkout-git-template-", { cleanup: "manual" });
   templateRepoDir = join(templateRepoRoot, "repo");
   mkdirSync(templateRepoDir, { recursive: true });
   execFileSync("git", ["init", "-b", "main"], { cwd: templateRepoDir });
@@ -144,7 +155,7 @@ function getTemplateRemoteDir(): string {
 
 afterAll(() => {
   if (templateRepoRoot) {
-    rmSync(templateRepoRoot, { recursive: true, force: true });
+    removeTempDirSync(templateRepoRoot);
     templateRepoRoot = null;
     templateRepoDir = null;
     templateRemoteDir = null;
@@ -153,7 +164,7 @@ afterAll(() => {
 });
 
 function initRepo(): { tempDir: string; repoDir: string } {
-  const tempDir = realpathSync.native(mkdtempSync(join(tmpdir(), "checkout-git-test-")));
+  const tempDir = createTempDirSync("checkout-git-test-");
   const repoDir = join(tempDir, "repo");
   cpSync(getTemplateRepoDir(), repoDir, { recursive: true });
   return { tempDir, repoDir };
@@ -194,6 +205,7 @@ function createGitHubServiceForStatus(
       headRepositorySshUrl: null,
       headRepositoryUrl: null,
       isCrossRepository: false,
+      headTrust: { trusted: true },
     }),
     getCurrentPullRequestStatus: async () => {
       options?.onStatus?.();
@@ -324,6 +336,113 @@ function commitFile(cwd: string, path: string, content: string, message: string)
   execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", message], { cwd });
 }
 
+function runTestGit(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+}
+
+/** Leaves the repository in an unfinished merge, with a conflict in each of the named files. */
+function startConflictedMerge(repoDir: string, names: readonly string[]): void {
+  const writeAll = (text: string, message: string) => {
+    for (const name of names) writeFileSync(join(repoDir, name), text);
+    runTestGit(repoDir, "add", "-A");
+    runTestGit(repoDir, "commit", "-m", message);
+  };
+  writeAll("the line\n", "Add the files");
+  runTestGit(repoDir, "checkout", "-q", "-b", "other");
+  writeAll("their line\n", "Their side");
+  runTestGit(repoDir, "checkout", "-q", "main");
+  writeAll("our line\n", "Our side");
+  spawnSync("git", ["merge", "other"], { cwd: repoDir });
+}
+
+it("rule: a commit never holds conflict marks, and the refusal names a file that has them", async () => {
+  const fileNames = ["notes.txt", "a b.txt", "-dash.txt", "[x].txt", "chú ý.txt"];
+  await assertProperty(
+    asyncProperty(
+      uniqueArray(record({ name: constantFrom(...fileNames), fixed: boolean() }), {
+        selector: (file) => file.name,
+        minLength: 1,
+      }),
+      async (files) => {
+        const { tempDir, repoDir } = initRepo();
+        startConflictedMerge(
+          repoDir,
+          files.map((file) => file.name),
+        );
+        const before = runTestGit(repoDir, "rev-parse", "HEAD");
+        for (const { name } of files.filter((file) => file.fixed)) {
+          writeFileSync(join(repoDir, name), "both lines\n");
+        }
+        const stillMarked = files.filter((file) => !file.fixed).map((file) => file.name);
+
+        const refusal = await commitAll(repoDir, "Finish the merge").then(
+          () => null,
+          (error: Error) => error,
+        );
+
+        const committed = runTestGit(repoDir, "rev-parse", "HEAD") !== before;
+        const marksInCommit = spawnSync("git", ["grep", "-l", "^<<<<<<<", "HEAD"], {
+          cwd: repoDir,
+          encoding: "utf8",
+        }).stdout;
+        removeTempDirSync(tempDir);
+        expect(marksInCommit).toBe("");
+        expect(committed).toBe(stillMarked.length === 0);
+        expect(stillMarked.some((name) => refusal?.message.includes(name) ?? false)).toBe(
+          stillMarked.length > 0,
+        );
+      },
+    ),
+    { numRuns: 20 },
+  );
+}, 180_000);
+
+it("rule: Pull brings the new commits in, or says in one line which file stops it and leaves everything as it was", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom(null, "true", "false"),
+      array(constantFrom("shared.txt", "mine.txt"), { maxLength: 2 }),
+      array(constantFrom("shared.txt", "theirs.txt"), { minLength: 1, maxLength: 2 }),
+      async (rebase, ourFiles, theirFiles) => {
+        const { tempDir, repoDir } = initRepo();
+        const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
+        const teammate = cloneUpstream();
+        if (rebase) runTestGit(repoDir, "config", "pull.rebase", rebase);
+        ourFiles.forEach((name, index) => commitFile(repoDir, name, `ours ${index}\n`, "Ours"));
+        theirFiles.forEach((name, index) =>
+          commitFile(teammate, name, `theirs ${index}\n`, "Theirs"),
+        );
+        runTestGit(teammate, "push", "-q");
+        const before = runTestGit(repoDir, "rev-parse", "HEAD");
+        const bothWroteShared =
+          ourFiles.includes("shared.txt") && theirFiles.includes("shared.txt");
+
+        const refusal = await pullCurrentBranch(repoDir).then(
+          () => null,
+          (error: Error) => error,
+        );
+
+        const after = runTestGit(repoDir, "rev-parse", "HEAD");
+        const arrived = theirFiles.filter((name) => existsSync(join(repoDir, name)));
+        const kept = ourFiles.filter((name) => existsSync(join(repoDir, name)));
+        const pending = runTestGit(repoDir, "status", "--porcelain");
+        removeTempDirSync(tempDir);
+        expect(pending).toBe("");
+        expect(kept).toEqual(ourFiles);
+        if (!bothWroteShared) {
+          expect(refusal?.message).toBeUndefined();
+          expect(arrived).toEqual(theirFiles);
+          return;
+        }
+        expect(after).toBe(before);
+        expect(refusal?.message).toContain("shared.txt");
+        expect(refusal?.message.split("\n")).toHaveLength(1);
+      },
+    ),
+    { numRuns: 20 },
+  );
+}, 180_000);
+
 describe("checkout git utilities", () => {
   let tempDir: string;
   let repoDir: string;
@@ -341,7 +460,49 @@ describe("checkout git utilities", () => {
   afterEach(() => {
     __resetCheckoutShortstatCacheForTests();
     __resetPullRequestStatusCacheForTests();
-    rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  it("refuses to commit a merge whose conflict marks are still in the file", async () => {
+    startConflictedMerge(repoDir, ["notes.txt"]);
+
+    await expect(commitAll(repoDir, "Merge other")).rejects.toThrow(
+      new UnresolvedConflictError(["notes.txt"]),
+    );
+    expect(readTextFile(join(repoDir, "notes.txt"))).toContain("<<<<<<<");
+    expect(runTestGit(repoDir, "diff", "--name-only", "--diff-filter=U").trim()).toBe("notes.txt");
+  });
+
+  it("pulls a branch that has commits on both sides", async () => {
+    const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
+    const teammate = cloneUpstream();
+    commitFile(teammate, "theirs.txt", "theirs\n", "Theirs");
+    runTestGit(teammate, "push", "-q");
+    commitFile(repoDir, "ours.txt", "ours\n", "Ours");
+
+    await pullCurrentBranch(repoDir);
+
+    expect(existsSync(join(repoDir, "theirs.txt"))).toBe(true);
+    expect(existsSync(join(repoDir, "ours.txt"))).toBe(true);
+  });
+
+  it("undoes a pull that conflicts and names the file", async () => {
+    const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
+    const teammate = cloneUpstream();
+    commitFile(teammate, "notes.txt", "theirs\n", "Theirs");
+    runTestGit(teammate, "push", "-q");
+    commitFile(repoDir, "notes.txt", "ours\n", "Ours");
+
+    await expect(pullCurrentBranch(repoDir)).rejects.toThrow(new PullConflictError(["notes.txt"]));
+
+    expect(readTextFile(join(repoDir, "notes.txt"))).toBe("ours\n");
+    expect(runTestGit(repoDir, "status", "--porcelain")).toBe("");
+  });
+
+  it("says when there is nothing to discard because the file is already committed", async () => {
+    commitFile(repoDir, "file.txt", "committed\n", "Change the file");
+
+    await expect(discardChanges(repoDir, ["file.txt"])).rejects.toThrow("already committed");
+    expect(readTextFile(join(repoDir, "file.txt"))).toBe("committed\n");
   });
 
   it("rejects changing the base of a local checkout without creating metadata", async () => {
@@ -548,7 +709,7 @@ describe("checkout git utilities", () => {
       await expect(getCheckoutStatus(nonGitDir, { logger })).resolves.toEqual({ isGit: false });
       expect(records).toEqual([]);
     } finally {
-      rmSync(nonGitDir, { recursive: true, force: true });
+      removeTempDirSync(nonGitDir);
     }
   });
 
@@ -3361,6 +3522,45 @@ const x = 1;
     });
   });
 
+  it.each([
+    "bad branch",
+    "-f",
+    "--orphan",
+    "a..b",
+    "a@{1}",
+    "a~1",
+    "a^",
+    "a:b",
+    "a?",
+    "a*",
+    "a[b",
+    "a\\b",
+    "a\nb",
+    "a/",
+    "/a",
+    "a//b",
+    ".a",
+    "a/.b",
+    "a.lock",
+    "a.lock/b",
+    "a.",
+    "@",
+    "",
+  ])("rejects invalid checkout target %j", async (name) => {
+    await expect(resolveBranchCheckout(repoDir, name)).rejects.toThrow(/Invalid branch/);
+  });
+
+  it("rejects previous-checkout shorthand even when Git expands it", async () => {
+    execFileSync("git", ["checkout", "-b", "next"], { cwd: repoDir });
+    expect(
+      execFileSync("git", ["check-ref-format", "--branch", "@{-1}"], {
+        cwd: repoDir,
+        encoding: "utf8",
+      }).trim(),
+    ).toBe("main");
+    await expect(resolveBranchCheckout(repoDir, "@{-1}")).rejects.toThrow(/Invalid branch/);
+  });
+
   it("resolves branch checkout targets with local precedence and origin normalization", async () => {
     const remoteDir = join(tempDir, "remote.git");
     execFileSync("git", ["init", "--bare", "-b", "main", remoteDir]);
@@ -3391,6 +3591,8 @@ const x = 1;
     execFileSync("git", ["push", "-u", "origin", "feature/remote-only"], { cwd: otherClone });
     execFileSync("git", ["fetch", "origin"], { cwd: repoDir });
 
+    execFileSync("git", ["update-ref", "refs/remotes/origin/-f", "HEAD"], { cwd: repoDir });
+    await expect(resolveBranchCheckout(repoDir, "origin/-f")).rejects.toThrow("Invalid branch: -f");
     await expect(resolveBranchCheckout(repoDir, "feature/local")).resolves.toEqual({
       kind: "local",
       name: "feature/local",
@@ -5144,129 +5346,101 @@ const x = 1;
 
 describe("discardChanges", () => {
   it("discards staged and unstaged modifications, deletions, and untracked files", async () => {
-    const { tempDir, repoDir } = initRepo();
-    try {
-      writeFileSync(join(repoDir, "file.txt"), "changed\n");
-      writeFileSync(join(repoDir, "staged.txt"), "staged\n");
-      execFileSync("git", ["add", "staged.txt"], { cwd: repoDir });
-      mkdirSync(join(repoDir, "junk"), { recursive: true });
-      writeFileSync(join(repoDir, "junk", "scratch.txt"), "scratch\n");
+    const { repoDir } = initRepo();
+    writeFileSync(join(repoDir, "file.txt"), "changed\n");
+    writeFileSync(join(repoDir, "staged.txt"), "staged\n");
+    execFileSync("git", ["add", "staged.txt"], { cwd: repoDir });
+    mkdirSync(join(repoDir, "junk"), { recursive: true });
+    writeFileSync(join(repoDir, "junk", "scratch.txt"), "scratch\n");
 
-      await discardChanges(repoDir, ["file.txt", "staged.txt", "junk"]);
+    await discardChanges(repoDir, ["file.txt", "staged.txt", "junk"]);
 
-      expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
-      expect(existsSync(join(repoDir, "staged.txt"))).toBe(false);
-      expect(existsSync(join(repoDir, "junk"))).toBe(false);
-      const status = execFileSync("git", ["status", "--porcelain"], { cwd: repoDir })
-        .toString()
-        .trim();
-      expect(status).toBe("");
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
+    expect(existsSync(join(repoDir, "staged.txt"))).toBe(false);
+    expect(existsSync(join(repoDir, "junk"))).toBe(false);
+    const status = execFileSync("git", ["status", "--porcelain"], { cwd: repoDir })
+      .toString()
+      .trim();
+    expect(status).toBe("");
   });
 
   it("restores both sides of a staged rename", async () => {
-    const { tempDir, repoDir } = initRepo();
-    try {
-      execFileSync("git", ["mv", "file.txt", "renamed.txt"], { cwd: repoDir });
+    const { repoDir } = initRepo();
+    execFileSync("git", ["mv", "file.txt", "renamed.txt"], { cwd: repoDir });
 
-      await discardChanges(repoDir, ["file.txt", "renamed.txt"]);
+    await discardChanges(repoDir, ["file.txt", "renamed.txt"]);
 
-      expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
-      expect(existsSync(join(repoDir, "renamed.txt"))).toBe(false);
-      expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir }).toString()).toBe("");
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
+    expect(existsSync(join(repoDir, "renamed.txt"))).toBe(false);
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir }).toString()).toBe("");
   });
 
   it("unstages and removes files in a repository with an unborn HEAD", async () => {
-    const tempDir = realpathSync.native(mkdtempSync(join(tmpdir(), "checkout-git-unborn-")));
+    const tempDir = createTempDirSync("checkout-git-unborn-");
     const repoDir = join(tempDir, "repo");
     mkdirSync(repoDir, { recursive: true });
-    try {
-      execFileSync("git", ["init", "-b", "main"], { cwd: repoDir });
-      writeFileSync(join(repoDir, "new.txt"), "new\n");
-      execFileSync("git", ["add", "new.txt"], { cwd: repoDir });
+    execFileSync("git", ["init", "-b", "main"], { cwd: repoDir });
+    writeFileSync(join(repoDir, "new.txt"), "new\n");
+    execFileSync("git", ["add", "new.txt"], { cwd: repoDir });
 
-      await discardChanges(repoDir, ["new.txt"]);
+    await discardChanges(repoDir, ["new.txt"]);
 
-      expect(existsSync(join(repoDir, "new.txt"))).toBe(false);
-      expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir }).toString()).toBe("");
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    expect(existsSync(join(repoDir, "new.txt"))).toBe(false);
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir }).toString()).toBe("");
   });
 
   it("discards a nested folder pathspec without touching sibling changes", async () => {
-    const { tempDir, repoDir } = initRepo();
-    try {
-      mkdirSync(join(repoDir, "nested"));
-      writeFileSync(join(repoDir, "nested", "tracked.txt"), "original\n");
-      execFileSync("git", ["add", "nested/tracked.txt"], { cwd: repoDir });
-      execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", "add nested"], {
-        cwd: repoDir,
-      });
-      writeFileSync(join(repoDir, "nested", "tracked.txt"), "changed\n");
-      writeFileSync(join(repoDir, "nested", "untracked.txt"), "remove\n");
-      writeFileSync(join(repoDir, "outside.txt"), "keep\n");
+    const { repoDir } = initRepo();
+    mkdirSync(join(repoDir, "nested"));
+    writeFileSync(join(repoDir, "nested", "tracked.txt"), "original\n");
+    execFileSync("git", ["add", "nested/tracked.txt"], { cwd: repoDir });
+    execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", "add nested"], {
+      cwd: repoDir,
+    });
+    writeFileSync(join(repoDir, "nested", "tracked.txt"), "changed\n");
+    writeFileSync(join(repoDir, "nested", "untracked.txt"), "remove\n");
+    writeFileSync(join(repoDir, "outside.txt"), "keep\n");
 
-      await discardChanges(repoDir, ["nested"]);
+    await discardChanges(repoDir, ["nested"]);
 
-      expect(readTextFile(join(repoDir, "nested", "tracked.txt"))).toBe("original\n");
-      expect(existsSync(join(repoDir, "nested", "untracked.txt"))).toBe(false);
-      expect(readFileSync(join(repoDir, "outside.txt"), "utf8")).toBe("keep\n");
-      expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir }).toString()).toBe(
-        "?? outside.txt\n",
-      );
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    expect(readTextFile(join(repoDir, "nested", "tracked.txt"))).toBe("original\n");
+    expect(existsSync(join(repoDir, "nested", "untracked.txt"))).toBe(false);
+    expect(readFileSync(join(repoDir, "outside.txt"), "utf8")).toBe("keep\n");
+    expect(execFileSync("git", ["status", "--porcelain"], { cwd: repoDir }).toString()).toBe(
+      "?? outside.txt\n",
+    );
   });
 
   it("restores a staged deletion", async () => {
-    const { tempDir, repoDir } = initRepo();
-    try {
-      execFileSync("git", ["rm", "file.txt"], { cwd: repoDir });
-      await discardChanges(repoDir, ["file.txt"]);
-      expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    const { repoDir } = initRepo();
+    execFileSync("git", ["rm", "file.txt"], { cwd: repoDir });
+    await discardChanges(repoDir, ["file.txt"]);
+    expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
   });
 
   it("leaves files outside the given pathspecs untouched", async () => {
-    const { tempDir, repoDir } = initRepo();
-    try {
-      writeFileSync(join(repoDir, "file.txt"), "changed\n");
-      writeFileSync(join(repoDir, "other.txt"), "keep\n");
-      await discardChanges(repoDir, ["file.txt"]);
-      expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
-      expect(readFileSync(join(repoDir, "other.txt"), "utf8")).toBe("keep\n");
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    const { repoDir } = initRepo();
+    writeFileSync(join(repoDir, "file.txt"), "changed\n");
+    writeFileSync(join(repoDir, "other.txt"), "keep\n");
+    await discardChanges(repoDir, ["file.txt"]);
+    expect(readTextFile(join(repoDir, "file.txt"))).toBe("hello\n");
+    expect(readFileSync(join(repoDir, "other.txt"), "utf8")).toBe("keep\n");
   });
 
   it("treats requested filenames as literal pathspecs", async () => {
-    const { tempDir, repoDir } = initRepo();
-    try {
-      writeFileSync(join(repoDir, "foo[ab].txt"), "literal original\n");
-      writeFileSync(join(repoDir, "fooa.txt"), "sibling original\n");
-      execFileSync("git", ["add", "foo[ab].txt", "fooa.txt"], { cwd: repoDir });
-      execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", "add pathspec files"], {
-        cwd: repoDir,
-      });
-      writeFileSync(join(repoDir, "foo[ab].txt"), "literal changed\n");
-      writeFileSync(join(repoDir, "fooa.txt"), "sibling changed\n");
+    const { repoDir } = initRepo();
+    writeFileSync(join(repoDir, "foo[ab].txt"), "literal original\n");
+    writeFileSync(join(repoDir, "fooa.txt"), "sibling original\n");
+    execFileSync("git", ["add", "foo[ab].txt", "fooa.txt"], { cwd: repoDir });
+    execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", "add pathspec files"], {
+      cwd: repoDir,
+    });
+    writeFileSync(join(repoDir, "foo[ab].txt"), "literal changed\n");
+    writeFileSync(join(repoDir, "fooa.txt"), "sibling changed\n");
 
-      await discardChanges(repoDir, ["foo[ab].txt"]);
+    await discardChanges(repoDir, ["foo[ab].txt"]);
 
-      expect(readTextFile(join(repoDir, "foo[ab].txt"))).toBe("literal original\n");
-      expect(readTextFile(join(repoDir, "fooa.txt"))).toBe("sibling changed\n");
-    } finally {
-      rmSync(tempDir, { recursive: true, force: true });
-    }
+    expect(readTextFile(join(repoDir, "foo[ab].txt"))).toBe("literal original\n");
+    expect(readTextFile(join(repoDir, "fooa.txt"))).toBe("sibling changed\n");
   });
 });

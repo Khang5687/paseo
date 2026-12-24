@@ -145,6 +145,55 @@ test("a hidden chat's message reaches a visible chat as the owner's ask, and not
   expect(agentReadable).not.toContain("Coach Marvin");
 });
 
+// "Asked in <chat>" (docs/questions.md "One question, one box") puts the keeper's id and title in
+// the asking chat's snapshot.
+test("a hidden chat that has a question open is named to the owner's app and to no agent", async () => {
+  const ask = "respond with exactly: ❓ **Q1** - **Storage**: SQLite or Postgres?";
+  const hidden = await owner.createAgent({
+    provider: "codex",
+    cwd,
+    title: "Coach Marvin",
+    hiddenFromAgents: true,
+  });
+  await owner.sendMessage(hidden.id, ask);
+  await owner.waitForFinish(hidden.id, 30_000);
+  const visible = await owner.createAgent({ provider: "codex", cwd, title: "Builder" });
+
+  const events: string[] = [];
+  await ctx.client.fetchAgents({ subscribe: {} });
+  const stop = ctx.client.subscribeRawMessages((message) => {
+    events.push(JSON.stringify(message));
+  });
+  try {
+    await owner.sendMessage(visible.id, ask);
+    const finished = await ctx.client.waitForFinish(visible.id, 30_000);
+    await vi.waitFor(async () =>
+      expect((await owner.fetchAgent(visible.id))?.agent.elsewhereQuestions).toMatchObject([
+        { label: "Q1", agentId: hidden.id, title: "Coach Marvin" },
+      ]),
+    );
+    await vi.waitFor(() => expect(events.join()).toContain('"elsewhereQuestions":[]'));
+
+    const read = [...events, JSON.stringify(finished)];
+    read.push(JSON.stringify(await ctx.client.fetchAgent(visible.id)));
+    read.push(JSON.stringify(await ctx.client.fetchAgents()));
+    for (const [name, args] of [
+      ["get_agent_status", { agentId: visible.id, detail: "full" }],
+      ["list_agents", {}],
+    ] as const) {
+      const answer = await callToolAs(visible.id, name, args);
+      expect(answer.isError, JSON.stringify(answer)).not.toBe(true);
+      read.push(JSON.stringify(answer));
+    }
+    for (const text of read) {
+      expect(text).not.toContain(hidden.id);
+      expect(text).not.toContain("Coach Marvin");
+    }
+  } finally {
+    stop();
+  }
+}, 60_000);
+
 test("a hidden chat's message answers no question and no permission prompt", async () => {
   const visible = await owner.createAgent({ provider: "codex", cwd, title: "Builder" });
   const hidden = await owner.createAgent({

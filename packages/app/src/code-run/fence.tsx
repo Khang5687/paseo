@@ -13,7 +13,8 @@ import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { CodeRunCard, CommandRiskLabel } from "./card";
 import { hashCode, shellFenceCommand } from "./command";
-import { codeRunKey, useCodeRunScope, type CodeRunScope } from "./scope";
+import { codeRunKey } from "./run-key";
+import { useCodeRunScope, type CodeRunScope } from "./scope";
 import { useCodeRunStore } from "./store";
 import {
   hasRunRequest,
@@ -24,6 +25,7 @@ import {
   type CodeRunTarget,
   type FenceRunRequest,
 } from "./target";
+import { useAdoptHostRun } from "./use-host-run";
 
 const ThemedCodeBlock = withUnistyles(HighlightedCodeBlock);
 const NO_WORKSPACES: ReadonlyMap<string, WorkspaceDescriptor> = new Map();
@@ -128,6 +130,7 @@ function RunnableFence({
     () => codeRunKey(serverId, scope, hashCode(code)),
     [serverId, scope, code],
   );
+  useAdoptHostRun(scope, runKey, command);
   const hasRun = useCodeRunStore(
     (state) => state.records[runKey] !== undefined || state.live[runKey] !== undefined,
   );

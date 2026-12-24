@@ -185,6 +185,26 @@ describe("findExecutable", () => {
     });
   });
 
+  test("joins a running lookup, but not one that is old enough to be stuck", async () => {
+    const key = JSON.stringify(["test-stuck-lookup"]);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const stuck = Promise.withResolvers<string | null>();
+      const first = getCachedOrInFlightExecutable(key, "stuck-cmd", () => stuck.promise);
+      now += 14_000;
+      const joined = getCachedOrInFlightExecutable(key, "stuck-cmd", async () => "/fresh");
+      now += 1_000;
+      await expect(
+        getCachedOrInFlightExecutable(key, "stuck-cmd", async () => "/fresh"),
+      ).resolves.toBe("/fresh");
+      stuck.resolve("/late");
+      await expect(Promise.all([first, joined])).resolves.toEqual(["/late", "/late"]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("Windows resolution accepts async exists checks and skips WinGet scan when PATH matches", async () => {
     const probeExecutable = vi.fn(async () => true);
     const exists = vi.fn(async (candidate: string) => candidate === "C:\\tools\\codex.exe");
@@ -296,6 +316,46 @@ describe("findExecutable", () => {
       }
     });
 
+    test("respects PATH order when the working directory is listed later", async () => {
+      const first = makeTempDir();
+      const cwd = makeTempDir();
+      const previousCwd = process.cwd();
+      const preferred = writeExecutable(
+        path.join(first, "ordered.cmd"),
+        "@echo off\r\nexit /b 0\r\n",
+      );
+      writeExecutable(path.join(cwd, "ordered.cmd"), "@echo off\r\nexit /b 0\r\n");
+      process.chdir(cwd);
+      try {
+        const env = {
+          ...process.env,
+          PATH: [first, cwd, first].join(path.delimiter),
+          PATHEXT: ".CMD",
+        };
+        expectWindowsPathsEqual(await findExecutable("ordered", { env, probe: false }), preferred);
+        expectWindowsPathsEqual(await findExecutable("ordered", { env }), preferred);
+      } finally {
+        process.chdir(previousCwd);
+      }
+    });
+
+    test("keeps PATHEXT order within the first matching PATH directory", async () => {
+      const first = makeTempDir();
+      const second = makeTempDir();
+      const exe = writeExecutable(path.join(first, "ordered.exe"), "");
+      const cmd = writeExecutable(path.join(first, "ordered.cmd"), "");
+      writeExecutable(path.join(second, "ordered.cmd"), "");
+      const PATH = [first, second].join(path.delimiter);
+      expectWindowsPathsEqual(
+        await findExecutable("ordered", { env: { PATH, PATHEXT: ".CMD;.EXE" }, probe: false }),
+        cmd,
+      );
+      expectWindowsPathsEqual(
+        await findExecutable("ordered", { env: { PATH, PATHEXT: ".EXE;.CMD" }, probe: false }),
+        exe,
+      );
+    });
+
     test("ignores commands in the current working directory when not explicitly on PATH", async () => {
       const repoDir = makeTempDir();
       const emptyPathDir = makeTempDir();
@@ -310,6 +370,42 @@ describe("findExecutable", () => {
         process.chdir(previousCwd);
       }
     });
+  });
+
+  test("resolves Windows Path overrides case-insensitively and keys cache per Path", async () => {
+    const first = makeTempDir();
+    const second = makeTempDir();
+    const empty = makeTempDir();
+    const cmdName = "paseo-win-path-case";
+    const originalPlatform = process.platform;
+    const isWin = originalPlatform === "win32";
+    const ext = isWin ? ".cmd" : "";
+    const script = isWin ? "@echo off\r\nexit /b 0\r\n" : "#!/bin/sh\nexit 0\n";
+    const firstBin = writeExecutable(path.join(first, `${cmdName}${ext}`), script);
+    const secondBin = writeExecutable(path.join(second, `${cmdName}${ext}`), script);
+    const pathext = isWin ? { PATHEXT: ".CMD" } : {};
+
+    if (!isWin) {
+      await expect(
+        findExecutable(cmdName, { env: { PATH: empty, Path: first }, probe: false }),
+      ).resolves.toBeNull();
+    }
+
+    Object.defineProperty(process, "platform", { value: "win32", writable: true });
+    try {
+      const resolvedFirst = await findExecutable(cmdName, {
+        env: { Path: first, ...pathext },
+        probe: false,
+      });
+      const resolvedSecond = await findExecutable(cmdName, {
+        env: { Path: second, ...pathext },
+        probe: false,
+      });
+      expect(resolvedFirst?.toLowerCase()).toBe(firstBin.toLowerCase());
+      expect(resolvedSecond?.toLowerCase()).toBe(secondBin.toLowerCase());
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform, writable: true });
+    }
   });
 
   test("returns an invokable absolute path", async () => {

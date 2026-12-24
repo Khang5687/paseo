@@ -1,9 +1,9 @@
-import { useCallback, useState, type ReactElement, type RefObject } from "react";
+import { useCallback, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { CodeRunScope } from "@/code-run/scope";
-import type { CommandStep } from "@/needs-you/command-steps";
+import { sentenceCase, todoSentence, type CommandStep } from "@/needs-you/command-steps";
 import { useTodoRunScope } from "@/needs-you/owner-todos";
 import { useTodoSkip } from "@/needs-you/skip-todo";
 import { StepCode, StepMark, StepMeta, StepTitle } from "@/needs-you/todo-step";
@@ -14,12 +14,11 @@ import { DoneKey, FailedLine, SkipKey, type TodoRunFocus } from "./todo-block";
 import { commandPreview, type BigTodo } from "./todos";
 
 // A to-do of the chat in the big area, for a chat that waits only on commands: the item's own
-// words, then what each command does (docs/control-board.md, "Act where the wait is").
+// words when they add something, then what each command does (docs/control-board.md, "Act where the
+// wait is").
 
 interface CardProps {
   phone: boolean;
-  /** On the step with the lit key, so the street leaves it room. */
-  ask: RefObject<View | null>;
   /** Null while the chat already shows beside the card. */
   onOpenChat: (() => void) | null;
   onRun: (focus: TodoRunFocus) => void;
@@ -32,12 +31,16 @@ export function CommandCard({ big, ...card }: CardProps & { big: BigTodo }): Rea
   const scope = useTodoRunScope(row);
   const skip = useTodoSkip(row);
   const skipping = skip.available && skip.open;
+  // Skip takes the place of the steps, so then only the sentence says what he skips.
+  const sentence = skipping ? sentenceCase(row.todo.text) : todoSentence(row.todo, steps);
   return (
     <View
       style={[styles.card, phone ? styles.cardPhone : null]}
       testID={`board-big-todo-${row.todo.id}`}
     >
-      <Text style={[styles.sentence, phone ? styles.sentencePhone : null]}>{row.todo.text}</Text>
+      {sentence ? (
+        <Text style={[styles.sentence, phone ? styles.sentencePhone : null]}>{sentence}</Text>
+      ) : null}
       <FailedLine todo={todo} />
       {skipping ? (
         // In place of the steps, so it opens in sight and not under the card.
@@ -70,7 +73,6 @@ function CardStep({
   lit,
   scope,
   phone,
-  ask,
   onOpenChat,
   onRun,
 }: CardProps & {
@@ -111,7 +113,7 @@ function CardStep({
     );
   }
   return (
-    <View ref={lit ? ask : null} style={styles.step} collapsable={false}>
+    <View style={styles.step}>
       {number === null ? null : (
         <StepMark number={number} ran={step.ran} style={styles.number} checkColor={BOARD.green} />
       )}
@@ -133,7 +135,7 @@ function CardStep({
               </Text>
             )}
           </View>
-          <View style={styles.keys}>
+          <View style={[styles.keys, styles.stepKeys]}>
             {explain}
             {step.run ? (
               <Key
@@ -194,10 +196,10 @@ const styles = StyleSheet.create((theme) => ({
     rowGap: 8,
   },
   stepText: {
-    flexGrow: 1,
+    flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 220,
-    minWidth: 0,
+    minWidth: 220,
     gap: 3,
   },
   number: {
@@ -238,6 +240,10 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: "100%",
     columnGap: 10,
     rowGap: 6,
+  },
+  // Grows by a hair, like the buttons of `needs-you/owner-todos.tsx`.
+  stepKeys: {
+    flexGrow: 1,
   },
   run: {
     minWidth: 110,

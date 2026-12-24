@@ -10,6 +10,7 @@ import {
   type TimelinePosition,
   type TodoEntry,
 } from "@/types/stream";
+import { readTurnFailure } from "@/types/turn-failure";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { stampTimelineTurnMetrics, type TimelineMetricsEntry } from "@/timeline/turn-metrics";
 import {
@@ -802,7 +803,12 @@ function mergePrependedCanonicalTail(olderTail: StreamItem[], currentTail: Strea
   const identityMerge = mergeTimelineIdentityBoundary(olderTail, currentTail);
   if (identityMerge) return identityMerge;
 
-  if (olderLast?.kind !== "assistant_message" || currentFirst?.kind !== "assistant_message") {
+  if (
+    olderLast?.kind !== "assistant_message" ||
+    currentFirst?.kind !== "assistant_message" ||
+    readTurnFailure(olderLast.text) ||
+    readTurnFailure(currentFirst.text)
+  ) {
     return [...olderTail, ...currentTail];
   }
 
@@ -2159,6 +2165,7 @@ interface StreamStatePatch {
   acknowledgedClientMessageIds?: readonly string[];
   deliveredQueueMessageIds?: readonly string[];
   taskSnapshot?: TodoEntry[];
+  cursor?: TimelineCursor;
 }
 
 const DELIVERED_TOOL_CALL_PREFIXES = ["paseo-agent-message:", "paseo-change-request:"] as const;
@@ -2252,10 +2259,6 @@ function noteUnmatchedLiveSendRows(
 export interface CreateSessionAgentStreamReducerQueueInput {
   serverId: string;
   setAgentStreamState: (serverId: string, agentId: string, state: StreamStatePatch) => void;
-  setAgentTimelineCursor: (
-    serverId: string,
-    state: (prev: Map<string, TimelineCursor>) => Map<string, TimelineCursor>,
-  ) => void;
   recoverTimelineGap: (agentId: string, cursor: { epoch: string; endSeq: number }) => void;
   onCommitted?: (agentId: string) => void;
 }
@@ -2308,11 +2311,39 @@ function cancelAgentStreamReducerFlush(id: number) {
   clearScheduledReducerFlush(handle);
 }
 
+/** The cursor this commit moves the agent to, or undefined when it stays where it is. */
+function resolveCommittedCursor(
+  serverId: string,
+  agentId: string,
+  result: ProcessAgentStreamEventOutput,
+  events: readonly AgentStreamReducerEvent[],
+): TimelineCursor | undefined {
+  const next = result.cursorChanged ? result.cursor : null;
+  if (!next) return undefined;
+  const current = useSessionStore.getState().sessions[serverId]?.agentTimelineCursor.get(agentId);
+  if (!current) return next;
+  const lastEvent = events.at(-1);
+  if (
+    lastEvent &&
+    typeof lastEvent.seq === "number" &&
+    typeof lastEvent.epoch === "string" &&
+    current.epoch === lastEvent.epoch &&
+    lastEvent.seq >= current.startSeq &&
+    lastEvent.seq <= current.endSeq
+  ) {
+    return undefined;
+  }
+  const isUnchanged =
+    current.epoch === next.epoch &&
+    current.startSeq === next.startSeq &&
+    current.endSeq === next.endSeq;
+  return isUnchanged ? undefined : next;
+}
+
 export function createSessionAgentStreamReducerQueue(
   input: CreateSessionAgentStreamReducerQueueInput,
 ): AgentStreamReducerQueue {
-  const { serverId, setAgentStreamState, setAgentTimelineCursor, recoverTimelineGap, onCommitted } =
-    input;
+  const { serverId, setAgentStreamState, recoverTimelineGap, onCommitted } = input;
 
   return createAgentStreamReducerQueue({
     getSnapshot: (agentId) => {
@@ -2333,7 +2364,10 @@ export function createSessionAgentStreamReducerQueue(
       }
       noteUnmatchedLiveSendRows(serverId, agentId, events, result.acknowledgedClientMessageIds);
       const deliveredQueueMessageIds = extractDeliveredQueueMessageIds(events);
+      const cursor = resolveCommittedCursor(serverId, agentId, result, events);
+      // One write: every store write runs every selector of the app.
       if (
+        cursor ||
         result.changedTail ||
         result.changedHead ||
         result.acknowledgedClientMessageIds.length > 0 ||
@@ -2348,35 +2382,7 @@ export function createSessionAgentStreamReducerQueue(
             : {}),
           ...(deliveredQueueMessageIds.length > 0 ? { deliveredQueueMessageIds } : {}),
           ...(result.taskSnapshot !== undefined ? { taskSnapshot: result.taskSnapshot } : {}),
-        });
-      }
-      if (result.cursorChanged && result.cursor) {
-        const nextCursor = result.cursor;
-        const lastEvent = events.at(-1);
-        setAgentTimelineCursor(serverId, (prev) => {
-          const current = prev.get(agentId);
-          if (
-            current &&
-            lastEvent &&
-            typeof lastEvent.seq === "number" &&
-            typeof lastEvent.epoch === "string" &&
-            current.epoch === lastEvent.epoch &&
-            lastEvent.seq >= current.startSeq &&
-            lastEvent.seq <= current.endSeq
-          ) {
-            return prev;
-          }
-          if (
-            current &&
-            current.epoch === nextCursor.epoch &&
-            current.startSeq === nextCursor.startSeq &&
-            current.endSeq === nextCursor.endSeq
-          ) {
-            return prev;
-          }
-          const next = new Map(prev);
-          next.set(agentId, nextCursor);
-          return next;
+          ...(cursor ? { cursor } : {}),
         });
       }
       onCommitted?.(agentId);

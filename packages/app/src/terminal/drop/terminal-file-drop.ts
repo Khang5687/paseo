@@ -1,5 +1,4 @@
-import { getMimeTypeFromPath } from "@/attachments/file-types";
-import { uploadSourceFromDesktopPath } from "@/attachments/upload-source";
+import { selectedFileFromDesktopPath } from "@/attachments/selected-file";
 import type { DroppedItem } from "@/components/file-drop/types";
 import type { DesktopHostBridge } from "@/desktop/host";
 import { readTerminalFile, type TerminalFile } from "../file-paste";
@@ -25,16 +24,9 @@ function getClientFilePath(file: File, bridge: DesktopHostBridge | null): string
   return getLegacyFilePath(file);
 }
 
-function fileNameFromPath(path: string): string {
-  return path.split(/[/\\]/).findLast((segment) => segment.length > 0) ?? path;
-}
-
 async function readDesktopFile(path: string): Promise<TerminalFile> {
-  return {
-    fileName: fileNameFromPath(path),
-    mimeType: getMimeTypeFromPath(path),
-    source: await uploadSourceFromDesktopPath(path),
-  };
+  const { fileName, mimeType, openSource } = selectedFileFromDesktopPath(path);
+  return { fileName, mimeType, source: await openSource() };
 }
 
 /** How a dropped item reaches the terminal. */

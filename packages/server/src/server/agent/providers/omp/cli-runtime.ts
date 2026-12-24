@@ -230,8 +230,8 @@ class OmpCliRuntimeSession implements OmpRuntimeSession {
     return { requestId, ...ack };
   }
 
-  async compact(customInstructions?: string): Promise<void> {
-    await this.request(
+  async compact(customInstructions?: string): Promise<unknown> {
+    return await this.request(
       {
         type: "compact",
         ...(customInstructions ? { customInstructions } : {}),

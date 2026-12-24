@@ -1,10 +1,11 @@
 import { workspaceTabSwitcherPopoverLayout } from "../workspace-tab-layout";
-import { memo, useCallback, useMemo, useRef, useState, type ReactElement } from "react";
+import { memo, useCallback, useMemo, useRef, type ReactElement } from "react";
 import { Keyboard, Pressable, Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import SquarePen from "lucide-react-native/icons/square-pen";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import { StyleSheet } from "react-native-unistyles";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { Button } from "@/components/ui/button";
 import { Combobox, type ComboboxOption } from "@/components/ui/combobox";
 import {
@@ -27,6 +28,8 @@ import {
   type WorkspaceTabMenuLabels,
 } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useMoveIntoChat } from "@/terminal-drawer/move-into-chat";
+import { useTabCloseArchivesChat } from "@/workspace-tabs/close";
 
 // The trigger draws at 32pt beside its island neighbours, so only vertical slop is free.
 const TAB_SWITCHER_TRIGGER_HIT_SLOP = { top: 8, bottom: 8 } as const;
@@ -253,10 +256,13 @@ function MobileWorkspaceTabOption({
       reloadAgent: t("workspace.tabs.menu.reloadAgent"),
       reloadAgentTooltip: t("workspace.tabs.menu.reloadAgentTooltip"),
       close: t("workspace.tabs.menu.close"),
+      archiveChat: t("consequences.archiveChat"),
     }),
     [t],
   );
+  const closeArchivesChat = useTabCloseArchivesChat(workspace.serverId, tab.target);
   const menuTestIDBase = `workspace-tab-menu-${tab.tabId}`;
+  const moveIntoChat = useMoveIntoChat(workspace, tab);
   const menuEntries = buildWorkspaceTabMenuEntries({
     surface: "mobile",
     tab,
@@ -266,12 +272,22 @@ function MobileWorkspaceTabOption({
     onCopyResumeCommand,
     onCopyAgentId,
     onCopyTerminalId,
+    moveIntoChat: moveIntoChat
+      ? {
+          ...moveIntoChat,
+          onSelect: () => {
+            onDismissSwitcher();
+            moveIntoChat.onSelect();
+          },
+        }
+      : null,
     onReloadAgent,
     onRenameTab,
     onCloseTab,
     onCloseTabsBefore: onCloseTabsAbove,
     onCloseTabsAfter: onCloseTabsBelow,
     onCloseOtherTabs,
+    closeArchivesChat,
     labels: tabMenuLabels,
   });
 
@@ -379,7 +395,8 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
     ],
     [iconStrokeWidth],
   );
-  const [isOpen, setIsOpen] = useState(false);
+  // The switcher stays mounted across workspaces; an open list belongs to the one it listed.
+  const [isOpen, setIsOpen] = useKeyedState(workspace.key, false);
   const anchorRef = useRef<View>(null);
   const tabIndexByKey = useMemo(() => {
     const map = new Map<string, number>();
@@ -392,17 +409,17 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
   const handleOpenSwitcher = useCallback(() => {
     Keyboard.dismiss();
     setIsOpen(true);
-  }, []);
+  }, [setIsOpen]);
 
   const handleNewAgent = useCallback(() => {
     setIsOpen(false);
     onCreateDraftTab({ paneId });
-  }, [onCreateDraftTab, paneId]);
+  }, [onCreateDraftTab, paneId, setIsOpen]);
 
   const handleNewTerminal = useCallback(() => {
     setIsOpen(false);
     onCreateTerminal({ paneId });
-  }, [onCreateTerminal, paneId]);
+  }, [onCreateTerminal, paneId, setIsOpen]);
 
   const footer = useMemo(
     () => (
@@ -431,7 +448,7 @@ export const MobileWorkspaceTabSwitcher = memo(function MobileWorkspaceTabSwitch
     [createTerminalDisabled, handleNewAgent, handleNewTerminal, t],
   );
 
-  const dismissSwitcher = useCallback(() => setIsOpen(false), []);
+  const dismissSwitcher = useCallback(() => setIsOpen(false), [setIsOpen]);
 
   const renderTabOption = useCallback(
     ({

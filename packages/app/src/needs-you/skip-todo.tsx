@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type ReactElement } from "react
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { openTodoCommands } from "@getpaseo/protocol/owner-todo-commands";
 import { Button } from "@/components/ui/button";
 import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { FormTextInput } from "@/components/ui/form-field";
@@ -16,10 +17,12 @@ import type { OwnerTodoRow } from "./model";
 const ESCAPE = ["Escape"] as const;
 
 export interface TodoSkip {
-  /** The item names a command and its host can skip one. */
+  /** The item names a command, or did before he ran or skipped it, and its host can skip one. */
   available: boolean;
-  /** "C19, C20": what a skip leaves out. */
-  labels: string;
+  /** "Skip C19, C20?" */
+  title: string;
+  /** The same for a screen reader on the button. */
+  label: string;
   /** Why he may not want to run it, in the agent's words. */
   reasons: string[];
   open: boolean;
@@ -31,7 +34,10 @@ export interface TodoSkip {
   send: (reason?: string) => void;
 }
 
-/** Skip on a to-do that names a command, for every row that shows one (docs/owner-todos.md). */
+/**
+ * Skip on a to-do that names a command, for every row that shows one (docs/owner-todos.md). With no
+ * command left to run it skips the item's other job.
+ */
 export function useTodoSkip(row: OwnerTodoRow): TodoSkip {
   const { t } = useTranslation();
   const toast = useToast();
@@ -40,11 +46,12 @@ export function useTodoSkip(row: OwnerTodoRow): TodoSkip {
   const [open, setOpen] = useState(false);
   const [sending, setSending] = useState(false);
   const { agentId } = row;
-  const { id: todoId, commands } = row.todo;
-  const labels = (commands ?? []).map((command) => command.label).join(", ");
+  const { id: todoId, commands, skipped } = row.todo;
+  const openCommands = useMemo(() => openTodoCommands({ commands }), [commands]);
+  const labels = openCommands.map((command) => command.label).join(", ");
   const reasons = useMemo(
-    () => [...new Set((commands ?? []).flatMap((command) => command.skipReasons ?? []))],
-    [commands],
+    () => [...new Set(openCommands.flatMap((command) => command.skipReasons ?? []))],
+    [openCommands],
   );
   const toggle = useCallback(() => setOpen((value) => !value), []);
   const close = useCallback(() => setOpen(false), []);
@@ -55,17 +62,22 @@ export function useTodoSkip(row: OwnerTodoRow): TodoSkip {
       setSending(true);
       client
         .skipAgentTodo({ agentId, todoId, ...(words ? { reason: words } : {}) })
-        .then((accepted) =>
-          toast.show(t(accepted ? "needsYou.todos.skipToast" : "needsYou.todos.gone")),
-        )
+        .then((accepted) => {
+          // The row stays when the item holds another job, which has a Skip of its own.
+          setOpen(false);
+          return toast.show(t(accepted ? "needsYou.todos.skipToast" : "needsYou.todos.gone"));
+        })
         .catch(() => toast.error(t("needsYou.todos.skipFailed")))
         .finally(() => setSending(false));
     },
     [agentId, client, t, toast, todoId],
   );
   return {
-    available: hostSkips && labels !== "",
-    labels,
+    available: hostSkips && Boolean(commands?.length || skipped?.length),
+    title: labels
+      ? t("needsYou.todos.skipTitle", { commands: labels })
+      : t("needsYou.todos.skipItemTitle"),
+    label: labels ? t("needsYou.todos.skipLabel", { commands: labels }) : t("needsYou.todos.skip"),
     reasons,
     open,
     sending,
@@ -122,7 +134,7 @@ export function TodoSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string
   const placeholder = t("needsYou.todos.skipReason");
   return (
     <View style={styles.panel} testID={testID}>
-      <Text style={styles.title}>{t("needsYou.todos.skipTitle", { commands: skip.labels })}</Text>
+      <Text style={styles.title}>{skip.title}</Text>
       {skip.reasons.length > 0 ? (
         <View style={styles.reasons}>
           {skip.reasons.map((reason) => (
@@ -184,12 +196,16 @@ function SkipReason({
   );
 }
 
-/** A to-do row's buttons: small with a mouse, a full touch target under a finger. */
-export const todoButtonStyles = StyleSheet.create({
+export const todoButtonStyles = StyleSheet.create((theme) => ({
+  /** Small with a mouse, a full touch target under a finger. */
   button: {
     minHeight: bySizing({ touch: TOUCH_TARGET, pointer: 28 }),
   },
-});
+  /** Skip and Done have no border: a grey label would read as one more line of small text. */
+  quietLabel: {
+    color: theme.colors.foreground,
+  },
+}));
 
 const styles = StyleSheet.create((theme) => ({
   panel: {

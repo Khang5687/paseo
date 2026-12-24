@@ -3,7 +3,16 @@ import { Image } from "react-native";
 import type { ReactNode } from "react";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record as shape,
+} from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { i18n } from "@/i18n/i18next";
 import { defaultWorkspaceImageReadCoordinator } from "@/assistant-image/file-acquisition";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import type { AttachmentStore } from "@/attachments/types";
@@ -57,6 +66,8 @@ function createHostFiles() {
     },
   };
 }
+
+void i18n;
 
 beforeEach(() => {
   __setAttachmentStoreForTests(memoryStore);
@@ -311,4 +322,84 @@ it("seeds coordinator snapshots when a live-streamed message completes so older 
   );
   await waitFor(() => expect(Object.keys(older.result.current.imageSources)).toHaveLength(1));
   expect(files.reads).toHaveLength(1);
+});
+
+/** The start of a 1024 by 1024 PNG, which is all Paseo reads to know the picture is good. */
+function pngHeader(): Uint8Array {
+  const png = new Uint8Array(45);
+  png.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+  png.set([0, 0, 4, 0, 0, 0, 4, 0], 16);
+  png.set([0x49, 0x45, 0x4e, 0x44], 37);
+  return png;
+}
+
+/** A host that has some of the files, and answers for the others as Node does. */
+function createPartialHost(has: ReadonlySet<string>) {
+  const files = createHostFiles();
+  return {
+    reads: files.reads,
+    async readFileConditional(cwd: string, path: string) {
+      const file = await files.readFileConditional(cwd, path);
+      if (has.has(path)) return { ...file, size: 45, bytes: pngHeader() };
+      throw new Error(`ENOENT: no such file or directory, open '${cwd}/${path}'`);
+    },
+  };
+}
+
+/** What Markdown source reads as: its images aside, without the backslashes. */
+const asRead = (markdown: string) => markdown.replace(/\\([!-/:-@[-`{-~])/g, "$1");
+
+const words = array(constantFrom("chart", "ảnh", "図", "*", "_", "#2", "(old)", "a.b"), {
+  maxLength: 4,
+}).map((parts) => parts.join(" "));
+let chat = 0;
+
+it("rule: a picture that is gone says so by its name, right where it should be", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(shape({ alt: words, isThere: boolean() }), { minLength: 1, maxLength: 5 }),
+      async (pictures) => {
+        const paths = pictures.map((_picture, index) => `shots/${index}.png`);
+        const host = createPartialHost(
+          new Set(paths.filter((_, index) => pictures[index].isThere)),
+        );
+        const escape = (text: string) => text.replace(/[!-/:-@[-`{-~]/g, "\\$&");
+        const reply = pictures
+          .map(({ alt }, index) => `Before ${index}\n\n![${escape(alt)}](${paths[index]})`)
+          .join("\n\n");
+        chat += 1;
+        const { result, queryClient, unmount } = renderMarkdownSource(reply, {
+          serverId: `srv_gone_${chat}`,
+          workspaceRoot: "/repo",
+          client: host,
+        });
+        await waitFor(
+          () => {
+            expect(queryClient.isFetching()).toBe(0);
+            expect(result.current.markdown).not.toContain(PENDING_MARKDOWN_IMAGE);
+          },
+          { interval: 2 },
+        );
+        const lines = result.current.markdown.split("\n\n");
+        pictures.forEach(({ alt, isThere }, index) => {
+          const line = lines[index * 2 + 1];
+          if (isThere) expect(line).toMatch(/^!\[/);
+          else expect(asRead(line)).toBe(alt ? `Picture not found: ${alt}` : "Picture not found");
+        });
+        // A file that is not there does not come back, so nobody waits for more tries.
+        expect(host.reads).toHaveLength(pictures.length);
+        unmount();
+      },
+    ),
+    { numRuns: 40 },
+  );
+});
+
+it("names the missing picture of the reply it was found in", async () => {
+  const { result } = renderMarkdownSource("![missing one](gone.png)", {
+    serverId: "srv_missing_one",
+    workspaceRoot: "/repo",
+    client: createPartialHost(new Set()),
+  });
+  await waitFor(() => expect(result.current.markdown).toBe("Picture not found\\: missing one"));
 });

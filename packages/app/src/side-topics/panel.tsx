@@ -22,7 +22,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
-import { usePaneContext } from "@/panels/pane-context";
+import { usePaneContext, usePaneTarget } from "@/panels/pane-context";
 import { definePanel, type PanelPresentation } from "@/panels/panel-registry";
 import { useSessionStore } from "@/stores/session-store";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -118,7 +118,7 @@ function EntryRow({ entry }: { entry: SideTopicEntry }) {
 function PanelHeader({ chatTitle }: { chatTitle: string }) {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
-  const { host, closeCurrentTab } = usePaneContext();
+  const { host, commands } = usePaneContext();
   // A sheet has its own title and Close, so the panel's would repeat them.
   if (host === "sheet") return null;
   const HideIcon = isCompact ? ThemedHideCompact : ThemedHideWide;
@@ -129,7 +129,7 @@ function PanelHeader({ chatTitle }: { chatTitle: string }) {
       </Text>
       <ToolbarButton
         label={t("btw.hide")}
-        onPress={closeCurrentTab}
+        onPress={commands.closeCurrentTab}
         compact={isCompact}
         testID="btw-hide"
       >
@@ -170,7 +170,9 @@ function BtwPanel() {
   const { t } = useTranslation();
   const toast = useToast();
   const isCompact = useIsCompactFormFactor();
-  const { workspace, target, closeCurrentTab } = usePaneContext();
+  const { workspace, commands } = usePaneContext();
+  const { closeCurrentTab } = commands;
+  const target = usePaneTarget();
   const { serverId } = workspace;
   invariant(target.kind === "btw", "BtwPanel requires a btw target");
   const { agentId } = target;

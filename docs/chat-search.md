@@ -70,7 +70,14 @@ A host that is offline or not answering is also searched through any copy of it 
 - The indexing line ("Still reading old chats", then "Every chat searched") shows for a few seconds and fades.
 - Tapping a row puts a jump in `internal/jump.ts` and opens the chat. Chat find takes the jump when that chat shows: `ChatFindModel.land` loads the message if needed, scrolls to it and marks the words without opening the find bar; the mark holds 2 s, then fades. "+N more matches" opens the find bar on the query instead.
   - Web (`agent-stream/chat-find/landing.web.ts`) marks the rendered text with a CSS highlight.
-  - Native has no find bar (`agent-stream/chat-find/index.tsx`), so "+N more matches" lands like a row tap. The message draws the mark itself: a reply wraps the words in `==` and turns on the Markdown engine's highlight flag only while the mark shows, never inside code or link targets (`utils/text-mark.ts`); a user message tints the matched text. With reduced motion the mark goes away without the fade.
+  - Native (`agent-stream/chat-find/index.tsx`) steps from message to message, since its text has no ranges to count. The message draws the mark itself: a reply wraps the words in `==` and turns on the Markdown engine's highlight flag only while the mark shows, never inside code or link targets (`utils/text-mark.ts`); a user message tints the matched text. The mark stays while the find bar is open. With reduced motion it goes away without the fade.
+
+## Find in the open chat
+
+The find bar searches one chat's whole history on demand. Cmd+F or Ctrl+F opens it on web and the Mac app; **Find in this chat** in the chat menu opens it everywhere, and is the only way on a phone or iPad (`agent-stream/chat-find/request.ts`).
+
+- Web puts the bar at the top right. Native puts it at the bottom, above the message box: the chat moves up with the keyboard, so a bar at the top would leave the screen while you type in it.
+- On native a match is scrolled to the top of the chat, which the open keyboard pushes off the screen. While the keyboard is up, the arrows and the Search key put it away and show the match it hid; the next press steps on.
 
 ## Check route
 

@@ -371,7 +371,9 @@ describe("translation resources", () => {
         "panels.file.filePanels.builtin.pdf",
         "settings.appearance.background.blur.value",
         "settings.voice.elevenlabs.sttTitle",
+        "settings.voice.mistral.sttTitle",
         "settings.voice.providers.elevenlabs",
+        "settings.voice.providers.mistral",
         "devices.auth.hub",
         "devices.kind.hub",
         "devices.transport.hub",
@@ -427,17 +429,11 @@ describe("translation resources", () => {
     }
   });
 
-  it("distinguishes Git stashing from staging in Chinese action and restore guidance", () => {
-    const unavailable = zhCN.workspace.git.actions.unavailable;
+  it("distinguishes Git stashing from staging in Chinese switch and restore guidance", () => {
     const branchSwitcher = zhCN.branchSwitcher;
     const stashGuidance = [
-      unavailable.pullDirty,
-      unavailable.pullAndPushDirty,
-      unavailable.mergeDirty,
-      unavailable.updateDirty,
       branchSwitcher.uncommittedMessage,
       branchSwitcher.stashAndSwitch,
-      branchSwitcher.failedToStash,
       branchSwitcher.restoreStashTitle,
       branchSwitcher.restoreStashMessage,
       branchSwitcher.stashRestored,
@@ -758,7 +754,7 @@ describe("translation resources", () => {
   it("includes shared utility chrome keys for the Batch 4F migration", () => {
     expect(en.realtimeVoice.actions.mute).toBe("Mute realtime voice");
     expect(en.rewind.actions.conversation).toBe("Rewind conversation");
-    expect(en.rewind.warning).toBe("This action cannot be undone");
+    expect(en.consequences.rewind.cannotUndo).toBe("You cannot undo this.");
     expect(en.diffViewer.empty).toBe("No changes to display");
     expect(en.serviceUrl.title).toBe("Open service URL");
   });
@@ -907,7 +903,6 @@ describe("translation resources", () => {
       "You have uncommitted changes. Stash them before switching branches?",
     );
     expect(en.branchSwitcher.stashAndSwitch).toBe("Stash & Switch");
-    expect(en.branchSwitcher.failedToStash).toBe("Failed to stash changes");
     expect(en.branchSwitcher.failedToSwitch).toBe("Failed to switch branch");
     expect(en.workspaceSetup.errors.failedCreateWorktree).toBe("Failed to create worktree");
     expect(en.workspaceSetup.errors.failedOpenProject).toBe("Failed to open project");
@@ -957,9 +952,6 @@ describe("translation resources", () => {
     expect(en.workspace.route.recovery.unarchiveAction).toBe("Unarchive");
     expect(en.workspace.route.recovery.unavailableTitle).toBe("Workspace unavailable");
     expect(en.message.compaction.loading).toBe("Compacting...");
-    expect(en.message.compaction.auto).toBe("Context automatically compacted");
-    expect(en.message.compaction.manual).toBe("Context manually compacted");
-    expect(en.message.compaction.withTokens).toBe("Context compacted ({{tokens}}K tokens)");
     expect(en.message.compaction.completed).toBe("Context compacted");
     expect(en.agentPanel.archived.callout).toBe("This agent is archived");
     expect(en.agentPanel.archived.unarchive).toBe("Unarchive");

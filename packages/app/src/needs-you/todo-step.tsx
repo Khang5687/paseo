@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { Text, View, type StyleProp, type TextStyle } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import Check from "lucide-react-native/icons/check";
 import { useCodeRunTarget } from "@/code-run/fence";
 import type { CodeRunScope } from "@/code-run/scope";
@@ -67,6 +68,23 @@ function useTargetHostLabel(target: CodeRunTarget): string {
   return hosts.find((host) => host.serverId === serverId)?.label ?? serverId;
 }
 
+/** "Skipped C21", on an item whose other job is still open. */
+export function SkippedCommands({
+  todo,
+  style,
+}: {
+  todo: AgentOwnerTodo;
+  style?: StyleProp<TextStyle>;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  if (!todo.skipped?.length) return null;
+  return (
+    <Text style={[styles.meta, style]}>
+      {t("needsYou.todos.skipped", { commands: todo.skipped.join(", ") })}
+    </Text>
+  );
+}
+
 /** "1." before a step, a tick once it ran. */
 export function StepMark({
   number,
@@ -122,7 +140,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   // Level with the title, which sits this far down in its press area.
   mark: {
-    width: 20,
+    // Wider with big text, so the dot stays beside its number.
+    minWidth: 20,
+    flexShrink: 0,
     paddingTop: theme.spacing[1],
   },
   number: {

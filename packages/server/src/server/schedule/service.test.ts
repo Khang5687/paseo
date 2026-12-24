@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { deriveAgentStateBucket } from "@getpaseo/protocol/agent-state-bucket";
 import { AgentManager } from "../agent/agent-manager.js";
-import { AgentStorage } from "../agent/agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
+import { createRestartRecovery } from "../agent/restart-recovery/index.js";
 import { createAgentCommand } from "../agent/create-agent/create.js";
 import type {
   AgentCapabilityFlags,
@@ -27,11 +28,7 @@ import type { ProviderSnapshotManager } from "../agent/provider-snapshot-manager
 import { createWorkspaceProvisioningService } from "../session/workspace-provisioning/workspace-provisioning-service.js";
 import { resolveWorkspaceIdForPath } from "../resolve-workspace-id-for-path.js";
 import { createNoopWorkspaceGitService } from "../test-utils/workspace-git-service-stub.js";
-import {
-  type PersistedWorkspaceRecord,
-  FileBackedProjectRegistry,
-  FileBackedWorkspaceRegistry,
-} from "../workspace-registry.js";
+import { type PersistedWorkspaceRecord, FileBackedProjectRegistry } from "../workspace-registry.js";
 import { archiveByScope, type ActiveWorkspaceRef } from "../workspace-archive-service.js";
 import { createTestProjectConfigStore } from "../../test-utils/project-config-store.js";
 import {
@@ -46,6 +43,8 @@ import type {
   ScheduleExecutionResult,
   StoredSchedule,
 } from "@getpaseo/protocol/schedule/types";
+import type { SqliteWorkspaceRegistry } from "../sqlite-workspace-registry.js";
+import { createTestWorkspaceRegistry } from "../test-utils/workspace-registry.js";
 
 interface ScheduleServiceInternals {
   executeSchedule(schedule: StoredSchedule, runId: string): Promise<ScheduleExecutionResult>;
@@ -108,9 +107,13 @@ let workspaceArchiveInProgress = false;
 
 type TestScheduleServiceOptions = Omit<
   ScheduleServiceOptions,
-  "createAgent" | "createDirectoryWorkspace" | "createPaseoWorktreeWorkspace" | "archiveWorkspace"
+  | "agentManager"
+  | "createAgent"
+  | "createDirectoryWorkspace"
+  | "createPaseoWorktreeWorkspace"
+  | "archiveWorkspace"
 > & {
-  agentManager: AgentManager;
+  agentManager?: AgentManager;
   providerSnapshotManager: Pick<ProviderSnapshotManager, "resolveCreateConfig">;
   createAgent?: ScheduleServiceOptions["createAgent"];
   createDirectoryWorkspace?: ScheduleServiceOptions["createDirectoryWorkspace"];
@@ -119,6 +122,9 @@ type TestScheduleServiceOptions = Omit<
 };
 
 function createScheduleService(options: TestScheduleServiceOptions): ScheduleService {
+  const agentManager =
+    options.agentManager ??
+    new AgentManager({ logger: options.logger, registry: options.agentStorage });
   let workspaceCounter = 0;
   const workspaces = new Map<string, PersistedWorkspaceRecord>();
   const workspaceGitService = createNoopWorkspaceGitService();
@@ -160,7 +166,7 @@ function createScheduleService(options: TestScheduleServiceOptions): ScheduleSer
         {
           github: { invalidate: () => {} } as never,
           workspaceGitService,
-          agentManager: options.agentManager,
+          agentManager,
           agentStorage: options.agentStorage,
           findWorkspaceIdForCwd: async (cwd) =>
             Array.from(workspaces.values()).find((workspace) => workspace.cwd === cwd)
@@ -192,12 +198,13 @@ function createScheduleService(options: TestScheduleServiceOptions): ScheduleSer
   };
   return new ScheduleService({
     ...options,
+    agentManager,
     createAgent:
       options.createAgent ??
       ((input) =>
         createAgentCommand(
           {
-            agentManager: options.agentManager,
+            agentManager,
             agentStorage: options.agentStorage,
             logger: options.logger,
             providerSnapshotManager: options.providerSnapshotManager as ProviderSnapshotManager,
@@ -222,7 +229,7 @@ function createScheduleService(options: TestScheduleServiceOptions): ScheduleSer
 }
 
 async function createRegistryBackedScheduleWorkspaceDeps(rootDir: string): Promise<{
-  workspaceRegistry: FileBackedWorkspaceRegistry;
+  workspaceRegistry: SqliteWorkspaceRegistry;
   createDirectoryWorkspace: ScheduleServiceOptions["createDirectoryWorkspace"];
   createArchiveWorkspace: (input: {
     agentManager: AgentManager;
@@ -230,10 +237,10 @@ async function createRegistryBackedScheduleWorkspaceDeps(rootDir: string): Promi
     logger?: ScheduleServiceOptions["logger"];
   }) => ScheduleServiceOptions["archiveWorkspace"];
 }> {
-  const workspaceRegistry = new FileBackedWorkspaceRegistry(
-    join(rootDir, "projects", "workspaces.json"),
-    createTestLogger(),
-  );
+  const workspaceRegistry = createTestWorkspaceRegistry({
+    paseoHome: rootDir,
+    logger: createTestLogger(),
+  });
   const projectRegistry = new FileBackedProjectRegistry(
     join(rootDir, "projects", "projects.json"),
     createTestLogger(),
@@ -319,7 +326,6 @@ function buildAgentRecord(params: {
     lastStatus: "closed" as const,
     lastModeId: "default",
     config: { modeId: "default" },
-    runtimeInfo: null,
     features: [],
     persistence: null,
     requiresAttention: false,
@@ -354,7 +360,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -448,7 +453,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -474,7 +478,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -512,7 +515,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -592,7 +594,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -681,7 +682,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -790,6 +790,140 @@ describe("ScheduleService", () => {
     expect(manager.listAgentBackgroundWork(agent.id)).toHaveLength(1);
     await service.delete(deleted.id);
     expect(manager.listAgentBackgroundWork(agent.id)).toEqual([]);
+  });
+
+  describe("while its chat is paused (docs/pause.md)", () => {
+    let manager: AgentManager;
+    let agentId: string;
+    let prompts: string[];
+    let ownerTurn: PromiseWithResolvers<void>;
+
+    const startService = () =>
+      createScheduleService({
+        paseoHome: tempDir,
+        logger: createTestLogger(),
+        agentManager: manager,
+        agentStorage,
+        providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
+        now: () => now,
+      });
+    const waitForPrompt = (text: string) =>
+      vi.waitFor(() => expect(prompts.join()).toContain(text));
+    const firedCount = () => prompts.filter((prompt) => prompt.includes("Check the build")).length;
+
+    beforeEach(async () => {
+      prompts = [];
+      ownerTurn = Promise.withResolvers<void>();
+      manager = new AgentManager({
+        logger: createTestLogger(),
+        clients: createTestAgentClients({
+          onStartTurn: (prompt) => prompts.push(JSON.stringify(prompt)),
+          beforeTurnComplete: async (prompt) => {
+            if (String(prompt).includes("Back to work")) await ownerTurn.promise;
+          },
+        }),
+        registry: agentStorage,
+      });
+      const agent = await manager.createAgent({ provider: "claude", cwd: tempDir }, undefined, {
+        workspaceId: undefined,
+        labels: { role: "main" },
+      });
+      agentId = agent.id;
+    });
+
+    test("skips a repeating heartbeat without a run, a failure or a used-up count", async () => {
+      const service = startService();
+      const created = await service.create({
+        prompt: "Check the build",
+        runOnCreate: false,
+        cadence: { type: "every", everyMs: 60_000 },
+        maxRuns: 2,
+        target: { type: "agent", agentId },
+      });
+      await manager.setPaused(agentId, true);
+      now = new Date("2026-01-01T00:03:30.000Z");
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({
+        status: "active",
+        runs: [],
+        lastRunAt: null,
+        nextRunAt: "2026-01-01T00:04:00.000Z",
+      });
+
+      await manager.setPaused(agentId, false);
+      now = new Date("2026-01-01T00:04:00.000Z");
+      await service.tick();
+      expect((await service.inspect(created.id)).runs).toMatchObject([{ status: "succeeded" }]);
+      expect(firedCount()).toBe(1);
+    });
+
+    test.each([
+      { name: "in one daemon run", restart: false, expiresAt: null },
+      { name: "over a daemon restart", restart: true, expiresAt: null },
+      { name: "past its expiry", restart: false, expiresAt: "2026-01-01T00:02:00.000Z" },
+      {
+        name: "over a restart, past its expiry",
+        restart: true,
+        expiresAt: "2026-01-01T00:02:00.000Z",
+      },
+    ])("runs a one-time heartbeat once after Resume, $name", async ({ restart, expiresAt }) => {
+      let service = startService();
+      const created = await service.create({
+        prompt: "Check the build",
+        runOnCreate: false,
+        cadence: { type: "every", everyMs: 60_000 },
+        maxRuns: 1,
+        ...(expiresAt ? { expiresAt } : {}),
+        target: { type: "agent", agentId },
+      });
+      await manager.setPaused(agentId, true);
+      now = new Date("2026-01-01T00:01:00.000Z");
+      await service.tick();
+      now = new Date("2026-01-01T09:00:00.000Z");
+      if (restart) {
+        service = startService();
+        await service.start();
+        await service.stop();
+      }
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({ status: "active", runs: [] });
+      expect(firedCount()).toBe(0);
+
+      await manager.setPaused(agentId, false);
+      await service.tick();
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({
+        status: "completed",
+        runs: [{ status: "succeeded" }],
+      });
+      expect(firedCount()).toBe(1);
+    });
+
+    test("a one-time heartbeat waits for the turn that woke the chat", async () => {
+      const service = startService();
+      const created = await service.create({
+        prompt: "Check the build",
+        runOnCreate: false,
+        cadence: { type: "every", everyMs: 60_000 },
+        maxRuns: 1,
+        target: { type: "agent", agentId },
+      });
+      await manager.setPaused(agentId, true);
+      now = new Date("2026-01-01T00:01:00.000Z");
+      await service.tick();
+
+      await manager.setPaused(agentId, false);
+      const turn = manager.runAgent(agentId, "Back to work");
+      await waitForPrompt("Back to work");
+      await service.tick();
+      expect(await service.inspect(created.id)).toMatchObject({ status: "active", runs: [] });
+
+      ownerTurn.resolve();
+      await turn;
+      await service.tick();
+      expect((await service.inspect(created.id)).runs).toMatchObject([{ status: "succeeded" }]);
+      expect(firedCount()).toBe(1);
+    });
   });
 
   test("publishes when a heartbeat next fires, and moves it after each run", async () => {
@@ -966,7 +1100,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -1046,6 +1179,25 @@ describe("ScheduleService", () => {
     const agent = await manager.createAgent({ provider: "claude", cwd: tempDir }, undefined, {
       workspaceId: undefined,
     });
+    await agentStorage.flush();
+    const record = (await agentStorage.get(agent.id))!;
+    await agentStorage.upsert({ ...record, resumeOnStartup: true });
+    const resumed: string[] = [];
+    const recovery = createRestartRecovery({
+      storage: agentStorage,
+      settings: () => ({ enabled: true, prompt: "Resume working." }),
+      eligible: async () => true,
+      dispatch: async (agentId) => {
+        resumed.push(agentId);
+      },
+      noteStopped: async () => {},
+      report: (_agentId, error) => {
+        throw error;
+      },
+    });
+    await recovery.prepareStartup();
+    manager.setPendingResumes(recovery);
+    onTestFinished(() => recovery.close());
     const steerOrReplace = vi.spyOn(manager, "steerOrReplaceActiveTurn");
     const service = createScheduleService({
       paseoHome: tempDir,
@@ -1065,11 +1217,25 @@ describe("ScheduleService", () => {
 
     await service.runOnce(schedule.id);
 
+    recovery.resumePending();
+    await recovery.waitForResume(agent.id, new AbortController().signal);
+    expect(resumed).toEqual([]);
     expect(steerOrReplace).toHaveBeenCalledTimes(1);
     expect(steerOrReplace.mock.calls[0]).toEqual([
       agent.id,
       expect.stringContaining(`Schedule fired (id=${schedule.id}, run=`),
-      undefined,
+      {
+        caller: {
+          account: {
+            id: "schedule",
+            service: true,
+            label: "Schedule",
+            permissions: [],
+            metadata: {},
+          },
+          origin: { scheduleId: schedule.id },
+        },
+      },
       expect.any(ForegroundPromptStart),
     ]);
   });
@@ -1119,7 +1285,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       createDirectoryWorkspace: createScheduleDirectoryWorkspace,
@@ -1344,7 +1509,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -1409,7 +1573,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2444,7 +2607,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2475,7 +2637,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2763,7 +2924,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2833,7 +2993,6 @@ describe("ScheduleService", () => {
       config: {
         modeId: "default",
       },
-      runtimeInfo: null,
       features: [],
       persistence: null,
       requiresAttention: false,
@@ -2873,7 +3032,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2898,7 +3056,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2924,7 +3081,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2949,7 +3105,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2975,7 +3130,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -2997,7 +3151,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3026,7 +3179,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3064,7 +3216,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3127,7 +3278,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3162,7 +3312,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3197,7 +3346,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3229,7 +3377,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3257,7 +3404,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3284,7 +3430,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3331,7 +3476,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3368,7 +3512,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3396,7 +3539,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3543,7 +3685,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3606,7 +3747,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3673,7 +3813,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3709,7 +3848,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3734,7 +3872,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3772,7 +3909,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3803,7 +3939,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3828,7 +3963,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3870,7 +4004,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3905,7 +4038,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3960,7 +4092,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -3986,7 +4117,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -4024,7 +4154,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -4054,7 +4183,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -4100,7 +4228,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -4135,7 +4262,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -4160,7 +4286,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,
@@ -4197,7 +4322,6 @@ describe("ScheduleService", () => {
     const service = createScheduleService({
       paseoHome: tempDir,
       logger: createTestLogger(),
-      agentManager: new AgentManager({ logger: createTestLogger() }),
       agentStorage,
       providerSnapshotManager: NO_UNATTENDED_SCHEDULE_POLICY,
       now: () => now,

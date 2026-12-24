@@ -1,8 +1,10 @@
 #import "ENRMImageAttachment.h"
 #import "ENRMImageDownloader.h"
+#import "ENRMLocalImageLoader.h"
 #import "ENRMUIKit.h"
 #import "RuntimeKeys.h"
 #import "StyleConfig.h"
+#import <ImageIO/ImageIO.h>
 #import <objc/runtime.h>
 
 #define CACHE_KEY_PROCESSED(url, w, h, r, m) [NSString stringWithFormat:@"%@_w%.1f_h%.1f_r%.1f_m%@", url, w, h, r, m]
@@ -40,6 +42,8 @@ static NSCache<NSString *, RCTUIImage *> *_processedImageCache;
 @property (nonatomic, strong) RCTUIImage *loadedImage;
 @property (nonatomic, strong) RCTUIImage *placeholderImage;
 @property (nonatomic, copy) NSString *lastProcessedKey;
+@property (nonatomic, assign) CGSize headerSize;
+@property (nonatomic, assign) BOOL didReadHeader;
 
 @end
 
@@ -97,6 +101,28 @@ static NSCache<NSString *, RCTUIImage *> *_processedImageCache;
   return self;
 }
 
+// A local file says its size in its header, so its box is right before the pixels are there.
+- (CGSize)localHeaderSize
+{
+  if (self.didReadHeader)
+    return self.headerSize;
+
+  self.didReadHeader = YES;
+  NSString *path = ENRMResolveLocalImagePath(self.imageURL);
+  CGImageSourceRef source =
+      path ? CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL) : NULL;
+  if (source) {
+    NSDictionary *header = CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source, 0, NULL));
+    CFRelease(source);
+    CGFloat width = [header[(__bridge NSString *)kCGImagePropertyPixelWidth] doubleValue];
+    CGFloat height = [header[(__bridge NSString *)kCGImagePropertyPixelHeight] doubleValue];
+    // Orientations 5 to 8 turn the picture on its side.
+    BOOL turned = [header[(__bridge NSString *)kCGImagePropertyOrientation] integerValue] > 4;
+    self.headerSize = turned ? CGSizeMake(height, width) : CGSizeMake(width, height);
+  }
+  return self.headerSize;
+}
+
 - (CGFloat)resolvedBoxHeightForWidth:(CGFloat)width
 {
   if (self.cachedAspectRatio > 0 && width > 0) {
@@ -104,9 +130,9 @@ static NSCache<NSString *, RCTUIImage *> *_processedImageCache;
   }
 
   if (self.cachedMaxHeight > 0) {
-    RCTUIImage *source = self.originalImage;
-    if (source && width > 0 && source.size.width > 0 && source.size.height > 0) {
-      CGFloat fitted = width * source.size.height / source.size.width;
+    CGSize source = self.originalImage ? self.originalImage.size : [self localHeaderSize];
+    if (width > 0 && source.width > 0 && source.height > 0) {
+      CGFloat fitted = width * source.height / source.width;
       return MIN(self.cachedMaxHeight, fitted);
     }
     // Intrinsic size not known yet — fall back to the full max height; the box

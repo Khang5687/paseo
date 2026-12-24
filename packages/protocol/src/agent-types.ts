@@ -159,6 +159,8 @@ export interface ProviderSnapshotEntry {
   shownModels?: string[];
   /** Absent when the provider declares no instance settings. */
   instanceSettings?: ProviderInstanceSettingsSnapshot;
+  /** A line to paste into a terminal on the host to sign this instance in. Holds no secret. */
+  signInCommand?: string;
 }
 
 export interface AgentFeatureToggle {
@@ -408,12 +410,25 @@ export type ToolCallTimelineItem =
   | ToolCallFailedTimelineItem
   | ToolCallCanceledTimelineItem;
 
+export interface ErrorTimelineItem {
+  type: "error";
+  message: string;
+  /** Repeats a failed compaction for clients that cannot read `outcome` on its marker. */
+  compaction?: boolean;
+}
+
 export interface CompactionTimelineItem {
   [key: string]: unknown;
   type: "compaction";
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
+  /** Context size after the compaction, when the provider reports one. */
+  postTokens?: number;
+  /** Set on a "completed" marker when the compaction ended without compacting. */
+  outcome?: "failed" | "canceled";
+  /** Why a "failed" compaction ended, in the provider's words. */
+  reason?: string;
 }
 
 export interface PluginTimelineItem {
@@ -485,7 +500,7 @@ export type AgentTimelineItem =
   | { type: "reasoning"; text: string }
   | ToolCallTimelineItem
   | { type: "todo"; items: AgentTaskItem[] }
-  | { type: "error"; message: string }
+  | ErrorTimelineItem
   | {
       type: "notification";
       level: "info" | "warning" | "error";

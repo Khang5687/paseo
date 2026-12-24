@@ -1,4 +1,5 @@
 import type { TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -281,6 +282,7 @@ export const vi: TranslationResources = {
       sendNow: "Gửi ngay tin nhắn đang chờ",
       cancel: "Hủy tin nhắn đang chờ",
       paused: "Hàng đợi tạm dừng đến khi bạn gửi tin nhắn",
+      compacting: "Sẽ gửi khi nén xong",
       sentBy: "Gửi bởi {{title}}",
       agentFinished: "{{title}} đã xong",
       agentErrored: "{{title}} gặp lỗi",
@@ -475,6 +477,17 @@ export const vi: TranslationResources = {
       question: "Bạn muốn tiếp tục thế nào?",
       proposedPlan: "Kế hoạch đề xuất",
     },
+    failure: {
+      stopped: "Agent đã dừng: {{reason}}",
+      retry: "Thử lại",
+      retryFailed: "Không gửi lại được tin nhắn",
+      showDetails: "Xem chi tiết",
+      hideDetails: "Ẩn chi tiết",
+    },
+    pictureNotFound: {
+      named: "Không tìm thấy ảnh: {{label}}",
+      unnamed: "Không tìm thấy ảnh",
+    },
   },
   agentPanel: {
     states: {
@@ -516,6 +529,8 @@ export const vi: TranslationResources = {
     newTerminal: "Terminal mới",
     closeTerminal: "Đóng terminal",
     popOut: "Mở thành tab",
+    moveIntoChat: "Chuyển vào đoạn chat",
+    moveIntoChatFailed: "Không chuyển được terminal vào đoạn chat",
     maximize: "Phóng to terminal",
     restore: "Thu nhỏ terminal",
     backToChat: "Chat",
@@ -601,7 +616,12 @@ export const vi: TranslationResources = {
     running: "Đang chạy",
     done: "Xong · mã thoát {{code}}",
     failed: "Thất bại · mã thoát {{code}}",
+    stopping: "Đang dừng…",
     stopped: "Đã dừng",
+    stopTitle: "Dừng lệnh này?",
+    stopMessage: "Lệnh vẫn đang chạy. Đóng thẻ sẽ dừng lệnh.",
+    stopConfirm: "Dừng và đóng",
+    stopKeep: "Để chạy tiếp",
     terminalClosed: "Terminal đã đóng",
     close: "Đóng",
     expand: "Hiện kết quả",
@@ -613,6 +633,8 @@ export const vi: TranslationResources = {
     showPassword: "Hiện mật khẩu",
     hidePassword: "Ẩn mật khẩu",
     sendToAgent: "Gửi kết quả cho agent",
+    addedToMessage: "Đã thêm vào tin nhắn",
+    addToMessageFailed: "Không thêm được kết quả vào tin nhắn",
     todoRunLines_one: "{{count}} dòng",
     todoRunLines_other: "{{count}} dòng",
     todoRunLog: "Nhật ký đầy đủ trên {{host}}: {{path}}",
@@ -621,6 +643,7 @@ export const vi: TranslationResources = {
     todoRunChipRemove: "Bỏ kết quả của {{label}}",
     todoRunChipRemoveFailed: "Không bỏ được kết quả",
     todoRunNoOutput: "Không có đầu ra",
+    todoRunStopped: "đã dừng",
     rerun: "Chạy lại",
     copyOutput: "Sao chép kết quả",
     copied: "Đã sao chép",
@@ -812,10 +835,13 @@ export const vi: TranslationResources = {
     },
     compaction: {
       loading: "Đang nén...",
-      auto: "Đã tự động nén ngữ cảnh",
-      manual: "Đã nén ngữ cảnh thủ công",
-      withTokens: "Đã nén ngữ cảnh ({{tokens}}K token)",
       completed: "Đã nén ngữ cảnh",
+      tokens: "từ {{before}} xuống {{after}} token",
+      tokensBefore: "từ {{before}} token",
+      failed: "Không nén được",
+      failedReason: "Không nén được: {{reason}}",
+      canceled: "Đã dừng nén",
+      unfinished: "Chưa nén xong",
     },
   },
   importSession: {
@@ -1178,7 +1204,6 @@ export const vi: TranslationResources = {
       confirmations: {
         close: "Đóng",
         cancel: "Hủy",
-        archive: "Lưu trữ",
         unsavedTitle: "Thay đổi chưa lưu",
         unsavedMessage: "Tab này có thay đổi chưa lưu. Đóng tab sẽ bỏ bản nháp.",
         closeWithoutSaving: "Đóng không lưu",
@@ -1186,8 +1211,6 @@ export const vi: TranslationResources = {
         bulkUnsaved: "{{count}} tab có thay đổi chưa lưu. Đóng sẽ bỏ các bản nháp đó.",
         closeTerminalTitle: "Đóng terminal?",
         closeTerminalMessage: "Mọi tiến trình đang chạy trong terminal này sẽ bị dừng ngay.",
-        archiveRunningAgentTitle: "Lưu trữ agent đang chạy?",
-        archiveRunningAgentMessage: "Agent này vẫn đang chạy. Lưu trữ sẽ dừng agent và đóng tab.",
         closeTabsLeftTitle: "Đóng các tab bên trái?",
         closeTabsRightTitle: "Đóng các tab bên phải?",
         closeOtherTabsTitle: "Đóng các tab khác?",
@@ -1348,15 +1371,14 @@ export const vi: TranslationResources = {
         unavailable: {
           viewPrNoForge: "Hiện chưa xem được {{noun}} vì {{brand}} chưa được kết nối",
           pullNoRemote: "Chưa pull được vì branch này chưa kết nối với remote",
-          pullDirty: "Chưa pull được khi còn thay đổi cục bộ, hãy commit hoặc stash trước",
+          pullDirty: "Chưa pull được khi còn thay đổi cục bộ, hãy commit trước",
           pullUpToDate: "Không cần pull vì branch này đã mới nhất",
           pushNoRemote: "Chưa push được vì branch này chưa kết nối với remote",
           pushBehind: "Chưa push được vì có thay đổi mới hơn cần pull trước",
           pushNothing: "Không push được vì không có gì mới để gửi",
           pushUpstreamGone: "Không push được vì branch mà branch này theo dõi không còn tồn tại",
           pullAndPushNoRemote: "Chưa pull và push được vì branch này chưa kết nối với remote",
-          pullAndPushDirty:
-            "Chưa pull và push được khi còn thay đổi cục bộ, hãy commit hoặc stash trước",
+          pullAndPushDirty: "Chưa pull và push được khi còn thay đổi cục bộ, hãy commit trước",
           pullAndPushNoIncoming: "Không pull và push được vì không có thay đổi nào để pull trước",
           pullAndPushInSync: "Không cần pull và push vì branch này đã đồng bộ",
           pullAndPushNothingToPush:
@@ -1364,10 +1386,10 @@ export const vi: TranslationResources = {
           createPrNoForge: "Hiện chưa tạo được {{noun}} vì {{brand}} chưa được kết nối",
           createPrNoCommits: "Chưa tạo được PR vì branch này chưa có commit mới nào",
           mergeNoBase: "Không merge được vì không xác định được branch gốc",
-          mergeDirty: "Chưa merge được khi còn thay đổi cục bộ, hãy commit hoặc stash trước",
+          mergeDirty: "Chưa merge được khi còn thay đổi cục bộ, hãy commit trước",
           mergeNothing: "Chưa merge được vì branch này chưa có gì mới để merge",
           updateNoBase: "Không cập nhật được vì không xác định được branch gốc",
-          updateDirty: "Chưa cập nhật được khi còn thay đổi cục bộ, hãy commit hoặc stash trước",
+          updateDirty: "Chưa cập nhật được khi còn thay đổi cục bộ, hãy commit trước",
           updateCurrent: "Không cần cập nhật vì branch này đã mới nhất so với {{baseRef}}",
           mergePrNoGithub: "Hiện chưa merge PR được vì GitHub chưa được kết nối",
           archiveNotWorktree:
@@ -1484,6 +1506,11 @@ export const vi: TranslationResources = {
           loadError: "Không tải được commit",
           empty: "Chưa có commit nào",
         },
+        picture: "Ảnh đã thay đổi. Mở tệp để xem.",
+        movedFrom: "Chuyển từ:",
+        emptyAdded: "Tệp mới, chưa có nội dung",
+        emptyDeleted: "Tệp đã xóa. Tệp này trống.",
+        noLines: "Chỉ khoảng trắng hoặc quyền thay đổi",
       },
       openInEditor: {
         open: "Mở",
@@ -2301,7 +2328,6 @@ export const vi: TranslationResources = {
     uncommittedTitle: "Thay đổi chưa commit",
     uncommittedMessage: "Bạn có thay đổi chưa commit. Stash chúng trước khi chuyển branch?",
     stashAndSwitch: "Stash và chuyển",
-    failedToStash: "Không thể stash thay đổi",
     failedToSwitch: "Không thể chuyển branch",
     restoreStashTitle: "Khôi phục thay đổi đã stash?",
     restoreStashMessage:
@@ -2309,6 +2335,9 @@ export const vi: TranslationResources = {
     restore: "Khôi phục",
     later: "Để sau",
     stashRestored: "Đã khôi phục thay đổi đã stash",
+    restoreSaved: "Khôi phục thay đổi đã lưu",
+    failedToRestore: "Không thể khôi phục thay đổi",
+    noBranch: "Không có branch",
   },
   agentAutocomplete: {
     searchingWorkspace: "Đang tìm trong workspace...",
@@ -2399,6 +2428,28 @@ export const vi: TranslationResources = {
     actions: {
       settings: "Cài đặt",
     },
+    install: {
+      npm: {
+        install: "Cài Paseo trên máy tính",
+        start: "Khởi động Paseo",
+        getPairingLink: "Bật relay để lấy link ghép nối",
+        getQrCode: "Bật relay để lấy mã QR",
+      },
+      docker: {
+        run: "Đặt mật khẩu của bạn rồi chạy",
+        connect: "Dùng {{label}} với mật khẩu đó",
+        guide: "Hướng dẫn",
+      },
+      desktop: {
+        label: "Máy tính",
+        install: "Cài ứng dụng trên máy tính",
+        download: "Tải xuống",
+        openSettings: "Mở Cài đặt",
+        selectHost: "Chọn máy chủ của bạn",
+        pairDevice: "Chọn {{label}}",
+      },
+    },
+    alreadyRunning: "Đã chạy Paseo rồi?",
   },
   modelSelector: {
     title: "Chọn provider",
@@ -2526,7 +2577,7 @@ export const vi: TranslationResources = {
       role: "Vai trò",
       roleHint: "Chủ sở hữu có thể mời người khác và quản lý quyền truy cập",
       openRouteWarning:
-        "Bảo vệ đang tắt. Ai có địa chỉ này đều kết nối được với quyền chủ sở hữu cho tới khi bạn bật Bảo vệ.",
+        "Kiểm soát truy cập đang tắt. Ai có địa chỉ này đều kết nối được với quyền chủ sở hữu cho tới khi bạn bật kiểm soát truy cập.",
       connection: "Kết nối",
       direct: "Trực tiếp",
       create: "Tạo lời mời",
@@ -2547,13 +2598,16 @@ export const vi: TranslationResources = {
       expiresDays: "Dùng một lần · Hết hạn sau {{count}} ngày",
       expired: "Lời mời đã hết hạn",
       createNew: "Tạo lời mời mới",
+      joined: "{{name}} đã tham gia",
+      devicePaired: "Đã ghép nối thiết bị",
+      noLongerActive: "Lời mời không còn hiệu lực",
       createFailed: "Không tạo được lời mời",
       noLink: "Địa chỉ máy chủ đã đổi trong lúc tạo lời mời. Hãy thử lại.",
       noAccount:
         "Thiết bị này chưa được ghép với tài khoản nào trên máy chủ này nên không thể tạo lời mời. Trên máy chủ, chạy {{command}}, rồi mở liên kết trên thiết bị này.",
     },
     access: {
-      title: "Truy cập",
+      title: "Kiểm soát truy cập",
       passwordLabel: "Mật khẩu",
       passwordNotSetSummary: "Chưa đặt",
       passwordNotSetHint: "Ai có link ghép nối đều kết nối được",
@@ -2563,12 +2617,14 @@ export const vi: TranslationResources = {
       passwordEnvHint: "Do PASEO_PASSWORD trên máy chủ này kiểm soát",
       yourAccountTitle: "Tài khoản của bạn",
       sharedTitle: "Truy cập chung",
-      protectionLabel: "Bảo vệ",
-      protectionHint: "Chỉ tài khoản được mời mới kết nối được",
-      relayOnlyLabel: "Chỉ cần lời mời qua relay",
-      relayOnlyHint: "Trực tiếp và Tailscale vẫn mở",
-      protectionHintPassword: "Tài khoản được mời và ai có mật khẩu đều kết nối được",
-      relayOnlyHintPassword: "Relay cần lời mời hoặc mật khẩu",
+      enableLabel: "Bật kiểm soát truy cập",
+      enableHint: "Chỉ tài khoản được mời mới kết nối được",
+      enableHintPassword: "Tài khoản được mời và ai có mật khẩu đều kết nối được",
+      enableEnvHint: "Do PASEO_PASSWORD kiểm soát",
+      relayUpgradeLabel: "Link relay cũ vẫn kết nối được mà không cần lời mời.",
+      relayUpgradeAction: "Yêu cầu lời mời qua relay",
+      relayLatchWarning:
+        "Nếu sau này bạn tắt kiểm soát truy cập, kết nối qua relay vẫn cần lời mời.",
       roleOwner: "Chủ sở hữu",
       roleCollaborator: "Cộng tác viên",
       deviceCountNone: "Không có thiết bị",
@@ -2584,12 +2640,13 @@ export const vi: TranslationResources = {
       inviteeUnnamed: "Tài khoản được mời",
       loading: "Đang tải quyền truy cập...",
       loadError: "Không tải được quyền truy cập",
-      turnOffProtectionTitle: "Tắt bảo vệ?",
-      turnOffProtectionMessage:
-        "Ai có liên kết hoặc truy cập mạng đều kết nối được mà không cần lời mời.",
-      turnOffProtectionConfirm: "Tắt",
-      turnOffProtectionMessagePassword: "Ai có mật khẩu đều kết nối được mà không cần lời mời.",
-      turnOffProtectionRelayNote: "Chỉ cần lời mời qua relay vẫn bật.",
+      disableTitle: "Tắt kiểm soát truy cập?",
+      disableMessage: "Ai ở trong mạng của bạn đều kết nối được mà không cần lời mời.",
+      disableRelayNote: "Kết nối qua relay vẫn cần lời mời.",
+      disableConfirm: "Tắt",
+      disableRemovePasswordMessage:
+        "Ai ở trong mạng của bạn đều kết nối được mà không cần lời mời, và mật khẩu máy chủ sẽ bị gỡ.",
+      disabling: "Đang tắt...",
       otherConnectionsTitle: "Kết nối khác",
       revokeDeviceTitle: "Thu hồi {{name}}?",
       revokeDeviceMessage: "Thiết bị này sẽ ngắt kết nối và mất quyền truy cập.",
@@ -2598,18 +2655,22 @@ export const vi: TranslationResources = {
       revokeInviteTitle: "Thu hồi lời mời cho {{name}}?",
       revokeInviteMessage: "Liên kết mời sẽ không dùng được nữa.",
       revokePasswordNote: "Ai có mật khẩu máy chủ vẫn kết nối được.",
-      protectionError: "Không đổi được chế độ bảo vệ",
+      changeError: "Không đổi được kiểm soát truy cập",
       revokeError: "Không thu hồi được",
     },
-    protection: {
-      title: "Bật bảo vệ",
-      intro: "Chỉ tài khoản được mời mới kết nối được. Người khác có thể kết nối lại bằng lời mời.",
+    accessImpact: {
+      enableTitle: "Bật kiểm soát truy cập",
+      enableIntro:
+        "Chỉ tài khoản được mời mới kết nối được. Người khác có thể kết nối lại bằng lời mời.",
+      enableConfirm: "Bật kiểm soát truy cập",
+      enabling: "Đang bật...",
+      relayTitle: "Yêu cầu lời mời qua relay",
+      relayIntro:
+        "Kết nối qua relay sẽ cần lời mời. Kết nối LAN và Tailscale vẫn mở. Không thể hoàn tác.",
+      relayConfirm: "Yêu cầu lời mời",
+      relayConfirming: "Đang cập nhật...",
       staysConnected: "Vẫn kết nối",
       disconnects: "Sẽ ngắt kết nối",
-      confirm: "Bật bảo vệ",
-      confirming: "Đang bật...",
-      introPassword:
-        "Tài khoản được mời và ai có mật khẩu đều kết nối được. Người khác có thể kết nối lại bằng lời mời hoặc mật khẩu.",
       clientsLoading: "Đang kiểm tra ai đang kết nối...",
       clientsUnavailable: "Không kiểm tra được ai đang kết nối. Một số kết nối có thể bị ngắt.",
     },
@@ -2627,10 +2688,15 @@ export const vi: TranslationResources = {
       hide: "Ẩn mật khẩu",
       setInfo:
         "Các thiết bị từ xa khác sẽ ngắt kết nối ngay và cần mật khẩu này. Thiết bị này vẫn giữ kết nối.",
+      setInfoAccessControl:
+        "Khi có mật khẩu, kiểm soát truy cập luôn bật. Thiết bị có quyền truy cập riêng vẫn giữ kết nối. Các kết nối từ xa khác sẽ ngắt ngay và cần mật khẩu hoặc lời mời. Thiết bị này vẫn giữ kết nối.",
       changeInfo:
         "Các thiết bị từ xa khác sẽ ngắt kết nối ngay và cần mật khẩu mới. Thiết bị này vẫn giữ kết nối.",
+      changeInfoAccessControl:
+        "Thiết bị có quyền truy cập riêng vẫn giữ kết nối. Các kết nối từ xa khác sẽ ngắt ngay và cần mật khẩu mới hoặc lời mời. Thiết bị này vẫn giữ kết nối.",
       removeWarning:
         "Ai có link ghép nối hoặc truy cập mạng đều kết nối được mà không cần mật khẩu.",
+      removeWarningKeepsAccessControl: "Kiểm soát truy cập vẫn bật. Thiết bị mới sẽ cần lời mời.",
       fields: {
         current: "Mật khẩu hiện tại",
         new: "Mật khẩu mới",
@@ -2754,15 +2820,25 @@ export const vi: TranslationResources = {
     },
     inviteRequired: {
       title: "Cần lời mời",
-      description: "{{hostName}} chỉ nhận tài khoản được mời. Hãy xin chủ máy một lời mời.",
+      description:
+        "Chỉ tài khoản được mời mới dùng được {{hostName}}. Hãy xin chủ máy một lời mời.",
     },
     accessRevoked: {
       title: "Đã bị thu hồi quyền truy cập",
       description: "Chủ máy đã gỡ quyền truy cập của bạn vào máy chủ này. Hãy xin họ lời mời mới.",
     },
-    deviceNotRecognized: {
-      title: "Không nhận ra thiết bị",
-      description: "{{hostName}} không nhận ra thiết bị này. Hãy xin chủ máy lời mời mới.",
+    deviceRevoked: {
+      title: "Thiết bị đã bị thu hồi quyền truy cập",
+      description:
+        "Thiết bị này không còn quyền truy cập {{hostName}}. Hãy xin chủ máy lời mời mới.",
+    },
+    deviceNotVerified: {
+      title: "Không xác minh được thiết bị",
+      description: "{{hostName}} không xác minh được thiết bị này. Hãy xin chủ máy lời mời mới.",
+    },
+    inviteUsed: {
+      title: "Lời mời đã được dùng",
+      description: "Lời mời này đã được dùng hoặc đã bị hủy. Hãy xin chủ máy lời mời mới.",
     },
     inviteExpired: {
       title: "Lời mời đã hết hạn",
@@ -2790,6 +2866,7 @@ export const vi: TranslationResources = {
       pairLink: "Dán link mời",
       scanQr: "Quét mã QR",
       checkForUpdates: "Kiểm tra cập nhật",
+      openSignIn: "Đăng nhập",
     },
     passwordSheet: {
       title: "Mật khẩu cho {{hostName}}",
@@ -2801,6 +2878,7 @@ export const vi: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "máy chủ này",
     hostPassword: {
       title: "Mật khẩu cho {{host}}",
       label: "Mật khẩu máy chủ",
@@ -2814,8 +2892,15 @@ export const vi: TranslationResources = {
       hostLabel: "Máy chủ",
       fingerprintLabel: "Dấu vân tay khóa",
       relayLabel: "Relay",
+      addressLabel: "Địa chỉ",
       connect: "Kết nối",
       savedHostLabel: "Máy chủ đã lưu",
+      replaceLogin: {
+        title: "Thay thông tin đăng nhập?",
+        description:
+          "Link này có thông tin đăng nhập riêng cho “{{label}}”. Dùng link sẽ thay thông tin đăng nhập đã lưu trên thiết bị này, và bạn có thể mất quyền truy cập hiện có.",
+        replace: "Thay thông tin đăng nhập",
+      },
       keyChanged: {
         title: "Danh tính máy chủ đã thay đổi",
         description:
@@ -2829,6 +2914,9 @@ export const vi: TranslationResources = {
     },
     connectionMethods: {
       title: "Thêm kết nối",
+      manual: {
+        title: "Kết nối thủ công",
+      },
       direct: {
         title: "Kết nối trực tiếp",
         description: "Mạng cục bộ hoặc VPN.",
@@ -2939,7 +3027,6 @@ export const vi: TranslationResources = {
       cameraPermissionTitle: "Quyền camera",
       cameraPermissionBody: "Cho phép truy cập camera để quét mã QR ghép nối từ daemon.",
       grantPermission: "Cấp quyền",
-      pairing: "Đang ghép nối...",
       unableToPair: "Không thể ghép nối máy chủ",
       errorTitle: "Lỗi",
     },
@@ -3007,7 +3094,6 @@ export const vi: TranslationResources = {
   },
   rewind: {
     tooltip: "Quay lại tin nhắn này",
-    warning: "Không thể hoàn tác thao tác này",
     actions: {
       conversation: "Quay lại cuộc trò chuyện",
       files: "Quay lại tệp",
@@ -3292,6 +3378,8 @@ export const vi: TranslationResources = {
     heldLine: "{{labels}} đang tạm hoãn",
     heldLineReason: "{{labels}} đang tạm hoãn: {{reason}}",
     heldTag: "tạm hoãn",
+    askedIn: "Đã hỏi trong {{chat}}",
+    askedInAnotherChat: "Đã hỏi trong cuộc trò chuyện khác",
     heldPill_one: "{{count}} tạm hoãn",
     heldPill_other: "{{count}} tạm hoãn",
     heldPanelTitle: "Câu hỏi tạm hoãn",
@@ -3415,7 +3503,53 @@ export const vi: TranslationResources = {
     sceneWarm: "Giữ sẵn",
     sceneWarmHint: "Tải con phố khi không ở bảng, để mở bảng là có ngay",
     streetLabel: "Con phố dự án. Cần bạn: {{asks}}. Đang làm: {{working}}. Xong: {{ready}}",
-    streetTo: { small: "Phố nhỏ", half: "Nửa bảng", full: "Toàn bảng" },
+    streetTo: { small: "Phố nhỏ", full: "Toàn bảng" },
+    wide: {
+      runStep: "Chạy bước {{step}}/{{total}}: {{what}}",
+      runOne: "Chạy: {{what}}",
+      asksTo: "Xin phép: {{what}}",
+      answered: "Đã trả lời. Bấm Gửi",
+      someAnswered: "Đã trả lời {{done}}/{{total}}",
+      bigStreet: "Phố lớn",
+      streetTitle: "Phố của bạn",
+      streetHint: "Chạm vào một người hoặc cửa hàng để mở cuộc trò chuyện",
+      backTo: "Về {{chat}}",
+      shopShut: "Cửa hàng này đóng cửa. Không có gì diễn ra ở đó.",
+      limits: "Hạn mức gói",
+      yourAnswers: "Câu trả lời của bạn",
+      answersFor: "{{answers}} cho {{chats}}. Chưa gửi gì cả.",
+      noAnswers: "Chưa có câu trả lời",
+      chatsCount_one: "{{count}} cuộc trò chuyện",
+      chatsCount_other: "{{count}} cuộc trò chuyện",
+      time: {
+        waiting: "chờ {{time}}",
+        working: "đang làm {{time}}",
+        finished: "xong {{time}} trước",
+        failed: "dừng {{time}} trước",
+      },
+      takeAllPicks: "Theo cả {{total}} lựa chọn",
+      message: "Tin nhắn",
+      backToAsk: "Về câu hỏi",
+      messageNote: "Tin nhắn thường. Câu hỏi vẫn mở.",
+      readChat: "Đọc cuộc trò chuyện",
+      showAnswer: "Trả lời",
+      show: "Xem",
+      answeredOne: "Đã trả lời. Chưa gửi gì cả.",
+      answeredAll: "Đã trả lời cả {{total}}. Chưa gửi gì cả.",
+      sendWhen: "Gửi tất cả câu trả lời lúc cuối, hoặc ngay bây giờ.",
+      lastOne: "Đó là cái cuối cùng.",
+      tryAgain: "Thử lại",
+      askWhat: "Hỏi lệnh làm gì",
+      whatDoes: "{{command}} làm gì?",
+      didItMyself: "Tôi đã tự làm",
+      askFresh: "Hỏi lại từ đầu",
+      askFreshMessage:
+        'Đây là yêu cầu cũ của bạn: "{{text}}". Nếu vẫn còn cần, hãy hỏi lại tôi. Nếu không, hãy bỏ nó.',
+      asksForOk: "Tác nhân xin bạn đồng ý",
+      okNotSent: "Câu trả lời chưa tới tác nhân. Hãy thử lại.",
+      takeRest: "Theo lựa chọn của tác nhân cho {{total}} câu còn lại",
+      finishedUnread: "{{total}} đã xong, chưa đọc",
+    },
     streetTest: "Thử 20 giây",
     streetTesting: "Đang thử 20 giây. Kết quả nằm trong Cài đặt",
     streetRun: "Chạy 20 giây: {{avg}} fps · 1% chậm nhất {{low}} · tệ nhất {{worst}} ms",
@@ -3520,6 +3654,8 @@ export const vi: TranslationResources = {
       skip: "Bỏ qua",
       skipLabel: "Bỏ qua {{commands}}",
       skipTitle: "Bỏ qua {{commands}}?",
+      skipItemTitle: "Bỏ qua việc này?",
+      skipped: "Đã bỏ qua {{commands}}",
       skipReason: "Lý do (không bắt buộc)",
       skipToast: "Đã bỏ qua trên mọi thiết bị · đã báo chat",
       skipFailed: "Không bỏ qua được",
@@ -3629,15 +3765,15 @@ export const vi: TranslationResources = {
         unsavedChanges: "Thay đổi chưa lưu",
         saving: "Đang lưu...",
         saveFailed: "Lưu thất bại",
-        changedOnDisk: "Đã thay đổi trên đĩa",
+        changedOnDisk: "Tệp này đã thay đổi khi bạn đang gõ",
         vimMode: "Chế độ Vim {{mode}}",
         cursor: "Dòng {{line}}, cột {{column}}",
         deletedTitle: "Tệp đã bị xóa trên đĩa",
-        preservedDescription: "Bản đang mở vẫn được giữ.",
-        conflictDescription: "Bản cục bộ vẫn được giữ. Chọn phiên bản muốn giữ.",
-        overwrite: "Ghi đè",
-        reload: "Tải lại",
-        reloadTitle: "Tải lại từ đĩa?",
+        preservedDescription: "Bản của bạn vẫn còn đây. Lưu lại để khôi phục tệp.",
+        conflictDescription: "Nội dung bạn gõ chưa được lưu. Xem khác biệt rồi chọn một bản.",
+        overwrite: "Giữ bản của tôi",
+        reload: "Dùng bản của agent",
+        reloadTitle: "Dùng bản của agent?",
         live: {
           addRow: "Hàng",
           addColumn: "Cột",
@@ -3663,7 +3799,11 @@ export const vi: TranslationResources = {
             hide: "Ẩn bàn phím",
           },
         },
-        reloadMessage: "Thay đổi cục bộ của bạn sẽ bị mất.",
+        reloadMessage: "Nội dung bạn đã gõ sẽ bị mất.",
+        compare: "Xem khác biệt",
+        compareTitle: "Khác nhau ở đâu",
+        compareLegend: "Màu đỏ là của bạn. Màu xanh là agent viết.",
+        saveAgain: "Lưu lại",
       },
     },
     files: {
@@ -3703,6 +3843,10 @@ export const vi: TranslationResources = {
     sentByAnotherAgent: "Gửi bởi agent khác",
     showMore: "Xem thêm",
     showLess: "Thu gọn",
+    messages: {
+      one: "{{count}} tin nhắn",
+      other: "{{count}} tin nhắn",
+    },
   },
   toolCallGroup: {
     thought: "Suy nghĩ",
@@ -3731,6 +3875,12 @@ export const vi: TranslationResources = {
       other: "đã gọi Paseo {{count}} lần",
     },
     and: "và",
+    state: {
+      running: "Đang chạy",
+      completed: "Xong",
+      failed: "Lỗi",
+      canceled: "Đã dừng",
+    },
   },
   renameModal: {
     rename: "Đổi tên",
@@ -4059,6 +4209,33 @@ export const vi: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "1% hạn mức mua được gì",
+      ranges: {
+        "6h": "6 giờ",
+        "24h": "24 giờ",
+        "7d": "7 ngày",
+      },
+      more: "Nhiều hơn {{percent}}% so với 7 ngày trước đó",
+      less: "Ít hơn {{percent}}% so với 7 ngày trước đó",
+      same: "Bằng 7 ngày trước đó",
+      noChange: "Quá ít để so với 7 ngày trước đó",
+      perPoint: "$ mỗi 1%",
+      agents: "Agent đang chạy",
+      spent: "Đã tiêu",
+      used: "Hạn mức đã dùng",
+      left: "Hạn mức còn lại",
+      steps_one: "{{count}} bậc",
+      steps_other: "{{count}} bậc",
+      tapHint: "chạm vào một cột",
+      empty: "Hạn mức tăng chưa tới 1% trong khoảng này.",
+      unrecorded: "Không phải mọi lượt dùng đều được ghi lại",
+      unknownLogin: "{{amount}} lượt dùng {{limit}} không rõ tài khoản nên không được tính.",
+      note: "Hạn mức tuần, mỗi lần một tài khoản. Đây là ước tính: một ngày riêng lẻ có thể lệch nhiều, nên hãy so sánh theo tuần. Số agent đang chạy tính mọi tài khoản. Việc làm bằng cùng tài khoản ngoài các máy này, như ứng dụng {{plan}} hay người khác, làm cột thấp hơn.",
+      needsLogins:
+        "Dữ liệu sử dụng trên {{host}} chưa cho biết tài khoản nào đã trả cho {{limit}}. Cần dữ liệu mới hơn.",
+      needsUpdate: "Cập nhật Paseo trên {{host}} để xem 1% hạn mức mua được gì.",
+    },
     title: "Mức dùng agent",
     tabs: {
       agents: "Agent",
@@ -4144,6 +4321,7 @@ export const vi: TranslationResources = {
     thisChat: "Chat này",
     workspace: "Workspace",
     tabsAndTools: "Tab và công cụ",
+    find: "Tìm trong chat này",
   },
   hiddenChats: {
     hide: "Ẩn khỏi agent",
@@ -4187,9 +4365,13 @@ export const vi: TranslationResources = {
     pausedToast: "Sẽ tạm dừng sau lượt này",
     resumedToast: "Đã tiếp tục",
     paused: "Đã tạm dừng",
+    onHold: "Tạm hoãn",
+    onHoldToast: "Sẽ tạm hoãn sau lượt này",
+    onHoldRemoteToast: "Sẽ tạm hoãn sau lượt này. Các subagent trên máy khác vẫn chạy.",
     push: {
       open: "Mở",
       pause: "Tạm dừng",
+      hold: "Tạm hoãn",
     },
     mute: {
       label: "Tắt cảnh báo chi phí",
@@ -4438,6 +4620,7 @@ export const vi: TranslationResources = {
         local: "Cục bộ",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Giống chế độ giọng nói",
       },
       voice: "Giọng",
@@ -4531,6 +4714,17 @@ export const vi: TranslationResources = {
         missingKey: "Thiếu API key",
         baseUrl: "Base URL",
         baseUrlHint: "Dành cho server tương thích OpenAI. Để trống để dùng OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral nghe bạn trên đám mây, bằng tiếng Anh hoặc tiếng Việt. Nếu nó lỗi hoặc trả lời quá chậm, model cục bộ sẽ nghe lượt đó thay. Các từ cần chờ thêm đặt trong config.json, mục keyterms.",
+        sttMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, model cục bộ sẽ nghe.",
+        ttsHint:
+          "Mistral Voxtral đọc từ đám mây. Một giọng đọc mọi ngôn ngữ. Nếu nó lỗi hoặc trả lời quá chậm, giọng cục bộ sẽ đọc thay.",
+        ttsMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, giọng cục bộ sẽ đọc.",
       },
       elevenlabs: {
         hint: "ElevenLabs đọc API key từ ELEVENLABS_API_KEY, hoặc OPENROUTER_API_KEY để kết nối qua OpenRouter, trong môi trường của máy chủ. Nếu không kết nối được ElevenLabs, giọng cục bộ sẽ đọc thay.",
@@ -5096,6 +5290,7 @@ export const vi: TranslationResources = {
         moveTabRight: "Chuyển tab sang phải",
         moveTabUp: "Chuyển tab lên trên",
         moveTabDown: "Chuyển tab xuống dưới",
+        toggleMaximizePane: "Phóng to hoặc thu nhỏ khung",
         closePane: "Đóng khung",
         newTerminal: "Terminal mới",
         searchFiles: "Tìm tệp",
@@ -5331,7 +5526,7 @@ export const vi: TranslationResources = {
         unavailable: "Kết nối tới máy chủ này để quản lý agent",
         resumeOnStartup: {
           title: "Tiếp tục agent sau khi khởi động lại",
-          info: "Mở lại các agent đang làm việc khi máy chủ dừng và gửi prompt tiếp tục. Áp dụng sau khi khởi động lại bình thường và khi bị crash.",
+          info: "Mở lại các agent đang làm việc khi máy chủ dừng và gửi prompt tiếp tục. Áp dụng sau khi khởi động lại bình thường và khi bị crash.\n\nBật theo mặc định. Khi tắt, các agent đó dừng cho đến khi bạn gửi tin nhắn.",
           hint: "Tự động tiếp tục công việc bị gián đoạn.",
           prompt: "Prompt tiếp tục",
           edit: "Sửa",
@@ -5471,8 +5666,6 @@ export const vi: TranslationResources = {
           hint: "Khởi động lại tiến trình daemon. Ứng dụng sẽ tự kết nối lại",
           confirm: "Khởi động lại",
           confirmTitle: "Khởi động lại {{name}}",
-          confirmMessage:
-            "Daemon sẽ được khởi động lại. Các agent đang chạy vẫn tiếp tục; ứng dụng sẽ tự kết nối lại.",
           restarting: "Đang khởi động lại...",
           unableToReconnectTitle: "Không kết nối lại được",
           unableToReconnectMessage:
@@ -5488,8 +5681,6 @@ export const vi: TranslationResources = {
             "Không gửi được yêu cầu khởi động lại. Paseo sẽ tự kết nối lại - hãy thử lại khi máy chủ hiện trực tuyến.",
           closeTerminals: "Khởi động lại và đóng terminal",
           closeTerminalsHint: "Khởi động lại và đóng luôn mọi terminal đang chạy trên máy chủ này.",
-          closeTerminalsConfirmMessage:
-            "Daemon sẽ được khởi động lại và mọi terminal trên đó sẽ bị đóng, kết thúc các chương trình đang chạy trong đó. Ứng dụng sẽ tự kết nối lại.",
           dialogFailedMessage: "Không mở được hộp thoại xác nhận khởi động lại.",
         },
         update: {
@@ -5499,8 +5690,7 @@ export const vi: TranslationResources = {
           hint: "Cập nhật daemon lên bản mới nhất và khởi động lại",
           confirm: "Cập nhật",
           confirmTitle: "Cập nhật {{name}}",
-          confirmMessage:
-            "Daemon sẽ được cập nhật lên bản mới nhất và khởi động lại. Các agent đang chạy sẽ bị gián đoạn trong chốc lát.",
+          confirmMessage: "Daemon sẽ được cập nhật lên bản mới nhất và khởi động lại.",
           updating: "Đang cập nhật...",
           phaseStarting: "Đang chuẩn bị cập nhật...",
           phaseDownloading: "Đang tải gói xuống...",
@@ -5532,6 +5722,12 @@ export const vi: TranslationResources = {
           errorMessage: "Không gỡ được máy chủ",
           localErrorMessage: "Không gỡ được kết nối localhost",
         },
+        leave: {
+          title: "Rời máy chủ",
+          hint: "Thu hồi quyền truy cập của thiết bị này và xóa các kết nối đã lưu",
+          confirmMessage:
+            "Rời {{name}}? Quyền truy cập của thiết bị này sẽ bị thu hồi và các kết nối đã lưu sẽ bị xóa.",
+        },
       },
     },
     providers: {
@@ -5560,6 +5756,47 @@ export const vi: TranslationResources = {
       loading: "Đang tải...",
       addErrorTitle: "Không thêm được provider",
       updateErrorTitle: "Không cập nhật được provider",
+      instance: {
+        saveField: "Lưu {{label}}",
+        clear: "Xóa",
+        clearField: "Xóa {{label}}",
+        secretSaved: "Đã lưu",
+        notSet: "Chưa đặt",
+        settings: "Cài đặt",
+        name: "Tên",
+        description: "Mô tả",
+        optional: "Không bắt buộc",
+        namePlaceholder: "vd: {{baseLabel}} (Công việc)",
+        defaultMode: "Mặc định",
+        managedMode: "Paseo quản lý",
+        customMode: "Tùy chỉnh",
+        managedHint: "Paseo quản lý thư mục này và xóa nó cùng với provider.",
+        folderPath: "Đường dẫn thư mục",
+        copyField: "Sao chép {{label}}",
+        customHint: "Các thư mục nằm ngoài thư mục do Paseo quản lý sẽ được giữ lại.",
+        removeDirectory:
+          "Xóa provider, các khóa đã lưu và mọi thư mục Paseo quản lý cho nó. Các thư mục khác được giữ lại.",
+        signInTitle: "Đăng nhập từ terminal",
+        command: "lệnh",
+        copySignInCommand: "Sao chép lệnh đăng nhập",
+        duplicate: "Nhân bản",
+        duplicateHint: "Thêm một bản sao có cài đặt và đăng nhập riêng",
+        duplicateProvider: "Nhân bản provider",
+        base: "Provider",
+        create: "Tạo",
+        advanced: "Nâng cao",
+        advancedHint: "Đọc từ config.json",
+        launchCommand: "Lệnh khởi chạy",
+        defaultValue: "Mặc định",
+        environment: "Biến môi trường",
+        none: "Không có",
+        copyLabel: "Tạo bản sao",
+        secretRequiredTitle: "Cần {{field}}",
+        secretRequiredDescription: "Nhập {{field}} trong phần Cài đặt bên dưới để hoàn tất.",
+        removeHintWithoutFolder: "Xóa provider và các khóa đã lưu",
+        removeMessageWithoutFolder:
+          "Provider và các khóa đã lưu của nó sẽ bị xóa. Không thể hoàn tác.",
+      },
       actions: {
         menu: "Thao tác cho {{name}}",
         remove: "Gỡ provider",
@@ -5768,6 +6005,26 @@ export const vi: TranslationResources = {
     notSaved: "Chưa lưu",
     stillSaving: "“{{name}}” vẫn đang lưu. Sẽ được lưu trữ khi các chat đã lưu xong.",
     failedToast: "“{{name}}” chưa được lưu: {{reason}}. Vẫn giữ lại.",
+    introHandover: "Vẫn còn việc chưa xong:",
+    whoTakesOver: "Ai tiếp quản?",
+    handoverWakes:
+      "Chat đang tạm hoãn. Khi bàn giao, chat và các subagent của nó được đánh thức trước.",
+    takerCheckFailed: "Paseo không kiểm tra được ai phù hợp: {{reason}}",
+    freshChat: "Một chat mới",
+    freshChatWhy: "Một chat mới với cùng model và thư mục",
+    moreItems: "và {{count}} việc nữa",
+    noteHandover: "Chat chỉ đóng sau khi bên nhận xác nhận đã có đủ mọi thứ.",
+    noteHandoverAndSave:
+      "Agent chính chỉ đóng sau khi bên nhận xác nhận đã có đủ mọi thứ. Các chat khác lưu trước.",
+    noteCleanNow: "{{count}} chat không còn việc được lưu trữ ngay.",
+    handOver: "Bàn giao rồi lưu trữ",
+    handingOver: "Đang bàn giao…",
+    notHandedOver: "Chưa bàn giao",
+    handedOver: "Đã bàn giao",
+    stillHandingOver:
+      "“{{name}}” vẫn đang bàn giao. Sẽ được lưu trữ khi chat kia đã có đủ mọi thứ.",
+    notHandedOverToast: "“{{name}}” chưa được bàn giao: {{reason}}. Vẫn giữ lại.",
+    handedOverToast: "“{{name}}” đã bàn giao, nhưng vẫn giữ lại: {{reason}}.",
   },
   workspaceSwitcher: {
     title: "Workspace gần đây",
@@ -5789,4 +6046,5 @@ export const vi: TranslationResources = {
   },
   // Not translated yet: the MCP Server screen shows English.
   mcpServer: mcpServer.en,
+  consequences: consequences.vi,
 };

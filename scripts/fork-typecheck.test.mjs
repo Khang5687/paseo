@@ -10,6 +10,7 @@ import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs"
 import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
 import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
+import { assert as assertProperty, property, subarray } from "./property-tests.mjs";
 
 const scripts = import.meta.dirname;
 
@@ -573,6 +574,66 @@ test("an edit during a check, undone after it, leaves no wrong answer", async (t
     assert.equal(check().ok, false, `${delay} ms`);
     write(file, good);
   }
+});
+
+/** A line each of these settings finds a mistake in, and no other does. */
+const MISTAKES = {
+  noImplicitReturns: "export function returns(a: boolean): number | undefined { if (a) return 1; }",
+  noUnusedLocals: "export function locals(): void { const unused = 1; }",
+  noUnusedParameters: "export function parameters(unused: number): void {}",
+  noFallthroughCasesInSwitch:
+    "export function falls(a: number): void { switch (a) { case 1: falls(2); case 2: falls(3); } }",
+  noImplicitOverride: "class A { m(): void {} }; export class B extends A { m(): void {} }",
+  noUncheckedIndexedAccess: "export const at = (list: number[]): number => list[0];",
+};
+
+test("rule: a package's stricter settings find its own mistakes and none in a package it uses", (t) => {
+  const { root, write, check } = createRepo(t);
+  const settings = Object.keys(MISTAKES);
+  // Another file reads the private member, so the app loads this file's source and not only its
+  // declaration.
+  const box = `export class Box { private lid = 1; }\n${Object.values(MISTAKES).join("\n")}\n`;
+  write("packages/protocol/src/box.ts", box);
+  write(
+    "packages/protocol/src/lid.ts",
+    'import { Box } from "./box";\nconst box = new Box();\nexport const lid = box["lid"];\n',
+  );
+  write(
+    "packages/protocol/src/shelf.ts",
+    'import { Box } from "./box";\nexport const shelf = { box: new Box() };\n',
+  );
+  const config = path.join(root, "packages/app/tsconfig.json");
+  const { compilerOptions, include } = JSON.parse(readFileSync(config, "utf8"));
+  const using = 'import { shelf } from "@x/protocol/shelf";\nexport const box = shelf.box;\n';
+  const errorLines = (output) =>
+    [...output.matchAll(/^(\S+)\((\d+),\d+\): error/gm)].map(([, file, line]) => `${file}:${line}`);
+
+  assertProperty(
+    property(
+      subarray(settings, { minLength: 1 }),
+      subarray(settings),
+      subarray(settings),
+      (strict, first, second) => {
+        const options = Object.fromEntries(strict.map((name) => [name, true]));
+        write("packages/app/tsconfig.json", {
+          compilerOptions: { ...compilerOptions, ...options },
+          include,
+        });
+        // The first check loads the whole package, the second one only what changed.
+        for (const [round, mistakes] of [first, second].entries()) {
+          const lines = mistakes.map((name) => MISTAKES[name]).join("\n");
+          write("packages/app/src/shelf.ts", `${using}export const round = ${round};\n${lines}\n`);
+          const expected = mistakes.flatMap((name, index) =>
+            strict.includes(name) ? [`src/shelf.ts:${index + 4}`] : [],
+          );
+          const { ok, output } = check();
+          assert.deepEqual(errorLines(output), expected, output);
+          assert.equal(ok, expected.length === 0, output);
+        }
+      },
+    ),
+    { numRuns: 8 },
+  );
 });
 
 test("declarations that cannot be written are not errors in a package that writes none", (t) => {

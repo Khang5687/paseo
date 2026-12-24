@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -281,6 +282,7 @@ export const es: TranslationResources = {
       sendNow: "Enviar ahora el mensaje en cola",
       cancel: "Cancelar mensaje en cola",
       paused: "Cola en pausa hasta que envíes un mensaje",
+      compacting: "Se envía al terminar de compactar",
       sentBy: "Enviado por {{title}}",
       agentFinished: "{{title}} terminó",
       agentErrored: "{{title}} falló",
@@ -480,6 +482,17 @@ export const es: TranslationResources = {
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
     },
+    failure: {
+      stopped: "El agente se detuvo: {{reason}}",
+      retry: "Reintentar",
+      retryFailed: "No se pudo enviar el mensaje de nuevo",
+      showDetails: "Mostrar detalles",
+      hideDetails: "Ocultar detalles",
+    },
+    pictureNotFound: {
+      named: "Imagen no encontrada: {{label}}",
+      unnamed: "Imagen no encontrada",
+    },
   },
   agentPanel: {
     states: {
@@ -523,6 +536,8 @@ export const es: TranslationResources = {
     newTerminal: "Nueva terminal",
     closeTerminal: "Cerrar terminal",
     popOut: "Abrir como pestaña",
+    moveIntoChat: "Mover al chat",
+    moveIntoChatFailed: "No se pudo mover la terminal al chat",
     maximize: "Maximizar terminal",
     restore: "Restaurar terminal",
     backToChat: "Chat",
@@ -608,7 +623,12 @@ export const es: TranslationResources = {
     running: "En ejecución",
     done: "Listo · código {{code}}",
     failed: "Error · código {{code}}",
+    stopping: "Deteniendo…",
     stopped: "Detenido",
+    stopTitle: "¿Detener esta tarea?",
+    stopMessage: "Todavía se está ejecutando. Al cerrar la tarjeta se detiene.",
+    stopConfirm: "Detener y cerrar",
+    stopKeep: "Seguir ejecutando",
     terminalClosed: "Terminal cerrada",
     close: "Cerrar",
     expand: "Mostrar salida",
@@ -620,6 +640,8 @@ export const es: TranslationResources = {
     showPassword: "Mostrar contraseña",
     hidePassword: "Ocultar contraseña",
     sendToAgent: "Enviar salida al agente",
+    addedToMessage: "Añadido a tu mensaje",
+    addToMessageFailed: "No se pudo añadir la salida a tu mensaje",
     todoRunLines_one: "{{count}} línea",
     todoRunLines_other: "{{count}} líneas",
     todoRunLog: "Registro completo en {{host}}: {{path}}",
@@ -628,6 +650,7 @@ export const es: TranslationResources = {
     todoRunChipRemove: "Quitar el resultado de {{label}}",
     todoRunChipRemoveFailed: "No se pudo quitar el resultado",
     todoRunNoOutput: "Sin salida",
+    todoRunStopped: "detenido",
     rerun: "Volver a ejecutar",
     copyOutput: "Copiar salida",
     copied: "Copiado",
@@ -819,10 +842,13 @@ export const es: TranslationResources = {
     },
     compaction: {
       loading: "Compactando...",
-      auto: "Contexto compactado automáticamente",
-      manual: "Contexto compactado manualmente",
-      withTokens: "Contexto compactado (tokens{{tokens}}K)",
       completed: "Contexto compactado",
+      tokens: "de {{before}} a {{after}} tokens",
+      tokensBefore: "desde {{before}} tokens",
+      failed: "No se pudo compactar",
+      failedReason: "No se pudo compactar: {{reason}}",
+      canceled: "Compactación detenida",
+      unfinished: "La compactación no terminó",
     },
   },
   importSession: {
@@ -1193,13 +1219,9 @@ export const es: TranslationResources = {
           "{{count}} pestaña(s) tienen cambios sin guardar. Al cerrar se descartarán esos borradores.",
         close: "Cerrar",
         cancel: "Cancelar",
-        archive: "Archivo",
         closeTerminalTitle: "¿Cerrar terminal?",
         closeTerminalMessage:
           "Cualquier proceso en ejecución en esta terminal se detendrá inmediatamente.",
-        archiveRunningAgentTitle: "¿Agente de ejecución de archivos?",
-        archiveRunningAgentMessage:
-          "Este agente todavía está ejecutándose. Archivarlo detendrá al agente y cerrará la pestaña.",
         closeTabsLeftTitle: "¿Cerrar pestañas a la izquierda?",
         closeTabsRightTitle: "¿Cerrar pestañas a la derecha?",
         closeOtherTabsTitle: "¿Cerrar otras pestañas?",
@@ -1364,7 +1386,7 @@ export const es: TranslationResources = {
           pullNoRemote:
             "Pull no está disponible aquí porque esta rama aún no está conectada a un control remoto",
           pullDirty:
-            "La extracción no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "La extracción no está disponible mientras tenga cambios locales, así que confírmelos primero",
           pullUpToDate: "La extracción no está disponible porque esta rama ya está actualizada",
           pushNoRemote:
             "Push no está disponible aquí porque esta rama aún no está conectada a un control remoto",
@@ -1376,7 +1398,7 @@ export const es: TranslationResources = {
           pullAndPushNoRemote:
             "Tirar y empujar no está disponible aquí porque esta rama aún no está conectada a un control remoto",
           pullAndPushDirty:
-            "Tirar y empujar no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "Tirar y empujar no está disponible mientras tenga cambios locales, así que confírmelos primero",
           pullAndPushNoIncoming:
             "Pull and push no está disponible porque no hay cambios entrantes que traer primero",
           pullAndPushInSync:
@@ -1390,13 +1412,13 @@ export const es: TranslationResources = {
           mergeNoBase:
             "La combinación no está disponible porque no pudimos determinar la rama base",
           mergeDirty:
-            "La combinación no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "La combinación no está disponible mientras tenga cambios locales, así que confírmelos primero",
           mergeNothing:
             "La combinación no está disponible porque esta rama aún no tiene nada nuevo que fusionar",
           updateNoBase:
             "La actualización no está disponible porque no pudimos determinar la rama base",
           updateDirty:
-            "La actualización no está disponible mientras tenga cambios locales, así que confírmelos o guárdelos primero",
+            "La actualización no está disponible mientras tenga cambios locales, así que confírmelos primero",
           updateCurrent:
             "La actualización no está disponible porque esta rama ya está actualizada con{{baseRef}}",
           mergePrNoGithub:
@@ -1523,6 +1545,11 @@ export const es: TranslationResources = {
           loadError: "Error al cargar los commits",
           empty: "Aún no hay commits",
         },
+        picture: "La imagen cambió. Abre el archivo para verla.",
+        movedFrom: "Movido desde:",
+        emptyAdded: "Archivo nuevo vacío",
+        emptyDeleted: "Archivo eliminado. Estaba vacío.",
+        noLines: "Solo cambiaron espacios o permisos",
       },
       openInEditor: {
         open: "Abierto",
@@ -2335,7 +2362,6 @@ export const es: TranslationResources = {
     uncommittedTitle: "Cambios no confirmados",
     uncommittedMessage: "Tienes cambios no confirmados. ¿Guardarlos antes de cambiar de sucursal?",
     stashAndSwitch: "Guardar y cambiar",
-    failedToStash: "No se pudieron ocultar los cambios",
     failedToSwitch: "No se pudo cambiar de sucursal",
     restoreStashTitle: "¿Restaurar cambios ocultos?",
     restoreStashMessage:
@@ -2343,6 +2369,9 @@ export const es: TranslationResources = {
     restore: "Restaurar",
     later: "Más tarde",
     stashRestored: "Se restauraron los cambios ocultos",
+    restoreSaved: "Restaurar cambios guardados",
+    failedToRestore: "No se pudieron restaurar los cambios",
+    noBranch: "Sin rama",
   },
   agentAutocomplete: {
     searchingWorkspace: "Buscando espacio de trabajo...",
@@ -2428,11 +2457,33 @@ export const es: TranslationResources = {
         },
       },
     },
-    title: "Bienvenido aPaseo",
+    title: "Bienvenido a Paseo",
     subtitle: "Conecte su computadora para comenzar",
     actions: {
       settings: "Ajustes",
     },
+    install: {
+      npm: {
+        install: "Instala Paseo en tu ordenador",
+        start: "Inícialo",
+        getPairingLink: "Activa el relay para obtener un enlace de emparejamiento",
+        getQrCode: "Activa el relay para obtener un código QR",
+      },
+      docker: {
+        run: "Elige tu propia contraseña y ejecuta",
+        connect: "Usa «{{label}}» con esa contraseña",
+        guide: "Guía",
+      },
+      desktop: {
+        label: "Escritorio",
+        install: "Instala la app en tu ordenador",
+        download: "Descargar",
+        openSettings: "Abre Ajustes",
+        selectHost: "Selecciona tu host",
+        pairDevice: "Elige «{{label}}»",
+      },
+    },
+    alreadyRunning: "¿Ya tienes Paseo en marcha?",
   },
   modelSelector: {
     title: "Seleccionar proveedor",
@@ -2561,7 +2612,7 @@ export const es: TranslationResources = {
       role: "Rol",
       roleHint: "Los propietarios pueden invitar a personas y gestionar el acceso",
       openRouteWarning:
-        "La protección está desactivada. Cualquiera con esta dirección puede conectarse como propietario hasta que la actives.",
+        "El control de acceso está desactivado. Cualquiera con esta dirección puede conectarse como propietario hasta que lo actives.",
       connection: "Conexión",
       direct: "Directa",
       create: "Crear invitación",
@@ -2582,13 +2633,16 @@ export const es: TranslationResources = {
       expiresDays: "Un solo uso · Caduca en {{count}} d",
       expired: "Invitación caducada",
       createNew: "Crear invitación nueva",
+      joined: "{{name}} se ha unido",
+      devicePaired: "Dispositivo vinculado",
+      noLongerActive: "La invitación ya no está activa",
       createFailed: "No se pudo crear la invitación",
       noLink: "La dirección del host cambió mientras se creaba la invitación. Inténtalo de nuevo.",
       noAccount:
         "Este dispositivo no está vinculado a una cuenta en este host, así que no puede crear invitaciones. En el host, ejecuta {{command}} y abre el enlace en este dispositivo.",
     },
     access: {
-      title: "Acceso",
+      title: "Control de acceso",
       passwordLabel: "Contraseña",
       passwordNotSetSummary: "Sin configurar",
       passwordNotSetHint: "Cualquiera con un enlace de emparejamiento puede conectarse",
@@ -2598,12 +2652,14 @@ export const es: TranslationResources = {
       passwordEnvHint: "Controlada por PASEO_PASSWORD en este host",
       yourAccountTitle: "Tu cuenta",
       sharedTitle: "Acceso compartido",
-      protectionLabel: "Protección",
-      protectionHint: "Solo las cuentas invitadas pueden conectarse",
-      relayOnlyLabel: "Solo con invitación por relay",
-      relayOnlyHint: "Directo y Tailscale siguen abiertos",
-      protectionHintPassword: "Las cuentas invitadas y quien tenga la contraseña pueden conectarse",
-      relayOnlyHintPassword: "El relay requiere una invitación o la contraseña",
+      enableLabel: "Activar el control de acceso",
+      enableHint: "Solo las cuentas invitadas pueden conectarse",
+      enableHintPassword: "Las cuentas invitadas y quien tenga la contraseña pueden conectarse",
+      enableEnvHint: "Controlado por PASEO_PASSWORD",
+      relayUpgradeLabel: "Los enlaces de relay antiguos aún se conectan sin invitación.",
+      relayUpgradeAction: "Exigir invitaciones por relay",
+      relayLatchWarning:
+        "Si desactivas el control de acceso más adelante, las conexiones por relay seguirán necesitando una invitación.",
       roleOwner: "Propietario",
       roleCollaborator: "Colaborador",
       deviceCountNone: "Sin dispositivos",
@@ -2619,13 +2675,13 @@ export const es: TranslationResources = {
       inviteeUnnamed: "Cuenta invitada",
       loading: "Cargando acceso...",
       loadError: "No se pudo cargar el acceso",
-      turnOffProtectionTitle: "¿Desactivar la protección?",
-      turnOffProtectionMessage:
-        "Cualquiera con un enlace o acceso a la red podrá conectarse sin invitación.",
-      turnOffProtectionConfirm: "Desactivar",
-      turnOffProtectionMessagePassword:
-        "Cualquiera con la contraseña puede conectarse sin invitación.",
-      turnOffProtectionRelayNote: "Solo con invitación por relay sigue activado.",
+      disableTitle: "¿Desactivar el control de acceso?",
+      disableMessage: "Cualquiera en tu red podrá conectarse sin invitación.",
+      disableRelayNote: "Las conexiones por relay seguirán necesitando una invitación.",
+      disableConfirm: "Desactivar",
+      disableRemovePasswordMessage:
+        "Cualquiera en tu red podrá conectarse sin invitación y se quitará la contraseña del host.",
+      disabling: "Desactivando...",
       otherConnectionsTitle: "Otras conexiones",
       revokeDeviceTitle: "¿Revocar {{name}}?",
       revokeDeviceMessage: "Este dispositivo se desconecta y pierde su acceso.",
@@ -2634,19 +2690,22 @@ export const es: TranslationResources = {
       revokeInviteTitle: "¿Revocar la invitación de {{name}}?",
       revokeInviteMessage: "El enlace de invitación deja de funcionar.",
       revokePasswordNote: "Cualquiera con la contraseña del host puede seguir conectándose.",
-      protectionError: "No se pudo cambiar la protección",
+      changeError: "No se pudo cambiar el control de acceso",
       revokeError: "No se pudo revocar",
     },
-    protection: {
-      title: "Activar la protección",
-      intro:
+    accessImpact: {
+      enableTitle: "Activar el control de acceso",
+      enableIntro:
         "Solo las cuentas invitadas pueden conectarse. Las demás pueden volver a conectarse con una invitación.",
+      enableConfirm: "Activar el control de acceso",
+      enabling: "Activando...",
+      relayTitle: "Exigir invitaciones por relay",
+      relayIntro:
+        "Las conexiones por relay necesitarán una invitación. Las conexiones por LAN y Tailscale siguen abiertas. Esto no se puede deshacer.",
+      relayConfirm: "Exigir invitaciones",
+      relayConfirming: "Actualizando...",
       staysConnected: "Siguen conectados",
       disconnects: "Se desconectan",
-      confirm: "Activar la protección",
-      confirming: "Activando...",
-      introPassword:
-        "Las cuentas invitadas y quien tenga la contraseña pueden conectarse. Los demás pueden reconectarse con una invitación o la contraseña.",
       clientsLoading: "Comprobando quién está conectado...",
       clientsUnavailable:
         "No se pudo comprobar quién está conectado. Algunas conexiones podrían desconectarse.",
@@ -2665,10 +2724,16 @@ export const es: TranslationResources = {
       hide: "Ocultar contraseña",
       setInfo:
         "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán esta contraseña. Este dispositivo seguirá conectado.",
+      setInfoAccessControl:
+        "Una contraseña mantiene activado el control de acceso. Los dispositivos con acceso propio siguen conectados. Las demás conexiones remotas se desconectan de inmediato y necesitan la contraseña o una invitación. Este dispositivo seguirá conectado.",
       changeInfo:
         "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán la nueva contraseña. Este dispositivo seguirá conectado.",
+      changeInfoAccessControl:
+        "Los dispositivos con acceso propio siguen conectados. Las demás conexiones remotas se desconectan de inmediato y necesitan la nueva contraseña o una invitación. Este dispositivo seguirá conectado.",
       removeWarning:
         "Cualquiera con un enlace de emparejamiento o acceso a la red podrá conectarse sin contraseña.",
+      removeWarningKeepsAccessControl:
+        "El control de acceso sigue activado. Los dispositivos nuevos necesitarán una invitación.",
       fields: {
         current: "Contraseña actual",
         new: "Nueva contraseña",
@@ -2795,16 +2860,25 @@ export const es: TranslationResources = {
     inviteRequired: {
       title: "Invitación requerida",
       description:
-        "{{hostName}} solo acepta cuentas invitadas. Pide una invitación a un propietario.",
+        "Solo las cuentas invitadas pueden usar {{hostName}}. Pide una invitación a un propietario.",
     },
     accessRevoked: {
       title: "Acceso revocado",
       description: "Un propietario eliminó tu acceso a este host. Pídele una nueva invitación.",
     },
-    deviceNotRecognized: {
-      title: "Dispositivo no reconocido",
+    deviceRevoked: {
+      title: "Acceso del dispositivo revocado",
       description:
-        "{{hostName}} no reconoce este dispositivo. Pide una nueva invitación a un propietario.",
+        "Este dispositivo ya no tiene acceso a {{hostName}}. Pide una nueva invitación a un propietario.",
+    },
+    deviceNotVerified: {
+      title: "No se pudo verificar el dispositivo",
+      description:
+        "No se pudo verificar este dispositivo en {{hostName}}. Pide una nueva invitación a un propietario.",
+    },
+    inviteUsed: {
+      title: "Invitación ya usada",
+      description: "Esta invitación ya se usó o se canceló. Pide una nueva a un propietario.",
     },
     inviteExpired: {
       title: "Invitación caducada",
@@ -2833,6 +2907,7 @@ export const es: TranslationResources = {
       pairLink: "Pegar enlace de invitación",
       scanQr: "Escanear código QR",
       checkForUpdates: "Buscar actualizaciones",
+      openSignIn: "Iniciar sesión",
     },
     passwordSheet: {
       title: "Contraseña para {{hostName}}",
@@ -2844,6 +2919,7 @@ export const es: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "este host",
     hostPassword: {
       title: "Contraseña de {{host}}",
       label: "Contraseña del host",
@@ -2857,8 +2933,15 @@ export const es: TranslationResources = {
       hostLabel: "Host",
       fingerprintLabel: "Huella de la clave",
       relayLabel: "Relay",
+      addressLabel: "Dirección",
       connect: "Conectar",
       savedHostLabel: "Host guardado",
+      replaceLogin: {
+        title: "¿Reemplazar tu inicio de sesión?",
+        description:
+          "Este enlace trae su propio inicio de sesión para “{{label}}”. Si lo usas, reemplazará el inicio de sesión guardado en este dispositivo y podrías perder el acceso que tienes ahora.",
+        replace: "Reemplazar inicio de sesión",
+      },
       keyChanged: {
         title: "La identidad del host cambió",
         description:
@@ -2872,6 +2955,9 @@ export const es: TranslationResources = {
     },
     connectionMethods: {
       title: "Agregar conexión",
+      manual: {
+        title: "Conectar manualmente",
+      },
       direct: {
         title: "Conexión directa",
         description: "Red local o VPN.",
@@ -2985,7 +3071,6 @@ export const es: TranslationResources = {
       cameraPermissionBody:
         "Permita el acceso a la cámara para escanear el códigoQRde emparejamiento de su demonio.",
       grantPermission: "Conceder permiso",
-      pairing: "Emparejamiento...",
       unableToPair: "No se puede emparejar el host",
       errorTitle: "Error",
     },
@@ -3055,7 +3140,6 @@ export const es: TranslationResources = {
   },
   rewind: {
     tooltip: "Rebobinar a este mensaje",
-    warning: "Esta acción no se puede deshacer.",
     actions: {
       conversation: "Rebobinar conversación",
       files: "Rebobinar archivos",
@@ -3328,6 +3412,8 @@ export const es: TranslationResources = {
     heldLine: "{{labels}} en espera",
     heldLineReason: "{{labels}} en espera: {{reason}}",
     heldTag: "en espera",
+    askedIn: "Preguntado en {{chat}}",
+    askedInAnotherChat: "Preguntado en otro chat",
     heldPill_one: "{{count}} en espera",
     heldPill_other: "{{count}} en espera",
     heldPanelTitle: "Preguntas en espera",
@@ -3452,7 +3538,53 @@ export const es: TranslationResources = {
     sceneWarmHint: "Carga la calle fuera del panel, para que el panel se abra con ella al instante",
     streetLabel:
       "Calle de tus proyectos. Te necesitan: {{asks}}. Trabajando: {{working}}. Listos: {{ready}}",
-    streetTo: { small: "Calle pequeña", half: "Media calle", full: "Calle completa" },
+    streetTo: { small: "Calle pequeña", full: "Calle completa" },
+    wide: {
+      runStep: "Ejecuta el paso {{step}} de {{total}}: {{what}}",
+      runOne: "Ejecuta: {{what}}",
+      asksTo: "Pide permiso: {{what}}",
+      answered: "Respondido. Pulsa Enviar",
+      someAnswered: "{{done}} de {{total}} respondidas",
+      bigStreet: "Calle grande",
+      streetTitle: "Tu calle",
+      streetHint: "Toca una persona o una tienda para abrir el chat",
+      backTo: "Volver a {{chat}}",
+      shopShut: "Esta tienda está cerrada. No pasa nada ahí.",
+      limits: "Límites del plan",
+      yourAnswers: "Tus respuestas",
+      answersFor: "{{answers}} para {{chats}}. Aún no se ha enviado nada.",
+      noAnswers: "Sin respuestas aún",
+      chatsCount_one: "{{count}} chat",
+      chatsCount_other: "{{count}} chats",
+      time: {
+        waiting: "esperando {{time}}",
+        working: "trabajando {{time}}",
+        finished: "terminó hace {{time}}",
+        failed: "se detuvo hace {{time}}",
+      },
+      takeAllPicks: "Usar las {{total}} sugerencias",
+      message: "Mensaje",
+      backToAsk: "Volver a la pregunta",
+      messageNote: "Un mensaje normal. La pregunta sigue abierta.",
+      readChat: "Leer el chat",
+      showAnswer: "Responder",
+      show: "Ver",
+      answeredOne: "Respondido. Aún no se ha enviado nada.",
+      answeredAll: "Las {{total}} respondidas. Aún no se ha enviado nada.",
+      sendWhen: "Envía todas tus respuestas al final, o ahora.",
+      lastOne: "Esa era la última.",
+      tryAgain: "Intentar de nuevo",
+      askWhat: "Preguntar qué hace",
+      whatDoes: "¿Qué hace {{command}}?",
+      didItMyself: "Lo hice yo",
+      askFresh: "Pregúntame de nuevo",
+      askFreshMessage:
+        'Esta es una petición tuya antigua: "{{text}}". Si sigue en pie, pregúntame de nuevo. Si no, quítala.',
+      asksForOk: "El agente pide tu permiso",
+      okNotSent: "Tu respuesta no llegó al agente. Inténtalo de nuevo.",
+      takeRest: "Usar la sugerencia del agente en las otras {{total}}",
+      finishedUnread: "{{total}} terminados sin leer",
+    },
     streetTest: "Prueba 20 s",
     streetTesting: "Probando 20 s. El resultado queda en Ajustes",
     streetRun: "Prueba de 20 s: {{avg}} fps · 1% más lento {{low}} · peor {{worst}} ms",
@@ -3557,6 +3689,8 @@ export const es: TranslationResources = {
       skip: "Omitir",
       skipLabel: "Omitir {{commands}}",
       skipTitle: "¿Omitir {{commands}}?",
+      skipItemTitle: "¿Omitir este pendiente?",
+      skipped: "{{commands}}: omitido",
       skipReason: "Motivo (opcional)",
       skipToast: "Omitido en todos tus dispositivos · chat avisado",
       skipFailed: "No se pudo omitir",
@@ -3666,15 +3800,16 @@ export const es: TranslationResources = {
         unsavedChanges: "Cambios sin guardar",
         saving: "Guardando...",
         saveFailed: "Error al guardar",
-        changedOnDisk: "Cambiado en disco",
+        changedOnDisk: "Este archivo cambió mientras escribías",
         vimMode: "Modo Vim {{mode}}",
         cursor: "Línea {{line}}, columna {{column}}",
         deletedTitle: "Archivo eliminado del disco",
-        preservedDescription: "La copia abierta se ha conservado.",
-        conflictDescription: "Se conservó el búfer local. Elige qué versión mantener.",
-        overwrite: "Sobrescribir",
-        reload: "Recargar",
-        reloadTitle: "¿Recargar desde el disco?",
+        preservedDescription: "Tu copia sigue aquí. Guárdala de nuevo para recuperar el archivo.",
+        conflictDescription:
+          "Lo que escribiste aún no está guardado. Mira la diferencia y elige una versión.",
+        overwrite: "Conservar la mía",
+        reload: "Usar la del agente",
+        reloadTitle: "¿Usar la versión del agente?",
         live: {
           addRow: "Fila",
           addColumn: "Columna",
@@ -3700,7 +3835,11 @@ export const es: TranslationResources = {
             hide: "Ocultar teclado",
           },
         },
-        reloadMessage: "Se perderán tus cambios locales.",
+        reloadMessage: "Se perderá lo que escribiste.",
+        compare: "Ver la diferencia",
+        compareTitle: "Qué es diferente",
+        compareLegend: "En rojo, lo tuyo. En verde, lo que escribió el agente.",
+        saveAgain: "Guardar de nuevo",
       },
     },
     files: {
@@ -3740,6 +3879,10 @@ export const es: TranslationResources = {
     sentByAnotherAgent: "Enviado por otro agente",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",
+    messages: {
+      one: "{{count}} mensaje",
+      other: "{{count}} mensajes",
+    },
   },
   toolCallGroup: {
     thought: "Razonó",
@@ -3768,6 +3911,12 @@ export const es: TranslationResources = {
       other: "llamó a Paseo {{count}} veces",
     },
     and: "y",
+    state: {
+      running: "En curso",
+      completed: "Terminado",
+      failed: "Falló",
+      canceled: "Detenido",
+    },
   },
   renameModal: {
     rename: "Rebautizar",
@@ -4098,6 +4247,33 @@ export const es: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "Lo que compra el 1% del límite",
+      ranges: {
+        "6h": "6 horas",
+        "24h": "24 horas",
+        "7d": "7 días",
+      },
+      more: "{{percent}}% más que los 7 días anteriores",
+      less: "{{percent}}% menos que los 7 días anteriores",
+      same: "Igual que los 7 días anteriores",
+      noChange: "Muy poco para comparar con los 7 días anteriores",
+      perPoint: "$ por 1%",
+      agents: "Agentes activos",
+      spent: "Gastado",
+      used: "Límite usado",
+      left: "Límite restante",
+      steps_one: "{{count}} paso",
+      steps_other: "{{count}} pasos",
+      tapHint: "toca una barra",
+      empty: "El límite subió menos del 1% en este tiempo.",
+      unrecorded: "No se registró todo el uso",
+      unknownLogin: "{{amount}} de uso de {{limit}} no tienen una cuenta conocida y quedan fuera.",
+      note: "Límite semanal, una cuenta a la vez. Es una estimación: un solo día puede desviarse mucho, así que compara semanas. Los agentes activos cuentan todas las cuentas. El trabajo con la misma cuenta fuera de estas máquinas, como la app de {{plan}} u otra persona, baja las barras.",
+      needsLogins:
+        "Los datos de uso de {{host}} aún no dicen qué cuenta pagó {{limit}}. Hacen falta datos más nuevos.",
+      needsUpdate: "Actualiza Paseo en {{host}} para ver lo que compra el 1% del límite.",
+    },
     title: "Uso de agentes",
     tabs: {
       agents: "Agentes",
@@ -4183,6 +4359,7 @@ export const es: TranslationResources = {
     thisChat: "Este chat",
     workspace: "Espacio de trabajo",
     tabsAndTools: "Pestañas y herramientas",
+    find: "Buscar en este chat",
   },
   hiddenChats: {
     hide: "Ocultar a los agentes",
@@ -4226,9 +4403,14 @@ export const es: TranslationResources = {
     pausedToast: "En pausa tras este turno",
     resumedToast: "Reanudado",
     paused: "En pausa",
+    onHold: "En espera",
+    onHoldToast: "En espera tras este turno",
+    onHoldRemoteToast:
+      "En espera tras este turno. Los subagentes en otros hosts siguen trabajando.",
     push: {
       open: "Abrir",
       pause: "Pausar",
+      hold: "Poner en espera",
     },
     mute: {
       label: "Silenciar aviso de gasto",
@@ -4441,6 +4623,7 @@ export const es: TranslationResources = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Igual que el modo de voz",
       },
       voice: "Voz",
@@ -4535,6 +4718,17 @@ export const es: TranslationResources = {
         missingKey: "Falta la clave de API",
         baseUrl: "URL base",
         baseUrlHint: "Para servidores compatibles con OpenAI. Déjala vacía para usar OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral te escucha en la nube, en inglés o vietnamita. Si falla o tarda demasiado, el modelo local escucha ese turno. Las palabras extra que debe esperar van en config.json, en keyterms.",
+        sttMissingKeyHint:
+          "Define MISTRAL_VIBE_API_KEY en el entorno del host. Mientras tanto escucha el modelo local.",
+        ttsHint:
+          "Mistral Voxtral habla desde la nube. Una sola voz lee todos los idiomas. Si falla o responde demasiado lento, lee la voz local.",
+        ttsMissingKeyHint:
+          "Define MISTRAL_VIBE_API_KEY en el entorno del host. Mientras tanto lee la voz local.",
       },
       elevenlabs: {
         hint: "ElevenLabs lee su clave de API de ELEVENLABS_API_KEY, o de OPENROUTER_API_KEY para llegar a él mediante OpenRouter, en el entorno del host. Si no se puede acceder a ElevenLabs, lee la voz local.",
@@ -5111,6 +5305,7 @@ export const es: TranslationResources = {
         moveTabRight: "Mover pestaña a la derecha",
         moveTabUp: "Mover pestaña hacia arriba",
         moveTabDown: "Mover pestaña hacia abajo",
+        toggleMaximizePane: "Maximizar o restaurar panel",
         closePane: "Cerrar panel",
         newTerminal: "Nueva terminal",
         searchFiles: "Buscar archivos",
@@ -5344,7 +5539,7 @@ export const es: TranslationResources = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Reanudar agentes tras reiniciar",
-          info: "Vuelve a abrir los agentes que estaban trabajando cuando se detuvo el host y envía el mensaje de reanudación. Se aplica tras reinicios normales y fallos.",
+          info: "Vuelve a abrir los agentes que estaban trabajando cuando se detuvo el host y envía el mensaje de reanudación. Se aplica tras reinicios normales y fallos.\n\nActivado de forma predeterminada. Si lo desactivas, esos agentes siguen detenidos hasta que envíes un mensaje.",
           hint: "Continuar automáticamente el trabajo interrumpido.",
           prompt: "Mensaje de reanudación",
           edit: "Editar",
@@ -5474,8 +5669,6 @@ export const es: TranslationResources = {
           hint: "Reinicia el proceso del demonio. La aplicación se volverá a conectar automáticamente",
           confirm: "Reiniciar",
           confirmTitle: "Reiniciar{{name}}",
-          confirmMessage:
-            "Esto reiniciará el demonio. Los agentes que se ejecutan en él seguirán funcionando; la aplicación se volverá a conectar automáticamente.",
           restarting: "Reiniciando...",
           unableToReconnectTitle: "No se puede volver a conectar",
           unableToReconnectMessage:
@@ -5492,8 +5685,6 @@ export const es: TranslationResources = {
           closeTerminals: "Reiniciar y cerrar terminales",
           closeTerminalsHint:
             "Reinicia y además cierra todas las terminales abiertas en este host.",
-          closeTerminalsConfirmMessage:
-            "Esto reiniciará el daemon y cerrará todas sus terminales, terminando los programas que se ejecutan en ellas. La app se reconectará automáticamente.",
           dialogFailedMessage:
             "No se puede abrir el cuadro de diálogo de confirmación de reinicio.",
         },
@@ -5504,8 +5695,7 @@ export const es: TranslationResources = {
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
           confirmTitle: "Update {{name}}",
-          confirmMessage:
-            "This will update the daemon to the latest version and restart it. Running agents will be briefly interrupted.",
+          confirmMessage: "This will update the daemon to the latest version and restart it.",
           updating: "Updating...",
           phaseStarting: "Preparing update...",
           phaseDownloading: "Downloading packages...",
@@ -5537,6 +5727,12 @@ export const es: TranslationResources = {
           errorMessage: "No se puede eliminar el host",
           localErrorMessage: "Unable to remove localhost connection",
         },
+        leave: {
+          title: "Salir del host",
+          hint: "Revoca el acceso de este dispositivo y elimina las conexiones guardadas del host",
+          confirmMessage:
+            "¿Salir de {{name}}? Esto revocará el acceso de este dispositivo y eliminará sus conexiones guardadas.",
+        },
       },
     },
     providers: {
@@ -5565,6 +5761,48 @@ export const es: TranslationResources = {
       loading: "Cargando...",
       addErrorTitle: "Unable to add provider",
       updateErrorTitle: "No se puede actualizar el proveedor",
+      instance: {
+        saveField: "Guardar {{label}}",
+        clear: "Borrar",
+        clearField: "Borrar {{label}}",
+        secretSaved: "Guardado",
+        notSet: "Sin definir",
+        settings: "Ajustes",
+        name: "Nombre",
+        description: "Descripción",
+        optional: "Opcional",
+        namePlaceholder: "p. ej. {{baseLabel}} (Trabajo)",
+        defaultMode: "Predeterminada",
+        managedMode: "Gestionada",
+        customMode: "Personalizada",
+        managedHint: "Paseo gestiona esta carpeta y la elimina al quitar el proveedor.",
+        folderPath: "Ruta de la carpeta",
+        copyField: "Copiar {{label}}",
+        customHint: "Se conservan las carpetas fuera de la carpeta gestionada por Paseo.",
+        removeDirectory:
+          "Elimina el proveedor, sus claves guardadas y las carpetas que Paseo gestiona para él. Las demás se conservan.",
+        signInTitle: "Iniciar sesión desde un terminal",
+        command: "comando",
+        copySignInCommand: "Copiar el comando de inicio de sesión",
+        duplicate: "Duplicar",
+        duplicateHint: "Otra copia con sus propios ajustes e inicio de sesión",
+        duplicateProvider: "Duplicar un proveedor",
+        base: "Proveedor",
+        create: "Crear",
+        advanced: "Avanzado",
+        advancedHint: "Se lee de config.json",
+        launchCommand: "Comando de inicio",
+        defaultValue: "Predeterminado",
+        environment: "Variables de entorno",
+        none: "Ninguna",
+        copyLabel: "Crear una copia",
+        secretRequiredTitle: "Falta {{field}}",
+        secretRequiredDescription:
+          "Introduce {{field}} en Ajustes, más abajo, para terminar la configuración.",
+        removeHintWithoutFolder: "Lo elimina junto con sus claves guardadas",
+        removeMessageWithoutFolder:
+          "Se eliminarán el proveedor y sus claves guardadas. No se puede deshacer.",
+      },
       actions: {
         menu: "{{name}} actions",
         remove: "Remove provider",
@@ -5775,6 +6013,25 @@ export const es: TranslationResources = {
     notSaved: "No guardado",
     stillSaving: "“{{name}}” aún se está guardando. Se archiva cuando sus chats queden guardados.",
     failedToast: "“{{name}}” no se guardó: {{reason}}. Se queda.",
+    introHandover: "Aún tiene trabajo pendiente:",
+    whoTakesOver: "¿Quién toma el relevo?",
+    handoverWakes: "Está en espera. Al traspasarlo, primero se reactivan el chat y sus subagentes.",
+    takerCheckFailed: "Paseo no pudo comprobar quién encaja: {{reason}}",
+    freshChat: "Un chat nuevo",
+    freshChatWhy: "Un chat nuevo con el mismo modelo y carpeta",
+    moreItems: "y {{count}} más",
+    noteHandover: "Solo se cierra cuando el nuevo responsable confirma que lo tiene todo.",
+    noteHandoverAndSave:
+      "Los agentes principales solo se cierran cuando el nuevo responsable confirma que lo tiene todo. Los demás chats guardan primero.",
+    noteCleanNow: "{{count}} sin nada pendiente se archivan ahora.",
+    handOver: "Traspasar y archivar",
+    handingOver: "Traspasando…",
+    notHandedOver: "No traspasado",
+    handedOver: "Traspasado",
+    stillHandingOver:
+      "“{{name}}” aún se está traspasando. Se archiva cuando el otro chat lo tenga todo.",
+    notHandedOverToast: "“{{name}}” no se traspasó: {{reason}}. Se queda.",
+    handedOverToast: "“{{name}}” se traspasó, pero se queda: {{reason}}.",
   },
   workspaceSwitcher: {
     title: "Espacios de trabajo recientes",
@@ -5795,4 +6052,5 @@ export const es: TranslationResources = {
     retry: "Reintentar",
   },
   mcpServer: mcpServer.es,
+  consequences: consequences.es,
 };

@@ -1,0 +1,5 @@
+{
+  "pr": 480,
+  "title": "fix(app): a picture's box is as high as the picture",
+  "tests": ["packages/app/src/components/markdown/picture-box.browser.test.tsx"]
+}

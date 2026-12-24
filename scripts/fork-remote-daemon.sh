@@ -38,6 +38,9 @@
 # runs its npm daemon. The switch runs inside the timer's own service, never in paseo.service's
 # control group.
 #
+# Before a build becomes `next`, its daemon starts once on a throwaway home and port
+# (fork-try-daemon.mjs). One that does not start fails the build, and `next` stays as it was.
+#
 # A switch stops the daemon with --keep-terminals and starts the unit again, so terminals survive
 # (the drop-in sets KillMode=process: systemd would otherwise kill the terminal worker with the
 # rest of the unit's processes). A switch that ends with the daemon stopped, for any reason short
@@ -52,8 +55,8 @@
 # running daemon: Node resolves the release's real path at start, so moving `current` only takes
 # effect on restart. Each build also bundles the browser web app (build:daemon-web-ui), so a host
 # with features.webUi.enabled serves the matching UI at its own address (docs/development.md,
-# "Bundled daemon web UI"). ~/paseo-fork/bin holds this script's host side and its idle check,
-# copied on every call.
+# "Bundled daemon web UI"). ~/paseo-fork/bin holds this script's host side, its idle check and its
+# start check, copied on every call.
 set -euo pipefail
 
 usage() {
@@ -108,6 +111,8 @@ self="$root/bin/fork-remote-daemon-host.sh"
 lock_dir="$root/swap.lock"
 poll_seconds="${FORK_DAEMON_POLL_SECONDS:-30}"
 confirm_seconds="${FORK_DAEMON_CONFIRM_SECONDS:-5}"
+# A first start can move every chat into the database, on a busy host, with nothing cached yet.
+serving_seconds="${FORK_DAEMON_SERVING_SECONDS:-180}"
 
 say() { echo "[$(hostname) $(date '+%Y-%m-%d %H:%M:%S')] $*"; }
 
@@ -170,16 +175,24 @@ daemon_pid() { systemctl --user show -p MainPID --value paseo.service; }
 stopping=0
 stopped_pid=0
 
-# Waits until the unit serves again after a start; $1 is the main pid before the switch.
+# Waits until the unit serves again after a start; $1 is the main pid before the switch. Gives up at
+# once when the daemon ended: systemd starts it again every few seconds, and it ends the same way.
 wait_until_serving() {
-  local before="$1" after version expected=""
+  local before="$1" after version state started="" expected=""
   if [[ -f $dropin ]]; then
     expected="$(node -p 'require(process.argv[1]).version' "$root/current/packages/cli/package.json" 2>/dev/null || true)"
   fi
-  for _ in $(seq 1 60); do
+  for _ in $(seq 1 "$serving_seconds"); do
     sleep 1
     after="$(daemon_pid)"
+    state="$(systemctl --user show -p ActiveState -p SubState --value paseo.service)"
+    if [[ $state == *failed* || $state == *inactive* || $state == *auto-restart* ]] ||
+      [[ -n $started && $after != "0" && $after != "$started" ]]; then
+      say "the daemon ended right after its start; see: journalctl --user -u paseo.service -n 50"
+      return 1
+    fi
     [[ $after != "0" && $after != "$before" ]] || continue
+    started="$after"
     version="$("$(running_cli)" daemon status --json 2>/dev/null |
       node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const j=JSON.parse(s);if(j.localDaemon==="running")console.log(j.daemonVersion)}catch{}})')"
     if [[ -n $version ]]; then
@@ -192,7 +205,7 @@ wait_until_serving() {
       return 0
     fi
   done
-  say "daemon did not come back within 60s; see: journalctl --user -u paseo.service -n 50"
+  say "daemon did not come back within ${serving_seconds}s; see: journalctl --user -u paseo.service -n 50"
   return 1
 }
 
@@ -216,8 +229,20 @@ wait_until_stopped() {
   return 1
 }
 
+# Between the stop and the start of a switch back from build $1 to $2: a build from before v0.22.4
+# cannot open a paseo.db with chats in it, so they go back to the JSON files it reads
+# (docs/fork-integrator.md, "Going back past the move into paseo.db").
+storage_back() {
+  local from="$1" to="$2"
+  [[ -f $from/scripts/fork-storage-back.mjs && ! -f $to/scripts/fork-storage-back.mjs ]] || return 0
+  stopping=1
+  systemctl --user stop paseo.service || true
+  node "$from/scripts/fork-storage-back.mjs" "$HOME/.paseo" ||
+    say "could not make ~/.paseo fit $(basename "$to"); see docs/fork-integrator.md"
+}
+
 # Stops the running daemon keeping its terminals, then starts the unit with what the drop-in
-# (or its absence) now points at.
+# (or its absence) now points at. On the way back, $2 is the build it leaves and $3 the older one.
 restart_daemon() {
   local before stop_cli
   before="$(daemon_pid)"
@@ -234,6 +259,7 @@ restart_daemon() {
       systemctl --user restart paseo.service
     fi
   fi
+  if [[ $# -ge 3 ]]; then storage_back "$2" "$3"; fi
   say "starting paseo.service"
   systemctl --user start paseo.service
   stopping=0
@@ -293,7 +319,7 @@ switch() {
       say "$(basename "$next") did not come up; rolling back to $(basename "$current")"
       link "$current" "$root/current"
       link "$current" "$root/next"
-      restart_daemon "$(cli_of "$next")" || true
+      restart_daemon "$(cli_of "$next")" "$next" "$current" || true
       return 1
       ;;
     rollback)
@@ -306,7 +332,7 @@ switch() {
       link "$current" "$root/previous"
       link "$previous" "$root/next"
       write_dropin
-      restart_daemon "$stop_cli"
+      restart_daemon "$stop_cli" "$current" "$previous"
       ;;
     npm)
       local stop_cli
@@ -374,6 +400,29 @@ wait_then_switch() {
   switch "$what"
 }
 
+# Deletes the empty folders in the node_modules of $1. Node looks for a package in the nearest folder
+# of its name and fails there when it is empty, also when the package itself lies further up.
+drop_empty_packages() {
+  local release="$1" dir
+  for dir in "$release/node_modules" "$release"/packages/*/node_modules; do
+    [[ ! -d $dir ]] || find "$dir" -type d -empty -delete
+  done
+}
+
+# Ends the build when the daemon of $1 does not start. The marker keeps a build from being tried
+# twice; the running one needs no try. Without .fork-built the next call makes the build anew, and no
+# other build takes its packages.
+try_start() {
+  local release="$1"
+  [[ ! -f $release/.fork-started && $release != "$(readlink "$root/current" 2>/dev/null)" ]] ||
+    return 0
+  # Builds made before 2026-12-25 have some.
+  drop_empty_packages "$release"
+  say "starting $sha once, on a home and port of its own"
+  node "$root/bin/fork-try-daemon.mjs" "$release" || { rm -f "$release/.fork-built"; exit 1; }
+  touch "$release/.fork-started"
+}
+
 # Hardlinks node_modules into the fresh worktree $1 from the newest build with the same lockfile, if
 # there is one. That is safe between builds: npm ci deletes node_modules instead of writing into it,
 # and no build step writes there. A checkout's node_modules is never linked, since agents work in it.
@@ -389,6 +438,7 @@ link_modules() {
       [[ -d $dir && -d $(dirname "$release/${dir#"$from/"}") ]] || continue
       cp -al "$dir" "$release/${dir#"$from/"}"
     done
+    drop_empty_packages "$release"
     # fork-prepare rewrites this one in place, which would write through the hardlink.
     rm -f "$release/node_modules/.fork-packages-stamp"
     say "node_modules hardlinked from $(basename "$from")"
@@ -480,6 +530,7 @@ case "$action" in
       if [[ -n $built ]]; then unpack_build "$release"; else compile_build "$release"; fi
       touch "$release/.fork-built"
     fi
+    try_start "$release"
     if [[ $now == "--head" ]]; then
       say "built $sha; it becomes the next build once it is on fork main"
     else
@@ -634,13 +685,13 @@ on_host() {
 }
 
 remote_dir='$HOME/paseo-fork/bin'
-# Upload the host side and the idle check, each written beside its target and renamed over it so
-# a waiting switch keeps the file it started from.
+# Upload the host side and its two checks, each written beside its target and renamed over it so a
+# waiting switch keeps the file it started from.
 {
   echo "mkdir -p $remote_dir"
-  for name in fork-remote-daemon-host.sh fork-daemon-idle.mjs; do
+  for name in fork-remote-daemon-host.sh fork-daemon-idle.mjs fork-try-daemon.mjs; do
     echo "cat >$remote_dir/.$name.tmp <<'FORK_FILE_END'"
-    if [[ $name == fork-remote-daemon-host.sh ]]; then host_program; else cat scripts/fork-daemon-idle.mjs; fi
+    if [[ $name == fork-remote-daemon-host.sh ]]; then host_program; else cat "scripts/$name"; fi
     echo "FORK_FILE_END"
     echo "mv -f $remote_dir/.$name.tmp $remote_dir/$name"
   done

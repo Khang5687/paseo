@@ -28,6 +28,8 @@ import {
   type AgentPersistenceHandle,
   type AgentPromptInput,
   type AgentProvider,
+  type AgentResumePurpose,
+  resolveResumeSessionConfig,
   type AgentResumeSessionOptions,
   type AgentRunOptions,
   type AgentRunResult,
@@ -62,6 +64,11 @@ import {
 import { updatedForNewAgents } from "../update-command.js";
 import { runProviderRefreshActivity } from "../../provider-refresh-deadline.js";
 import { runProviderTurn } from "../provider-runner.js";
+import {
+  compactionEndEvents,
+  parseCompactCommand,
+  type CompactionEnd,
+} from "../compact-command.js";
 import {
   checkProviderLaunchAvailable,
   resolveProviderLaunch,
@@ -100,6 +107,11 @@ import {
   resolveAllowedExtensionUiAnswer,
 } from "./extension-ui-answer.js";
 import { resolveResumeProcessCwd } from "../resume-process-cwd.js";
+import {
+  formatResumeModelId as modelToId,
+  parseResumeModelReference,
+  reconcileResumedModel,
+} from "../resume-model.js";
 import { revertPiConversation } from "./rewind.js";
 import {
   copyPiSessionFileWithCwd,
@@ -256,11 +268,6 @@ interface PiPromptPayload {
   images?: PiImageContent[];
 }
 
-interface PiModelReference {
-  provider?: string;
-  id: string;
-}
-
 interface PiPersistenceMetadata {
   cwd?: string;
   model?: string;
@@ -315,14 +322,6 @@ interface PiRpcAgentSessionOptions {
   usagePollScheduler?: PiUsagePollScheduler;
 }
 
-interface PiResumeConfig {
-  cwd: string;
-  model?: string;
-  thinkingOptionId?: string;
-  modeId?: string;
-  config: AgentSessionConfig;
-}
-
 interface PiMcpServerConfig {
   command?: string;
   args?: string[];
@@ -358,6 +357,14 @@ interface PendingExtensionResult {
   resolve: (value: unknown) => void;
   reject: (error: Error) => void;
   timer: NodeJS.Timeout;
+}
+
+interface PiCompactTurn {
+  interrupted: boolean;
+  /** What Pi's own event said about the end, before the request settles. */
+  end: CompactionEnd | null;
+  /** Its last row, and the end of the turn, are out. */
+  settled: Promise<void>;
 }
 
 interface ExtensionUiMappingOptions {
@@ -464,27 +471,6 @@ async function convertPromptInput(
   return payload;
 }
 
-function parseModelReference(modelId: string | null): PiModelReference | null {
-  if (!modelId) {
-    return null;
-  }
-  if (modelId.includes("/")) {
-    const [provider, ...rest] = modelId.split("/");
-    const id = rest.join("/");
-    if (provider && id) {
-      return { provider, id };
-    }
-  }
-  if (modelId.includes(":")) {
-    const [provider, ...rest] = modelId.split(":");
-    const id = rest.join(":");
-    if (provider && id) {
-      return { provider, id };
-    }
-  }
-  return { id: modelId };
-}
-
 function parsePersistenceMetadata(metadata: AgentMetadata | undefined): PiPersistenceMetadata {
   if (!metadata) {
     return {};
@@ -500,33 +486,6 @@ function parsePersistenceMetadata(metadata: AgentMetadata | undefined): PiPersis
   };
 }
 
-function buildResumeConfig(
-  metadata: PiPersistenceMetadata,
-  overrides: Partial<AgentSessionConfig> | undefined,
-  provider: AgentProvider,
-): PiResumeConfig {
-  const overrideConfig = overrides ?? {};
-  const cwd = overrideConfig.cwd ?? metadata.cwd ?? process.cwd();
-  const model = overrideConfig.model ?? metadata.model;
-  const thinkingOptionId = overrideConfig.thinkingOptionId ?? metadata.thinkingOptionId;
-  const modeId = overrideConfig.modeId ?? metadata.modeId;
-  return {
-    cwd,
-    model,
-    thinkingOptionId,
-    modeId,
-    config: {
-      ...overrideConfig,
-      provider,
-      cwd,
-      model,
-      thinkingOptionId,
-      modeId,
-      systemPrompt: overrideConfig.systemPrompt ?? metadata.systemPrompt,
-    },
-  };
-}
-
 function resolvePiProjectTrustArgs(
   launchContext: AgentLaunchContext | undefined,
   config: AgentSessionConfig,
@@ -537,22 +496,25 @@ function resolvePiProjectTrustArgs(
 }
 
 function buildResumeStartInput(input: {
-  resumeConfig: PiResumeConfig;
+  resumeConfig: AgentSessionConfig;
   processCwd: string;
   sessionFile: string;
   launchContext: AgentLaunchContext | undefined;
   mcpConfigFile: PiTempFile | null;
   paseoExtension: PiTempFile | null;
+  authoritativeConfig?: boolean;
 }): PiStartSessionInput {
   return {
     cwd: input.processCwd,
     env: input.launchContext?.env,
     wrap: input.launchContext?.wrap,
     session: input.sessionFile,
-    thinkingOptionId: normalizePiThinkingOption(input.resumeConfig.thinkingOptionId) ?? undefined,
+    thinkingOptionId:
+      normalizePiThinkingOption(input.resumeConfig.thinkingOptionId) ??
+      (input.authoritativeConfig ? DEFAULT_PI_THINKING_LEVEL : undefined),
     mcpConfigPath: input.mcpConfigFile?.path,
     extensionPaths: input.paseoExtension ? [input.paseoExtension.path] : undefined,
-    extraArgs: resolvePiProjectTrustArgs(input.launchContext, input.resumeConfig.config),
+    extraArgs: resolvePiProjectTrustArgs(input.launchContext, input.resumeConfig),
   };
 }
 
@@ -948,10 +910,6 @@ function isPiRequestAbortError(error: unknown): boolean {
   return /\brequest was aborted\b|\babort(ed)?\b/i.test(toDiagnosticErrorMessage(error));
 }
 
-function modelToId(model: PiModel | null | undefined): string | null {
-  return model?.provider && model.id ? `${model.provider}/${model.id}` : null;
-}
-
 function piAssistantText(message: Extract<PiAgentMessage, { role: "assistant" }>): string | null {
   const text = message.content
     .flatMap((part) => {
@@ -1121,6 +1079,23 @@ function isExtensionUiRequestEvent(
   event: PiRuntimeEvent,
 ): event is Extract<PiRuntimeEvent, { type: "extension_ui_request" }> {
   return event.type === "extension_ui_request" && typeof event.id === "string";
+}
+
+function readPiCompactionResult(result: unknown): CompactionEnd {
+  if (typeof result !== "object" || result === null) return {};
+  const { tokensBefore, estimatedTokensAfter } = result as Record<string, unknown>;
+  return {
+    ...(typeof tokensBefore === "number" ? { preTokens: tokensBefore } : {}),
+    ...(typeof estimatedTokensAfter === "number" ? { postTokens: estimatedTokensAfter } : {}),
+  };
+}
+
+function readPiCompactionEnd(
+  event: Extract<PiRuntimeEvent, { type: "compaction_end" }>,
+): CompactionEnd {
+  if (event.aborted) return { outcome: "canceled" };
+  if (event.errorMessage) return { outcome: "failed", reason: event.errorMessage };
+  return readPiCompactionResult(event.result);
 }
 
 function isProcessExitEvent(
@@ -1310,10 +1285,7 @@ export class PiRpcAgentSession implements AgentSession {
   currentLeafOverrideId: string | null | undefined;
   private readonly treeUserEntriesById = new Map<string, PiCapturedEntry>();
   private readonly pendingExtensionResults = new Map<string, PendingExtensionResult>();
-  private compactionPromise: Promise<void> | null = null;
-  private outOfBandCompactionEmit: ((event: AgentStreamEvent) => void) | null = null;
-  private outOfBandCompactionStarted = false;
-  private outOfBandCompactionCompleted = false;
+  private compactTurn: PiCompactTurn | null = null;
   private commandCache: AgentSlashCommand[] | null = null;
   private extensionCommandNames = new Set<string>();
   private state: PiSessionState;
@@ -1440,6 +1412,17 @@ export class PiRpcAgentSession implements AgentSession {
     this.activePromptRequestId = null;
     this.dropSettledSteerSubmissions();
     this.clearNoTurnBuffers();
+    const compact = parseCompactCommand(prompt);
+    if (compact) {
+      const compactTurn: PiCompactTurn = {
+        interrupted: false,
+        end: null,
+        settled: Promise.resolve(),
+      };
+      this.compactTurn = compactTurn;
+      compactTurn.settled = this.runCompactTurn(turnId, compact.args, compactTurn);
+      return { turnId };
+    }
     // tryHandleOutOfBand decides synchronously, so learn the extension commands before a
     // slash command can arrive mid-turn.
     void this.runtimeSession.getCommands().then(
@@ -1457,17 +1440,6 @@ export class PiRpcAgentSession implements AgentSession {
         this.promptPreflight = preflight;
         let ack: PiPromptAck;
         try {
-          if (this.compactionPromise) {
-            // Pi RPC rejects prompts until the manual compaction request settles.
-            await this.compactionPromise.catch(() => undefined);
-            const turnCanceled =
-              this.closed ||
-              this.activeTurnId !== turnId ||
-              this.interruptingTurn?.turnId === turnId;
-            if (turnCanceled) {
-              return;
-            }
-          }
           ack = await this.runtimeSession.prompt(payload.text, payload.images);
         } finally {
           if (this.promptPreflight === preflight) this.promptPreflight = null;
@@ -1533,7 +1505,12 @@ export class PiRpcAgentSession implements AgentSession {
     prompt: AgentPromptInput,
     options: SteerActiveTurnOptions,
   ): Promise<SteerResult> {
-    if (this.closed || this.currentTurnIdForEvent() !== options.expectedTurnId) {
+    // A `/compact` turn has no model run to take a message.
+    if (
+      this.closed ||
+      this.compactTurn ||
+      this.currentTurnIdForEvent() !== options.expectedTurnId
+    ) {
       return { status: "unavailable" };
     }
     const payload = await convertPromptInput(prompt, { model: this.state.model });
@@ -1737,6 +1714,8 @@ export class PiRpcAgentSession implements AgentSession {
     const interruption: typeof this.interruptingTurn =
       this.activeTurnId || this.activeTurnStarted ? { turnId, error: null } : null;
     this.interruptingTurn = interruption;
+    const { compactTurn } = this;
+    if (compactTurn) compactTurn.interrupted = true;
     const canRetire = () =>
       interruption !== null &&
       this.interruptingTurn === interruption &&
@@ -1779,6 +1758,8 @@ export class PiRpcAgentSession implements AgentSession {
       }
       throw error;
     }
+    // Pi can have saved the summary just before the abort, so its own answer decides the row.
+    await compactTurn?.settled;
     if (
       interruption &&
       this.interruptingTurn === interruption &&
@@ -1874,9 +1855,12 @@ export class PiRpcAgentSession implements AgentSession {
     this.closeController.abort();
     this.extensionHost.close();
     this.usagePoller.close();
+    const { compactTurn } = this;
+    if (compactTurn) compactTurn.interrupted = true;
     try {
       await this.runtimeSession.close();
     } finally {
+      await compactTurn?.settled;
       await Promise.all([this.pendingOutput, ...this.pendingExtensionHydrations]);
       this.rejectAllExtensionResults(new Error("Pi session closed"));
       await this.cleanup?.();
@@ -1910,13 +1894,6 @@ export class PiRpcAgentSession implements AgentSession {
       return null;
     }
     const commandName = parsed.commandName.toLowerCase();
-    if (commandName === "compact") {
-      return {
-        run: async ({ emit }) => {
-          await this.executeCompactCommand(parsed.args, emit);
-        },
-      };
-    }
     if (commandName === "autocompact") {
       return {
         run: async ({ emit }) => {
@@ -1962,7 +1939,7 @@ export class PiRpcAgentSession implements AgentSession {
   }
 
   async setModel(modelId: string | null): Promise<{ model: string | null }> {
-    const parsedReference = parseModelReference(modelId);
+    const parsedReference = parseResumeModelReference(modelId);
     if (!parsedReference) {
       return { model: modelToId(this.state.model) };
     }
@@ -2134,51 +2111,41 @@ export class PiRpcAgentSession implements AgentSession {
     return rawArgs.length > 0 ? { commandName, args: rawArgs } : { commandName };
   }
 
-  private async executeCompactCommand(
+  /** `/compact` is a turn of its own: the chat counts as working and Stop reaches it. */
+  private async runCompactTurn(
+    turnId: string,
     customInstructions: string | undefined,
-    emit: (event: AgentStreamEvent) => void,
+    compactTurn: PiCompactTurn,
   ): Promise<void> {
-    if (this.outOfBandCompactionEmit) {
-      throw new Error("A Pi compact command is already running");
-    }
-    this.outOfBandCompactionEmit = emit;
-    this.outOfBandCompactionStarted = false;
-    this.outOfBandCompactionCompleted = false;
+    // The caller takes the turn id before any of its events.
+    await Promise.resolve();
+    this.emit({
+      type: "timeline",
+      provider: this.provider,
+      turnId,
+      item: { type: "compaction", status: "loading", trigger: "manual" },
+    });
+    let end: CompactionEnd;
     try {
-      this.compactionPromise = this.runtimeSession.compact(customInstructions);
-      await this.compactionPromise;
+      end = readPiCompactionResult(await this.runtimeSession.compact(customInstructions));
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      if (
-        this.outOfBandCompactionEmit === emit &&
-        this.outOfBandCompactionStarted &&
-        !this.outOfBandCompactionCompleted
-      ) {
-        this.emitCompactionTimeline({
-          turnId: undefined,
-          item: {
-            type: "compaction",
-            status: "completed",
-            trigger: "manual",
-          },
-        });
-      }
-      emit({
-        type: "timeline",
-        provider: this.provider,
-        item: {
-          type: "assistant_message",
-          text: `[Error] Failed to compact context: ${message}`,
-        },
-      });
-    } finally {
-      this.compactionPromise = null;
-      if (this.outOfBandCompactionEmit === emit && !this.outOfBandCompactionStarted) {
-        this.outOfBandCompactionEmit = null;
-        this.outOfBandCompactionStarted = false;
-        this.outOfBandCompactionCompleted = false;
-      }
+      end = compactTurn.end ?? { outcome: "failed", reason: toDiagnosticErrorMessage(error) };
     }
+    if (end.outcome && compactTurn.interrupted) end = { outcome: "canceled" };
+    this.compactTurn = null;
+    for (const event of compactionEndEvents({ provider: this.provider, turnId, end })) {
+      this.emit(event);
+    }
+    if (this.closed || this.activeTurnId !== turnId) return;
+    this.activeTurnId = null;
+    this.activeClientMessageId = null;
+    this.clearNoTurnBuffers();
+    void this.usagePoller.completeTurn(turnId);
+    this.emit(
+      compactTurn.interrupted
+        ? { type: "turn_canceled", provider: this.provider, reason: "interrupted", turnId }
+        : { type: "turn_completed", provider: this.provider, turnId },
+    );
   }
 
   private async executeAutoCompactCommand(
@@ -2465,6 +2432,8 @@ export class PiRpcAgentSession implements AgentSession {
     this.runtimeExit = stopped ? "stopped" : "unexpected";
     this.rejectAllExtensionResults(new Error(error));
     this.interruptingTurn = null;
+    // The compact request fails with the process, writes its row and ends the turn.
+    if (this.compactTurn) return;
     if (!this.activeTurnId && !this.activeTurnStarted) {
       this.activeAssistantContent.reset();
       return;
@@ -2584,24 +2553,8 @@ export class PiRpcAgentSession implements AgentSession {
         return;
       }
       case "compaction_start":
-        this.emitCompactionTimeline({
-          turnId,
-          item: {
-            type: "compaction",
-            status: "loading",
-            trigger: event.reason === "manual" ? "manual" : "auto",
-          },
-        });
-        return;
       case "compaction_end":
-        this.emitCompactionTimeline({
-          turnId,
-          item: {
-            type: "compaction",
-            status: "completed",
-            trigger: event.reason === "manual" ? "manual" : "auto",
-          },
-        });
+        this.handleCompactionEvent(event, turnId);
         return;
       case "auto_retry_start":
         this.emit({
@@ -2617,6 +2570,29 @@ export class PiRpcAgentSession implements AgentSession {
       default:
         return;
     }
+  }
+
+  private handleCompactionEvent(
+    event: Extract<PiAgentSessionEvent, { type: "compaction_start" | "compaction_end" }>,
+    turnId: string | undefined,
+  ): void {
+    const end = event.type === "compaction_end" ? readPiCompactionEnd(event) : null;
+    // A `/compact` turn writes both rows around its request.
+    if (this.compactTurn) {
+      this.compactTurn.end = end;
+      return;
+    }
+    this.emit({
+      type: "timeline",
+      provider: this.provider,
+      turnId,
+      item: {
+        type: "compaction",
+        status: end ? "completed" : "loading",
+        trigger: event.reason === "manual" ? "manual" : "auto",
+        ...end,
+      },
+    });
   }
 
   private handleTurnBoundaryEvent({
@@ -2689,37 +2665,6 @@ export class PiRpcAgentSession implements AgentSession {
       }
     }
     return events;
-  }
-
-  private emitCompactionTimeline(input: {
-    turnId: string | undefined;
-    item: Extract<AgentStreamEvent, { type: "timeline" }>["item"];
-  }): void {
-    const emitOutOfBand = this.outOfBandCompactionEmit;
-    if (emitOutOfBand && input.item.type === "compaction") {
-      if (input.item.status === "loading") {
-        this.outOfBandCompactionStarted = true;
-      }
-      if (input.item.status === "completed") {
-        this.outOfBandCompactionCompleted = true;
-      }
-    }
-    const event: AgentStreamEvent = {
-      type: "timeline",
-      provider: this.provider,
-      ...(emitOutOfBand ? {} : { turnId: input.turnId }),
-      item: input.item,
-    };
-    if (emitOutOfBand) {
-      emitOutOfBand(event);
-      if (input.item.type === "compaction" && input.item.status === "completed") {
-        this.outOfBandCompactionEmit = null;
-        this.outOfBandCompactionStarted = false;
-        this.outOfBandCompactionCompleted = false;
-      }
-      return;
-    }
-    this.emit(event);
   }
 
   private handleMessageUpdate(
@@ -2822,7 +2767,7 @@ export class PiRpcAgentSession implements AgentSession {
       const preflight = this.promptPreflight;
       if (preflight && preflight.turnId === turnId) {
         preflight.sawCustomMessage = true;
-      } else if (!this.activeTurnStarted) {
+      } else if (!this.activeTurnStarted && !this.compactTurn) {
         this.completeTurn(turnId, []);
       }
       return;
@@ -3018,6 +2963,49 @@ export class PiRpcAgentClient implements AgentClient {
     }
   }
 
+  private buildDefaultModelProbe(input: {
+    authoritativeConfig: boolean;
+    purpose?: AgentResumePurpose;
+    runtime: PiRuntime;
+    cwd: string;
+    launchContext: AgentLaunchContext | undefined;
+  }) {
+    if (!input.authoritativeConfig || input.purpose === "history") {
+      return undefined;
+    }
+    return {
+      runtime: input.runtime,
+      cwd: input.cwd,
+      launchContext: input.launchContext,
+    };
+  }
+
+  private createResumedSession(input: {
+    started: PiStartedMcpSession;
+    resumeConfig: AgentSessionConfig;
+    initialState: PiSessionState;
+    persistedSessionFile: string | undefined;
+    closeAfterHistory: boolean;
+    extensionTimeoutMs: number;
+  }): PiRpcAgentSession {
+    return new PiRpcAgentSession({
+      runtimeSession: input.started.runtimeSession,
+      config: {
+        ...input.resumeConfig,
+        model: modelToId(input.initialState.model) ?? input.resumeConfig.model,
+      },
+      initialState: input.initialState,
+      capabilities: capabilitiesForSession(input.started.supportsMcpServers),
+      persistedSessionFile: input.persistedSessionFile,
+      paseoToolNames: input.started.paseoToolNames,
+      cleanup: input.started.cleanup,
+      closeAfterHistory: input.closeAfterHistory,
+      extensionTimeoutMs: input.extensionTimeoutMs,
+      logger: this.logger,
+      usagePollScheduler: this.usagePollScheduler,
+    });
+  }
+
   async resumeSession(
     handle: AgentPersistenceHandle,
     overrides?: Partial<AgentSessionConfig>,
@@ -3030,18 +3018,23 @@ export class PiRpcAgentClient implements AgentClient {
     }
 
     const persistenceMetadata = parsePersistenceMetadata(handle.metadata);
-    const resumeConfig = buildResumeConfig(persistenceMetadata, overrides, this.provider);
+    const authoritativeConfig = options?.authoritativeConfig === true;
+    const resumeConfig = resolveResumeSessionConfig({
+      provider: this.provider,
+      metadata: persistenceMetadata,
+      overrides,
+      authoritativeConfig,
+      fallbackCwd: process.cwd(),
+    });
     const processCwd = await resolveResumeProcessCwd(resumeConfig.cwd, options?.purpose);
 
-    const providerOptions = PiProviderOptionsSchema.parse(
-      resumeConfig.config.providerOptions ?? {},
-    );
+    const providerOptions = PiProviderOptionsSchema.parse(resumeConfig.providerOptions ?? {});
     const runtime = this.resolveRuntime(providerOptions.rpcTimeoutMs);
     const mcpEnv = {
       ...this.runtimeSettings?.env,
       ...launchContext?.env,
     };
-    const extraArgs = resolvePiProjectTrustArgs(launchContext, resumeConfig.config);
+    const extraArgs = resolvePiProjectTrustArgs(launchContext, resumeConfig);
     const sessionCopy =
       processCwd !== resumeConfig.cwd ? await createPiSessionCopy(sessionFile, processCwd) : null;
     let started: PiStartedMcpSession;
@@ -3051,8 +3044,8 @@ export class PiRpcAgentClient implements AgentClient {
         mcpEnv,
         wrap: launchContext?.wrap,
         approveProjectResources: Boolean(extraArgs?.length),
-        systemPrompt: composeAgentSystemPrompt(resumeConfig.config),
-        mcpServers: resumeConfig.config.mcpServers,
+        systemPrompt: composeAgentSystemPrompt(resumeConfig),
+        mcpServers: resumeConfig.mcpServers,
         paseoToolsCatalog: launchContext?.paseoTools,
         startRuntimeSession: ({ mcpConfigFile, paseoExtension }) =>
           runtime.startSession(
@@ -3063,6 +3056,7 @@ export class PiRpcAgentClient implements AgentClient {
               launchContext,
               mcpConfigFile,
               paseoExtension,
+              authoritativeConfig,
             }),
           ),
       });
@@ -3075,22 +3069,24 @@ export class PiRpcAgentClient implements AgentClient {
         started.runtimeSession,
         resumeConfig.model,
         started.initialState,
+        this.buildDefaultModelProbe({
+          authoritativeConfig,
+          purpose: options?.purpose,
+          runtime,
+          cwd: processCwd,
+          launchContext,
+        }),
       );
-      return new PiRpcAgentSession({
-        runtimeSession: started.runtimeSession,
-        config: {
-          ...resumeConfig.config,
-          model: modelToId(initialState.model) ?? resumeConfig.config.model,
+      return this.createResumedSession({
+        started: {
+          ...started,
+          cleanup: combineCleanup([started.cleanup, sessionCopy?.cleanup]),
         },
+        resumeConfig,
         initialState,
-        capabilities: capabilitiesForSession(started.supportsMcpServers),
         persistedSessionFile: sessionCopy ? sessionFile : undefined,
-        paseoToolNames: started.paseoToolNames,
-        cleanup: combineCleanup([started.cleanup, sessionCopy?.cleanup]),
         closeAfterHistory: options?.purpose === "history",
         extensionTimeoutMs: providerOptions.extensionTimeoutMs,
-        logger: this.logger,
-        usagePollScheduler: this.usagePollScheduler,
       });
     } catch (error) {
       await started.runtimeSession.close().catch(() => undefined);
@@ -3106,28 +3102,41 @@ export class PiRpcAgentClient implements AgentClient {
     runtimeSession: PiRuntimeSession,
     requestedModel: string | undefined,
     initialState?: PiSessionState,
+    defaultProbe?: {
+      runtime: PiRuntime;
+      cwd: string;
+      launchContext: AgentLaunchContext | undefined;
+    },
   ): Promise<PiSessionState> {
-    const state = initialState ?? (await runtimeSession.getState());
-    const reference = parseModelReference(requestedModel ?? null);
-    if (!reference?.provider) {
-      return state;
+    return reconcileResumedModel({
+      providerLabel: "Pi",
+      runtimeSession,
+      requestedModel,
+      initialState,
+      resolveDefaultModel: defaultProbe ? () => this.findDefaultModel(defaultProbe) : undefined,
+      logger: this.logger,
+    });
+  }
+
+  private async findDefaultModel(input: {
+    runtime: PiRuntime;
+    cwd: string;
+    launchContext: AgentLaunchContext | undefined;
+  }): Promise<string | null> {
+    let probe: PiRuntimeSession | undefined;
+    try {
+      probe = await input.runtime.startSession({
+        cwd: input.cwd,
+        env: input.launchContext?.env,
+        wrap: input.launchContext?.wrap,
+        noSession: true,
+      });
+      return modelToId((await probe.getState()).model);
+    } catch {
+      return null;
+    } finally {
+      await probe?.close().catch(() => undefined);
     }
-    const { provider, id } = reference;
-    const isRequested = (model: PiModel | null | undefined) =>
-      model?.provider === provider && model.id === id;
-    if (isRequested(state.model)) {
-      return state;
-    }
-    const availableModels = await runtimeSession.getAvailableModels();
-    if (!availableModels.some(isRequested)) {
-      this.logger.warn(
-        { requestedModel, sessionModel: modelToId(state.model) },
-        "Pi resumed on the session's model because the requested model is unavailable",
-      );
-      return state;
-    }
-    await runtimeSession.setModel(provider, id);
-    return runtimeSession.getState();
   }
 
   async fetchCatalog(

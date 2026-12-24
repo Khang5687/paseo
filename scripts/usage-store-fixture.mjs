@@ -19,7 +19,7 @@ CREATE TABLE spend (
   PRIMARY KEY (hour, host, tool, project, agent, model, account));
 CREATE TABLE limits (
   at TEXT NOT NULL, provider TEXT NOT NULL, account TEXT NOT NULL, window TEXT NOT NULL,
-  used_pct REAL NOT NULL, resets_at TEXT NOT NULL,
+  used_pct REAL NOT NULL, resets_at TEXT NOT NULL, plan TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (at, provider, account, window));
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, host TEXT NOT NULL, started TEXT NOT NULL, ended TEXT NOT NULL,
@@ -155,7 +155,7 @@ function main() {
       cost_usd = cost_usd + excluded.cost_usd`);
   const insertRun = db.prepare(`INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?)`);
   const insertWait = db.prepare(`INSERT INTO waits VALUES (?,?,?,?,?)`);
-  const insertLimit = db.prepare(`INSERT INTO limits VALUES (?,?,?,?,?,?)`);
+  const insertLimit = db.prepare(`INSERT INTO limits VALUES (?,?,?,?,?,?,?)`);
   const insertSource = db.prepare(`INSERT INTO sources VALUES (?,?,?,?,?)`);
   const insertTap = db.prepare(`INSERT INTO taps VALUES (?,?,?,?,?)
     ON CONFLICT DO UPDATE SET count = count + excluded.count`);
@@ -247,16 +247,38 @@ function main() {
     insertWait.run(project, `Q${question}`, agent, new Date(askedMs).toISOString(), answered);
   }
 
-  // Plan limits: one snapshot an hour for the last two days.
+  // Plan limits: one snapshot an hour for the last 15 days. The week limit rises with what the
+  // account spent, about a point per `pointUsd`, and starts again every 7 days.
   const limitSeats = [
-    ["claude", "Claude 1", 18, 25],
-    ["claude", "Claude 2", 41, 37],
-    ["codex", "ChatGPT", 0, 51],
-  ];
-  for (let hourMs = lastHourMs - 48 * 3_600_000; hourMs <= lastHourMs; hourMs += 3_600_000) {
-    for (const [provider, account, fiveHour, week] of limitSeats) {
+    ["claude", "Claude 1", "Max 20x", 18, 14],
+    ["claude", "Claude 2", "Max 5x", 41, 9],
+    ["codex", "ChatGPT", "plus", 0, 3],
+  ].map(([provider, account, plan, fiveHour, pointUsd], index) => ({
+    provider,
+    account,
+    plan,
+    fiveHour,
+    pointUsd,
+    used: 0,
+    resetsMs: lastHourMs - (12 - index) * 24 * 3_600_000,
+  }));
+  const spentInHour = db.prepare(
+    "SELECT COALESCE(SUM(cost_usd), 0) AS usd FROM spend WHERE account = ? AND hour = ?",
+  );
+  const limitHours = Math.min(args.days, 15) * 24;
+  for (let back = limitHours; back >= 0; back -= 1) {
+    const hourMs = lastHourMs - back * 3_600_000;
+    for (const seat of limitSeats) {
+      const { provider, account, plan, fiveHour } = seat;
       const at = new Date(hourMs).toISOString();
-      const drift = hourMs === lastHourMs ? 0 : Math.floor(random() * 10);
+      const drift = back === 0 ? 0 : Math.floor(random() * 10);
+      if (hourMs >= seat.resetsMs) {
+        seat.used = 0;
+        seat.resetsMs += 7 * 24 * 3_600_000;
+      } else {
+        const { usd } = spentInHour.get(account, hourKey(hourMs - 3_600_000));
+        seat.used = Math.min(100, seat.used + (usd / seat.pointUsd) * (0.8 + random() * 0.4));
+      }
       insertLimit.run(
         at,
         provider,
@@ -264,14 +286,16 @@ function main() {
         "5h",
         Math.max(0, fiveHour - drift),
         new Date(hourMs + 3 * 3_600_000).toISOString(),
+        plan,
       );
       insertLimit.run(
         at,
         provider,
         account,
         "week",
-        Math.max(0, week - drift),
-        new Date(hourMs + 4 * 24 * 3_600_000).toISOString(),
+        Math.floor(seat.used),
+        new Date(seat.resetsMs).toISOString(),
+        plan,
       );
     }
   }
@@ -281,7 +305,7 @@ function main() {
   insertSource.run("omp", "omen", newest, collected, spendRows);
   insertSource.run("claude-code", "macbook", newest, collected, 0);
   insertSource.run("codex", "omen", newest, collected, 0);
-  insertSource.run("limits", "omen", newest, collected, limitSeats.length * 2 * 49);
+  insertSource.run("limits", "omen", newest, collected, limitSeats.length * 2 * (limitHours + 1));
   insertSource.run("runs", "omen", newest, collected, runId);
   insertSource.run("waits", "omen", newest, collected, question - 100);
   db.exec("COMMIT");

@@ -41,6 +41,7 @@ const OLD = {
   "node_modules/same/index.js": "same",
   "node_modules/changed/index.js": "old",
   "node_modules/gone/index.js": "gone",
+  "packages/server/node_modules/@scope/moved/dist/index.js": "moved",
   "node_modules/tool/run.js": "tool",
   "node_modules/becomes/folder": "a file",
   "packages/server/node_modules/own/index.js": "own",
@@ -51,12 +52,14 @@ function twoInstalls() {
   const old = install("old", OLD);
   const {
     "node_modules/gone/index.js": _gone,
+    "packages/server/node_modules/@scope/moved/dist/index.js": _moved,
     "node_modules/becomes/folder": _file,
     ...kept
   } = OLD;
   const now = install("now", {
     ...kept,
     "node_modules/changed/index.js": "new",
+    "node_modules/@scope/moved/dist/index.js": "moved",
     "node_modules/becomes/folder/index.js": "now a folder",
     "packages/cli/node_modules/new/a file.js": "new package",
   });
@@ -77,13 +80,15 @@ test("the changed files alone make the new packages, and leave the old ones as t
   mkdirSync(target);
   applyModulesDelta({ base: old, dir: delta, target });
 
-  assert.deepEqual(count, { changed: 5, removed: 2 });
+  assert.deepEqual(count, { changed: 6, removed: 3 });
   assert.equal(modulesHash(readModules(target)), modulesHash(readModules(now)));
   assert.equal(modulesHash(readModules(old)), before);
   assert.equal(readFileSync(path.join(old, "node_modules/changed/index.js"), "utf8"), "old");
   assert.equal(statSync(path.join(old, "node_modules/tool/run.js")).mode & 0o111, 0);
   assert.deepEqual([modulesRun(old), modulesRun(target)], [1, 2]);
   assert.equal(existsSync(path.join(target, "packages/app")), false);
+  assert.equal(existsSync(path.join(target, "packages/server/node_modules/@scope")), false);
+  assert.equal(existsSync(path.join(old, "packages/server/node_modules/@scope/moved")), true);
 });
 
 test("packages that are not the ones the difference was made for are refused", () => {

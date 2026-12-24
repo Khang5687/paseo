@@ -163,10 +163,10 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.border,
     overflow: "hidden",
   },
+  // As wide as its preview: with big text on a narrow phone "Midnight" needs all of it.
   label: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
-    paddingHorizontal: theme.spacing[1],
   },
   preview: {
     width: "100%",

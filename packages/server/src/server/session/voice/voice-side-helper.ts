@@ -211,6 +211,8 @@ export interface SideHelperAgentState {
   status: string;
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
+  /** On hold (docs/pause.md): the chat waits for nothing from the owner until it is resumed. */
+  pausedBy?: string;
   openQuestions?: Array<{ label: string | null; title: string; hold?: { reason: string } }>;
   pendingPermissions: Array<
     Pick<AgentPermissionRequest, "kind" | "name" | "title" | "input" | "detail">
@@ -233,6 +235,7 @@ function describeRequest(
 }
 
 function waitingReason(agent: SideHelperAgentState): string | null {
+  if (agent.pausedBy) return null;
   const reasons: string[] = [];
   for (const request of agent.pendingPermissions) {
     reasons.push(describeRequest(request));
@@ -250,6 +253,7 @@ function waitingReason(agent: SideHelperAgentState): string | null {
 // "3 questions: after the demo page". Voice says how many wait for later and why, so "anything
 // for me?" does not stay silent about questions that are coming back.
 function heldSummary(agent: SideHelperAgentState): string | null {
+  if (agent.pausedBy) return null;
   const held = (agent.openQuestions ?? []).filter(isQuestionHeld);
   if (held.length === 0) return null;
   const reasons = [...new Set(held.flatMap((question) => question.hold?.reason || []))];

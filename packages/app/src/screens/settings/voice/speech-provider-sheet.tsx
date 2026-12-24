@@ -46,6 +46,7 @@ import {
 } from "./speech-provider-form";
 import {
   speechProvidersFor,
+  buildMistralVoiceOptions,
   buildOpenAiModelOptions,
   buildOpenAiVoiceOptions,
   OPENROUTER_VOICE_OPTIONS,
@@ -188,6 +189,12 @@ function ProviderFields({
       ) : (
         <ElevenLabsFields state={state} model={model} />
       );
+    case "mistral":
+      return state.kind === "stt" ? (
+        <MistralSttFields state={state} />
+      ) : (
+        <MistralTtsFields state={state} model={model} />
+      );
     case "openai":
       return <OpenAiFields state={state} model={model} />;
   }
@@ -327,6 +334,70 @@ function ElevenLabsSttFields({ state }: Pick<FormProps, "state">) {
           label={t("settings.voice.elevenlabs.sttTitle")}
           hint={t("settings.voice.elevenlabs.sttHint")}
           testID="voice-elevenlabs-stt"
+        />
+      </SettingsCard>
+    </>
+  );
+}
+
+function MistralTtsFields({ state, model }: FormProps) {
+  const { t } = useTranslation();
+  const voiceOptions = useMemo(
+    () => buildMistralVoiceOptions(state.mistralVoice),
+    [state.mistralVoice],
+  );
+  const info = useMemo(
+    () => (
+      <SettingsInfoTip
+        title={t("settings.voice.providers.mistral")}
+        info={t("settings.voice.mistral.ttsHint")}
+      />
+    ),
+    [t],
+  );
+  return (
+    <>
+      {state.mistralKeyMissing ? (
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.mistral.ttsMissingKeyHint")}
+        />
+      ) : null}
+      <SettingsCard>
+        <SettingsSelect
+          label={t("settings.voice.voice")}
+          labelAccessory={info}
+          hint={setByHint(t, state.fields.voice)}
+          value={state.mistralVoice}
+          options={voiceOptions}
+          onValueChange={model.setMistralVoice}
+          disabled={state.fields.voice.readOnly}
+        />
+      </SettingsCard>
+    </>
+  );
+}
+
+// Voxtral takes no listening settings in the app; `keyterms` and `language` live in config.json.
+function MistralSttFields({ state }: Pick<FormProps, "state">) {
+  const { t } = useTranslation();
+  return (
+    <>
+      {state.mistralKeyMissing ? (
+        <Alert
+          size="md"
+          variant="warning"
+          title={t("settings.voice.openai.missingKey")}
+          description={t("settings.voice.mistral.sttMissingKeyHint")}
+        />
+      ) : null}
+      <SettingsCard>
+        <SettingsRow
+          label={t("settings.voice.mistral.sttTitle")}
+          hint={t("settings.voice.mistral.sttHint")}
+          testID="voice-mistral-stt"
         />
       </SettingsCard>
     </>

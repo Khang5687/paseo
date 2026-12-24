@@ -18,7 +18,7 @@ import {
 } from "./rpc-types.js";
 import { OmpHarness } from "./test-utils/omp-harness.js";
 import { AgentManager } from "../../agent-manager.js";
-import { AgentStorage } from "../../agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../../../test-utils/agent-storage.js";
 import { OmpAgentClient } from "./agent.js";
 import { ForkHandleRefusedError } from "../../fork-handle.js";
 import { FakeOmp } from "./test-utils/fake-omp.js";
@@ -744,56 +744,11 @@ async function userEcho(omp: OmpHarness) {
   return userMessages()[0];
 }
 
+function itemOrType(event: AgentStreamEvent) {
+  return event.type === "timeline" ? event.item : event.type;
+}
+
 describe("OMP agent client and session", () => {
-  test("failed manual compact closes its progress row and shows the error", async () => {
-    const omp = new OmpHarness();
-    await omp.start();
-
-    const events = await omp.compact({}, new Error("compaction refused"));
-
-    expect(events).toEqual([
-      expect.objectContaining({
-        item: { type: "compaction", status: "loading", trigger: "manual" },
-      }),
-      expect.objectContaining({
-        item: { type: "compaction", status: "completed", trigger: "manual" },
-      }),
-      expect.objectContaining({
-        item: {
-          type: "assistant_message",
-          text: "[Error] Failed to compact context: compaction refused",
-        },
-      }),
-    ]);
-  });
-
-  test("manual compact shows its progress and publishes the compacted context usage", async () => {
-    const omp = new OmpHarness();
-    await omp.start();
-
-    const events = await omp.compact({
-      contextUsage: { tokens: 13_447, contextWindow: 272_000 },
-    });
-
-    expect(events).toEqual([
-      expect.objectContaining({
-        type: "timeline",
-        item: { type: "compaction", status: "loading", trigger: "manual" },
-      }),
-      expect.objectContaining({
-        type: "timeline",
-        item: { type: "compaction", status: "completed", trigger: "manual" },
-      }),
-      expect.objectContaining({
-        type: "usage_updated",
-        usage: expect.objectContaining({
-          contextWindowUsedTokens: 13_447,
-          contextWindowMaxTokens: 272_000,
-        }),
-      }),
-    ]);
-  });
-
   test("owns launch configuration and registers native host tools", async () => {
     const omp = new OmpHarness();
     await omp.start({ modeId: "ask" }, createToolCatalog());
@@ -2422,45 +2377,149 @@ describe("OMP agent client and session", () => {
     expect(omp.completedTurnCount()).toBe(1);
   });
 
-  test("/compact emits loading then completed when OMP answers without compaction events", async () => {
+  test("/compact on an idle chat is a turn that says what it saved", async () => {
     const omp = new OmpHarness();
     await omp.start();
+    omp.configureCompact({
+      tokensBefore: 248_000,
+      statsAfter: { contextUsage: { tokens: 21_300, contextWindow: 272_000 } },
+    });
 
-    const events = await omp.runOutOfBandCommand("/compact focus on tests");
+    const { events } = await omp.runCompactTurn("/compact focus on tests");
+
     expect(omp.compactRequests()).toEqual([{ customInstructions: "focus on tests" }]);
-    expect(events).toEqual([
+    expect(events.map(itemOrType)).toEqual([
+      { type: "compaction", status: "loading", trigger: "manual" },
       {
-        type: "timeline",
-        provider: "omp",
-        item: { type: "compaction", status: "loading", trigger: "manual" },
+        type: "compaction",
+        status: "completed",
+        trigger: "manual",
+        preTokens: 248_000,
+        postTokens: 21_300,
       },
-      {
-        type: "timeline",
-        provider: "omp",
-        item: { type: "compaction", status: "completed", trigger: "manual" },
-      },
+      "turn_completed",
     ]);
-    expect(omp.timeline()).toEqual([]);
+    expect(omp.usageUpdates().at(-1)).toMatchObject({
+      contextWindowUsedTokens: 21_300,
+      contextWindowMaxTokens: 272_000,
+    });
   });
 
-  test("/compact settles the compaction item and reports the error when OMP rejects", async () => {
+  test("/compact gives no token count after when OMP's own count did not go down", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    omp.configureCompact({
+      tokensBefore: 9_000,
+      statsAfter: { contextUsage: { tokens: 12_000, contextWindow: 272_000 } },
+    });
+
+    await omp.runCompactTurn("/compact");
+
+    expect(omp.timeline().at(-1)).toEqual({
+      type: "compaction",
+      status: "completed",
+      trigger: "manual",
+      preTokens: 9_000,
+    });
+  });
+
+  test("a refused /compact says why on its line and does not fail the turn", async () => {
     const omp = new OmpHarness();
     await omp.start();
     omp.configureCompact({ error: new Error("Nothing to compact (session too small)") });
 
-    const events = await omp.runOutOfBandCommand("/compact");
-    expect(events.map((event) => (event.type === "timeline" ? event.item : event.type))).toEqual([
+    const { events } = await omp.runCompactTurn("/compact");
+
+    expect(events.map(itemOrType)).toEqual([
       { type: "compaction", status: "loading", trigger: "manual" },
-      { type: "compaction", status: "completed", trigger: "manual" },
       {
-        type: "assistant_message",
-        text: "[Error] Failed to compact context: Nothing to compact (session too small)",
+        type: "compaction",
+        status: "completed",
+        trigger: "manual",
+        outcome: "failed",
+        reason: "Nothing to compact (session too small)",
       },
+      expect.objectContaining({ type: "error", compaction: true }),
+      "turn_completed",
     ]);
 
     // A second /compact runs again instead of reporting a stuck command.
     omp.configureCompact({});
-    await expect(omp.runOutOfBandCommand("/compact")).resolves.toHaveLength(2);
+    await omp.runCompactTurn("/compact");
+    expect(omp.completedTurnCount()).toBe(2);
+  });
+
+  test("Stop ends a running /compact as stopped", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    omp.configureCompact({ hold: true });
+    await omp.startTurn("/compact");
+
+    await omp.interrupt();
+
+    expect(omp.wasAborted()).toBe(true);
+    expect(omp.timeline()).toEqual([
+      { type: "compaction", status: "loading", trigger: "manual" },
+      { type: "compaction", status: "completed", trigger: "manual", outcome: "canceled" },
+    ]);
+    expect(omp.turnLifecycle().map((event) => event.type)).toEqual(["turn_canceled"]);
+
+    omp.configureCompact({});
+    await omp.runCompactTurn("/compact");
+    expect(omp.completedTurnCount()).toBe(1);
+  });
+
+  test("a /compact that OMP finished before the Stop counts as done", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    omp.configureCompact({ hold: true, tokensBefore: 90_000 });
+    await omp.startTurn("/compact");
+    omp.runtime().finishHeldCompact();
+
+    await omp.interrupt();
+
+    expect(omp.timeline().at(-1)).toEqual({
+      type: "compaction",
+      status: "completed",
+      trigger: "manual",
+      preTokens: 90_000,
+    });
+  });
+
+  test("a /compact whose OMP process dies ends its line and its turn", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    omp.configureCompact({ hold: true });
+    await omp.startTurn("/compact");
+
+    omp.emit({ type: "process_exit", error: "OMP exited" });
+    // The CLI runtime fails every open request with the process.
+    await omp.runtime().abort();
+
+    await vi.waitFor(() => expect(omp.turnLifecycle()).toHaveLength(1));
+    expect(omp.timeline()[1]).toMatchObject({
+      type: "compaction",
+      status: "completed",
+      outcome: "failed",
+      reason: "The agent's process stopped",
+    });
+  });
+
+  test("/compact during an answer leaves the answer's turn open", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    await omp.startTurn("keep going");
+
+    await omp.runOutOfBandCommand("/compact");
+
+    const compactions = () => omp.timeline().filter((item) => item.type === "compaction");
+    await vi.waitFor(() =>
+      expect(compactions()).toEqual([
+        { type: "compaction", status: "loading", trigger: "manual" },
+        { type: "compaction", status: "completed", trigger: "manual" },
+      ]),
+    );
+    expect(omp.turnLifecycle().filter((event) => event.type !== "turn_started")).toEqual([]);
   });
 
   test("/goal set forwards the goal to OMP and surfaces goal_updated on the timeline", async () => {
@@ -3981,12 +4040,8 @@ describe("/compact modes", () => {
       { name: "snapcompact", description: "Archive history onto images" },
     ],
   };
-  const loadingRow = expect.objectContaining({
-    item: { type: "compaction", status: "loading", trigger: "manual" },
-  });
-  const completedRow = expect.objectContaining({
-    item: { type: "compaction", status: "completed", trigger: "manual" },
-  });
+  const loadingRow = { type: "compaction", status: "loading", trigger: "manual" };
+  const completedRow = { type: "compaction", status: "completed", trigger: "manual" };
 
   async function startWithCompactModes() {
     const omp = new OmpHarness();
@@ -3998,7 +4053,7 @@ describe("/compact modes", () => {
   test("a mode runs OMP's /compact handler and closes the row when compaction ends", async () => {
     const omp = await startWithCompactModes();
 
-    const result = await omp.runCompactCommand("/compact snapcompact", (runtime) => {
+    const result = await omp.runCompactTurn("/compact snapcompact", (runtime) => {
       runtime.stats = { contextUsage: { tokens: 2_000, contextWindow: 272_000 } };
       runtime.emit({ type: "manual_compaction_start", mode: "snapcompact" });
       runtime.emit({
@@ -4010,21 +4065,18 @@ describe("/compact modes", () => {
     });
 
     expect(result.prompts).toEqual(["/compact snapcompact"]);
-    expect(result.compactRequests).toEqual([]);
-    expect(result.events).toEqual([
+    expect(omp.compactRequests()).toEqual([]);
+    expect(result.events.map(itemOrType)).toEqual([
       loadingRow,
-      completedRow,
-      expect.objectContaining({
-        type: "usage_updated",
-        usage: expect.objectContaining({ contextWindowUsedTokens: 2_000 }),
-      }),
+      { ...completedRow, preTokens: 48_210, postTokens: 2_000 },
+      "turn_completed",
     ]);
   });
 
   test("a skipped mode compaction shows OMP's reason", async () => {
     const omp = await startWithCompactModes();
 
-    const result = await omp.runCompactCommand("/compact soft keep the API notes", (runtime) => {
+    const result = await omp.runCompactTurn("/compact soft keep the API notes", (runtime) => {
       runtime.emit({
         type: "manual_compaction_end",
         aborted: false,
@@ -4034,61 +4086,101 @@ describe("/compact modes", () => {
     });
 
     expect(result.prompts).toEqual(["/compact soft keep the API notes"]);
-    expect(result.events).toEqual([
+    expect(result.events.map(itemOrType).slice(0, 2)).toEqual([
       loadingRow,
-      completedRow,
-      expect.objectContaining({
-        item: {
-          type: "assistant_message",
-          text: "[Error] Failed to compact context: Nothing to compact (session too small)",
-        },
-      }),
+      { ...completedRow, outcome: "failed", reason: "Nothing to compact (session too small)" },
     ]);
   });
 
   test("an OMP without compaction events ends a mode compaction with its command output", async () => {
     const omp = await startWithCompactModes();
 
-    const result = await omp.runCompactCommand("/compact snapcompact", (runtime) => {
+    const result = await omp.runCompactTurn("/compact snapcompact", (runtime) => {
       runtime.emit({ type: "command_output", text: "Compaction failed: provider refused" });
     });
 
-    expect(result.events).toEqual([
+    expect(result.events.map(itemOrType).slice(0, 2)).toEqual([
       loadingRow,
-      completedRow,
-      expect.objectContaining({
-        item: {
-          type: "assistant_message",
-          text: "[Error] Failed to compact context: provider refused",
-        },
-      }),
+      { ...completedRow, outcome: "failed", reason: "provider refused" },
     ]);
   });
 
-  test("focus text keeps the compact RPC", async () => {
+  test.each(["/compact", "/compact keep the failing tests"])(
+    "Stop reaches a running %s, which the compact RPC would hold back",
+    async (command) => {
+      const omp = await startWithCompactModes();
+      const runtime = omp.runtime();
+      const promptSent = runtime.nextPrompt();
+      await omp.startTurn(command);
+      await promptSent;
+      runtime.emit({ type: "manual_compaction_start" });
+      runtime.onAbort = () => {
+        runtime.emit({
+          type: "manual_compaction_end",
+          aborted: true,
+          errorMessage: "Compaction cancelled",
+        });
+      };
+
+      await omp.interrupt();
+
+      expect(runtime.prompts.map((prompt) => prompt.message)).toEqual([command]);
+      expect(omp.compactRequests()).toEqual([]);
+      expect(omp.timeline()).toEqual([loadingRow, { ...completedRow, outcome: "canceled" }]);
+      expect(omp.turnLifecycle().map((event) => event.type)).toEqual(["turn_canceled"]);
+    },
+  );
+
+  test("Stop before OMP began to compact does not wait for an end that never comes", async () => {
     const omp = await startWithCompactModes();
+    const promptSent = omp.runtime().nextPrompt();
+    await omp.startTurn("/compact");
+    await promptSent;
 
-    const result = await omp.runCompactCommand("/compact keep the failing tests");
+    await omp.interrupt();
 
-    expect(result.prompts).toEqual([]);
-    expect(result.compactRequests).toEqual([{ customInstructions: "keep the failing tests" }]);
-    expect(result.events.slice(0, 2)).toEqual([loadingRow, completedRow]);
+    expect(omp.timeline()).toEqual([loadingRow, { ...completedRow, outcome: "canceled" }]);
+  });
+
+  test("/compact during an answer ends the tools it cut off and adds no words of its own", async () => {
+    const omp = await startWithCompactModes();
+    await omp.startTurn("run it");
+    omp.runtime().beginTurn();
+    omp.emit({
+      type: "tool_execution_start",
+      toolCallId: "sleep",
+      toolName: "bash",
+      args: { command: "sleep 60" },
+    });
+    const promptSent = omp.runtime().nextPrompt();
+    await omp.runOutOfBandCommand("/compact");
+    await promptSent;
+    omp.emit({ type: "manual_compaction_start" });
+    omp.emit({ type: "manual_compaction_end", aborted: false, result: { tokensBefore: 90_000 } });
+    omp.emit({ type: "command_output", text: "Context compacted. Tokens: 90000 -> 21000" });
+
+    await vi.waitFor(() =>
+      expect(omp.timeline().at(-1)).toEqual({ ...completedRow, preTokens: 90_000 }),
+    );
+    expect(omp.timeline().filter((item) => item.type === "tool_call")).toEqual([
+      expect.objectContaining({ callId: "sleep", status: "running" }),
+      expect.objectContaining({ callId: "sleep", status: "canceled" }),
+    ]);
+    expect(omp.timeline().some((item) => item.type === "assistant_message")).toBe(false);
   });
 
   test("snapcompact with focus text is refused before anything runs", async () => {
     const omp = await startWithCompactModes();
 
-    const result = await omp.runCompactCommand("/compact snapcompact keep tests");
+    const result = await omp.runCompactTurn("/compact snapcompact keep tests");
 
     expect(result.prompts).toEqual([]);
-    expect(result.compactRequests).toEqual([]);
-    expect(result.events).toEqual([
-      expect.objectContaining({
-        item: {
-          type: "assistant_message",
-          text: "[Error] /compact snapcompact does not take focus instructions.",
-        },
-      }),
+    expect(omp.compactRequests()).toEqual([]);
+    expect(omp.timeline()).toEqual([
+      {
+        type: "assistant_message",
+        text: "[Error] /compact snapcompact does not take focus instructions.",
+      },
     ]);
   });
 });

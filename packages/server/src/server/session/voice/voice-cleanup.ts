@@ -9,8 +9,8 @@ import type pino from "pino";
 import type { VoiceTrace } from "./voice-trace.js";
 
 export const MISTRAL_API_BASE_URL = "https://api.mistral.ai";
-/** The env var the daemon reads the Mistral key from; nothing else holds it. */
-export const VOICE_CLEANUP_KEY_ENV = "MISTRAL_VIBE_API_KEY";
+/** The env var the daemon reads the Mistral key from (cleanup and Voxtral); nothing else holds it. */
+export const MISTRAL_API_KEY_ENV = "MISTRAL_VIBE_API_KEY";
 // Picked in a 44-case bake-off (2026-12-16): 42/44 passed, p50 514 ms, p95 1051 ms. The small
 // models missed self-corrections, shortened long turns, or broke Vietnamese.
 export const DEFAULT_VOICE_CLEANUP_MODEL = "mistral-medium-2604";
@@ -225,7 +225,7 @@ export class MistralVoiceCleanup implements SpokenTextCleaner {
       if (!this.loggedNoKey) {
         this.loggedNoKey = true;
         this.logger.warn(
-          `Voice cleanup is on but ${VOICE_CLEANUP_KEY_ENV} is not set; sending raw words`,
+          `Voice cleanup is on but ${MISTRAL_API_KEY_ENV} is not set; sending raw words`,
         );
       }
       trace.event("cleanup.skipped", { reason: "no key" });

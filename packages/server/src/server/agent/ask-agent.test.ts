@@ -8,7 +8,7 @@ import type { AgentAskReplyInfo } from "@getpaseo/protocol/messages";
 import { createTestAgentMessages } from "../test-utils/agent-messages.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
-import { AgentStorage } from "./agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { ForkHandleRefusedError } from "./fork-handle.js";
 import { AskAgentThreads, COPY_BLOCKED_MESSAGE, type AskThreadSettings } from "./ask-agent.js";
 import { paginate } from "./ask-reply-store.js";

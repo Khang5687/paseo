@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import {
@@ -8,8 +8,10 @@ import {
   type AgentToolCallItem,
   type StreamItem,
 } from "@/types/stream";
+import { useSessionStore } from "@/stores/session-store";
 import {
   createAgentStreamReducerQueue,
+  createSessionAgentStreamReducerQueue,
   deriveAgentStreamTurnLiveness,
   processTimelineResponse,
   processAgentStreamEvent,
@@ -1072,6 +1074,67 @@ describe("processTimelineResponse", () => {
       { status: "loading", cursor: { epoch: "epoch-1", seq: 2, anchorSeq: 2 } },
       { status: "loading", cursor: { epoch: "epoch-1", seq: 3, anchorSeq: 3 } },
       { status: "completed", cursor: { epoch: "epoch-1", seq: 11, anchorSeq: 5 } },
+    ]);
+  });
+
+  it("merges a live compaction result into the newest loading compaction on bootstrap", () => {
+    const liveCompaction = hydrateStreamState(
+      [
+        {
+          event: {
+            type: "timeline",
+            provider: "claude",
+            item: { type: "compaction", status: "completed", outcome: "canceled" },
+          } as AgentStreamEventPayload,
+          timestamp: new Date(3000),
+          timelineCursor: { epoch: "epoch-1", seq: 3, anchorSeq: 3 },
+        },
+      ],
+      { source: "canonical" },
+    );
+
+    const result = processTimelineResponse({
+      ...baseTimelineInput,
+      currentHead: liveCompaction,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      payload: {
+        ...baseTimelineInput.payload,
+        direction: "tail",
+        reset: false,
+        epoch: "epoch-1",
+        startCursor: { seq: 1 },
+        endCursor: { seq: 2 },
+        entries: [
+          {
+            seqStart: 1,
+            seqEnd: 1,
+            provider: "claude",
+            item: { type: "compaction", status: "loading" },
+            timestamp: new Date(1000).toISOString(),
+          },
+          {
+            seqStart: 2,
+            seqEnd: 2,
+            provider: "claude",
+            item: { type: "compaction", status: "loading" },
+            timestamp: new Date(2000).toISOString(),
+          },
+        ],
+      },
+    });
+
+    expect(
+      [...result.tail, ...result.head]
+        .filter((item) => item.kind === "compaction")
+        .map((item) => ({
+          timestamp: item.timestamp.getTime(),
+          status: item.status,
+          outcome: item.outcome,
+        })),
+    ).toEqual([
+      { timestamp: 1000, status: "loading", outcome: undefined },
+      { timestamp: 2000, status: "completed", outcome: "canceled" },
     ]);
   });
 
@@ -5409,6 +5472,87 @@ describe("createAgentStreamReducerQueue", () => {
 
     expect(commits).toEqual(["agent-1:queued"]);
     expect(scheduler.size).toBe(0);
+  });
+});
+
+describe("createSessionAgentStreamReducerQueue", () => {
+  afterEach(() => useSessionStore.getState().clearSession("server-1"));
+
+  /** Streams into a chat that is loaded up to row 1, and records what each store write holds. */
+  function setup() {
+    const store = useSessionStore.getState();
+    store.initializeSession("server-1", null);
+    store.setAgentStreamState("server-1", "agent-1", {
+      cursor: { epoch: "epoch-1", startSeq: 1, endSeq: 1 },
+    });
+    store.setAgentAuthoritativeHistoryApplied("server-1", "agent-1", true);
+    const gaps: unknown[] = [];
+    const queue = createSessionAgentStreamReducerQueue({
+      serverId: "server-1",
+      setAgentStreamState: store.setAgentStreamState,
+      recoverTimelineGap: (agentId, cursor) => gaps.push([agentId, cursor]),
+    });
+    const writes: unknown[] = [];
+    const unsubscribe = useSessionStore.subscribe((state) => {
+      const session = state.sessions["server-1"];
+      writes.push({
+        tail: session?.agentStreamTail.get("agent-1") ?? [],
+        head: session?.agentStreamHead.get("agent-1") ?? [],
+        endSeq: session?.agentTimelineCursor.get("agent-1")?.endSeq,
+      });
+    });
+    onTestFinished(() => {
+      unsubscribe();
+      queue.dispose();
+    });
+    const receive = (...events: AgentStreamReducerEvent[]) => {
+      for (const event of events) queue.enqueue("agent-1", event);
+      queue.flushAgent("agent-1");
+    };
+    return { receive, writes, gaps };
+  }
+
+  it("writes the text and the cursor of a streamed update in one store write", () => {
+    const { receive, writes } = setup();
+
+    receive(makeStreamReducerEvent(makeTimelineEvent("one"), 2));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" two"), 3));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" three"), 4));
+    // The cursor already covers this one.
+    receive(makeStreamReducerEvent(makeTimelineEvent(" three"), 4));
+
+    expect(writes).toMatchObject([
+      { head: [{ text: "one" }], endSeq: 2 },
+      { head: [{ text: "one two" }], endSeq: 3 },
+      { head: [{ text: "one two three" }], endSeq: 4 },
+    ]);
+  });
+
+  it("leaves the cursor before a missed update and catches up from there", () => {
+    const { receive, writes, gaps } = setup();
+
+    receive(makeStreamReducerEvent(makeTimelineEvent("one"), 2));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" four"), 5));
+
+    expect(writes).toMatchObject([{ head: [{ text: "one" }], endSeq: 2 }]);
+    expect(gaps).toEqual([["agent-1", { epoch: "epoch-1", endSeq: 2 }]]);
+  });
+
+  it("writes the last text of a turn together with its cursor when the turn ends", () => {
+    const { receive, writes } = setup();
+
+    receive(makeStreamReducerEvent(makeTimelineEvent("The last"), 2));
+    receive(makeStreamReducerEvent(makeTimelineEvent(" words."), 3), {
+      event: { type: "turn_completed", provider: "claude" },
+      seq: undefined,
+      epoch: undefined,
+      timestamp: new Date(1004),
+    });
+
+    expect(writes).toMatchObject([
+      { tail: [], head: [{ text: "The last" }], endSeq: 2 },
+      { tail: [{ text: "The last words." }], head: [], endSeq: 3 },
+    ]);
   });
 });
 

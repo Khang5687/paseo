@@ -1,4 +1,5 @@
 import { en, type TranslationResources } from "./en";
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
 
@@ -280,6 +281,7 @@ export const ko: TranslationResources = {
       sendNow: "대기 중인 메시지 지금 보내기",
       cancel: "대기 중인 메시지 취소",
       paused: "메시지를 보낼 때까지 대기열이 일시중지됩니다",
+      compacting: "압축이 끝나면 전송됩니다",
       sentBy: "{{title}}이(가) 보냄",
       agentFinished: "{{title}} 완료",
       agentErrored: "{{title}} 오류",
@@ -476,6 +478,17 @@ export const ko: TranslationResources = {
       question: "어떻게 진행할까요?",
       proposedPlan: "제안된 계획",
     },
+    failure: {
+      stopped: "에이전트가 중단되었습니다: {{reason}}",
+      retry: "다시 시도",
+      retryFailed: "메시지를 다시 보내지 못했습니다",
+      showDetails: "자세히 보기",
+      hideDetails: "자세히 숨기기",
+    },
+    pictureNotFound: {
+      named: "이미지를 찾을 수 없음: {{label}}",
+      unnamed: "이미지를 찾을 수 없음",
+    },
   },
   agentPanel: {
     states: {
@@ -517,6 +530,8 @@ export const ko: TranslationResources = {
     newTerminal: "새 터미널",
     closeTerminal: "터미널 닫기",
     popOut: "탭으로 열기",
+    moveIntoChat: "채팅으로 이동",
+    moveIntoChatFailed: "터미널을 채팅으로 이동하지 못했습니다",
     maximize: "터미널 최대화",
     restore: "터미널 복원",
     backToChat: "채팅",
@@ -602,7 +617,12 @@ export const ko: TranslationResources = {
     running: "실행 중",
     done: "완료 · 종료 코드 {{code}}",
     failed: "실패 · 종료 코드 {{code}}",
+    stopping: "중지하는 중…",
     stopped: "중지됨",
+    stopTitle: "이 작업을 중지할까요?",
+    stopMessage: "아직 실행 중입니다. 카드를 닫으면 중지됩니다.",
+    stopConfirm: "중지하고 닫기",
+    stopKeep: "계속 실행",
     terminalClosed: "터미널이 닫혔습니다",
     close: "닫기",
     expand: "출력 보기",
@@ -614,6 +634,8 @@ export const ko: TranslationResources = {
     showPassword: "비밀번호 표시",
     hidePassword: "비밀번호 숨기기",
     sendToAgent: "출력을 에이전트에게 보내기",
+    addedToMessage: "메시지에 추가됨",
+    addToMessageFailed: "출력을 메시지에 추가하지 못했습니다",
     todoRunLines_one: "{{count}}줄",
     todoRunLines_other: "{{count}}줄",
     todoRunLog: "{{host}}의 전체 로그: {{path}}",
@@ -622,6 +644,7 @@ export const ko: TranslationResources = {
     todoRunChipRemove: "{{label}} 결과 제거",
     todoRunChipRemoveFailed: "결과를 제거하지 못했습니다",
     todoRunNoOutput: "출력 없음",
+    todoRunStopped: "중지됨",
     rerun: "다시 실행",
     copyOutput: "출력 복사",
     copied: "복사됨",
@@ -813,10 +836,13 @@ export const ko: TranslationResources = {
     },
     compaction: {
       loading: "압축하는 중...",
-      auto: "컨텍스트가 자동으로 압축되었습니다",
-      manual: "컨텍스트가 수동으로 압축되었습니다",
-      withTokens: "컨텍스트가 압축되었습니다 ({{tokens}}K 토큰)",
       completed: "컨텍스트가 압축되었습니다",
+      tokens: "{{before}}에서 {{after}} 토큰으로",
+      tokensBefore: "압축 전 {{before}} 토큰",
+      failed: "압축하지 못했습니다",
+      failedReason: "압축하지 못했습니다: {{reason}}",
+      canceled: "압축이 중지되었습니다",
+      unfinished: "압축이 완료되지 않았습니다",
     },
   },
   importSession: {
@@ -1180,7 +1206,6 @@ export const ko: TranslationResources = {
       confirmations: {
         close: "닫기",
         cancel: "취소",
-        archive: "보관",
         unsavedTitle: "저장되지 않은 변경사항",
         unsavedMessage: "이 탭에는 저장되지 않은 변경사항이 있습니다. 닫으면 초안이 삭제됩니다.",
         closeWithoutSaving: "저장하지 않고 닫기",
@@ -1189,9 +1214,6 @@ export const ko: TranslationResources = {
           "탭 {{count}}개에 저장되지 않은 변경 사항이 있습니다. 탭을 닫으면 해당 초안이 삭제됩니다.",
         closeTerminalTitle: "터미널을 닫을까요?",
         closeTerminalMessage: "이 터미널에서 실행 중인 프로세스가 즉시 중지됩니다.",
-        archiveRunningAgentTitle: "실행 중인 에이전트를 보관할까요?",
-        archiveRunningAgentMessage:
-          "이 에이전트는 아직 실행 중입니다. 보관하면 에이전트가 중지되고 탭이 닫힙니다.",
         closeTabsLeftTitle: "왼쪽 탭을 닫을까요?",
         closeTabsRightTitle: "오른쪽 탭을 닫을까요?",
         closeOtherTabsTitle: "다른 탭을 닫을까요?",
@@ -1352,7 +1374,7 @@ export const ko: TranslationResources = {
         unavailable: {
           viewPrNoForge: "{{brand}}가 연결되지 않아 지금은 {{noun}} 보기를 사용할 수 없습니다.",
           pullNoRemote: "이 브랜치가 아직 원격에 연결되어 있지 않아 여기서 풀을 사용할 수 없습니다",
-          pullDirty: "로컬 변경 사항이 있어 풀을 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+          pullDirty: "로컬 변경 사항이 있어 풀을 사용할 수 없습니다. 먼저 커밋하세요",
           pullUpToDate: "이 브랜치가 이미 최신 상태이므로 풀을 사용할 수 없습니다",
           pushNoRemote:
             "이 브랜치가 아직 원격에 연결되어 있지 않아 여기서 푸시를 사용할 수 없습니다",
@@ -1362,7 +1384,7 @@ export const ko: TranslationResources = {
           pullAndPushNoRemote:
             "이 브랜치가 아직 원격에 연결되어 있지 않아 여기서 풀 후 푸시를 사용할 수 없습니다",
           pullAndPushDirty:
-            "로컬 변경 사항이 있어 풀 후 푸시를 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+            "로컬 변경 사항이 있어 풀 후 푸시를 사용할 수 없습니다. 먼저 커밋하세요",
           pullAndPushNoIncoming:
             "먼저 가져올 변경 사항이 없으므로 풀 후 푸시를 사용할 수 없습니다.",
           pullAndPushInSync: "이 브랜치가 이미 동기화되어 있어 풀 후 푸시를 사용할 수 없습니다",
@@ -1371,12 +1393,10 @@ export const ko: TranslationResources = {
             "{{brand}}가 연결되어 있지 않기 때문에 지금은 {{noun}} 생성을 사용할 수 없습니다.",
           createPrNoCommits: "이 브랜치에 아직 새 커밋이 없어 PR 생성을 사용할 수 없습니다",
           mergeNoBase: "기준 브랜치를 확인할 수 없어 병합을 사용할 수 없습니다",
-          mergeDirty:
-            "로컬 변경 사항이 있어 병합을 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+          mergeDirty: "로컬 변경 사항이 있어 병합을 사용할 수 없습니다. 먼저 커밋하세요",
           mergeNothing: "이 브랜치에 아직 병합할 새 항목이 없어 병합을 사용할 수 없습니다",
           updateNoBase: "기준 브랜치를 확인할 수 없어 업데이트를 사용할 수 없습니다",
-          updateDirty:
-            "로컬 변경 사항이 있어 업데이트를 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+          updateDirty: "로컬 변경 사항이 있어 업데이트를 사용할 수 없습니다. 먼저 커밋하세요",
           updateCurrent:
             "이 브랜치가 이미 {{baseRef}}와 최신 상태이므로 업데이트를 사용할 수 없습니다",
           mergePrNoGithub: "GitHub가 연결되어 있지 않아 지금은 PR 병합을 사용할 수 없습니다",
@@ -1495,6 +1515,11 @@ export const ko: TranslationResources = {
           loadError: "커밋을 로드하지 못했습니다.",
           empty: "아직 커밋이 없습니다.",
         },
+        picture: "이미지가 변경되었습니다. 파일을 열어 확인하세요.",
+        movedFrom: "이동 전 위치:",
+        emptyAdded: "비어 있는 새 파일",
+        emptyDeleted: "삭제된 파일입니다. 비어 있었습니다.",
+        noLines: "공백이나 권한만 바뀌었습니다",
       },
       openInEditor: {
         open: "열기",
@@ -2309,7 +2334,6 @@ export const ko: TranslationResources = {
     uncommittedTitle: "커밋되지 않은 변경 사항",
     uncommittedMessage: "커밋되지 않은 변경 사항이 있습니다. 브랜치를 전환하기 전에 스태시할까요?",
     stashAndSwitch: "스태시 후 전환",
-    failedToStash: "변경 사항을 스태시하지 못했습니다",
     failedToSwitch: "브랜치를 전환하지 못했습니다",
     restoreStashTitle: "스태시된 변경 사항을 복원할까요?",
     restoreStashMessage:
@@ -2317,6 +2341,9 @@ export const ko: TranslationResources = {
     restore: "복원",
     later: "나중에",
     stashRestored: "스태시된 변경 사항이 복원되었습니다",
+    restoreSaved: "저장된 변경 사항 복원",
+    failedToRestore: "변경 사항을 복원하지 못했습니다",
+    noBranch: "브랜치 없음",
   },
   agentAutocomplete: {
     searchingWorkspace: "워크스페이스 검색 중...",
@@ -2407,6 +2434,28 @@ export const ko: TranslationResources = {
     actions: {
       settings: "설정",
     },
+    install: {
+      npm: {
+        install: "컴퓨터에 Paseo 설치",
+        start: "시작하기",
+        getPairingLink: "릴레이를 켜고 페어링 링크 받기",
+        getQrCode: "릴레이를 켜고 QR 코드 받기",
+      },
+      docker: {
+        run: "직접 정한 비밀번호로 바꾼 뒤 실행",
+        connect: "그 비밀번호로 ‘{{label}}’ 사용",
+        guide: "가이드",
+      },
+      desktop: {
+        label: "데스크톱",
+        install: "컴퓨터에 앱 설치",
+        download: "다운로드",
+        openSettings: "설정 열기",
+        selectHost: "호스트 선택",
+        pairDevice: "‘{{label}}’ 선택",
+      },
+    },
+    alreadyRunning: "이미 Paseo를 실행 중인가요?",
   },
   modelSelector: {
     title: "프로바이더 선택",
@@ -2531,7 +2580,7 @@ export const ko: TranslationResources = {
       role: "역할",
       roleHint: "소유자는 사람을 초대하고 접근을 관리할 수 있습니다",
       openRouteWarning:
-        "보호가 꺼져 있습니다. 보호를 켤 때까지 이 주소를 아는 사람은 누구나 소유자로 연결할 수 있습니다.",
+        "액세스 제어가 꺼져 있습니다. 액세스 제어를 켤 때까지 이 주소를 아는 사람은 누구나 소유자로 연결할 수 있습니다.",
       connection: "연결",
       direct: "직접",
       create: "초대 만들기",
@@ -2552,13 +2601,16 @@ export const ko: TranslationResources = {
       expiresDays: "1회용 · {{count}}일 후 만료",
       expired: "초대가 만료되었습니다",
       createNew: "새 초대 만들기",
+      joined: "{{name}} 님이 참여했습니다",
+      devicePaired: "기기가 페어링되었습니다",
+      noLongerActive: "초대가 더 이상 유효하지 않습니다",
       createFailed: "초대를 만들 수 없습니다",
       noLink: "초대를 만드는 동안 호스트 주소가 변경되었습니다. 다시 시도하세요.",
       noAccount:
         "이 기기는 이 호스트의 계정과 페어링되지 않아 초대를 만들 수 없습니다. 호스트에서 {{command}}을(를) 실행한 다음 이 기기에서 링크를 여세요.",
     },
     access: {
-      title: "접근",
+      title: "액세스 제어",
       passwordLabel: "비밀번호",
       passwordNotSetSummary: "설정되지 않음",
       passwordNotSetHint: "페어링 링크를 가진 누구나 연결할 수 있습니다",
@@ -2568,12 +2620,13 @@ export const ko: TranslationResources = {
       passwordEnvHint: "이 호스트의 PASEO_PASSWORD로 제어됩니다",
       yourAccountTitle: "내 계정",
       sharedTitle: "공유 액세스",
-      protectionLabel: "보호",
-      protectionHint: "초대받은 계정만 연결할 수 있습니다",
-      relayOnlyLabel: "릴레이는 초대로만 연결",
-      relayOnlyHint: "직접 연결과 Tailscale은 계속 열려 있습니다",
-      protectionHintPassword: "초대된 계정과 비밀번호를 아는 사람이 연결할 수 있습니다",
-      relayOnlyHintPassword: "릴레이에는 초대 또는 비밀번호가 필요합니다",
+      enableLabel: "액세스 제어 켜기",
+      enableHint: "초대받은 계정만 연결할 수 있습니다",
+      enableHintPassword: "초대된 계정과 비밀번호를 아는 사람이 연결할 수 있습니다",
+      enableEnvHint: "PASEO_PASSWORD로 제어됩니다",
+      relayUpgradeLabel: "이전 릴레이 링크는 아직 초대 없이 연결됩니다.",
+      relayUpgradeAction: "릴레이 연결에 초대 요구",
+      relayLatchWarning: "나중에 액세스 제어를 꺼도 릴레이 연결에는 계속 초대가 필요합니다.",
       roleOwner: "소유자",
       roleCollaborator: "협업자",
       deviceCountNone: "기기 없음",
@@ -2589,12 +2642,13 @@ export const ko: TranslationResources = {
       inviteeUnnamed: "초대한 계정",
       loading: "액세스 불러오는 중...",
       loadError: "액세스를 불러올 수 없습니다",
-      turnOffProtectionTitle: "보호를 끌까요?",
-      turnOffProtectionMessage:
-        "링크나 네트워크 접근 권한이 있는 사람은 누구나 초대 없이 연결할 수 있게 됩니다.",
-      turnOffProtectionConfirm: "끄기",
-      turnOffProtectionMessagePassword: "비밀번호를 아는 사람은 초대 없이 연결할 수 있습니다.",
-      turnOffProtectionRelayNote: "릴레이 초대 전용은 계속 켜져 있습니다.",
+      disableTitle: "액세스 제어를 끌까요?",
+      disableMessage: "네트워크의 누구나 초대 없이 연결할 수 있게 됩니다.",
+      disableRelayNote: "릴레이 연결에는 계속 초대가 필요합니다.",
+      disableConfirm: "끄기",
+      disableRemovePasswordMessage:
+        "네트워크의 누구나 초대 없이 연결할 수 있게 되며 호스트 비밀번호가 제거됩니다.",
+      disabling: "끄는 중...",
       otherConnectionsTitle: "기타 연결",
       revokeDeviceTitle: "{{name}}을(를) 취소할까요?",
       revokeDeviceMessage: "이 기기는 연결이 끊어지고 액세스를 잃습니다.",
@@ -2603,19 +2657,22 @@ export const ko: TranslationResources = {
       revokeInviteTitle: "{{name}}의 초대를 취소할까요?",
       revokeInviteMessage: "초대 링크가 더 이상 작동하지 않습니다.",
       revokePasswordNote: "호스트 비밀번호를 아는 사람은 계속 연결할 수 있습니다.",
-      protectionError: "보호 설정을 변경할 수 없습니다",
+      changeError: "액세스 제어를 변경할 수 없습니다",
       revokeError: "취소할 수 없습니다",
     },
-    protection: {
-      title: "보호 켜기",
-      intro:
-        "초대받은 계정만 연결할 수 있습니다. 다른 사용자는 초대를 받으면 다시 연결할 수 있습니다.",
+    accessImpact: {
+      enableTitle: "액세스 제어 켜기",
+      enableIntro:
+        "초대받은 계정만 연결할 수 있습니다. 다른 사람은 초대를 받아 다시 연결할 수 있습니다.",
+      enableConfirm: "액세스 제어 켜기",
+      enabling: "켜는 중...",
+      relayTitle: "릴레이 연결에 초대 요구",
+      relayIntro:
+        "릴레이 연결에 초대가 필요해집니다. LAN과 Tailscale 연결은 계속 열려 있습니다. 이 작업은 되돌릴 수 없습니다.",
+      relayConfirm: "초대 요구",
+      relayConfirming: "업데이트 중...",
       staysConnected: "연결 유지",
       disconnects: "연결 끊김",
-      confirm: "보호 켜기",
-      confirming: "켜는 중...",
-      introPassword:
-        "초대된 계정과 비밀번호를 아는 사람이 연결할 수 있습니다. 그 외에는 초대 또는 비밀번호로 다시 연결할 수 있습니다.",
       clientsLoading: "연결된 기기를 확인하는 중...",
       clientsUnavailable: "연결된 기기를 확인할 수 없습니다. 일부 연결이 끊어질 수 있습니다.",
     },
@@ -2633,10 +2690,16 @@ export const ko: TranslationResources = {
       hide: "비밀번호 숨기기",
       setInfo:
         "다른 원격 기기는 즉시 연결이 해제되며 이 비밀번호가 필요합니다. 이 기기는 연결이 유지됩니다.",
+      setInfoAccessControl:
+        "비밀번호가 있으면 액세스 제어가 계속 켜져 있습니다. 자체 액세스 권한이 있는 기기는 연결이 유지됩니다. 다른 원격 연결은 즉시 해제되며 비밀번호나 초대가 필요합니다. 이 기기는 연결이 유지됩니다.",
       changeInfo:
         "다른 원격 기기는 즉시 연결이 해제되며 새 비밀번호가 필요합니다. 이 기기는 연결이 유지됩니다.",
+      changeInfoAccessControl:
+        "자체 액세스 권한이 있는 기기는 연결이 유지됩니다. 다른 원격 연결은 즉시 해제되며 새 비밀번호나 초대가 필요합니다. 이 기기는 연결이 유지됩니다.",
       removeWarning:
         "페어링 링크나 네트워크 접근 권한이 있는 누구나 비밀번호 없이 연결할 수 있게 됩니다.",
+      removeWarningKeepsAccessControl:
+        "액세스 제어는 계속 켜져 있습니다. 새 기기에는 초대가 필요합니다.",
       fields: {
         current: "현재 비밀번호",
         new: "새 비밀번호",
@@ -2769,10 +2832,19 @@ export const ko: TranslationResources = {
       title: "액세스 취소됨",
       description: "소유자가 이 호스트에 대한 액세스를 제거했습니다. 새 초대를 요청하세요.",
     },
-    deviceNotRecognized: {
-      title: "인식되지 않는 기기",
+    deviceRevoked: {
+      title: "기기 액세스 취소됨",
       description:
-        "{{hostName}}이(가) 이 기기를 인식하지 못합니다. 소유자에게 새 초대를 요청하세요.",
+        "{{hostName}}이(가) 더 이상 이 기기를 허용하지 않습니다. 소유자에게 새 초대를 요청하세요.",
+    },
+    deviceNotVerified: {
+      title: "기기 확인 실패",
+      description:
+        "{{hostName}}이(가) 이 기기를 확인하지 못했습니다. 소유자에게 새 초대를 요청하세요.",
+    },
+    inviteUsed: {
+      title: "이미 사용된 초대",
+      description: "이 초대는 이미 사용되었거나 취소되었습니다. 소유자에게 새 초대를 요청하세요.",
     },
     inviteExpired: {
       title: "초대 만료됨",
@@ -2800,6 +2872,7 @@ export const ko: TranslationResources = {
       pairLink: "초대 링크 붙여넣기",
       scanQr: "QR 코드 스캔",
       checkForUpdates: "업데이트 확인",
+      openSignIn: "로그인",
     },
     passwordSheet: {
       title: "{{hostName}} 비밀번호",
@@ -2811,6 +2884,7 @@ export const ko: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "이 호스트",
     hostPassword: {
       title: "{{host}}의 비밀번호",
       label: "호스트 비밀번호",
@@ -2824,8 +2898,15 @@ export const ko: TranslationResources = {
       hostLabel: "호스트",
       fingerprintLabel: "키 지문",
       relayLabel: "릴레이",
+      addressLabel: "주소",
       connect: "연결",
       savedHostLabel: "저장된 호스트",
+      replaceLogin: {
+        title: "로그인을 교체할까요?",
+        description:
+          "이 링크에는 “{{label}}”에 대한 별도의 로그인이 포함되어 있습니다. 사용하면 이 기기에 저장된 로그인이 교체되며 현재 가진 접근 권한을 잃을 수 있습니다.",
+        replace: "로그인 교체",
+      },
       keyChanged: {
         title: "호스트 식별 정보가 변경되었습니다",
         description:
@@ -2839,6 +2920,9 @@ export const ko: TranslationResources = {
     },
     connectionMethods: {
       title: "연결 추가",
+      manual: {
+        title: "수동으로 연결",
+      },
       direct: {
         title: "직접 연결",
         description: "로컬 네트워크 또는 VPN.",
@@ -2949,7 +3033,6 @@ export const ko: TranslationResources = {
       cameraPermissionTitle: "카메라 권한",
       cameraPermissionBody: "데몬에서 페어링 QR 코드를 스캔하려면 카메라 접근을 허용하세요.",
       grantPermission: "권한 허용",
-      pairing: "페어링 중...",
       unableToPair: "호스트를 페어링할 수 없습니다",
       errorTitle: "오류",
     },
@@ -3020,7 +3103,6 @@ export const ko: TranslationResources = {
   },
   rewind: {
     tooltip: "이 메시지로 되감기",
-    warning: "이 작업은 되돌릴 수 없습니다",
     actions: {
       conversation: "대화 되감기",
       files: "파일 되감기",
@@ -3288,6 +3370,8 @@ export const ko: TranslationResources = {
     heldLine: "{{labels}} 보류 중",
     heldLineReason: "{{labels}} 보류 중: {{reason}}",
     heldTag: "보류 중",
+    askedIn: "{{chat}}에서 질문함",
+    askedInAnotherChat: "다른 채팅에서 질문함",
     heldPill_one: "보류 {{count}}개",
     heldPill_other: "보류 {{count}}개",
     heldPanelTitle: "보류 중인 질문",
@@ -3411,7 +3495,53 @@ export const ko: TranslationResources = {
     sceneWarm: "미리 준비",
     sceneWarmHint: "보드 밖에서 거리를 불러와 보드를 열면 바로 보이게 합니다",
     streetLabel: "프로젝트 거리. 답변 필요: {{asks}}. 작업 중: {{working}}. 완료됨: {{ready}}",
-    streetTo: { small: "작게", half: "절반", full: "전체" },
+    streetTo: { small: "작게", full: "전체" },
+    wide: {
+      runStep: "{{total}}단계 중 {{step}}단계 실행: {{what}}",
+      runOne: "실행: {{what}}",
+      asksTo: "허가 요청: {{what}}",
+      answered: "답변 완료. 보내기를 누르세요",
+      someAnswered: "{{total}}개 중 {{done}}개 답변함",
+      bigStreet: "큰 거리",
+      streetTitle: "내 거리",
+      streetHint: "사람이나 가게를 탭하면 채팅이 열립니다",
+      backTo: "{{chat}}(으)로 돌아가기",
+      shopShut: "이 가게는 닫혔습니다. 진행 중인 일이 없습니다.",
+      limits: "요금제 한도",
+      yourAnswers: "내 답변",
+      answersFor: "{{chats}}에 {{answers}}. 아직 보낸 것이 없습니다.",
+      noAnswers: "아직 답변 없음",
+      chatsCount_one: "채팅 {{count}}개",
+      chatsCount_other: "채팅 {{count}}개",
+      time: {
+        waiting: "{{time}} 대기 중",
+        working: "{{time}} 작업 중",
+        finished: "{{time}} 전 완료",
+        failed: "{{time}} 전 중단",
+      },
+      takeAllPicks: "추천 {{total}}개 모두 선택",
+      message: "메시지",
+      backToAsk: "질문으로 돌아가기",
+      messageNote: "일반 메시지입니다. 질문은 그대로 열려 있습니다.",
+      readChat: "채팅 읽기",
+      showAnswer: "답변하기",
+      show: "보기",
+      answeredOne: "답변 완료. 아직 보낸 것이 없습니다.",
+      answeredAll: "{{total}}개 모두 답변함. 아직 보낸 것이 없습니다.",
+      sendWhen: "마지막에 한꺼번에, 또는 지금 보내세요.",
+      lastOne: "이것이 마지막이었습니다.",
+      tryAgain: "다시 시도",
+      askWhat: "무엇을 하는지 묻기",
+      whatDoes: "{{command}}은(는) 무엇을 하나요?",
+      didItMyself: "직접 했습니다",
+      askFresh: "다시 물어봐 달라고 하기",
+      askFreshMessage:
+        '예전에 하신 요청입니다: "{{text}}". 아직 유효하면 다시 물어봐 주세요. 아니면 없애 주세요.',
+      asksForOk: "에이전트가 허가를 요청합니다",
+      okNotSent: "답변이 에이전트에 전달되지 않았습니다. 다시 시도하세요.",
+      takeRest: "나머지 {{total}}개는 에이전트 추천 선택",
+      finishedUnread: "완료, 읽지 않음 {{total}}개",
+    },
     streetTest: "20초 테스트",
     streetTesting: "20초 테스트 중. 결과는 설정에 나옵니다",
     streetRun: "20초 테스트: {{avg}} fps · 하위 1% {{low}} · 최악 {{worst}} ms",
@@ -3516,6 +3646,8 @@ export const ko: TranslationResources = {
       skip: "건너뛰기",
       skipLabel: "{{commands}} 건너뛰기",
       skipTitle: "{{commands}}을(를) 건너뛸까요?",
+      skipItemTitle: "이 할 일을 건너뛸까요?",
+      skipped: "{{commands}} 건너뜀",
       skipReason: "이유(선택 사항)",
       skipToast: "모든 기기에서 건너뜀 · 채팅에 알림",
       skipFailed: "건너뛰지 못했습니다",
@@ -3625,15 +3757,16 @@ export const ko: TranslationResources = {
         unsavedChanges: "저장되지 않은 변경사항",
         saving: "저장 중...",
         saveFailed: "저장 실패",
-        changedOnDisk: "디스크에서 변경됨",
+        changedOnDisk: "입력하는 동안 이 파일이 변경되었습니다",
         vimMode: "Vim 모드 {{mode}}",
         cursor: "{{line}} 라인, {{column}} 열",
         deletedTitle: "디스크에서 파일이 삭제되었습니다.",
-        preservedDescription: "열린 복사본은 보존됩니다.",
-        conflictDescription: "로컬 버퍼가 보존되었습니다. 유지할 버전을 선택하세요.",
-        overwrite: "덮어쓰기",
-        reload: "새로고침",
-        reloadTitle: "디스크에서 다시 로드하시겠습니까?",
+        preservedDescription: "사본은 그대로 있습니다. 다시 저장하면 파일이 복구됩니다.",
+        conflictDescription:
+          "입력한 내용이 아직 저장되지 않았습니다. 차이를 보고 하나를 선택하세요.",
+        overwrite: "내 것 유지",
+        reload: "에이전트 것 사용",
+        reloadTitle: "에이전트 버전을 사용할까요?",
         live: {
           addRow: "행",
           addColumn: "열",
@@ -3659,7 +3792,11 @@ export const ko: TranslationResources = {
             hide: "키보드 숨기기",
           },
         },
-        reloadMessage: "로컬 변경사항이 손실됩니다.",
+        reloadMessage: "입력한 내용이 사라집니다.",
+        compare: "차이 보기",
+        compareTitle: "다른 점",
+        compareLegend: "빨간색은 내 내용, 초록색은 에이전트가 쓴 내용입니다.",
+        saveAgain: "다시 저장",
       },
     },
     files: {
@@ -3699,6 +3836,10 @@ export const ko: TranslationResources = {
     sentByAnotherAgent: "다른 에이전트가 보냄",
     showMore: "더 보기",
     showLess: "접기",
+    messages: {
+      one: "메시지 {{count}}개",
+      other: "메시지 {{count}}개",
+    },
   },
   toolCallGroup: {
     thought: "생각함",
@@ -3727,6 +3868,12 @@ export const ko: TranslationResources = {
       other: "Paseo를 {{count}}회 호출함",
     },
     and: "그리고",
+    state: {
+      running: "실행 중",
+      completed: "완료",
+      failed: "실패",
+      canceled: "중지됨",
+    },
   },
   renameModal: {
     rename: "이름 변경",
@@ -4057,6 +4204,33 @@ export const ko: TranslationResources = {
     },
   },
   usageStore: {
+    limitValue: {
+      title: "한도 1%로 쓸 수 있는 금액",
+      ranges: {
+        "6h": "6시간",
+        "24h": "24시간",
+        "7d": "7일",
+      },
+      more: "이전 7일보다 {{percent}}% 많음",
+      less: "이전 7일보다 {{percent}}% 적음",
+      same: "이전 7일과 같음",
+      noChange: "이전 7일과 비교하기에는 데이터가 적습니다",
+      perPoint: "1%당 $",
+      agents: "실행 중인 에이전트",
+      spent: "사용 금액",
+      used: "사용한 한도",
+      left: "남은 한도",
+      steps_one: "{{count}}단계",
+      steps_other: "{{count}}단계",
+      tapHint: "막대를 탭하세요",
+      empty: "이 기간에 한도가 1%도 오르지 않았습니다.",
+      unrecorded: "일부 사용량이 기록되지 않았습니다",
+      unknownLogin: "{{limit}} 사용량 중 {{amount}}은 로그인을 알 수 없어 제외했습니다.",
+      note: "주간 한도를 로그인별로 하나씩 보여 줍니다. 추정치입니다. 하루만 보면 크게 다를 수 있으니 주 단위로 비교하세요. 실행 중인 에이전트는 모든 로그인을 합한 수입니다. {{plan}} 앱이나 다른 사람처럼 이 기기들 밖에서 같은 로그인을 쓰면 막대가 낮아집니다.",
+      needsLogins:
+        "{{host}}의 사용 데이터에는 {{limit}}을 어느 로그인으로 썼는지 아직 없습니다. 더 새로운 데이터가 필요합니다.",
+      needsUpdate: "한도 1%로 쓸 수 있는 금액을 보려면 {{host}}의 Paseo를 업데이트하세요.",
+    },
     title: "에이전트 사용량",
     tabs: {
       agents: "에이전트",
@@ -4142,6 +4316,7 @@ export const ko: TranslationResources = {
     thisChat: "이 채팅",
     workspace: "워크스페이스",
     tabsAndTools: "탭 및 도구",
+    find: "이 채팅에서 찾기",
   },
   hiddenChats: {
     hide: "에이전트에게서 숨기기",
@@ -4185,9 +4360,13 @@ export const ko: TranslationResources = {
     pausedToast: "이번 턴 후 일시 중지됩니다",
     resumedToast: "재개됨",
     paused: "일시 중지됨",
+    onHold: "보류",
+    onHoldToast: "이번 턴 후 보류됩니다",
+    onHoldRemoteToast: "이번 턴 후 보류됩니다. 다른 호스트의 하위 에이전트는 계속 실행됩니다.",
     push: {
       open: "열기",
       pause: "일시 중지",
+      hold: "보류하기",
     },
     mute: {
       label: "지출 경고 끄기",
@@ -4445,6 +4624,7 @@ export const ko: TranslationResources = {
         local: "로컬",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "음성 모드와 동일",
       },
       voice: "목소리",
@@ -4537,6 +4717,17 @@ export const ko: TranslationResources = {
         missingKey: "API 키 없음",
         baseUrl: "기본 URL",
         baseUrlHint: "OpenAI 호환 서버용입니다. OpenAI를 사용하려면 비워 두세요.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral이 클라우드에서 영어나 베트남어를 듣습니다. 실패하거나 응답이 너무 느리면 그 차례는 로컬 모델이 대신 듣습니다. 예상할 추가 단어는 config.json의 keyterms에 넣습니다.",
+        sttMissingKeyHint:
+          "호스트 환경에 MISTRAL_VIBE_API_KEY를 설정하세요. 그 전까지는 로컬 모델이 듣습니다.",
+        ttsHint:
+          "Mistral Voxtral이 클라우드에서 말합니다. 하나의 목소리가 모든 언어를 읽습니다. 실패하거나 응답이 너무 느리면 로컬 음성이 대신 읽습니다.",
+        ttsMissingKeyHint:
+          "호스트 환경에 MISTRAL_VIBE_API_KEY를 설정하세요. 그때까지는 로컬 음성이 읽습니다.",
       },
       elevenlabs: {
         hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수(OpenRouter를 거치려면 OPENROUTER_API_KEY)에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",
@@ -5105,6 +5296,7 @@ export const ko: TranslationResources = {
         moveTabRight: "탭을 오른쪽으로 이동",
         moveTabUp: "탭을 위로 이동",
         moveTabDown: "탭을 아래로 이동",
+        toggleMaximizePane: "창 최대화 토글",
         closePane: "창 닫기",
         newTerminal: "새 터미널",
         searchFiles: "파일 검색",
@@ -5341,7 +5533,7 @@ export const ko: TranslationResources = {
         unavailable: "에이전트를 관리하려면 이 호스트에 연결하세요",
         resumeOnStartup: {
           title: "재시작 후 에이전트 재개",
-          info: "호스트가 중지될 때 작업 중이던 에이전트를 다시 열고 재개 메시지를 보냅니다. 정상 재시작과 비정상 종료 후 모두 적용됩니다.",
+          info: "호스트가 중지될 때 작업 중이던 에이전트를 다시 열고 재개 메시지를 보냅니다. 정상 재시작과 비정상 종료 후 모두 적용됩니다.\n\n기본으로 켜져 있습니다. 끄면 메시지를 보낼 때까지 해당 에이전트는 멈춰 있습니다.",
           hint: "중단된 작업을 자동으로 계속합니다.",
           prompt: "재개 메시지",
           edit: "편집",
@@ -5471,8 +5663,6 @@ export const ko: TranslationResources = {
           hint: "데몬 프로세스를 재시작합니다. 앱이 자동으로 다시 연결됩니다",
           confirm: "재시작",
           confirmTitle: "{{name}} 재시작",
-          confirmMessage:
-            "데몬을 재시작합니다. 데몬에서 실행 중인 에이전트는 계속 동작하며 앱이 자동으로 다시 연결됩니다.",
           restarting: "재시작 중...",
           unableToReconnectTitle: "다시 연결할 수 없습니다",
           unableToReconnectMessage:
@@ -5488,8 +5678,6 @@ export const ko: TranslationResources = {
             "재시작 요청을 보내지 못했습니다. Paseo가 자동으로 다시 연결하므로 호스트가 온라인으로 표시되면 다시 시도하세요.",
           closeTerminals: "재시작하고 터미널 닫기",
           closeTerminalsHint: "재시작하면서 이 호스트의 모든 터미널도 닫습니다.",
-          closeTerminalsConfirmMessage:
-            "데몬을 재시작하고 모든 터미널을 닫습니다. 터미널에서 실행 중인 프로그램은 종료됩니다. 앱은 자동으로 다시 연결됩니다.",
           dialogFailedMessage: "재시작 확인 대화 상자를 열 수 없습니다.",
         },
         update: {
@@ -5499,8 +5687,7 @@ export const ko: TranslationResources = {
           hint: "데몬을 최신 버전으로 업데이트하고 다시 시작하세요.",
           confirm: "업데이트",
           confirmTitle: "{{name}} 업데이트",
-          confirmMessage:
-            "그러면 데몬이 최신 버전으로 업데이트되고 다시 시작됩니다. 실행 중인 에이전트가 잠시 중단됩니다.",
+          confirmMessage: "그러면 데몬이 최신 버전으로 업데이트되고 다시 시작됩니다.",
           updating: "업데이트 중...",
           phaseStarting: "업데이트 준비 중...",
           phaseDownloading: "패키지 다운로드 중...",
@@ -5533,6 +5720,12 @@ export const ko: TranslationResources = {
           errorMessage: "호스트를 제거할 수 없습니다",
           localErrorMessage: "localhost 연결을 제거할 수 없습니다",
         },
+        leave: {
+          title: "호스트 나가기",
+          hint: "이 기기의 액세스 권한을 취소하고 저장된 연결을 제거합니다",
+          confirmMessage:
+            "{{name}}에서 나갈까요? 이 기기의 액세스 권한이 취소되고 저장된 연결이 삭제됩니다.",
+        },
       },
     },
     providers: {
@@ -5561,6 +5754,46 @@ export const ko: TranslationResources = {
       loading: "불러오는 중...",
       addErrorTitle: "프로바이더를 추가할 수 없습니다",
       updateErrorTitle: "프로바이더를 업데이트할 수 없습니다",
+      instance: {
+        saveField: "{{label}} 저장",
+        clear: "지우기",
+        clearField: "{{label}} 지우기",
+        secretSaved: "저장됨",
+        notSet: "설정 안 됨",
+        settings: "설정",
+        name: "이름",
+        description: "설명",
+        optional: "선택 사항",
+        namePlaceholder: "예: {{baseLabel}} (업무용)",
+        defaultMode: "기본값",
+        managedMode: "관리형",
+        customMode: "사용자 지정",
+        managedHint: "Paseo가 이 폴더를 관리하며 제공자를 삭제할 때 함께 삭제합니다.",
+        folderPath: "폴더 경로",
+        copyField: "{{label}} 복사",
+        customHint: "Paseo 관리 폴더 외부의 폴더는 유지됩니다.",
+        removeDirectory:
+          "제공자와 저장된 키, Paseo가 이 제공자용으로 관리하는 폴더를 삭제합니다. 다른 폴더는 유지됩니다.",
+        signInTitle: "터미널에서 로그인",
+        command: "명령",
+        copySignInCommand: "로그인 명령 복사",
+        duplicate: "복제",
+        duplicateHint: "자체 설정과 로그인을 가진 또 하나의 사본",
+        duplicateProvider: "제공자 복제",
+        base: "제공자",
+        create: "만들기",
+        advanced: "고급",
+        advancedHint: "config.json에서 읽음",
+        launchCommand: "실행 명령",
+        defaultValue: "기본값",
+        environment: "환경 변수",
+        none: "없음",
+        copyLabel: "복사본 만들기",
+        secretRequiredTitle: "{{field}} 필요",
+        secretRequiredDescription: "아래 설정에서 {{field}} 항목을 입력해 설정을 마치세요.",
+        removeHintWithoutFolder: "저장된 키와 함께 삭제합니다",
+        removeMessageWithoutFolder: "제공자와 저장된 키를 삭제합니다. 되돌릴 수 없습니다.",
+      },
       actions: {
         menu: "{{name}} 작업",
         remove: "프로바이더 제거",
@@ -5769,6 +6002,24 @@ export const ko: TranslationResources = {
     notSaved: "저장 안 됨",
     stillSaving: "“{{name}}”은(는) 아직 저장 중입니다. 채팅이 저장되면 보관됩니다.",
     failedToast: "“{{name}}”이(가) 저장되지 않았습니다: {{reason}}. 그대로 남습니다.",
+    introHandover: "아직 남은 일이 있습니다:",
+    whoTakesOver: "누가 이어받을까요?",
+    handoverWakes: "보류 중입니다. 인계하면 먼저 이 채팅과 하위 에이전트를 깨웁니다.",
+    takerCheckFailed: "누가 맞는지 확인하지 못했습니다: {{reason}}",
+    freshChat: "새 채팅",
+    freshChatWhy: "같은 모델과 폴더를 쓰는 새 채팅",
+    moreItems: "외 {{count}}개",
+    noteHandover: "새 담당이 모두 받았다고 확인해야 닫힙니다.",
+    noteHandoverAndSave:
+      "메인 에이전트는 새 담당이 모두 받았다고 확인해야 닫힙니다. 다른 채팅은 먼저 저장합니다.",
+    noteCleanNow: "남은 일이 없는 {{count}}개는 지금 보관됩니다.",
+    handOver: "인계 후 보관",
+    handingOver: "인계 중…",
+    notHandedOver: "인계 안 됨",
+    handedOver: "인계됨",
+    stillHandingOver: "“{{name}}”은(는) 아직 인계 중입니다. 다른 채팅이 모두 받으면 보관됩니다.",
+    notHandedOverToast: "“{{name}}”이(가) 인계되지 않았습니다: {{reason}}. 그대로 남습니다.",
+    handedOverToast: "“{{name}}”이(가) 인계되었지만 남아 있습니다: {{reason}}.",
   },
   workspaceSwitcher: {
     title: "최근 워크스페이스",
@@ -5789,4 +6040,5 @@ export const ko: TranslationResources = {
     retry: "다시 시도",
   },
   mcpServer: mcpServer.ko,
+  consequences: consequences.ko,
 };

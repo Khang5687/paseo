@@ -280,8 +280,7 @@ function codeStyle(style) {
     border: `1px solid ${code.borderColor}`,
     borderRadius: 3,
     padding: '1px 4px',
-    direction: 'ltr',
-    unicodeBidi: 'embed'
+    direction: 'ltr'
   };
 }
 function linkStyle(style) {
@@ -458,6 +457,8 @@ function tableWrapperStyle(style) {
   return {
     overflowX: 'auto',
     overflowY: 'hidden',
+    // The page around it may break words anywhere, which would let every column shrink to a letter.
+    overflowWrap: 'break-word',
     marginTop: table.marginTop,
     marginBottom: table.marginBottom,
     ...alignment,

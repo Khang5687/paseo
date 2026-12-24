@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect } from "react";
 import {
   getAutocompleteNextIndex,
   resolveAutocompleteSelectedIndex,
   type AutocompleteChoice,
   type AutocompleteOptionsPosition,
 } from "@/components/ui/autocomplete-utils";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 
 interface AutocompleteKeyPressEvent {
   key: string;
@@ -18,6 +19,8 @@ interface UseAutocompleteInput<
   isVisible: boolean;
   options: readonly TOption[];
   query: string;
+  /** What is being searched. A choice made in one scope is gone in the next, for the same query. */
+  scope: string;
   onSelectOption: (option: TOption, event?: TKeyPressEvent) => void;
   onEscape?: () => void;
   optionsPosition?: AutocompleteOptionsPosition;
@@ -42,7 +45,7 @@ export function useAutocomplete<
   // The user's choice, tied to the query it was made for. The shown index is resolved from it
   // during render, so a list never paints its first frame without a selection: the popover only
   // measures once a non-empty list has one.
-  const [choice, setChoice] = useState<AutocompleteChoice | null>(null);
+  const [choice, setChoice] = useKeyedState<AutocompleteChoice | null>(input.scope, null);
   const shownOptions = input.isVisible ? input.options : NO_OPTIONS;
   const selectedIndex = resolveAutocompleteSelectedIndex({
     choice,
@@ -58,7 +61,7 @@ export function useAutocomplete<
   // A choice belongs to one search. Until this clears it, the query check above ignores it.
   useEffect(() => {
     setChoice(null);
-  }, [input.isVisible, input.query]);
+  }, [input.isVisible, input.query, setChoice]);
 
   const onKeyPress = useCallback(
     (event: TKeyPressEvent) => {
@@ -99,7 +102,7 @@ export function useAutocomplete<
 
       return false;
     },
-    [input, isChosen, selectedIndex],
+    [input, isChosen, selectedIndex, setChoice],
   );
 
   return {

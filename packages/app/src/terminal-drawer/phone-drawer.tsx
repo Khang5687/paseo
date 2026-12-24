@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 import { useKeyboardShift } from "@/keyboard/shift";
 import { usePaneContext } from "@/panels/pane-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
@@ -186,7 +187,7 @@ function DrawerBar({ drawer, onExpand }: { drawer: ChatTerminalDrawer; onExpand:
   const { workspace } = usePaneContext();
   const client = useHostRuntimeClient(workspace.serverId);
   const terminalId = drawer.activeTerminalId;
-  const [line, setLine] = useState("");
+  const [line, setLine] = useKeyedState(terminalId ?? "", "");
   const shown = useRetainedPanelActive();
 
   useEffect(() => {
@@ -206,7 +207,7 @@ function DrawerBar({ drawer, onExpand }: { drawer: ChatTerminalDrawer; onExpand:
       cancelled = true;
       clearInterval(timer);
     };
-  }, [client, shown, terminalId]);
+  }, [client, setLine, shown, terminalId]);
 
   return (
     <PressHighlight

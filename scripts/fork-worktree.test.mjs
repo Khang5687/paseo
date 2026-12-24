@@ -82,6 +82,8 @@ function createRepo(t) {
   write(main, "node_modules/.fork-install-stamp", keys.install);
   write(main, "node_modules/.fork-packages-stamp", keys.packages);
   write(main, "packages/protocol/dist/index.js", "built\n");
+  // Never the real one: what goes on in the background would wait in the line of this machine.
+  env.PATH = fakeProgram({ home, env, write }, "heavy", `HEAVY_HELD=1 exec "$@"`);
   const script = path.join(scripts, "fork-worktree.mjs");
   const worktree = (...args) => run(main, process.execPath, script, ...args);
   /** Starts the script without waiting for it; `extra` is added to its environment. */
@@ -166,6 +168,20 @@ test("a new worktree starts at the base when its spare is behind, and two adds g
   }
 });
 
+test("a `spare` in a heavy job waits for another one that works", async (t) => {
+  const { home, main, git, start } = createRepo(t);
+  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  const lock = path.join(home, ".paseo-fork-build/worktree-store/spares.lock");
+  mkdirSync(path.dirname(lock), { recursive: true });
+  writeFileSync(lock, String(process.pid));
+  const spare = start(["spare"]);
+  const ended = once(spare, "exit");
+  await sleep(3000);
+  assert.equal(spare.exitCode, null);
+  rmSync(lock);
+  assert.deepEqual(await ended, [0, null]);
+});
+
 test("a spare that waits for its turn in `heavy` holds up no new worktree", async (t) => {
   const repo = createRepo(t);
   const { home, main, git, write, worktree, start } = repo;
@@ -177,7 +193,9 @@ test("a spare that waits for its turn in `heavy` holds up no new worktree", asyn
   const PATH = fakeProgram(
     repo,
     "heavy",
-    `echo x >> "$HOME/waiting"\nwhile [ ! -e "$HOME/go" ]; do sleep 0.05; done\nHEAVY_HELD=1 exec "$@"`,
+    `echo x >> "$HOME/waiting"
+while [ ! -e "$HOME/go" ]; do [ -d "$HOME" ] || exit 1; sleep 0.05; done
+HEAVY_HELD=1 exec "$@"`,
   );
   fakeProgram(
     repo,
@@ -209,6 +227,15 @@ mkdir -p packages/expo-two-way-audio/build`,
   }
   assert.equal(spare.exitCode, null);
 
+  // A job that has the turn would wait for ever: the first spare gets its turn only after it.
+  const inTurn = start(["spare"], { PATH });
+  const [refused] = await Promise.race([
+    once(inTurn, "exit"),
+    sleep(15_000, ["still waiting"], { ref: false }),
+  ]);
+  inTurn.kill();
+  assert.equal(refused, 1);
+
   // The second one's packages are built once it is their turn.
   await until("its build waits", () => readFileSync(waiting, "utf8").length >= 4);
   writeFileSync(path.join(home, "go"), "");
@@ -218,6 +245,44 @@ mkdir -p packages/expo-two-way-audio/build`,
     const { stdout } = spawnSync("ps", ["-A", "-o", "args="], { encoding: "utf8" });
     return !stdout.includes(`${path.join(scripts, "fork-worktree.mjs")} fill`);
   });
+});
+
+test("a spare that installed itself is brought up to date when only the packages change", (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, worktree } = repo;
+  repo.env.PATH = fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) exec REAL --version ;; esac
+mkdir -p node_modules/lib
+[ -e node_modules/lib/index.js ] || echo new > node_modules/lib/index.js
+[ -e node_modules/.package-lock.json ] || echo '{}' > node_modules/.package-lock.json
+mkdir -p packages/protocol/dist
+cp packages/protocol/src/index.ts packages/protocol/dist/index.js
+for name in highlight client relay plugin server cli; do mkdir -p packages/$name/dist; done
+mkdir -p packages/expo-two-way-audio/build`,
+  );
+  write(main, "scripts/npm-retry.mjs", readFileSync(path.join(scripts, "npm-retry.mjs"), "utf8"));
+  // Nothing in the store has this lockfile: the first spare installs and fills the store.
+  write(main, "package-lock.json", '{ "new": true }');
+  const spareWith = (source) => {
+    write(main, "packages/protocol/src/index.ts", source);
+    git(main, "add", ".");
+    git(main, "commit", "-qm", "newer");
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    const made = worktree("spare");
+    assert.ok(made.ok, made.output);
+  };
+  const spare = path.join(home, ".paseo-spare-upstream-main");
+  spareWith("one\n");
+  for (const own of [".fork-packages-stamp", ".fork-install-stamp", ".package-lock.json"]) {
+    assert.notEqual(statSync(path.join(spare, "node_modules", own)).mode & 0o200, 0, own);
+  }
+  assert.equal(statSync(path.join(spare, "node_modules/lib/index.js")).mode & 0o222, 0);
+  // As the version before this one left it.
+  chmodSync(path.join(spare, "node_modules/.fork-packages-stamp"), 0o444);
+  spareWith("two\n");
+  assert.equal(readFileSync(path.join(spare, "packages/protocol/dist/index.js"), "utf8"), "two\n");
 });
 
 test("a new worktree that is cancelled stops its install", async (t) => {

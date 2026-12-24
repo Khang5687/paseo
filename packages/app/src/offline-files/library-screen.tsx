@@ -16,6 +16,7 @@ import {
   type PaneContextValue,
 } from "@/panels/pane-context";
 import type { Theme } from "@/styles/theme";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { SavedFilesBrowser } from "./saved-browser";
 import { useOfflineFiles, type OfflineFile } from "./store";
 
@@ -106,20 +107,25 @@ function SavedFileContext({ entry }: { entry: OfflineFile }) {
       workspace: { serverId: entry.serverId, workspaceId: "", key: `${entry.serverId}:` },
       host: "main",
       tabId: `saved:${entry.serverId}:${entry.path}`,
-      target: { kind: "file", path: entry.path },
-      state,
-      openTab: noop,
-      openPreferredTarget: noop,
-      closeCurrentTab: router.back,
-      retargetCurrentTab: noop,
-      setCurrentTabState: setState,
-      openFileInWorkspace: noop,
-      openImportSheet: noop,
+      paneId: null,
+      commands: {
+        openTab: noop,
+        openPreferredTarget: noop,
+        closeCurrentTab: router.back,
+        retargetCurrentTab: noop,
+        setCurrentTabState: setState,
+        openFileInWorkspace: noop,
+        openImportSheet: noop,
+      },
     }),
-    [entry.path, entry.serverId, state],
+    [entry.path, entry.serverId],
+  );
+  const target = useMemo<WorkspaceTabTarget>(
+    () => ({ kind: "file", path: entry.path }),
+    [entry.path],
   );
   return (
-    <PaneProvider value={pane}>
+    <PaneProvider value={pane} target={target} state={state}>
       <PaneFocusProvider value={PANE_FOCUS}>
         <SavedFilePane entry={entry} />
       </PaneFocusProvider>

@@ -41,6 +41,33 @@ export interface GitAction {
   handler: () => void;
 }
 
+/** The menu row a finger rests on after it picked an action. */
+export interface PickedGitAction {
+  /** The action was seen running, so any other status means that it ended. */
+  ran: boolean;
+  index: number;
+  id: GitActionId;
+  label: string;
+}
+
+/**
+ * A menu shows the picked action while it runs. It must be gone before the row under the finger
+ * becomes another action, or a second tap runs that one: Push takes the place of a done Commit.
+ * It also goes when the action failed, because it would cover the message that says why.
+ */
+export function isPickedGitActionOver(
+  picked: PickedGitAction,
+  actions: readonly GitAction[],
+): boolean {
+  const action = actions[picked.index];
+  return (
+    action?.id !== picked.id ||
+    action.label !== picked.label ||
+    action.status === "success" ||
+    (picked.ran && action.status === "idle")
+  );
+}
+
 export interface GitActions {
   primary: GitAction | null;
   secondary: GitAction[];

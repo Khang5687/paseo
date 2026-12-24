@@ -1,6 +1,7 @@
 import type { TestInfo } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import {
+  openAgentChat,
   openAgentRoute,
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
@@ -165,6 +166,32 @@ test("keeps keyboard scrolling the chat after closing Find", async ({ page }, te
     await page.getByRole("button", { name: "Close Find", exact: true }).click();
     await expect(query(page)).toHaveCount(0);
     await expectChatKeyboardScroll(page, "PageUp");
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("the phone's chat menu opens find on the open chat", async ({ page }, testInfo) => {
+  const agent = await seedMockAgentWorkspace({
+    repoPrefix: "chat-find-menu-",
+    title: "Chat Find menu",
+    initialPrompt: "Render the response",
+    featureValues: { mockAssistantResponse: TALL_RESPONSE },
+  });
+  try {
+    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentRoute(page, agent);
+    await expect(page.getByTestId("assistant-message").first()).toBeVisible();
+    await page.getByTestId("workspace-header-menu-trigger").click();
+    await expect(page.getByTestId("workspace-header-find")).toHaveText("Find in this chat");
+    await page.getByTestId("workspace-header-find").click();
+    await expect(query(page)).toBeInViewport({ ratio: 1 });
+    await expect(query(page)).toBeFocused();
+    await query(page).fill("Closing paragraph");
+    await expect(status(page)).toHaveText("1 of 1");
+    await expectHighlight(page, "Closing paragraph");
+    await page.screenshot({ path: testInfo.outputPath("chat-find-phone-menu.png") });
   } finally {
     await agent.cleanup();
   }
@@ -496,7 +523,7 @@ async function withFindComposer(page: Page, run: () => Promise<void>) {
   });
   try {
     await agent.client.waitForFinish(agent.agentId, 15_000);
-    await openAgentRoute(page, agent);
+    await openAgentChat(page, agent);
     await run();
   } finally {
     await agent.cleanup();

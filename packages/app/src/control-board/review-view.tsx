@@ -5,16 +5,36 @@ import { useTranslation } from "react-i18next";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
-import { focusBoardChat, setBoardView, setReplying, takeOutBoardReply } from "./place-store";
+import {
+  focusBoardChat,
+  setBoardView,
+  setDock,
+  setReplying,
+  takeOutBoardReply,
+} from "./place-store";
 import { takeOutAnswer, type ReviewAnswer, type ReviewGroup } from "./review";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 
 // The review behind SEND's count (docs/control-board.md): every answer and reply the next SEND
 // sends, grouped by chat. Change goes to the card; Take out takes the answer back out of the send.
 
-function AnswerLine({ group, entry }: { group: ReviewGroup; entry: ReviewAnswer }): ReactElement {
+/** Quiet in the big area; on the wide board a page has no other keys to be quieter than. */
+type LineKeyTone = "dark" | "plain";
+
+function AnswerLine({
+  group,
+  entry,
+  tone,
+}: {
+  group: ReviewGroup;
+  entry: ReviewAnswer;
+  tone: LineKeyTone;
+}): ReactElement {
   const { t } = useTranslation();
-  const handleChange = useCallback(() => focusBoardChat(group.key), [group.key]);
+  const handleChange = useCallback(() => {
+    focusBoardChat(group.key);
+    setDock({ chatKey: group.key, ask: entry.key, mode: "ask" });
+  }, [entry.key, group.key]);
   const handleTakeOut = useCallback(
     () =>
       takeOutAnswer({
@@ -45,14 +65,14 @@ function AnswerLine({ group, entry }: { group: ReviewGroup; entry: ReviewAnswer 
         <Key
           label={t("board.change")}
           small
-          tone="dark"
+          tone={tone}
           onPress={handleChange}
           testID={`${testId}-change`}
         />
         <Key
           label={t("board.takeOut")}
           small
-          tone="dark"
+          tone={tone}
           onPress={handleTakeOut}
           testID={`${testId}-take-out`}
         />
@@ -61,7 +81,13 @@ function AnswerLine({ group, entry }: { group: ReviewGroup; entry: ReviewAnswer 
   );
 }
 
-function ReplyLine({ group }: { group: ReviewGroup }): ReactElement | null {
+function ReplyLine({
+  group,
+  tone,
+}: {
+  group: ReviewGroup;
+  tone: LineKeyTone;
+}): ReactElement | null {
   const { t } = useTranslation();
   const reply = group.reply;
   const handleChange = useCallback(() => {
@@ -84,14 +110,14 @@ function ReplyLine({ group }: { group: ReviewGroup }): ReactElement | null {
         <Key
           label={t("board.change")}
           small
-          tone="dark"
+          tone={tone}
           onPress={handleChange}
           testID={`${testId}-change`}
         />
         <Key
           label={t("board.takeOut")}
           small
-          tone="dark"
+          tone={tone}
           onPress={handleTakeOut}
           testID={`${testId}-take-out`}
         />
@@ -100,7 +126,7 @@ function ReplyLine({ group }: { group: ReviewGroup }): ReactElement | null {
   );
 }
 
-function GroupBlock({ group }: { group: ReviewGroup }): ReactElement {
+function GroupBlock({ group, tone }: { group: ReviewGroup; tone: LineKeyTone }): ReactElement {
   return (
     <View style={styles.group} testID={`board-review-chat-${group.workspaceId}`}>
       <Text style={styles.groupTitle} numberOfLines={1}>
@@ -108,9 +134,9 @@ function GroupBlock({ group }: { group: ReviewGroup }): ReactElement {
         <Text style={styles.groupChat}>{group.title}</Text>
       </Text>
       {group.answers.map((entry) => (
-        <AnswerLine key={entry.key} group={group} entry={entry} />
+        <AnswerLine key={entry.key} group={group} entry={entry} tone={tone} />
       ))}
-      <ReplyLine group={group} />
+      <ReplyLine group={group} tone={tone} />
     </View>
   );
 }
@@ -122,7 +148,7 @@ export function ReviewView({
 }: {
   groups: readonly ReviewGroup[];
   phone: boolean;
-  onClose: () => void;
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const count = groups.reduce(
@@ -131,7 +157,9 @@ export function ReviewView({
   );
   const body =
     groups.length > 0 ? (
-      groups.map((group) => <GroupBlock key={group.key} group={group} />)
+      groups.map((group) => (
+        <GroupBlock key={group.key} group={group} tone={onClose ? "dark" : "plain"} />
+      ))
     ) : (
       <Text style={styles.none}>{t("board.reviewNone")}</Text>
     );

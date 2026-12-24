@@ -1,0 +1,5 @@
+{
+  "pr": 511,
+  "title": "fix(scripts): let the Mac's smoke launch load the plugin list again",
+  "tests": ["scripts/fork-mac-smoke.test.mjs", "scripts/fork-updates-feed.test.mjs"]
+}

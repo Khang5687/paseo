@@ -86,6 +86,9 @@ class TableContainerView(
       isHorizontalScrollBarEnabled = true
       overScrollMode = View.OVER_SCROLL_NEVER
       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+      // A table can be cut right between two columns: the edge with more past it fades.
+      isHorizontalFadingEdgeEnabled = true
+      setFadingEdgeLength((EDGE_FADE_DP * density).toInt())
       addView(
         GridContainerView(context).apply {
           importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -473,6 +476,8 @@ class TableContainerView(
     }
 
   companion object {
+    private const val EDGE_FADE_DP = 28
+
     private class HeaderTypefaceSpan(
       private val typeface: Typeface,
     ) : MetricAffectingSpan() {

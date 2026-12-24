@@ -9,9 +9,11 @@ import SkipForward from "lucide-react-native/icons/skip-forward";
 import { CodeRunCard } from "@/code-run/card";
 import { hashCode } from "@/code-run/command";
 import { useCodeRunTarget } from "@/code-run/fence";
-import { codeRunKey, type CodeRunScope } from "@/code-run/scope";
+import { codeRunKey } from "@/code-run/run-key";
+import type { CodeRunScope } from "@/code-run/scope";
 import { useCodeRunStore } from "@/code-run/store";
 import { targetServerId } from "@/code-run/target";
+import { useAdoptHostRun } from "@/code-run/use-host-run";
 import { Button } from "@/components/ui/button";
 import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -20,11 +22,11 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
-import { commandSteps, type CommandStep } from "./command-steps";
+import { commandSteps, leadsWithOwnJob, todoSentence, type CommandStep } from "./command-steps";
 import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
-import { StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
+import { SkippedCommands, StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
 
 const OlderChevron = withUnistyles(ChevronRight, (theme) => ({
   color: theme.colors.foregroundMuted,
@@ -89,9 +91,9 @@ export function daysSinceListed(todo: OwnerTodoRow["todo"]): number {
 
 /**
  * One to-do with its Run buttons, Skip and Done. An item with one command leads with what that
- * command does; one with several lists them as steps under its own words. On Needs you the text
- * opens its chat and names it; in the chat's own "Waiting on you" panel (`inChat`) the chat is
- * already open, so it shows the text alone.
+ * command does; one with several, or with a job of its own beside the command, lists them as steps
+ * under its own words. On Needs you the text opens its chat and names it; in the chat's own "Waiting
+ * on you" panel (`inChat`) the chat is already open, so it shows the text alone.
  */
 export function OwnerTodoRowView({
   row,
@@ -106,8 +108,9 @@ export function OwnerTodoRowView({
   const client = useHostRuntimeClient(row.serverId);
   const [marking, setMarking] = useState(false);
   const steps = useMemo(() => commandSteps(row.todo.commands), [row.todo.commands]);
-  const only = steps.length === 1 ? steps[0] : null;
+  const only = steps.length === 1 && !leadsWithOwnJob(row.todo.text, steps) ? steps[0] : null;
   const titled = only !== null && only.title.kind !== "unknown";
+  const sentence = todoSentence(row.todo, steps);
   const { serverId, workspaceId, agentId } = row;
 
   const handleOpen = useCallback(() => {
@@ -134,12 +137,12 @@ export function OwnerTodoRowView({
 
   const body = (
     <>
-      {titled ? <StepTitle step={only} /> : null}
-      {titled ? <StepMeta step={only} scope={scope} /> : null}
-      <Text style={titled ? styles.itemSentence : styles.itemText}>{row.todo.text}</Text>
-      {only && !titled ? <StepMeta step={only} scope={scope} /> : null}
+      {titled ? <StepTitle step={only} /> : <Text style={styles.itemText}>{sentence}</Text>}
+      {only ? <StepMeta step={only} scope={scope} /> : null}
+      {titled && sentence ? <Text style={styles.itemSmall}>{sentence}</Text> : null}
+      <SkippedCommands todo={row.todo} />
       {inChat ? null : (
-        <Text style={styles.itemChat} numberOfLines={1}>
+        <Text style={styles.itemSmall} numberOfLines={1}>
           {row.todo.old
             ? `${t("needsYou.todos.daysOld", { total: daysSinceListed(row.todo) })} · ${chatLabel(row)}`
             : chatLabel(row)}
@@ -176,27 +179,29 @@ export function OwnerTodoRowView({
           {onlyStep.buttons}
           {skip.available ? (
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               leftIcon={SkipForward}
               disabled={skip.disabled}
               onPress={skip.toggle}
-              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+              accessibilityLabel={skip.label}
               aria-expanded={skip.open}
               style={todoButtonStyles.button}
+              textStyle={todoButtonStyles.quietLabel}
               testID={`${ids}-skip-${row.todo.id}`}
             >
               {t("needsYou.todos.skip")}
             </Button>
           ) : null}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             leftIcon={Check}
             loading={marking}
             disabled={!client}
             onPress={handleDone}
             style={todoButtonStyles.button}
+            textStyle={todoButtonStyles.quietLabel}
             testID={`${ids}-done-${row.todo.id}`}
           >
             {t("needsYou.todos.done")}
@@ -212,7 +217,7 @@ export function OwnerTodoRowView({
             <TodoStepView
               key={step.command.label}
               step={step}
-              number={index + 1}
+              number={steps.length > 1 ? index + 1 : null}
               scope={scope}
               ids={ids}
               todoId={row.todo.id}
@@ -234,17 +239,21 @@ interface StepInput {
   handleOpen: () => void;
 }
 
-/** One of several commands an item names, with its own Run. */
+/** A command under the item's own words, with its own Run. */
 function TodoStepView({
   number,
   ...input
-}: StepInput & { step: CommandStep; number: number }): ReactElement {
+}: StepInput & {
+  step: CommandStep;
+  /** Null when the item names one command. */
+  number: number | null;
+}): ReactElement {
   const { step, scope, ids, todoId } = input;
   const { buttons, card } = useStep(input);
   return (
     <View style={styles.item} testID={`${ids}-step-${todoId}-${step.command.label}`}>
       <View style={styles.step}>
-        <StepMark number={number} ran={step.ran} />
+        {number !== null || step.ran ? <StepMark number={number ?? 1} ran={step.ran} /> : null}
         <View style={[styles.row, styles.stepRow]}>
           <View style={styles.text}>
             <StepTitle step={step} />
@@ -381,6 +390,7 @@ export function TodoRunCard({
 }): ReactElement | null {
   const target = useCodeRunTarget(scope, entry.request);
   const runKey = codeRunKey(targetServerId(target) ?? "", scope, hashCode(entry.command.code));
+  useAdoptHostRun(scope, runKey, entry.shell);
   const hasRun = useCodeRunStore(
     (state) => state.records[runKey] !== undefined || state.live[runKey] !== undefined,
   );
@@ -415,12 +425,13 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
-  // The buttons go under the text when it would get less than this beside them.
+  // The buttons go under the text when it would get less than this beside them. A phone needs the
+  // minWidth for it (docs/design.md, "Responsiveness").
   text: {
-    flexGrow: 1,
+    flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 200,
-    minWidth: 0,
+    minWidth: 200,
     gap: theme.spacing[1],
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
@@ -450,10 +461,6 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
   },
-  itemSentence: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.base,
-  },
   step: {
     flexDirection: "row",
     gap: theme.spacing[2],
@@ -462,7 +469,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
   },
-  itemChat: {
+  itemSmall: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
@@ -471,7 +478,10 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   // Never wider than the row, so with big text the buttons wrap instead of running off the screen.
+  // The 1 to the text's 9999 is a hair of room: at exactly the buttons' width a rounding error in
+  // Yoga puts the last one on a line of its own.
   actions: {
+    flexGrow: 1,
     maxWidth: "100%",
     flexDirection: "row",
     flexWrap: "wrap",

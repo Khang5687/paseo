@@ -3,19 +3,33 @@ import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
+import { createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { DaemonClient } from "../test-utils/daemon-client.js";
 import { createMessageCollector, type MessageCollector } from "../test-utils/message-collector.js";
 
 // A to-do Run's result waits on the chat as a chip on every device and goes with the owner's
 // next message (owner decisions Q606, Q607).
 
+const ONE_PIXEL_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+
 let ctx: DaemonTestContext;
 let clientB: DaemonClient;
 let onB: MessageCollector;
 let cwd: string;
+/** Holds a turn open while it is unsettled. */
+let turnGate: Promise<void>;
 
 beforeEach(async () => {
-  ctx = await createDaemonTestContext();
+  turnGate = Promise.resolve();
+  ctx = await createDaemonTestContext({
+    agentClients: createTestAgentClients({
+      beforeSetMode: async (modeId) => {
+        if (modeId === "broken") throw new Error("Requested mode failure");
+      },
+      beforeTurnComplete: () => turnGate,
+    }),
+  });
   clientB = new DaemonClient({ url: `ws://127.0.0.1:${ctx.daemon.port}/ws` });
   await clientB.connect();
   await clientB.fetchAgents({ subscribe: {} });
@@ -111,6 +125,153 @@ test("a run's end sends nothing and leaves a chip every device sees; ✕ drops i
   expect(await userMessages(agentId)).toEqual(before);
 });
 
+test("a sent run of any command waits once on every device, and a message may carry only it", async () => {
+  const { agentId } = await chatWithCommandTodo();
+  const before = await userMessages(agentId);
+  const command = "/opt/type-login shop --code\necho '```'";
+  const run = {
+    agentId,
+    command: `\n${command}\n`,
+    exitCode: 3,
+    runId: "paseo-run-any",
+    lines: ["\u001b[31mno login\u001b[0m"],
+    log: { path: "/tmp/type-login.log", host: "Second box" },
+  };
+  expect(await ctx.client.addAgentRunResult(run)).toBe(true);
+  expect(await clientB.addAgentRunResult(run)).toBe(false);
+  // The chat's own command goes by its number, and a stopped run has no code.
+  expect(
+    await clientB.addAgentRunResult({
+      agentId,
+      command: "echo hi",
+      runId: "paseo-run-stopped",
+      lines: [],
+    }),
+  ).toBe(true);
+
+  const shown = await waitOnB(agentId, (snapshot) => (snapshot.runResults?.length ?? 0) === 2);
+  expect(shown.runResults).toMatchObject([
+    { id: "paseo-run-any", label: "type-login shop", command, exitCode: 3, lines: ["no login"] },
+    { id: "paseo-run-stopped", label: "C1", stopped: true },
+  ]);
+  expect(shown.runResults?.[1]).not.toHaveProperty("command");
+  expect(await userMessages(agentId)).toEqual(before);
+
+  await clientB.sendMessage(agentId, "");
+  await waitOnB(agentId, (snapshot) => !snapshot.runResults);
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect(splitTodoRunResults((await userMessages(agentId)).at(-1)!)).toEqual({
+    text: "",
+    runs: [
+      {
+        label: "type-login shop",
+        command,
+        exitCode: 3,
+        lines: ["no login"],
+        log: { path: "/tmp/type-login.log", host: "Second box" },
+      },
+      { label: "C1", exitCode: null, lines: [] },
+    ],
+  });
+
+  // Another device pressed Send on the same chip a moment later: no empty message.
+  await expect(ctx.client.sendMessage(agentId, "")).rejects.toThrow("Nothing to send");
+  expect(await userMessages(agentId)).toHaveLength(before.length + 1);
+});
+
+test("a message that did not go gives its results back to every device", async () => {
+  const { agentId } = await chatWithCommandTodo();
+  const run = { agentId, command: "make build", exitCode: 0, runId: "paseo-run-back", lines: [] };
+  await ctx.client.addAgentRunResult(run);
+  await waitOnB(agentId, (snapshot) => snapshot.runResults?.length === 1);
+
+  await expect(ctx.client.sendMessage(agentId, "", { sessionMode: "broken" })).rejects.toThrow(
+    'Invalid mode "broken"',
+  );
+  const back = (await clientB.fetchAgent(agentId))?.agent.runResults;
+  expect(back?.map((result) => result.id)).toEqual(["paseo-run-back"]);
+
+  await ctx.client.sendMessage(agentId, "");
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect((await userMessages(agentId)).at(-1)).toBe(
+    "ran this command, exit 0:\n```bash\nmake build\n```",
+  );
+});
+
+test.each([
+  ["at once", undefined],
+  ["from the queue", "queue" as const],
+])("a message that switches the provider %s carries every waiting result", async (_name, when) => {
+  const { agentId } = await chatWithCommandTodo();
+  const run = { agentId, command: "make", exitCode: 2, runId: "paseo-run-switch", lines: ["no"] };
+  await ctx.client.addAgentRunResult(run);
+  await waitOnB(agentId, (snapshot) => snapshot.runResults?.length === 1);
+
+  await ctx.client.switchAgentProvider(agentId, {
+    provider: "claude",
+    text: "respond with exactly: moved",
+    messageId: "switch-with-chips",
+    ...(when ? { activeTurnBehavior: when } : {}),
+  });
+  await waitOnB(agentId, (snapshot) => snapshot.provider === "claude" && !snapshot.runResults);
+  await ctx.client.waitForFinish(agentId, 10000);
+  expect(splitTodoRunResults((await userMessages(agentId)).at(-1)!)).toEqual({
+    text: "respond with exactly: moved",
+    runs: [{ label: "make", command: "make", exitCode: 2, lines: ["no"] }],
+  });
+});
+
+test("a switch that did not go gives its results back", async () => {
+  const { agentId } = await chatWithCommandTodo();
+  await ctx.client.addAgentRunResult({
+    agentId,
+    command: "make",
+    exitCode: 0,
+    runId: "paseo-run-no-switch",
+    lines: [],
+  });
+  await expect(
+    ctx.client.switchAgentProvider(agentId, {
+      provider: "no-such-provider",
+      text: "move",
+      messageId: "switch-refused",
+    }),
+  ).rejects.toThrow();
+  const back = (await clientB.fetchAgent(agentId))?.agent.runResults;
+  expect(back?.map((result) => result.id)).toEqual(["paseo-run-no-switch"]);
+});
+
+test("a queued message taken back to edit puts its results back as chips; a cancelled one does not", async () => {
+  const agent = await ctx.client.createAgent({ provider: "codex", cwd, title: "Queued chips" });
+  const agentId = agent.id;
+  const release = Promise.withResolvers<void>();
+  turnGate = release.promise;
+  try {
+    await ctx.client.sendMessage(agentId, "work on this");
+    const queueWith = async (runId: string, messageId: string) => {
+      await ctx.client.addAgentRunResult({ agentId, command: "make", runId, lines: ["half"] });
+      await ctx.client.sendMessage(agentId, "look", { messageId, activeTurnBehavior: "queue" });
+      expect((await ctx.client.fetchAgent(agentId))?.agent.runResults).toBeUndefined();
+    };
+
+    await queueWith("paseo-run-cancelled", "queued-cancelled");
+    const cancelled = await ctx.client.withdrawAgentQueueItem(agentId, "queued-cancelled");
+    expect(cancelled).toMatchObject({ item: { text: expect.stringContaining("ran this") } });
+    expect((await ctx.client.fetchAgent(agentId))?.agent.runResults).toBeUndefined();
+
+    await queueWith("paseo-run-edited", "queued-edited");
+    const edited = await ctx.client.withdrawAgentQueueItem(agentId, "queued-edited", {
+      restoreRunResults: true,
+    });
+    expect(edited).toMatchObject({ withdrawn: true, item: { text: "look" } });
+    expect((await clientB.fetchAgent(agentId))?.agent.runResults).toMatchObject([
+      { label: "make", command: "make", stopped: true, lines: ["half"] },
+    ]);
+  } finally {
+    release.resolve();
+  }
+});
+
 test("a skipped command leaves every device, tells the chat why, and stays away", async () => {
   const { agentId, todo } = await chatWithCommandTodo();
   const reason = "you pick option 1";
@@ -174,4 +335,26 @@ test("the next message from any device carries every waiting result and clears t
   await ctx.client.sendMessage(agentId, "respond with exactly: again");
   await ctx.client.waitForFinish(agentId, 10000);
   expect((await userMessages(agentId)).at(-1)).toBe("respond with exactly: again");
+});
+
+test("a picture sent with waiting results leaves both readable in the chat", async () => {
+  const { agentId, todo } = await chatWithCommandTodo();
+  await ctx.client.reportAgentTodoRun({
+    agentId,
+    todoId: todo.id,
+    label: "C1",
+    exitCode: 0,
+    runId: "paseo-run-picture",
+    output: { lines: ["hi"] },
+  });
+
+  await ctx.client.sendMessage(agentId, "look at [Image #1]", {
+    images: [{ data: ONE_PIXEL_PNG, mimeType: "image/png" }],
+    attachmentRefs: [{ label: "Image #1", imageIndex: 0 }],
+  });
+  await ctx.client.waitForFinish(agentId, 10000);
+
+  const sent = splitTodoRunResults((await userMessages(agentId)).at(-1)!);
+  expect(sent.text).toBe("look at [Image #1]");
+  expect(sent.runs).toEqual([{ label: "C1", exitCode: 0, lines: ["hi"] }]);
 });

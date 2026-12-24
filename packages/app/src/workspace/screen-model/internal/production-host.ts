@@ -5,6 +5,7 @@ import { getIsElectron } from "@/constants/platform";
 import { createWorkspaceBrowser, getBrowserRecord } from "@/desktop/browser/store";
 import { queryClient } from "@/data/query-client";
 import { i18n } from "@/i18n/i18next";
+import { terminalTabLabel } from "@/panels/tab-labels";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import {
   buildTerminalsQueryKey,
@@ -23,6 +24,7 @@ import {
 import { openExplorerSidebarView, toggleExplorerSidebar } from "@/workspace-tabs/explorer-sidebar";
 import { revealWorkspaceTab } from "@/workspace-tabs/navigation";
 import {
+  openPreferredWorkspacePreview,
   openPreferredWorkspaceTarget,
   openWorkspaceTargetBeside,
 } from "@/workspace-tabs/open-beside";
@@ -158,7 +160,7 @@ const PRODUCTION_RENAMES: WorkspaceHostPort["renames"] = {
         buildTerminalsQueryKey(serverId, directory, workspaceId),
       );
       const terminal = payload?.terminals.find((entry) => entry.id === subject.terminalId);
-      return terminal?.title ?? terminal?.name ?? "";
+      return terminalTabLabel(terminal, "");
     }
     const agent = useSessionStore.getState().sessions[serverId]?.agents?.get(subject.agentId);
     return agent?.title ?? "";
@@ -203,6 +205,10 @@ export function createWorkspaceHostPort(input: {
     renames: PRODUCTION_RENAMES,
     browsers: { isSupported: getIsElectron, create: createBrowser },
     explorer: { toggle: toggleExplorerSidebar, openView: openExplorerSidebarView },
-    openTarget: { preferred: openPreferredWorkspaceTarget, beside: openWorkspaceTargetBeside },
+    openTarget: {
+      preferred: openPreferredWorkspaceTarget,
+      beside: openWorkspaceTargetBeside,
+      preview: openPreferredWorkspacePreview,
+    },
   };
 }

@@ -1,10 +1,11 @@
+import { uploadSourceFromDesktopPath } from "@/attachments/desktop-upload-source";
+import { isRasterImageFile, isRasterImagePath } from "@/attachments/file-types";
 import {
-  getMimeTypeFromPath,
-  isRasterImageFile,
-  isRasterImagePath,
-} from "@/attachments/file-types";
-import { selectedFileFromWebFile, type SelectedFile } from "@/attachments/selected-file";
-import { uploadSourceFromDesktopPath, type FileUploadSource } from "@/attachments/upload-source";
+  selectedFileFromDesktopPath,
+  selectedFileFromWebFile,
+  type SelectedFile,
+} from "@/attachments/selected-file";
+import type { FileUploadSource } from "@/attachments/upload-source";
 import type { DroppedItem } from "@/components/file-drop/types";
 
 interface DroppedAttachmentsRuntime {
@@ -14,17 +15,6 @@ interface DroppedAttachmentsRuntime {
 const defaultRuntime: DroppedAttachmentsRuntime = {
   openDesktopFile: uploadSourceFromDesktopPath,
 };
-
-function fileNameFromPath(path: string): string {
-  const segments = path.split(/[/\\]/);
-  for (let index = segments.length - 1; index >= 0; index -= 1) {
-    const segment = segments[index];
-    if (segment) {
-      return segment;
-    }
-  }
-  return path;
-}
 
 export function droppedItemsToSelectedFiles(
   items: DroppedItem[],
@@ -41,15 +31,10 @@ export function droppedItemsToSelectedFiles(
       continue;
     }
 
-    if (isRasterImagePath(item.path)) {
+    if (item.isDirectory || isRasterImagePath(item.path)) {
       continue;
     }
-    const path = item.path;
-    files.push({
-      fileName: fileNameFromPath(path),
-      mimeType: getMimeTypeFromPath(path),
-      openSource: () => runtime.openDesktopFile(path),
-    });
+    files.push(selectedFileFromDesktopPath(item.path, runtime.openDesktopFile));
   }
 
   return files;

@@ -1,0 +1,6 @@
+{
+  "pr": 505,
+  "title": "test(app): give the pending upload test its own file name",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/composer.spec.ts"]
+}

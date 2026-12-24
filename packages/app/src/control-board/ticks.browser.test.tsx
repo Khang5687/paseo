@@ -1,7 +1,9 @@
 import { act, Profiler, type ReactElement } from "react";
 import { cleanup, render } from "@testing-library/react";
-import { Text, View } from "react-native";
+import { Animated, Text, View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// @ts-expect-error TS5097: the explicit extension keeps the web file from shadowing it.
+import { ElapsedText as NativeElapsedText } from "./elapsed-text.tsx";
 import { SegmentGauge } from "./gauge";
 import type { BoardGauge } from "./gauges";
 import { Annunciator, ElapsedReadout } from "./parts";
@@ -137,6 +139,31 @@ describe("a second on the board", () => {
     visibility.mockReturnValue("visible");
     pass(1000);
     expect(getByText("0:06")).toBeDefined();
+  });
+
+  it("turns a native timer's seconds only once the new minute is on screen", () => {
+    const digits: string[] = [];
+    let container: HTMLElement | null = null;
+    // A browser has no native driver, so the digits get plain values that note what they are told.
+    const Value = Animated.Value;
+    vi.spyOn(Animated, "Value").mockImplementation(function (start: number) {
+      const value = new Value(start);
+      const setValue = value.setValue.bind(value);
+      value.setValue = (digit) => {
+        digits.push(`${container?.textContent?.split(":")[0]}: ${digit}`);
+        setValue(digit);
+      };
+      return value;
+    });
+    container = render(<NativeElapsedText since={START - 58_000} />).container;
+    digits.length = 0;
+
+    pass(1000);
+    expect(digits).toEqual(["0: 9"]);
+    pass(1000);
+    expect(digits).toEqual(["0: 9", "1: 0", "1: 0"]);
+    pass(1000);
+    expect(digits.at(-1)).toBe("1: 1");
   });
 
   it("stops the clock with its last reader", () => {

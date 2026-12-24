@@ -3,6 +3,7 @@ import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import {
   applyReplyTodos,
+  findCommandLabel,
   foldOldTodos,
   formatTodoSkip,
   isTodoSkipMessage,
@@ -10,6 +11,7 @@ import {
   parseOwnerTodoTexts,
   parseReplyCommands,
   recordTodoRun,
+  skipTodo,
 } from "./owner-todos.js";
 
 const REPLY = [
@@ -112,6 +114,24 @@ describe("parseReplyCommands", () => {
       info: "",
       title: "",
     });
+  });
+});
+
+describe("findCommandLabel", () => {
+  const replies = ["Use C21 now.\n\nC21: again\n```bash\nls -la\n```", REPLY, "C2: `ls -la`"];
+  const find = (command: string) =>
+    findCommandLabel(command, async (visit) => {
+      for (const reply of replies) if (visit(reply)) return;
+    });
+
+  it("finds the newest C-number a chat gave the command that ran", async () => {
+    expect(await find("rm -rf ~/tmp/old\n")).toBe("C19");
+    expect(await find("ls -la")).toBe("C21");
+  });
+
+  it("gives an edited or unnumbered command none", async () => {
+    expect(await find("rm -rf ~/tmp/old --verbose")).toBeNull();
+    expect(await find("whoami")).toBeNull();
   });
 });
 
@@ -236,6 +256,15 @@ describe("formatTodoSkip", () => {
     expect(formatTodoSkip(todo("C19", "C20"), "later")).toBe("skipped C19, C20: later");
     expect(formatTodoSkip(todo("C3"), undefined)).toBe("skipped C3, no reason given");
     expect(formatTodoSkip(todo("C3"), "  ")).toBe("skipped C3, no reason given");
+  });
+
+  it("leaves out a command that ran, and quotes the job that is left", () => {
+    const { commands, ...rest } = todo("C4", "C5");
+    const half = { ...rest, commands: [{ ...commands![0], ranAt: NOW }, commands![1]] };
+    expect(formatTodoSkip(half, "later")).toBe("skipped C5: later");
+    const left = { ...rest, text: "send the email, and run C21", skipped: ["C21"] };
+    expect(formatTodoSkip(left, undefined)).toBe('skipped "send the email", no reason given');
+    expect(isTodoSkipMessage(formatTodoSkip(left, "Q12 yes"))).toBe(true);
   });
 
   it("is told apart from the owner's own messages", () => {
@@ -385,6 +414,60 @@ describe("recordTodoRun", () => {
     const last = recordTodoRun(again ?? [], [], { ...run, label: "C6", runId: "d" });
     expect(last?.kind).toBe("ticked");
     expect(last?.todos).toEqual([]);
+  });
+
+  it("ticks only the command of an item with another job, which stays until Done", async () => {
+    // The owner's own item (2026-12-24).
+    const reply = [
+      "C21: `echo deleted` deletes the spare copy of your school sign-in",
+      "Left to do:",
+      "- **You:** send the code-link email to Dr. Dwight from Outlook Drafts, and run C21 (earlier message) to delete the spare copy of your school sign-in.",
+    ].join("\n");
+    const todos = (await apply(reply)) ?? [];
+    expect(waitingCommandTodos(todos)).toHaveLength(1);
+    const run = { todoId: todos[0].id, label: "C21", exitCode: 0, runId: "a", at: LATER };
+    const result = recordTodoRun(todos, [], run);
+    expect(result?.kind).toBe("step");
+    expect(result?.todos[0].commands?.[0].ranAt).toBe(LATER);
+    // The chat waits on no command any more, also after a reply that lists the item again.
+    expect(waitingCommandTodos(result?.todos)).toEqual([]);
+    expect(waitingCommandTodos(await apply(reply, { previous: result?.todos }))).toEqual([]);
+  });
+
+  it("skips only the command of an item with another job, then the job", async () => {
+    const reply = [
+      "C21: `echo deleted` deletes the spare copy",
+      "Left to do:",
+      "- **You:** send the email, and run C21 to delete the spare copy.",
+    ].join("\n");
+    const todos = (await apply(reply)) ?? [];
+    const first = skipTodo(todos, [], todos[0].id);
+    expect(first?.todos).toMatchObject([{ id: todos[0].id, skipped: ["C21"] }]);
+    expect(first?.todos[0].commands).toBeUndefined();
+    expect(first?.done).toBeUndefined();
+
+    // A reply that lists the item again does not bring the command back.
+    const again = (await apply(reply, { previous: first?.todos })) ?? [];
+    expect(again).toMatchObject([{ skipped: ["C21"] }]);
+    expect(again[0].commands).toBeUndefined();
+
+    const second = skipTodo(again, [], todos[0].id);
+    expect(second?.todos).toEqual([]);
+    expect(await apply(reply, { previous: [], done: second?.done })).toEqual([]);
+  });
+
+  it("skips an item without another job whole, also when one of its commands ran", async () => {
+    const reply = [
+      "C5: `echo one` stops it",
+      "C6: `echo two` starts it",
+      "Left to do:",
+      "- **You:** run C5 and C6",
+    ].join("\n");
+    const [todo] = (await apply(reply)) ?? [];
+    const run = { todoId: todo.id, label: "C5", exitCode: 0, runId: "a", at: LATER };
+    const ran = recordTodoRun([todo], [], run)?.todos ?? [];
+    expect(ran).toHaveLength(1);
+    expect(skipTodo(ran, [], todo.id)?.todos).toEqual([]);
   });
 
   it("turns old 7 days after the last reply that listed it, and comes back when listed", async () => {

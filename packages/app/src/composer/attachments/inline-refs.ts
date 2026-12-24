@@ -7,8 +7,6 @@ import type { ComposerAttachment } from "@/attachments/types";
  * order carry the whole mapping: drafts, recall, and the queue need nothing extra.
  */
 
-type InlineRefAttachment = Extract<ComposerAttachment, { kind: "image" | "file" }>;
-
 export interface TextSelection {
   start: number;
   end: number;
@@ -17,32 +15,65 @@ export interface TextSelection {
 const TOKEN_PATTERN = /\[(Image|File) #(\d+)\]/g;
 const TOKEN_WITH_SPACE_PATTERN = /\[(Image|File) #(\d+)\]( ?)/g;
 
-export function isInlineRefAttachment(
+/** An image taken back from a queued message is an upload the host already holds. */
+function inlineRefTarget(
   attachment: ComposerAttachment,
-): attachment is InlineRefAttachment {
-  return attachment.kind === "image" || attachment.kind === "file";
+): { type: "Image" | "File"; id: string } | null {
+  if (attachment.kind === "image") return { type: "Image", id: attachment.metadata.id };
+  if (attachment.kind === "file") return { type: "File", id: attachment.attachment.id };
+  if (attachment.kind === "agent_attachment" && attachment.attachment.type === "uploaded_file") {
+    const { id, role } = attachment.attachment;
+    return { type: role === "image" ? "Image" : "File", id };
+  }
+  return null;
+}
+
+export function isInlineRefAttachment(attachment: ComposerAttachment): boolean {
+  return inlineRefTarget(attachment) !== null;
 }
 
 /** Stable id of an image or file attachment; null for other kinds. */
 export function inlineRefId(attachment: ComposerAttachment): string | null {
-  if (attachment.kind === "image") return attachment.metadata.id;
-  if (attachment.kind === "file") return attachment.attachment.id;
-  return null;
-}
-
-function labelFor(attachment: InlineRefAttachment, position: number): string {
-  return `${attachment.kind === "image" ? "Image" : "File"} #${position}`;
+  return inlineRefTarget(attachment)?.id ?? null;
 }
 
 /** Label per attachment index, for the image and file attachments only. */
 export function inlineRefLabels(attachments: readonly ComposerAttachment[]): Map<number, string> {
   const labels = new Map<number, string>();
   attachments.forEach((attachment, index) => {
-    if (isInlineRefAttachment(attachment)) {
-      labels.set(index, labelFor(attachment, labels.size + 1));
-    }
+    const target = inlineRefTarget(attachment);
+    if (target) labels.set(index, `${target.type} #${labels.size + 1}`);
   });
   return labels;
+}
+
+/**
+ * Puts a sent message's images and files back in the order its tokens number them. Sending puts
+ * the files ahead of the images, each kind in its draft order, so the tokens' types say which
+ * kind stood where. A number no token names takes an image only while more images are left than
+ * later tokens name.
+ */
+export function orderByInlineRefTokens<T extends ComposerAttachment>(
+  text: string,
+  attachments: readonly T[],
+): T[] {
+  const images = attachments.filter((item) => inlineRefTarget(item)?.type === "Image");
+  const files = attachments.filter((item) => inlineRefTarget(item)?.type === "File");
+  const others = attachments.filter((item) => !isInlineRefAttachment(item));
+  const count = images.length + files.length;
+  const named = new Set(findInlineRefTokens(text).map(({ label }) => label));
+  const ordered: T[] = [];
+  for (let position = 1; position <= count; position += 1) {
+    let imagesNamedLater = 0;
+    for (let later = position + 1; later <= count; later += 1)
+      if (named.has(`Image #${later}`)) imagesNamedLater += 1;
+    const isImage =
+      named.has(`Image #${position}`) ||
+      (!named.has(`File #${position}`) && images.length > imagesNamedLater);
+    const next = isImage ? (images.shift() ?? files.shift()) : (files.shift() ?? images.shift());
+    if (next) ordered.push(next);
+  }
+  return [...ordered, ...others];
 }
 
 export function findInlineRefTokens(

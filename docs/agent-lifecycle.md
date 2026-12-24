@@ -14,20 +14,43 @@ Each live agent in `AgentManager` carries a `lastStatus` of `initializing`, `idl
 
 ## Daemon restart recovery
 
-Restart recovery is off by default. Enable `agents.resumeOnStartup` in host config or
-Settings → Host → Daemon to resume interrupted agents after graceful shutdown or a crash. The daemon
-reopens the saved provider conversation and settings, then sends `Resume working.`. Customize
-the prompt with `agents.resumePrompt` or the same settings page.
+Restart recovery is on by default: interrupted agents resume after a graceful shutdown or a crash.
+The daemon reopens the saved provider conversation and settings, then sends `Resume working.`.
+Turn it off with `agents.resumeOnStartup: false` in host config or in Settings → Host → Daemon;
+a host that already has `false` there stays off. Customize the prompt with `agents.resumePrompt` or
+the same settings page.
 Disabling recovery consumes pending intent; enabling it later does not revive old work.
+
+A planned restart always resumes: an update, Settings, `daemon stop`, a systemd stop. After a crash
+the next start resumes once. If that run crashes too, within 10 minutes of its start, the start
+after it resumes nothing, because the resumed work may be what brings the daemon down; `daemon.log`
+then says "Daemon crashed twice in a row". A run that lives 10 minutes clears this. The daemon saves
+how its run stands as `daemon_run` in the `agent_storage_meta` table of `paseo.db`; a missing or
+broken value resumes. A daemon that reports a failed start, such as a taken port, has not crashed.
+The chats it leaves stopped, one a queued message was on its way to included, start on nothing the
+daemon sends by itself: their saved queue is held, and finish notices and change-request updates
+join it, until someone writes to the chat or presses Resume or Send now. A heartbeat still runs and
+leaves the queue held.
+
+A turn the restart cut off and nothing resumed never reads as finished. The chat gets the error
+"Stopped by a restart before it was done. Send a message to go on." and the same line in its
+timeline, for a disabled recovery, a second crash, an ineligible agent and a failed reopen alike. A
+background agent gets the error without the attention mark, since it reports to its creator. The
+Restart and Update questions in Settings say how many agents stop and whether this host resumes them
+(`packages/app/src/screens/settings/daemon-restart-confirm.ts`).
 
 Only agents recorded as running qualify. Idle and initializing agents stay inactive. Archived
 agents or workspaces, private helpers and Hub-owned executions retain their own lifecycle.
 Explicit creation environment overrides are saved with the agent and reapplied when reopening.
 
 Startup chooses candidates before anything else reads or repairs persisted running state, then
-opens connections and resumes every candidate in the background. A provider that is slow to reopen
-holds back only its own agent; a failed reopen is logged. Graceful shutdown records intent before
-closing runtimes.
+opens connections and resumes the candidates in the background, four at a time. A provider that is
+slow to reopen gives up its place after 30 seconds and carries on; a failed reopen is logged.
+Graceful shutdown records intent before closing runtimes, including for agents still in line.
+
+An agent in line counts as working. A prompt replaces its resume once the provider accepts it, or
+once it is queued; Stop, archive and kill cancel it. A refused prompt or a slash command leaves the
+resume in place.
 
 This is best-effort continuation. A crash between saving intent and dispatching a prompt can lose
 or repeat a continuation. Provider resume owns conversation restoration; there is no recovery retry
@@ -41,6 +64,14 @@ workspace, labels, title, usage, attention, timestamps, and parent relationship.
 the agent runs through `ensureAgentLoaded()`, which resumes the durable provider session under the
 same Paseo agent ID. Resume does not read provider history when the agent already has a timeline;
 see [owned history](timeline-sync.md#owned-history).
+
+Every start and wake-up of a provider shares one availability check. The check gets two tries with a
+deadline each, and then every caller gets an error; the error is not cached, so the next message
+checks again. The rest of a wake-up has no deadline, because a long chat can take minutes to open.
+A start or wake-up over 30 seconds logs one warning with the agent id and the step it is in. The
+deadline counts time the event loop was free to work (`utils/stall-tolerant-timer.ts`): after a stall,
+overdue timers run before waiting input is read, so a plain timer gives up on an answer that has
+already arrived.
 
 Reload releases the old runtime before resuming its durable session: an idle provider process can
 still own an exclusive writer. A close failure retains that runtime for cleanup and blocks the
@@ -163,12 +194,44 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
+### Compaction
+
+An agent that compacts is `running`, and its snapshot carries `compactingSince`. A `/compact` on an
+idle chat is a turn of its own (Codex runs it beside the turn). A provider can also compact in the
+middle of an answer, which then goes on.
+
+Nothing cuts a compaction silently. Queued, steered, interrupting and direct prompts all go to the
+queue with the reason `compacting`, and keep their behavior: when a compaction in the middle of an
+answer ends, a `steer` still enters that answer. Only Stop and Send now end a compaction early. Both
+abort it before the provider writes anything, so the conversation stays as it was; if the summary
+was already written, the row says so.
+
+A chat that is [paused or put on hold](pause.md) while it compacts finishes the compaction, and its
+waiting messages stay until Resume. `compactingSince` is never stored, so no restart leaves a chat
+compacting. The record notes `compactTurn` for the running turn: restart recovery sends no resume
+prompt after a cut `/compact`.
+
+The timeline holds two entries, `loading` and `completed`, that a client shows as one line. The
+manager closes a row its provider left open when the turn ends, and drops the provider's own late
+end. A daemon that dies takes `compactingSince` with it, and that is how a client knows that an open
+row from before is dead: it says "Compacting didn't finish" instead of spinning. A host that sends no
+`compactingSince` at all is older, and there an open row counts as running.
+
+To check it again:
+
+- `npm run test:e2e --workspace=@getpaseo/app -- agent-compaction` covers done, failed, stopped,
+  Send now and a compaction inside an answer at phone and desktop width, on the mock provider. Set
+  `COMPACT_SHOTS_DIR` to keep a picture of each state, dark and light.
+- `omp.real.e2e.test.ts` runs the same against a real OMP. Point it at a cheap model:
+  `OMP_REAL_TEST_MODEL=anthropic/claude-haiku-5-5 npx vitest run src/server/daemon-e2e/omp.real.e2e.test.ts -t compact`
+  in `packages/server`.
+
 ### Paused chats
 
 `pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
 nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
-a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
-see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+a message or taps Resume. A paused main agent is on hold: its subagents pause with it, marked by
+`pausedBy`. See [pause.md](pause.md). The message queue is described under [Relationships](#relationships)
 and [The queue track](#the-queue-track).
 
 ## Relationships
@@ -215,6 +278,7 @@ Any sender picks `queue`, `steer`, or `interrupt` with `activeTurnBehavior`. Age
 - **`interrupt`** is dispatched at admission the same way, replacing the running turn and carrying earlier non-human-queued messages ahead of it.
 - **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) runs immediately by itself and does **not** sweep queued messages. Queued messages stay intact in the queue track and dispatch once the turn settles, unless the queue is behind a staged provider switch (where the switch queues behind items meant for the current provider). When a non-command, non-resume direct human prompt succeeds on a held queue (after Stop or a refused start), it reopens the held queue so remaining queued items resume after the turn ends.
 - **Stop** (the stop button, Escape, `cancel_agent`, a Hub interrupt) starts nothing. Messages admitted before the Stop are held, not dropped, including an interrupt whose turn had not started yet. Held items wait until reopened by a direct non-command prompt, a newly admitted message, or explicit Send now (`promote`). A queue step or dispatch decided before the Stop is void, and the queue is held again when the message that reopened it is withdrawn. A replacing prompt, a reload, and a rewind are not a Stop. Neither is `cancel_agent` on a recipient with no running or starting turn: it stops nothing, reports that it canceled no run, and a queued message keeps its quiet window.
+- **A compaction** makes every prompt above wait, a person's direct prompt included; see [Compaction](#compaction).
 
 The queued receipt carries the applied behavior and guidance text for the sender. The text comes from two facts known at admission: whether the recipient has a running turn, and whether its provider can steer (`AgentManager.canSteer`, which is true when the session offers `steerActiveTurn`). It does not wait for the outcome. Guidance for a message queued behind a running turn tells the sender to send a short `steer` or `interrupt` follow-up instead of resending, because an agent follow-up carries earlier agent-queued messages ahead of it. On non-steering providers, queued `steer` reports as `queue` and notes that `steer` waits until the turn ends. The MCP tool, the WebSocket `send_agent_message_response`, the CLI, and the connected-host path all relay this one text.
 
@@ -241,15 +305,21 @@ labels. An empty message is refused, and a recipient holds at most 100 messages.
 A message is marked `dispatching` before the provider can receive it and removed when the provider
 admits it. A dispatch that fails transiently (busy/non-steering turn, run-start timeout, mode/RPC
 error, or rejected start) returns the batch to the queue rather than deleting it; non-busy failures
-also hold the queue until the next prompt reopens it. Only pre-dispatch unresolvable payloads (such
-as missing local attachments) or rejected out-of-band commands are discarded so they do not block later messages.
+also hold the queue until the next prompt reopens it. A recipient that cannot wake up is such a
+failure: the chat gets an error notification, and the agents whose steers and interrupts wait get
+one notice per message. They get the same notice when a steer or interrupt has started no turn on an
+idle recipient after a minute, and the daemon log then names the step the wake-up is in. Only
+pre-dispatch unresolvable payloads (such
+as missing local attachments) or out-of-band commands that a running turn's provider rejected are
+discarded so they do not block later messages.
 
 Shutdown does not send the queue. It waits only for dispatches already in flight, and everything
 else stays saved, held messages included. Closing an idle runtime keeps the queue. Archiving or
 deleting the agent clears it.
 
 Bootstrap restores queues before restart recovery resumes agents, and before agent subscriptions,
-change-request watches, and ingress start. A held queue stays held. Other queues are sent, after the
+change-request watches, and ingress start. A held queue stays held, and so does that of a chat
+[a second crash](#daemon-restart-recovery) left stopped. Other queues are sent, after the
 resume prompt for an agent that restart recovery resumes. A crash can leave a message marked
 `dispatching`, so the daemon looks for it in the recipient's history: a message found there is
 removed, and one not found, or whose history cannot be read, is sent again.
@@ -477,7 +547,9 @@ Each recovered agent runs the provider's native unarchive hook before interactiv
 history hydration.
 
 Agents unarchive another agent with the `unarchive_agent` tool; `paseo agent unarchive` and the
-`agent.unarchive.request` RPC do the same. Unlike the app's Unarchive it starts no turn and loads
+`agent.unarchive.request` RPC do the same. The subagents that archive took along come back too:
+the cascade gives them the parent's exact `archivedAt`, so one archived on its own keeps another
+time and stays archived. Unlike the app's Unarchive it starts no turn and loads
 no runtime: it runs the native unarchive hook, clears `archivedAt`, and publishes the stored record
 so the agent reappears in every client's lists. It restores the agent's archived workspace first
 when the workspace directory exists. When the directory is gone it leaves the workspace archived,
@@ -549,7 +621,7 @@ These are two distinct concepts that used to be conflated:
 | **Tab** (workspace layout) | Per-client | User opens/closes a view   |
 | **Archive** (lifecycle)    | Global     | Explicit lifecycle gesture |
 
-Closing a tab on a **root agent** still archives — the tab is the agent's home, so closing it means "I'm done with this agent." A confirm dialog protects against archiving a running agent by accident.
+Closing a tab on a **root agent** still archives — the tab is the agent's home, so closing it means "I'm done with this agent." The tab's menu says **Archive chat** there and **Close** on every other tab. A confirm dialog names the agents and background jobs that stop, subagents included; `/exit`, `/clear` and bulk close ask the same question (`packages/app/src/workspace/archive-impact.ts`).
 
 Closing a tab on a **subagent** (any agent with `parentAgentId`) is **layout-only**. The app clears the current client's open-tab label before removing the tab. Another client's open tab remains protected. The agent stays unarchived and stays in its parent's track, so a later parent archive cascades to it when no client still has it open. The user can re-open the tab from the track at any time. Single and bulk tab close apply the same policy.
 
@@ -702,8 +774,9 @@ Rows take these commands:
 
 - **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not cancel the turn).
 - **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
-  draft with its text and attachments, and stages the row's provider switch again. If the host
-  already started sending the row, the draft stays as it is.
+  draft with its text and attachments, and stages the row's provider switch again. The queue holds
+  files ahead of images, so the app puts them back in the order their `[Image #1]` and `[File #2]`
+  tokens number them. If the host already started sending the row, the draft stays as it is.
 - **Cancel** withdraws the row.
 
 A message you send directly (`steer` or `interrupt`) runs right away without sweeping the queue track;
@@ -770,7 +843,7 @@ Archived Paseo subagents disappear from the track, by design. To remove one from
 
 The **Archive finished** row at the foot of the panel covers every finished row. It archives idle or errored managed Paseo subagents one at a time, and hides completed, failed, or canceled provider-owned rows in the current app session. Native sessions and timelines are untouched. Running and initializing children remain in the track. If a hidden provider child starts running again, the app brings it back to the track.
 
-To keep the agent alive but remove it from the parent's track, use **detach**. The daemon clears the relationship lifecycle labels, emits the normal agent update, and every client reclassifies the agent from subagent to root/sibling from that updated snapshot.
+To keep the agent alive but remove it from the parent's track, use **detach**. The daemon clears the relationship lifecycle labels, emits the normal agent update, and every client reclassifies the agent from subagent to root/sibling from that updated snapshot. The user stays in the parent chat; a toast offers to open the detached one.
 
 ## Why this shape
 
@@ -796,13 +869,8 @@ Closing a subagent's tab on one client doesn't affect other clients' layouts. Th
 
 ## Storage
 
-```
-$PASEO_HOME/agents/{cwd-with-dashes}/{agent-id}.json
-```
-
-`{cwd-with-dashes}` is derived from the agent's filesystem `cwd`. It is not the workspace id; agent storage stays cwd-keyed while workspace identity is the opaque workspace id.
-
-Each agent is a single JSON file. Fields relevant to this doc:
+Each agent is one record in the daemon database, keyed by agent id. See
+[data-model.md](data-model.md#1-agent-record). Fields relevant to this doc:
 
 | Field                                        | Type          | Meaning                                                                            |
 | -------------------------------------------- | ------------- | ---------------------------------------------------------------------------------- |
