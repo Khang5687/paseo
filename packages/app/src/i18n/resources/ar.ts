@@ -4548,6 +4548,7 @@ export const ar: TranslationResources = {
     push: {
       open: "فتح",
       pause: "أوقفه مؤقتًا",
+      hold: "تأجيل",
     },
     mute: {
       label: "كتم تنبيه الإنفاق",

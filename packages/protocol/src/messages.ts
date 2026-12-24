@@ -7999,7 +7999,8 @@ export const AgentAttentionRequiredMessageSchema = z.object({
         title: z.string(),
         body: z.string(),
         // COMPAT(spend): fork. The notification's action buttons, e.g. "spend_warning" (Open,
-        // Pause it). Absent = a plain notification.
+        // Pause it) and "spend_warning_main" (Open, Put on hold). Absent, or one the app does not
+        // know = a plain notification.
         categoryId: z.string().optional(),
         data: z.object({
           serverId: z.string(),

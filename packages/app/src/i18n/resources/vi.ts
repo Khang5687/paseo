@@ -4363,6 +4363,7 @@ export const vi: TranslationResources = {
     push: {
       open: "Mở",
       pause: "Tạm dừng",
+      hold: "Tạm hoãn",
     },
     mute: {
       label: "Tắt cảnh báo chi phí",

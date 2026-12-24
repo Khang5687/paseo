@@ -54,10 +54,13 @@ is saved in `spend.json`, so a restart does not fire it again. A snoozed project
 is the off switch.
 
 The push reads `<chat>: $6.20 in 1 hour`, body `<project> › <chat> · about $1 a turn`, category
-`spend_warning`. It follows the same delivery rule as other attention events: a push when no client
-is active, an in-app notification otherwise. Its native buttons are Open and Pause it
+`spend_warning`, or `spend_warning_main` for a main agent. It follows the same delivery rule as other
+attention events: a push when no client is active, an in-app notification otherwise. Its native
+buttons are Open and Pause it, which reads Put on hold for a main agent
 (`packages/app/src/notification-open/source.native.ts`); both bring the app forward, since the pause
-needs the host connection.
+needs the host connection. The phone fixes a category's button words when the app registers it, so
+the two words need two categories. An app from before `spend_warning_main` shows a main agent's
+warning without buttons.
 
 ## Pause
 

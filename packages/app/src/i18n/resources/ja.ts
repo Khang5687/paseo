@@ -4365,6 +4365,7 @@ export const ja: TranslationResources = {
     push: {
       open: "開く",
       pause: "一時停止",
+      hold: "保留にする",
     },
     mute: {
       label: "支出警告をミュート",
