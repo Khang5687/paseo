@@ -927,8 +927,13 @@ async function session(variant, count) {
   }
   if (process.env.LABEL.includes("whenback")) {
     // Back to a kept or saved chat, tapped at set moments after the chat with the changed files opened.
-    const back = chats[5];
-    await ask("go", { serverId, workspaceId: back.workspaceId });
+    // The list builds only the rows on screen, so the chat to go back to is one of those.
+    await drawer();
+    const known = new Set(chats.map((chat) => chat.workspaceId));
+    const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+    const back = { workspaceId: rows.filter((id) => known.has(id) && id !== home.workspaceId)[2] };
+    if (!back.workspaceId) throw new Error(`no row to go back to among ${rows.length}`);
+    await ask("press", opening(back.workspaceId));
     await sleep(6000);
     for (let delay = 0; delay <= 4000; delay += 400)
       for (let time = 0; time < 2; time += 1)
@@ -941,7 +946,8 @@ async function session(variant, count) {
             ...opening(back.workspaceId),
             until: deck(back.workspaceId),
           });
-          await sleep(1500);
+          // The chat he went back to has settled, whatever the tap started.
+          await sleep(3500);
         });
     return;
   }
