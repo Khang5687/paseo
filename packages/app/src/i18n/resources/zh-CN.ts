@@ -3312,6 +3312,8 @@ export const zhCN: TranslationResources = {
     heldLine: "{{labels}} 已搁置",
     heldLineReason: "{{labels}} 已搁置：{{reason}}",
     heldTag: "已搁置",
+    askedIn: "已在 {{chat}} 中提问",
+    askedInAnotherChat: "已在另一个聊天中提问",
     heldPill_one: "{{count}} 个已搁置",
     heldPill_other: "{{count}} 个已搁置",
     heldPanelTitle: "已搁置的问题",

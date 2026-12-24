@@ -1331,6 +1331,18 @@ export const AgentOpenQuestionSchema = z.object({
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
 
+/** A ❓ question this chat asked while another chat on the host had it open (docs/questions.md). */
+export const AgentElsewhereQuestionSchema = z.object({
+  label: z.string(),
+  /** The ❓ line as the reply wrote it; empty when there is no line to mark. */
+  line: z.string(),
+  /** The chat that has the question open. */
+  agentId: z.string(),
+  title: z.string(),
+});
+
+export type AgentElsewhereQuestion = z.infer<typeof AgentElsewhereQuestionSchema>;
+
 /**
  * A numbered command the agent gave the owner: a `C19: what it does` line with the command in a
  * fenced block right under it (or inline in backticks).
@@ -1474,6 +1486,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(openQuestions): added in v0.17.x (fork), remove gate after 2027-11-27. Questions from
   // the agent's replies that no user message has answered yet, oldest first. Absent when none.
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  // COMPAT(elsewhereQuestions): fork, added 2026-12-24. Questions this chat asked that another chat
+  // had open, so they did not open here. Absent on older daemons and when there are none.
+  elsewhereQuestions: z.array(AgentElsewhereQuestionSchema).optional(),
   // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. The owner's own to-dos from the
   // `Left to do` section of the agent's newest reply that has one. Absent when none.
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),

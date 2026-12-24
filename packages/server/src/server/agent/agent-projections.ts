@@ -171,6 +171,7 @@ export function toStoredAgentRecord(
     ...(agent.background ? { background: true } : {}),
     owner: agent.owner,
     ...projectOpenQuestions(agent.openQuestions),
+    ...(agent.elsewhereQuestions?.length ? { elsewhereQuestions: agent.elsewhereQuestions } : {}),
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...projectRunResults(agent.runResults),
@@ -245,6 +246,7 @@ export function toAgentPayload(
     ...projectChatPause(agent),
     ...projectHiddenChat(agent),
     ...projectOpenQuestions(agent.openQuestions),
+    ...projectElsewhereQuestions(agent.elsewhereQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...projectRunResults(agent.runResults),
     ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
@@ -525,6 +527,7 @@ function buildStoredAgentPayload(
     ...projectChatPause(record),
     ...projectHiddenChat(record),
     ...projectOpenQuestions(record.openQuestions),
+    ...projectElsewhereQuestions(record.elsewhereQuestions),
     ...projectOwnerTodos(record.ownerTodos),
     ...projectRunResults(record.runResults),
     metadata: record.metadata,
@@ -562,6 +565,22 @@ function projectOpenQuestions(
   questions: AgentSnapshotPayload["openQuestions"],
 ): Pick<AgentSnapshotPayload, "openQuestions"> {
   return questions?.length ? { openQuestions: questions } : {};
+}
+
+// Clients get the mark only; the waiting copy stays on the daemon.
+function projectElsewhereQuestions(
+  entries: AgentSnapshotPayload["elsewhereQuestions"],
+): Pick<AgentSnapshotPayload, "elsewhereQuestions"> {
+  return entries?.length
+    ? {
+        elsewhereQuestions: entries.map(({ label, line, agentId, title }) => ({
+          label,
+          line,
+          agentId,
+          title,
+        })),
+      }
+    : {};
 }
 
 function projectOwnerTodos(

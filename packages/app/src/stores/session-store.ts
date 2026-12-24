@@ -44,6 +44,7 @@ import type {
   ServerInfoStatusPayload,
   ProjectPlacementPayload,
   AgentOpenQuestion,
+  AgentElsewhereQuestion,
   AgentOwnerTodo,
   AgentTodoRunResult,
   ServerCapabilities,
@@ -131,6 +132,8 @@ export interface Agent {
   projectPlacement?: ProjectPlacementPayload | null;
   /** ❓ questions from the agent's replies that no user message has answered yet. */
   openQuestions?: AgentOpenQuestion[];
+  /** ❓ questions this chat asked that another chat has open (docs/questions.md). */
+  elsewhereQuestions?: AgentElsewhereQuestion[];
   /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
   ownerTodos?: AgentOwnerTodo[];
   /** Finished to-do Runs waiting in the composer for the owner's next message (docs/owner-todos.md). */

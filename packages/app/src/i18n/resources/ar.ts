@@ -3421,6 +3421,8 @@ export const ar: TranslationResources = {
     heldLine: "{{labels}} مؤجلة",
     heldLineReason: "{{labels}} مؤجلة: {{reason}}",
     heldTag: "مؤجل",
+    askedIn: "طُرح في {{chat}}",
+    askedInAnotherChat: "طُرح في محادثة أخرى",
     heldPill_one: "{{count}} مؤجل",
     heldPill_other: "{{count}} مؤجلة",
     heldPill_zero: "لا مؤجل ({{count}})",

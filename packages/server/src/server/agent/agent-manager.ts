@@ -131,6 +131,17 @@ import {
 } from "./option-controls.js";
 import { replyAwaitsAnswer } from "./awaiting-answer.js";
 import {
+  askedQuestionLines,
+  handOver,
+  isSameQuestion,
+  loadQuestionProjects,
+  movedQuestionLines,
+  pickHeir,
+  settleElsewhere,
+  type ElsewhereQuestion,
+  type QuestionState,
+} from "./question-elsewhere.js";
+import {
   answerTextQuestions,
   applyChatQuestions,
   closeLabelledQuestions,
@@ -314,6 +325,29 @@ function questionSteps(message: ChatMessage, now: string): QuestionChatStep[] {
   }
   const words = ownerWords(message.text);
   return words === null ? [] : [{ kind: "owner", text: words }];
+}
+
+interface QuestionChat {
+  id: string;
+  cwd: string;
+  title: string;
+  open: AgentOpenQuestion[];
+  elsewhere: ElsewhereQuestion[];
+  // On hold (docs/pause.md): it asks the owner for nothing, so it keeps no question.
+  onHold: boolean;
+}
+
+function assignQuestions(
+  agent: Pick<ManagedAgent, "openQuestions" | "elsewhereQuestions">,
+  state: QuestionState,
+): void {
+  agent.openQuestions = state.open.length > 0 ? state.open : undefined;
+  agent.elsewhereQuestions = state.elsewhere.length > 0 ? state.elsewhere : undefined;
+}
+
+// The ❓ lines whose question another chat still has open.
+function linesAskedElsewhere(entries: readonly ElsewhereQuestion[] | undefined): Set<string> {
+  return new Set(entries?.flatMap((entry) => (entry.waiting ? [entry.line] : [])));
 }
 
 type TimeoutResult = "completed" | "timed_out";
@@ -507,6 +541,8 @@ interface ResumeAgentOptions {
   /** Fork (docs/hidden-chats.md): a new agent made from a hidden chat starts hidden. */
   hiddenFromAgents?: boolean;
   openQuestions?: AgentOpenQuestion[];
+  /** Questions this chat asked that another chat has open (question-elsewhere.ts). */
+  elsewhereQuestions?: ElsewhereQuestion[];
   ownerTodos?: AgentOwnerTodo[];
   ownerTodosDone?: string[];
   runResults?: AgentTodoRunResult[];
@@ -1279,6 +1315,8 @@ interface ManagedAgentBase {
    * (see text-questions.ts). Persisted with the record; absent means none.
    */
   openQuestions?: AgentOpenQuestion[];
+  /** Questions this chat asked that another chat has open (question-elsewhere.ts). */
+  elsewhereQuestions?: ElsewhereQuestion[];
   /**
    * The owner's own to-dos from the `Left to do` section of the agent's newest reply that has one
    * (see owner-todos.ts). Persisted with the record; absent means none.
@@ -1766,6 +1804,7 @@ type ChatMarks = Pick<
   | "pausedAt"
   | "pausedBy"
   | "openQuestions"
+  | "elsewhereQuestions"
   | "ownerTodos"
   | "ownerTodosDone"
   | "runResults"
@@ -1783,6 +1822,7 @@ function chatMarks(chat: ChatMarks): ChatMarks {
     pausedAt: chat.pausedAt,
     pausedBy: chat.pausedBy,
     openQuestions: chat.openQuestions,
+    elsewhereQuestions: chat.elsewhereQuestions,
     ownerTodos: chat.ownerTodos,
     ownerTodosDone: chat.ownerTodosDone,
     runResults: chat.runResults,
@@ -1956,6 +1996,8 @@ export class AgentManager {
   // Per agent, where the next finished turn starts reading replies: each settle chains on the one
   // before and hands on the timeline head it read through.
   private readonly replyReadThrough = new Map<string, Promise<ReplyCursor | null>>();
+  // The queue of question claims (inQuestionTurn).
+  private questionTurns: Promise<unknown> = Promise.resolve();
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -5409,6 +5451,7 @@ export class AgentManager {
     });
     await this.requireRegistry().upsert(archivedRecord);
     if (!record.archivedAt && !record.internal) {
+      await this.releaseQuestions(record.id, record.openQuestions);
       this.pluginLifecycle?.emit(
         "agent.archive.after",
         {
@@ -5947,9 +5990,13 @@ export class AgentManager {
     if (agent) {
       const pause = change(agent);
       if (!pause) return false;
+      const wasHeld = Boolean(agent.pausedBy);
       agent.pausedAt = pause.pausedAt;
       agent.pausedBy = pause.pausedBy;
       await this.persistAndEmitState(agent);
+      if (wasHeld !== Boolean(agent.pausedBy)) {
+        await this.moveQuestionsForHold(agentId, agent.openQuestions, !wasHeld);
+      }
       return true;
     }
     const registry = this.requireRegistry();
@@ -5965,6 +6012,9 @@ export class AgentManager {
     };
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentUpdated(nextRecord);
+    if (Boolean(record.pausedBy) !== Boolean(nextRecord.pausedBy)) {
+      await this.moveQuestionsForHold(agentId, nextRecord.openQuestions, !record.pausedBy);
+    }
     return true;
   }
 
@@ -6468,7 +6518,11 @@ export class AgentManager {
       }
       liveAgent.attention =
         attentionReason === "finished"
-          ? this.finishedAttention(lastReply)
+          ? this.finishedAttention(
+              lastReply,
+              new Date(),
+              linesAskedElsewhere(liveAgent.elsewhereQuestions),
+            )
           : { requiresAttention: true, attentionReason, attentionTimestamp: new Date() };
       await this.persistAndEmitState(liveAgent);
       return;
@@ -6594,7 +6648,11 @@ export class AgentManager {
         archivedAt: null,
         updatedAt: new Date().toISOString(),
       };
-      await registry.upsert(nextRecord);
+      // In one turn with the look at the other chats, so none opens them in between.
+      await this.inQuestionTurn(async () => {
+        nextRecord = await this.withoutQuestionsOpenElsewhere(nextRecord);
+        await registry.upsert(nextRecord);
+      });
     } catch (error) {
       if (closedAgent) {
         this.emitState(closedAgent, { persist: "changes" });
@@ -8694,7 +8752,7 @@ export class AgentManager {
   }
 
   async notifyAgentRemoved(
-    agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal" | "title">,
+    agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal" | "title" | "openQuestions">,
     context?: {
       wasActive?: boolean;
       hasQueuedMessageFrom?: (subscriberAgentId: string) => boolean;
@@ -8712,6 +8770,7 @@ export class AgentManager {
         ? { hasQueuedMessageFrom: context.hasQueuedMessageFrom }
         : {}),
     });
+    await this.releaseQuestions(agent.id, agent.openQuestions);
     const callback = this.onAgentRemoved;
     if (!callback) return;
     try {
@@ -9031,6 +9090,7 @@ export class AgentManager {
       hiddenFromAgents?: boolean;
       ownerDrafts?: AgentOwnerDraft[];
       openQuestions?: AgentOpenQuestion[];
+      elsewhereQuestions?: ElsewhereQuestion[];
       ownerTodos?: AgentOwnerTodo[];
       ownerTodosDone?: string[];
       runResults?: AgentTodoRunResult[];
@@ -9369,6 +9429,7 @@ export class AgentManager {
           hiddenFromAgents?: boolean;
           ownerDrafts?: AgentOwnerDraft[];
           openQuestions?: AgentOpenQuestion[];
+          elsewhereQuestions?: ElsewhereQuestion[];
           ownerTodos?: AgentOwnerTodo[];
           ownerTodosDone?: string[];
           runResults?: AgentTodoRunResult[];
@@ -9430,6 +9491,7 @@ export class AgentManager {
       hiddenFromAgents: options.hiddenFromAgents,
       ownerDrafts: options.ownerDrafts,
       openQuestions: options.openQuestions,
+      elsewhereQuestions: options.elsewhereQuestions,
       ownerTodos: options.ownerTodos,
       ownerTodosDone: options.ownerTodosDone,
       runResults: options.runResults,
@@ -11220,8 +11282,7 @@ export class AgentManager {
     if (replies.length > 0) {
       const now = new Date().toISOString();
       const steps = messages.flatMap((message) => questionSteps(message, now));
-      const open = applyChatQuestions(target.openQuestions ?? [], steps);
-      target.openQuestions = open.length > 0 ? open : undefined;
+      await this.settleQuestions(target, steps);
       for (const reply of replies) {
         const todos = await this.readOwnerTodos(target, scope, reply.text, now);
         if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
@@ -11230,14 +11291,274 @@ export class AgentManager {
     }
     const attention = target.attention;
     if (attention.requiresAttention && attention.attentionReason === "finished") {
-      const awaitingAnswer = replyAwaitsAnswer(lastReply);
+      const elsewhere = linesAskedElsewhere(target.elsewhereQuestions);
+      const awaitingAnswer = replyAwaitsAnswer(lastReply, elsewhere);
       if (awaitingAnswer !== Boolean(attention.awaitingAnswer)) {
-        target.attention = this.finishedAttention(lastReply, attention.attentionTimestamp);
+        target.attention = this.finishedAttention(
+          lastReply,
+          attention.attentionTimestamp,
+          elsewhere,
+        );
         changed = true;
       }
     }
     if (changed) this.emitState(target);
     return head;
+  }
+
+  /** Resolves once the replies of the agent's finished turns are read for questions. */
+  async whenRepliesSettled(agentId: string): Promise<void> {
+    await this.replyReadThrough.get(agentId);
+  }
+
+  // Questions are claimed one chat at a time, so two chats asking the same one at once make one box.
+  private inQuestionTurn<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.questionTurns.then(task);
+    this.questionTurns = result.catch(() => undefined);
+    return result;
+  }
+
+  // Every chat on this host that is not archived, with its questions: the live state of a loaded
+  // chat, else its record.
+  private async listQuestionChats(): Promise<QuestionChat[]> {
+    const records = this.registry ? await this.registry.listActive() : [];
+    return records
+      .filter((record) => !record.internal)
+      .map((record) => {
+        const live = this.agents.get(record.id);
+        const state = live ?? record;
+        return {
+          id: record.id,
+          cwd: record.cwd,
+          title: record.title ?? live?.config.title ?? "",
+          open: state.openQuestions ?? [],
+          elsewhere: state.elsewhereQuestions ?? [],
+          onHold: Boolean(state.pausedBy),
+        };
+      });
+  }
+
+  // The other chats that have these labels open, by label (question-elsewhere.ts).
+  private async findQuestionKeepers(
+    asker: { id: string; cwd: string },
+    labels: readonly string[],
+  ): Promise<Map<string, { agentId: string; title: string }>> {
+    const keepers = new Map<string, { agentId: string; title: string }>();
+    if (labels.length === 0) return keepers;
+    const chats = await this.listQuestionChats();
+    const projectOf = await loadQuestionProjects();
+    for (const label of labels) {
+      for (const chat of chats) {
+        if (
+          chat.id === asker.id ||
+          chat.onHold ||
+          !chat.open.some((question) => question.label === label)
+        ) {
+          continue;
+        }
+        if (isSameQuestion(await projectOf(asker, label), await projectOf(chat, label))) {
+          keepers.set(label, { agentId: chat.id, title: chat.title });
+          break;
+        }
+      }
+    }
+    return keepers;
+  }
+
+  // Applies a stretch of chat to the agent's questions. A question another chat has open does not
+  // open here, and one this chat moves away opens where it was asked meanwhile.
+  private async settleQuestions(agent: ManagedAgent, steps: QuestionChatStep[]): Promise<void> {
+    await this.inQuestionTurn(async () => {
+      let keepers = new Map<string, { agentId: string; title: string }>();
+      if (!agent.internal) {
+        const had = new Set(agent.openQuestions?.map((question) => question.id));
+        const asked = [...askedQuestionLines(steps).keys()].filter((label) => !had.has(label));
+        try {
+          keepers = await this.findQuestionKeepers(agent, asked);
+        } catch (err) {
+          // A double box is better than a question that opens nowhere.
+          this.logger.warn({ err, agentId: agent.id }, "agent.questions.keeper_read_failed");
+        }
+      }
+      // Read after the await, so an answer that came in meanwhile stands.
+      const before = agent.openQuestions ?? [];
+      const settled = settleElsewhere({
+        before,
+        after: applyChatQuestions(before, steps),
+        elsewhere: agent.elsewhereQuestions ?? [],
+        steps,
+        keepers,
+      });
+      assignQuestions(agent, settled);
+      const moved = movedQuestionLines(steps);
+      const gone = before
+        .flatMap((question) => question.label ?? [])
+        .filter((label) => !settled.open.some((question) => question.label === label));
+      for (const label of gone) {
+        const line = moved.get(label);
+        if (line) await this.handQuestionOver(agent.id, label, line);
+        else if (!agent.pausedBy) await this.closeOnHeldChats(agent, label);
+      }
+    });
+  }
+
+  // Answered or dropped in a chat that stood in for one on hold: the held copy closes too, or
+  // Resume would ask the owner again.
+  private async closeOnHeldChats(
+    closer: { id: string; cwd: string },
+    label: string,
+  ): Promise<void> {
+    const held = (await this.listQuestionChats()).filter(
+      (chat) => chat.onHold && chat.id !== closer.id,
+    );
+    if (held.length === 0) return;
+    const projectOf = await loadQuestionProjects();
+    for (const chat of held) {
+      const open = chat.open.filter((question) => question.label !== label);
+      if (open.length === chat.open.length) continue;
+      if (!isSameQuestion(await projectOf(closer, label), await projectOf(chat, label))) continue;
+      await this.storeQuestions(chat.id, { open, elsewhere: chat.elsewhere });
+    }
+  }
+
+  // A chat went on hold: a question another chat asked meanwhile opens there. Or it came back: of
+  // two boxes for one question, the chat that asked first keeps its own.
+  private async moveQuestionsForHold(
+    agentId: string,
+    questions: readonly AgentOpenQuestion[] | undefined,
+    onHold: boolean,
+  ): Promise<void> {
+    if (onHold) {
+      await this.releaseQuestions(agentId, questions);
+      return;
+    }
+    const labels = (questions ?? []).flatMap((question) => question.label ?? []);
+    if (labels.length === 0) return;
+    await this.inQuestionTurn(async () => {
+      for (const label of labels) await this.keepFirstAsked(agentId, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId }, "agent.questions.close_double_failed");
+    });
+  }
+
+  private async keepFirstAsked(resumedId: string, label: string): Promise<void> {
+    const chats = await this.listQuestionChats();
+    const resumed = chats.find((chat) => chat.id === resumedId);
+    if (!resumed) return;
+    const projectOf = await loadQuestionProjects();
+    const project = await projectOf(resumed, label);
+    const holders: { chat: QuestionChat; question: AgentOpenQuestion }[] = [];
+    for (const chat of chats) {
+      if (chat.onHold && chat !== resumed) continue;
+      const question = chat.open.find((open) => open.label === label);
+      if (!question) continue;
+      if (chat !== resumed && !isSameQuestion(project, await projectOf(chat, label))) continue;
+      holders.push({ chat, question });
+    }
+    const [first, ...others] = holders.sort((a, b) =>
+      a.question.askedAt.localeCompare(b.question.askedAt),
+    );
+    for (const { chat, question } of others) {
+      const settled = settleElsewhere({
+        before: chat.open.filter((open) => open !== question),
+        after: chat.open,
+        elsewhere: chat.elsewhere,
+        steps: [],
+        keepers: new Map([[label, { agentId: first.chat.id, title: first.chat.title }]]),
+      });
+      const reply = await this.getLastAssistantMessage(chat.id);
+      const line = askedQuestionLines([
+        { kind: "reply", text: reply ?? "", at: question.askedAt },
+      ]).get(label);
+      await this.storeQuestions(chat.id, {
+        open: settled.open,
+        elsewhere: settled.elsewhere.map((entry) =>
+          entry.label === label && !entry.line
+            ? Object.assign({}, entry, { line: line ?? "" })
+            : entry,
+        ),
+      });
+      // Marks that named this chat now name the one that keeps the box.
+      for (const other of chats) {
+        if (other === chat || other === first.chat) continue;
+        const next = handOver(other, chat.id, label, {
+          id: first.chat.id,
+          title: first.chat.title,
+          question: first.question,
+        });
+        if (next) await this.storeQuestions(other.id, next);
+      }
+    }
+  }
+
+  // The chat is gone without an answer: each of its questions opens where it was asked meanwhile.
+  private async releaseQuestions(
+    agentId: string,
+    questions: readonly AgentOpenQuestion[] | undefined,
+  ): Promise<void> {
+    const labels = (questions ?? []).flatMap((question) => question.label ?? []);
+    if (labels.length === 0) return;
+    await this.inQuestionTurn(async () => {
+      for (const label of labels) await this.handQuestionOver(agentId, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId }, "agent.questions.hand_over_failed");
+    });
+  }
+
+  private async handQuestionOver(from: string, label: string, moveLine?: string): Promise<void> {
+    const chats = await this.listQuestionChats();
+    // A chat on hold gets it only when no other waits.
+    const awake = chats.filter((chat) => !chat.onHold);
+    const picked = pickHeir(awake, from, label, moveLine) ?? pickHeir(chats, from, label, moveLine);
+    if (!picked) return;
+    const title = chats.find((chat) => chat.id === picked.id)?.title ?? "";
+    const heir = { ...picked, title };
+    for (const chat of chats) {
+      const next = chat.id === from ? null : handOver(chat, from, label, heir);
+      if (next) await this.storeQuestions(chat.id, next);
+    }
+  }
+
+  private async storeQuestions(agentId: string, state: QuestionState): Promise<void> {
+    const live = this.agents.get(agentId);
+    if (live) {
+      assignQuestions(live, state);
+      await this.persistAndEmitState(live);
+      return;
+    }
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || record.archivedAt) return;
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      openQuestions: state.open.length > 0 ? state.open : undefined,
+      elsewhereQuestions: state.elsewhere.length > 0 ? state.elsewhere : undefined,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentUpdated(nextRecord);
+  }
+
+  // An unarchived chat brings its questions back; those another chat opened since stay there.
+  private async withoutQuestionsOpenElsewhere(
+    record: StoredAgentRecord,
+  ): Promise<StoredAgentRecord> {
+    const open = record.openQuestions;
+    if (!open?.length || record.internal) return record;
+    const labels = open.flatMap((question) => question.label ?? []);
+    const keepers = await this.findQuestionKeepers(record, labels);
+    if (keepers.size === 0) return record;
+    const settled = settleElsewhere({
+      before: [],
+      after: open,
+      elsewhere: record.elsewhereQuestions ?? [],
+      steps: [],
+      keepers,
+    });
+    return {
+      ...record,
+      openQuestions: settled.open.length > 0 ? settled.open : undefined,
+      elsewhereQuestions: settled.elsewhere,
+    };
   }
 
   // Null when the reply has no `Left to do` section or an older reply could not be read.
@@ -11267,7 +11588,17 @@ export class AgentManager {
     const words = ownerWords(text);
     if (words === null) return;
     const open = answerTextQuestions(agent.openQuestions, words);
+    const answered = agent.openQuestions.flatMap((question) =>
+      question.label && !open.some((left) => left.id === question.id) ? question.label : [],
+    );
     agent.openQuestions = open.length > 0 ? open : undefined;
+    if (answered.length === 0 || agent.pausedBy) return;
+    const closed = this.inQuestionTurn(async () => {
+      for (const label of answered) await this.closeOnHeldChats(agent, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId: agent.id }, "agent.questions.close_held_failed");
+    });
+    this.trackBackgroundTask(closed);
   }
 
   // The failed state is only shown while error attention is unread, so every new failure raises
@@ -11295,12 +11626,13 @@ export class AgentManager {
   private finishedAttention(
     lastReply: string | null,
     attentionTimestamp = new Date(),
+    askedElsewhere?: ReadonlySet<string>,
   ): AttentionState {
     return {
       requiresAttention: true,
       attentionReason: "finished",
       attentionTimestamp,
-      ...(replyAwaitsAnswer(lastReply) ? { awaitingAnswer: true } : {}),
+      ...(replyAwaitsAnswer(lastReply, askedElsewhere) ? { awaitingAnswer: true } : {}),
     };
   }
 

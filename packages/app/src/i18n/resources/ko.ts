@@ -3366,6 +3366,8 @@ export const ko: TranslationResources = {
     heldLine: "{{labels}} 보류 중",
     heldLineReason: "{{labels}} 보류 중: {{reason}}",
     heldTag: "보류 중",
+    askedIn: "{{chat}}에서 질문함",
+    askedInAnotherChat: "다른 채팅에서 질문함",
     heldPill_one: "보류 {{count}}개",
     heldPill_other: "보류 {{count}}개",
     heldPanelTitle: "보류 중인 질문",

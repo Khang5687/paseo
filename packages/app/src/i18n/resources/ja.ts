@@ -3371,6 +3371,8 @@ export const ja: TranslationResources = {
     heldLine: "{{labels}} は保留中",
     heldLineReason: "{{labels}} は保留中: {{reason}}",
     heldTag: "保留中",
+    askedIn: "{{chat}} で質問済み",
+    askedInAnotherChat: "別のチャットで質問済み",
     heldPill_one: "保留中 {{count}} 件",
     heldPill_other: "保留中 {{count}} 件",
     heldPanelTitle: "保留中の質問",

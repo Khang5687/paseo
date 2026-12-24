@@ -3374,6 +3374,8 @@ export const vi: TranslationResources = {
     heldLine: "{{labels}} đang tạm hoãn",
     heldLineReason: "{{labels}} đang tạm hoãn: {{reason}}",
     heldTag: "tạm hoãn",
+    askedIn: "Đã hỏi trong {{chat}}",
+    askedInAnotherChat: "Đã hỏi trong cuộc trò chuyện khác",
     heldPill_one: "{{count}} tạm hoãn",
     heldPill_other: "{{count}} tạm hoãn",
     heldPanelTitle: "Câu hỏi tạm hoãn",

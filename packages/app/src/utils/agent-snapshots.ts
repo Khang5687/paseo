@@ -117,9 +117,13 @@ export function projectHiddenChat(
 /** What the daemon reads out of the agent's replies and its to-do list. */
 export function projectReplyLists(
   agent: Agent,
-): Pick<AgentSnapshotPayload, "openQuestions" | "ownerTodos" | "runResults" | "todoProgress"> {
+): Pick<
+  AgentSnapshotPayload,
+  "openQuestions" | "elsewhereQuestions" | "ownerTodos" | "runResults" | "todoProgress"
+> {
   return {
     ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.elsewhereQuestions?.length ? { elsewhereQuestions: agent.elsewhereQuestions } : {}),
     ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
     ...(agent.runResults?.length ? { runResults: agent.runResults } : {}),
     ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
@@ -192,6 +196,8 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     metadata: snapshot.metadata,
     // COMPAT(openQuestions): absent on daemons before ❓ question tracking.
     openQuestions: snapshot.openQuestions,
+    // COMPAT(elsewhereQuestions): fork; absent on older daemons.
+    elsewhereQuestions: snapshot.elsewhereQuestions,
     // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
     ownerTodos: snapshot.ownerTodos,
     // COMPAT(runResultChips): fork; absent on daemons without `features.runResultChips`.

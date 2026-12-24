@@ -3430,6 +3430,8 @@ export const ru: TranslationResources = {
     heldLine: "{{labels}} отложены",
     heldLineReason: "{{labels}} отложены: {{reason}}",
     heldTag: "отложен",
+    askedIn: "Задан в чате {{chat}}",
+    askedInAnotherChat: "Задан в другом чате",
     heldPill_one: "{{count}} отложен",
     heldPill_other: "Отложено: {{count}}",
     heldPill_few: "{{count}} отложено",

@@ -5973,8 +5973,18 @@ export class VoiceAssistantWebSocketServer {
     nowMs: number,
   ): Promise<AgentAttentionNotificationPayload> {
     const assistantMessage = await this.finishedAssistantMessage(params);
-    // Read from the reply itself: the agent's open questions are updated after this alert.
-    const [question] = parseTextQuestions(assistantMessage, new Date(nowMs).toISOString());
+    // A question another chat has open does not notify here; reading the replies settles that.
+    if (params.reason === "finished") await this.agentManager.whenRepliesSettled(params.agentId);
+    const elsewhere = new Set(
+      agent.elsewhereQuestions?.flatMap((entry) => (entry.waiting ? [entry.label] : [])),
+    );
+    // Read from the reply itself: an answered or withdrawn question still says what the turn asked.
+    const question = parseTextQuestions(assistantMessage, new Date(nowMs).toISOString()).find(
+      (asked) =>
+        !asked.label ||
+        !elsewhere.has(asked.label) ||
+        agent.openQuestions?.some((open) => open.id === asked.id),
+    );
     return buildAgentAttentionNotificationPayload({
       reason: params.reason,
       serverId: this.serverId,

@@ -75,6 +75,9 @@ function fullRecord(
         askedAt: "2026-01-02T00:00:00.000Z",
       },
     ],
+    elsewhereQuestions: [
+      { label: "Q2", line: "❓ Q2 - Port?", agentId: MAIN_ID, title: "Main chat" },
+    ],
     ownerTodos: [{ id: "todo-1", text: "Buy a disk", listedAt: "2026-01-02T00:00:00.000Z" }],
     ownerTodosDone: ["read the plan"],
     runResults: [
