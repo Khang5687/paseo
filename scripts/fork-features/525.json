@@ -13,7 +13,6 @@
     "packages/server/src/server/daemon-e2e/run-result-chips.e2e.test.ts"
   ],
   "e2e": [
-    "packages/app/e2e/browser/appearance-theme-picker.spec.ts",
     "packages/app/e2e/browser/control-board-commands.spec.ts",
     "packages/app/e2e/browser/control-board-wide.spec.ts",
     "packages/app/e2e/browser/control-board.spec.ts",

@@ -837,8 +837,8 @@ function SendKey({
 }): ReactElement {
   const { t } = useTranslation();
   const lit = answers > 0;
-  return (
-    <View style={[styles.sendGroup, phone ? styles.sendGroupPhone : null]}>
+  const keys = (
+    <>
       {lit ? (
         <PressHighlight
           onPress={openReview}
@@ -869,8 +869,11 @@ function SendKey({
         testID="board-send"
         accessibilityLabel={t("board.sendLabel", { answers, count: chats })}
       />
-    </View>
+    </>
   );
+  // Straight in the phone's bar: a growing group around a growing key measures as wide as the bar,
+  // and Android then keeps room for a second line that is not there.
+  return phone ? keys : <View style={styles.sendGroup}>{keys}</View>;
 }
 
 function ClockReadout({ style }: { style?: StyleProp<ViewStyle> }): ReactElement {
@@ -1733,6 +1736,7 @@ const styles = StyleSheet.create((theme) => ({
     alignSelf: "center",
   },
   topBarClock: {
+    alignSelf: "center",
     marginLeft: "auto",
   },
   phoneContent: {
@@ -1757,7 +1761,7 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     bottom: 0,
   },
-  // With big text SEND goes under New chat instead of off the screen.
+  // With big text SEND takes a line of its own instead of running off the screen.
   bottomBarKeys: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1796,7 +1800,7 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
   },
   sendPhone: {
-    flexGrow: 1,
+    flexGrow: 9999,
   },
   sendLow: {
     minWidth: 112,
@@ -1806,10 +1810,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "stretch",
     gap: 8,
-  },
-  sendGroupPhone: {
-    flexGrow: 9999,
-    maxWidth: "100%",
   },
   sendLegend: {
     justifyContent: "center",
