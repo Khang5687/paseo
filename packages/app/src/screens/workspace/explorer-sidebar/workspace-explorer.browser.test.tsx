@@ -72,8 +72,8 @@ function WorkspaceProviders({ children }: { children: ReactNode }) {
 }
 
 /** The Explorer on the inputs the shell gives it. */
-function ShellExplorer() {
-  const layoutTabs = useWorkspaceLayoutTabs(WORKSPACE.key);
+function ShellExplorer({ workspace = WORKSPACE }: { workspace?: typeof WORKSPACE }) {
+  const layoutTabs = useWorkspaceLayoutTabs(workspace.key);
   const { dockAction } = useWorkspaceExplorerControls();
   return (
     <WorkspaceExplorer
@@ -184,4 +184,44 @@ it("waits for the chat to appear before mounting the destination's closed Explor
   expect(dock()).toBeNull();
   await driver.reveal();
   await expect.poll(filesTab).not.toBeNull();
+});
+
+it("lets the closed Explorer of the workspace he leaves go only once the next one is on screen", async () => {
+  await resize(390);
+  const next = workspaceRef("srv-explorer", "ws-next");
+  openExplorerSidebarView({ isCompact: true, workspaceKey: WORKSPACE.key, view: "files" });
+  openExplorerSidebarView({ isCompact: true, workspaceKey: next.key, view: "files" });
+  usePanelStore.getState().showMobileAgent();
+  const driver = createSwitchDriver(next);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const show = (workspace: typeof WORKSPACE) =>
+    act(async () => {
+      root?.render(
+        <AppProviders>
+          <driver.Provider>
+            <WorkspaceProvider workspace={workspace}>
+              <WorkspaceScreenModelProvider model={createTestWorkspaceScreenModel(workspace)}>
+                <NewTabLauncherProvider value={LAUNCHER}>
+                  <ShellExplorer workspace={workspace} />
+                </NewTabLauncherProvider>
+              </WorkspaceScreenModelProvider>
+            </WorkspaceProvider>
+          </driver.Provider>
+        </AppProviders>,
+      );
+    });
+  await show(WORKSPACE);
+  await expect.poll(filesTab).not.toBeNull();
+  const left = dock();
+
+  await driver.begin();
+  await show(next);
+  expect(dock()).toBe(left);
+
+  await driver.reveal();
+  expect(left?.isConnected).toBe(false);
+  await expect.poll(filesTab).not.toBeNull();
+  expect(document.querySelectorAll('[data-testid="workspace-explorer-sidebar"]')).toHaveLength(1);
 });
