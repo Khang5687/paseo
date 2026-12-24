@@ -262,7 +262,7 @@ test("keeps what comes after the sign-in until told, then handles it in order", 
 
   wait.resolve();
   await wait.promise;
-  // Comes while the kept ones are still being handled.
+  // Comes right after the kept ones.
   answer("third");
   await Promise.all(all);
   expect(answered).toEqual(["first", "second", "third"]);
