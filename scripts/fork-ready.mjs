@@ -148,6 +148,8 @@ function main() {
     } else {
       mkdirSync(path.dirname(featurePath), { recursive: true });
       writeFileSync(featurePath, `${JSON.stringify(proposed, null, 2)}\n`);
+      // The commit hook checks the formatter's layout, which puts a short list on one line.
+      must(path.join(root, "node_modules/.bin/oxfmt"), [featureFile], { cwd: root });
       process.stdout.write(`Wrote ${featureFile} from the tests this branch touched. Check it.\n`);
     }
   }
