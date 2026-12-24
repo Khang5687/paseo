@@ -1239,17 +1239,19 @@ test.describe("Composer attachments", () => {
     await expectComposerVisible(page);
 
     upload.hold();
-    await attachFileFromMenu(page, TEST_JSON);
+    // The host numbers a file name it already has, and an earlier test uploads TEST_JSON.
+    const pendingJson = { ...TEST_JSON, name: "pending-upload.json" };
+    await attachFileFromMenu(page, pendingJson);
     await upload.waitForUpload();
 
     const pending = page.getByTestId("composer-pending-file-attachment");
-    await expect(pending).toContainText(TEST_JSON.name);
+    await expect(pending).toContainText(pendingJson.name);
     await expect(pending.getByRole("progressbar")).toBeVisible();
     await expect(page.getByTestId("composer-file-attachment-pill")).toHaveCount(0);
 
     upload.complete();
     await expect(pending).toHaveCount(0);
-    await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(TEST_JSON.name);
+    await expect(page.getByTestId("composer-file-attachment-pill")).toContainText(pendingJson.name);
     await expectComposerEditable(page);
   });
 
