@@ -130,6 +130,12 @@ DELETE FROM schema_versions WHERE module IN ('agents', 'workspaces');
 ALTER TABLE accounts ADD COLUMN kind TEXT NOT NULL DEFAULT 'user'
   CHECK (kind IN ('owner', 'user', 'service'));
 UPDATE accounts SET kind = CASE WHEN id = 'owner' THEN 'owner' WHEN service = 1 THEN 'service' ELSE 'user' END;
+-- The accounts the new build makes for its plugins. The old build lists them as people with owner
+-- rights, and one revoked there keeps its plugin off on the way forward, which makes them again.
+DELETE FROM accounts WHERE kind = 'service' AND id LIKE 'plugin:%' AND revoked_at IS NULL
+  AND id NOT IN (SELECT created_by_account_id FROM pairing_invitations)
+  AND id NOT IN (SELECT target_account_id FROM pairing_invitations WHERE target_account_id IS NOT NULL)
+  AND id NOT IN (SELECT account_id FROM device_credentials);
 DROP INDEX idx_accounts_external_subject;
 ALTER TABLE accounts DROP COLUMN external_subject;
 ALTER TABLE accounts DROP COLUMN external_provider;

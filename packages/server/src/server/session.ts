@@ -14814,6 +14814,7 @@ function createAccessSession(options: SessionOptions, session: Session): AccessS
       ...options.getAccessCallerContext?.(),
       permissions: session.getPermissions(),
     }),
+    knowsServiceAccounts: () => session.supports(CLIENT_CAPS.accessServiceAccounts),
     logger: options.logger,
     onPolicyApplied: options.onAccessPolicyApplied,
     beforePolicyChange: options.beforeAccessPolicyChange,
