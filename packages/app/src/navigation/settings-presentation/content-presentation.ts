@@ -38,12 +38,45 @@ export function attachSettingsNativeTransitions(input: {
   };
 }
 
+export interface SettingsBack {
+  /** Opens the sidebar for this Back, or false when this visit already had its turn. */
+  offerSidebar: (open: () => void) => boolean;
+  /** Whether Back put the sidebar on screen, so the next Back leaves Settings with it. */
+  openedSidebar: () => boolean;
+  sidebarClosed: () => void;
+  leaveSettings: () => void;
+}
+
+/**
+ * What Back means in one visit to Settings: the first one opens the sidebar, the next one leaves.
+ * Without the memory the sidebar and Settings keep uncovering each other and Back never gets out.
+ */
+export function createSettingsBack(): SettingsBack {
+  let sidebar: "notOffered" | "open" | "offered" = "notOffered";
+  return {
+    offerSidebar(open) {
+      if (sidebar !== "notOffered") return false;
+      sidebar = "open";
+      open();
+      return true;
+    },
+    openedSidebar: () => sidebar === "open",
+    sidebarClosed() {
+      if (sidebar === "open") sidebar = "offered";
+    },
+    leaveSettings() {
+      sidebar = "notOffered";
+    },
+  };
+}
+
 export function attachSettingsRootBackGuard(input: {
   isWebPlatform: boolean;
   isRoot: boolean;
   isCompact: boolean;
   canOpenSidebar: boolean;
   navigation: SettingsBeforeRemoveNavigation;
+  back: SettingsBack;
   isSidebarOpen: () => boolean;
   onOpenSidebar: () => void;
 }): () => void {
@@ -58,8 +91,7 @@ export function attachSettingsRootBackGuard(input: {
     if (input.isSidebarOpen()) {
       return;
     }
-    event.preventDefault();
-    input.onOpenSidebar();
+    if (input.back.offerSidebar(input.onOpenSidebar)) event.preventDefault();
   });
 }
 

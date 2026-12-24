@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { router } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -34,8 +35,9 @@ import {
   type UsageStoreTab,
 } from "./model";
 import { LimitValueCard } from "./limit-value-card";
-import { useUsageStoreReport } from "./use-usage-store-report";
+import { useUsageStoreReport, type UsageStoreReportState } from "./use-usage-store-report";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { buildSpendRoute } from "@/utils/host-routes";
 
 const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedChevronDown = withUnistyles(ChevronDown);
@@ -48,6 +50,35 @@ const SPLITS: readonly UsageStoreSplit[] = ["tool", "project", "agent", "model",
 const CHART_HEIGHT = 120;
 const HOUR_CHART_HEIGHT = 72;
 const HOUR_TICKS = [0, 6, 12, 18] as const;
+
+function isStoreMissing({ host, report, loading, failed }: UsageStoreReportState): boolean {
+  return !host || (!loading && !failed && !report);
+}
+
+/** Nothing to show: says what is missing and where he can look instead. */
+function StoreMissing(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <>
+      <Text style={styles.empty} testID="usage-store-status">
+        {t("usageStore.noStore")}
+      </Text>
+      <Button
+        variant="outline"
+        size="sm"
+        onPress={openSpend}
+        style={styles.openSpend}
+        testID="usage-store-open-spend"
+      >
+        {t("settingsHelp.openSpend")}
+      </Button>
+    </>
+  );
+}
+
+function openSpend(): void {
+  router.push(buildSpendRoute());
+}
 
 /**
  * Agent usage (owner decisions Q857, Q859, Q875): what agents cost on every machine, split five
@@ -64,7 +95,8 @@ export function UsageStoreScreen(): ReactElement {
 function UsageStoreScreenContent(): ReactElement {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<UsageStoreTab>("agents");
-  const { host, report, loading, failed } = useUsageStoreReport();
+  const state = useUsageStoreReport();
+  const { host, report, loading, failed } = state;
   const tabs = useMemo<SegmentedControlOption<UsageStoreTab>[]>(
     () => [
       { value: "agents", label: t("usageStore.tabs.agents"), testID: "usage-store-tab-agents" },
@@ -76,8 +108,7 @@ function UsageStoreScreenContent(): ReactElement {
   const collected = report ? newestCollected(report) : null;
 
   let status: string | null = null;
-  if (!host || (!loading && !failed && !report)) status = t("usageStore.noStore");
-  else if (failed) status = t("usageStore.hostFailed", { host: host.label });
+  if (host && failed) status = t("usageStore.hostFailed", { host: host.label });
   else if (loading) status = t("usageStore.loading");
 
   return (
@@ -98,6 +129,7 @@ function UsageStoreScreenContent(): ReactElement {
         {report && host && tab === "taps" ? (
           <TapsTabOrUpdate taps={report.taps} hostLabel={host.label} />
         ) : null}
+        {isStoreMissing(state) ? <StoreMissing /> : null}
         {status ? (
           <Text style={styles.empty} testID="usage-store-status">
             {status}
@@ -848,6 +880,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     textAlign: "center",
     paddingTop: theme.spacing[4],
+  },
+  openSpend: {
+    alignSelf: "center",
   },
   note: {
     color: theme.colors.foregroundMuted,

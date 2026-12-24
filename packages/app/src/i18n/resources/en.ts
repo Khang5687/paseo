@@ -2976,8 +2976,8 @@ export const en = {
         hostUnreachable: "Host is unreachable. Check your network and firewall.",
         tlsError:
           "TLS error. Direct connections use SSL only when a TLS terminator is in front of the daemon.",
-        unableToConnect: "Unable to connect. Check the host/port and that the daemon is reachable.",
-        details: "Details: {{detail}}",
+        unableToConnect:
+          "Nothing answered there. Is the computer on, is Paseo running on it, and is the name right?",
       },
     },
     remoteSsh: {
@@ -3005,14 +3005,13 @@ export const en = {
     },
     link: {
       title: "Paste pairing link",
-      helper: "Paste the pairing link from your server.",
+      helper: "On your computer, run `paseo daemon pair` to get a link. Paste it here.",
       label: "Pairing link",
       errors: {
         required: "Paste a pairing link (.../#offer=...)",
         missingOffer: "Link must include #offer=...",
         emptyOffer: "Offer payload is empty",
         invalid: "Invalid pairing link",
-        unableToPair: "Unable to pair host",
       },
       alert: {
         failedTitle: "Pairing failed",
@@ -4306,7 +4305,8 @@ export const en = {
         welcome: "Welcome",
       },
     },
-    noStore: "No connected host has the usage store.",
+    noStore:
+      "No numbers yet. They come from a small program that saves what your agents use, and none of your connected computers runs it. Spend shows what your chats cost without it.",
     hostFailed: "Could not load usage from {{host}}.",
     loading: "Loading usage…",
     updated: "Updated {{time}} · from {{host}}",
@@ -4391,7 +4391,6 @@ export const en = {
   },
   settings: {
     title: "Settings",
-    loading: "Loading settings...",
     loadFailed: "Unable to load settings",
     groups: {
       app: "This device",
@@ -4986,7 +4985,6 @@ export const en = {
       },
       terminalScrollback: {
         label: "Terminal scrollback",
-        description: "Lines kept in the built-in terminal buffer",
         accessibilityLabel: "Terminal scrollback lines",
       },
       autoExpandReasoning: {

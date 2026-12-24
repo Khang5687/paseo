@@ -3035,8 +3035,7 @@ export const fr: TranslationResources = {
         tlsError:
           "Erreur TLS. Les connexions directes n’utilisent SSL que si un terminateur TLS est placé devant le daemon.",
         unableToConnect:
-          "Impossible de se connecter. Vérifiez l’hôte, le port et que le daemon est joignable.",
-        details: "Détails : {{detail}}",
+          "Rien n'a répondu à cette adresse. L'ordinateur est-il allumé, Paseo y tourne-t-il et le nom est-il correct ?",
       },
     },
     remoteSsh: {
@@ -3064,14 +3063,14 @@ export const fr: TranslationResources = {
     },
     link: {
       title: "Coller le lien d’association",
-      helper: "Collez le lien d’association fourni par votre serveur.",
+      helper:
+        "Sur votre ordinateur, lancez `paseo daemon pair` pour obtenir un lien. Collez-le ici.",
       label: "Lien d’association",
       errors: {
         required: "Collez un lien d’association (.../#offer=...)",
         missingOffer: "Le lien doit contenir #offer=...",
         emptyOffer: "Le contenu de l’offre est vide",
         invalid: "Lien d’association invalide",
-        unableToPair: "Impossible d’associer l’hôte",
       },
       alert: {
         failedTitle: "Échec de l’association",
@@ -4386,7 +4385,8 @@ export const fr: TranslationResources = {
         welcome: "Bienvenue",
       },
     },
-    noStore: "Aucun hôte connecté n’a le registre d’usage.",
+    noStore:
+      "Pas encore de chiffres. Ils viennent d'un petit programme qui enregistre ce que vos agents utilisent, et aucun de vos ordinateurs connectés ne le fait tourner. La page des dépenses montre le coût de vos chats sans lui.",
     hostFailed: "Impossible de charger l’usage depuis {{host}}.",
     loading: "Chargement de l’usage…",
     updated: "Mis à jour {{time}} · depuis {{host}}",
@@ -4472,7 +4472,6 @@ export const fr: TranslationResources = {
   },
   settings: {
     title: "Paramètres",
-    loading: "Chargement des paramètres…",
     loadFailed: "Impossible de charger les paramètres",
     groups: {
       app: "Cet appareil",
@@ -4993,7 +4992,6 @@ export const fr: TranslationResources = {
       },
       terminalScrollback: {
         label: "Historique du terminal",
-        description: "Lignes conservées dans le tampon du terminal intégré",
         accessibilityLabel: "Lignes d’historique du terminal",
       },
       autoExpandReasoning: {

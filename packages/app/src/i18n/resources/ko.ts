@@ -2978,8 +2978,8 @@ export const ko: TranslationResources = {
         hostNotFound: "호스트를 찾을 수 없습니다. 호스트 이름을 확인하고 다시 시도하세요.",
         hostUnreachable: "호스트에 연결할 수 없습니다. 네트워크와 방화벽을 확인하세요.",
         tlsError: "TLS 오류. 직접 연결은 데몬 앞에 TLS 종단 장치가 있을 때만 SSL을 사용합니다.",
-        unableToConnect: "연결할 수 없습니다. 호스트/포트와 데몬에 접근 가능한지 확인하세요.",
-        details: "세부 정보: {{detail}}",
+        unableToConnect:
+          "응답이 없습니다. 컴퓨터가 켜져 있나요? Paseo가 실행 중인가요? 이름이 맞나요?",
       },
     },
     remoteSsh: {
@@ -3007,14 +3007,13 @@ export const ko: TranslationResources = {
     },
     link: {
       title: "페어링 링크 붙여넣기",
-      helper: "서버에서 받은 페어링 링크를 붙여넣으세요.",
+      helper: "컴퓨터에서 `paseo daemon pair`를 실행하면 링크가 나옵니다. 여기에 붙여넣으세요.",
       label: "페어링 링크",
       errors: {
         required: "페어링 링크를 붙여넣으세요 (.../#offer=...)",
         missingOffer: "링크에 #offer=...가 포함되어야 합니다",
         emptyOffer: "Offer 페이로드가 비어 있습니다",
         invalid: "잘못된 페어링 링크",
-        unableToPair: "호스트를 페어링할 수 없습니다",
       },
       alert: {
         failedTitle: "페어링 실패",
@@ -4307,7 +4306,8 @@ export const ko: TranslationResources = {
         welcome: "환영",
       },
     },
-    noStore: "사용량 저장소가 있는 연결된 호스트가 없습니다.",
+    noStore:
+      "아직 숫자가 없습니다. 숫자는 에이전트 사용량을 저장하는 작은 프로그램에서 오는데, 연결된 컴퓨터 중 이 프로그램을 실행하는 곳이 없습니다. 지출 페이지에서는 이 프로그램 없이도 채팅 비용을 볼 수 있습니다.",
     hostFailed: "{{host}}에서 사용량을 불러오지 못했습니다.",
     loading: "사용량 불러오는 중…",
     updated: "{{time}} 업데이트 · {{host}}",
@@ -4392,7 +4392,6 @@ export const ko: TranslationResources = {
   },
   settings: {
     title: "설정",
-    loading: "설정 불러오는 중...",
     loadFailed: "설정을 불러올 수 없습니다",
     groups: {
       app: "이 기기",
@@ -4905,7 +4904,6 @@ export const ko: TranslationResources = {
       },
       terminalScrollback: {
         label: "터미널 스크롤백",
-        description: "내장 터미널 버퍼에 보관되는 줄 수",
         accessibilityLabel: "터미널 스크롤백 줄 수",
       },
       autoExpandReasoning: {

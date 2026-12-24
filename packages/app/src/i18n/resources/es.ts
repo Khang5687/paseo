@@ -3015,8 +3015,7 @@ export const es: TranslationResources = {
         tlsError:
           "Error de TLS. Las conexiones directas utilizan SSL solo cuando hay un terminador TLS delante del demonio.",
         unableToConnect:
-          "No se puede conectar. Verifique el host/porty que se pueda acceder al demonio.",
-        details: "Detalles:{{detail}}",
+          "Nada respondió allí. ¿Está encendido el ordenador, funciona Paseo en él y es correcto el nombre?",
       },
     },
     remoteSsh: {
@@ -3044,14 +3043,13 @@ export const es: TranslationResources = {
     },
     link: {
       title: "Pegar enlace de emparejamiento",
-      helper: "Pegue el enlace de emparejamiento de su servidor.",
+      helper: "En tu ordenador, ejecuta `paseo daemon pair` para obtener un enlace. Pégalo aquí.",
       label: "Enlace de emparejamiento",
       errors: {
         required: "Pegue un enlace de emparejamiento (.../#offer=...)",
         missingOffer: "El enlace debe incluir#offer=...",
         emptyOffer: "La carga útil de la oferta está vacía",
         invalid: "Enlace de emparejamiento no válido",
-        unableToPair: "No se puede emparejar el host",
       },
       alert: {
         failedTitle: "El emparejamiento falló",
@@ -4350,7 +4348,8 @@ export const es: TranslationResources = {
         welcome: "Bienvenida",
       },
     },
-    noStore: "Ningún host conectado tiene el registro de uso.",
+    noStore:
+      "Aún no hay números. Vienen de un pequeño programa que guarda lo que usan tus agentes, y ninguno de tus ordenadores conectados lo ejecuta. La página de gasto muestra lo que cuestan tus chats sin él.",
     hostFailed: "No se pudo cargar el uso desde {{host}}.",
     loading: "Cargando uso…",
     updated: "Actualizado {{time}} · desde {{host}}",
@@ -4436,7 +4435,6 @@ export const es: TranslationResources = {
   },
   settings: {
     title: "Ajustes",
-    loading: "Cargando configuración...",
     loadFailed: "No se pueden cargar los ajustes",
     groups: {
       app: "Este dispositivo",
@@ -4909,7 +4907,6 @@ export const es: TranslationResources = {
       },
       terminalScrollback: {
         label: "Historial de terminal",
-        description: "Líneas mantenidas en el búfer de terminal incorporado",
         accessibilityLabel: "Líneas del historial de terminal",
       },
       autoExpandReasoning: {

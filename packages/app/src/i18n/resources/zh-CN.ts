@@ -2933,8 +2933,7 @@ export const zhCN: TranslationResources = {
         hostNotFound: "未找到主机。请检查主机名后重试。",
         hostUnreachable: "主机不可达。请检查网络和防火墙。",
         tlsError: "TLS 错误。只有守护进程前方有 TLS 终止代理时，直接连接才使用 SSL。",
-        unableToConnect: "无法连接。请检查主机和端口，并确认守护进程可达。",
-        details: "详情：{{detail}}",
+        unableToConnect: "那里没有响应。电脑开着吗？Paseo 在上面运行吗？名称对吗？",
       },
     },
     remoteSsh: {
@@ -2962,14 +2961,13 @@ export const zhCN: TranslationResources = {
     },
     link: {
       title: "粘贴配对链接",
-      helper: "粘贴来自服务器的配对链接。",
+      helper: "在你的电脑上运行 `paseo daemon pair` 获取链接，然后粘贴到这里。",
       label: "配对链接",
       errors: {
         required: "请粘贴配对链接（.../#offer=...）",
         missingOffer: "链接必须包含 #offer=...",
         emptyOffer: "配对数据为空",
         invalid: "无效的配对链接",
-        unableToPair: "无法配对主机",
       },
       alert: {
         failedTitle: "配对失败",
@@ -4248,7 +4246,8 @@ export const zhCN: TranslationResources = {
         welcome: "欢迎",
       },
     },
-    noStore: "没有已连接的主机提供用量存储。",
+    noStore:
+      "还没有数据。数据来自一个记录智能体用量的小程序，而已连接的电脑都没有运行它。不用它也可以在支出页面查看对话花费。",
     hostFailed: "无法从 {{host}} 加载用量。",
     loading: "正在加载用量…",
     updated: "更新于 {{time}} · 来自 {{host}}",
@@ -4333,7 +4332,6 @@ export const zhCN: TranslationResources = {
   },
   settings: {
     title: "设置",
-    loading: "正在加载设置...",
     loadFailed: "无法加载设置",
     groups: {
       app: "此设备",
@@ -4814,7 +4812,6 @@ export const zhCN: TranslationResources = {
       },
       terminalScrollback: {
         label: "终端回滚",
-        description: "内置终端缓冲区保留的行数",
         accessibilityLabel: "终端回滚行数",
       },
       autoExpandReasoning: {

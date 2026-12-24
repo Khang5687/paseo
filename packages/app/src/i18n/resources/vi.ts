@@ -2973,8 +2973,8 @@ export const vi: TranslationResources = {
         hostUnreachable: "Không truy cập được máy chủ. Kiểm tra mạng và tường lửa.",
         tlsError:
           "Lỗi TLS. Kết nối trực tiếp chỉ dùng SSL khi có TLS terminator đứng trước daemon.",
-        unableToConnect: "Không thể kết nối. Kiểm tra host/port và daemon có truy cập được không.",
-        details: "Chi tiết: {{detail}}",
+        unableToConnect:
+          "Không có gì trả lời ở đó. Máy tính đã bật chưa, Paseo có đang chạy trên đó không, và tên có đúng không?",
       },
     },
     remoteSsh: {
@@ -3002,14 +3002,13 @@ export const vi: TranslationResources = {
     },
     link: {
       title: "Dán link ghép nối",
-      helper: "Dán link ghép nối từ server của bạn.",
+      helper: "Trên máy tính của bạn, chạy `paseo daemon pair` để lấy link. Dán link vào đây.",
       label: "Link ghép nối",
       errors: {
         required: "Dán link ghép nối (.../#offer=...)",
         missingOffer: "Link phải có #offer=...",
         emptyOffer: "Dữ liệu offer trống",
         invalid: "Link ghép nối không hợp lệ",
-        unableToPair: "Không thể ghép nối máy chủ",
       },
       alert: {
         failedTitle: "Ghép nối thất bại",
@@ -4312,7 +4311,8 @@ export const vi: TranslationResources = {
         welcome: "Chào mừng",
       },
     },
-    noStore: "Chưa máy chủ nào đã kết nối có kho mức dùng.",
+    noStore:
+      "Chưa có số liệu. Số liệu đến từ một chương trình nhỏ lưu lại mức dùng của các agent, và chưa máy tính nào đã kết nối chạy nó. Trang chi tiêu cho thấy các chat tốn bao nhiêu mà không cần nó.",
     hostFailed: "Không tải được mức dùng từ {{host}}.",
     loading: "Đang tải mức dùng…",
     updated: "Cập nhật {{time}} · từ {{host}}",
@@ -4397,7 +4397,6 @@ export const vi: TranslationResources = {
   },
   settings: {
     title: "Cài đặt",
-    loading: "Đang tải cài đặt...",
     loadFailed: "Không tải được cài đặt",
     groups: {
       app: "Thiết bị này",
@@ -4900,7 +4899,6 @@ export const vi: TranslationResources = {
       },
       terminalScrollback: {
         label: "Lịch sử cuộn terminal",
-        description: "Số dòng giữ trong bộ đệm terminal tích hợp",
         accessibilityLabel: "Số dòng lịch sử cuộn terminal",
       },
       autoExpandReasoning: {

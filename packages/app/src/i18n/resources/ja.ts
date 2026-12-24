@@ -2978,8 +2978,8 @@ export const ja: TranslationResources = {
         hostUnreachable:
           "ホストに到達できません。ネットワークとファイアウォールを確認してください。",
         tlsError: "TLSエラー。直接接続は、デーモンの前にTLS終端がある場合のみSSLを使用します。",
-        unableToConnect: "接続できません。ホスト/ポートとデーモンが到達可能かを確認してください。",
-        details: "詳細: {{detail}}",
+        unableToConnect:
+          "応答がありません。コンピューターの電源は入っていますか？Paseo は動いていますか？名前は正しいですか？",
       },
     },
     remoteSsh: {
@@ -3007,14 +3007,14 @@ export const ja: TranslationResources = {
     },
     link: {
       title: "ペアリングリンクを貼り付け",
-      helper: "サーバーからのペアリングリンクを貼り付けてください。",
+      helper:
+        "コンピューターで `paseo daemon pair` を実行するとリンクが表示されます。ここに貼り付けてください。",
       label: "ペアリングリンク",
       errors: {
         required: "ペアリングリンクを貼り付けてください（.../#offer=...）",
         missingOffer: "リンクには#offer=...が必要です",
         emptyOffer: "オファーのペイロードが空です",
         invalid: "無効なペアリングリンク",
-        unableToPair: "ホストをペアリングできません",
       },
       alert: {
         failedTitle: "ペアリングに失敗しました",
@@ -4314,7 +4314,8 @@ export const ja: TranslationResources = {
         welcome: "ようこそ",
       },
     },
-    noStore: "使用量ストアを持つ接続済みホストがありません。",
+    noStore:
+      "まだ数字がありません。数字は、エージェントの使用量を保存する小さなプログラムから届きますが、接続中のコンピューターではどれも動いていません。支出ページなら、これがなくてもチャットの費用を確認できます。",
     hostFailed: "{{host}} から使用量を読み込めませんでした。",
     loading: "使用量を読み込み中…",
     updated: "{{time}} に更新 · {{host}} から",
@@ -4399,7 +4400,6 @@ export const ja: TranslationResources = {
   },
   settings: {
     title: "設定",
-    loading: "設定を読み込み中...",
     loadFailed: "設定を読み込めませんでした",
     groups: {
       app: "このデバイス",
@@ -4865,7 +4865,6 @@ export const ja: TranslationResources = {
       },
       terminalScrollback: {
         label: "ターミナルスクロールバック",
-        description: "組み込みターミナルバッファに保持する行数",
         accessibilityLabel: "ターミナルスクロールバック行数",
       },
       autoExpandReasoning: {
