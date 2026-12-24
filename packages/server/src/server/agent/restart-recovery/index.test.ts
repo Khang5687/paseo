@@ -88,6 +88,13 @@ class MemoryStorage {
     this.records.set(record.id, record);
   }
   async flush() {}
+  daemonRun: string | null = null;
+  async readDaemonRun() {
+    return this.daemonRun;
+  }
+  async writeDaemonRun(run: string) {
+    this.daemonRun = run;
+  }
 }
 
 /** Shuts the daemon down and starts it again, the way bootstrap.ts does. */
@@ -263,6 +270,103 @@ test("rule: a chat a restart cuts off either goes on by itself or says it was st
       },
     ),
   );
+});
+
+interface DaemonRunPlan {
+  /** At least ten minutes. */
+  long: boolean;
+  /** "failed" is a daemon that could not start and said so, such as one whose port is taken. */
+  end: "planned" | "crash" | "failed";
+  /** What the run finds saved about the ones before it. */
+  saved: "intact" | "missing" | "broken" | "unreadable";
+}
+
+class DaemonRunStorage extends MemoryStorage {
+  unreadable = false;
+  override async readDaemonRun() {
+    if (this.unreadable) throw new Error("disk I/O error");
+    return super.readDaemonRun();
+  }
+}
+
+/** Plays the runs one after another, each with a chat at work. Says which starts resumed it. */
+async function playRuns(runs: DaemonRunPlan[]): Promise<boolean[]> {
+  const storage = new DaemonRunStorage();
+  const resumed: boolean[] = [];
+  for (const run of runs) {
+    await storage.upsert(
+      parseStoredAgentRecord({
+        id: "chat",
+        provider: "claude",
+        cwd: "/repo",
+        createdAt: "2026-12-24T00:00:00.000Z",
+        updatedAt: "2026-12-24T00:00:00.000Z",
+        lastStatus: "running",
+      }),
+    );
+    if (run.saved === "missing") storage.daemonRun = null;
+    if (run.saved === "broken") storage.daemonRun = "{oops";
+    storage.unreadable = run.saved === "unreadable";
+    let wentOn = false;
+    const recovery = createRestartRecovery({
+      storage,
+      settings: () => ({ enabled: true, prompt: "Resume working." }),
+      eligible: async () => true,
+      dispatch: async () => {
+        wentOn = true;
+      },
+      noteStopped: async () => {},
+      report: () => {},
+    });
+    await recovery.prepareStartup();
+    await recovery.beginRun();
+    recovery.resumePending();
+    await recovery.waitForResume("chat", new AbortController().signal);
+    resumed.push(wentOn);
+    if (run.end !== "failed") {
+      await vi.advanceTimersByTimeAsync(run.long ? 10 * 60_000 : 10 * 60_000 - 1);
+    }
+    // Stands in for the process going away in a crash too: its timers die with it.
+    recovery.close();
+    if (run.end === "planned") await recovery.markPlannedStop();
+    if (run.end === "failed") await recovery.undoStart();
+  }
+  return resumed;
+}
+
+test("rule: work resumes after every restart, unless a run that followed a crash crashed within ten minutes", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  await assertProperty(
+    asyncProperty(
+      array(
+        recordOf<DaemonRunPlan>({
+          long: boolean(),
+          end: constantFrom("crash", "crash", "planned", "failed"),
+          saved: constantFrom("intact", "intact", "intact", "missing", "broken", "unreadable"),
+        }),
+        { minLength: 1, maxLength: 8 },
+      ),
+      async (runs) => {
+        const resumed = await playRuns(runs);
+        let known: DaemonRunPlan[] = [];
+        for (const [index, run] of runs.entries()) {
+          if (run.saved !== "intact") known = [];
+          const last = known.at(-1);
+          const crashedAgain = last?.end === "crash" && !last.long && known.at(-2)?.end === "crash";
+          expect(resumed[index]).toBe(!crashedAgain);
+          if (run.end !== "failed") known.push(run);
+        }
+      },
+    ),
+  );
+});
+
+test("the start after two quick crashes resumes nothing", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const crash = { long: false, end: "crash", saved: "intact" } as const;
+  expect(await playRuns([crash, crash, crash])).toEqual([true, true, false]);
 });
 
 test("a provider that cancels its turn as it closes is still cut off, not finished", async () => {

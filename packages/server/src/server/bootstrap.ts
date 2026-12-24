@@ -549,6 +549,8 @@ export interface PaseoDaemonDependencies {
   hubRelationshipRemote?: HubRelationshipRemote;
   hubRelationshipClock?: HubRelationshipClock;
   hubRelationshipRetryPolicy?: HubRelationshipRetryPolicy;
+  /** Tests shorten it; see createRestartRecovery. */
+  crashLoopWindowMs?: number;
   createHubDaemonId?: () => string;
   startOwnerListener?: typeof startOwnerListener;
   serverFeatureOverrides?: {
@@ -1433,6 +1435,9 @@ async function assemblePaseoDaemon({
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
     noteStopped: (agentId, message) =>
       agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),
+    crashLoopWindowMs: dependencies.crashLoopWindowMs,
+    reportCrashLoop: () =>
+      logger.warn("Daemon crashed twice in a row; interrupted agents stay stopped"),
   });
   agentManager.setPendingResumes(restartRecovery);
   await restartRecovery.prepareStartup();
@@ -2707,6 +2712,7 @@ async function assemblePaseoDaemon({
             connectAgentMessageLifecycle(wsServer.agentMessages, wsServer.agentQueue, (agentId) =>
               wsServer?.evictAgentNotificationState(agentId),
             );
+            await restartRecovery.beginRun();
             // Queues are restored before anything can prompt an agent or observe it as finished.
             await wsServer.agentMessages.start({
               waitForResume: (agentId) =>
@@ -2780,6 +2786,7 @@ async function assemblePaseoDaemon({
     } catch (error) {
       // First, as in stop(): the resumes not yet started stay owed to the next start.
       restartRecovery.close();
+      await restartRecovery.undoStart();
       await disposeWorkspaceReconciliation();
       await scheduleService.stop().catch(() => undefined);
       agentMcpTokens.clear();
@@ -2821,6 +2828,7 @@ async function assemblePaseoDaemon({
     try {
       // First, so nothing below starts another resume or releases messages waiting for one.
       restartRecovery.close();
+      await restartRecovery.markPlannedStop();
       const keepTerminals = options?.keepTerminals === true;
       let terminalShutdownError: unknown = null;
       agentMcpTokens.clear();
