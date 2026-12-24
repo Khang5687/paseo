@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import { useToast } from "@/contexts/toast-context";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import type { CodeRunScope } from "@/code-run/scope";
-import { todoSentence, type CommandStep } from "@/needs-you/command-steps";
+import { leadsWithOwnJob, todoSentence, type CommandStep } from "@/needs-you/command-steps";
 import { chatLabel } from "@/needs-you/model";
 import { daysSinceListed, TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
 import { useTodoSkip, type TodoSkip } from "@/needs-you/skip-todo";
@@ -188,9 +188,10 @@ function TodoRow({
   const { steps } = todo;
   const only = steps.length === 1 ? steps[0] : null;
   const shown = only ?? steps.find((step) => step.current) ?? steps.find((step) => step.run);
+  const { text } = todo.row.todo;
   // Older than titles: the item's own words are all there is.
-  const titled = only !== null && only.title.kind !== "unknown";
-  const sentence = todoSentence(todo.row.todo.text, steps);
+  const titled = only !== null && only.title.kind !== "unknown" && !leadsWithOwnJob(text, steps);
+  const sentence = todoSentence(text, steps);
   const chat = chatLabel(todo.row);
   return (
     <View style={styles.row} testID={`board-todo-row-${todo.row.todo.id}`}>
@@ -409,10 +410,10 @@ const styles = StyleSheet.create((theme) => ({
     rowGap: 8,
   },
   rowText: {
-    flexGrow: 1,
+    flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 170,
-    minWidth: 0,
+    minWidth: 170,
     gap: 4,
   },
   rowTitle: {
@@ -450,7 +451,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 12.5,
     fontWeight: "700",
   },
+  // Grows by a hair, like the buttons of `needs-you/owner-todos.tsx`.
   rowKeys: {
+    flexGrow: 1,
     flexDirection: "row",
     flexWrap: "wrap",
     maxWidth: "100%",

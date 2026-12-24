@@ -72,9 +72,12 @@ Markdown removed and cut at a word before 200 characters.
 
 - **One command:** the title is the main text. Below it, small: "C19 · Runs on omen", with "needs
   your password" when `sudo` is a command word in it. The item's own sentence follows, as small,
-  only when it adds something to the title: another step or a condition ("run C19, then restart the
-  phone"). A sentence that is "run C7" with its reason, or with where the command was written, stays
+  only when it adds something to the title, such as a condition ("run C7 when the iPad is next to
+  you"). A sentence that is "run C7" with its reason, or with where the command was written, stays
   out; it is in the chat's reply. In doubt it shows, because a hidden step is worse than a repeat.
+- **One command and another job:** "send the email, and run C21 to delete the copy" reads as two
+  jobs. "Send the email" leads, with Skip and Done, and the command stands under it as a step with
+  its own Run. When the words around the command say more than its title, the whole sentence leads.
 - **Several commands:** the item's sentence, then each command as a numbered step with its own
   title, machine and Run. Only the first step not yet run has the strong button. A step whose
   command ended with exit 0 shows a tick (`ranAt`).
@@ -168,6 +171,10 @@ commands. A command you edited in the card before running matches nothing.
 - Exit 0 ticks the command off (`ranAt`). When every command the item names has ended with 0, the
   item takes the Done path: it leaves the list on every device and stays done. A later reply that
   lists the item with the same command keeps its tick.
+- An item with a job beside its command ("send the email, and run C21", "run C19, then restart the
+  phone") stays until Done, with the command ticked. The chat stops waiting, as with any to-do that
+  names no command. `hasJobBesideRun` in `packages/protocol/src/owner-todo-commands.ts` decides it.
+  "Run C5, then I publish the site" holds no second job for you, so a clean run ends it.
 - Any other code keeps the item and stores the run on it as `lastRun` (label, exit code, nonce,
   time); the row shows "C19 ran, exit 1" in red. A rerun that ends with 0 ticks it off.
 - The host ignores a second report with the same nonce, so two devices watching one run leave one
