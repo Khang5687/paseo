@@ -1,0 +1,5 @@
+{
+  "pr": 528,
+  "title": "fix(server): a daemon that fails to start leaves the open terminals running",
+  "tests": ["packages/server/scripts/supervisor.terminal-cleanup.test.ts"]
+}
