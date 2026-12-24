@@ -960,8 +960,8 @@ async function session(variant, count) {
     await sleep(6000);
     // "built": only once what is kept ready is there, many times.
     const isBuilt = process.env.LABEL.includes("built");
-    for (let delay = isBuilt ? 2600 : 0; delay <= (isBuilt ? 2600 : 4000); delay += 400)
-      for (let time = 0; time < (isBuilt ? 16 : 2); time += 1)
+    for (let delay = isBuilt ? 3200 : 0; delay <= 4000; delay += 400)
+      for (let time = 0; time < (isBuilt ? 5 : 2); time += 1)
         await attempt(variant, `when-${delay}`, async () => {
           await ask("go", { serverId, workspaceId: big.workspaceId });
           await sleep(delay);
@@ -1401,6 +1401,7 @@ async function caseSession(variant) {
   const isUncertain = process.env.LABEL.includes("uncertain");
   const times = async (part, count, run) => {
     if (process.env.LABEL.includes("archivedonly") && part !== "archived") return;
+    if (process.env.LABEL.includes("awayonly") && part !== "host-away") return;
     if (isUncertain && part !== "archived" && part !== "host-away") return;
     for (let time = 0; time < count; time += 1) await attempt(variant, part, () => run(time));
   };
@@ -1461,7 +1462,8 @@ async function caseSession(variant) {
     await (variant.startsWith("prof") ? sampled(variant, `archived-${time}`, start) : start());
   });
   await goTo(home);
-  await times("host-away", isUncertain ? 8 : 3, () =>
+  const aways = process.env.LABEL.includes("awayonly") ? 16 : 8;
+  await times("host-away", isUncertain ? aways : 3, () =>
     startCase(variant, "host-away", {
       isHostAway: true,
       expect: { ...shows(home), wanted: ["shown"] },
@@ -1592,7 +1594,9 @@ if (paced) adb("install", "-r", "/tmp/apk/blank.apk");
 
 const save = () => writeFileSync(`${out}/results.json`, JSON.stringify(results, null, 1));
 for (let round = 0; round < Number(rounds); round += 1) {
-  for (const variant of variants.filter((name) => !name.startsWith("prof"))) {
+  const inTurn = variants.filter((name) => !name.startsWith("prof"));
+  // Another one first in every round: the first and the last of a round do not get the same machine.
+  for (const variant of inTurn.map((_, at) => inTurn[(at + round) % inTurn.length])) {
     await session(variant, false).catch((error) =>
       console.log(variant, "SESSION FAILED", error.stack),
     );
