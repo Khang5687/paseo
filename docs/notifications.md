@@ -36,7 +36,12 @@ nothing. `sentFilePath` wins over every other field. The daemon keeps its own de
 (`file-devices.json`, built from `files.devices.register.request`) apart from
 the push token store: that store drops a token after 48 hours without
 activity, and a file sent to a phone that has not been opened for days must
-still arrive. Phones get a push; web and desktop apps get a `files.sent` event
+still arrive. An app registers under its `installId`, the id it keeps in its own
+storage, not under the client id of the connection: a connection
+[routed through another host](connected-hosts.md#ownership-and-authority) gets a
+new client id for every origin session, and each one used to add another "Mac app".
+Entries that share a name and kind count as one device when an agent picks by
+name: the connected one, else the last seen. Phones get a push; web and desktop apps get a `files.sent` event
 on their open connection and raise the OS notification themselves, so they
 receive nothing while closed. A phone with its app open also gets `files.sent`
 and shows an in-app toast, because a foreground push shows no banner.

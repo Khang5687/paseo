@@ -162,6 +162,37 @@ describe("send to device", () => {
     expect((await reopen()).list()).toEqual([]);
   });
 
+  test("old registrations of one Mac give one match: the connected one, else the last seen", async () => {
+    for (const deviceId of ["d1", "d2", "d3"]) {
+      registry.register({ deviceId, name: "Mac app", kind: "desktop" });
+      now += 60_000;
+    }
+    expect(service.listDevices().map((device) => device.deviceId)).toEqual(["d3"]);
+    expect(pickSendTarget(service.listDevices(), "Mac").deviceId).toBe("d3");
+
+    live.set("d1", [target(true).liveTarget]);
+    expect(service.listDevices().map((device) => device.deviceId)).toEqual(["d1"]);
+    expect(pickSendTarget(service.listDevices(), "Mac").deviceId).toBe("d1");
+
+    // Two that can both be reached stay in the list; an agent gets the one seen last.
+    live.set("d2", [target(true).liveTarget]);
+    expect(service.listDevices().map((device) => device.deviceId)).toEqual(["d2", "d1"]);
+    expect(pickSendTarget(service.listDevices(), "Mac").deviceId).toBe("d2");
+
+    // Hidden is not deleted: every entry is still there after a restart.
+    expect((await reopen()).list()).toHaveLength(3);
+  });
+
+  test("an open phone wins over a later registration with the same name", () => {
+    registry.register({ deviceId: "p1", name: "iPad", kind: "phone", pushToken: "tok-1" });
+    now += 60_000;
+    registry.register({ deviceId: "p2", name: "iPad", kind: "phone", pushToken: "tok-2" });
+    expect(pickSendTarget(service.listDevices()).deviceId).toBe("p2");
+    live.set("p1", [target(true).liveTarget]);
+    expect(pickSendTarget(service.listDevices()).deviceId).toBe("p1");
+    expect(service.listDevices()).toHaveLength(2);
+  });
+
   test("forgets a device that has not connected for 90 days", async () => {
     registry.register({ deviceId: "p1", name: "Old phone", kind: "phone", pushToken: "tok" });
     now += 91 * 24 * 60 * 60 * 1000;
@@ -188,7 +219,7 @@ describe("the device an agent means", () => {
 
   test("no name with two phones, or none: an error that names them so the agent can ask", () => {
     expect(() => pickSendTarget([pixel, ipad, mac])).toThrow(
-      /Ask the user which: "Pixel \(Paseo Debug\)", "iPad"/,
+      'Ask the user which: "Pixel (Paseo Debug)" (last seen 2026-11-26 00:00 UTC), "iPad" (last seen 2026-11-26 00:00 UTC).',
     );
     expect(() => pickSendTarget([mac])).toThrow(/No phone can be reached.*"Mac app"/);
     expect(() => pickSendTarget([])).toThrow("No device has registered");
@@ -200,5 +231,20 @@ describe("the device an agent means", () => {
     expect(pickSendTarget([pixel, mac], "desktop")).toBe(mac);
     expect(() => pickSendTarget([pixel, ipad], "phone")).toThrow(/matches several devices/);
     expect(() => pickSendTarget([pixel], "watch")).toThrow(/No device matches "watch"/);
+  });
+
+  test("two Macs with their own names: an error that lists each name once, with last seen", () => {
+    const old = (id: string, name: string): FileSendDevice => ({
+      ...device(name, "desktop", false),
+      deviceId: id,
+      lastSeenAt: "2026-11-20T08:30:00.000Z",
+    });
+    const studio = device("Studio Mac", "desktop");
+    const laptop = device("Laptop Mac", "desktop");
+    const devices = [studio, laptop, old("s0", "Studio Mac"), old("l0", "Laptop Mac")];
+    expect(() => pickSendTarget(devices, "mac")).toThrow(
+      '"mac" matches several devices: "Studio Mac" (last seen 2026-11-26 00:00 UTC), "Laptop Mac" (last seen 2026-11-26 00:00 UTC). Use a full name.',
+    );
+    expect(pickSendTarget(devices, "studio mac")).toBe(studio);
   });
 });
