@@ -14,6 +14,8 @@ interface FakeChat {
   parent: string | null;
   workspaceId: string;
   main?: boolean;
+  /** On hold, or paused alone. */
+  paused?: boolean;
   reply?: string;
   /** What `agent-home retire check` prints for it. */
   check?: string;
@@ -129,6 +131,13 @@ function setup(
       },
     },
     handoverStore: store,
+    pausedChat: async (agentId) => chats.find((c) => c.agentId === agentId && c.paused) ?? null,
+    endHold: async (agentId) => {
+      const chat = chats.find((c) => c.agentId === agentId);
+      if (!chat?.paused) return;
+      calls.push(`wake ${agentId}`);
+      chat.paused = false;
+    },
     archiveChat: (agentId) => close([agentId]),
     isArchiving: (workspaceId) => archiving.has(workspaceId),
     archive: async (workspaceId) => {
@@ -145,7 +154,8 @@ function setup(
     handoverPollMs: 1,
     handoverTimeoutMs: options.handoverTimeoutMs,
   });
-  return { service, store, calls, archivedChats, archivedWorkspaces, archiving, close };
+  const paused = () => chats.filter((chat) => chat.paused).map((chat) => chat.agentId);
+  return { service, store, calls, archivedChats, archivedWorkspaces, archiving, close, paused };
 }
 
 const toTaker = [{ agentId: "m1", to: "taker" }];
@@ -169,6 +179,32 @@ describe("open work of a main agent", () => {
       { agentId: "taker", title: "Paseo manager", parent: null, workspaceId: "ws2" },
     ]);
     const [chat] = await service.openWork("ws1", ["ws1", "ws2"]);
+    expect(chat?.handover?.suggest.map((taker) => taker.id)).toEqual(["other"]);
+  });
+
+  test("names agent-home's subagents and timers instead of showing their ids", async () => {
+    const items = [
+      { kind: "question", text: "paseo Q12: which icon?" },
+      { kind: "subagent", text: '0cf5451b-1a2d-46b9-ac99-bb0f9b0a6e22 "Windows build" (idle)' },
+      { kind: "timer", text: "9085f489 store review (cron 0 3 1 1 *)" },
+      { kind: "left", text: "Me: merge it" },
+    ];
+    const { service } = setup([{ ...MANAGER, handover: { ...OPEN, items } }]);
+    expect((await service.openWork("ws1"))[0]?.items).toEqual([
+      "paseo Q12: which icon?",
+      'Subagent "Windows build" (idle)',
+      "Timer store review (cron 0 3 1 1 *)",
+      "Me: merge it",
+    ]);
+  });
+
+  test("says that the chat is on hold, and leaves out a taker that is", async () => {
+    const { service } = setup([
+      { ...MANAGER, paused: true },
+      { agentId: "taker", title: "Paseo manager", parent: null, workspaceId: "ws2", paused: true },
+    ]);
+    const [chat] = await service.openWork("ws1");
+    expect(chat?.handover?.onHold).toBe(true);
     expect(chat?.handover?.suggest.map((taker) => taker.id)).toEqual(["other"]);
   });
 
@@ -369,6 +405,62 @@ describe("handing over before the archive", () => {
   });
 });
 
+describe("a main agent on hold", () => {
+  const HELD: FakeChat = { ...MANAGER, paused: true };
+
+  test("wakes right before its own handover starts", async () => {
+    const stages: HandoverStatus[] = [{ stage: "taking" }];
+    const { service, calls, archivedWorkspaces, paused } = setup(
+      [
+        { ...MANAGER, agentId: "m0", workspaceId: "ws0" },
+        { ...HELD, title: "Voice manager" },
+      ],
+      { stages: { m0: stages } },
+    );
+    await service.start(["ws0", "ws1"], [{ agentId: "m0", to: "taker" }, ...toTaker]);
+    await vi.waitFor(() => expect(calls).toEqual(["start m0 taker"]));
+    expect(paused()).toEqual(["m1"]);
+    stages.push({ stage: "done" });
+    await vi.waitFor(() => expect(archivedWorkspaces).toEqual(["ws0", "ws1"]));
+    expect(calls).toEqual(["start m0 taker", "wake m1", "start m1 taker"]);
+  });
+
+  test("a failed handover leaves it open and awake", async () => {
+    const { service, archivedChats, archivedWorkspaces, paused } = setup([HELD, BUILD], {
+      stages: { m1: [{ stage: "taking" }, { stage: "failed", why: "Q12 was not taken" }] },
+    });
+    await service.start(["ws1"], toTaker);
+    await vi.waitFor(() =>
+      expect(service.state("ws1")).toMatchObject({ status: "failed", reason: "Q12 was not taken" }),
+    );
+    expect(paused()).toEqual([]);
+    expect([archivedChats, archivedWorkspaces]).toEqual([[], []]);
+  });
+
+  test("stays on hold when the workspace's other chats could not be saved", async () => {
+    const { service, calls, paused } = setup([
+      HELD,
+      { ...MANAGER, agentId: "c2", main: false, check: "garbage" },
+    ]);
+    await service.start(["ws1"], toTaker);
+    await vi.waitFor(() => expect(service.state("ws1")?.status).toBe("failed"));
+    expect(calls).not.toContain("start m1 taker");
+    expect(paused()).toEqual(["m1"]);
+  });
+
+  test("cannot take over while it is on hold", async () => {
+    const { service, calls, paused } = setup([
+      MANAGER,
+      { ...HELD, agentId: "taker", title: "Paseo manager", workspaceId: "ws2" },
+    ]);
+    await expect(service.start(["ws1"], toTaker)).rejects.toThrow(
+      "Paseo manager is on hold, so it cannot take over",
+    );
+    expect(service.state("ws1")).toBeNull();
+    expect([calls, paused()]).toEqual([[], ["taker"]]);
+  });
+});
+
 describe("a daemon restart in the middle", () => {
   const record = (started: boolean, extra: Partial<HandoverRecord> = {}): HandoverRecord => ({
     workspaceId: "ws1",
@@ -453,7 +545,11 @@ start) echo '{"stage":"writing"}';;
 status) echo '{"stage":"failed","why":"no answer","to":"b","taken":1,"of":2}';;
 esac`);
     const cli = createHandoverCli("/paseo-home");
-    expect(await cli.check("a")).toEqual({ open: true, items: [{ text: "Q12" }], suggest: [] });
+    expect(await cli.check("a")).toEqual({
+      open: true,
+      items: [{ kind: "question", text: "Q12" }],
+      suggest: [],
+    });
     expect(await cli.start("a", "fresh")).toEqual({ stage: "writing" });
     expect(await cli.status("a")).toEqual({ stage: "failed", why: "no answer" });
     await cli.cancel("a");

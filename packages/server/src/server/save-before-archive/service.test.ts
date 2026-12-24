@@ -93,6 +93,8 @@ function setup(
     },
     handoverStore: { load: async () => [], save: async () => undefined },
     listSubagents: async () => [],
+    pausedChat: async () => null,
+    endHold: async () => undefined,
     archiveChat: async () => undefined,
     isArchiving: () => false,
     archive: async (workspaceId) => {

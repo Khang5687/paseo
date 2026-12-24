@@ -56,6 +56,8 @@ export function createHandoverStore(filePath: string): HandoverStore {
 
 interface HandoverRunnerDeps {
   cli: HandoverCli;
+  /** Resumes the chat when it is on hold or paused; agent-home has to wake it. */
+  endHold: (agentId: string) => Promise<void>;
   store: HandoverStore;
   logger: Logger;
   pollMs?: number;
@@ -155,6 +157,7 @@ export class HandoverRunner {
     try {
       handover.started = true;
       await this.put([record]);
+      await this.deps.endHold(agentId);
       const status = await this.deps.cli.start(agentId, to);
       this.deps.logger.info({ agentId, to, stage: status.stage }, "archive_handover.started");
       return status.stage === "failed" ? status.why || "the handover did not start" : null;

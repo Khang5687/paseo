@@ -5265,7 +5265,7 @@ export class AgentManager {
   // children so subagent fleets don't outlive their orchestrator. Detached
   // handoff agents omit this label, so they stand outside the cascade.
   private async cascadeArchiveChildren(
-    parent: Pick<ArchivedStoredAgentRecord, "id" | "workspaceId" | "archivedAt">,
+    parent: Pick<ArchivedStoredAgentRecord, "id" | "workspaceId" | "archivedAt" | "pausedBy">,
     caller?: DaemonCaller,
   ): Promise<void> {
     const registry = this.registry;
@@ -5322,6 +5322,7 @@ export class AgentManager {
         await this.archiveAgentUnlocked(current.id, parent.archivedAt, childOptions);
       });
     }
+    if (parent.pausedBy === parentAgentId) this.chatPauses.holderArchived(parentAgentId);
   }
 
   private async markRecordArchived(
@@ -5883,7 +5884,9 @@ export class AgentManager {
   }
 
   private async readPausableChat(agentId: string): Promise<PausableChat | null> {
-    return this.agents.get(agentId) ?? (await this.registry?.get(agentId)) ?? null;
+    const record = await this.registry?.get(agentId);
+    if (record?.archivedAt) return null;
+    return this.agents.get(agentId) ?? record ?? null;
   }
 
   private async listPausableChats(): Promise<PausableChat[]> {

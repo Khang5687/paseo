@@ -142,6 +142,14 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
           (record) => !record.internal && getParentAgentIdFromLabels(record.labels) === agentId,
         )
         .map((record) => ({ agentId: record.id, title: record.title ?? null })),
+    pausedChat: async (agentId) => {
+      const record = await host.agentStorage.get(agentId);
+      const pausedAt = agentManager.getAgent(agentId)?.pausedAt ?? record?.pausedAt;
+      return record && pausedAt ? { agentId, title: record.title ?? null } : null;
+    },
+    endHold: async (agentId) => {
+      await agentManager.setPaused(agentId, false);
+    },
     archiveChat: async (agentId) => {
       await agentManager.archiveAgentForClient(agentId);
     },

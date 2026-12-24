@@ -5892,6 +5892,7 @@ export const zhCN: TranslationResources = {
     failedToast: "“{{name}}”未保存:{{reason}}。它会保留。",
     introHandover: "它仍有未完成的事项:",
     whoTakesOver: "由谁接手?",
+    handoverWakes: "该对话已搁置。交接会先唤醒它和它的子代理。",
     takerCheckFailed: "Paseo 无法检查谁合适:{{reason}}",
     freshChat: "新对话",
     freshChatWhy: "使用相同模型和文件夹的新对话",

@@ -51,7 +51,8 @@ confirm dialog has two buttons; this needs three.
 
 For a main agent with open work the box shows its first 5 items and adds "Who takes over?": the
 suggested chats, the first one picked, then "A fresh chat". The main button reads "Hand over, then
-archive". A suggested chat that the same press archives is not offered.
+archive". A suggested chat that the same press archives, or that is on hold or paused, is not
+offered. A main agent on hold gets one more line: handing over wakes it and its subagents first.
 
 Archiving several selected workspaces asks once. The box lists the open work of every selected
 chat. Save hands the open ones to their hosts as one press and archives the clean ones at once,
@@ -97,7 +98,9 @@ host starts it, watches it and archives (`save-before-archive/handover.ts`). For
    saved stops here: nothing is handed over.
 2. **Hand over.** `agent-home handover start <id> --to <chat id>|fresh --no-archive --json`, then
    `handover status` every 5 seconds. The row shows "Handing over…". Handovers run one at a time on a
-   host, whatever number you select. Only `done` goes on. `failed`, `none`, a status that cannot be
+   host, whatever number you select. A chat on hold is resumed right before its own turn
+   ([Pause and On hold](pause.md)): agent-home wakes it for what only it knows, and a held chat takes
+   no messages. Until then it stays on hold, also when the save in step 1 fails. Only `done` goes on. `failed`, `none`, a status that cannot be
    read for a minute, or 60 minutes without an end keeps the workspace; the last two also run
    `handover cancel`.
 3. **Check the subagents.** Paseo archives a chat's children with it, so a chat that still has a live
@@ -109,7 +112,8 @@ host starts it, watches it and archives (`save-before-archive/handover.ts`). For
    worktree keeps the row, with the reason.
 
 A handover that stopped shows "Not handed over", and every app that saw it running toasts the reason.
-Archive then opens the box again, so you can pick another chat or Archive now. After a failed save it
+Archive then opens the box again, so you can pick another chat or Archive now. A chat that was on
+hold stays open and awake after a failed handover: put it on hold again if you want that. After a failed save it
 archives at once.
 
 The records are in `$PASEO_HOME/archive-handovers.json`. After a daemon restart the host asks

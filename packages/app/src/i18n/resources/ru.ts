@@ -6151,6 +6151,7 @@ export const ru: TranslationResources = {
     failedToast: "«{{name}}» не сохранён: {{reason}}. Он остаётся.",
     introHandover: "Ещё есть незавершённая работа:",
     whoTakesOver: "Кто примет работу?",
+    handoverWakes: "Чат отложен. Передача сначала разбудит его и его субагентов.",
     takerCheckFailed: "Paseo не смог проверить, кто подходит: {{reason}}",
     freshChat: "Новый чат",
     freshChatWhy: "Новый чат с той же моделью и папкой",

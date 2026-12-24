@@ -6006,6 +6006,7 @@ export const es: TranslationResources = {
     failedToast: "“{{name}}” no se guardó: {{reason}}. Se queda.",
     introHandover: "Aún tiene trabajo pendiente:",
     whoTakesOver: "¿Quién toma el relevo?",
+    handoverWakes: "Está en espera. Al traspasarlo, primero se reactivan el chat y sus subagentes.",
     takerCheckFailed: "Paseo no pudo comprobar quién encaja: {{reason}}",
     freshChat: "Un chat nuevo",
     freshChatWhy: "Un chat nuevo con el mismo modelo y carpeta",

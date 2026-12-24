@@ -5979,6 +5979,7 @@ export const ptBR: TranslationResources = {
     failedToast: "“{{name}}” não foi salvo: {{reason}}. Ele fica.",
     introHandover: "Ainda há trabalho em aberto:",
     whoTakesOver: "Quem assume?",
+    handoverWakes: "Está em espera. Ao passar adiante, o chat e os subagentes acordam primeiro.",
     takerCheckFailed: "O Paseo não conseguiu verificar quem se encaixa: {{reason}}",
     freshChat: "Um chat novo",
     freshChatWhy: "Um chat novo com o mesmo modelo e pasta",
