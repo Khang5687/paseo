@@ -1,0 +1,5 @@
+{
+  "pr": 527,
+  "title": "fix(scripts): a build starts once before a host switches to it",
+  "tests": ["scripts/fork-modules.test.mjs", "scripts/fork-remote-daemon.test.mjs"]
+}

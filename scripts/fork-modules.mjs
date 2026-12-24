@@ -93,6 +93,10 @@ export function writeModulesDelta({ root, files, old, dir }) {
  * Fills the empty folder `target` with the packages of `base` and the changes in `dir`. The files
  * are hardlinks to those of `base`, where a daemon may run: a changed one is made anew, never
  * written through. Throws when the result is not what GitHub installed.
+ *
+ * No empty folder stays: Node looks for a package in the nearest folder of its name and fails there
+ * when it is empty, also when the package itself moved to another node_modules. The hash cannot see
+ * one, since it is over files.
  */
 export function applyModulesDelta({ base, dir, target }) {
   for (const folder of moduleFolders(base)) {
@@ -104,6 +108,11 @@ export function applyModulesDelta({ base, dir, target }) {
   const removed = readFileSync(path.join(dir, "removed"), "utf8").split("\0").filter(Boolean);
   for (const name of removed) rmSync(path.join(target, name), { force: true });
   tar(["-xf", path.join(dir, "changed.tar"), "-C", target, "--unlink-first", "--recursive-unlink"]);
+  const folders = moduleFolders(target).map((folder) => path.join(target, folder));
+  const pruned = spawnSync("find", [...folders, "-type", "d", "-empty", "-delete"], {
+    stdio: [0, 2, 2],
+  });
+  if (pruned.status !== 0) throw new Error(`could not clear empty folders (${pruned.status})`);
   const wanted = JSON.parse(readFileSync(path.join(target, ORIGIN), "utf8")).hash;
   const found = modulesHash(readModules(target));
   if (found !== wanted) throw new Error(`the packages are ${found}, not ${wanted}`);
