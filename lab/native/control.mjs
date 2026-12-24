@@ -925,6 +925,26 @@ async function session(variant, count) {
       });
     return;
   }
+  if (process.env.LABEL.includes("whenback")) {
+    // Back to a kept or saved chat, tapped at set moments after the chat with the changed files opened.
+    const back = chats[5];
+    await ask("go", { serverId, workspaceId: back.workspaceId });
+    await sleep(6000);
+    for (let delay = 0; delay <= 4000; delay += 400)
+      for (let time = 0; time < 2; time += 1)
+        await attempt(variant, `when-${delay}`, async () => {
+          await ask("go", { serverId, workspaceId: big.workspaceId });
+          await sleep(delay);
+          await ask("press", { testID: "menu-button" });
+          await sleep(700);
+          await measure(`when-${delay}`, {
+            ...opening(back.workspaceId),
+            until: deck(back.workspaceId),
+          });
+          await sleep(1500);
+        });
+    return;
+  }
   const opened = [];
   await attempt(variant, "open-short", async () => {
     await drawer();
