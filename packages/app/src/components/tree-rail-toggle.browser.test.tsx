@@ -15,6 +15,8 @@ function Panel({ startsOpen }: { startsOpen: boolean }) {
 it("rule: a screen reader hears if the folder tree is open after every press of its button", () => {
   assertProperty(
     property(boolean(), nat({ max: 6 }), (startsOpen, presses) => {
+      // The run before may have failed with its panel still on the page.
+      cleanup();
       const { getByTestId } = render(<Panel startsOpen={startsOpen} />);
       const button = getByTestId("tree-toggle");
       for (let press = 0; press <= presses; press += 1) {
@@ -24,7 +26,6 @@ it("rule: a screen reader hears if the folder tree is open after every press of 
         expect(button.hasAttribute("aria-selected")).toBe(false);
         fireEvent.click(button);
       }
-      cleanup();
     }),
     { numRuns: 25 },
   );
