@@ -20,7 +20,7 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
-import { addedSentence, commandSteps, sentenceCase, type CommandStep } from "./command-steps";
+import { commandSteps, todoSentence, type CommandStep } from "./command-steps";
 import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
@@ -107,9 +107,8 @@ export function OwnerTodoRowView({
   const [marking, setMarking] = useState(false);
   const steps = useMemo(() => commandSteps(row.todo.commands), [row.todo.commands]);
   const only = steps.length === 1 ? steps[0] : null;
-  // Older than titles: the item's own words are all there is.
   const titled = only !== null && only.title.kind !== "unknown";
-  const added = titled ? addedSentence(row.todo.text, only) : null;
+  const sentence = todoSentence(row.todo.text, steps);
   const { serverId, workspaceId, agentId } = row;
 
   const handleOpen = useCallback(() => {
@@ -136,13 +135,9 @@ export function OwnerTodoRowView({
 
   const body = (
     <>
-      {titled ? (
-        <StepTitle step={only} />
-      ) : (
-        <Text style={styles.itemText}>{sentenceCase(row.todo.text)}</Text>
-      )}
+      {titled ? <StepTitle step={only} /> : <Text style={styles.itemText}>{sentence}</Text>}
       {only ? <StepMeta step={only} scope={scope} /> : null}
-      {added ? <Text style={styles.itemSmall}>{sentenceCase(added)}</Text> : null}
+      {titled && sentence ? <Text style={styles.itemSmall}>{sentence}</Text> : null}
       {inChat ? null : (
         <Text style={styles.itemSmall} numberOfLines={1}>
           {row.todo.old

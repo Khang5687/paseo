@@ -134,6 +134,18 @@ export function addedSentence(
   return isKnown(rest) ? null : text;
 }
 
+/**
+ * The to-do's own sentence as a card shows it beside its steps. Null when the title of its one
+ * command says it already.
+ */
+export function todoSentence(text: string, steps: readonly CommandStep[]): string | null {
+  const only = steps.length === 1 ? steps[0] : null;
+  // Older than titles: the item's own words are all there is.
+  if (!only || only.title.kind === "unknown") return sentenceCase(text);
+  const added = addedSentence(text, only);
+  return added === null ? null : sentenceCase(added);
+}
+
 /** "install the updated broker +2 more": the first name, and how many wait after it. */
 export function firstAndMore(t: TFunction, names: readonly string[]): string {
   if (names.length < 2) return names.join("");

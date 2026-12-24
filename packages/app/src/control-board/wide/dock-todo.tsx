@@ -3,7 +3,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { CodeRunScope } from "@/code-run/scope";
-import type { CommandStep } from "@/needs-you/command-steps";
+import { sentenceCase, todoSentence, type CommandStep } from "@/needs-you/command-steps";
 import { daysSinceListed, useTodoRunScope } from "@/needs-you/owner-todos";
 import { useTodoSkip } from "@/needs-you/skip-todo";
 import { StepCode, StepMark, StepMeta, StepTitle } from "@/needs-you/todo-step";
@@ -34,6 +34,8 @@ export function TodoDock({
   const scope = useTodoRunScope(row);
   const skip = useTodoSkip(row);
   const skipping = skip.available && skip.open;
+  // Skip takes the place of the steps, so then only the sentence says what he skips.
+  const sentence = skipping ? sentenceCase(text) : todoSentence(text, steps);
   const next = steps.find((step) => step.current);
   // With no words from the agent he first finds out what it does, so Run is not the lit key.
   const unsaid = waits && next && next.title.kind !== "said" ? next.command.label : null;
@@ -90,7 +92,9 @@ export function TodoDock({
           {t("needsYou.todos.daysOld", { total: daysSinceListed(row.todo) })}
         </Text>
       ) : null}
-      <Text style={steps.length > 0 ? dockText.body : dockText.title}>{text}</Text>
+      {sentence ? (
+        <Text style={steps.length > 0 ? dockText.body : dockText.title}>{sentence}</Text>
+      ) : null}
       <FailedLine todo={todo} />
       {skipping ? (
         // In place of the steps, so it opens in sight and not under them.

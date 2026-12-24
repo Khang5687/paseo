@@ -240,9 +240,11 @@ only finished chats, failed READY with only failed ones. The READY count opens a
 
 A chat in focus that waits only on commands (no question, no permission) shows its to-dos where a
 question would be: in the answer box on the wide board (`dock-todo.tsx`), as a card under the crumb
-on a phone (`CommandCard`, `bigCommandTodos` in `todos.ts`). Each has the item's sentence in full,
-then its [steps](owner-todos.md#what-a-command-is-for) with what each does, its machine and "needs
-your password", then Skip and Done. A C-number alone says nothing, so it is only in the small line.
+on a phone (`CommandCard`, `bigCommandTodos` in `todos.ts`). Each has the item's sentence, then its
+[steps](owner-todos.md#what-a-command-is-for) with what each does, its machine and "needs your
+password", then Skip and Done. With one command the sentence shows only when it adds something to
+the title, by the same rule as Needs you. A C-number alone says nothing, so it is only in the small
+line.
 
 - **One lit key:** Run on the first step not run yet, over all the chat's to-dos. Every other key is
   quiet and works.
@@ -252,7 +254,8 @@ your password", then Skip and Done. A C-number alone says nothing, so it is only
   where Needs you lights Run: here you decide without the chat in sight.
 - **A step that ran** shows a tick, and one whose last run failed shows Run again.
 - **Skip opens in place of the steps**, so its reasons are in sight on a short card. While it is
-  open the Skip key reads Cancel and Done is gone, in the To do block too.
+  open the sentence always shows, to say what you skip, the Skip key reads Cancel and Done is gone,
+  in the To do block too.
 
 Run opens the same Run card as To do. The running script is a key: it opens the script's log
 (progress, start time, summary, log path and the last output). A script that ends while open says so
