@@ -83,6 +83,42 @@ export async function expectInside(inner: Locator, outer: Locator): Promise<void
   expect(a.y + a.height).toBeLessThanOrEqual(b.y + b.height + 1);
 }
 
+/** Opens SEND's review and presses SEND there. The review closes at once: it never shows up empty. */
+export async function sendFromReview(page: Page, tap: boolean): Promise<void> {
+  await press(page.getByTestId("board-send-review"), tap);
+  const review = page.getByTestId("board-review");
+  await expect(review).toBeVisible();
+  await review.evaluate((element) => {
+    // Every commit, so a page that shows for one frame counts too.
+    new MutationObserver(() => {
+      const shown = document.querySelector('[data-testid="board-review"]');
+      if (shown?.textContent?.includes("Nothing to send yet")) {
+        document.body.dataset.emptyReview = "seen";
+      }
+    }).observe(element.ownerDocument.body, { childList: true, subtree: true, characterData: true });
+  });
+  await press(page.getByTestId("board-send"), tap);
+  await expect(review).toHaveCount(0);
+  // The SEND is over once its count is gone.
+  await expect(page.getByTestId("board-send-review").filter({ hasText: /[1-9]/ })).toHaveCount(0, {
+    timeout: 30_000,
+  });
+  await expect(page.locator("body")).not.toHaveAttribute("data-empty-review", "seen");
+}
+
+/** No word of the chat's last reply is painted past the chat's right edge. */
+export async function expectReplyInsideChat(chat: Locator): Promise<void> {
+  const reply = chat.getByTestId("assistant-message").last();
+  await expect(reply).toBeVisible({ timeout: 30_000 });
+  const { x, width } = await boxOf(chat);
+  const right = await reply.evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return Math.max(...[...range.getClientRects()].map((rect) => rect.right));
+  });
+  expect(right).toBeLessThanOrEqual(x + width);
+}
+
 /** The key is whole in the window, and a tap at its middle lands on it and not on what lies over it. */
 export async function expectInReach(key: Locator): Promise<void> {
   await expect(key).toBeInViewport({ ratio: 1 });

@@ -2,6 +2,7 @@ import type { Locator } from "@playwright/test";
 import {
   boardButton,
   boxOf,
+  expectInReach,
   expectNoKeyInKey,
   expectNoStreet,
   expectStreetLive,
@@ -9,6 +10,7 @@ import {
   openBoard,
   pickGraphics,
   press,
+  sendFromReview,
   tapPerson,
 } from "../support/helpers/control-board";
 import {
@@ -70,12 +72,15 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, shot: string) 
     "cards in a list",
   );
 
-  const send = page.getByTestId("board-send");
   const legend = page.getByTestId("board-send-review");
   await expect(legend).toContainText("2 answers");
   await expect(legend).toContainText("2 projects");
   await page.screenshot({ path: test.info().outputPath(`${shot}-ready.png`) });
-  await send.tap();
+  await legend.tap();
+  await expect(page.getByTestId("board-review")).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath(`${shot}-review.png`) });
+  await page.getByTestId("board-view-close").tap();
+  await sendFromReview(page, true);
 
   // Beta had one question and it was sent: the chat leaves the board. Alpha keeps its skipped card.
   await expect(page.getByTestId(`board-chat-${beta.workspaceId}`)).toHaveCount(0, {
@@ -335,7 +340,18 @@ test.describe("the chat beside its question, a phone on its side", () => {
       const side = await openChatSide(page, round.login, false);
       const [question, chat] = [await boxOf(big), await boxOf(side)];
       expect(question.x + question.width).toBeLessThan(chat.x);
-      await shootTo(page, "low-844x390-chat");
+      for (const height of [345, 390]) {
+        await page.setViewportSize({ width: 844, height });
+        for (const key of [
+          pick,
+          big.getByTestId("board-question-Q901-text"),
+          page.getByTestId("board-next-chat"),
+          page.getByTestId("board-send"),
+        ]) {
+          await expectInReach(key);
+        }
+        await shootTo(page, `low-844x${height}-chat`);
+      }
       await side.getByTestId("board-chat-close").click();
       await expect(side).toHaveCount(0);
       await pick.click();

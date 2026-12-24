@@ -133,6 +133,19 @@ export function listAnsweredKeys(chat: NeedsYouChat, answerFor: AnswerFor): stri
     .map((entry) => entry.key);
 }
 
+/**
+ * The answers to show while a SEND runs. Each message that goes clears this device's answers, but
+ * its questions stay open until the whole SEND is over, so an answer it took still counts.
+ */
+export function holdSendingAnswers(sending: AnswerFor, live: AnswerFor): AnswerFor {
+  return (serverId, agentId, question) => {
+    const now = live(serverId, agentId, question);
+    if (isQuestionAnswered(now)) return now;
+    const taken = sending(serverId, agentId, question);
+    return isQuestionAnswered(taken) ? taken : now;
+  };
+}
+
 /** The last SEND's failure for this chat, while a question it should have answered is open. */
 export function findSendFailure(
   failures: Readonly<Record<string, SendFailure>>,

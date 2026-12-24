@@ -15,6 +15,7 @@ import {
   formatElapsed,
   formatElapsedMinutes,
   hideSentQuestions,
+  holdSendingAnswers,
   isChatFullyAnswered,
   listPicksToTake,
   listWorkingChats,
@@ -200,6 +201,21 @@ describe("control board", () => {
       chats: 4,
       projects: 3,
     });
+  });
+
+  test("while SEND runs, the answers it took still count and new ones win", () => {
+    const chats = waitingChats();
+    const taken = answers({
+      "omen:a1:Q1": { pick: true, text: "" },
+      "mac:b1:Q4": { pick: false, text: "grid" },
+    });
+    // Alpha's message went, so its answer is gone here; beta's still waits, with new words.
+    const live = answers({ "mac:b1:Q4": { pick: false, text: "list" } });
+    const shown = holdSendingAnswers(taken, live);
+    expect(countReadyToSend(chats, live).answers).toBe(1);
+    expect(countReadyToSend(chats, shown).answers).toBe(2);
+    expect(shown("mac", "b1", question("Q4"))?.text).toBe("list");
+    expect(shown("omen", "a1", question("Q2"))).toBeUndefined();
   });
 
   test("after SEND a chat with skipped cards stays, showing only those; a fully sent one leaves", () => {

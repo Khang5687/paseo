@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
 import { dispatchComposerAgentMessage } from "@/composer/actions";
@@ -10,7 +10,7 @@ import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { readFailureReason, sendEveryChat } from "@/needs-you/send-every-chat";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
-import { listAnsweredKeys } from "./model";
+import { holdSendingAnswers, listAnsweredKeys } from "./model";
 import {
   setSendFailures,
   takeOutBoardReply,
@@ -65,15 +65,33 @@ export function useBoardMessage(): (
   );
 }
 
-export function useBoardSend(answerFor: AnswerFor) {
+export function useBoardSend(answerFor: AnswerFor): {
+  sending: boolean;
+  /** What the board shows: while a SEND runs, also the answers it took. */
+  shownAnswerFor: AnswerFor;
+  /** `onSent` runs before the board shows the live answers again. */
+  send: (
+    chats: readonly NeedsYouChat[],
+    replies: readonly BoardReply[],
+    onSent: (questions: readonly string[]) => void,
+  ) => Promise<void>;
+} {
   const { t } = useTranslation();
   const toast = useToast();
   const { settings } = useAppSettings();
-  const [sending, setSending] = useState(false);
+  const [sendingAnswers, setSendingAnswers] = useState<{ answerFor: AnswerFor } | null>(null);
+  const shownAnswerFor = useMemo(
+    () => (sendingAnswers ? holdSendingAnswers(sendingAnswers.answerFor, answerFor) : answerFor),
+    [answerFor, sendingAnswers],
+  );
   const send = useCallback(
-    async (chats: readonly NeedsYouChat[], replies: readonly BoardReply[]) => {
+    async (
+      chats: readonly NeedsYouChat[],
+      replies: readonly BoardReply[],
+      onSent: (questions: readonly string[]) => void,
+    ) => {
       recordTap("needs_you_answer");
-      setSending(true);
+      setSendingAnswers({ answerFor });
       const activeTurnBehavior = resolveSendNowBehavior(settings);
       const failures: Record<string, SendFailure> = {};
       const fail = (chat: { key: string; title: string }, failure: SendFailure) => {
@@ -105,13 +123,13 @@ export function useBoardSend(answerFor: AnswerFor) {
         // Replies go to READY chats and answers to waiting ones, so no chat gets both.
         const sentChats = answers.sentChats + replyResults.filter(Boolean).length;
         if (sentChats > 0) toast.show(t("needsYou.sent", { count: sentChats }));
-        return answers;
+        if (answers.sentQuestions.length > 0) onSent(answers.sentQuestions);
       } finally {
         setSendFailures(failures);
-        setSending(false);
+        setSendingAnswers(null);
       }
     },
     [answerFor, settings, t, toast],
   );
-  return { sending, send };
+  return { sending: sendingAnswers !== null, shownAnswerFor, send };
 }
