@@ -1,0 +1,12 @@
+{
+  "pr": 529,
+  "title": "fix(app): ask before unsaved settings text is thrown away",
+  "tests": [
+    "packages/app/src/components/adaptive-modal-sheet-lifecycle.test.tsx",
+    "packages/app/src/screens/project-settings-screen.browser.test.tsx",
+    "packages/app/src/screens/settings-screen.browser.test.tsx",
+    "packages/app/src/settings-edits/model.test.ts",
+    "packages/app/src/settings-edits/text-sheet.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/projects-settings.spec.ts"]
+}
