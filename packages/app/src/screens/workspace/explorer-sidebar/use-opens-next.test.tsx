@@ -37,13 +37,19 @@ describe("useOpensNext", () => {
   it("changes nothing while the chat list is open", () => {
     const hook = renderHook((canOpen: boolean) => useOpensNext(canOpen), { initialProps: true });
     const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
-    act(() => usePanelStore.getState().showMobileAgentList());
+    act(() => {
+      usePanelStore.getState().showMobileAgentList();
+    });
     wait(OPENS_NEXT_DELAY_MS * 5);
     expect(hook.result.current).toBe(false);
-    act(() => usePanelStore.getState().showMobileAgent());
+    act(() => {
+      usePanelStore.getState().showMobileAgent();
+    });
     wait(OPENS_NEXT_DELAY_MS);
     expect(hook.result.current).toBe(true);
-    act(() => usePanelStore.getState().showMobileAgentList());
+    act(() => {
+      usePanelStore.getState().showMobileAgentList();
+    });
     expect(hook.result.current).toBe(true);
   });
 });
