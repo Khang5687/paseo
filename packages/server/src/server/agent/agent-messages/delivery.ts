@@ -370,6 +370,11 @@ export interface AgentMessageDelivery {
   start(options?: {
     /** Resolves once the recipient's restart resume was sent or abandoned. */
     waitForResume?: (recipientId: string) => Promise<void>;
+    /**
+     * Recipients that must not start by themselves. Their queue is held, and the daemon's own
+     * notices join it, until someone writes to them.
+     */
+    stopped?: ReadonlySet<string>;
   }): Promise<void>;
   /**
    * Admit a message and resolve once it is saved. A queued one waits for the running turn to
@@ -705,6 +710,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const canSteer = (recipientId: string): boolean =>
     dependencies.canSteer ? dependencies.canSteer(recipientId) : true;
   const isHeld = (recipientId: string): boolean => inboxes.get(recipientId)?.phase === "held";
+  /** Recipients nobody wrote to since the start that left them stopped. */
+  const stoppedRecipients = new Set<string>();
   const isPaused = (recipientId: string): boolean => Boolean(dependencies.isPaused?.(recipientId));
 
   function noteUnclearedIds(recipientId: string, ids: Iterable<string>): void {
@@ -801,6 +808,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       admit() {
         if (messages.some(isWithdrawn) || stopped()) return false;
         for (const message of messages) message.state = "claimed";
+        // Its queue is held, so someone asked for this turn.
+        stoppedRecipients.delete(recipientId);
         return true;
       },
       messageIds: idsOf(messages),
@@ -1578,6 +1587,16 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       : -1;
     if (insertIndex >= 0) inbox.messages.splice(insertIndex, 0, item);
     else inbox.messages.push(item);
+    if (
+      stoppedRecipients.has(item.recipientId) &&
+      isDaemonNotice(item.source) &&
+      inbox.messages.every((message) => message === item || message.held)
+    ) {
+      item.held = true;
+      item.urgency = null;
+      inbox.phase = "held";
+      return { kind: "queued" };
+    }
     inbox.cancelTimer();
     const batchesInQuietWindow =
       item.source?.kind === "agent-notification" && item.urgency !== "interrupt";
@@ -1834,6 +1853,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     inbox.messages.unshift(...restored);
     inbox.restoring = true;
     inboxes.set(recipientId, inbox);
+    if (stoppedRecipients.has(recipientId)) hold(recipientId, inbox);
     const interrupted = restored.filter((_, index) => saved[index]!.state === "dispatching");
     if (interrupted.length) run(recipientId, () => reconcile(recipientId, interrupted));
     void Promise.resolve(waitForResume?.(recipientId))
@@ -1866,6 +1886,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     if (!dependencies.onPrompt?.(recipientId)) return null;
     const inbox = inboxes.get(recipientId);
     return inbox ? releaseRestored(recipientId, inbox, reserve) : null;
+  }
+
+  function isDaemonNotice(source: AgentPromptSource | null | undefined): boolean {
+    return source?.kind === "agent-notification" || source?.kind === "change-request-update";
   }
 
   /** The daemon's own notices do not take the recipient over. */
@@ -2114,7 +2138,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   }
 
   return {
-    async start({ waitForResume } = {}) {
+    async start({ waitForResume, stopped } = {}) {
+      for (const recipientId of stopped ?? []) stoppedRecipients.add(recipientId);
       const queues = new Map<string, PersistedQueuedMessage[]>();
       for (const record of await store.listAll()) {
         const queue = queues.get(record.recipientId) ?? [];
@@ -2231,6 +2256,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
             }
           }
           if (mayReopenHeld) {
+            if (!stopped()) stoppedRecipients.delete(recipientId);
             await reopenHeld(recipientId, stopped);
           }
         });
@@ -2268,6 +2294,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         return true;
       }
       if (inbox.phase !== "held") return false;
+      stoppedRecipients.delete(recipientId);
       for (const message of inbox.messages) message.held = false;
       inbox.phase = "waiting";
       // Saved so a restart does not hold the queue again.
@@ -2330,6 +2357,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       return { status: "promoted", dispatched };
     },
     async clearRecipient(recipientId, reason, options) {
+      stoppedRecipients.delete(recipientId);
       // A copy: withdrawing takes the message out of the inbox.
       const inboxMessages = inboxes.get(recipientId)?.messages.slice() ?? [];
       for (const message of inboxMessages) withdrawFromInbox(message, reason);
