@@ -11,6 +11,7 @@ import type { PairLink, PairLinkProblem } from "./pair-link-model";
 import { describeConnectionProblem } from "./connection-problem";
 import { resolveFriendlyHostName } from "./direct-connection";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { getIsElectron, isWeb } from "@/constants/platform";
 import { resolveHostRefusal } from "@/hosts/host-refusal";
 import { HostRefusalInlineAlert } from "@/hosts/host-refusal-body";
@@ -20,16 +21,12 @@ import { Field, FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { useStableEvent } from "@/hooks/use-stable-event";
 
-const FLEX_ONE_STYLE = { flex: 1 } as const;
-
 const styles = StyleSheet.create((theme) => ({
   helper: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
   },
   actions: {
-    flexDirection: "row",
-    gap: theme.spacing[3],
     marginTop: theme.spacing[2],
   },
 }));
@@ -163,29 +160,29 @@ export function PairLinkModal({ pairLink, onClose, onCancel }: PairLinkModalProp
       ) : null}
 
       <View style={styles.actions}>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="secondary"
-          onPress={handleCancel}
-          disabled={isPairing}
-          testID="pair-link-cancel"
-          accessibilityRole="button"
-          accessibilityLabel={t("pairing.link.actions.cancel")}
-        >
-          {t("pairing.link.actions.cancel")}
-        </Button>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="default"
-          onPress={handleSavePress}
-          disabled={isPairing}
-          testID="pair-link-submit"
-          accessibilityRole="button"
-          accessibilityLabel={t("pairing.link.actions.pair")}
-          leftIcon={pairIcon}
-        >
-          {isPairing ? t("pairing.link.actions.pairing") : t("pairing.link.actions.pair")}
-        </Button>
+        <SheetActions>
+          <Button
+            variant="secondary"
+            onPress={handleCancel}
+            disabled={isPairing}
+            testID="pair-link-cancel"
+            accessibilityRole="button"
+            accessibilityLabel={t("pairing.link.actions.cancel")}
+          >
+            {t("pairing.link.actions.cancel")}
+          </Button>
+          <Button
+            variant="default"
+            onPress={handleSavePress}
+            disabled={isPairing}
+            testID="pair-link-submit"
+            accessibilityRole="button"
+            accessibilityLabel={t("pairing.link.actions.pair")}
+            leftIcon={pairIcon}
+          >
+            {isPairing ? t("pairing.link.actions.pairing") : t("pairing.link.actions.pair")}
+          </Button>
+        </SheetActions>
       </View>
     </AdaptiveModalSheet>
   );

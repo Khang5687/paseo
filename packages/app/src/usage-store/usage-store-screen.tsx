@@ -121,6 +121,7 @@ function UsageStoreScreenContent(): ReactElement {
           onValueChange={setTab}
           size="sm"
           testID="usage-store-tabs"
+          style={styles.tabs}
         />
         {report && host && tab === "agents" ? (
           <AgentsTab report={report} hostLabel={host.label} />
@@ -221,6 +222,7 @@ function AgentsTab({
         onValueChange={setSplit}
         size="sm"
         testID="usage-store-splits"
+        style={styles.tabs}
       />
       {empty ? (
         <Text style={styles.empty} testID="usage-store-empty">
@@ -502,6 +504,7 @@ function PeriodPicker({
       onValueChange={onChange}
       size="sm"
       testID="usage-store-periods"
+      style={styles.tabs}
     />
   );
 }
@@ -669,6 +672,10 @@ const styles = StyleSheet.create((theme) => ({
   scroll: {
     flex: 1,
     minHeight: 0,
+  },
+  // As wide as the tabs, like every other tab switch.
+  tabs: {
+    alignSelf: "flex-start",
   },
   scrollContent: {
     width: "100%",
