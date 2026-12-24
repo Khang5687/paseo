@@ -42,6 +42,9 @@ import {
   resolveMessageInputEnterAction,
 } from "@/composer/input/state";
 import { useOptionalToast } from "@/contexts/toast-api-context";
+import { buildChatDrawerKey } from "@/terminal-drawer/model";
+import { useTerminalDrawerStore } from "@/terminal-drawer/store";
+import { confirmDialog } from "@/utils/confirm-dialog";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
@@ -57,17 +60,21 @@ import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
   answerCodeRun,
+  closeCodeRun,
   interruptCodeRun,
+  isCodeRunLive,
   observeCodeRun,
   pressCodeRunKey,
-  rerunCodeRun,
   startCodeRun,
+  wasInterrupted,
   type CodeRunClient,
 } from "./runner";
 import { useCodeRunComposer, type CodeRunScope } from "./scope";
 import { SendOutputButton } from "./send-output";
 import { reportTodoRun } from "@/needs-you/todo-runs";
 import { targetServerId, type CodeRunTarget, type RunPlace } from "./target";
+import { adoptHostRun, type HostRun } from "./host-runs";
+import { findHostRun, useWantedRun } from "./use-host-run";
 import { resolveRunWorkspace, RunWorkspaceError, type RunWorkspaceClient } from "./workspace";
 import {
   forgetCodeRun,
@@ -81,6 +88,8 @@ const EMPTY_LINES: readonly string[] = [];
 const COPIED_RESET_MS = 1500;
 /** Within this distance of the end, new output keeps the view pinned to the bottom. */
 const PINNED_SLOP = 16;
+/** A press on Run waits this long for the host to say whether the command already runs. */
+const LOOKUP_TIMEOUT_MS = 3000;
 /** The answer box grows to this many lines, then scrolls. */
 const ANSWER_MAX_LINES = 6;
 // A web textarea opens two rows tall; the command and answer boxes start at one and `fitField`
@@ -136,6 +145,7 @@ export function CodeRunCard({
       <RunSession
         runKey={runKey}
         serverId={serverId}
+        place={target.kind === "ready" ? target.place : null}
         chat={chat}
         openTerminal={openTerminal}
         record={record}
@@ -148,6 +158,7 @@ export function CodeRunCard({
       <RunDraft
         runKey={runKey}
         place={target.place}
+        chat={chat}
         command={command}
         client={client}
         onClose={onClose}
@@ -214,6 +225,7 @@ type CardClient = CodeRunClient & RunWorkspaceClient;
 interface RunDraftProps {
   runKey: string;
   place: RunPlace;
+  chat: Pick<CodeRunScope, "serverId" | "agentId">;
   command: string;
   client: CardClient | null;
   onClose: () => void;
@@ -223,21 +235,56 @@ function storeRunWorkspace(serverId: string, workspace: WorkspaceDescriptorPaylo
   useSessionStore.getState().mergeWorkspaces(serverId, [normalizeWorkspaceDescriptor(workspace)]);
 }
 
-async function startDraftRun(input: {
+interface OpenRunInput {
   client: CardClient;
   place: RunPlace;
   key: string;
   command: string;
+}
+
+async function openRun({ client, place, key, command }: OpenRunInput): Promise<void> {
+  const workspaceId = await resolveRunWorkspace({
+    client,
+    place,
+    onCreated: (workspace) => storeRunWorkspace(place.serverId, workspace),
+  });
+  const drawer = place.drawerAgentId
+    ? useTerminalDrawerStore.getState().chats[
+        buildChatDrawerKey(place.serverId, place.drawerAgentId)
+      ]
+    : undefined;
+  await startCodeRun({
+    client,
+    place: { ...place, workspaceId },
+    key,
+    command,
+    shownTerminalId: drawer?.open ? drawer.activeTerminalId : null,
+  });
+}
+
+async function startDraftRun({
+  lookup,
+  blockCommand,
+  ...run
+}: OpenRunInput & {
+  /** The run another device already started, when there is one. */
+  lookup: Promise<HostRun | null>;
+  /** The block's own command, before he edited it. */
+  blockCommand: string;
 }): Promise<void> {
-  const { client, place, key, command } = input;
+  const { key } = run;
   setCodeRunLive(key, { kind: "starting" });
   try {
-    const workspaceId = await resolveRunWorkspace({
-      client,
-      place,
-      onCreated: (workspace) => storeRunWorkspace(place.serverId, workspace),
+    const timeout = new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), LOOKUP_TIMEOUT_MS);
     });
-    await startCodeRun({ client, place: { ...place, workspaceId }, key, command });
+    const found = await Promise.race([lookup, timeout]);
+    if (found) {
+      setCodeRunLive(key, { kind: "output", lines: [] });
+      adoptHostRun(key, found, blockCommand);
+      return;
+    }
+    await openRun(run);
   } catch (error) {
     console.error("Unable to start code run", error);
     setCodeRunLive(
@@ -249,7 +296,36 @@ async function startDraftRun(input: {
   }
 }
 
-function RunDraft({ runKey, place, command, client, onClose }: RunDraftProps) {
+/**
+ * Asks the host once, when the card opens, whether another device already started this command,
+ * and shows that run instead of offering a second one.
+ */
+function useEarlierRun({ runKey, place, chat, command, client }: Omit<RunDraftProps, "onClose">): {
+  current: Promise<HostRun | null>;
+} {
+  const wanted = useWantedRun(chat, runKey, command);
+  const lookup = useRef<Promise<HostRun | null>>(Promise.resolve(null));
+  const { cwd, workspaceId } = place;
+  useEffect(() => {
+    if (!client) return;
+    let current = true;
+    const found = findHostRun(client, { cwd, workspaceId }, wanted).catch((error) => {
+      console.error("Unable to look for an earlier code run", error);
+      return null;
+    });
+    lookup.current = found;
+    void found.then((run) => {
+      if (run && current) adoptHostRun(runKey, run, command);
+      return run;
+    });
+    return () => {
+      current = false;
+    };
+  }, [client, command, cwd, runKey, wanted, workspaceId]);
+  return lookup;
+}
+
+function RunDraft({ runKey, place, chat, command, client, onClose }: RunDraftProps) {
   const { t } = useTranslation();
   const input = useRef<EditingTextInputHandle>(null);
   const live = useCodeRunStore((state) => state.live[runKey]);
@@ -258,12 +334,20 @@ function RunDraft({ runKey, place, command, client, onClose }: RunDraftProps) {
     useHosts().find((host) => host.serverId === place.serverId)?.label ?? place.serverId;
   const [draft, setDraft] = useState(command);
   const starting = live?.kind === "starting";
+  const earlier = useEarlierRun({ runKey, place, chat, command, client });
   const run = useCallback(() => {
     const edited = draft.trim();
     if (!client || edited === "") return;
     recordTap("command_run");
-    void startDraftRun({ client, place, key: runKey, command: edited });
-  }, [client, draft, runKey, place]);
+    void startDraftRun({
+      client,
+      place,
+      key: runKey,
+      command: edited,
+      lookup: earlier.current,
+      blockCommand: command,
+    });
+  }, [client, command, draft, earlier, runKey, place]);
   const cancel = useCallback(() => {
     forgetCodeRun(runKey);
     onClose();
@@ -335,18 +419,21 @@ interface RunSessionProps {
   runKey: string;
   /** The host the run's terminal lives on, which may not be the chat's. */
   serverId: string;
+  /** Where a re-run opens; null while that host cannot be reached. */
+  place: RunPlace | null;
   chat: Pick<CodeRunScope, "serverId" | "agentId">;
   openTerminal: CodeRunScope["openTerminal"];
   record: CodeRunRecord;
-  client: CodeRunClient | null;
+  client: CardClient | null;
   onClose: () => void;
 }
 
-type CloseState = { kind: "idle" } | { kind: "closing" } | { kind: "failed" };
+type ActionState = "idle" | "busy" | "failed";
 
 function RunSession({
   runKey,
   serverId,
+  place,
   chat,
   openTerminal: openWorkspaceTerminal,
   record,
@@ -356,16 +443,27 @@ function RunSession({
   const { t } = useTranslation();
   const live = useCodeRunStore((state) => state.live[runKey]);
   const composer = useCodeRunComposer();
-  const [closeState, setCloseState] = useState<CloseState>({ kind: "idle" });
+  const [closeState, setCloseState] = useState<ActionState>("idle");
+  const [rerunState, setRerunState] = useState<ActionState>("idle");
   const terminalClosed = live?.kind === "terminalClosed";
-  const running = record.exitCode === null && !record.stopped && !terminalClosed;
+  const running = isCodeRunLive(record, live);
   const status = runStatus(record, live);
   // A successful run folds to its status line; anything else stays open to read.
   const [expanded, setExpanded] = useState(status.kind !== "exited" || status.exitCode !== 0);
   const lines = outputLines(live);
   const screen = live?.kind === "output" && live.screen === true;
   const secretInput = live?.kind === "output" ? live.secretInput : undefined;
-  useRunObservation({ runKey, serverId, chat, record, client, enabled: !terminalClosed });
+  // One that ended well before this device looked folds too, as after a restart.
+  const foldFoundRun = useCallback(() => setExpanded(false), []);
+  useRunObservation({
+    runKey,
+    serverId,
+    chat,
+    record,
+    client,
+    enabled: !terminalClosed,
+    onFoundDone: foldFoundRun,
+  });
 
   const openTerminal = useCallback(() => {
     openWorkspaceTerminal({
@@ -376,26 +474,40 @@ function RunSession({
   }, [openWorkspaceTerminal, record.terminalId, record.workspaceId, serverId]);
 
   const close = useCallback(async () => {
-    if (!terminalClosed) {
-      if (!client) return;
-      setCloseState({ kind: "closing" });
-      try {
-        await client.killTerminal(record.terminalId);
-      } catch (error) {
-        console.error("Unable to close code run terminal", error);
-        setCloseState({ kind: "failed" });
-        return;
-      }
+    setCloseState("busy");
+    try {
+      const closed = await closeCodeRun({
+        client,
+        key: runKey,
+        confirmStop: () =>
+          confirmDialog({
+            title: t("codeRun.stopTitle"),
+            message: t("codeRun.stopMessage"),
+            confirmLabel: t("codeRun.stopConfirm"),
+            cancelLabel: t("codeRun.stopKeep"),
+            destructive: true,
+          }),
+      });
+      setCloseState("idle");
+      if (closed) onClose();
+    } catch (error) {
+      console.error("Unable to close code run terminal", error);
+      setCloseState("failed");
     }
-    forgetCodeRun(runKey);
-    onClose();
-  }, [client, onClose, record.terminalId, runKey, terminalClosed]);
+  }, [client, onClose, runKey, t]);
 
-  const rerun = useCallback(() => {
-    if (!client) return;
-    setExpanded(true);
-    rerunCodeRun(client, runKey, record);
-  }, [client, record, runKey]);
+  const rerun = useCallback(async () => {
+    if (!client || !place) return;
+    setRerunState("busy");
+    try {
+      await openRun({ client, place, key: runKey, command: record.command });
+      setExpanded(true);
+      setRerunState("idle");
+    } catch (error) {
+      console.error("Unable to re-run command", error);
+      setRerunState("failed");
+    }
+  }, [client, place, record.command, runKey]);
 
   const finishedRun = useMemo(() => ({ serverId, record, lines }), [lines, record, serverId]);
 
@@ -424,7 +536,7 @@ function RunSession({
           <ToolbarButton
             label={t("codeRun.close")}
             onPress={close}
-            disabled={closeState.kind === "closing"}
+            disabled={closeState === "busy"}
             testID="code-run-close"
           >
             <MutedX size={14} />
@@ -436,9 +548,14 @@ function RunSession({
           {t("codeRun.fullScreen")}
         </Text>
       ) : null}
-      {expanded ? <RunOutput lines={lines} running={running} /> : null}
-      {closeState.kind === "failed" ? (
+      {expanded ? (
+        <RunOutput lines={lines} running={running} terminalClosed={terminalClosed} />
+      ) : null}
+      {closeState === "failed" ? (
         <Text style={styles.error}>{t("codeRun.closeFailed")}</Text>
+      ) : null}
+      {rerunState === "failed" ? (
+        <Text style={styles.error}>{t("codeRun.startFailed")}</Text>
       ) : null}
       {running ? (
         <RunControls
@@ -452,16 +569,19 @@ function RunSession({
       ) : null}
       {!running && expanded ? (
         <View style={styles.finishRow}>
-          <Button
-            variant="outline"
-            size="sm"
-            leftIcon={RotateCcw}
-            disabled={terminalClosed || !client}
-            onPress={rerun}
-            testID="code-run-rerun"
-          >
-            {t("codeRun.rerun")}
-          </Button>
+          {record.edited ? null : (
+            <Button
+              variant="outline"
+              size="sm"
+              leftIcon={RotateCcw}
+              loading={rerunState === "busy"}
+              disabled={!client || !place}
+              onPress={rerun}
+              testID="code-run-rerun"
+            >
+              {t("codeRun.rerun")}
+            </Button>
+          )}
           {composer ? <SendOutputButton chat={chat} composer={composer} run={finishedRun} /> : null}
         </View>
       ) : null}
@@ -527,7 +647,16 @@ function OutputLink({ url }: { url: string }) {
 }
 
 /** Scrollable tail of the run. Follows new output unless the reader scrolled up. */
-function RunOutput({ lines, running }: { lines: readonly string[]; running: boolean }) {
+function RunOutput({
+  lines,
+  running,
+  terminalClosed,
+}: {
+  lines: readonly string[];
+  running: boolean;
+  /** The output went with the terminal, unless this card read it before. */
+  terminalClosed: boolean;
+}) {
   const { t } = useTranslation();
   const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
   const scroll = useRef<ScrollView>(null);
@@ -548,7 +677,9 @@ function RunOutput({ lines, running }: { lines: readonly string[]; running: bool
     clearTimeout(resetCopied.current);
     resetCopied.current = setTimeout(() => setCopied(false), COPIED_RESET_MS);
   }, [lines]);
-  const empty = running ? t("codeRun.noOutput") : t("codeRun.noOutputFinished");
+  let empty = t("codeRun.noOutputFinished");
+  if (running) empty = t("codeRun.noOutput");
+  else if (terminalClosed) empty = t("codeRun.terminalClosed");
   return (
     <View style={styles.outputBox}>
       <ScrollView
@@ -614,7 +745,7 @@ function RunControls({ runKey, record, client, lines, screen, secretInput }: Run
     if (client) pressCodeRunKey(client, record, "tab");
   }, [client, record]);
   const interrupt = useCallback(() => {
-    if (client) interruptCodeRun(client, runKey, record);
+    if (client) void interruptCodeRun(client, runKey, record);
   }, [client, record, runKey]);
   const answerYes = useCallback(() => answer("y"), [answer]);
   const answerNo = useCallback(() => answer("n"), [answer]);
@@ -782,8 +913,10 @@ function useRunObservation(input: {
   record: CodeRunRecord;
   client: CodeRunClient | null;
   enabled: boolean;
+  /** The first look found the run already ended with exit 0. */
+  onFoundDone: () => void;
 }) {
-  const { runKey, serverId, chat, record, client, enabled } = input;
+  const { runKey, serverId, chat, record, client, enabled, onFoundDone } = input;
   const appVisible = useAppVisible();
   const panelActive = useRetainedPanelActive();
   const connected = useHostRuntimeIsConnected(serverId);
@@ -791,6 +924,7 @@ function useRunObservation(input: {
     (state) => state.sessions[serverId]?.serverInfo?.features?.["terminal-restore-modes"] === true,
   );
   const { terminalId, nonce, startedAt, command } = record;
+  const adoptedAt = record.adopted ? startedAt : null;
   const { serverId: chatServerId, agentId } = chat;
   const active = enabled && appVisible && panelActive && connected && client !== null;
   useEffect(() => {
@@ -800,26 +934,32 @@ function useRunObservation(input: {
       key: runKey,
       record: { terminalId, nonce, startedAt },
       liveRestore,
-      onFinish: (exitCode, lines) => {
-        signalFinish(exitCode);
+      onFinish: ({ exitCode, lines, watched }) => {
+        if (watched) signalFinish(exitCode);
+        else if (exitCode === 0) onFoundDone();
+        // He stopped it, so it says nothing about the to-do.
+        if (wasInterrupted({ exitCode })) return;
         reportTodoRun({
           serverId: chatServerId,
           agentId,
           command,
           exitCode,
           runId: nonce,
+          adoptedAt,
           run: { serverId, terminalId, lines },
         });
       },
     });
   }, [
     active,
+    adoptedAt,
     agentId,
     chatServerId,
     client,
     command,
     liveRestore,
     nonce,
+    onFoundDone,
     runKey,
     serverId,
     startedAt,
@@ -843,16 +983,18 @@ function outputLines(live: CodeRunLive | undefined): readonly string[] {
 
 type RunStatus =
   | { kind: "running" }
+  /** Ctrl-C was sent and the command has not ended: it cleans up, or goes on. */
+  | { kind: "stopping" }
   | { kind: "exited"; exitCode: number; durationSeconds: number | null }
   | { kind: "stopped" }
   | { kind: "terminalClosed" };
 
 function runStatus(record: CodeRunRecord, live: CodeRunLive | undefined): RunStatus {
+  if (wasInterrupted(record)) return { kind: "stopped" };
   if (record.exitCode !== null)
     return { kind: "exited", exitCode: record.exitCode, durationSeconds: record.durationSeconds };
-  if (record.stopped) return { kind: "stopped" };
   if (live?.kind === "terminalClosed") return { kind: "terminalClosed" };
-  return { kind: "running" };
+  return record.stopped ? { kind: "stopping" } : { kind: "running" };
 }
 
 function statusVariant(status: RunStatus): StatusBadgeVariant {
@@ -861,7 +1003,7 @@ function statusVariant(status: RunStatus): StatusBadgeVariant {
 }
 
 function statusIcon(status: RunStatus) {
-  if (status.kind === "running") return STATUS_ICON.running;
+  if (status.kind === "running" || status.kind === "stopping") return STATUS_ICON.running;
   if (status.kind !== "exited") return null;
   return status.exitCode === 0 ? STATUS_ICON.done : STATUS_ICON.failed;
 }
@@ -870,6 +1012,8 @@ function statusLabel(status: RunStatus, t: TFunction): string {
   switch (status.kind) {
     case "running":
       return t("codeRun.running");
+    case "stopping":
+      return t("codeRun.stopping");
     case "exited": {
       const label =
         status.exitCode === 0

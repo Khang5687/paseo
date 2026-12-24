@@ -8,12 +8,14 @@ import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-
 import {
   buildTerminalsQueryKey,
   removeTerminalFromPayload,
+  setTerminalOwnerInPayload,
   upsertCreatedTerminalPayload,
   type ListTerminalsPayload,
 } from "@/screens/workspace/terminals/state";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceDirectory } from "@/stores/session-store-hooks";
 import { selectChatTerminals, type DrawerTerminal } from "./model";
+import { useTerminalDrawerStore } from "./store";
 
 export interface ChatTerminals {
   /** The host knows which chat a terminal belongs to. Older hosts have no drawer. */
@@ -129,19 +131,14 @@ export function useChatTerminals(input: {
       if (!client) return false;
       const result = await client.setTerminalOwner({ terminalId, ownerAgentId: null });
       if (!result.success) return false;
-      queryClient.setQueryData<ListTerminalsPayload>(queryKey, (current) =>
-        current
-          ? {
-              ...current,
-              terminals: current.terminals.map((terminal) =>
-                terminal.id === terminalId ? { ...terminal, ownerAgentId: undefined } : terminal,
-              ),
-            }
-          : current,
+      queryClient.setQueryData<ListTerminalsPayload>(
+        queryKey,
+        setTerminalOwnerInPayload(terminalId, null),
       );
+      useTerminalDrawerStore.getState().rememberPopOut(terminalId, agentId);
       return true;
     },
-    [client, queryKey],
+    [agentId, client, queryKey],
   );
 
   const loaded = query.data !== undefined;

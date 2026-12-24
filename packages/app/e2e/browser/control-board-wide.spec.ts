@@ -365,7 +365,11 @@ test.describe("the owner's round on the wide board", () => {
       const run = demo.getByTestId(/^board-todo-run-view-/);
       await shoot(page, "round-run");
       await run.getByTestId("code-run-confirm").click();
-      await expect(run).toHaveCount(0, { timeout: 30_000 });
+      // The clean run ticks the to-do off, and its output stays until he closes it.
+      await expect(needYou).toHaveAccessibleName("Need you: 0", { timeout: 30_000 });
+      await expect(run).toContainText("exit 0");
+      await page.getByTestId("board-todo-run-close").click();
+      await expect(run).toHaveCount(0);
       await expect(demo).toBeVisible();
       await expect(needYou).toHaveAccessibleName("Need you: 0");
       await expect(nextChat).toHaveCount(0);

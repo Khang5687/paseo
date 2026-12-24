@@ -4,6 +4,9 @@ import { StyleSheet } from "react-native-unistyles";
 import { SplitResizeHandle } from "@/components/resize-handle";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useActionHandler, useActionRegistry } from "@/actions";
+import { readHostRuns } from "@/code-run/host-runs";
+import { codeRunChatKey } from "@/code-run/run-key";
+import { setHostRuns } from "@/code-run/store";
 import { useKeyedState } from "@/hooks/use-keyed-state";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { DrawerContent } from "./drawer-content";
@@ -31,6 +34,14 @@ export function ChatTerminalDrawerHost({
     agentId: agentId ?? "",
   });
   const enabled = Boolean(agentId) && host === "main" && drawer.chat.supported;
+  const { terminals } = drawer.chat;
+  // The chat's Run cards find runs other devices started in this list.
+  useEffect(() => {
+    if (!agentId) return;
+    const chatKey = codeRunChatKey(workspace.serverId, agentId);
+    setHostRuns(chatKey, readHostRuns(terminals, workspace.workspaceId));
+    return () => setHostRuns(chatKey, null);
+  }, [agentId, terminals, workspace.serverId, workspace.workspaceId]);
   return (
     <DrawerLayout drawer={drawer} enabled={enabled}>
       {children}

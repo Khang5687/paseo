@@ -1,8 +1,19 @@
+import {
+  array,
+  assert as assertProperty,
+  constant,
+  constantFrom,
+  oneof,
+  property,
+  record,
+  string,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   clampDesktopDrawerHeight,
   DESKTOP_CHAT_MIN_HEIGHT,
   DESKTOP_DRAWER_MIN_HEIGHT,
+  drawerTabLabels,
   lastPrintedLine,
   neighborDrawerTerminalId,
   PHONE_DRAWER_BAR_HEIGHT,
@@ -18,6 +29,61 @@ import {
 function terminal(id: string, ownerAgentId: string | null, createdAt: string | null) {
   return { id, name: id, title: id, ownerAgentId, createdAt } as DrawerTerminal;
 }
+
+const fallback = (index: number) => `Terminal ${index + 1}`;
+const named = (name: string, title?: string) => ({ id: name, name, title }) as DrawerTerminal;
+
+function expectNamesApart(terminals: readonly { name: string; title: string | undefined }[]) {
+  const labels = drawerTabLabels(
+    terminals.map(({ name, title }) => named(name, title)),
+    fallback,
+  );
+  expect(new Set(labels).size).toBe(terminals.length);
+  expect(labels.filter((label) => label.includes("[run ") || label === "")).toEqual([]);
+}
+
+describe("drawer tab names", () => {
+  it("rule: no two terminals of a chat have the same tab name, and none shows its run's id", () => {
+    const run = " [run 0123456789abcdef-x1y2]";
+    assertProperty(
+      property(
+        array(
+          record({
+            name: oneof(
+              constantFrom("Terminal 1", `npm test${run}`, `npm test 2${run}`, ""),
+              string(),
+            ),
+            title: oneof(
+              constant(undefined),
+              constantFrom("~/git/app", "/home/me/git/app", "me@host: ~/git/app", "~", "npm test"),
+              string(),
+            ),
+          }),
+          { maxLength: 8 },
+        ),
+        expectNamesApart,
+      ),
+    );
+  });
+
+  it("calls an idle terminal by its command, else its folder, and a running one by its program", () => {
+    const run = "npm test [run 0123456789abcdef-x1y2]";
+    expect(
+      drawerTabLabels(
+        [
+          named(run, "~/git/app"),
+          named(run, "me@host: ~/git/app"),
+          named("Terminal 3", "~/git/app"),
+          named("Terminal 4", "~/git/app"),
+          named("Terminal 5", "vim notes.md"),
+          named("My build", "~/git/app"),
+          named("Terminal 7"),
+        ],
+        fallback,
+      ),
+    ).toEqual(["npm test", "npm test 2", "app", "app 2", "vim notes.md", "My build", "Terminal 7"]);
+  });
+});
 
 describe("chat terminal drawer model", () => {
   it("shows only the chat's own terminals, oldest first, so tabs keep their places", () => {

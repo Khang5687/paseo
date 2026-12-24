@@ -16,6 +16,7 @@ import { openNoteComposer } from "@/notes/composer-store";
 import { useNoteFocusStore } from "@/notes/focus-store";
 import { noteHighlightKind } from "@/notes/model";
 import { useHostSupportsNotes, useTerminalNotes } from "@/notes/store";
+import { terminalTabLabel } from "@/panels/tab-labels";
 import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
 import { terminalSelectionCommand } from "./command-line";
 import { resolveSelectionActionPosition } from "./selection-action-position";
@@ -66,7 +67,7 @@ function useAddTerminalNote(input: TerminalPaneNotesInput): () => void {
       buildTerminalsQueryKey(serverId, cwd, workspaceId || null),
     );
     const terminal = terminals?.terminals.find((entry) => entry.id === terminalId);
-    const terminalName = (terminal?.title ?? terminal?.name ?? "").trim();
+    const terminalName = terminalTabLabel(terminal, "");
     openNoteComposer({
       serverId,
       quote: selection.text,

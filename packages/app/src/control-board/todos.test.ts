@@ -1,7 +1,14 @@
+import { array, assert as assertProperty, property, subarray } from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
-import { bigCommandTodos, buildBoardTodos, commandPreview } from "./todos";
+import {
+  bigCommandTodos,
+  buildBoardTodos,
+  commandPreview,
+  shownTodoRun,
+  type BoardTodoRun,
+} from "./todos";
 
 function row(todo: Partial<AgentOwnerTodo> & { id: string }, serverId = "host-a"): OwnerTodoRow {
   return {
@@ -17,6 +24,42 @@ function row(todo: Partial<AgentOwnerTodo> & { id: string }, serverId = "host-a"
 }
 
 const allHosts = () => true;
+
+describe("shownTodoRun", () => {
+  const rows = ["one", "two", "three"].map((id) =>
+    row({ id, commands: [{ label: "C1", code: `echo ${id}`, info: "bash" }] }),
+  );
+  const opened = { key: rows[0].key, label: "C1" };
+
+  it("rule: a run he opened on the board stays there until he closes it, ticked off or not", () => {
+    assertProperty(
+      property(array(subarray(rows), { maxLength: 6 }), (updates) => {
+        let shown: BoardTodoRun | null = null;
+        for (const listed of [rows, ...updates]) {
+          shown = shownTodoRun(opened, buildBoardTodos(listed, allHosts), shown);
+          expect(shown?.todo.row.key).toBe(opened.key);
+          expect(shown?.todo.steps[0]?.run?.shell).toBe("echo one");
+        }
+      }),
+    );
+  });
+
+  it("shows nothing for a to-do it never showed, and never another one's run", () => {
+    const [one, two] = buildBoardTodos(rows, allHosts);
+    expect(shownTodoRun(opened, [two], null)).toBeNull();
+    expect(
+      shownTodoRun({ key: two.row.key, label: "C1" }, [], { todo: one, label: "C1" }),
+    ).toBeNull();
+  });
+
+  it("keeps the same run while its row does not change, and follows it when it does", () => {
+    const todos = buildBoardTodos(rows, allHosts);
+    const shown = shownTodoRun(opened, todos, null);
+    expect(shownTodoRun(opened, todos, shown)).toBe(shown);
+    const [fresh] = buildBoardTodos(rows, allHosts);
+    expect(shownTodoRun(opened, [fresh], shown)?.todo).toBe(fresh);
+  });
+});
 
 describe("buildBoardTodos", () => {
   it("puts the to-dos with a command first, each group in listed order", () => {

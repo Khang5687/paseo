@@ -3,9 +3,12 @@ import { z } from "zod";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
+import { INTERRUPTED_EXIT_CODE } from "./command";
+import type { HostRun } from "./host-runs";
+import { codeRunKey } from "./run-key";
 
 const CODE_RUN_STORAGE_KEY = "code-runs";
-const CODE_RUN_STORE_VERSION = 1;
+const CODE_RUN_STORE_VERSION = 2;
 /** Runs remembered for reattaching. Older runs lose their card, not their terminal. */
 const MAX_REMEMBERED_RUNS = 100;
 
@@ -18,7 +21,12 @@ const CodeRunRecordSchema = z.object({
   exitCode: z.number().nullable(),
   /** Measured on the host's clock, so phone/host clock skew cannot distort it. */
   durationSeconds: z.number().nullable(),
+  /** He pressed Ctrl-C on the card. The run goes on until its exit line shows. */
   stopped: z.boolean(),
+  /** Another device started it: `startedAt` is then the host's clock. */
+  adopted: z.boolean().optional(),
+  /** Adopted, and edited before it ran: `command` is only its first words. */
+  edited: z.boolean().optional(),
   /** The run's terminal opened in the chat's terminal drawer, not as a workspace tab. */
   inDrawer: z.boolean().optional(),
 });
@@ -46,12 +54,36 @@ export type CodeRunLive =
 
 interface CodeRunState extends CodeRunPersistedState {
   live: Record<string, CodeRunLive>;
+  /** The runs in the drawer of each open chat, by `codeRunChatKey`, from the host's live list. */
+  hostRuns: Record<string, readonly HostRun[]>;
+}
+
+/**
+ * Version 1 kept the message and the code hash apart, and took a run for ended as soon as Ctrl-C
+ * was pressed.
+ */
+export function migrateCodeRuns(
+  state: CodeRunPersistedState,
+  version: number,
+): CodeRunPersistedState {
+  if (version >= CODE_RUN_STORE_VERSION) return state;
+  const records: CodeRunPersistedState["records"] = {};
+  for (const [key, record] of Object.entries(state.records)) {
+    const [serverId, agentId, messageKey, codeHash] = key.split("\u0000");
+    if (codeHash === undefined) continue;
+    records[codeRunKey(serverId, { agentId, messageKey }, codeHash)] =
+      record.stopped && record.exitCode === null
+        ? { ...record, exitCode: INTERRUPTED_EXIT_CODE }
+        : record;
+  }
+  return { records };
 }
 
 export const useCodeRunStore = create<CodeRunState>()(
-  persist(() => ({ records: {}, live: {} }), {
+  persist(() => ({ records: {}, live: {}, hostRuns: {} }), {
     name: CODE_RUN_STORAGE_KEY,
     version: CODE_RUN_STORE_VERSION,
+    migrate: (state, version) => migrateCodeRuns(state as CodeRunPersistedState, version),
     storage: createValidatedPersistStorage(AsyncStorage, CodeRunPersistedStateSchema),
     partialize: (state): CodeRunPersistedState => ({ records: state.records }),
   }),
@@ -80,10 +112,28 @@ export function updateCodeRun(
   });
 }
 
+/** Forgets the card's run. Its terminal is gone, so the host's list may not bring it back. */
 export function forgetCodeRun(key: string): void {
   useCodeRunStore.setState((state) => {
-    const { [key]: _record, ...records } = state.records;
+    const { [key]: record, ...records } = state.records;
     const { [key]: _live, ...live } = state.live;
-    return { records, live };
+    if (!record) return { records, live };
+    const hostRuns = Object.fromEntries(
+      Object.entries(state.hostRuns).map(([chat, runs]) => [
+        chat,
+        runs.filter((run) => run.terminalId !== record.terminalId),
+      ]),
+    );
+    return { records, live, hostRuns };
+  });
+}
+
+/** Null when the chat closes: its list is no longer live. */
+export function setHostRuns(chatKey: string, runs: readonly HostRun[] | null): void {
+  useCodeRunStore.setState((state) => {
+    if (!state.hostRuns[chatKey]?.length && !runs?.length) return state;
+    const { [chatKey]: _previous, ...hostRuns } = state.hostRuns;
+    if (runs) hostRuns[chatKey] = runs;
+    return { hostRuns };
   });
 }
