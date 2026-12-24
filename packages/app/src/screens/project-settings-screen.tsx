@@ -622,6 +622,8 @@ function ProjectConfigForm({
     hasChanges,
     read: readEdit,
     change: changeEdit,
+    saveStarted,
+    saveFailed,
     settle: settleEdit,
     confirmDiscard,
   } = useSettingsEdit(editKey, loaded);
@@ -660,16 +662,19 @@ function ProjectConfigForm({
         queryClient.invalidateQueries({ queryKey: ["projects"] });
         toast.show(t("settings.project.actions.saved"), { variant: "success" });
       } else {
+        saveFailed();
         setWriteError(result.error);
       }
     },
+    onError: saveFailed,
   });
 
   const handleSave = useCallback(() => {
     if (writeError?.code === "stale_project_config") return;
     const config = applyDraftToConfig({ draft, base: baseConfig });
+    saveStarted();
     saveMutation.mutate({ config, expectedRevision: revision, draft });
-  }, [draft, baseConfig, revision, writeError, saveMutation]);
+  }, [draft, baseConfig, revision, writeError, saveMutation, saveStarted]);
 
   const { reset: resetSave } = saveMutation;
   const handleReload = useCallback(() => {

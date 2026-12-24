@@ -1,29 +1,15 @@
 import { act } from "react";
 import { vi } from "vitest";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { defaultHostAppearance } from "@/hosts/appearance";
 import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { makeHost } from "@/test/seed-hosts";
 import { seedSessionWorkspaces } from "@/test/seed-session";
 import type { HostProfile } from "@/types/host-connection";
 
 export const SERVER_ID = "srv-project-settings";
 export const PROJECT_ID = "prj-settings-1";
 export const REPO_ROOT = "/repo/paseo";
-
-function makeHost(): HostProfile {
-  const now = "2026-12-10T00:00:00.000Z";
-  return {
-    serverId: SERVER_ID,
-    label: "Local",
-    appearance: defaultHostAppearance(),
-    lifecycle: {},
-    connections: [],
-    preferredConnectionId: null,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
 
 export const SEEDED_PROJECT = {
   projectId: PROJECT_ID,
@@ -82,7 +68,7 @@ export function seedProjectSession(input: {
     controllers: Map<string, HostRuntimeController>;
   };
   act(() => {
-    runtime.setHostsAndSync([makeHost()]);
+    runtime.setHostsAndSync([makeHost(SERVER_ID, "Local")]);
     const controller = runtime.controllers.get(SERVER_ID) as unknown as {
       updateSnapshot: (patch: Record<string, unknown>) => void;
     };

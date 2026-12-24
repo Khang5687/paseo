@@ -5,6 +5,7 @@
     "packages/app/src/components/adaptive-modal-sheet-lifecycle.test.tsx",
     "packages/app/src/screens/project-settings-screen.browser.test.tsx",
     "packages/app/src/screens/settings-screen.browser.test.tsx",
+    "packages/app/src/screens/settings/text-rows.browser.test.tsx",
     "packages/app/src/settings-edits/model.test.ts",
     "packages/app/src/settings-edits/text-sheet.browser.test.tsx"
   ],

@@ -1,0 +1,68 @@
+import { act } from "react";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { defaultHostAppearance } from "@/hosts/appearance";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useSessionStore, type DaemonServerInfo } from "@/stores/session-store";
+import type { HostProfile } from "@/types/host-connection";
+
+export function makeHost(serverId: string, label: string): HostProfile {
+  const now = "2026-12-10T00:00:00.000Z";
+  return {
+    serverId,
+    label,
+    appearance: defaultHostAppearance(),
+    lifecycle: {},
+    connections: [],
+    preferredConnectionId: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export interface SeededHost {
+  serverId: string;
+  label: string;
+  /** Null for a computer this device knows but has not reached. */
+  online: { client: Partial<DaemonClient>; features: DaemonServerInfo["features"] } | null;
+}
+
+interface RuntimeInternals {
+  setHostsAndSync: (hosts: HostProfile[]) => void;
+  controllers: Map<string, { updateSnapshot: (patch: Record<string, unknown>) => void }>;
+}
+
+/** Replaces the computers this device knows. */
+export function seedHosts(hosts: readonly SeededHost[]): void {
+  const runtime = getHostRuntimeStore() as unknown as RuntimeInternals;
+  act(() => {
+    for (const serverId of Object.keys(useSessionStore.getState().sessions)) {
+      useSessionStore.getState().clearSession(serverId);
+    }
+    runtime.setHostsAndSync(hosts.map(({ serverId, label }) => makeHost(serverId, label)));
+    for (const { serverId, online } of hosts) {
+      if (!online) continue;
+      const client = {
+        isConnected: true,
+        getLastServerInfoMessage: () => null,
+        on: () => () => {},
+        subscribeRawMessages: () => () => {},
+        observeEvents: () => ({ subscribe: () => () => {}, release: async () => {} }),
+        ...online.client,
+      } as unknown as DaemonClient;
+      runtime.controllers.get(serverId)?.updateSnapshot({ connectionStatus: "online", client });
+      useSessionStore.getState().initializeSession(serverId, client, 1);
+      useSessionStore.getState().updateSessionServerInfo(serverId, {
+        serverId,
+        hostname: serverId,
+        version: "0.22.0",
+        features: online.features,
+      });
+    }
+  });
+}
+
+/** The connection to a computer drops, a moment before the app shows it as away. */
+export function loseHostClient(serverId: string): void {
+  const runtime = getHostRuntimeStore() as unknown as RuntimeInternals;
+  act(() => runtime.controllers.get(serverId)?.updateSnapshot({ client: null }));
+}
