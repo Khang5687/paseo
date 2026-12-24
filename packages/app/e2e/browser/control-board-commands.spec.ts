@@ -263,6 +263,13 @@ for (const phone of [false, true]) {
           "Opens a private address so your iPad can install the app",
         );
         await expect(words).not.toContainText("08:10 report");
+        if (phone) {
+          const row = page.getByTestId(/^board-todo-row-/);
+          await expect(row).toContainText(
+            /^Opens a private address so your iPad can install the appC7 · Runs on /,
+          );
+          await expect(row).not.toContainText("08:10 report");
+        }
         await press(big.getByRole("button", { name: "Skip C7", exact: true }), phone);
         await expect(words).toContainText("Run C7 (in my 08:10 report)");
         await expect(words).not.toContainText("Opens a private address");

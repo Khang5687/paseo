@@ -292,10 +292,12 @@ There is no Stop key on the board; stop a script from its chat.
 The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
 [old](owner-todos.md#old-asks) ones last, in a closed "Older (4)" group that no count includes. The
 wide board has them as chats in Need you's list, each with its to-dos in the answer box. A phone has
-a To do block. Its row has the item, its host and chat, what the next command does, and its keys in
-one line under it. Run on the next step is lit once the agent said what it does. Run keys show only
-for hosts with `features.ownerTodoCommands`, since only they take the run report that ticks a row
-off. Skip shows on rows that name a command and opens its reasons [inside the
+a To do block. A row with one command leads with what it does, then the small line, then the item's
+sentence only when it [adds something](owner-todos.md#what-a-command-is-for). A row with several has
+the sentence, then the same two lines for the next command only. Under that come the host and chat,
+and the keys in one line. Run on the next step is lit once the agent said what it does. Run keys
+show only for hosts with `features.ownerTodoCommands`, since only they take the run report that
+ticks a row off. Skip shows on rows that name a command and opens its reasons [inside the
 row](owner-todos.md#skip). Done is always there.
 
 Run opens the chat's own Run card (`BoardRunCard`), in the answer box or in the big area; its output
