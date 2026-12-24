@@ -10,7 +10,7 @@ import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs"
 import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
 import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
-import fc from "./property-tests.mjs";
+import { assert as assertProperty, property, subarray } from "./property-tests.mjs";
 
 const scripts = import.meta.dirname;
 
@@ -606,11 +606,11 @@ test("rule: a package's stricter settings find its own mistakes and none in a pa
   const errorLines = (output) =>
     [...output.matchAll(/^(\S+)\((\d+),\d+\): error/gm)].map(([, file, line]) => `${file}:${line}`);
 
-  fc.assert(
-    fc.property(
-      fc.subarray(settings, { minLength: 1 }),
-      fc.subarray(settings),
-      fc.subarray(settings),
+  assertProperty(
+    property(
+      subarray(settings, { minLength: 1 }),
+      subarray(settings),
+      subarray(settings),
       (strict, first, second) => {
         const options = Object.fromEntries(strict.map((name) => [name, true]));
         write("packages/app/tsconfig.json", {
