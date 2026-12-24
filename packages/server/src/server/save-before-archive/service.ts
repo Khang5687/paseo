@@ -613,6 +613,8 @@ export class SaveBeforeArchive {
       const prompt = buildFallbackPrompt(
         subagents.map((subagent) => ({ agentId: subagent.agentId, name: chatName(subagent) })),
       );
+      // A chat on hold takes no messages: this one would wait in its queue until the time is up.
+      await this.deps.endHold(chat.agentId);
       await abortable(this.deps.sendPrompt(chat.agentId, prompt), signal);
       const end = await this.deps.waitForTurnEnd(chat.agentId, signal);
       if (end === "permission") return `${name} waits on a permission box`;

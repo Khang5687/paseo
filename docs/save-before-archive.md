@@ -75,6 +75,8 @@ The host does the save, not the app, so it carries on while the phone sleeps
 3. **Fallback.** A chat whose check says `needs-reader: no transcript` is the only one ever woken:
    switched to Haiku 5.5, sent the skill's "Chat retire fallback" text, and switched back after its
    reply. At most 3 per press, and only on an OMP chat; any other no-transcript chat is not saved.
+   One on hold is resumed right before that message, since a held chat takes none, and stays awake
+   when the save fails.
 4. **Archive.** A workspace archives only when every chat in it is sure: the check said `sure`, or
    its block says `Sure: yes`, no question `still open`, and no subagent kept.
 

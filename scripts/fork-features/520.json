@@ -4,7 +4,8 @@
   "tests": [
     "packages/server/src/server/agent/chat-pause.test.ts",
     "packages/server/src/server/daemon-e2e/chat-hold.e2e.test.ts",
-    "packages/server/src/server/save-before-archive/handover.test.ts"
+    "packages/server/src/server/save-before-archive/handover.test.ts",
+    "packages/server/src/server/save-before-archive/service.test.ts"
   ],
   "e2e": ["packages/app/e2e/browser/save-before-archive.spec.ts"]
 }
