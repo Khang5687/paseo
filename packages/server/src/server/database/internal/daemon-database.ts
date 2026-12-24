@@ -346,10 +346,15 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   flush(): void {
     this.assertOpen();
     if (this.state !== "none") throw new Error("Cannot flush the database inside a transaction");
-    const result = this.connection.prepare("PRAGMA wal_checkpoint(FULL)").get() as
-      | { busy: number }
-      | undefined;
-    if (result?.busy) throw new Error("Database WAL checkpoint was blocked by another connection");
+    const checkpoint = this.connection.prepare("PRAGMA wal_checkpoint(FULL)");
+    // SQLite's busy timeout does not cover the lock the checkpointer's own checkpoints take.
+    const deadline = Date.now() + BUSY_TIMEOUT_MS;
+    while ((checkpoint.get() as { busy: number } | undefined)?.busy) {
+      if (Date.now() >= deadline) {
+        throw new Error("Database WAL checkpoint was blocked by another connection");
+      }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
   }
 
   close(): void {
