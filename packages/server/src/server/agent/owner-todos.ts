@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
+import { hasJobBesideRun } from "@getpaseo/protocol/owner-todo-commands";
 
 /**
  * The owner's own to-dos, from the `Left to do` section that ends an agent's reply:
@@ -397,9 +398,10 @@ export type TodoRunResult =
 
 /**
  * A Run of one of a to-do's commands ended. Exit 0 ticks the to-do off, the same as Done, once
- * every command it names ended so; until then it ticks that step. Any other code stays on the row
- * as `lastRun`. Null when the to-do or that command is no longer listed, or when this run was
- * already reported (two devices watching the same run).
+ * every command it names ended so; until then, or when the item holds another job too ("send the
+ * email, and run C21"), it ticks that step. Any other code stays on the row as `lastRun`. Null when
+ * the to-do or that command is no longer listed, or when this run was already reported (two devices
+ * watching the same run).
  */
 export function recordTodoRun(
   todos: readonly AgentOwnerTodo[],
@@ -416,7 +418,7 @@ export function recordTodoRun(
     const { ranAt: _, ...rest } = command;
     return clean ? { ...rest, ranAt: run.at } : rest;
   });
-  if (clean && commands.every((command) => command.ranAt)) {
+  if (clean && commands.every((command) => command.ranAt) && !hasJobBesideRun(todo.text)) {
     const marked = markTodoDone(todos, done, todo.id);
     return marked ? { kind: "ticked", ...marked } : null;
   }

@@ -183,6 +183,26 @@ describe("addedSentence", () => {
     expect(added(text, "C7", "installs the app")).toBe(text);
   });
 
+  // The owner's own item (2026-12-24), which said the deleting twice.
+  const EMAIL = "send the code-link email to Dr. Dwight from Outlook Drafts";
+  const DELETES =
+    "deletes the spare copy of your school sign-in that the recorder left on the Omen";
+
+  test("the other job alone, when the title says the rest", () => {
+    const text = `${EMAIL}, and run C21 (earlier message) to delete the spare copy of your school sign-in.`;
+    expect(added(text, "C21", DELETES)).toBe(EMAIL);
+    expect(added(`${EMAIL} and run C21`, "C21", "")).toBe(EMAIL);
+  });
+
+  test.each([
+    `${EMAIL}, and run C21 when the recorder is off`,
+    `${EMAIL}, and run C21 (close Chrome first)`,
+    `${EMAIL}, and run C21, then restart the recorder`,
+    `${EMAIL}, and run C21 or C22`,
+  ])("the whole sentence when the run holds more: %s", (text) => {
+    expect(added(text, "C21", DELETES)).toBe(text);
+  });
+
   test("the reason stays when the agent gave the command no words", () => {
     expect(added("run C5 so the app starts", "C5", "")).toBe("run C5 so the app starts");
     expect(added("run C5", "C5", "")).toBeNull();
