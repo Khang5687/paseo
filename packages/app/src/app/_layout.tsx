@@ -1,5 +1,5 @@
 import { useHardwareKeyboardPresent } from "@/keyboard";
-import { LaunchScreen, useNativeSplashLaunchCommit, whenSavedScreenShown } from "@/native-splash";
+import { LaunchScreen, useNativeSplashLaunchCommit, whenLaunchDone } from "@/native-splash";
 import {
   WindowLayoutActionsHost,
   WindowLayoutSurface,
@@ -505,7 +505,7 @@ function useIsFirstScreenDone(): boolean {
     const done = () => {
       if (!isGone) setIsDone(true);
     };
-    void whenSavedScreenShown().then(() => setTimeout(done, CLOSED_DRAWER_DELAY_MS));
+    void whenLaunchDone().then(() => setTimeout(done, CLOSED_DRAWER_DELAY_MS));
     const unsubscribe = subscribeNativeUserActivity(done);
     return () => {
       isGone = true;

@@ -17,6 +17,10 @@ let stopHostsWait = () => {};
 const hostsWait = new Promise<void>((resolve) => {
   stopHostsWait = resolve;
 });
+let endLaunch = () => {};
+const launchEnd = new Promise<void>((resolve) => {
+  endLaunch = resolve;
+});
 let releaseLaunch: (() => void) | null = null;
 
 /**
@@ -31,7 +35,10 @@ export function keepNativeSplash(): void {
     {
       hide: () => {
         launchSurface.leave();
-        requestAnimationFrame(letHostsIn);
+        requestAnimationFrame(() => {
+          endLaunch();
+          letHostsIn();
+        });
       },
       afterNextFrame: (callback) => {
         requestAnimationFrame(() => callback());
@@ -58,6 +65,11 @@ export function whenSavedScreenShown(): Promise<void> {
 /** Ends the wait of `whenSavedScreenShown`: only a host has what this start is for. */
 export function letHostsIn(): void {
   stopHostsWait();
+}
+
+/** Settles once the launch surface has left, so the first screen is there and nothing of it waits. */
+export function whenLaunchDone(): Promise<void> {
+  return controller ? launchEnd : Promise.resolve();
 }
 
 /** The root navigator's first commit ends the launch hold. Screens committed with it hold first. */

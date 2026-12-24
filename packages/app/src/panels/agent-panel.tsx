@@ -1708,6 +1708,8 @@ function useHistoryPresentation({
     ...presentationInput,
     isRevealed,
   });
+  // At a launch the saved messages are here and only need placing: no spinner between splash and chat.
+  useNativeSplashHold(hasCachedHistory && presentation.showInitialHistoryOverlay);
   const resolveContent = (isHidden: boolean) =>
     resolveReadyChatSwitchContent({
       showHistorySyncOverlay,
