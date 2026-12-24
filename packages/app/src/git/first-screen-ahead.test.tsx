@@ -33,6 +33,20 @@ describe("useFirstScreenAhead", () => {
     expect(hook.result.current).toBe(true);
   });
 
+  it("does not render in the tap that opens or closes the chat list", () => {
+    const render = vi.fn(() => useFirstScreenAhead(true));
+    renderHook(render);
+    act(() => vi.advanceTimersByTime(FIRST_SCREEN_DELAY_MS));
+    const before = render.mock.calls.length;
+    act(() => {
+      usePanelStore.getState().showMobileAgentList();
+    });
+    act(() => {
+      usePanelStore.getState().showMobileAgent();
+    });
+    expect(render).toHaveBeenCalledTimes(before);
+  });
+
   it("does not start while the chat list is open, and keeps what it started", () => {
     act(() => {
       usePanelStore.getState().showMobileAgentList();

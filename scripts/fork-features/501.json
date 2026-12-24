@@ -5,6 +5,7 @@
     "packages/app/src/data/push-router.test.ts",
     "packages/app/src/git/diff-pane.browser.test.tsx",
     "packages/app/src/git/first-screen-ahead.test.tsx",
+    "packages/app/src/mobile-panels/after-calm.test.ts",
     "packages/app/src/screens/workspace/explorer-sidebar/use-opens-next.test.tsx",
     "packages/client/src/diff/stream.test.ts",
     "packages/server/src/server/diff/subscriptions.test.ts"

@@ -34,6 +34,20 @@ describe("useOpensNext", () => {
     expect(hook.result.current).toBe(false);
   });
 
+  it("does not render in the tap that opens or closes the chat list", () => {
+    const render = vi.fn(() => useOpensNext(true));
+    renderHook(render);
+    act(() => vi.advanceTimersByTime(OPENS_NEXT_DELAY_MS));
+    const before = render.mock.calls.length;
+    act(() => {
+      usePanelStore.getState().showMobileAgentList();
+    });
+    act(() => {
+      usePanelStore.getState().showMobileAgent();
+    });
+    expect(render).toHaveBeenCalledTimes(before);
+  });
+
   it("changes nothing while the chat list is open", () => {
     const hook = renderHook((canOpen: boolean) => useOpensNext(canOpen), { initialProps: true });
     const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));

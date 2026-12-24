@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { usePanelStore } from "@/stores/panel-store";
+import { useScheduleAfterCalm } from "@/mobile-panels/after-calm";
 
 /** After the Changes panel closes: that comes first. */
 export const FIRST_SCREEN_DELAY_MS = 500;
@@ -10,12 +10,11 @@ export const FIRST_SCREEN_DELAY_MS = 500;
  */
 export function useFirstScreenAhead(opensNext: boolean): boolean {
   const [isDue, setIsDue] = useState(false);
-  const isChatListOpen = usePanelStore((state) => state.mobilePanel.target === "agent-list");
+  const scheduleAfterCalm = useScheduleAfterCalm();
   useEffect(() => (opensNext ? () => setIsDue(false) : undefined), [opensNext]);
   useEffect(() => {
-    if (!opensNext || isDue || isChatListOpen) return;
-    const timer = setTimeout(() => setIsDue(true), FIRST_SCREEN_DELAY_MS);
-    return () => clearTimeout(timer);
-  }, [isChatListOpen, isDue, opensNext]);
+    if (!opensNext || isDue) return;
+    return scheduleAfterCalm(FIRST_SCREEN_DELAY_MS, () => setIsDue(true));
+  }, [isDue, opensNext, scheduleAfterCalm]);
   return opensNext && isDue;
 }
