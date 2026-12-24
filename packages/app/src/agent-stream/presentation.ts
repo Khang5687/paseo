@@ -11,6 +11,7 @@ import {
 } from "@/tool-calls/detail-level/projection";
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import { legacyAgentNotificationToolCall } from "@getpaseo/protocol/paseo-tool-presentation/index";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
   finalizeActiveThoughts,
@@ -109,9 +110,9 @@ export function createStreamPresentation() {
     const cached = userMessageCache.get(item);
     if (cached) return cached;
 
-    // Show only the words of a spoken message (Voice mode or the message box mic).
-    const spokenWords = unwrapSpokenInput(item.text);
-    const projected = spokenWords === null ? item : { ...item, text: spokenWords };
+    // Show only the words of a spoken message (Voice mode or the message box mic) or a script's.
+    const words = unwrapSpokenInput(item.text) ?? unwrapScriptMessage(item.text);
+    const projected = words === null ? item : { ...item, text: words };
     userMessageCache.set(item, projected);
     return projected;
   }

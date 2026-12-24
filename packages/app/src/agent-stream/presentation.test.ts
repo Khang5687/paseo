@@ -570,6 +570,14 @@ describe("timeline presentation", () => {
     expect(projectTimelineItems([item])).toEqual([{ ...item, text: "Run the tests." }]);
   });
 
+  it("shows only the words of a script's message", () => {
+    const item = {
+      ...userMessage("script", 1),
+      text: '<system-agent-home kind="script">\n#1 is READY.\n</system-agent-home>',
+    };
+    expect(projectTimelineItems([item])).toEqual([{ ...item, text: "#1 is READY." }]);
+  });
+
   it("supports older envelopes and preserves multiline spoken content", () => {
     const item = {
       ...userMessage("legacy", 1),

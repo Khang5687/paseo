@@ -401,6 +401,14 @@ export function checkedSet({ passed, base, handoff }) {
   return { prs: passed.prs, runUrl: passed.runUrl, waiting };
 }
 
+/**
+ * A message a fork script sends with `paseo send`. No sender comes with it, so the tag, first in the
+ * text, is what keeps the daemon and agent-home's hooks from reading it as the owner's words.
+ */
+export function scriptMessage(text) {
+  return `<system-agent-home kind="script">\n${text.trimEnd()}\n</system-agent-home>`;
+}
+
 /** Sends the Paseo manager one message, kept in `file` too. Returns whether it was sent. */
 export function tellManager({ message, file, log, env }) {
   const cli = paseoCli();
@@ -410,7 +418,7 @@ export function tellManager({ message, file, log, env }) {
   });
   if (listed.status !== 0) throw new Error(`paseo ls failed: ${listed.stderr}`);
   const manager = pickManager(JSON.parse(listed.stdout));
-  writeFileSync(file, message);
+  writeFileSync(file, scriptMessage(message));
   if (!manager) {
     log(`no unarchived agent labelled topic=paseo-manager; the message is in ${file}`);
     return false;

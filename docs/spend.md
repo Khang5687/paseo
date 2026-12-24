@@ -71,7 +71,9 @@ current turn; then:
 
 The sidebar row shows "Paused". The pause ends when the owner sends a message (typed, spoken, queue
 add, queue send now, or `send_agent_message` with no source agent), or taps Resume in the chat's ⋯
-menu. Resuming drains the queue and held messages as usual.
+menu. A script's `paseo send` has no source agent either, so it opens with `<system-agent-home>`
+(`SCRIPT_MESSAGE` in `agent-manager.ts`): the daemon takes it the way it takes an agent's message, and
+it waits. Resuming drains the queue and held messages as usual.
 
 ## Gating
 
