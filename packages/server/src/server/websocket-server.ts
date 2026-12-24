@@ -3570,6 +3570,8 @@ export class VoiceAssistantWebSocketServer {
         voiceElevenLabsStt: true,
         // COMPAT(voiceMistralStt): added after v0.21.5, remove gate after 2027-12-23.
         voiceMistralStt: true,
+        // COMPAT(voiceMistralTts): added after v0.21.5, remove gate after 2027-12-24.
+        voiceMistralTts: true,
         // COMPAT(dictationSttFollowsVoice): added after v0.18.1, remove gate after 2027-12-01.
         dictationSttFollowsVoice: true,
         // COMPAT(voiceSendBeep): added after v0.18.1, remove gate after 2027-12-01.

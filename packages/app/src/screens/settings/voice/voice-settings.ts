@@ -1,5 +1,7 @@
 import {
+  DEFAULT_MISTRAL_TTS_VOICE,
   DEFAULT_OPENROUTER_ELEVENLABS_VOICE,
+  MISTRAL_TTS_VOICES,
   OPENROUTER_ELEVENLABS_VOICES,
   type LocalSpeechModel,
   type SpeechSettings,
@@ -25,6 +27,8 @@ export interface SpeechProviderSupport {
   stt: boolean;
   /** Speech-to-text with Mistral Voxtral (`server_info.features.voiceMistralStt`). */
   mistralStt: boolean;
+  /** Read-back with Mistral Voxtral (`server_info.features.voiceMistralTts`). */
+  mistralTts: boolean;
   /** Dictation can follow voice mode (`server_info.features.dictationSttFollowsVoice`). */
   followVoice: boolean;
 }
@@ -55,7 +59,7 @@ export function speechProvidersFor(
   const kind = SPEECH_SITE_KIND[siteId];
   const providers: SpeechProvider[] = ["local", "openai"];
   if (support[kind]) providers.push("elevenlabs");
-  if (kind === "stt" && support.mistralStt) providers.push("mistral");
+  if (kind === "stt" ? support.mistralStt : support.mistralTts) providers.push("mistral");
   return siteId === "dictation.stt" && support.followVoice ? ["voice", ...providers] : providers;
 }
 
@@ -77,7 +81,7 @@ export type SpeechSite =
       voice?: string;
       language?: undefined;
     }
-  | { provider: "mistral"; hasApiKey: boolean; language?: undefined }
+  | { provider: "mistral"; hasApiKey: boolean; voice?: string; language?: undefined }
   /** Dictation following voice mode; `uses` is voice mode's speech-to-text. */
   | { provider: "voice"; uses: SpeechSite; language?: undefined }
   | { provider: "unknown"; id: string };
@@ -121,7 +125,11 @@ function toSpeechSite(settings: SpeechSiteSettings): SpeechSite {
     };
   }
   if (settings.provider === "mistral") {
-    return { provider: "mistral", hasApiKey: settings.hasApiKey === true };
+    return {
+      provider: "mistral",
+      hasApiKey: settings.hasApiKey === true,
+      voice: text(settings.voice),
+    };
   }
   return { provider: "unknown", id: settings.provider };
 }
@@ -209,6 +217,21 @@ export function resolveOpenRouterVoice(voice: string | undefined): string {
 
 export const OPENROUTER_VOICE_OPTIONS: readonly SpeechModelOption[] =
   OPENROUTER_ELEVENLABS_VOICES.map((voice) => ({ value: voice, label: voice }));
+
+export function resolveMistralVoice(voice: string | undefined): string {
+  return voice ?? DEFAULT_MISTRAL_TTS_VOICE;
+}
+
+/** Voxtral's preset voices, plus the saved one when config.json names a voice of its own. */
+export function buildMistralVoiceOptions(selected: string): SpeechModelOption[] {
+  return withSelected(
+    MISTRAL_TTS_VOICES.map((voice) => ({
+      value: voice.id,
+      label: `${voice.name} · ${voice.locale}`,
+    })),
+    selected,
+  );
+}
 
 function withSelected(options: SpeechModelOption[], selected: string): SpeechModelOption[] {
   if (!selected || options.some((option) => option.value === selected)) return options;

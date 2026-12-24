@@ -248,7 +248,7 @@ Active under foreground `paseo daemon run`, Docker, and direct supervisor launch
 | `PASEO_VOICE_MODE_ENABLED`                  | Overrides `features.voiceMode.enabled`.                                                                           |
 | `PASEO_VOICE_LLM_PROVIDER`                  | Overrides `features.voiceMode.llm.provider`.                                                                      |
 | `PASEO_VOICE_STT_PROVIDER`                  | Overrides `features.voiceMode.stt.provider` (`local`, `openai`, or `elevenlabs`).                                 |
-| `PASEO_VOICE_TTS_PROVIDER`                  | Overrides `features.voiceMode.tts.provider` (`local`, `openai`, or `elevenlabs`).                                 |
+| `PASEO_VOICE_TTS_PROVIDER`                  | Overrides `features.voiceMode.tts.provider` (`local`, `openai`, `elevenlabs`, or `mistral`).                      |
 | `PASEO_VOICE_TURN_DETECTION_PROVIDER`       | Overrides `features.voiceMode.turnDetection.provider` (`local` or `openai`).                                      |
 | `PASEO_VOICE_LOCAL_STT_MODEL`               | Overrides the local voice-mode STT model ID.                                                                      |
 | `PASEO_VOICE_LOCAL_TTS_MODEL`               | Overrides the local voice-mode TTS model ID.                                                                      |

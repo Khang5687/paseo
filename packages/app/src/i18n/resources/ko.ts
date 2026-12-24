@@ -4570,6 +4570,10 @@ export const ko: TranslationResources = {
           "Mistral Voxtral이 클라우드에서 영어나 베트남어를 듣습니다. 실패하거나 응답이 너무 느리면 그 차례는 로컬 모델이 대신 듣습니다. 예상할 추가 단어는 config.json의 keyterms에 넣습니다.",
         sttMissingKeyHint:
           "호스트 환경에 MISTRAL_VIBE_API_KEY를 설정하세요. 그 전까지는 로컬 모델이 듣습니다.",
+        ttsHint:
+          "Mistral Voxtral이 클라우드에서 말합니다. 하나의 목소리가 모든 언어를 읽습니다. 실패하거나 응답이 너무 느리면 로컬 음성이 대신 읽습니다.",
+        ttsMissingKeyHint:
+          "호스트 환경에 MISTRAL_VIBE_API_KEY를 설정하세요. 그때까지는 로컬 음성이 읽습니다.",
       },
       elevenlabs: {
         hint: "ElevenLabs는 호스트의 ELEVENLABS_API_KEY 환경 변수(OpenRouter를 거치려면 OPENROUTER_API_KEY)에서 API 키를 읽습니다. ElevenLabs에 연결할 수 없으면 로컬 음성이 대신 읽어 줍니다.",

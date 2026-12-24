@@ -211,6 +211,19 @@ describe("speech provider form with ElevenLabs", () => {
     });
   });
 
+  it("switches speaking to Voxtral with the host's default voice, and saves a picked one", async () => {
+    const switched = open({ siteId: "voiceMode.tts", site: { provider: "local" } });
+    switched.setProvider("mistral");
+    expect(await savedPatch(switched)).toEqual({ voiceMode: { tts: { provider: "mistral" } } });
+
+    const form = open({ siteId: "voiceMode.tts", site: { provider: "mistral", hasApiKey: true } });
+    expect(form.getState()).toMatchObject({ mistralVoice: "voice_485", canSave: false });
+    form.setMistralVoice("voice_3144");
+    expect(await savedPatch(form)).toEqual({
+      voiceMode: { tts: { provider: "mistral", voice: "voice_3144" } },
+    });
+  });
+
   it("switches listening to Voxtral without carrying over the local model's language", async () => {
     const form = open({ siteId: "voiceMode.stt", site: { provider: "local", language: "en" } });
     form.setProvider("mistral");

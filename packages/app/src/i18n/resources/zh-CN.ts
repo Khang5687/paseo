@@ -4492,6 +4492,9 @@ export const zhCN: TranslationResources = {
         sttHint:
           "Mistral Voxtral 在云端听写英语或越南语。如果它出错或响应太慢，这一轮会改由本地模型听写。需要它预期的额外词语写在 config.json 的 keyterms 中。",
         sttMissingKeyHint: "请在主机环境中设置 MISTRAL_VIBE_API_KEY。在此之前由本地模型听写。",
+        ttsHint:
+          "Mistral Voxtral 在云端朗读。同一个声音朗读所有语言。如果失败或响应太慢，改由本地语音朗读。",
+        ttsMissingKeyHint: "请在主机环境中设置 MISTRAL_VIBE_API_KEY。设置之前由本地语音朗读。",
       },
       elevenlabs: {
         hint: "ElevenLabs 从主机环境变量 ELEVENLABS_API_KEY 读取 API 密钥（经 OpenRouter 时读取 OPENROUTER_API_KEY）。无法连接 ElevenLabs 时，由本地语音朗读。",
