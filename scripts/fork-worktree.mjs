@@ -299,8 +299,8 @@ const isPrepared = (worktree, keys) =>
 /** Runs one of the fork's scripts in a checkout at the lowest priority, without waiting for it. */
 function runLater(script, args, cwd) {
   const command = ["-n", "19", process.execPath, script, ...args];
-  // It outlives this script, so it is its own owner.
-  const { FORK_OWNER_PID: _, ...env } = process.env;
+  // It outlives this script: it is its own owner, and a `heavy` turn of this one is not its turn.
+  const { FORK_OWNER_PID: _owner, HEAVY_HELD: _turn, ...env } = process.env;
   spawn("nice", command, { cwd, env, detached: true, stdio: "ignore" }).unref();
 }
 
