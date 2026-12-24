@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import type { BoardChatTarget } from "./chat-side";
 import type { ClosedQuestion } from "./closed-question";
+import type { SentQuestions } from "./model";
 import type { WideTab } from "./wide/model";
 
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
@@ -80,8 +81,8 @@ interface BoardPlaceState {
   questionUp: boolean;
   /** The chat (`serverId:workspaceId`) the board last left for: its header offers the way back. */
   leftFor: string | null;
-  /** Questions the last SEND answered, hidden until the host closes them. */
-  sent: ReadonlySet<string>;
+  /** Questions the last SEND answered, hidden until the host closes them and ends the waiting. */
+  sent: SentQuestions;
   /** Scroll offsets by scroll area ("page", "ready", "project:<viewKey>", ...). */
   scroll: Record<string, number>;
   /** READY rows opened to their whole last reply, and rows with the reply box open. */
@@ -112,7 +113,7 @@ function initialPlace(): BoardPlaceState {
     chatReturn: ROUND,
     questionUp: false,
     leftFor: null,
-    sent: new Set(),
+    sent: new Map(),
     scroll: {},
     expanded: new Set(),
     replying: new Set(),
@@ -230,7 +231,7 @@ export function setQuestionUp(questionUp: boolean): void {
   useBoardPlace.setState({ questionUp });
 }
 
-export function setBoardSent(sent: ReadonlySet<string>): void {
+export function setBoardSent(sent: SentQuestions): void {
   useBoardPlace.setState({ sent });
 }
 
