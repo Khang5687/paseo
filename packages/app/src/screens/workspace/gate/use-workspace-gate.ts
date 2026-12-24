@@ -2,6 +2,7 @@ import { useRouter, type Href } from "expo-router";
 import { useCallback, useMemo } from "react";
 import { useArchivedWorkspace, type ArchivedWorkspaceLookup } from "@/archived-workspaces";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
+import { useFirstScreenAwaitsHost } from "@/native-splash";
 import { getHostRuntimeStore, useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import {
   canSyncVisibleAgents,
@@ -192,6 +193,10 @@ export function useWorkspaceGate(
     recovery: recovery.state,
     isLookingUpArchive: archive.pending,
   });
+
+  useFirstScreenAwaitsHost(
+    isRouteFocused && (routeState.kind === "loading" || !hasHydratedWorkspaces),
+  );
 
   const visibleAgentIds = useVisibleWorkspaceAgentIds({
     workspaceKey,

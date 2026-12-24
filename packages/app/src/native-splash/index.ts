@@ -70,8 +70,59 @@ export function letHostsIn(): void {
 }
 
 /** Settles once the launch surface has left, so the first screen is there and nothing of it waits. */
-export function whenLaunchDone(): Promise<void> {
+function whenLaunchDone(): Promise<void> {
   return controller ? launchEnd : Promise.resolve();
+}
+
+// After the first screen, what he cannot see yet is built this much later.
+const HIDDEN_SCREENS_DELAY_MS = 300;
+
+// A host that never answers holds the hidden screens no longer than this.
+const HOST_ANSWER_CAP_MS = 5_000;
+
+let openHostAnswers = 0;
+const hostAnswerListeners = new Set<() => void>();
+
+function changeOpenHostAnswers(by: 1 | -1): void {
+  openHostAnswers += by;
+  for (const listener of hostAnswerListeners) listener();
+}
+
+/**
+ * While `active`, the first screen may still turn into something else once its host answers, such
+ * as the notice of an archived workspace. Hidden screens wait: they are built in one piece, and the
+ * answer would wait behind them.
+ */
+export function useFirstScreenAwaitsHost(active: boolean): void {
+  useLayoutEffect(() => {
+    if (!active) return;
+    changeOpenHostAnswers(1);
+    return () => changeOpenHostAnswers(-1);
+  }, [active]);
+}
+
+/** Calls back once hidden screens may be built. Returns a function that calls it off. */
+export function onHiddenScreensDue(callback: () => void): () => void {
+  let isOff = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cap: ReturnType<typeof setTimeout> | undefined;
+  const schedule = () => {
+    clearTimeout(timer);
+    if (openHostAnswers === 0) timer = setTimeout(callback, HIDDEN_SCREENS_DELAY_MS);
+  };
+  const start = () => {
+    if (isOff) return;
+    schedule();
+    hostAnswerListeners.add(schedule);
+    cap = setTimeout(callback, HOST_ANSWER_CAP_MS);
+  };
+  void whenLaunchDone().then(start);
+  return () => {
+    isOff = true;
+    clearTimeout(timer);
+    clearTimeout(cap);
+    hostAnswerListeners.delete(schedule);
+  };
 }
 
 /** The root navigator's first commit ends the launch hold. Screens committed with it hold first. */

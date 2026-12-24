@@ -1,5 +1,5 @@
 import { useHardwareKeyboardPresent } from "@/keyboard";
-import { LaunchScreen, useNativeSplashLaunchCommit, whenLaunchDone } from "@/native-splash";
+import { LaunchScreen, onHiddenScreensDue, useNativeSplashLaunchCommit } from "@/native-splash";
 import {
   WindowLayoutActionsHost,
   WindowLayoutSurface,
@@ -33,7 +33,6 @@ import { PortalProvider } from "@gorhom/portal";
 import { LucideProvider } from "lucide-react-native/context";
 import { useNavigationContainerRef, useRouter } from "expo-router";
 import {
-  startTransition,
   createContext,
   type ReactNode,
   useCallback,
@@ -494,24 +493,16 @@ function AppShellLayoutProvider({
   );
 }
 
-/** After the first screen, a closed drawer is built this much later, or at the first touch. */
-const CLOSED_DRAWER_DELAY_MS = 300;
-
-/** False while the first screen is being built. Work for a screen he cannot see yet waits for it. */
+/** False until the first screen is there and settled, or touched. A closed drawer waits for it. */
 function useIsFirstScreenDone(): boolean {
   const [isDone, setIsDone] = useState(isWeb);
   useEffect(() => {
     if (isDone) return;
-    let isGone = false;
-    const done = () => {
-      if (!isGone) setIsDone(true);
-    };
-    // A transition, so what the host answers meanwhile is drawn first.
-    const doneInBackground = () => startTransition(done);
-    void whenLaunchDone().then(() => setTimeout(doneInBackground, CLOSED_DRAWER_DELAY_MS));
+    const done = () => setIsDone(true);
+    const callOff = onHiddenScreensDue(done);
     const unsubscribe = subscribeNativeUserActivity(done);
     return () => {
-      isGone = true;
+      callOff();
       unsubscribe();
     };
   }, [isDone]);
