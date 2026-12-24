@@ -1,0 +1,10 @@
+{
+  "pr": 524,
+  "title": "fix(fork): a script's message is not the owner's",
+  "tests": [
+    "packages/app/src/agent-stream/presentation.test.ts",
+    "packages/protocol/src/script-message.test.ts",
+    "packages/server/src/server/daemon-e2e/script-message.e2e.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/script-message.spec.ts"]
+}
