@@ -1,3 +1,4 @@
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { AgentQueueModel } from "@/agent-queue";
 import type { UserComposerAttachment } from "@/attachments/types";
@@ -33,7 +34,7 @@ export async function editQueuedMessage(
   }
   const spokenWords = unwrapSpokenInput(result.item.text);
   input.restore({
-    text: spokenWords ?? result.item.text,
+    text: spokenWords ?? unwrapScriptMessage(result.item.text) ?? result.item.text,
     spoken: spokenWords !== null,
     attachments: (result.item.attachments ?? []).map((attachment) => ({
       kind: "agent_attachment",
