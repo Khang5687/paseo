@@ -16,6 +16,10 @@ emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshad
   > "$out/emulator.log" 2>&1 &
 timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
 adb root; sleep 3; adb wait-for-device
+if [[ $LABEL == *trace* ]]; then
+  sudo apt-get install -y "linux-tools-$(uname -r)" > /dev/null 2>&1 || echo "no perf"
+  adb shell 'for pid in $(ls /proc | grep "^[0-9]*$"); do echo "$pid $(tr "\0" " " < /proc/$pid/cmdline 2>/dev/null)"; done' > "$out/phone-programs.txt"
+fi
 adb shell setenforce 0
 adb shell settings put global package_verifier_enable 0
 adb shell svc power stayon true

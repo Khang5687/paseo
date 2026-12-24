@@ -8,6 +8,7 @@ const [out, rounds, ...variants] = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const world = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const { serverId, made: chats, big } = world;
+const isTraced = process.env.LABEL.includes("trace");
 const isTablet = process.env.LABEL.includes("tablet");
 /** Opens a chat. A tablet starts with its sidebar away, so there the app is told to. */
 const opening = (workspaceId) =>
@@ -139,7 +140,9 @@ function emulatorThreads() {
         const line = readFileSync(`/proc/${pid}/task/${thread}/stat`, "utf8");
         const match = /^\d+ \((.*)\) (.*)$/s.exec(line);
         const fields = match[2].split(" ");
-        used[match[1]] = (used[match[1]] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
+        // "trace": every drawing thread by itself, one is the app's and one is the screen's.
+        const name = isTraced && match[1] === "RenderThread" ? `${match[1]}#${thread}` : match[1];
+        used[name] = (used[name] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
       }
     } catch {
       // it ended meanwhile
@@ -185,6 +188,34 @@ async function measured(variant, part, args) {
   yard.push(yardstick());
   record(variant, part, { ...sample, cpu, host, emulator, phone: inPhone, yard });
   return sample;
+}
+let traces = 0;
+/** What Android and the emulator do from now on for six seconds, into trace-<n>.*; call the answer to wait for it. */
+function traced() {
+  const n = (traces += 1);
+  const file = `/data/misc/perfetto-traces/${n}.pftrace`;
+  const ends = [
+    spawn("adb", [
+      "shell",
+      `perfetto -o ${file} -t 6s -b 64mb -a ${APP} sched gfx view hal am wm binder_driver`,
+    ]),
+    spawn("bash", [
+      "-c",
+      `sudo perf record -q -F 299 -p $(pgrep -f qemu-system | head -1) -o /tmp/tap.perf -- sleep 6
+       sudo perf report -i /tmp/tap.perf --stdio --sort comm,tid,dso,sym 2>/dev/null | grep -v "^#" | grep -v "^$" | head -70 > ${out}/trace-${n}.perf.txt`,
+    ]),
+  ].map((child) => new Promise((resolve) => child.on("exit", resolve)));
+  return async () => {
+    await Promise.all(ends);
+    adb("pull", file, `${out}/trace-${n}.pftrace`);
+    shell(`rm ${file}`);
+    const info = shell(`dumpsys gfxinfo ${APP}`);
+    writeFileSync(
+      `${out}/trace-${n}.gfx.txt`,
+      `${info.slice(info.indexOf("Pipeline=") - 200)}\n${shell(`dumpsys meminfo ${APP} | grep -iE "graphics|gl |total pss"`)}`,
+    );
+    return n;
+  };
 }
 async function attempt(variant, part, run) {
   try {
@@ -1031,12 +1062,14 @@ async function session(variant, count) {
         await attempt(variant, `when-${delay}`, async () => {
           await ask("go", { serverId, workspaceId: big.workspaceId });
           await sleep(delay);
+          const traceEnd = isTraced ? traced() : null;
           await ask("press", { testID: "menu-button" });
           await sleep(700);
           await measure(`when-${delay}`, {
             ...opening(back.workspaceId),
             until: deck(back.workspaceId),
           });
+          if (traceEnd) results.at(-1).trace = await traceEnd();
           // The chat he went back to has settled, whatever the tap started.
           await sleep(3500);
         });
