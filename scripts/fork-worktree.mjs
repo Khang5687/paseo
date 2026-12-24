@@ -85,6 +85,9 @@ const SPARES = [
   { base: "upstream/main", name: "upstream-main-2" },
   { base: "origin/main", name: "origin-main" },
 ];
+// Git's own limit is 6,700. Above it, the first commit in each worktree starts a clean-up of the
+// whole repository, waits seconds for its first part, and the rest then runs beside the agent.
+const MAX_LOOSE_OBJECTS = 3000;
 // Marks a spare whose install and build outputs are complete.
 const SPARE_READY = ".dev/spare-ready";
 const UNIT = path.join(os.homedir(), ".config/systemd/user/paseo-fork-spares");
@@ -391,7 +394,16 @@ function makeSpares(root, { lockfile }) {
   }
   // A base can move, and an `add` can take a spare, while this runs.
   for (let next = spares.find(isOld); next; next = spares.find(isOld)) refresh(root, next);
+  cleanUpObjects(root);
   release();
+}
+
+/** Packs what commits and test merges left behind, by git's own rules, while no agent waits. */
+function cleanUpObjects(root) {
+  const loose = Number.parseInt(git(root, "count-objects"), 10);
+  if (loose <= MAX_LOOSE_OBJECTS) return;
+  const { status } = spawnSync("git", ["-C", root, "gc", "--quiet"], { stdio: ["ignore", 2, 2] });
+  log(`git gc of ${loose} loose objects ${status === 0 ? "done" : `failed (${status})`}`);
 }
 
 function refresh(root, { base, dir }) {
