@@ -145,6 +145,7 @@ import {
   isTodoSkipMessage,
   markTodoDone,
   recordTodoRun,
+  skipTodo,
   type TodoRunResult,
 } from "./owner-todos.js";
 import type {
@@ -6308,6 +6309,17 @@ export class AgentManager {
       markTodoDone(todos, done, todoId),
     );
     return marked?.todo ?? null;
+  }
+
+  /**
+   * Skips a to-do's commands on every device; a job beside them stays listed. Returns the to-do as
+   * it was, or null when it is no longer listed.
+   */
+  async skipOwnerTodo(agentId: string, todoId: string): Promise<AgentOwnerTodo | null> {
+    const skipped = await this.changeOwnerTodos(agentId, (todos, done) =>
+      skipTodo(todos, done, todoId),
+    );
+    return skipped?.todo ?? null;
   }
 
   /**

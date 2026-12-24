@@ -1,0 +1,23 @@
+{
+  "pr": 525,
+  "title": "fix(app): bars wrap with big text, and Skip keeps the other job",
+  "tests": [
+    "packages/app/src/components/sidebar/sidebar-section-header.browser.test.tsx",
+    "packages/app/src/composer/tracks-panel.browser.test.tsx",
+    "packages/app/src/needs-you/command-steps.test.ts",
+    "packages/app/src/needs-you/skip-todo.browser.test.tsx",
+    "packages/app/src/questions/answers-footer.browser.test.tsx",
+    "packages/app/src/styles/flex-basis-wrap.test.ts",
+    "packages/protocol/src/owner-todo-commands.test.ts",
+    "packages/server/src/server/agent/owner-todos.test.ts",
+    "packages/server/src/server/daemon-e2e/run-result-chips.e2e.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/control-board-wide.spec.ts",
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/needs-you.spec.ts",
+    "packages/app/e2e/browser/open-questions-bar.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}

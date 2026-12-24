@@ -3649,6 +3649,8 @@ export const ja: TranslationResources = {
       skip: "スキップ",
       skipLabel: "{{commands}} をスキップ",
       skipTitle: "{{commands}} をスキップしますか？",
+      skipItemTitle: "このやることをスキップしますか？",
+      skipped: "{{commands}} をスキップ済み",
       skipReason: "理由（任意）",
       skipToast: "すべての端末でスキップ · チャットに通知しました",
       skipFailed: "スキップできませんでした",

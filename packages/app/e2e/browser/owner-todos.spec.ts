@@ -609,6 +609,45 @@ test.describe("two jobs in one item", () => {
       await cleanup();
     }
   });
+
+  test("Skip takes the command, and the other job stays with its own Skip", async ({ page }) => {
+    const { workspace, cleanup } = await seedTodoChat("skip-one-job-", [
+      TWO_JOBS_REPLY,
+      ACK_REPLY,
+      ACK_REPLY,
+    ]);
+    const shot = (name: string) =>
+      page.screenshot({ path: test.info().outputPath(`skip-one-job-${name}.png`) });
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("waiting-commands-pill");
+      await pill.tap();
+      const panel = page.getByTestId("waiting-commands-panel");
+      await waitForPanelSettled(panel.locator('[data-testid^="chat-todo-t"]').first(), "tap");
+      await panel.getByRole("button", { name: "Skip C21", exact: true }).tap();
+      await panel.getByTestId("chat-todo-skip-panel-send").tap();
+      await expect(pill).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByText("skipped C21, no reason given", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+
+      await page.goto("/needs-you");
+      const section = page.getByTestId("needs-you-todos");
+      await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
+      await expect(section).toContainText("from Outlook DraftsSkipped C21");
+      await expect(section).not.toContainText("run C21", { ignoreCase: true });
+      await shot("needs-you");
+      await section.getByRole("button", { name: "Skip", exact: true }).tap();
+      await expect(section.getByTestId("needs-you-todo-skip-panel")).toContainText(
+        "Skip this to-do?",
+      );
+      await shot("again");
+      await section.getByTestId("needs-you-todo-skip-panel-send").tap();
+      await expect(section).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await cleanup();
+    }
+  });
 });
 
 test.describe("what a command is for, at phone width", () => {

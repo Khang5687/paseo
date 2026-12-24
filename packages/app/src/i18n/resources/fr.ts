@@ -3718,6 +3718,8 @@ export const fr: TranslationResources = {
       skip: "Passer",
       skipLabel: "Passer {{commands}}",
       skipTitle: "Passer {{commands}} ?",
+      skipItemTitle: "Passer cette tâche ?",
+      skipped: "{{commands}} : passé",
       skipReason: "Raison (facultatif)",
       skipToast: "Passée sur tous vos appareils · discussion prévenue",
       skipFailed: "Impossible de la passer",

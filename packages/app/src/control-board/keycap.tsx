@@ -243,7 +243,7 @@ export function HoldKey({
               words ? styles.legendWords : null,
               disabled ? styles.legendDark : null,
             ]}
-            numberOfLines={1}
+            numberOfLines={2}
           >
             {label}
           </Text>
@@ -336,6 +336,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.keyInkOk,
   },
   collar: {
+    maxWidth: "100%",
     flexDirection: "row",
     paddingTop: 5,
     paddingHorizontal: 5,
@@ -345,6 +346,7 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow: "inset 0 0 0 1px #070708, 0 1px 0 rgba(255,255,255,0.06)",
   },
   holdKey: {
+    flexShrink: 1,
     paddingLeft: 12,
   },
   ring: {
@@ -357,6 +359,7 @@ const styles = StyleSheet.create((theme) => ({
     top: 7,
   },
   holdLegend: {
+    flexShrink: 1,
     gap: 3,
     alignItems: "flex-start",
   },

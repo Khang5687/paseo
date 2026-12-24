@@ -3588,6 +3588,8 @@ export const zhCN: TranslationResources = {
       skip: "跳过",
       skipLabel: "跳过 {{commands}}",
       skipTitle: "跳过 {{commands}}？",
+      skipItemTitle: "跳过这项待办？",
+      skipped: "已跳过 {{commands}}",
       skipReason: "原因（可选）",
       skipToast: "已在所有设备上跳过 · 已告知对话",
       skipFailed: "无法跳过",

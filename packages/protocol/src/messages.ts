@@ -1372,6 +1372,9 @@ export const AgentOwnerTodoSchema = z.object({
   text: z.string(),
   /** The commands the item names (`run C19 and C20`), in the order it names them. */
   commands: z.array(AgentOwnerTodoCommandSchema).optional(),
+  // COMPAT(ownerTodoSkip): fork; absent on older daemons. C-numbers the owner skipped while the
+  // item's other job ("send the email, and run C21") stayed open. They are not in `commands`.
+  skipped: z.array(z.string()).optional(),
   /** When a reply first listed it. */
   listedAt: z.string(),
   // COMPAT(ownerTodoOld): fork; absent on older daemons and on to-dos listed before one. When a
@@ -4613,7 +4616,8 @@ export const AgentTodoDoneRequestSchema = z.object({
 });
 
 // COMPAT(ownerTodoSkip): fork, gated on `features.ownerTodoSkip`. The owner will not run a to-do's
-// commands: it leaves the list like Done, and the chat gets `skipped C19: <reason>`.
+// commands: it leaves the list like Done, unless it holds another job too, and the chat gets
+// `skipped C19: <reason>`.
 export const AgentTodoSkipRequestSchema = z.object({
   type: z.literal("agent.todo.skip.request"),
   requestId: z.string(),
