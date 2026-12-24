@@ -10,7 +10,14 @@ import { describe, expect, it } from "vitest";
 import { createSettingsEdits } from "./model";
 
 const EDIT_STEP = record({
-  does: constantFrom("types", "leaves", "loses the host", "saves", "types while it saves"),
+  does: constantFrom(
+    "types",
+    "leaves",
+    "loses the host",
+    "saves",
+    "types while it saves",
+    "leaves while it saves",
+  ),
   text: string({ maxLength: 12 }),
   answer: constantFrom("throw away", "keep"),
 });
@@ -59,6 +66,20 @@ it("rule: words in a settings editor go away only when he saves them or throws t
             editor.change(words);
             editor.settle(onHost, editor.read());
           }
+          if (step.does === "leaves while it saves") {
+            const sent = words;
+            editor.saveStarted();
+            words = step.text;
+            editor.change(words);
+            const losesWords = words !== sent && words !== onHost;
+            const left = await editor.confirmDiscard();
+            expect(asked).toBe(losesWords ? 1 : 0);
+            expect(left).toBe(!losesWords || answer);
+            if (losesWords && left) words = sent;
+            onHost = sent;
+            editor.settle(sent, editor.read());
+            if (left) editor = edits.open("prompt", onHost);
+          }
           expect(editor.read()).toBe(words);
           expect(editor.isDirty()).toBe(words !== onHost);
         }
@@ -68,6 +89,25 @@ it("rule: words in a settings editor go away only when he saves them or throws t
 });
 
 describe("a settings editor", () => {
+  it("asks nothing when he leaves while Save runs, and keeps the words when Save fails", async () => {
+    let asked = 0;
+    const edits = createSettingsEdits(async () => {
+      asked += 1;
+      return true;
+    });
+    const editor = edits.open("prompt", "old");
+    editor.change("new");
+    editor.saveStarted();
+
+    expect(await editor.confirmDiscard()).toBe(true);
+    expect(asked).toBe(0);
+
+    editor.saveFailed();
+    expect(edits.peek("prompt")).toBe("new");
+    expect(await editor.confirmDiscard()).toBe(true);
+    expect(asked).toBe(1);
+  });
+
   it("asks one question when two ways of leaving are used at once", async () => {
     let asked = 0;
     let answer: (discard: boolean) => void = () => {};
