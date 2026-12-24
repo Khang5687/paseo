@@ -64,7 +64,9 @@ if (versions.agents === undefined && versions.workspaces === undefined && versio
 }
 for (const [module, known] of Object.entries(KNOWN_VERSIONS)) {
   if (versions[module] !== known) {
-    fail(`store '${module}' has version ${versions[module]}, only ${known} is known. No changes made.`);
+    fail(
+      `store '${module}' has version ${versions[module]}, only ${known} is known. No changes made.`,
+    );
   }
 }
 // Without its marker a store was still being copied, and the JSON files are the complete side.

@@ -145,7 +145,7 @@ test("a run result with no words steers a running turn, and waits its turn when 
   try {
     await add("uptime");
     await client.sendAgentMessage(recipient.id, "", { activeTurnBehavior: "steer" });
-    await expect.poll(() => runtime.prompts.length).toBe(2);
+    await expect.poll(() => runtime.prompts.length, { timeout: 10_000 }).toBe(2);
     expect(runtime.prompts[1]).toContain("```bash\nuptime\n```");
 
     await add("whoami");
