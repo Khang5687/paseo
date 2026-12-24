@@ -55,6 +55,35 @@ const commands = {
     onPressOut?.(event);
     onPress(event);
   },
+  /** Every text on the screen with its box: control.mjs looks for squeezed and cut ones. */
+  texts: async () => {
+    const found = [];
+    const wordsOf = (children) =>
+      [children]
+        .flat(9)
+        .filter((child) => typeof child === "string" || typeof child === "number")
+        .join("");
+    inTree((fiber) => {
+      const words =
+        fiber.tag === 5 &&
+        String(fiber.type).endsWith("Text") &&
+        wordsOf(fiber.memoizedProps?.children);
+      if (words) found.push({ fiber, words });
+      return false;
+    });
+    const all = await Promise.all(
+      found.map(
+        ({ fiber, words }) =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve(null), 3000);
+            fiber.stateNode.canonical?.publicInstance?.measureInWindow((...box) =>
+              resolve({ words: words.slice(0, 60), box: box.map(Math.round) }),
+            );
+          }),
+      ),
+    );
+    return all.filter(Boolean);
+  },
   /** Where every view whose test ID matches is, in dp: [x, y, width, height]. */
   boxes: async ({ pattern }) => {
     const wanted = new RegExp(pattern);

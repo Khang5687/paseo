@@ -25,7 +25,7 @@ env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812
 node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" || exit 1
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
-timeout 2400 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
+timeout 4800 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
 adb logcat -d -t 2000 > "$out/logcat.txt"
 exit "$status"

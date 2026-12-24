@@ -52,6 +52,8 @@ const REPLIES = {
     "➡️ blue",
   ],
 };
+const BUSY = "Long build";
+REPLIES[BUSY] = [];
 const chats = {};
 for (const [title, lines] of Object.entries(REPLIES)) {
   const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
@@ -67,16 +69,16 @@ for (const [title, lines] of Object.entries(REPLIES)) {
     title,
     agent: {
       provider: "mock",
-      model: "e2e-fast-stream",
+      model: title === BUSY ? "thirty-minute-stream" : "e2e-fast-stream",
       modeId: "load-test",
       cwd: dir,
       title,
       initialPrompt: "Start.",
-      featureValues: { mockAssistantResponses: [lines.join("\n")] },
+      ...(title === BUSY ? {} : { featureValues: { mockAssistantResponses: [lines.join("\n")] } }),
     },
   });
   if (made.error || !made.agent) throw new Error(JSON.stringify(made).slice(0, 500));
-  await client.waitForFinish(made.agent.id, 60_000);
+  if (title !== BUSY) await client.waitForFinish(made.agent.id, 60_000);
   chats[title] = made.workspace?.id ?? made.agent.workspaceId;
 }
 const serverId = client.getLastServerInfoMessage()?.serverId;

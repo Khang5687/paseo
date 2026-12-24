@@ -61,6 +61,22 @@ async function launch() {
   await sleep(6000);
 }
 
+/** Taps the message box and types, with the phone's own keyboard up. `_` is a space. */
+async function type(words) {
+  const [input] = await ask("boxes", { pattern: "^message-input-root$" });
+  const dp = Number(shell("wm density").match(/Override density: (\d+)/)[1]) / 160;
+  const [x, y] = input.box;
+  shell(`input tap ${Math.round((x + 60) * dp)} ${Math.round((y + 24) * dp)}`);
+  await sleep(2500);
+  shell(`input text ${words.replaceAll("_", "%s")}`);
+}
+/** Texts squeezed to a few letters a line, and texts that start on the screen and end off it. */
+function faults(texts, width) {
+  return texts.filter(
+    ({ words, box: [x, , w, h] }) =>
+      (w > 0 && w < 60 && h > 60 && words.length > 4) || (x >= 0 && x < width && x + w > width + 1),
+  );
+}
 const ROWS = "^(chat|needs-you)-todo-|^board-(todo|big)-|^board-question-|^board-clock|^plugin";
 const chat = (title) => ask("go", { serverId, workspaceId: chats[title] });
 const SCREENS = {
@@ -73,6 +89,15 @@ const SCREENS = {
     await press("waiting-commands-pill");
   },
   "needs-you": () => ask("route", { path: "/needs-you" }),
+  "needs-you-picked": async () => {
+    await ask("route", { path: "/needs-you" });
+    await press("open-question-Q901-pick");
+  },
+  "needs-you-end": async () => {
+    await ask("route", { path: "/needs-you" });
+    await sleep(3000);
+    for (let i = 0; i < 3; i += 1) shell("input swipe 60 1100 60 300 500");
+  },
   // The board paints late on this emulator.
   board: () => ask("route", { path: "/board" }).then(() => sleep(12_000)),
   "board-rows": async () => {
@@ -80,14 +105,52 @@ const SCREENS = {
     await sleep(12_000);
     for (let i = 0; i < 2; i += 1) shell("input swipe 60 1700 60 700 600");
   },
-  plugins: () => ask("route", { path: "/plugins" }),
+  "board-picked": async () => {
+    await ask("route", { path: "/needs-you" });
+    await press("open-question-Q901-pick");
+    await ask("route", { path: "/board" });
+    await sleep(12_000);
+  },
+  chat: () => chat("School manager"),
+  "chat-typed": async () => {
+    await chat("School manager");
+    await sleep(3000);
+    await type("Send_it_tonight,_please._The_email_is_in_Drafts");
+  },
+  "chat-busy": async () => {
+    await chat("Long build");
+    await sleep(3000);
+    await type("And_then_the_tests");
+  },
+  "chat-menu": async () => {
+    await chat("School manager");
+    await press("workspace-header-menu-trigger");
+  },
+  questions: async () => {
+    await chat("Login page");
+    await press("open-questions-pill");
+  },
+  "questions-picked": async () => {
+    await chat("Login page");
+    await press("open-questions-pill");
+    await press("open-question-Q901-pick");
+  },
+  sidebar: async () => {
+    await chat("School manager");
+    await sleep(2000);
+    await press("menu-button");
+  },
+  settings: () => ask("route", { path: "/settings" }),
+  "settings-general": () => ask("route", { path: "/settings/general" }),
+  "settings-appearance": () => ask("route", { path: "/settings/appearance" }),
+  "settings-notifications": () => ask("route", { path: "/settings/notifications" }),
 };
 // [width in dp, text size]; the picture is 1080 x 2376, as on the owner's OnePlus 12.
 const SIZES = [
-  [360, 1],
-  [412, 1],
   [360, 1.3],
   [320, 1.3],
+  [360, 1],
+  [412, 1],
 ];
 const boxes = {};
 const failures = [];
@@ -97,7 +160,9 @@ for (const variant of variants) {
   shell("wm size 1080x2376");
   shell("cmd uimode night yes");
   let hasHost = false;
-  for (const [width, scale] of SIZES) {
+  // Before: big text only, that is where the faults are.
+  const sizes = variant.startsWith("before") ? SIZES.slice(0, 2) : SIZES;
+  for (const [width, scale] of sizes) {
     shell(`wm density ${Math.round((1080 / width) * 160)}`);
     shell(`settings put system font_scale ${scale}`);
     await sleep(2000);
@@ -114,7 +179,7 @@ for (const variant of variants) {
         await sleep(4000);
         picture(name);
         boxes[name] = await ask("boxes", { pattern: ROWS });
-        console.log(name, JSON.stringify(boxes[name]));
+        console.log(name, "FAULTS", JSON.stringify(faults(await ask("texts"), width)));
       } catch (error) {
         failures.push(name);
         console.log(name, "FAILED", error.message.slice(0, 600));
