@@ -10,8 +10,8 @@ const rootDir = path.resolve(appDir, "../..");
 const require = createRequire(import.meta.url);
 const vitestEntry = path.join(path.dirname(require.resolve("vitest/package.json")), "vitest.mjs");
 const tsgoEntry = path.join(
-  path.dirname(require.resolve("@typescript/native-preview/package.json")),
-  "bin/tsgo.js",
+  path.dirname(require.resolve("@getpaseo/tsgo/package.json")),
+  "tsgo.mjs",
 );
 
 it("the test environment loads Expo Image", async () => {
