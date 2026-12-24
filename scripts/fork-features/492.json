@@ -1,0 +1,7 @@
+{
+  "pr": 492,
+  "title": "fix(server): Voxtral read-back defaults to TTS 3.0",
+  "tests": [
+    "packages/server/src/server/speech/speech-config-resolver.test.ts"
+  ]
+}
