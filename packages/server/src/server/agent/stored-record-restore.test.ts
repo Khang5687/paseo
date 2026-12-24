@@ -59,6 +59,7 @@ function fullRecord(
     previousSessions: [{ provider: "claude", sessionId: "older-session" }],
     sessionMetrics: [{ label: "Context", value: "12%" }],
     lastError: "The last turn failed",
+    compactTurn: true,
     lastSettledTurnId: "turn-1",
     requiresAttention: true,
     attentionReason: "finished",
@@ -105,6 +106,8 @@ const FROM_THE_SESSION = {
   lastStatus: "idle",
   // It opened, so the last failure no longer stands.
   lastError: undefined,
+  // The restart ended the `/compact`; a chat never opens compacting.
+  compactTurn: undefined,
 };
 
 /** What a switch replaces: the provider, its session and its settings. */
@@ -125,6 +128,7 @@ const FROM_THE_TARGET = {
   sessionMetrics: undefined,
   lastStatus: "idle",
   lastError: undefined,
+  compactTurn: undefined,
   updatedAt: expect.any(String),
   lastActivityAt: expect.any(String),
 };

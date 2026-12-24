@@ -24771,6 +24771,29 @@ describe("a compaction's row and the agent's own state", () => {
     },
   );
 
+  test("a /compact turn's row says the user asked for it when the provider does not", async () => {
+    const { manager, session, agentId } = await createPersistenceHarness();
+    const run = manager.streamAgent(agentId, "/compact");
+    const started = run.next();
+    await vi.waitFor(() => expect(manager.isCompacting(agentId)).toBe(true));
+    session.pushEvent({
+      type: "timeline",
+      provider: "codex",
+      item: { type: "compaction", status: "loading" },
+    });
+
+    await vi.waitFor(async () =>
+      expect(await manager.getTimeline(agentId)).toContainEqual({
+        type: "compaction",
+        status: "loading",
+        trigger: "manual",
+      }),
+    );
+    await started;
+    await manager.cancelAgentRun(agentId);
+    await run.return(undefined);
+  });
+
   test("closing the agent in the middle ends its row", async () => {
     const { manager, agentId, push, compactions } = await compactingHarness();
     push(loading);

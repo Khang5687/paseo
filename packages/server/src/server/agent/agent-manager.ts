@@ -10394,7 +10394,8 @@ export class AgentManager {
 
     flags.shouldDispatchEvent = false;
     flags.shouldNotifyWaiters = false;
-    for (const item of projectAgentMessages(event.item)) {
+    for (const projected of projectAgentMessages(event.item)) {
+      const item = this.nameCompactionTrigger(agent, projected);
       if (
         item.type === "user_message" &&
         item.clientMessageId &&
@@ -10426,6 +10427,12 @@ export class AgentManager {
         this.emitState(agent);
       }
     }
+  }
+
+  /** Claude says only at the end who asked for a compaction. In a `/compact` turn the user did. */
+  private nameCompactionTrigger(agent: ActiveManagedAgent, item: AgentTimelineItem) {
+    if (item.type !== "compaction" || item.trigger || !agent.compactTurn) return item;
+    return { ...item, trigger: "manual" as const };
   }
 
   /** Notes that a compaction starts. False for an end that comes after the row was closed. */

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
+import type { SessionState } from "@/stores/session-store";
 import type { CompactionItem, StreamItem, UserMessageItem } from "@/types/stream";
 import {
   type CompactingAgent,
@@ -7,6 +8,7 @@ import {
   endsInCompactionLine,
   isShownByCompactionLine,
   resolveCompactionPhase,
+  selectQueueWaitsForCompaction,
   type TimelineEnd,
 } from "./model";
 
@@ -71,6 +73,30 @@ describe("what a compaction line says", () => {
     expect(said(line({ status: "completed", outcome: "canceled" }), agent({}))).toBe(
       "Compacting stopped",
     );
+  });
+});
+
+describe("the reason on a waiting message", () => {
+  const compacting = agent({ compactingSince: "2026-12-24T09:59:59.990Z" });
+
+  function waits(on: CompactingAgent, trigger: "manual" | "auto", waitsForTurn: boolean): boolean {
+    const session = {
+      agents: new Map([["a", on]]),
+      agentDetails: new Map(),
+      agentStreamHead: new Map([["a", [line({ trigger })]]]),
+      agentStreamTail: new Map(),
+    } as unknown as SessionState;
+    return selectQueueWaitsForCompaction(session, "a", waitsForTurn);
+  }
+
+  it("is the compaction when its end sends the message", () => {
+    expect(waits(compacting, "manual", true)).toBe(true);
+    expect(waits(compacting, "auto", false)).toBe(true);
+  });
+
+  it("is not the compaction when the answer or a pause still holds the message", () => {
+    expect(waits(compacting, "auto", true)).toBe(false);
+    expect(waits({ ...compacting, pausedAt: "2026-12-24T10:00:00Z" }, "manual", false)).toBe(false);
   });
 });
 

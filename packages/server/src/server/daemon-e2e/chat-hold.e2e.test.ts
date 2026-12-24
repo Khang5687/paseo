@@ -264,6 +264,32 @@ test("a subagent started in the held chat's last turn waits, and starts after Re
   await expectPauses({ [late]: AWAKE });
 }, 60_000);
 
+test("a hold during a compaction lets it end, and keeps the messages that waited for it", async () => {
+  const main = await createChat("Manager", { role: "main" });
+  const other = await createChat("Other");
+  const canceled: string[] = [];
+  owner.on("agent_stream", ({ payload }) => {
+    if (payload.event.type === "turn_canceled") canceled.push(payload.agentId);
+  });
+  await owner.sendMessage(main, "/compact long turn");
+  await vi.waitFor(() => expect(prompts.join()).toContain("/compact long turn"), 20_000);
+  await callToolAs(other, "send_agent_prompt", { agentId: main, prompt: "Report back" });
+  await owner.setAgentPaused(main, true);
+
+  longTurn.resolve();
+  await owner.waitForFinish(main, 30_000);
+  expect(canceled).toEqual([]);
+  expect(prompts.join()).not.toContain("Report back");
+  expect((await owner.fetchAgent(main))?.agent).toMatchObject({
+    status: "idle",
+    requiresAttention: false,
+    compactingSince: null,
+  });
+
+  await owner.setAgentPaused(main, false);
+  await vi.waitFor(() => expect(prompts.join()).toContain("Report back"), 20_000);
+}, 60_000);
+
 test("a held chat shows no unread mark and counts for nothing, and both come back on Resume", async () => {
   const main = await createChat("Manager", { role: "main" });
   const workspaceId = (await owner.fetchAgent(main))?.agent.workspaceId;

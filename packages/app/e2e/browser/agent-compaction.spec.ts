@@ -23,6 +23,7 @@ import {
 /** Set it to keep a picture of each state, dark and light. */
 const SHOTS_DIR = process.env.COMPACT_SHOTS_DIR;
 const NEXT = "Then write the summary";
+const EDITED = "Then write the short summary";
 
 interface MockCompaction {
   ms: number;
@@ -118,11 +119,21 @@ for (const screen of [
         await expect(running).toBeVisible();
         await shoot(page, "2-waiting");
 
+        await press(
+          queuedRow(page, NEXT).getByRole("button", { name: "Edit queued message", exact: true }),
+          touch,
+        );
+        await expectComposerText(page, NEXT);
+        await expect(queuedRows(page)).toHaveCount(0);
+        await sendToWait(page, EDITED, touch);
+        await expect(queuedRow(page, EDITED)).toBeVisible();
+        await expect(waitsForCompaction(page)).toBeVisible();
+
         const done = compactionLine(page, "done");
         await expect(done).toHaveText(/^Context compacted · 248K to 21K tokens · 2\ds$/, {
           timeout: 40_000,
         });
-        await expectDeliveredOnce(page, NEXT);
+        await expectDeliveredOnce(page, EDITED);
         await expect(waitsForCompaction(page)).toHaveCount(0);
         await expectAgentIdle(page);
         await expect(done).toHaveCount(1);

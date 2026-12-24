@@ -12,7 +12,7 @@ export type CompactionPhase =
   | "failed"
   | "stopped";
 
-export type CompactingAgent = Pick<Agent, "compactingSince" | "status">;
+export type CompactingAgent = Pick<Agent, "compactingSince" | "status" | "pausedAt">;
 
 export function selectCompactingAgent(
   session: SessionState | undefined,
@@ -117,14 +117,17 @@ export function endsInCompactionLine(input: TimelineEnd): boolean {
 /**
  * Whether queued messages go out as soon as the running compaction ends. A `/compact` turn ends
  * with its compaction, so they all do. A compaction in the middle of an answer hands back to the
- * answer: a message sent to wait for the turn still waits.
+ * answer: a message sent to wait for the turn still waits. A paused chat sends nothing until its
+ * Resume.
  */
 export function selectQueueWaitsForCompaction(
   session: SessionState | undefined,
   agentId: string,
   waitsForTurn: boolean,
 ): boolean {
-  if (!session || !isCompacting(selectCompactingAgent(session, agentId))) return false;
+  if (!session) return false;
+  const agent = selectCompactingAgent(session, agentId);
+  if (agent?.pausedAt || !isCompacting(agent)) return false;
   if (!waitsForTurn) return true;
   const isLine = (item: StreamItem) => item.kind === "compaction";
   const line =

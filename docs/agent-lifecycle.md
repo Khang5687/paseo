@@ -206,6 +206,11 @@ answer ends, a `steer` still enters that answer. Only Stop and Send now end a co
 abort it before the provider writes anything, so the conversation stays as it was; if the summary
 was already written, the row says so.
 
+A chat that is [paused or put on hold](pause.md) while it compacts finishes the compaction, and its
+waiting messages stay until Resume. `compactingSince` is never stored, so no restart leaves a chat
+compacting. The record notes `compactTurn` for the running turn: restart recovery sends no resume
+prompt after a cut `/compact`.
+
 The timeline holds two entries, `loading` and `completed`, that a client shows as one line. The
 manager closes a row its provider left open when the turn ends, and drops the provider's own late
 end. A daemon that dies takes `compactingSince` with it, and that is how a client knows that an open

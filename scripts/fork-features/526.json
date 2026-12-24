@@ -19,7 +19,10 @@
     "packages/server/src/server/agent/providers/omp/commands.test.ts",
     "packages/server/src/server/agent/providers/omp/event-mapper.test.ts",
     "packages/server/src/server/agent/providers/pi/agent.test.ts",
-    "packages/server/src/server/agent/providers/pi/cli-runtime.test.ts"
+    "packages/server/src/server/agent/providers/pi/cli-runtime.test.ts",
+    "packages/server/src/server/agent/stored-record-restore.test.ts",
+    "packages/server/src/server/daemon-e2e/chat-hold.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/script-message.e2e.test.ts"
   ],
   "e2e": [
     "packages/app/e2e/browser/agent-compaction.spec.ts",
