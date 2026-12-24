@@ -15,7 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { MESSAGE_ACTION_SLOP, useTouchSlop } from "@/components/ui/touch-slop";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { type RewindMode, useRewindMenuItems } from "./use-rewind-capabilities";
+import { getRewindMenuItems, type RewindMode } from "./use-rewind-capabilities";
 import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
 
 interface RewindMenuProps {
@@ -46,7 +46,7 @@ export const RewindMenu = memo(function RewindMenu({
 }: RewindMenuProps) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
-  const items = useRewindMenuItems(capabilities);
+  const items = useMemo(() => getRewindMenuItems(capabilities, t), [capabilities, t]);
   const [isOpen, setIsOpen] = useState(false);
   const [pendingMode, setPendingMode] = useState<RewindMode | null>(null);
   const isLocked = isPendingProp || pendingMode !== null;
@@ -123,7 +123,7 @@ export const RewindMenu = memo(function RewindMenu({
       </Tooltip>
       <DropdownMenuContent align="end" minWidth={220} side="bottom" testID={`${testID}-content`}>
         <View style={styles.warningHeader}>
-          <Text style={styles.warningText}>{t("rewind.warning")}</Text>
+          <Text style={styles.warningText}>{t("consequences.rewind.note")}</Text>
         </View>
         <DropdownMenuSeparator />
         {items.map((item) => (

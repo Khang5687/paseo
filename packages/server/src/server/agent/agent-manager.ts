@@ -6680,7 +6680,8 @@ export class AgentManager {
 
   private async appendTimelineItemUnlocked(agentId: string, item: AgentTimelineItem) {
     const agent = this.agents.get(agentId);
-    const stored = !agent && item.type === "plugin" ? await this.registry?.get(agentId) : null;
+    const writesWithoutRuntime = item.type === "plugin" || item.type === "notification";
+    const stored = !agent && writesWithoutRuntime ? await this.registry?.get(agentId) : null;
     const provider = agent?.provider ?? stored?.provider;
     if (!provider || stored?.archivedAt || stored?.internal) {
       throw new Error(`Unknown agent '${agentId}'`);
@@ -9335,6 +9336,9 @@ export class AgentManager {
       },
       "agent.manager.enqueue",
     );
+    // Some providers cancel their turn as they close. At shutdown that turn is cut off, not
+    // settled, and restart recovery must still find it unfinished.
+    if (event.type === "turn_canceled" && !this.acceptingAgentRegistrations) return;
     const steerBarrier = this.steerEventBarriers.get(agentId);
     if (steerBarrier) {
       steerBarrier.events.push({ event, delivery });

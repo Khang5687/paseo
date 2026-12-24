@@ -1,5 +1,4 @@
-import { useMemo } from "react";
-import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 import type { AgentCapabilityFlags } from "@getpaseo/protocol/agent-types";
 
 export type RewindMode = "conversation" | "files" | "both";
@@ -79,17 +78,35 @@ export function resolveRewindMenuItems(
   return items;
 }
 
-export function useRewindMenuItems(
+/** The menu under a message: each row says what it takes away or puts back. */
+export function getRewindMenuItems(
   capabilities: Parameters<typeof resolveRewindMenuItems>[0],
+  t: TFunction,
 ): RewindMenuItem[] {
-  const { t } = useTranslation();
-  return useMemo(
-    () =>
-      resolveRewindMenuItems(capabilities, {
-        conversation: t("rewind.actions.conversation"),
-        files: t("rewind.actions.files"),
-        both: t("rewind.actions.both"),
-      }),
-    [capabilities, t],
-  );
+  return resolveRewindMenuItems(capabilities, {
+    conversation: t("consequences.rewind.conversation"),
+    files: t("consequences.rewind.files"),
+    both: t("consequences.rewind.both"),
+  });
+}
+
+export interface RewindCommandItem extends RewindMenuItem {
+  description: string;
+}
+
+/** The Command Center rows. They act on the last message, so they cannot say "from here on". */
+export function getRewindCommandItems(
+  capabilities: Parameters<typeof resolveRewindMenuItems>[0],
+  t: TFunction,
+): RewindCommandItem[] {
+  const descriptions: Record<RewindMode, string> = {
+    conversation: t("consequences.rewind.lastConversation"),
+    files: t("consequences.rewind.lastFiles"),
+    both: t("consequences.rewind.lastBoth"),
+  };
+  return resolveRewindMenuItems(capabilities, {
+    conversation: t("rewind.actions.conversation"),
+    files: t("rewind.actions.files"),
+    both: t("rewind.actions.both"),
+  }).map(({ mode, label, testID }) => ({ mode, label, testID, description: descriptions[mode] }));
 }

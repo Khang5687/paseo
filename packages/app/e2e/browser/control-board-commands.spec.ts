@@ -50,6 +50,17 @@ const OLD_REPLY = [
   "- **You:** run C9 once the new build server has worked for a week",
 ].join("\n");
 
+const TWICE_REPLY = [
+  "C7: opens a private address so your iPad can install the app",
+  "```bash",
+  "echo opened",
+  "```",
+  "Skip C7 if: you use the cable",
+  "",
+  "Left to do:",
+  "- **You:** run C7 (in my 08:10 report) so your iPad can install the app and you can test both pens",
+].join("\n");
+
 const SIDEWAYS = { width: 1180, height: 820 };
 const UPRIGHT = { width: 820, height: 1180 };
 
@@ -157,8 +168,8 @@ test.describe("a chat that waits on commands, iPad", () => {
     await withWaitingChats(async ({ steps, one, wordless }) => {
       await openBoard(page, steps);
       const card = await focusChat(page, steps, false);
-      await expect(card).toContainText("make the token, then run C4, C5, C6");
-      await expect(card).toContainText("make the Cloudflare token the site needs");
+      await expect(card).toContainText("Make the token, then run C4, C5, C6");
+      await expect(card).toContainText("Make the Cloudflare token the site needs");
       await expect(card).toContainText("C4 · Runs on ");
       await expect(card).toContainText(/C5 · Runs on [^·]+ · needs your password/);
       await expect(card).not.toContainText("Waiting on you");
@@ -233,6 +244,41 @@ test.describe("a chat that waits on commands, phone width", () => {
     }
   });
 });
+
+for (const phone of [false, true]) {
+  test.describe(`a to-do that its command's title says already, ${phone ? "phone" : "iPad"}`, () => {
+    test.use(
+      phone
+        ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true }
+        : { viewport: SIDEWAYS },
+    );
+
+    test("is said once, and names what he skips", async ({ page }) => {
+      const chat = await seedWaiting("iPad pens", TWICE_REPLY);
+      try {
+        await page.goto("/board");
+        const big = await focusChat(page, chat, phone);
+        const words = page.getByTestId(/^board-big-todo-/);
+        await expect(words).toContainText(
+          "Opens a private address so your iPad can install the app",
+        );
+        await expect(words).not.toContainText("08:10 report");
+        if (phone) {
+          const row = page.getByTestId(/^board-todo-row-/);
+          await expect(row).toContainText(
+            /^Opens a private address so your iPad can install the appC7 · Runs on /,
+          );
+          await expect(row).not.toContainText("08:10 report");
+        }
+        await press(big.getByRole("button", { name: "Skip C7", exact: true }), phone);
+        await expect(words).toContainText("Run C7 (in my 08:10 report)");
+        await expect(words).not.toContainText("Opens a private address");
+      } finally {
+        await chat.cleanup();
+      }
+    });
+  });
+}
 
 test.describe("old to-dos on the board", () => {
   test.use({ viewport: SIDEWAYS });

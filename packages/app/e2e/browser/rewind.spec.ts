@@ -7,6 +7,7 @@ import {
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
+import { expectAgentIdle } from "../support/helpers/agent-stream";
 import {
   closeCommandCenter,
   openCommandCenter,
@@ -83,7 +84,7 @@ async function rewindMessageWithImage(page: Page, prompt: string): Promise<void>
   const message = userMessage(page, prompt);
   await expect(message.getByRole("button", { name: "Open image attachment" })).toBeVisible();
   await message.getByRole("button", { name: "Rewind to this message" }).press("Enter");
-  await selectRewindOption(page, "Rewind conversation");
+  await selectRewindOption(page, "Remove the messages from here on");
 }
 
 async function searchRewindActions(page: Page): Promise<Locator> {
@@ -93,8 +94,16 @@ async function searchRewindActions(page: Page): Promise<Locator> {
   return palette;
 }
 
-function rewindAction(palette: Locator, name: string): Locator {
-  return palette.getByRole("button", { name: `${name} This action cannot be undone`, exact: true });
+const REWIND_ACTIONS = {
+  "Rewind conversation": "You cannot undo this. Removes your last message and the answer.",
+  "Rewind files":
+    "You cannot undo this. Puts the files back as they were before your last message.",
+  "Rewind conversation and files":
+    "You cannot undo this. Removes your last message and the answer, and puts the files back.",
+};
+
+function rewindAction(palette: Locator, name: keyof typeof REWIND_ACTIONS): Locator {
+  return palette.getByRole("button", { name: `${name} ${REWIND_ACTIONS[name]}`, exact: true });
 }
 
 async function rewriteCachedMessageAsLegacyRow(
@@ -269,9 +278,11 @@ test.describe("Rewind sheet", () => {
       const rewindSheet = page.getByTestId("rewind-menu-content");
       await expect(rewindSheet).toBeVisible();
       await expect(
-        rewindSheet.getByText("This action cannot be undone", { exact: true }),
+        rewindSheet.getByText("Goes back to before this message. You cannot undo this.", {
+          exact: true,
+        }),
       ).toBeVisible();
-      await selectRewindOption(page, "Rewind conversation");
+      await selectRewindOption(page, "Remove the messages from here on");
 
       await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
       await expect(userMessage(page, secondPrompt)).toHaveCount(0);
@@ -291,7 +302,7 @@ test.describe("Rewind sheet", () => {
       await userMessage(page, replacementPrompt).hover();
       await page.getByTestId("rewind-menu-trigger").last().click();
       await expect(page.getByTestId("rewind-menu-content")).toBeVisible();
-      await selectRewindOption(page, "Rewind files");
+      await selectRewindOption(page, "Put the files back as they were");
       await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
       await expectComposerText(page, "");
       await expectComposerNotFocused(page);
@@ -303,7 +314,7 @@ test.describe("Rewind sheet", () => {
       await userMessage(page, replacementPrompt).hover();
       await page.getByTestId("rewind-menu-trigger").last().click();
       await expect(page.getByTestId("rewind-menu-content")).toBeVisible();
-      await selectRewindOption(page, "Rewind files");
+      await selectRewindOption(page, "Put the files back as they were");
       await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
       await expectComposerText(page, preservedDraft);
       await expectComposerNotFocused(page);
@@ -314,7 +325,7 @@ test.describe("Rewind sheet", () => {
       await userMessage(page, replacementPrompt).hover();
       await page.getByTestId("rewind-menu-trigger").last().click();
       await expect(page.getByTestId("rewind-menu-content")).toBeVisible();
-      await selectRewindOption(page, "Rewind conversation and files");
+      await selectRewindOption(page, "Remove the messages and put the files back");
       await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
       await expectComposerText(page, replacementPrompt);
       await expectComposerFocused(page);
@@ -452,7 +463,7 @@ test.describe("Rewind sheet", () => {
           const sentMessage = page.getByTestId("user-message").last();
           await sentMessage.getByText("notes.txt", { exact: true }).hover();
           await sentMessage.getByTestId("rewind-menu-trigger").click();
-          await selectRewindOption(page, "Rewind conversation");
+          await selectRewindOption(page, "Remove the messages from here on");
           await expect(page.getByTestId("rewind-menu-content")).toHaveCount(0);
           await expectUserMessageCount(page, expectedCount - 1);
           await expectComposerText(page, prompt);
@@ -499,7 +510,7 @@ test.describe("Rewind sheet", () => {
       await userMessage(page, prompt)
         .getByRole("button", { name: "Rewind to this message" })
         .press("Enter");
-      await selectRewindOption(page, "Rewind conversation");
+      await selectRewindOption(page, "Remove the messages from here on");
       await expect(page.getByTestId("app-toast-message")).toHaveText(
         "Some images could not be restored.",
       );
@@ -598,7 +609,7 @@ test.describe("Rewind sheet", () => {
       await userMessage(page, "Earlier prompt")
         .getByRole("button", { name: "Rewind to this message" })
         .press("Enter");
-      await selectRewindOption(page, "Rewind conversation");
+      await selectRewindOption(page, "Remove the messages from here on");
       await expect(userMessage(page, "Earlier prompt")).toHaveCount(0);
       // The timeline can remove the message before rewind finishes checking the draft.
       await expect(earlierRewind).toBeEnabled();
@@ -683,6 +694,9 @@ test.describe("Rewind sheet", () => {
       await expectComposerVisible(page);
 
       await expectUserMessageVisible(page, firstPrompt);
+      // A rewind that stops a working agent asks first.
+      await session.client.waitForFinish(session.agentId);
+      await expectAgentIdle(page);
 
       const palette = await searchRewindActions(page);
       await rewindAction(palette, "Rewind conversation").click();
@@ -693,7 +707,9 @@ test.describe("Rewind sheet", () => {
       const rewindSheet = page.getByTestId("rewind-menu-content");
       await expect(rewindSheet).toBeVisible();
       await expect(
-        rewindSheet.getByText("This action cannot be undone", { exact: true }),
+        rewindSheet.getByText("Goes back to before this message. You cannot undo this.", {
+          exact: true,
+        }),
       ).toBeVisible();
       await page.getByTestId("rewind-menu-conversation").click();
 

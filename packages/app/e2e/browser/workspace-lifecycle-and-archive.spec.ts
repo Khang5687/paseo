@@ -410,6 +410,20 @@ test.describe("Workspace archive undo", () => {
     );
   });
 
+  test("Undo goes back to the workspace the archive closed", async ({ page }) => {
+    const worktree = await seedWorktree(page, "archive-undo-return");
+    const workspacePage = buildHostWorkspaceRoute(getServerId(), worktree.workspaceId);
+    await workspaceRow(page, worktree.workspaceId).click();
+    await expect(page).toHaveURL((url) => url.pathname === workspacePage);
+
+    await archiveFromRowButton(page, worktree.workspaceId);
+    await expect(page).toHaveURL(/\/new/);
+    await undoButton(page).click();
+
+    await expect(page).toHaveURL((url) => url.pathname === workspacePage);
+    await expectHostWorkspaceSettledActive(client, worktree.workspaceId);
+  });
+
   test("hovering Undo keeps the toast open past its deadline, and its close ends the undo", async ({
     page,
   }) => {

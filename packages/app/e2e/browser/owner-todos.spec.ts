@@ -121,7 +121,7 @@ async function runC1(page: Page, press: "tap" | "click") {
   const card = section.getByTestId("code-run-card");
   await card.getByTestId("code-run-confirm")[press]();
   await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
-  await expect(section).not.toContainText("run C1 (prints a hello line)");
+  await expect(section).not.toContainText("Prints a hello line");
 }
 
 test.describe("phone width", () => {
@@ -150,9 +150,11 @@ test.describe("phone width", () => {
       );
       const section = page.getByTestId("needs-you-todos");
       await expect(section).toContainText("Your to-dos · 3", { timeout: 30_000 });
-      await expect(section).toContainText("answer Q277 from the demo page");
-      await expect(section).toContainText("run C1 (prints a hello line)");
-      await expect(section).toContainText("install the phone app by hand once");
+      await expect(section).toContainText("Answer Q277 from the demo page");
+      // What C1 does, once: the item's own "run C1 (prints a hello line)" adds nothing.
+      await expect(section).toContainText(/Prints a hello lineC1 · Runs on /);
+      await expect(section).not.toContainText("run C1", { ignoreCase: true });
+      await expect(section).toContainText("Install the phone app by hand once");
       await expect(section).not.toContainText("start the build");
       await expect(page.getByTestId("needs-you-empty")).toHaveCount(0);
       // The menu slides away after the tap; a trial tap waits until nothing covers the rows.
@@ -170,7 +172,7 @@ test.describe("phone width", () => {
         .tap();
       await expect(page.getByText("Done on all your devices · chat told")).toBeVisible();
       await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
-      await expect(section).not.toContainText("install the phone app by hand once");
+      await expect(section).not.toContainText("Install the phone app by hand once");
       await page.screenshot({ path: test.info().outputPath("owner-todos-done-phone.png") });
 
       // The chat got both lines, and its next replies (no `Left to do`) did not bring them back.
@@ -238,8 +240,8 @@ test.describe("waiting on you line in the chat", () => {
         await pill.tap();
 
         const panel = page.getByTestId("waiting-commands-panel");
-        await expect(panel).toContainText("run C1 (prints a hello line)");
-        await expect(panel).not.toContainText("install the phone app by hand once");
+        await expect(panel).toContainText(/^Prints a hello lineC1 · Runs on /);
+        await expect(panel).not.toContainText("Install the phone app by hand once");
         await expect(panel.getByTestId(/^chat-todo-run-t[0-9a-f]+-C1$/)).toHaveText("Run");
         await waitForPanelSettled(panel, "tap");
         await page.screenshot({ path: test.info().outputPath("waiting-line-panel-phone.png") });
@@ -264,7 +266,7 @@ test.describe("waiting on you line in the chat", () => {
       await expect(pill).toContainText("Waiting on you: prints a hello line", { timeout: 30_000 });
       await pill.click();
       const panel = page.getByTestId("waiting-commands-panel");
-      await expect(panel).toContainText("run C1 (prints a hello line)");
+      await expect(panel).toContainText(/^Prints a hello lineC1 · Runs on /);
       await waitForPanelSettled(panel, "click");
       await page.screenshot({ path: test.info().outputPath("waiting-line-desktop.png") });
 
@@ -360,7 +362,7 @@ test.describe("old to-dos", () => {
       await group.tap();
       await wide.getByTestId("needs-you-old-todos").click();
       for (const screen of screens) {
-        const row = todoRow(screen, "run C1 (prints a hello line)");
+        const row = todoRow(screen, "Prints a hello line");
         await expect(row).toContainText("8 days old");
         await expect(row.getByTestId(/^needs-you-todo-run-t[0-9a-f]+-C1$/)).toBeVisible();
         await expect(row.getByRole("button", { name: "Skip C1", exact: true })).toBeVisible();
@@ -430,7 +432,7 @@ async function skipThreeWays(page: Page, press: "tap" | "click") {
     await chip[press]();
     await expect(page.getByText("Skipped on all your devices · chat told")).toBeVisible();
     await expect(pill).toContainText("Waiting on you: clears the old cache", { timeout: 30_000 });
-    await expect(chatPanel).not.toContainText("chọn cách 1");
+    await expect(chatPanel).not.toContainText("chọn cách 1", { ignoreCase: true });
     if (press === "tap") {
       // The sheet covers the page on a phone: close it from its backdrop, as a finger does.
       const backdrop = page.getByRole("button", { name: "Bottom sheet backdrop" }).first();
@@ -523,12 +525,13 @@ async function commandsSayWhy(page: Page, press: "tap" | "click") {
     await pill[press]();
     const panel = page.getByTestId("waiting-commands-panel");
     await waitForPanelSettled(panel.locator('[data-testid^="chat-todo-t"]').first(), press);
-    await expect(panel).toContainText("make the token, then run C4, C5, C6");
+    await expect(panel).toContainText("Make the token, then run C4, C5, C6");
     const step = (label: string) =>
       panel.locator(`[data-testid^="chat-todo-step-"][data-testid$="-${label}"]`);
-    await expect(step("C4")).toContainText("install the updated broker (needs sudo)");
-    await expect(step("C4")).toContainText("needs your password");
-    await expect(step("C5")).toContainText("create the thelink stack");
+    await expect(step("C4")).toContainText(
+      /Install the updated brokerC4 · Runs on [^·]+ · needs your password/,
+    );
+    await expect(step("C5")).toContainText("Create the thelink stack");
     await expect(step("C5")).not.toContainText("needs your password");
     await expect(panel).toContainText("The agent did not say what this does");
     await shot("chat");
@@ -552,7 +555,7 @@ async function commandsSayWhy(page: Page, press: "tap" | "click") {
     await expect(section).toContainText("Your to-dos · 2", { timeout: 30_000 });
     await expect(section.getByRole("img", { name: "Done", exact: true })).toHaveCount(1);
     await expect(page.getByTestId(/^needs-you-commands-/)).toContainText(
-      "Waiting on you: install the updated broker (needs sudo) +2 more",
+      "Waiting on you: install the updated broker +2 more",
     );
     await shot("needs-you");
     await section.getByRole("button", { name: "Open chat", exact: true })[press]();
@@ -599,7 +602,7 @@ test("desktop lists to-dos under the questions and Done removes the row", async 
       .getByTestId(/^needs-you-todo-done-/)
       .click();
     await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
-    await expect(section).not.toContainText("answer Q277 from the demo page");
+    await expect(section).not.toContainText("Answer Q277 from the demo page");
     await page.screenshot({ path: test.info().outputPath("owner-todos-done-desktop.png") });
 
     // The run's result goes with the next message.

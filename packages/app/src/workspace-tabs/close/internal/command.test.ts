@@ -3,6 +3,14 @@ import { useDraftStore } from "@/stores/draft-store";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient } from "@tanstack/react-query";
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  record as shape,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { setPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
@@ -13,17 +21,19 @@ import {
 } from "@/runtime/agent-archive-reconciler";
 import { AgentDirectoryReplica } from "@/runtime/directory-sync/agent-replica";
 import { buildTerminalsQueryKey } from "@/screens/workspace/terminals/state";
+import { buildWorkspaceTabMenuEntries } from "@/screens/workspace/workspace-tab-menu";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import {
   collectAllPanes,
   collectAllTabs,
   useWorkspaceLayoutStore,
 } from "@/stores/workspace-layout-store";
+import { chatFamily, readStops, seedProviderWork, workFields } from "@/test/chat-family";
 import { seedSessionHosts } from "@/test/seed-session";
 import type { ConfirmDialogInput } from "@/utils/confirm-dialog";
 import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { workspaceRef } from "@/workspace/ref";
-import { createWorkspaceTabClose } from "./command";
+import { createWorkspaceTabClose, doesTabCloseArchiveChat } from "./command";
 
 const SERVER_ID = "server-close";
 const WORKSPACE_ID = "workspace-1";
@@ -297,6 +307,107 @@ afterEach(() => {
   }
   seedSessionHosts([]);
   useDraftStore.setState({ drafts: {} });
+});
+
+function clearTabsAndChats(): void {
+  useSessionStore.setState((state) => ({ ...state, sessions: {} }));
+  useWorkspaceLayoutStore.setState({ layoutByWorkspace: {} });
+  seedSessionHosts([]);
+  seedSessionHosts([SERVER_ID]);
+}
+
+it("rule: closing a chat's tab, alone or with others, says how many agents and jobs it stops", async () => {
+  await assertProperty(
+    asyncProperty(chatFamily(SERVER_ID), boolean(), async (family, alone) => {
+      clearTabsAndChats();
+      const { closeTab, closeTabs, dialog, toasts } = setup();
+      for (const { id, ...chat } of family.chats) seedAgent(id, chat);
+      seedProviderWork(SERVER_ID, family);
+      const tabId = open({ kind: "agent", agentId: family.rootId });
+      const fileTabId = open({ kind: "file", path: "src/a.ts" });
+      dialog.answer(false);
+
+      if (alone) await closeTab(WORKSPACE_KEY, tabId);
+      else await closeTabs(WORKSPACE_KEY, [tabId, fileTabId], "others");
+
+      expect(readStops(dialog.prompts[0]!.message)).toEqual(family.stops);
+      expect({ asked: dialog.prompts.length, archived: toasts.length }).toEqual({
+        asked: 1,
+        archived: 0,
+      });
+    }),
+  );
+});
+
+/** Every kind of tab, and every place a chat can have in a family. */
+const closableTab = oneof(
+  constantFrom<WorkspaceTabTarget>(
+    { kind: "file", path: "src/a.ts" },
+    { kind: "terminal", terminalId: "terminal-1" },
+  ),
+  shape({
+    known: boolean(),
+    archived: boolean(),
+    parent: constantFrom("none", "here", "in another workspace", "archived", "unknown"),
+    status: constantFrom<Agent["status"]>("idle", "running", "closed"),
+  }),
+);
+
+it('rule: a tab\'s menu says "Archive chat" exactly when closing the tab archives the chat', async () => {
+  await assertProperty(
+    asyncProperty(closableTab, async (tab) => {
+      clearTabsAndChats();
+      const { closeTab, dialog, toasts } = setup();
+      let target: WorkspaceTabTarget = { kind: "agent", agentId: "chat" };
+      if ("kind" in tab) {
+        target = tab;
+      } else if (tab.known) {
+        if (tab.parent !== "none" && tab.parent !== "unknown") {
+          seedAgent("parent", {
+            workspaceId: tab.parent === "in another workspace" ? "workspace-2" : WORKSPACE_ID,
+            archivedAt: tab.parent === "archived" ? new Date(0) : null,
+          });
+        }
+        seedAgent("chat", {
+          status: tab.status,
+          archivedAt: tab.archived ? new Date(0) : null,
+          parentAgentId: tab.parent === "none" ? null : "parent",
+        });
+      }
+      const tabId = open(target);
+      let closing: Promise<boolean> | undefined;
+      const close = buildWorkspaceTabMenuEntries({
+        surface: "mobile",
+        tab: { key: tabId, tabId, kind: target.kind, target },
+        index: 0,
+        tabCount: 1,
+        menuTestIDBase: "menu",
+        onCopyResumeCommand: () => {},
+        onCopyAgentId: () => {},
+        onCopyTerminalId: () => {},
+        onReloadAgent: () => {},
+        onRenameTab: () => {},
+        onCloseTab: (id) => {
+          closing = closeTab(WORKSPACE_KEY, id);
+        },
+        onCloseTabsBefore: () => {},
+        onCloseTabsAfter: () => {},
+        onCloseOtherTabs: () => {},
+        closeArchivesChat: doesTabCloseArchiveChat(
+          useSessionStore.getState().sessions,
+          SERVER_ID,
+          target,
+        ),
+      }).find((entry) => entry.key === "close");
+      if (close?.kind !== "item") throw new Error("The menu has no close row");
+      dialog.answer(true);
+
+      close.onSelect();
+      await expect(closing).resolves.toBe(true);
+
+      expect(close.label).toBe(toasts.length > 0 ? "Archive chat" : "Close");
+    }),
+  );
 });
 
 describe("closing a tab with no guard", () => {
@@ -593,6 +704,25 @@ describe("closing an agent tab", () => {
     expect(openTabIds()).not.toContain(tabId);
     expect(dialog.prompts).toHaveLength(1);
     await vi.waitFor(() => expect(daemon.requests).toEqual([["archiveAgent", "a1"]]));
+  });
+
+  it("counts the working subagents of an idle chat before closing its tab", async () => {
+    const { closeTab, dialog } = setup();
+    seedAgent("a1", { title: "Fix login" });
+    const working = workFields({ working: true, jobs: 0, jobsReportedAs: "summary" });
+    for (const id of ["c1", "c2", "c3"]) seedAgent(id, { ...working, parentAgentId: "a1" });
+    const tabId = open({ kind: "agent", agentId: "a1" });
+    dialog.answer(false);
+
+    await closeTab(WORKSPACE_KEY, tabId);
+
+    expect(dialog.prompts).toMatchObject([
+      {
+        title: "Archive “Fix login”?",
+        message:
+          "3 running agents will be stopped (Undo cannot resume a stopped turn)\nYou can restore it from Archived.",
+      },
+    ]);
   });
 
   it("asks before archiving a running agent", async () => {

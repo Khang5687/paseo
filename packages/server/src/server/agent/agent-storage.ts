@@ -140,6 +140,8 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   metadata: z.record(z.string(), z.custom<JsonValue>()).default({}),
   lastStatus: AgentStatusSchema.default("closed"),
   resumeOnStartup: z.boolean().optional(),
+  /** The daemon shut down mid-turn; the next start tells the owner unless it resumes the turn. */
+  stoppedByRestart: z.boolean().optional(),
   lastModeId: z.string().nullable().optional(),
   config: SERIALIZABLE_CONFIG_SCHEMA,
   launchEnv: z.record(z.string(), z.string()).optional(),
@@ -417,18 +419,18 @@ function mergeStoredAgentSnapshot(
     record.previousSessions = previousSessions;
   }
   Object.assign(record, mergeSearchableMessages(existing ?? null, overrides.options?.messages));
-  record.resumeOnStartup = stillOwesResume(existing, agent.lifecycle);
+  const owed = !turnEnded(existing, agent.lifecycle);
+  record.resumeOnStartup = Boolean(existing?.resumeOnStartup) && owed;
+  if (existing?.stoppedByRestart && owed) record.stoppedByRestart = true;
   return record;
 }
 
 /** A turn that ends owes no resume. Opening a stored agent also reaches idle, without a turn. */
-function stillOwesResume(
+function turnEnded(
   existing: StoredAgentRecord | null | undefined,
   lifecycle: ManagedAgent["lifecycle"],
 ): boolean {
-  const turnEnded =
-    existing?.lastStatus === "running" && (lifecycle === "idle" || lifecycle === "error");
-  return Boolean(existing?.resumeOnStartup) && !turnEnded;
+  return existing?.lastStatus === "running" && (lifecycle === "idle" || lifecycle === "error");
 }
 
 export interface AgentRecordChange {
@@ -524,6 +526,12 @@ export class AgentStorage {
   async listOrdered(query: AgentOrderQuery): Promise<AgentOrderBatch> {
     const table = await this.load();
     return table.readOrdered(query);
+  }
+
+  /** The records one archive put away; a cascade gives them all the same time. */
+  async listArchivedAt(archivedAt: string): Promise<StoredAgentRecord[]> {
+    const table = await this.load();
+    return this.preferCached(table.readArchivedAt(archivedAt));
   }
 
   /** Archived records that still say a turn was under way, for startup to close. */

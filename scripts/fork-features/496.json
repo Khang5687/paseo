@@ -1,0 +1,9 @@
+{
+  "pr": 496,
+  "title": "fix(app): say each thing once on the board's command card",
+  "tests": ["packages/app/src/needs-you/command-steps.test.ts"],
+  "e2e": [
+    "packages/app/e2e/browser/control-board-commands.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}

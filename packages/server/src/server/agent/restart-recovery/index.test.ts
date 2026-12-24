@@ -1,10 +1,23 @@
 import { expect, onTestFinished, test, vi } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record as recordOf,
+} from "fast-check";
 import { mkdtemp, rm, mkdir, writeFile, readdir, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
-import { agentStorageSchema, parseStoredAgentRecord } from "../agent-storage.js";
+import {
+  agentStorageSchema,
+  isMidTurn,
+  parseStoredAgentRecord,
+  type StoredAgentRecord,
+} from "../agent-storage.js";
 import { openDaemonDatabase } from "../../database/index.js";
 import type { ManagedAgent } from "../agent-manager.js";
 import { createManagedAgent } from "../test-utils/managed-agent.js";
@@ -27,7 +40,279 @@ import {
   closeAgentCommand,
 } from "../lifecycle-command.js";
 import { readPersistedConfig } from "../../persisted-config.js";
-import { createRestartRecovery, createResumeDispatch } from "./index.js";
+import { MockLoadTestAgentClient } from "../providers/mock-load-test-agent.js";
+import {
+  createRestartRecovery,
+  createResumeDispatch,
+  STOPPED_BY_RESTART_MESSAGE,
+} from "./index.js";
+
+interface ChatAtRestart {
+  status: "running" | "idle" | "closed" | "error";
+  background: boolean;
+  internal: boolean;
+  archived: boolean;
+  workspaceArchived: boolean;
+  resumeFails: boolean;
+}
+
+interface RestartScenario {
+  chats: ChatAtRestart[];
+  /** The daemon was killed, so nothing ran at shutdown. */
+  crashed: boolean;
+  resumeAtShutdown: boolean;
+  resumeAtStart: boolean;
+}
+
+class MemoryStorage {
+  readonly records = new Map<string, StoredAgentRecord>();
+  async get(agentId: string) {
+    return this.records.get(agentId) ?? null;
+  }
+  async listAll() {
+    return [...this.records.values()];
+  }
+  async listActive() {
+    return (await this.listAll()).filter((record) => !record.archivedAt);
+  }
+  async listArchivedMidTurn() {
+    return (await this.listAll()).filter(
+      (record) => record.archivedAt && isMidTurn(record.lastStatus),
+    );
+  }
+  async clearResumeOnStartup(agentId: string) {
+    const record = this.records.get(agentId);
+    if (record) this.records.set(agentId, { ...record, resumeOnStartup: false });
+  }
+  async upsert(record: StoredAgentRecord) {
+    this.records.set(record.id, record);
+  }
+  async flush() {}
+}
+
+/** Shuts the daemon down and starts it again, the way bootstrap.ts does. */
+async function restartWith({
+  chats,
+  crashed,
+  resumeAtShutdown,
+  resumeAtStart,
+}: RestartScenario): Promise<{
+  records: StoredAgentRecord[];
+  toldToGoOn: string[];
+  notes: Array<{ agentId: string; message: string }>;
+}> {
+  const storage = new MemoryStorage();
+  for (const [index, chat] of chats.entries()) {
+    await storage.upsert(
+      parseStoredAgentRecord({
+        id: `chat-${index}`,
+        provider: "claude",
+        cwd: "/repo",
+        createdAt: "2026-12-22T00:00:00.000Z",
+        updatedAt: "2026-12-22T00:00:00.000Z",
+        lastStatus: chat.status,
+        background: chat.background,
+        internal: chat.internal,
+        archivedAt: chat.archived ? "2026-12-22T00:00:00.000Z" : null,
+      }),
+    );
+  }
+  let enabled = resumeAtShutdown;
+  const toldToGoOn: string[] = [];
+  const notes: Array<{ agentId: string; message: string }> = [];
+  const chatOf = (agentId: string) => chats[Number(agentId.slice("chat-".length))]!;
+  const startRecovery = () =>
+    createRestartRecovery({
+      storage,
+      settings: () => ({ enabled, prompt: "Resume working." }),
+      eligible: async (record) => !chatOf(record.id).workspaceArchived,
+      dispatch: async (agentId) => {
+        if (chatOf(agentId).resumeFails) throw new Error("provider unavailable");
+        toldToGoOn.push(agentId);
+      },
+      noteStopped: async (agentId, message) => {
+        notes.push({ agentId, message });
+      },
+      report: () => {},
+    });
+  if (!crashed) {
+    await startRecovery().captureRunningAgents();
+    // Closing a working chat saves it as closed, and its cut-off turn as a finished one.
+    for (const record of await storage.listAll()) {
+      if (record.lastStatus !== "running") continue;
+      await storage.upsert({
+        ...record,
+        lastStatus: "closed",
+        requiresAttention: true,
+        attentionReason: "finished",
+      });
+    }
+  }
+  enabled = resumeAtStart;
+  const recovery = startRecovery();
+  await recovery.prepareStartup();
+  recovery.resumePending();
+  const signal = new AbortController().signal;
+  await Promise.all(chats.map((_, index) => recovery.waitForResume(`chat-${index}`, signal)));
+  return { records: await storage.listAll(), toldToGoOn, notes };
+}
+
+test("a restart with the resume switch off marks the working chat as stopped, not finished", async () => {
+  const { records, toldToGoOn, notes } = await restartWith({
+    chats: [
+      {
+        status: "running",
+        background: false,
+        internal: false,
+        archived: false,
+        workspaceArchived: false,
+        resumeFails: false,
+      },
+    ],
+    crashed: false,
+    resumeAtShutdown: false,
+    resumeAtStart: false,
+  });
+  expect(toldToGoOn).toEqual([]);
+  expect(notes).toEqual([{ agentId: "chat-0", message: STOPPED_BY_RESTART_MESSAGE }]);
+  expect(records[0]).toMatchObject({
+    lastStatus: "closed",
+    requiresAttention: true,
+    attentionReason: "error",
+    lastError: STOPPED_BY_RESTART_MESSAGE,
+  });
+});
+
+test("a resume still waiting in line at a second restart says it was stopped once the switch is off", async () => {
+  const storage = new MemoryStorage();
+  await storage.upsert(
+    parseStoredAgentRecord({
+      id: "waiting",
+      provider: "claude",
+      cwd: "/repo",
+      createdAt: "2026-12-22T00:00:00.000Z",
+      updatedAt: "2026-12-22T00:00:00.000Z",
+      lastStatus: "running",
+    }),
+  );
+  let enabled = true;
+  const notes: string[] = [];
+  const startRecovery = () =>
+    createRestartRecovery({
+      storage,
+      settings: () => ({ enabled, prompt: "Resume working." }),
+      eligible: async () => true,
+      dispatch: async () => {},
+      noteStopped: async (agentId) => notes.push(agentId),
+      report: () => {},
+    });
+  const first = startRecovery();
+  await first.prepareStartup();
+  first.close();
+  await first.captureRunningAgents();
+
+  enabled = false;
+  const second = startRecovery();
+  await second.prepareStartup();
+  second.resumePending();
+
+  expect(notes).toEqual(["waiting"]);
+  expect((await storage.get("waiting"))?.attentionReason).toBe("error");
+});
+
+test("rule: a chat a restart cuts off either goes on by itself or says it was stopped, and never looks finished", async () => {
+  await assertProperty(
+    asyncProperty(
+      recordOf<RestartScenario>({
+        chats: array(
+          recordOf<ChatAtRestart>({
+            status: constantFrom("running", "running", "idle", "closed", "error"),
+            background: boolean(),
+            internal: boolean(),
+            archived: boolean(),
+            workspaceArchived: boolean(),
+            resumeFails: boolean(),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+        crashed: boolean(),
+        resumeAtShutdown: boolean(),
+        resumeAtStart: boolean(),
+      }),
+      async (scenario) => {
+        const { records, toldToGoOn, notes } = await restartWith(scenario);
+        for (const [index, chat] of scenario.chats.entries()) {
+          const agentId = `chat-${index}`;
+          const record = records.find((candidate) => candidate.id === agentId)!;
+          const wentOn = toldToGoOn.filter((id) => id === agentId).length;
+          const told = notes.filter((note) => note.agentId === agentId).length;
+          const wasCutOff = chat.status === "running" && !chat.internal && !chat.archived;
+          // Exactly one of the two for a chat that was working; silence for every other chat.
+          expect(wentOn + told).toBe(wasCutOff ? 1 : 0);
+          if (told === 1) expect(record.lastError).toBe(STOPPED_BY_RESTART_MESSAGE);
+          // A background agent reports to the agent that started it, not to the owner.
+          if (told === 1 && !chat.background) expect(record.attentionReason).toBe("error");
+          if (!wasCutOff && chat.status !== "running") {
+            expect(record.lastError ?? null).toBeNull();
+            expect(record.attentionReason ?? null).toBeNull();
+          }
+          // The next restart starts from a clean record.
+          expect(record.stoppedByRestart ?? false).toBe(false);
+          expect(record.resumeOnStartup ?? false).toBe(false);
+        }
+      },
+    ),
+  );
+});
+
+test("a provider that cancels its turn as it closes is still cut off, not finished", async () => {
+  const root = await mkdtemp(join(tmpdir(), "restart-recovery-cancel-"));
+  const logger = createTestLogger();
+  const storage = new AgentStorage(join(root, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { mock: new MockLoadTestAgentClient(logger) },
+    registry: storage,
+    logger,
+  });
+  try {
+    const agent = await manager.createAgent(
+      { provider: "mock", cwd: root, model: "five-minute-stream" },
+      undefined,
+      { workspaceId: undefined },
+    );
+    const run = manager.streamAgent(agent.id, "Work for a long time.");
+    await run.next();
+    const drained = (async () => {
+      while (!(await run.next()).done);
+    })();
+    const notes: string[] = [];
+    const recovery = createRestartRecovery({
+      storage,
+      settings: () => ({ enabled: false, prompt: "" }),
+      eligible: async () => true,
+      dispatch: async () => {},
+      noteStopped: async (agentId) => notes.push(agentId),
+      report: () => {},
+    });
+    await expect
+      .poll(async () => (await storage.get(agent.id))?.lastStatus, { timeout: 10_000 })
+      .toBe("running");
+    // The order bootstrap.ts shuts down in.
+    manager.prepareForShutdown();
+    await recovery.captureRunningAgents();
+    await manager.closeAgent(agent.id);
+    await drained;
+    await manager.flushForShutdown();
+    expect((await storage.get(agent.id))?.lastStatus).toBe("closed");
+
+    await recovery.prepareStartup();
+    recovery.resumePending();
+    expect(notes).toEqual([agent.id]);
+    expect((await storage.get(agent.id))?.attentionReason).toBe("error");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("recovery saves intent before normalization, clears before dispatch, and resumes each agent independently", async () => {
   const root = await mkdtemp(join(tmpdir(), "restart-recovery-"));
@@ -62,6 +347,7 @@ test("recovery saves intent before normalization, clears before dispatch, and re
         if (id === "stuck") return new Promise(() => {});
         dispatched.push(id + prompt);
       },
+      noteStopped: async () => {},
       report: () => {},
     });
     await recovery.prepareStartup();
@@ -112,6 +398,7 @@ test("opt-out consumes pending recovery and excludes archived, private, owned an
       dispatch: async (id) => {
         dispatched.push(id);
       },
+      noteStopped: async () => {},
       report: () => {},
     });
     await recovery.captureRunningAgents();
@@ -161,6 +448,7 @@ test("startup recovery rewrites only records whose recovery state changes", asyn
       dispatch: async (id) => {
         dispatched.push(id);
       },
+      noteStopped: async () => {},
       report: () => {},
     });
     await recovery.prepareStartup();
@@ -267,6 +555,7 @@ function createRecovery(
     settings: () => ({ enabled: true, prompt: "Resume working." }),
     eligible: async () => true,
     dispatch,
+    noteStopped: async () => {},
     report: (agentId, error) => {
       throw new Error(`Resume of ${agentId} failed`, { cause: error });
     },
@@ -542,6 +831,7 @@ async function restartWithQueuedAgent(
       agentMessages: () => agentMessages,
       logger,
     }),
+    noteStopped: async () => {},
     report: (agentId, error) => logger.error({ agentId, err: error }, "Resume failed"),
     settings: () => ({ enabled: true, prompt: "Resume working." }),
     eligible: async ({ id }) => {
@@ -864,7 +1154,12 @@ test("opening an agent that waits for its resume keeps the intent for another cr
     });
     await storage.upsert(record);
     const settings = () => ({ enabled: true, prompt: "Resume working." });
-    const dependencies = { settings, eligible: async () => true, report: () => {} };
+    const dependencies = {
+      settings,
+      eligible: async () => true,
+      noteStopped: async () => {},
+      report: () => {},
+    };
     await createRestartRecovery({
       ...dependencies,
       storage,
@@ -1002,6 +1297,7 @@ for (const seeder of ["setup", "shell", "setup-bom"] as const) {
           dispatch: async (id) => {
             dispatched.push(id);
           },
+          noteStopped: async () => {},
           report: () => {},
         });
         await recovery.prepareStartup();

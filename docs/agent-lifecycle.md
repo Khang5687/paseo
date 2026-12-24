@@ -14,11 +14,19 @@ Each live agent in `AgentManager` carries a `lastStatus` of `initializing`, `idl
 
 ## Daemon restart recovery
 
-Restart recovery is off by default. Enable `agents.resumeOnStartup` in host config or
-Settings → Host → Daemon to resume interrupted agents after graceful shutdown or a crash. The daemon
-reopens the saved provider conversation and settings, then sends `Resume working.`. Customize
-the prompt with `agents.resumePrompt` or the same settings page.
+Restart recovery is on by default: interrupted agents resume after a graceful shutdown or a crash.
+The daemon reopens the saved provider conversation and settings, then sends `Resume working.`.
+Turn it off with `agents.resumeOnStartup: false` in host config or in Settings → Host → Daemon;
+a host that already has `false` there stays off. Customize the prompt with `agents.resumePrompt` or
+the same settings page.
 Disabling recovery consumes pending intent; enabling it later does not revive old work.
+
+A turn the restart cut off and nothing resumed never reads as finished. The chat gets the error
+"Stopped by a restart before it was done. Send a message to go on." and the same line in its
+timeline, for a disabled recovery, an ineligible agent and a failed reopen alike. A background agent
+gets the error without the attention mark, since it reports to its creator. The Restart and Update
+questions in Settings say how many agents stop and whether this host resumes them
+(`packages/app/src/screens/settings/daemon-restart-confirm.ts`).
 
 Only agents recorded as running qualify. Idle and initializing agents stay inactive. Archived
 agents or workspaces, private helpers and Hub-owned executions retain their own lifecycle.
@@ -481,7 +489,9 @@ Each recovered agent runs the provider's native unarchive hook before interactiv
 history hydration.
 
 Agents unarchive another agent with the `unarchive_agent` tool; `paseo agent unarchive` and the
-`agent.unarchive.request` RPC do the same. Unlike the app's Unarchive it starts no turn and loads
+`agent.unarchive.request` RPC do the same. The subagents that archive took along come back too:
+the cascade gives them the parent's exact `archivedAt`, so one archived on its own keeps another
+time and stays archived. Unlike the app's Unarchive it starts no turn and loads
 no runtime: it runs the native unarchive hook, clears `archivedAt`, and publishes the stored record
 so the agent reappears in every client's lists. It restores the agent's archived workspace first
 when the workspace directory exists. When the directory is gone it leaves the workspace archived,
@@ -553,7 +563,7 @@ These are two distinct concepts that used to be conflated:
 | **Tab** (workspace layout) | Per-client | User opens/closes a view   |
 | **Archive** (lifecycle)    | Global     | Explicit lifecycle gesture |
 
-Closing a tab on a **root agent** still archives — the tab is the agent's home, so closing it means "I'm done with this agent." A confirm dialog protects against archiving a running agent by accident.
+Closing a tab on a **root agent** still archives — the tab is the agent's home, so closing it means "I'm done with this agent." The tab's menu says **Archive chat** there and **Close** on every other tab. A confirm dialog names the agents and background jobs that stop, subagents included; `/exit`, `/clear` and bulk close ask the same question (`packages/app/src/workspace/archive-impact.ts`).
 
 Closing a tab on a **subagent** (any agent with `parentAgentId`) is **layout-only**. The app clears the current client's open-tab label before removing the tab. Another client's open tab remains protected. The agent stays unarchived and stays in its parent's track, so a later parent archive cascades to it when no client still has it open. The user can re-open the tab from the track at any time. Single and bulk tab close apply the same policy.
 
@@ -774,7 +784,7 @@ Archived Paseo subagents disappear from the track, by design. To remove one from
 
 The **Archive finished** row at the foot of the panel covers every finished row. It archives idle or errored managed Paseo subagents one at a time, and hides completed, failed, or canceled provider-owned rows in the current app session. Native sessions and timelines are untouched. Running and initializing children remain in the track. If a hidden provider child starts running again, the app brings it back to the track.
 
-To keep the agent alive but remove it from the parent's track, use **detach**. The daemon clears the relationship lifecycle labels, emits the normal agent update, and every client reclassifies the agent from subagent to root/sibling from that updated snapshot.
+To keep the agent alive but remove it from the parent's track, use **detach**. The daemon clears the relationship lifecycle labels, emits the normal agent update, and every client reclassifies the agent from subagent to root/sibling from that updated snapshot. The user stays in the parent chat; a toast offers to open the detached one.
 
 ## Why this shape
 
