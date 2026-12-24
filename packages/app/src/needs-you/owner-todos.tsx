@@ -1,9 +1,11 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Check from "lucide-react-native/icons/check";
+import ChevronRight from "lucide-react-native/icons/chevron-right";
 import Play from "lucide-react-native/icons/play";
+import SkipForward from "lucide-react-native/icons/skip-forward";
 import { CodeRunCard } from "@/code-run/card";
 import { hashCode } from "@/code-run/command";
 import { useCodeRunTarget } from "@/code-run/fence";
@@ -11,37 +13,85 @@ import { codeRunKey, type CodeRunScope } from "@/code-run/scope";
 import { useCodeRunStore } from "@/code-run/store";
 import { targetServerId } from "@/code-run/target";
 import { Button } from "@/components/ui/button";
+import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
-import { chatLabel, type OwnerTodoRow } from "./model";
-import { runnableCommands, type RunnableCommand } from "./todo-runs";
+import { commandSteps, todoSentence, type CommandStep } from "./command-steps";
+import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
+import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
+import type { RunnableCommand } from "./todo-runs";
+import { StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
+
+const OlderChevron = withUnistyles(ChevronRight, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
 
 /**
  * "Your to-dos" on Needs you (owner decisions Q277, Q278): the owner's own items from the end of
  * every chat, under the questions. Run opens the chat's Run card for a command the item names;
- * Done ticks it off on every device and tells the chat. See docs/owner-todos.md.
+ * Skip leaves that command out and Done ticks the item off, both on every device, and both tell
+ * the chat. See docs/owner-todos.md.
  */
 export function OwnerTodosSection({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
   const { t } = useTranslation();
+  const { current, old } = useMemo(() => splitOldTodos(rows), [rows]);
   return (
     <View style={styles.section} testID="needs-you-todos">
-      <Text style={styles.header}>{t("needsYou.todos.title", { count: rows.length })}</Text>
-      {rows.map((row) => (
+      {current.length > 0 ? (
+        <Text style={styles.header}>{t("needsYou.todos.title", { count: current.length })}</Text>
+      ) : null}
+      {current.map((row) => (
         <OwnerTodoRowView key={row.key} row={row} />
       ))}
+      {old.length > 0 ? <OldTodos rows={old} /> : null}
     </View>
   );
 }
 
 /**
- * One to-do with its Run buttons and Done. On Needs you the text opens its chat and names it; in
- * the chat's own "Waiting on you" panel (`inChat`) the chat is already open, so it shows the text
- * alone.
+ * To-dos no reply has listed for 7 days (owner decision Q643): one closed line, since an old
+ * command can be wrong by now. Open, they work as before.
+ */
+function OldTodos({ rows }: { rows: readonly OwnerTodoRow[] }): ReactElement {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const toggle = useCallback(() => setOpen((value) => !value), []);
+  return (
+    <>
+      <PressHighlight
+        style={styles.older}
+        highlightStyle={styles.textPressed}
+        onPress={toggle}
+        accessibilityRole="button"
+        aria-expanded={open}
+        testID="needs-you-old-todos"
+      >
+        <View style={open ? styles.olderIconOpen : null}>
+          <OlderChevron size={16} />
+        </View>
+        <Text style={styles.olderText}>{t("needsYou.todos.older", { total: rows.length })}</Text>
+      </PressHighlight>
+      {open ? rows.map((row) => <OwnerTodoRowView key={row.key} row={row} />) : null}
+    </>
+  );
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** How old an old to-do is, for its "9 days old". */
+export function daysSinceListed(todo: OwnerTodoRow["todo"]): number {
+  return Math.floor((Date.now() - Date.parse(todo.lastListedAt ?? todo.listedAt)) / DAY_MS);
+}
+
+/**
+ * One to-do with its Run buttons, Skip and Done. An item with one command leads with what that
+ * command does; one with several lists them as steps under its own words. On Needs you the text
+ * opens its chat and names it; in the chat's own "Waiting on you" panel (`inChat`) the chat is
+ * already open, so it shows the text alone.
  */
 export function OwnerTodoRowView({
   row,
@@ -53,17 +103,17 @@ export function OwnerTodoRowView({
   const { t } = useTranslation();
   const ids = inChat ? "chat-todo" : "needs-you-todo";
   const toast = useToast();
-  const isCompact = useIsCompactFormFactor();
   const client = useHostRuntimeClient(row.serverId);
-  const [running, setRunning] = useState<string | null>(null);
   const [marking, setMarking] = useState(false);
-  const commands = useMemo(() => runnableCommands(row.todo.commands), [row.todo.commands]);
+  const steps = useMemo(() => commandSteps(row.todo.commands), [row.todo.commands]);
+  const only = steps.length === 1 ? steps[0] : null;
+  const titled = only !== null && only.title.kind !== "unknown";
+  const sentence = todoSentence(row.todo.text, steps);
   const { serverId, workspaceId, agentId } = row;
 
   const handleOpen = useCallback(() => {
     navigateToWorkspace({ serverId, workspaceId });
   }, [serverId, workspaceId]);
-  const closeRun = useCallback(() => setRunning(null), []);
 
   const handleDone = useCallback(() => {
     if (!client) return;
@@ -78,17 +128,21 @@ export function OwnerTodoRowView({
       .finally(() => setMarking(false));
   }, [agentId, client, row.todo.id, t, toast]);
 
-  // A Run card stays open under its row; one with a run already started opens by itself.
+  const skip = useTodoSkip(row);
+
   const scope = useTodoRunScope(row);
+  const onlyStep = useStep({ step: only, scope, ids, todoId: row.todo.id, inChat, handleOpen });
 
   const body = (
     <>
-      <Text style={styles.itemText} numberOfLines={isCompact ? 2 : 3}>
-        {row.todo.text}
-      </Text>
+      {titled ? <StepTitle step={only} /> : <Text style={styles.itemText}>{sentence}</Text>}
+      {only ? <StepMeta step={only} scope={scope} /> : null}
+      {titled && sentence ? <Text style={styles.itemSmall}>{sentence}</Text> : null}
       {inChat ? null : (
-        <Text style={styles.itemChat} numberOfLines={1}>
-          {chatLabel(row)}
+        <Text style={styles.itemSmall} numberOfLines={1}>
+          {row.todo.old
+            ? `${t("needsYou.todos.daysOld", { total: daysSinceListed(row.todo) })} · ${chatLabel(row)}`
+            : chatLabel(row)}
         </Text>
       )}
       {row.todo.lastRun ? (
@@ -119,71 +173,170 @@ export function OwnerTodoRowView({
           </PressHighlight>
         )}
         <View style={styles.actions}>
-          {commands.map(({ command }) => (
-            <TodoRunButton
-              key={command.label}
-              testID={`${ids}-run-${row.todo.id}-${command.label}`}
-              label={command.label}
-              alone={commands.length === 1}
-              running={running === command.label}
-              onRun={setRunning}
-            />
-          ))}
+          {onlyStep.buttons}
+          {skip.available ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={SkipForward}
+              disabled={skip.disabled}
+              onPress={skip.toggle}
+              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+              aria-expanded={skip.open}
+              style={todoButtonStyles.button}
+              textStyle={todoButtonStyles.quietLabel}
+              testID={`${ids}-skip-${row.todo.id}`}
+            >
+              {t("needsYou.todos.skip")}
+            </Button>
+          ) : null}
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
             leftIcon={Check}
             loading={marking}
             disabled={!client}
             onPress={handleDone}
+            style={todoButtonStyles.button}
+            textStyle={todoButtonStyles.quietLabel}
             testID={`${ids}-done-${row.todo.id}`}
           >
             {t("needsYou.todos.done")}
           </Button>
         </View>
       </View>
-      {commands.map((entry) => (
-        <TodoRunCard
-          key={entry.command.label}
-          scope={scope}
-          entry={entry}
-          open={running === entry.command.label}
-          onClose={closeRun}
-        />
-      ))}
+      {skip.available && skip.open ? (
+        <TodoSkipPanel skip={skip} testID={`${ids}-skip-panel`} />
+      ) : null}
+      {only
+        ? onlyStep.card
+        : steps.map((step, index) => (
+            <TodoStepView
+              key={step.command.label}
+              step={step}
+              number={index + 1}
+              scope={scope}
+              ids={ids}
+              todoId={row.todo.id}
+              inChat={inChat}
+              handleOpen={handleOpen}
+            />
+          ))}
     </View>
   );
 }
 
-function TodoRunButton({
-  testID,
-  label,
-  alone,
-  running,
-  onRun,
-}: {
-  testID: string;
-  label: string;
-  /** The item names one command: the button reads "Run"; with several, each reads its label. */
-  alone: boolean;
-  running: boolean;
-  onRun: (label: string) => void;
-}): ReactElement {
-  const { t } = useTranslation();
-  const handlePress = useCallback(() => onRun(label), [label, onRun]);
+interface StepInput {
+  step: CommandStep | null;
+  scope: CodeRunScope;
+  /** The row's test ID prefix. */
+  ids: string;
+  todoId: string;
+  inChat: boolean;
+  handleOpen: () => void;
+}
+
+/** One of several commands an item names, with its own Run. */
+function TodoStepView({
+  number,
+  ...input
+}: StepInput & { step: CommandStep; number: number }): ReactElement {
+  const { step, scope, ids, todoId } = input;
+  const { buttons, card } = useStep(input);
   return (
-    <Button
-      variant="secondary"
-      size="sm"
-      leftIcon={Play}
-      disabled={running}
-      onPress={handlePress}
-      accessibilityLabel={t("needsYou.todos.runLabel", { command: label })}
-      testID={testID}
-    >
-      {alone ? t("codeRun.run") : label}
-    </Button>
+    <View style={styles.item} testID={`${ids}-step-${todoId}-${step.command.label}`}>
+      <View style={styles.step}>
+        <StepMark number={number} ran={step.ran} />
+        <View style={[styles.row, styles.stepRow]}>
+          <View style={styles.text}>
+            <StepTitle step={step} />
+            <StepMeta step={step} scope={scope} />
+          </View>
+          <View style={styles.actions}>{buttons}</View>
+        </View>
+      </View>
+      {/* Not indented: a phone's Run card needs the row's full width. */}
+      {card}
+    </View>
   );
+}
+
+/**
+ * A step's buttons and what they open under it. Only the step to run next has a strong button, and
+ * it is Run only when he can read what it does: with no words from the agent the way to find out
+ * (Open chat, or Show command in the chat itself) is the strong one.
+ */
+function useStep({ step, scope, ids, todoId, inChat, handleOpen }: StepInput): {
+  buttons: ReactElement | null;
+  card: ReactElement | null;
+} {
+  const { t } = useTranslation();
+  const [running, setRunning] = useState(false);
+  const [showsCode, setShowsCode] = useState(false);
+  const startRun = useCallback(() => setRunning(true), []);
+  const closeRun = useCallback(() => setRunning(false), []);
+  const toggleCode = useCallback(() => setShowsCode((value) => !value), []);
+  if (!step) return { buttons: null, card: null };
+  const { command, run, current } = step;
+  const unsaid = step.title.kind === "unsaid";
+  const key = `${todoId}-${command.label}`;
+  let explain: ReactElement | null = null;
+  if (unsaid && inChat) {
+    explain = (
+      <Button
+        variant={current ? "default" : "outline"}
+        size="sm"
+        onPress={toggleCode}
+        aria-expanded={showsCode}
+        style={todoButtonStyles.button}
+        testID={`${ids}-show-${key}`}
+      >
+        {t(showsCode ? "needsYou.todos.hideCommand" : "needsYou.todos.showCommand")}
+      </Button>
+    );
+  } else if (unsaid && current) {
+    explain = (
+      <Button
+        variant="default"
+        size="sm"
+        onPress={handleOpen}
+        style={todoButtonStyles.button}
+        testID={`${ids}-explain-${key}`}
+      >
+        {t("needsYou.openChat")}
+      </Button>
+    );
+  }
+  return {
+    buttons: (
+      <>
+        {explain}
+        {run ? (
+          <Button
+            variant={current && !unsaid ? "default" : "outline"}
+            size="sm"
+            leftIcon={Play}
+            disabled={running}
+            onPress={startRun}
+            style={todoButtonStyles.button}
+            accessibilityLabel={t("needsYou.todos.runLabel", { command: command.label })}
+            testID={`${ids}-run-${key}`}
+          >
+            {t("codeRun.run")}
+          </Button>
+        ) : null}
+      </>
+    ),
+    card: (
+      <>
+        {unsaid && showsCode ? (
+          <StepCode code={command.code} testID={`${ids}-code-${key}`} />
+        ) : null}
+        {/* It stays open under its step; one with a run already started opens by itself. */}
+        {run ? <TodoRunCard scope={scope} entry={run} open={running} onClose={closeRun} /> : null}
+      </>
+    ),
+  };
 }
 
 /**
@@ -248,7 +401,7 @@ export function TodoRunCard({
 
 const styles = StyleSheet.create((theme) => ({
   section: {
-    gap: theme.spacing[2],
+    gap: theme.spacing[4],
   },
   header: {
     color: theme.colors.foreground,
@@ -260,17 +413,37 @@ const styles = StyleSheet.create((theme) => ({
   },
   row: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[2],
   },
+  // The buttons go under the text when it would get less than this beside them.
   text: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: 200,
     minWidth: 0,
     gap: theme.spacing[1],
     paddingVertical: theme.spacing[1],
     paddingHorizontal: theme.spacing[2],
     marginHorizontal: -theme.spacing[2],
     borderRadius: theme.borderRadius.md,
+  },
+  older: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "flex-start",
+    gap: theme.spacing[1],
+    minHeight: bySizing({ touch: TOUCH_TARGET, pointer: 28 }),
+    paddingRight: theme.spacing[2],
+    borderRadius: theme.borderRadius.md,
+  },
+  olderIconOpen: {
+    transform: [{ rotate: "90deg" }],
+  },
+  olderText: {
+    color: theme.colors.foregroundMuted,
+    fontSize: theme.fontSize.base,
   },
   textPressed: {
     backgroundColor: theme.colors.surface2,
@@ -279,7 +452,15 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
   },
-  itemChat: {
+  step: {
+    flexDirection: "row",
+    gap: theme.spacing[2],
+  },
+  stepRow: {
+    flex: 1,
+    minWidth: 0,
+  },
+  itemSmall: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
@@ -287,8 +468,11 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.destructive,
     fontSize: theme.fontSize.sm,
   },
+  // Never wider than the row, so with big text the buttons wrap instead of running off the screen.
   actions: {
+    maxWidth: "100%",
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[1],
   },

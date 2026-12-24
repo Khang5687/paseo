@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import { router, type Href } from "expo-router";
 import { useTranslation } from "react-i18next";
 import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
+import Blocks from "lucide-react-native/icons/blocks";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
 import Camera from "lucide-react-native/icons/camera";
 import CircleDashed from "lucide-react-native/icons/circle-dashed";
@@ -29,7 +30,7 @@ import { displayKeysFor, getDisplayPlatform, useKeybindings } from "@/keyboard";
 import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
-import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
+import { useGetCurrentRouteLocation } from "@/navigation/route-location";
 import { isPlainCaptureSupported, PLAIN_CAPTURE_ACTION_ID } from "@/plain-capture";
 import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
@@ -37,6 +38,7 @@ import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
   buildNotesRoute,
   buildNewWorkspaceRoute,
+  buildPluginsRoute,
   buildSchedulesRoute,
   buildSettingsRoute,
 } from "@/utils/host-routes";
@@ -50,6 +52,7 @@ const ThemedPlus = withUnistyles(Plus, (theme) => ({ color: theme.colors.foregro
 const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
+const ThemedBlocks = withUnistyles(Blocks, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedCalendarClock = withUnistyles(CalendarClock, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
@@ -92,6 +95,10 @@ function SettingsIcon({ size }: CommandCenterIconProps) {
 
 function SchedulesIcon({ size }: CommandCenterIconProps) {
   return <ThemedCalendarClock size={size} strokeWidth={2.2} />;
+}
+
+function PluginsIcon({ size }: CommandCenterIconProps) {
+  return <ThemedBlocks size={size} strokeWidth={2.2} />;
 }
 
 function NotesIcon({ size }: CommandCenterIconProps) {
@@ -145,7 +152,7 @@ export function CommandCenterRootActions() {
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const setGroupMode = useSidebarViewStore((state) => state.setGroupMode);
   const listOverlays = useAgentListOverlays();
-  const activeWorkspaceSelection = useActiveWorkspaceSelection();
+  const getRouteLocation = useGetCurrentRouteLocation();
   const toggleMobileAgentList = usePanelStore((state) => state.toggleMobileAgentList);
   const toggleDesktopAgentList = usePanelStore((state) => state.toggleDesktopAgentList);
   const toggleAgentList = listOverlays ? toggleMobileAgentList : toggleDesktopAgentList;
@@ -202,7 +209,7 @@ export function CommandCenterRootActions() {
         visibility: "query",
         run: () => {
           clearCommandCenterFocusRestoreElement();
-          openWorkspaceSwitcherSticky(activeWorkspaceSelection);
+          openWorkspaceSwitcherSticky(getRouteLocation().activeWorkspace);
         },
         presentation: {
           kind: "action",
@@ -264,6 +271,24 @@ export function CommandCenterRootActions() {
           title: t("sidebar.sections.schedules"),
           sectionTitle: t("shell.commandCenter.actions"),
           icon: SchedulesIcon,
+        },
+      },
+      {
+        id: "plugins",
+        group: "actions",
+        groupRank: 0,
+        rank: 5.5,
+        keywords: ["plugins", "extensions", "directory", "install"],
+        visibility: "always",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          router.push(buildPluginsRoute());
+        },
+        presentation: {
+          kind: "action",
+          title: t("sidebar.plugins.title"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: PluginsIcon,
         },
       },
       {
@@ -435,8 +460,8 @@ export function CommandCenterRootActions() {
 
     return availableActions;
   }, [
-    activeWorkspaceSelection,
     browserHostLabel,
+    getRouteLocation,
     groupMode,
     homeRoute,
     actionRegistry,

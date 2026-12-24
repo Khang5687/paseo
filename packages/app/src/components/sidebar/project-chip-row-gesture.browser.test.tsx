@@ -41,9 +41,14 @@ vi.mock(
 
 // The native scroll view imports the mobile panels, whose provider imports the switch cover, whose
 // stores reach the mocked scroll view again: the mock above would wait on itself. The web provider
-// renders no switch cover, so this test never uses it.
+// renders no switch cover, so this test never uses it. The other two are what the sidebar imports.
 vi.mock("@/mobile-panels/switch-cover", () => ({
   WorkspaceSwitchProvider: ({ children }: { children: ReactNode }) => children,
+  useRunAfterWorkspaceSwitch: () => (work: () => void) => {
+    work();
+    return () => undefined;
+  },
+  useSwitchDestination: () => null,
 }));
 
 // The sidebar's swipe-to-close pan takes touch pointers only, on a device with a touch screen.
@@ -168,7 +173,7 @@ let panels: ReturnType<typeof useMobilePanelsRuntime> | null = null;
 
 function sidebarPosition(): number {
   if (!panels) throw new Error("the sidebar did not mount");
-  return panels.position.value;
+  return panels.readPosition();
 }
 
 /**

@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { useFetchQueries, useFetchQuery } from "@/data/query";
 import { useForgeSearchQuery } from "@/git/use-forge-search-query";
 import { useSidebarWorkspacesList } from "@/hooks/use-sidebar-workspaces-list";
-import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
+import { useAnswerableChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { useHostFeature, useHostFeatureMap } from "@/runtime/host-features";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -64,7 +64,7 @@ export function useProjectPageAgents(hosts: readonly ProjectPageHost[]): Project
 /** Needs you's waiting chats and to-dos, kept to this project's workspaces. */
 export function useProjectWaiting(hosts: readonly ProjectPageHost[]) {
   const sessions = useSessionStore((state) => state.sessions);
-  const chats = useNeedsYouChats();
+  const chats = useAnswerableChats();
   const todos = useOwnerTodos();
   return useMemo(
     () => ({

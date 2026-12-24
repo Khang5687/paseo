@@ -1,6 +1,6 @@
 import { ChangedFileReaderHeader } from "@/changed-file-reader/header";
 import { useChangedFileBeside } from "@/changed-file-reader/store";
-import type { DiffFileHeader } from "@/git/diff-snapshot";
+import type { ChangedFile, DiffFileHeader } from "@/git/diff-snapshot";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { floatingActionsClearance } from "@/components/ui/floating-action-button";
 import { useState, useCallback, useMemo, type ReactElement, type ReactNode } from "react";
@@ -38,7 +38,12 @@ import { defaultChangesState } from "@/panels/changes/state";
 import { ReviewCommentSheet, ReviewFeedbackAction } from "@/review";
 import { CodeNoteSheet } from "@/code-note/sheet";
 import { useCodeNote } from "@/code-note/use-code-note";
-import { DiffDocument, useDiffScrollStateRef, type WorkingDiffMode } from "@/git/diff-document";
+import {
+  DiffDocument,
+  diffFocusRequestKey,
+  useDiffScrollStateRef,
+  type WorkingDiffMode,
+} from "@/git/diff-document";
 import { ChangedFilesTree } from "@/git/changed-files-tree";
 import { JUMP_TO_FILE_CLEARANCE, JumpToFile } from "@/git/jump-to-file";
 import {
@@ -1545,7 +1550,8 @@ function useDiffDocumentFocusState(input: {
       : externalFocusRequest;
   const pendingFocusRequest =
     documentFocusRequest &&
-    `${documentFocusRequest.revision}:${documentFocusRequest.path}` !== consumedFocusKey
+    diffFocusRequestKey(documentFocusRequest.path, documentFocusRequest.revision) !==
+      consumedFocusKey
       ? documentFocusRequest
       : null;
   const handleSelectTreeFile = useCallback(
@@ -1572,8 +1578,8 @@ function useDiffDocumentFocusState(input: {
 function useDocumentFiles(input: {
   presentation: ChangesPresentation;
   focusPath?: string;
-  files: ParsedDiffFile[];
-}): { files: ParsedDiffFile[]; onlyPath: string | undefined } {
+  files: ChangedFile[];
+}): { files: ChangedFile[]; onlyPath: string | undefined } {
   const { files } = input;
   const onlyPath = input.presentation === "file" ? input.focusPath : undefined;
   return useMemo(
@@ -1928,16 +1934,18 @@ export function ChangesSurface({
 
   const { bottom: bottomInset } = useSafeAreaInsets();
   const hasChanges = files.length > 0;
+  // The list comes ahead of the files. Once it is in, each file shows as it arrives.
+  const isListLoading = isDiffLoading && !hasChanges;
   const jumpToFileInset = jumpToFileClearance({
     isCompact: isMobile,
     presentation,
     hasChanges,
-    isDiffLoading,
+    isDiffLoading: isListLoading,
   });
   const showJumpToFile = jumpToFileInset > 0;
   const selectedDiffStat = useMemo(
-    () => computeSelectedDiffStat(files, isDiffLoading),
-    [files, isDiffLoading],
+    () => computeSelectedDiffStat(files, isListLoading),
+    [files, isListLoading],
   );
   const allFilesCollapsed =
     hasChanges && files.every((file) => collapsedFilePaths.includes(file.path));
@@ -1983,7 +1991,7 @@ export function ChangesSurface({
         isStatusLoading={isStatusLoading}
         statusErrorMessage={statusErrorMessage}
         notGit={notGit}
-        isDiffLoading={isDiffLoading}
+        isDiffLoading={isListLoading}
         diffErrorMessage={diffErrorMessage}
         diffTooLarge={diffTooLarge}
         hasChanges={hasChanges}

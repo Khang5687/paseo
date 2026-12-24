@@ -2,6 +2,7 @@ import type {
   FetchAgentTimelineOptions,
   FetchAgentTimelinePayload,
 } from "@getpaseo/client/internal/daemon-client";
+import { planTimelineCatchUpAfter, planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 
 /**
  * Where a message stands once its send lost its answer: the host ran it (`delivered`), holds it
@@ -60,10 +61,11 @@ export async function findMessageDelivery(
   const id = input.clientMessageId;
   let cursor = input.since ?? undefined;
   for (let page = 0; page < MAX_PAGES; page += 1) {
-    const result = await client.fetchAgentTimeline(input.agentId, {
-      direction: cursor ? "after" : "tail",
-      ...(cursor ? { cursor, limit: 0 } : {}),
-    });
+    // The chat's own catch-up asks for the same page, so the two share one request.
+    const result = await client.fetchAgentTimeline(
+      input.agentId,
+      cursor ? planTimelineCatchUpAfter(cursor) : planTimelineTailFetch(),
+    );
     const found = result.entries.some(
       ({ item }) =>
         item.type === "user_message" && (item.messageId === id || item.clientMessageId === id),

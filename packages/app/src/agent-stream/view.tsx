@@ -1,6 +1,6 @@
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import type { ChatFindProps } from "@/agent-stream/chat-find/types";
-import { permissionRequestTitle } from "@/agent-stream/permission-title";
+import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   forwardRef,
@@ -26,7 +26,6 @@ import {
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { useMutation } from "@tanstack/react-query";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import Check from "lucide-react-native/icons/check";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -45,15 +44,11 @@ import {
 } from "@/components/message";
 import { PlanCard } from "@/components/plan-card";
 import { getStreamItemMessageId, type StreamItem } from "@/types/stream";
+import { readTurnFailure } from "@/types/turn-failure";
 import type { PendingMessageSubmission } from "@/composer/submission/model";
 import type { TurnPresentation } from "@/timeline/turn-liveness";
 import type { PendingPermission } from "@/types/shared";
-import type {
-  AgentCapabilityFlags,
-  AgentPermissionAction,
-  AgentPermissionDraft,
-  AgentPermissionResponse,
-} from "@getpaseo/protocol/agent-types";
+import type { AgentCapabilityFlags, AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import type { AgentScreenAgent } from "@/hooks/use-agent-screen-state-machine";
 import { useSessionStore } from "@/stores/session-store";
 import { useRevealedText } from "@/hooks/use-revealed-text";
@@ -85,10 +80,19 @@ import {
   ToolCallRunRow,
 } from "@/tool-calls/detail-level/overview/view";
 import { IndentRail } from "@/components/indent-rail";
+import {
+  createTurnDisclosure,
+  getUnfoldedHostIds,
+  returnToEnd,
+  setTurnExpanded,
+  syncLiveTurn,
+} from "./turn-collapse/disclosure";
 import type { LiveTurnInfo } from "./turn-collapse/model";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
+import { TurnFailureRow } from "./turn-failure/row";
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "./model";
 import { resolveStreamRenderStrategy } from "./strategy-resolver";
+import { getInitialEndPinMode } from "./native-end-pin";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { type NearBottom, useIsNearBottom, useNearBottom } from "./near-bottom";
@@ -133,6 +137,7 @@ import {
 } from "@/workspace/file-open";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
+import { useReadingPlace } from "@/agent-stream/reading-place/use-reading-place";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { isWeb } from "@/constants/platform";
@@ -147,14 +152,12 @@ import { findQuestionMessageId } from "@/questions/question-lines";
 import { jumpToQuestionMessage } from "@/questions/jump";
 import { PluginChatFooterItems, useInsidePluginChatFooter } from "@/plugins/chat-footer-items";
 import { useInstalledPlugins } from "@/plugins/registry";
-import { recordTap } from "@/usage-store/taps";
 
 function renderLiveAuxiliaryNode(input: {
   pendingPermissions: ReactNode;
   turnFooter: ReactNode;
-  bottomOverlayInset: number;
 }): ReactNode {
-  if (!input.pendingPermissions && !input.turnFooter && input.bottomOverlayInset === 0) {
+  if (!input.pendingPermissions && !input.turnFooter) {
     return null;
   }
   return (
@@ -165,16 +168,8 @@ function renderLiveAuxiliaryNode(input: {
           <View style={stylesheet.listHeaderContent}>{input.pendingPermissions}</View>
         </View>
       ) : null}
-      {input.bottomOverlayInset > 0 ? (
-        <BottomOverlayInset height={input.bottomOverlayInset} />
-      ) : null}
     </>
   );
-}
-
-function BottomOverlayInset({ height }: { height: number }) {
-  const style = useMemo(() => ({ height }), [height]);
-  return <View style={style} />;
 }
 
 function renderPendingPermissionsNode(input: {
@@ -274,6 +269,14 @@ export interface AgentStreamViewHandle {
   prepareForViewportChange(): void;
 }
 
+/**
+ * True when the active stream viewport synchronously pins cached history to the end before Frame 1
+ * paints, so the host pane can render cached history visible on Commit 1 without a loading cover.
+ */
+export function hasSynchronousInitialStreamPlacement(): boolean {
+  return !isWeb && getInitialEndPinMode() === "synchronous";
+}
+
 export interface AgentStreamViewProps {
   agentId: string;
   serverId?: string;
@@ -288,6 +291,7 @@ export interface AgentStreamViewProps {
   isAuthoritativeHistoryReady?: boolean;
   isInitialHistoryLoading?: boolean;
   revealInitialHistory?: boolean;
+  suppressInitialHide?: boolean;
   /** When supplied, the host pane owns the full-pane initial-fill loading overlay. */
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   /** Tail space required by a transparent overlay rendered at the bottom edge. */
@@ -298,6 +302,8 @@ export interface AgentStreamViewProps {
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
   readOnly?: boolean;
+  /** The pending permissions have their keys outside the timeline, so it draws no cards for them. */
+  hidesPermissionCards?: boolean;
   historyPagination?: {
     hasOlder: boolean;
     isLoadingOlder: boolean;
@@ -344,69 +350,47 @@ function resolveCodeRunWorkspaceId(input: {
 }
 
 /**
- * Owns the reader's turn disclosure. `expandedTurnHostIds` holds the turns the reader opened.
- * `unfoldedTurnHostIds` holds turns that ended while the reader had a tool call or group open
- * inside them: they stay as they ran, since folding would move the rows being read. Scroll
- * position never keeps a finished turn open; the reading anchor absorbs the fold.
+ * Owns the reader's turn disclosure; `turn-collapse/disclosure.ts` holds the rules. A turn that
+ * ends while the reader is away from the end folds once they are back at it.
  */
 function useTurnCollapseControl(input: {
   agentId: string;
   toolCallExpansion: ReturnType<typeof useAgentToolCallExpansion>;
 }) {
-  const [expandedTurnHostIds, setExpandedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [unfoldedTurnHostIds, setUnfoldedTurnHostIds] = useState<ReadonlySet<string>>(new Set());
-  const [trackedAgentId, setTrackedAgentId] = useState(input.agentId);
-  const [trackedLiveTurn, setTrackedLiveTurn] = useState<LiveTurnInfo | null>(null);
+  const { agentId, toolCallExpansion } = input;
+  const followingEnd = useNearBottom(agentId);
+  const [disclosure, setDisclosure] = useState(() => createTurnDisclosure(agentId));
 
-  const syncLiveTurn = useCallback(
-    (nextLiveTurn: LiveTurnInfo | null) => {
-      if (trackedAgentId !== input.agentId) {
-        setTrackedAgentId(input.agentId);
-        setTrackedLiveTurn(nextLiveTurn);
-        if (expandedTurnHostIds.size > 0) setExpandedTurnHostIds(new Set());
-        if (unfoldedTurnHostIds.size > 0) setUnfoldedTurnHostIds(new Set());
-        return;
-      }
-      if (trackedLiveTurn?.hostId !== nextLiveTurn?.hostId) {
-        if (
-          trackedLiveTurn &&
-          !unfoldedTurnHostIds.has(trackedLiveTurn.hostId) &&
-          input.toolCallExpansion.hasOpenDisclosure(trackedLiveTurn.callIds)
-        ) {
-          setUnfoldedTurnHostIds(new Set(unfoldedTurnHostIds).add(trackedLiveTurn.hostId));
-        }
-        setTrackedLiveTurn(nextLiveTurn);
-        return;
-      }
-      if (
-        trackedLiveTurn &&
-        nextLiveTurn &&
-        trackedLiveTurn.callIds.length !== nextLiveTurn.callIds.length
-      ) {
-        setTrackedLiveTurn(nextLiveTurn);
-      }
-    },
-    [
-      expandedTurnHostIds,
-      input.agentId,
-      input.toolCallExpansion,
-      trackedAgentId,
-      trackedLiveTurn,
-      unfoldedTurnHostIds,
-    ],
+  useEffect(
+    () =>
+      followingEnd.subscribe(() => {
+        if (!followingEnd.get()) return;
+        setDisclosure((previous) => returnToEnd(previous, toolCallExpansion.hasOpenDisclosure));
+      }),
+    [followingEnd, toolCallExpansion],
   );
 
-  const setTurnExpanded = useCallback((hostId: string, expanded: boolean) => {
-    setExpandedTurnHostIds((previous) => {
-      if (previous.has(hostId) === expanded) return previous;
-      const next = new Set(previous);
-      if (expanded) next.add(hostId);
-      else next.delete(hostId);
-      return next;
+  const syncTurn = (liveTurn: LiveTurnInfo | null) => {
+    const next = syncLiveTurn(disclosure, {
+      agentId,
+      liveTurn,
+      hasOpenDisclosure: toolCallExpansion.hasOpenDisclosure,
+      isFollowingEnd: followingEnd.get(),
     });
+    if (next !== disclosure) setDisclosure(next);
+  };
+
+  const expandTurn = useCallback((hostId: string, expanded: boolean) => {
+    setDisclosure((previous) => setTurnExpanded(previous, hostId, expanded));
   }, []);
 
-  return { expandedTurnHostIds, unfoldedTurnHostIds, syncLiveTurn, setTurnExpanded };
+  return {
+    expandedTurnHostIds: disclosure.expandedHostIds,
+    unfoldedTurnHostIds: useMemo(() => getUnfoldedHostIds(disclosure), [disclosure]),
+    followingEnd,
+    syncLiveTurn: syncTurn,
+    setTurnExpanded: expandTurn,
+  };
 }
 
 // Keep entry/exit animations off on Android due to RN dispatchDraw crashes
@@ -481,6 +465,24 @@ function ScrollToBottomButton({
   );
 }
 
+function resolveStreamServerId(
+  serverId: AgentStreamViewProps["serverId"],
+  context: AgentStreamViewProps["context"],
+): string {
+  return serverId ?? context.serverId ?? "";
+}
+
+/** The caller's own paging when it has one, or the agent's history. */
+function useHistoryPagination({
+  own,
+  ...agent
+}: Parameters<typeof useLoadOlderAgentHistory>[0] & {
+  own: AgentStreamViewProps["historyPagination"];
+}) {
+  const agentHistory = useLoadOlderAgentHistory(agent);
+  return own ? { ...own, loadOlder: own.onLoadOlder } : agentHistory;
+}
+
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
   function AgentStreamView(
     {
@@ -497,6 +499,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       isAuthoritativeHistoryReady = true,
       isInitialHistoryLoading,
       revealInitialHistory,
+      suppressInitialHide,
       onInitialHistoryVisibilityChange,
       bottomOverlayTailClearance = 0,
       bottomOverlayControlClearance,
@@ -504,6 +507,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onOpenWorkspaceFile,
       onOpenWorkspaceDirectory,
       readOnly = false,
+      hidesPermissionCards,
       historyPagination,
     },
     ref,
@@ -534,7 +538,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const userMessageExpansion = useAgentUserMessageExpansion(agentId);
     const expandedToolCallGroups = useExpandedToolCallGroups(toolCallExpansion);
     // Get serverId (fallback to agent's serverId if not provided)
-    const resolvedServerId = serverId ?? context.serverId ?? "";
+    const resolvedServerId = resolveStreamServerId(serverId, context);
     const transformTimelineItem = useInstalledTimelineTransform(resolvedServerId);
 
     const client = useSessionStore((state) => state.sessions[resolvedServerId]?.client ?? null);
@@ -590,24 +594,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       readOnly,
       workspaceId: context.workspaceId,
     });
-    const agentHistoryPagination = useLoadOlderAgentHistory({
-      serverId: resolvedServerId,
-      agentId,
-      toast,
-    });
     const {
       isLoadingOlder: remoteIsLoadingOlder,
       hasOlder: remoteHasOlder,
       progressKey: remoteProgressKey,
       loadOlder: loadRemoteOlder,
-    } = historyPagination
-      ? {
-          isLoadingOlder: historyPagination.isLoadingOlder,
-          hasOlder: historyPagination.hasOlder,
-          progressKey: historyPagination.progressKey,
-          loadOlder: historyPagination.onLoadOlder,
-        }
-      : agentHistoryPagination;
+    } = useHistoryPagination({
+      own: historyPagination,
+      serverId: resolvedServerId,
+      agentId,
+      toast,
+    });
 
     const isActive = useRetainedPanelActive();
     const openInlineFile = useStableEvent(
@@ -901,12 +898,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     // The summary line holds its row around this; chat find opens a turn without a hold.
-    const { setTurnExpanded } = turnCollapse;
+    const { setTurnExpanded: expandTurn } = turnCollapse;
     // Chat find reveals a match inside a collapsed turn by opening the turn first.
     const revealLoadedMessage = useStableEvent((messageId: string): boolean => {
       const hostId = presentation.turns.hostIdByFoldedMessageId.get(messageId);
       if (hostId && !expandedTurnHostIds.has(hostId)) {
-        setTurnExpanded(hostId, true);
+        expandTurn(hostId, true);
         return true;
       }
       return revealLoadedHistory(messageId);
@@ -956,6 +953,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   message={item.text}
                   findMark={findMark}
                   sender={item.sender}
+                  ownerRelay={item.ownerRelay}
                   author={attribution.author}
                   images={item.images}
                   attachments={item.attachments}
@@ -1200,8 +1198,21 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           case "user_message":
             return renderUserMessageItem(layoutItem, item);
 
-          case "assistant_message":
+          case "assistant_message": {
+            const failure = readTurnFailure(item.text);
+            if (failure) {
+              return (
+                <TurnFailureRow
+                  failure={failure}
+                  itemId={item.id}
+                  serverId={resolvedServerId}
+                  agentId={agentId}
+                  readOnly={readOnly}
+                />
+              );
+            }
             return renderAssistantMessageItem(layoutItem, item);
+          }
 
           case "thought":
             return renderToolCallItem(layoutItem, item);
@@ -1210,7 +1221,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
             return renderToolCallItem(layoutItem, item);
 
           case "turn_summary":
-            return <TurnSummaryLine item={item} onExpandedChange={setTurnExpanded} />;
+            return <TurnSummaryLine item={item} onExpandedChange={expandTurn} />;
 
           case "notification":
             return <Notification level={item.level} message={item.message} />;
@@ -1250,10 +1261,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
       [
         agentId,
+        readOnly,
         renderUserMessageItem,
         renderAssistantMessageItem,
         renderToolCallItem,
-        setTurnExpanded,
+        expandTurn,
         resolvedServerId,
       ],
     );
@@ -1285,16 +1297,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
-          pendingPermissions: pendingPermissionItems,
+          pendingPermissions: hidesPermissionCards ? [] : pendingPermissionItems,
           client,
         }),
-      [client, pendingPermissionItems],
+      [client, hidesPermissionCards, pendingPermissionItems],
     );
     const turnFooterNode = useMemo(
       () =>
         isTurnActive || bottomTurnFooterHost ? (
           <TurnFooter
             isRunning={isTurnActive}
+            isAwaitingMessages={effectiveTurnPresentation.isAwaitingMessages}
             inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
             waitingOn={waitingOn}
             host={bottomTurnFooterHost}
@@ -1309,6 +1322,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         handleForkInFlightTurn,
         readOnly,
         isTurnActive,
+        effectiveTurnPresentation.isAwaitingMessages,
         baseRenderModel.turnTiming.runningStartedAt,
         waitingOn,
         bottomTurnFooterHost,
@@ -1357,12 +1371,41 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       return itemById;
     }, [streamLayout.liveHead]);
 
+    const findItems = useMemo(
+      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
+      [effectiveStreamItems, effectiveStreamHead],
+    );
+    const readingPlace = useReadingPlace({
+      serverId: resolvedServerId,
+      workspaceId: context.workspaceId,
+      agentId,
+      active: isActive,
+      epoch: timelineEpoch,
+      items: findItems,
+      followingEnd: turnCollapse.followingEnd,
+      viewportRef,
+      shownMessageIds: mountedMessageIds,
+      revealLoadedMessage,
+    });
+    // Not a stable event: a listener that arrives late hears the state by its new identity
+    // (`useInitialHistoryVisibilityReport`).
+    const { onShown } = readingPlace;
+    const handleInitialHistoryVisibilityChange = useCallback(
+      (visible: boolean) => {
+        onInitialHistoryVisibilityChange?.(visible);
+        onShown(visible);
+      },
+      [onInitialHistoryVisibilityChange, onShown],
+    );
+
     const handleReadingPositionChange = useStableEvent((rowId: string | null) => {
       const row =
         rowId === null
           ? undefined
           : (layoutHistoryItemById.get(rowId) ?? layoutLiveHeadItemById.get(rowId));
-      chatOutline.reportReadingPosition(row?.item.timelineCursor?.seq ?? null);
+      const seq = row?.item.timelineCursor?.seq ?? null;
+      chatOutline.reportReadingPosition(seq);
+      readingPlace.report(seq);
     });
 
     const renderHistoryRow = useCallback(
@@ -1407,19 +1450,20 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         ) : null,
       [readOnly, insideChatFooter, hasChatFooterItems, agentId, resolvedServerId],
     );
-    const renderLiveAuxiliary = useCallback<StreamSegmentRenderers["renderLiveAuxiliary"]>(() => {
-      const existingTailSpacing =
-        auxiliary.turnFooter && !auxiliary.pendingPermissions ? TURN_FOOTER_BOTTOM_SPACING : 0;
-      const bottomOverlayInset = resolveBottomOverlayTailInset({
-        requiredTailClearance: bottomOverlayTailClearance,
-        existingTailSpacing,
-      });
-      return renderLiveAuxiliaryNode({
-        pendingPermissions: auxiliary.pendingPermissions,
-        turnFooter: auxiliary.turnFooter,
-        bottomOverlayInset,
-      });
-    }, [auxiliary.pendingPermissions, auxiliary.turnFooter, bottomOverlayTailClearance]);
+    const renderLiveAuxiliary = useCallback<StreamSegmentRenderers["renderLiveAuxiliary"]>(
+      () =>
+        renderLiveAuxiliaryNode({
+          pendingPermissions: auxiliary.pendingPermissions,
+          turnFooter: auxiliary.turnFooter,
+        }),
+      [auxiliary.pendingPermissions, auxiliary.turnFooter],
+    );
+    // Padding under the content, not a footer row: an idle chat then has no footer to lay out.
+    const bottomOverlayInset = resolveBottomOverlayTailInset({
+      requiredTailClearance: bottomOverlayTailClearance,
+      existingTailSpacing:
+        auxiliary.turnFooter && !auxiliary.pendingPermissions ? TURN_FOOTER_BOTTOM_SPACING : 0,
+    });
 
     const renderers = useMemo<StreamSegmentRenderers>(
       () => ({
@@ -1463,10 +1507,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
-    const findItems = useMemo(
-      () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
-      [effectiveStreamItems, effectiveStreamHead],
-    );
     const heldLabels = useHeldQuestionLabels(resolvedServerId, agentId);
     // A withdrawn question's gray line jumps to the question that replaced it.
     const jumpToQuestion = useStableEvent((label: string) => {
@@ -1494,6 +1534,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         viewportRef={viewportRef}
         revealLoadedMessage={revealLoadedMessage}
         visibleMessageIds={mountedMessageIds}
+        bottomInset={scrollToBottomOffset}
       >
         <ChatScopes
           jumpToQuestion={jumpToQuestion}
@@ -1501,7 +1542,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
           serverId={resolvedServerId}
           agentId={agentId}
         >
-          <ToolCallSheetProvider>
+          <ToolCallSheetProvider tail={effectiveStreamItems} head={effectiveStreamHead}>
             <AssistantSelectionCopySurface style={stylesheet.container}>
               <MessageOuterSpacingProvider disableOuterSpacing>
                 <ToolCallExpansionContext.Provider value={toolCallExpansion}>
@@ -1521,8 +1562,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       isAuthoritativeHistoryReady,
                       isInitialHistoryLoading,
                       revealInitialHistory,
-                      onInitialHistoryVisibilityChange,
+                      suppressInitialHide,
+                      onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
                       onNearBottomChange: nearBottom.set,
+                      onFollowingEndChange: turnCollapse.followingEnd.set,
                       onReadingPositionChange: handleReadingPositionChange,
                       onNearHistoryStart: loadOlder,
                       isLoadingOlderHistory: isLoadingOlder,
@@ -1536,6 +1579,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
                       contentMaxWidth,
                       outlineInset,
+                      bottomOverlayInset,
                     })}
                   </UserMessageExpansionContext.Provider>
                 </ToolCallExpansionContext.Provider>
@@ -1702,6 +1746,7 @@ const STREAM_VIEW_SHALLOW_PROPS = [
   "isAuthoritativeHistoryReady",
   "isInitialHistoryLoading",
   "revealInitialHistory",
+  "suppressInitialHide",
   "onInitialHistoryVisibilityChange",
   "bottomOverlayTailClearance",
   "bottomOverlayControlClearance",
@@ -1709,6 +1754,7 @@ const STREAM_VIEW_SHALLOW_PROPS = [
   "onOpenWorkspaceFile",
   "onOpenWorkspaceDirectory",
   "readOnly",
+  "hidesPermissionCards",
 ] as const satisfies ReadonlyArray<keyof AgentStreamViewProps>;
 
 function agentStreamViewPropsEqual(
@@ -1889,138 +1935,9 @@ export function PermissionRequestCard({
   const isMobile = useIsCompactFormFactor();
 
   const { request } = permission;
-  const isPlanRequest = request.kind === "plan";
-  const title = isPlanRequest
-    ? t("agentStream.permission.plan")
-    : (permissionRequestTitle(request) ?? t("agentStream.permission.required"));
-  const description = request.description ?? "";
-  const resolvedToolCallDetail = useMemo(
-    () =>
-      request.detail ?? {
-        type: "unknown" as const,
-        input: request.input ?? null,
-        output: null,
-      },
-    [request.detail, request.input],
-  );
-  const resolvedActions = useMemo((): AgentPermissionAction[] => {
-    if (request.kind === "question") {
-      return [];
-    }
-    if (Array.isArray(request.actions) && request.actions.length > 0) {
-      return request.actions;
-    }
-    return [
-      {
-        id: "reject",
-        label: t("agentStream.permission.deny"),
-        behavior: "deny",
-        variant: "danger",
-        intent: "dismiss",
-      },
-      {
-        id: "accept",
-        label: isPlanRequest
-          ? t("agentStream.permission.implement")
-          : t("agentStream.permission.accept"),
-        behavior: "allow",
-        variant: "primary",
-      },
-    ];
-  }, [isPlanRequest, request, t]);
-
-  const planMarkdown = useMemo(() => {
-    if (!request) {
-      return undefined;
-    }
-    const planFromMetadata =
-      typeof request.metadata?.planText === "string" ? request.metadata.planText : undefined;
-    if (planFromMetadata) {
-      return planFromMetadata;
-    }
-    const candidate = request.input?.["plan"];
-    if (typeof candidate === "string") {
-      return candidate;
-    }
-    return undefined;
-  }, [request]);
-
-  const permissionMutation = useMutation({
-    mutationFn: async (input: {
-      agentId: string;
-      requestId: string;
-      response: AgentPermissionResponse;
-    }) => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      return client.respondToPermissionAndWait(
-        input.agentId,
-        input.requestId,
-        input.response,
-        15000,
-      );
-    },
-  });
-  const {
-    reset: resetPermissionMutation,
-    mutateAsync: respondToPermission,
-    isPending: isResponding,
-  } = permissionMutation;
-
-  const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
-
-  useEffect(() => {
-    resetPermissionMutation();
-    setRespondingActionId(null);
-  }, [permission.request.id, resetPermissionMutation]);
-  const handleResponse = useCallback(
-    (response: AgentPermissionResponse) => {
-      recordTap("permission_answer");
-      respondToPermission({
-        agentId: permission.agentId,
-        requestId: permission.request.id,
-        response,
-      }).catch((error) => {
-        console.error("[PermissionRequestCard] Failed to respond to permission:", error);
-      });
-    },
-    [permission.agentId, permission.request.id, respondToPermission],
-  );
-  const handleActionPress = useCallback(
-    (action: AgentPermissionAction) => {
-      setRespondingActionId(action.id);
-      if (action.behavior === "allow") {
-        handleResponse({
-          behavior: "allow",
-          selectedActionId: action.id,
-        });
-        return;
-      }
-      handleResponse({
-        behavior: "deny",
-        selectedActionId: action.id,
-        message: "Denied by user",
-      });
-    },
-    [handleResponse],
-  );
-  // COMPAT(questionBoxDrafts): older hosts cannot keep a box's picks; they stay on this device.
-  const handleDraftChange = useCallback(
-    (draft: AgentPermissionDraft) => {
-      if (client?.getLastServerInfoMessage()?.features?.questionBoxDrafts !== true) return;
-      client
-        .setAgentPermissionDraft({
-          agentId: permission.agentId,
-          permissionId: permission.request.id,
-          draft,
-        })
-        .catch((error) => {
-          console.error("[PermissionRequestCard] Failed to save question box picks:", error);
-        });
-    },
-    [client, permission.agentId, permission.request.id],
-  );
+  const answer = usePermissionAnswer(permission, client);
+  const { isPlanRequest, title, description, detail, actions, planMarkdown } = answer;
+  const { isResponding, respondingActionId, respond, takeAction } = answer;
 
   const optionsContainerStyle = useMemo(
     () => [
@@ -2041,20 +1958,16 @@ export function PermissionRequestCard({
   );
 
   if (request.kind === "question") {
-    const responseFailed =
-      permissionMutation.isError &&
-      permissionMutation.variables?.agentId === permission.agentId &&
-      permissionMutation.variables?.requestId === permission.request.id;
-    const responseError = responseFailed ? t("message.question.responseFailed") : null;
+    const responseError = answer.failed ? t("message.question.responseFailed") : null;
     return (
       <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
         <QuestionFormCard
           permission={permission}
-          onRespond={handleResponse}
+          onRespond={respond}
           isResponding={isResponding}
           responseError={responseError}
           client={client}
-          onDraftChange={handleDraftChange}
+          onDraftChange={answer.saveDraft}
         />
       </MarkdownOccurrenceContext.Provider>
     );
@@ -2067,15 +1980,10 @@ export function PermissionRequestCard({
       </Text>
 
       <View style={optionsContainerStyle}>
-        {resolvedActions.map((action) => {
+        {actions.map((action) => {
           const isPrimary = action.variant === "primary";
           const isRespondingAction = respondingActionId === action.id;
           const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
-          let testID: string;
-          if (action.behavior === "deny") testID = "permission-request-deny";
-          else if (action.id === "accept" || action.id === "implement")
-            testID = "permission-request-accept";
-          else testID = `permission-request-action-${action.id}`;
 
           return (
             <PermissionActionButton
@@ -2085,8 +1993,8 @@ export function PermissionRequestCard({
               isResponding={isResponding}
               isPrimary={isPrimary}
               Icon={Icon}
-              testID={testID}
-              onPress={handleActionPress}
+              testID={permissionActionTestId(action)}
+              onPress={takeAction}
             />
           );
         })}
@@ -2126,9 +2034,7 @@ export function PermissionRequestCard({
           />
         ) : null}
 
-        {!isPlanRequest ? (
-          <ToolCallDetailsContent detail={resolvedToolCallDetail} maxHeight={200} />
-        ) : null}
+        {!isPlanRequest ? <ToolCallDetailsContent detail={detail} maxHeight={200} /> : null}
 
         {footer}
       </View>

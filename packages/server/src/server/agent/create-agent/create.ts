@@ -1,5 +1,6 @@
 import type { AgentSubscriptions } from "../agent-subscriptions/index.js";
 import type { AgentPromptSource } from "../agent-messages/index.js";
+import type { DaemonCaller } from "../../authorization/index.js";
 import type { Logger } from "pino";
 
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
@@ -73,6 +74,7 @@ export interface CreateAgentFromSessionInput {
   source?: AgentPromptSource;
   /** The account that sent the initial prompt. Leave unset when an agent creates this one. */
   author?: UserMessageAuthor;
+  caller?: DaemonCaller;
   clientMessageId?: string;
   outputSchema?: Record<string, unknown>;
   images?: Array<{ data: string; mimeType: string }>;
@@ -113,6 +115,7 @@ export interface CreateAgentFromMcpInput {
   }) => void;
   onWorktreeCreated?: (createdWorktree: CreatePaseoWorktreeWorkflowResult) => void;
   callerAgentId?: string;
+  caller?: DaemonCaller;
   callerContext?: {
     lockedCwd?: string;
     allowCustomCwd?: boolean;
@@ -176,6 +179,7 @@ interface ResolvedCreateAgent {
   uploadedImages?: readonly UploadedImage[];
   source?: AgentPromptSource;
   author?: UserMessageAuthor;
+  caller?: DaemonCaller;
   runOptions?: AgentRunOptions;
   promptFailure: CreateAgentPromptFailureMode;
   promptLogger?: Logger;
@@ -211,8 +215,7 @@ export async function createAgentCommand(
       subscriberAgentId: input.callerAgentId,
       targetAgentId: snapshot.id,
       boundToParent: !(input.detached ?? false),
-      initiallyActive: resolved.prompt !== undefined,
-      awaitingInitialRun: resolved.prompt !== undefined,
+      initialState: { kind: resolved.prompt === undefined ? "created" : "starting" },
     });
   }
 
@@ -301,11 +304,13 @@ async function resolveSessionCreateAgent(
       workspaceId: requireResolvedWorkspaceId(workspaceId),
       background: input.background,
       ...(input.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+      caller: input.caller,
     },
     prompt: hasPromptContent ? prompt : undefined,
     ...(uploadedImages.length > 0 ? { uploadedImages } : {}),
     source: input.source,
     ...(input.author ? { author: input.author } : {}),
+    caller: input.caller,
     runOptions,
     // Registration commits creation. First-turn failures belong to the created agent.
     promptFailure: "return-error",
@@ -383,11 +388,13 @@ async function resolveMcpCreateAgent(
       // Fork (docs/hidden-chats.md): what a hidden chat starts is hidden too, so no link leaks it.
       ...(parentAgent?.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
       env: input.env,
+      caller: input.caller,
     },
     prompt: trimmedPrompt ? trimmedPrompt : undefined,
     source: input.callerAgentId
       ? { kind: "agent-message", agentId: input.callerAgentId }
       : undefined,
+    caller: input.caller,
     createdWorktree,
     promptFailure: input.promptFailure ?? "log",
   };
@@ -495,6 +502,7 @@ async function sendInitialPrompt(
       ...(resolved.uploadedImages ? { uploadedImages: resolved.uploadedImages } : {}),
       source: resolved.source,
       author: resolved.author,
+      caller: resolved.caller,
       runOptions: resolved.runOptions,
       logger: resolved.promptLogger ?? dependencies.logger,
     });

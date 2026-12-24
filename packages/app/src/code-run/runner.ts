@@ -15,7 +15,7 @@ export type CodeRunClient = Pick<
 >;
 
 const RUN_TERMINAL_SIZE = { rows: 24, cols: 80 };
-/** Captured tail of the terminal. The card shows less; the agent report keeps 8 KB of it. */
+/** Captured tail of the terminal. The card shows less, and the agent gets only the end of it. */
 const CAPTURE_LINES = 400;
 /** Output arrives in bursts; one capture per burst keeps the card current. */
 const CAPTURE_COALESCE_MS = 120;
@@ -176,6 +176,7 @@ export function observeCodeRun(input: {
       const result = await client.captureTerminal(record.terminalId, {
         start: -CAPTURE_LINES,
         stripAnsi: true,
+        joinWrapped: true,
       });
       if (disposed) return;
       // A live terminal always has at least its screen rows; none means it is gone.

@@ -2,7 +2,6 @@ import {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -13,7 +12,6 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-na
 import { scheduleOnRN } from "react-native-worklets";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { ResizeHandle } from "@/components/resize-handle";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { KeyboardRoom } from "@/keyboard/shift";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -21,13 +19,11 @@ import { AnswerScrollView, AnswerTypingArea } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import {
   BOARD_CHAT_LAYOUT,
-  clampChatShare,
   settleQuestionSheet,
   sheetBarClearance,
   type BoardChatTarget,
 } from "./chat-side";
 import { BoardChatSide } from "./chat-side-view";
-import { saveTallChatShare, useChatSplitStore } from "./chat-split-store";
 import { Lamp, Panel } from "./parts";
 import { setQuestionUp, useBoardPlace } from "./place-store";
 
@@ -43,92 +39,38 @@ interface ChatLayoutProps {
 }
 
 /** One mount per chat: what one chat opened (a picture, a file) never shows over the next. */
-function mountKey({ serverId, workspaceId, agentId }: BoardChatTarget): string {
+export function mountKey({ serverId, workspaceId, agentId }: BoardChatTarget): string {
   return `${serverId}:${workspaceId}:${agentId}`;
 }
 
-/** Tablet: question left and chat right on its side, chat over question upright. */
+/** A phone on its side: the question left, its chat right. */
 export function BoardChatSplit({
-  tall,
   questionHasHead,
   target,
   onHeadBottom,
   belowHeight,
   children,
 }: ChatLayoutProps & {
-  tall: boolean;
-  /** Side by side, the question's head (its wait timer) is the one toasts must clear. */
+  /** The question's head (its wait timer) is the one toasts must clear. */
   questionHasHead: boolean;
   /** What the board draws under the split, down to the safe area; the keyboard may cover it. */
   belowHeight: number;
 }): ReactElement {
-  const question = <AnswerTypingArea below={belowHeight}>{children}</AnswerTypingArea>;
   return (
     <View style={styles.flex}>
-      {tall ? (
-        <TallSplit target={target} onHeadBottom={onHeadBottom}>
-          {question}
-        </TallSplit>
-      ) : (
-        <View style={styles.wide}>
-          <View style={styles.wideQuestion}>{question}</View>
-          <Panel style={[styles.chatPanel, styles.wideChat]}>
-            <BoardChatSide
-              key={mountKey(target)}
-              target={target}
-              onHeadBottom={questionHasHead ? undefined : onHeadBottom}
-            />
-          </Panel>
+      <View style={styles.side}>
+        <View style={styles.sideQuestion}>
+          <AnswerTypingArea below={belowHeight}>{children}</AnswerTypingArea>
         </View>
-      )}
+        <Panel style={styles.chatPanel}>
+          <BoardChatSide
+            key={mountKey(target)}
+            target={target}
+            onHeadBottom={questionHasHead ? undefined : onHeadBottom}
+          />
+        </Panel>
+      </View>
       <KeyboardRoom below={belowHeight} />
-    </View>
-  );
-}
-
-const SPLIT_ID = "board-chat";
-
-function TallSplit({ target, onHeadBottom, children }: ChatLayoutProps): ReactElement {
-  const saved = useChatSplitStore((state) => state.tallChatShare);
-  const [dragged, setDragged] = useState<number | null>(null);
-  const share = dragged ?? clampChatShare(saved);
-  const height = useRef(0);
-  const handleLayout = useCallback((event: LayoutChangeEvent) => {
-    height.current = event.nativeEvent.layout.height;
-  }, []);
-  const readHeight = useCallback(() => height.current, []);
-  const preview = useCallback(
-    (_id: string, sizes: number[]) => setDragged(clampChatShare(sizes[0] ?? share)),
-    [share],
-  );
-  const commit = useCallback((_id: string, sizes: number[]) => {
-    if (sizes[0] !== undefined) saveTallChatShare(sizes[0]);
-    setDragged(null);
-  }, []);
-  const sizes = useMemo(() => [share, 1 - share], [share]);
-  return (
-    <View style={styles.flex} onLayout={handleLayout} testID="board-chat-split">
-      <Panel style={[styles.chatPanel, inlineUnistylesStyle({ flexGrow: share })]}>
-        <BoardChatSide key={mountKey(target)} target={target} onHeadBottom={onHeadBottom} />
-      </Panel>
-      <View style={styles.handle}>
-        <ResizeHandle
-          testID="board-chat-split-handle"
-          direction="vertical"
-          groupId={SPLIT_ID}
-          index={0}
-          sizes={sizes}
-          readContainerSize={readHeight}
-          onPreviewResizeSplit={preview}
-          onResizeSplit={commit}
-        />
-        <View style={styles.gripBox} pointerEvents="none">
-          <View style={styles.grip} />
-        </View>
-      </View>
-      <View style={[styles.tallQuestion, inlineUnistylesStyle({ flexGrow: 1 - share })]}>
-        {children}
-      </View>
     </View>
   );
 }
@@ -322,49 +264,26 @@ const styles = StyleSheet.create({
     minWidth: 0,
     minHeight: 0,
   },
-  wide: {
+  side: {
     flex: 1,
     minHeight: 0,
     flexDirection: "row",
     gap: 12,
   },
-  wideQuestion: {
-    // Whole numbers: with grow factors under 1 a question at its widest would leave a gap.
-    flexGrow: 100 * BOARD_CHAT_LAYOUT.wideQuestionShare,
+  sideQuestion: {
+    // Whole numbers: with grow factors under 1 the two would leave a gap.
+    flexGrow: 100 * BOARD_CHAT_LAYOUT.sideQuestionShare,
     flexShrink: 1,
     flexBasis: 0,
     minWidth: 0,
-    maxWidth: BOARD_CHAT_LAYOUT.wideQuestionMaxWidth,
-  },
-  wideChat: {
-    flexGrow: 100 * (1 - BOARD_CHAT_LAYOUT.wideQuestionShare),
-    flexShrink: 1,
-    flexBasis: 0,
   },
   chatPanel: {
+    flexGrow: 100 * (1 - BOARD_CHAT_LAYOUT.sideQuestionShare),
+    flexShrink: 1,
+    flexBasis: 0,
     minWidth: 0,
     minHeight: 0,
-    flexShrink: 1,
-    flexBasis: 0,
     overflow: "hidden",
-  },
-  tallQuestion: {
-    flexShrink: 1,
-    flexBasis: 0,
-    minHeight: 0,
-  },
-  handle: {
-    height: BOARD_CHAT_LAYOUT.tallHandleHeight,
-    justifyContent: "center",
-  },
-  gripBox: {
-    position: "absolute",
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: "center",
-    justifyContent: "center",
   },
   grip: {
     alignSelf: "center",

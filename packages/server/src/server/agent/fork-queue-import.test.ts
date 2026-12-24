@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import path from "node:path";
-import { existsSync, readdirSync } from "node:fs";
 import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 import { promises as fs } from "node:fs";
 import { createTestLogger } from "../../test-utils/test-logger.js";
@@ -9,19 +8,11 @@ import {
   type AgentMessageQueueStore,
   type EnqueueStoreInput,
 } from "./agent-messages/index.js";
-import { AgentStorage } from "./agent-storage.js";
+import { TestAgentStorage as AgentStorage } from "../test-utils/agent-storage.js";
 import { importForkQueuedMessages } from "./fork-queue-import.js";
 
 const timestamp = "2026-12-01T00:00:00.000Z";
 const pngBase64 = Buffer.from("png-bytes").toString("base64");
-
-function findRecordFile(baseDir: string, agentId: string): string {
-  for (const entry of readdirSync(baseDir, { withFileTypes: true })) {
-    const candidate = path.join(baseDir, entry.name, `${agentId}.json`);
-    if (entry.isDirectory() && existsSync(candidate)) return candidate;
-  }
-  throw new Error(`No stored record for ${agentId}`);
-}
 
 describe("importForkQueuedMessages", () => {
   let tmpDir: string;
@@ -37,13 +28,13 @@ describe("importForkQueuedMessages", () => {
     removeTempDirSync(tmpDir);
   });
 
-  /** Writes an agent record the way a fork daemon left it: queue fields on the record. */
+  /** Writes an agent record the way a fork daemon left it: a JSON file with the queue on it. */
   async function writeForkRecord(
     agentId: string,
     fork: { queuedMessages: unknown[]; queuePaused?: boolean },
-  ): Promise<string> {
-    const seed = new AgentStorage(storagePath, logger);
-    await seed.upsert({
+  ): Promise<void> {
+    await fs.mkdir(path.join(storagePath, "project"), { recursive: true });
+    const record = {
       id: agentId,
       provider: "codex",
       cwd: tmpDir,
@@ -51,24 +42,20 @@ describe("importForkQueuedMessages", () => {
       updatedAt: timestamp,
       labels: {},
       title: "Fork chat",
-    });
-    await seed.flush();
-    const file = findRecordFile(storagePath, agentId);
-    const stored = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
-    await fs.writeFile(file, JSON.stringify({ ...stored, ...fork }));
-    return file;
+      ...fork,
+    };
+    await fs.writeFile(
+      path.join(storagePath, "project", `${agentId}.json`),
+      JSON.stringify(record),
+    );
   }
 
-  async function runImport(store: AgentMessageQueueStore): Promise<AgentStorage> {
-    const storage = new AgentStorage(storagePath, logger);
+  async function runImport(
+    store: AgentMessageQueueStore,
+    storage = new AgentStorage(storagePath, logger),
+  ): Promise<AgentStorage> {
     await storage.initialize();
-    await importForkQueuedMessages({
-      storage,
-      store,
-      paseoHome: tmpDir,
-      logger,
-    });
-    await storage.flush();
+    await importForkQueuedMessages({ storage, store, paseoHome: tmpDir, logger });
     return storage;
   }
 
@@ -90,7 +77,7 @@ describe("importForkQueuedMessages", () => {
   ];
 
   test("a paused fork queue arrives held, in order, with its image as an uploaded file", async () => {
-    const file = await writeForkRecord("agent-1", {
+    await writeForkRecord("agent-1", {
       queuedMessages: forkMessages,
       queuePaused: true,
     });
@@ -112,11 +99,11 @@ describe("importForkQueuedMessages", () => {
     expect(image?.type === "uploaded_file" && (await fs.readFile(image.path, "utf8"))).toBe(
       "png-bytes",
     );
-    // The record no longer carries the old queue, and keeps everything else.
-    const rewritten = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
-    expect(rewritten).not.toHaveProperty("queuedMessages");
-    expect(rewritten).not.toHaveProperty("queuePaused");
-    expect(rewritten.title).toBe("Fork chat");
+    // The record moved without the old queue, and keeps everything else.
+    const stored = await storage.get("agent-1");
+    expect(stored).not.toHaveProperty("queuedMessages");
+    expect(stored).not.toHaveProperty("queuePaused");
+    expect(stored?.title).toBe("Fork chat");
     expect(await storage.listForkQueues()).toEqual(new Map());
   });
 
@@ -132,10 +119,8 @@ describe("importForkQueuedMessages", () => {
     ]);
   });
 
-  test("a failed import keeps the old queue for the next start without doubling what landed", async () => {
-    const file = await writeForkRecord("agent-1", {
-      queuedMessages: forkMessages,
-    });
+  test("a failed import keeps the old queue, and a retry does not double what landed", async () => {
+    await writeForkRecord("agent-1", { queuedMessages: forkMessages });
     const store = createMemoryAgentMessageQueueStore();
     const failSecond: AgentMessageQueueStore = {
       ...store,
@@ -143,16 +128,14 @@ describe("importForkQueuedMessages", () => {
         input.id === "q-2" ? Promise.reject(new Error("disk full")) : store.enqueue(input),
     };
 
-    await runImport(failSecond);
+    const storage = await runImport(failSecond);
 
     expect((await store.listByRecipient("agent-1")).map((item) => item.id)).toEqual(["q-1"]);
-    const kept = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
-    expect(kept.queuedMessages).toHaveLength(2);
+    expect((await storage.listForkQueues()).get("agent-1")?.messages).toHaveLength(2);
 
-    await runImport(store);
+    await runImport(store, storage);
 
     expect((await store.listByRecipient("agent-1")).map((item) => item.id)).toEqual(["q-1", "q-2"]);
-    const rewritten = JSON.parse(await fs.readFile(file, "utf8")) as Record<string, unknown>;
-    expect(rewritten).not.toHaveProperty("queuedMessages");
+    expect(await storage.listForkQueues()).toEqual(new Map());
   });
 });

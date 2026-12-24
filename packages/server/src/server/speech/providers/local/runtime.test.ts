@@ -42,13 +42,16 @@ describe("initializeLocalSpeechServices voice read-back", () => {
     expect(result.localModelConfig?.defaultModelIds).toEqual(["kokoro-en-v0_19"]);
   });
 
-  test("with ElevenLabs selected the local voice stands by, installed but not the read-back voice", async () => {
-    const result = await initialize({ provider: "elevenlabs", explicit: true, enabled: true });
+  test.each(["elevenlabs", "mistral"] as const)(
+    "with %s selected the local voice stands by, installed but not the read-back voice",
+    async (provider) => {
+      const result = await initialize({ provider, explicit: true, enabled: true });
 
-    expect(result.ttsService).toBeNull();
-    expect(result.localVoiceTtsProvider).not.toBeNull();
-    expect(result.localModelConfig?.defaultModelIds).toEqual(["kokoro-en-v0_19"]);
-  });
+      expect(result.ttsService).toBeNull();
+      expect(result.localVoiceTtsProvider).not.toBeNull();
+      expect(result.localModelConfig?.defaultModelIds).toEqual(["kokoro-en-v0_19"]);
+    },
+  );
 
   test("with OpenAI selected no local voice is made", async () => {
     const result = await initialize({ provider: "openai", explicit: true, enabled: true });

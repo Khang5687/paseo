@@ -7,8 +7,10 @@ import {
   normalizeWorkspaceDescriptor,
   selectAgentLoadingWait,
   selectAgentSentMessages,
+  selectAgentTimelineTurnPresentation,
   selectAgentTurnPresentation,
   selectAgentTimelineState,
+  toDaemonServerInfo,
   useSessionStore,
   type Agent,
   type WorkspaceDescriptor,
@@ -485,6 +487,66 @@ describe("message submission ordering", () => {
       selectAgentTurnPresentation(useSessionStore.getState().sessions["test-server"], agentId)
         .isActive,
     ).toBe(true);
+  });
+
+  describe("on a link too slow to bring the sent message back", () => {
+    const FIRST_PROMPT_AT = new Date("2026-12-23T04:34:21.000Z");
+    const SECOND_PROMPT_AT = new Date("2026-12-23T04:38:20.000Z");
+
+    /** The agent's row reaches the app: idle, with the host's last message at the given time. */
+    function idleRowArrives(lastUserMessageAt: Date): void {
+      useSessionStore.getState().setAgents("test-server", (agents) => {
+        const agent = agents.get(agentId) ?? createTestAgent(agentId);
+        return new Map(agents).set(agentId, { ...agent, lastUserMessageAt });
+      });
+    }
+    function turns() {
+      const session = useSessionStore.getState().sessions["test-server"];
+      return {
+        composer: selectAgentTurnPresentation(session, agentId).isActive,
+        chat: selectAgentTimelineTurnPresentation(session, agentId),
+      };
+    }
+
+    it("drops Stop once the agent's row says it took the message and is idle", () => {
+      initializeTestSession();
+      idleRowArrives(FIRST_PROMPT_AT);
+      const store = useSessionStore.getState();
+      store.beginAgentMessageSubmission("test-server", agentId, submittedMessage(clientMessageId));
+      expect(turns()).toMatchObject({
+        composer: true,
+        chat: { isActive: true, isAwaitingMessages: false },
+      });
+
+      idleRowArrives(SECOND_PROMPT_AT);
+      expect(turns()).toMatchObject({
+        composer: false,
+        chat: { isActive: true, isAwaitingMessages: true },
+      });
+
+      store.setAgentStreamState("test-server", agentId, {
+        acknowledgedClientMessageIds: [clientMessageId],
+      });
+      expect(turns()).toMatchObject({
+        composer: false,
+        chat: { isActive: false, isAwaitingMessages: false },
+      });
+    });
+
+    it("keeps Stop while the row is still the one from before the message", () => {
+      initializeTestSession();
+      idleRowArrives(FIRST_PROMPT_AT);
+      const store = useSessionStore.getState();
+      store.beginAgentMessageSubmission("test-server", agentId, submittedMessage(clientMessageId));
+      store.acceptAgentMessageSubmission("test-server", agentId, clientMessageId);
+
+      idleRowArrives(FIRST_PROMPT_AT);
+
+      expect(turns()).toMatchObject({
+        composer: true,
+        chat: { isActive: true, isAwaitingMessages: false },
+      });
+    });
   });
 
   it("reconciles a created-agent row without creating a submission transaction", () => {
@@ -992,5 +1054,20 @@ describe("updateSessionServerInfo", () => {
     const updated = useSessionStore.getState().sessions["test-server"]?.serverInfo;
     expect(updated?.passwordConfigured).toBe(true);
     expect(updated?.localCredentialAuth).toBe(true);
+  });
+
+  it("keeps a session with no credential apart from a host that does not name one", () => {
+    const info = {
+      status: "server_info",
+      serverId: "srv-1",
+      hostname: "devbox",
+      version: "0.22.4",
+    } as const;
+
+    expect(toDaemonServerInfo({ ...info, currentCredentialId: null })).toHaveProperty(
+      "currentCredentialId",
+      null,
+    );
+    expect(toDaemonServerInfo(info)).not.toHaveProperty("currentCredentialId");
   });
 });

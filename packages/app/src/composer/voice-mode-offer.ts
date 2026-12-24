@@ -16,6 +16,24 @@ export function offersVoiceMode(input: {
 }
 
 /**
+ * Whether Stop sits beside Send during a run. Waiting run results make Send usable with nothing
+ * typed, and they can wait for hours: taking Stop's place would leave no way to stop the agent.
+ */
+export function showsStopBesideSend(input: {
+  primaryActionKind: PrimaryActionKind;
+  allowEmptySubmit: boolean;
+  hasSendableContent: boolean;
+  isAgentRunning: boolean;
+}): boolean {
+  return (
+    input.isAgentRunning &&
+    input.primaryActionKind === "send" &&
+    input.allowEmptySubmit &&
+    !input.hasSendableContent
+  );
+}
+
+/**
  * Whether the disc sits beside the trailing button rather than in its place: beside Stop during
  * a run, and beside Send on a composer that can always send (the new-chat screen, where an empty
  * Send makes an empty workspace) while nothing is typed, the same moment a chat shows it.

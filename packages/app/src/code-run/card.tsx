@@ -20,7 +20,6 @@ import Eye from "lucide-react-native/icons/eye";
 import EyeOff from "lucide-react-native/icons/eye-off";
 import Play from "lucide-react-native/icons/play";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
-import Send from "lucide-react-native/icons/send";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import X from "lucide-react-native/icons/x";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -42,21 +41,18 @@ import {
   resolveComposerSubmitBehavior,
   resolveMessageInputEnterAction,
 } from "@/composer/input/state";
+import { useOptionalToast } from "@/contexts/toast-api-context";
 import { useAppVisible } from "@/hooks/use-app-visible";
 import { supportsConfigurableComposerSendKeys } from "@/keyboard";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
 import { normalizeWorkspaceDescriptor, useSessionStore } from "@/stores/session-store";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
+import { openExternalUrl } from "@/utils/open-external-url";
+import { splitOutputLinks } from "./output-links";
 import { shortenPath } from "@/utils/shorten-path";
 import { recordTap } from "@/usage-store/taps";
-import {
-  commandRisk,
-  formatRunDuration,
-  formatRunReport,
-  resolveRunPrompt,
-  type RunPrompt,
-} from "./command";
+import { commandRisk, formatRunDuration, resolveRunPrompt, type RunPrompt } from "./command";
 import { fitField } from "./fit";
 import { revealField } from "./reveal";
 import {
@@ -68,7 +64,8 @@ import {
   startCodeRun,
   type CodeRunClient,
 } from "./runner";
-import { useCodeRunComposerInsert, type CodeRunScope } from "./scope";
+import { useCodeRunComposer, type CodeRunScope } from "./scope";
+import { SendOutputButton } from "./send-output";
 import { reportTodoRun } from "@/needs-you/todo-runs";
 import { targetServerId, type CodeRunTarget, type RunPlace } from "./target";
 import { resolveRunWorkspace, RunWorkspaceError, type RunWorkspaceClient } from "./workspace";
@@ -358,7 +355,7 @@ function RunSession({
 }: RunSessionProps) {
   const { t } = useTranslation();
   const live = useCodeRunStore((state) => state.live[runKey]);
-  const insert = useCodeRunComposerInsert();
+  const composer = useCodeRunComposer();
   const [closeState, setCloseState] = useState<CloseState>({ kind: "idle" });
   const terminalClosed = live?.kind === "terminalClosed";
   const running = record.exitCode === null && !record.stopped && !terminalClosed;
@@ -400,20 +397,7 @@ function RunSession({
     rerunCodeRun(client, runKey, record);
   }, [client, record, runKey]);
 
-  const sendToAgent = useCallback(() => {
-    insert?.(
-      formatRunReport({
-        command: record.command,
-        output: lines,
-        exitCode: record.exitCode,
-        labels: {
-          exitStatus: t("codeRun.report.exitStatus"),
-          stopped: t("codeRun.report.stopped"),
-          truncated: t("codeRun.report.truncated"),
-        },
-      }),
-    );
-  }, [insert, lines, record.command, record.exitCode, t]);
+  const finishedRun = useMemo(() => ({ serverId, record, lines }), [lines, record, serverId]);
 
   const toggleExpanded = useCallback(() => setExpanded((open) => !open), []);
   const collapsible = !running;
@@ -478,18 +462,7 @@ function RunSession({
           >
             {t("codeRun.rerun")}
           </Button>
-          {insert ? (
-            <Button
-              variant="secondary"
-              size="sm"
-              leftIcon={Send}
-              onPress={sendToAgent}
-              style={styles.flexButton}
-              testID="code-run-send"
-            >
-              {t("codeRun.sendToAgent")}
-            </Button>
-          ) : null}
+          {composer ? <SendOutputButton chat={chat} composer={composer} run={finishedRun} /> : null}
         </View>
       ) : null}
     </>
@@ -530,9 +503,33 @@ function StatusLine({ status, expanded, collapsible, onToggle }: StatusLineProps
   );
 }
 
+/** A web address in the output. Opens on a tap; dragging over it to copy it does not. */
+function OutputLink({ url }: { url: string }) {
+  const { t } = useTranslation();
+  const toast = useOptionalToast();
+  const open = useCallback(() => {
+    if (isWeb && window.getSelection()?.toString()) return;
+    void openExternalUrl(url).catch((error) => {
+      console.warn("[CodeRunCard] Failed to open a link", error);
+      toast?.error(t("workspace.linkActions.openFailed"));
+    });
+  }, [t, toast, url]);
+  return (
+    <Text
+      style={styles.outputLink}
+      accessibilityRole="link"
+      onPress={open}
+      testID="code-run-output-link"
+    >
+      {url}
+    </Text>
+  );
+}
+
 /** Scrollable tail of the run. Follows new output unless the reader scrolled up. */
 function RunOutput({ lines, running }: { lines: readonly string[]; running: boolean }) {
   const { t } = useTranslation();
+  const segments = useMemo(() => splitOutputLinks(lines.join("\n")), [lines]);
   const scroll = useRef<ScrollView>(null);
   const pinned = useRef(true);
   const [copied, setCopied] = useState(false);
@@ -563,7 +560,15 @@ function RunOutput({ lines, running }: { lines: readonly string[]; running: bool
         onContentSizeChange={followOutput}
       >
         <Text style={styles.output} selectable testID="code-run-output">
-          {lines.length > 0 ? lines.join("\n") : empty}
+          {lines.length > 0
+            ? segments.map((segment) =>
+                segment.isUrl ? (
+                  <OutputLink key={segment.start} url={segment.text} />
+                ) : (
+                  segment.text
+                ),
+              )
+            : empty}
         </Text>
       </ScrollView>
       {lines.length > 0 ? (
@@ -930,9 +935,6 @@ const styles = StyleSheet.create((theme) => {
       flexDirection: "row",
       gap: theme.spacing[2],
     },
-    flexButton: {
-      flex: 1,
-    },
     commandText: {
       fontSize: theme.fontSize.code,
     },
@@ -950,6 +952,9 @@ const styles = StyleSheet.create((theme) => {
       color: theme.colors.foreground,
       padding: theme.spacing[2],
       paddingRight: theme.spacing[8],
+    },
+    outputLink: {
+      color: theme.colors.accentBright,
     },
     outputCopy: {
       position: "absolute",

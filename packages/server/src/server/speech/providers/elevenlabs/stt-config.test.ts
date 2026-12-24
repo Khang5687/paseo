@@ -2,16 +2,16 @@ import { describe, expect, test } from "vitest";
 
 import {
   buildElevenLabsKeyterms,
-  DEFAULT_ELEVENLABS_KEYTERMS,
   ELEVENLABS_REALTIME_MAX_KEYTERM_CHARS,
   ELEVENLABS_REALTIME_MAX_KEYTERMS,
   toRealtimeBaseUrl,
 } from "./stt-config.js";
+import { DEFAULT_STT_KEYTERMS } from "../cloud/keyterms.js";
 
 describe("Scribe keyterms", () => {
   test("adds the site's words after the defaults, without repeats in any case", () => {
     expect(buildElevenLabsKeyterms([" paseo ", "Throwback32", "throwback32"])).toEqual([
-      ...DEFAULT_ELEVENLABS_KEYTERMS,
+      ...DEFAULT_STT_KEYTERMS,
       "Throwback32",
     ]);
   });
@@ -23,7 +23,7 @@ describe("Scribe keyterms", () => {
     const long = Array.from({ length: 40 }, (_, index) => `${"x".repeat(45)}${index}`);
     const terms = buildElevenLabsKeyterms(long);
     expect(terms.join("").length).toBeLessThanOrEqual(ELEVENLABS_REALTIME_MAX_KEYTERM_CHARS);
-    expect(terms.length).toBeLessThan(DEFAULT_ELEVENLABS_KEYTERMS.length + long.length);
+    expect(terms.length).toBeLessThan(DEFAULT_STT_KEYTERMS.length + long.length);
   });
 });
 

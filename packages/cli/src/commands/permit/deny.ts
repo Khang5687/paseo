@@ -4,6 +4,7 @@ import { connectToDaemon } from "../../utils/client.js";
 import type { CommandOptions, ListResult, CommandError } from "../../output/index.js";
 import {
   permitResponseSchema,
+  refuseOwnRequest,
   toPermissionResponseItem,
   type PermissionResponseItem,
   type PermitClientConnector,
@@ -50,6 +51,7 @@ export function createDenyCommand(connect: PermitClientConnector = connectToDaem
       }
       const agent = fetchResult.agent;
       const resolvedAgentId = agent.id;
+      await refuseOwnRequest(client, resolvedAgentId);
 
       // Get pending permissions for this agent
       const pendingPermissions = agent.pendingPermissions || [];

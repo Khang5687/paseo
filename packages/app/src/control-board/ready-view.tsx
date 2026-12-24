@@ -10,9 +10,8 @@ import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtim
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
-import { formatElapsed } from "./model";
 import { openFullChat } from "./open";
-import { HostChip, Lamp, Readout } from "./parts";
+import { ElapsedReadout, HostChip, Lamp } from "./parts";
 import {
   openListedChat,
   saveBoardReply,
@@ -31,7 +30,6 @@ import {
   type ReadyChat,
 } from "./ready";
 import { SendFailureNote } from "./send-failure-note";
-import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
 
 // The READY list in the big area (docs/control-board.md): failed chats first, then finished ones,
@@ -79,13 +77,17 @@ function openReadyChat(chat: ReadyChat): void {
     chat.replyAgentId ??
     findChatAgentId(useSessionStore.getState().sessions[serverId], workspaceId);
   if (agentId) {
-    openListedChat({ key, serverId, workspaceId, agentId, projectId, projectName, title });
+    openListedChat(
+      { key, serverId, workspaceId, agentId, projectId, projectName, title },
+      { tab: "finished" },
+    );
   } else {
     openFullChat(chat);
   }
 }
 
-function useLastReply(chat: ReadyChat) {
+/** The last thing a finished chat said; null for one that failed or said nothing. */
+export function useLastReply(chat: ReadyChat) {
   const client = useHostRuntimeClient(chat.serverId);
   const agentId = chat.replyAgentId ?? "";
   return useFetchQuery<string | null>({
@@ -116,7 +118,8 @@ export function ReadyView({
   filter: ReadyFilter;
   hostLabels: ReadonlyMap<string, string>;
   phone: boolean;
-  onClose: () => void;
+  /** Null on the wide board, whose head has Close. */
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
   const shown = useMemo(() => filterReady(chats, filter), [chats, filter]);
@@ -250,7 +253,6 @@ export function ReadyRow({
   hostLabel: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const now = useNow();
   const replying = useBoardPlace((state) => state.replying.has(chat.key));
   const hasReply = useBoardPlace((state) => Boolean(state.replies[chat.key]));
   const failure = useBoardPlace((state) => state.sendFailures[chat.key]);
@@ -276,9 +278,11 @@ export function ReadyRow({
           {chat.title}
         </Text>
         {chat.since === null ? null : (
-          <Readout tone={failed ? "ask" : "green"} textStyle={styles.ago}>
-            {formatElapsed(now - chat.since)}
-          </Readout>
+          <ElapsedReadout
+            since={chat.since}
+            tone={failed ? "ask" : "green"}
+            textStyle={styles.ago}
+          />
         )}
       </View>
       <View style={styles.rowSub}>

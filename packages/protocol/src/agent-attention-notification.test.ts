@@ -171,6 +171,34 @@ describe("buildAgentAttentionNotificationPayload", () => {
   });
 });
 
+describe("a finished reply that asks something", () => {
+  const ask = (question: { title: string; body: string }, agentTitle: string | null) =>
+    buildAgentAttentionNotificationPayload({
+      reason: "finished",
+      serverId: "srv-1",
+      workspaceId: "ws-1",
+      agentId: "agent-1",
+      assistantMessage: "Built it.",
+      question,
+      agentTitle,
+    });
+
+  it("names the chat and the question, without Markdown marks", () => {
+    expect(ask({ title: "Strip `icons`", body: "**Round** or square?" }, "Sidebar")).toMatchObject({
+      title: "Sidebar asks: Strip icons",
+      body: "Round or square?",
+      data: { question: true },
+    });
+  });
+
+  it("shows the reply when the question has only a title, and says Agent without a chat title", () => {
+    expect(ask({ title: "Ship it?", body: "" }, null)).toMatchObject({
+      title: "Agent asks: Ship it?",
+      body: "Built it.",
+    });
+  });
+});
+
 describe("findLatestAssistantMessageFromTimeline", () => {
   it("joins the latest contiguous assistant chunks", () => {
     expect(

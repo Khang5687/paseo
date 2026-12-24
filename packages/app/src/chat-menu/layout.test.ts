@@ -10,7 +10,9 @@ describe("layoutChatMenu", () => {
         id: "chat",
         items: [
           "pause",
+          "sideTopics",
           "openTask",
+          "find",
           "markRead",
           "pin",
           "labels",

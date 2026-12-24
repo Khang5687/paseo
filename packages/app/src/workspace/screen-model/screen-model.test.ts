@@ -91,6 +91,7 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
     (
       | ({ kind: "preferred" } & Parameters<WorkspaceHostPort["openTarget"]["preferred"]>[0])
       | ({ kind: "beside" } & Parameters<WorkspaceHostPort["openTarget"]["beside"]>[0])
+      | ({ kind: "preview" } & Parameters<WorkspaceHostPort["openTarget"]["preview"]>[0])
     ) & { focusedPaneId: string | null }
   > = [];
   // Terminal creates are held until the test settles them, in request order.
@@ -282,6 +283,15 @@ function createFakeWorkspaceHost(layout = createTestLayoutStore()) {
       beside(input) {
         openTargetCalls.push({
           kind: "beside",
+          ...input,
+          focusedPaneId:
+            layout.getState().layoutByWorkspace[input.workspaceKey]?.focusedPaneId ?? null,
+        });
+        return null;
+      },
+      preview(input) {
+        openTargetCalls.push({
+          kind: "preview",
           ...input,
           focusedPaneId:
             layout.getState().layoutByWorkspace[input.workspaceKey]?.focusedPaneId ?? null,
@@ -961,6 +971,70 @@ describe("WorkspaceScreenModel files commands", () => {
     const openedTabId = fake.revealCalls.at(-1)!.tabId;
     expect(fake.openTargetCalls).toEqual([]);
     expect(layout().parentTabIdByTabId?.[openedTabId]).toBe(parentTabId);
+  });
+});
+
+describe("WorkspaceScreenModel open target commands", () => {
+  it("sends a preview back to the pane focused before the Explorer", () => {
+    const { ws, fake, model, live, rightPaneId } = createTwoPaneModel();
+    const explorerSidebarPaneId = fake.layout.getState().ensureExplorerSidebar(ws.key)!;
+    const target = { kind: "file", path: "a.ts" } as const;
+
+    model.commands.panes.focus(rightPaneId);
+    model.commands.panes.focus(explorerSidebarPaneId);
+    model.commands.tabs.openPreview(target, "explorerFiles");
+
+    expect(fake.openTargetCalls).toEqual([
+      expect.objectContaining({
+        kind: "preview",
+        workspaceKey: ws.key,
+        target,
+        source: "explorerFiles",
+        preferences: live.openInSidePane,
+        lastMainPaneId: rightPaneId,
+        explorerSidebarPaneId,
+      }),
+    ]);
+  });
+
+  it("keeps the last main pane while the screen rebinds", () => {
+    const { ws, fake, model, live, unbind, rightPaneId } = createTwoPaneModel();
+    const explorerSidebarPaneId = fake.layout.getState().ensureExplorerSidebar(ws.key)!;
+    model.commands.panes.focus(rightPaneId);
+    model.commands.panes.focus(explorerSidebarPaneId);
+
+    unbind();
+    model.bindScreen({ ...live });
+    model.commands.tabs.openPreview({ kind: "file", path: "a.ts" }, "explorerFiles");
+
+    expect(fake.openTargetCalls).toEqual([
+      expect.objectContaining({ lastMainPaneId: rightPaneId }),
+    ]);
+  });
+
+  it("opens no preview before the screen binds", () => {
+    const fake = createFakeWorkspaceHost();
+    const model = createWorkspaceScreenModel(workspaceRef("srv-1", "wks-unbound"), fake.host);
+
+    model.commands.tabs.openPreview({ kind: "file", path: "a.ts" }, "explorerFiles");
+
+    expect(fake.openTargetCalls).toEqual([]);
+  });
+
+  it("opens to the side as a child of the requesting tab", () => {
+    const { ws, fake, model } = createBoundModel();
+    const target = { kind: "file", path: "a.ts" } as const;
+
+    model.commands.tabs.openBeside(target, "tab-parent");
+
+    expect(fake.openTargetCalls).toEqual([
+      expect.objectContaining({
+        kind: "beside",
+        workspaceKey: ws.key,
+        target,
+        parentTabId: "tab-parent",
+      }),
+    ]);
   });
 });
 
@@ -2072,7 +2146,7 @@ describe("WorkspaceScreenModel resource caches", () => {
     );
   }
 
-  it("keeps each workspace's diff documents and tab widths apart under equal paths and tab keys", () => {
+  it("keeps each workspace's diff documents apart under equal paths", () => {
     const modelA = createCachingModel("ws-a");
     const modelB = createCachingModel("ws-b");
 
@@ -2082,30 +2156,19 @@ describe("WorkspaceScreenModel resource caches", () => {
     expect(modelB.diffDocuments.typography(typographyInput)).not.toBe(
       modelA.diffDocuments.typography(typographyInput),
     );
-
-    modelA.tabMeasurements.record("working_diff", { label: "Changes", width: 60 });
-    expect(modelB.tabMeasurements.read().has("working_diff")).toBe(false);
-    modelB.tabMeasurements.record("working_diff", { label: "Changes", width: 90 });
-    expect(modelA.tabMeasurements.read().get("working_diff")?.width).toBe(60);
   });
 
-  it("drops its diff documents and tab widths on dispose and leaves other workspaces alone", () => {
+  it("drops its diff documents on dispose and leaves other workspaces alone", () => {
     const modelA = createCachingModel("ws-a");
     const modelB = createCachingModel("ws-b");
     const documentA = modelA.diffDocuments.buildModel(diffInput);
     const typographyA = modelA.diffDocuments.typography(typographyInput);
     const documentB = modelB.diffDocuments.buildModel(diffInput);
-    modelA.tabMeasurements.record("working_diff", { label: "Changes", width: 60 });
-    modelB.tabMeasurements.record("working_diff", { label: "Changes", width: 90 });
 
     modelA.dispose();
 
-    expect(modelA.tabMeasurements.read().size).toBe(0);
-    modelA.tabMeasurements.record("working_diff", { label: "Changes", width: 60 });
-    expect(modelA.tabMeasurements.read().size).toBe(0);
     expect(modelA.diffDocuments.buildModel(diffInput)).not.toBe(documentA);
     expect(modelA.diffDocuments.typography(typographyInput)).not.toBe(typographyA);
     expect(modelB.diffDocuments.buildModel(diffInput)).toBe(documentB);
-    expect(modelB.tabMeasurements.read().get("working_diff")?.width).toBe(90);
   });
 });

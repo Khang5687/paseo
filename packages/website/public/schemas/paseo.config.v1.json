@@ -671,14 +671,7 @@
                   "type": "string"
                 },
                 "additionalProperties": {
-                  "anyOf": [
-                    {
-                      "type": "boolean"
-                    },
-                    {
-                      "type": "string"
-                    }
-                  ]
+                  "type": ["boolean", "string"]
                 }
               },
               "mcpServers": {
@@ -778,10 +771,6 @@
               "order": {
                 "type": "number"
               },
-              "instanceDir": {
-                "type": "boolean",
-                "const": true
-              },
               "instanceSettings": {
                 "type": "object",
                 "propertyNames": {
@@ -799,6 +788,33 @@
           "type": "integer",
           "exclusiveMinimum": 0,
           "maximum": 3650
+        },
+        "spendWarning": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "amountUsd": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "windowMinutes": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            },
+            "mutedProjectIds": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "additionalProperties": false
+        },
+        "messageSearchBackfill": {
+          "type": "boolean"
         },
         "resumeOnStartup": {
           "type": "boolean"
@@ -849,14 +865,7 @@
             "type": "string"
           },
           "additionalProperties": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "string"
-              }
-            ]
+            "type": ["boolean", "string"]
           }
         },
         "askAgent": {
@@ -990,6 +999,73 @@
                   },
                   "required": ["provider"],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "elevenlabs"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "language": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "keyterms": {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 50
+                      }
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "mistral"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "language": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "keyterms": {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 50
+                      }
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "voice"
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
                 }
               ]
             }
@@ -1065,6 +1141,62 @@
                   },
                   "required": ["provider"],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "elevenlabs"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "language": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "keyterms": {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 50
+                      }
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "mistral"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "language": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "keyterms": {
+                      "maxItems": 100,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 50
+                      }
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
                 }
               ]
             },
@@ -1133,6 +1265,44 @@
                   },
                   "required": ["provider"],
                   "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "elevenlabs"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "voice": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "const": "mistral"
+                    },
+                    "model": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "voice": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["provider"],
+                  "additionalProperties": false
                 }
               ]
             },
@@ -1169,6 +1339,39 @@
             "sideHelperModel": {
               "type": "string",
               "minLength": 3
+            },
+            "wakeWord": {
+              "type": "boolean"
+            },
+            "wakeWordThreshold": {
+              "type": "number",
+              "minimum": 0.05,
+              "maximum": 0.95
+            },
+            "traceAudio": {
+              "type": "boolean"
+            },
+            "cleanup": {
+              "type": "object",
+              "properties": {
+                "enabled": {
+                  "type": "boolean"
+                },
+                "provider": {
+                  "type": "string",
+                  "const": "mistral"
+                },
+                "model": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "timeoutMs": {
+                  "type": "integer",
+                  "minimum": 500,
+                  "maximum": 30000
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

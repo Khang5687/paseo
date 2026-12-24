@@ -1,0 +1,11 @@
+{
+  "pr": 447,
+  "title": "feat(app): open By the way from every chat menu, and undo a closed topic",
+  "tests": [
+    "packages/app/src/chat-menu/layout.test.ts",
+    "packages/app/src/side-topics/chip.browser.test.tsx",
+    "packages/app/src/side-topics/close-with-undo.test.ts",
+    "packages/app/src/side-topics/model.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/by-the-way.spec.ts"]
+}

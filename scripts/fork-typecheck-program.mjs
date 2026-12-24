@@ -29,7 +29,15 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { Ask, importedBy, InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
+import {
+  Ask,
+  importedBy,
+  InstalledGlobals,
+  packageAt,
+  packageOf,
+  packagesAddedTo,
+} from "./fork-typecheck-globals.mjs";
+import { changedPackages, keepLockfile } from "./fork-typecheck-installs.mjs";
 import {
   ALL,
   AMBIENT,
@@ -55,6 +63,8 @@ const FEW_CHANGES = 200;
 // With at most this many importers, they are checked along with the change, not in a second run
 // after the first one showed which types changed.
 const CHECK_WITH_CHANGE = 10;
+// A file's time can be this many milliseconds behind the clock.
+const CLOCK_STEP = 10;
 
 const readJson = (file) => JSON.parse(readFileSync(file, "utf8"));
 
@@ -79,6 +89,16 @@ export function contentId(file) {
     if (error.code === "ENOENT" || error.code === "EISDIR") return null;
     throw error;
   }
+}
+
+/** Holds, in a checkout, which scripts wrote the saved state there. */
+export const SCRIPTS_FILE = ".dev/typecheck/scripts";
+
+/** One id for the typecheck scripts in a folder. Other scripts cannot use what these saved. */
+export function typecheckScripts(dir) {
+  return ["", "-program", "-names", "-globals", "-installs"]
+    .map((part) => contentId(path.join(dir, `fork-typecheck${part}.mjs`)))
+    .join();
 }
 
 /** A module's path without what a specifier leaves out: extension, platform suffix, `/index`. */
@@ -253,6 +273,19 @@ const surfaceId = (source) => sha1(surfaceOf(source)).slice(0, 12);
 
 const isModule = (text) => /^\s*(import|export)\b/m.test(text);
 
+/** Whether a text imports, or refers to, something `isMeant` says yes to. */
+function mentions(text, isMeant) {
+  const references = [...text.matchAll(/\/\/\/\s*<reference types="([^"]+)"/g)].map((it) => it[1]);
+  return [...specifiersIn(text), ...references].some(isMeant);
+}
+
+/** The specifiers that lead somewhere else, or nowhere, with other `paths`. */
+function changedPaths(before, after) {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter(
+    (specifier) => before[specifier]?.[0] !== after[specifier]?.[0],
+  );
+}
+
 /**
  * What a file's change means for others. A changed global block counts as the words it had and
  * has, or as a change to everything when it holds more than words.
@@ -306,6 +339,10 @@ function reversed(files, edges) {
 export class TypeProgram {
   constructor(options) {
     const { root, packageDir, config, stateDir, otherPaths, configKey, idOf, runTsgo } = options;
+    /** What decides what is installed (see fork-typecheck-installs.mjs). */
+    this.installs = options.installs;
+    /** Stop after the first run that finds errors. */
+    this.bail = options.bail ?? false;
     Object.assign(this, {
       root,
       packageDir,
@@ -330,6 +367,9 @@ export class TypeProgram {
     this.touched = new Set();
     /** The texts of files that are being written, from before that. */
     this.unfinished = new Map();
+    /** When git listed the files, and the ids of what was read of files edited after that. */
+    this.started = options.started;
+    this.edited = new Map();
     this.state = existsSync(this.stateFile) ? this.load() : null;
     this.installed = this.state && new InstalledGlobals(this.state.globals);
   }
@@ -388,8 +428,9 @@ export class TypeProgram {
   /** `rootNames` is any value that changes when a file is added to or removed from the repo. */
   async check(rootNames) {
     this.cleanUp();
-    if (!this.state) return this.checkWhole(rootNames);
-    const { changed, reached } = this.findChanges(rootNames);
+    const outside = this.state && this.outsideChanges();
+    if (!outside) return this.checkWhole(rootNames);
+    const { changed, reached } = this.findChanges(rootNames, outside);
     return this.checkFiles(changed, reached);
   }
 
@@ -502,7 +543,10 @@ export class TypeProgram {
       installed: [],
       globals: null,
       pending: [],
+      installs: this.installs,
+      otherPaths: this.otherPaths,
     };
+    keepLockfile(this.root);
     const info = readJson(buildInfo);
     const names = info.fileNames.map((name) =>
       posix(path.relative(this.root, path.resolve(this.dir, name))),
@@ -526,10 +570,52 @@ export class TypeProgram {
   }
 
   /**
+   * The files that see another installed package, or another file behind another package's name:
+   * `reached` import it, and `retold` pass it on in their declaration. Null when that is every file.
+   */
+  outsideChanges() {
+    const { state } = this;
+    const outside = { reached: new Set(), retold: new Set() };
+    const packages = changedPackages(this.root, state.installs, this.installs);
+    if (!packages) return null;
+    const isGlobal = (file) => isInstalled(file) && packages.has(packageAt(file));
+    if (packages.size > 0 && state.installed.some(isGlobal)) return null;
+    const moved = changedPaths(state.otherPaths, this.otherPaths);
+    if (JSON.stringify(state.installs) !== JSON.stringify(this.installs)) keepLockfile(this.root);
+    state.installs = this.installs;
+    state.otherPaths = this.otherPaths;
+    if (packages.size + moved.length === 0) return outside;
+
+    // The globals are only written with the whole state.
+    delete state.version;
+    this.installed.forget(packages);
+    const { roots: _roots, ...config } = this.showConfig();
+    state.config = config;
+    const isMeant = (specifier) =>
+      packages.has(packageAt(`node_modules/${packageOf(specifier)}`)) ||
+      moved.some((name) =>
+        name.includes("*") ? specifier.startsWith(name.split("*")[0]) : specifier === name,
+      );
+    for (const [file, entry] of Object.entries(state.files)) {
+      const isOther = isOtherPackageType(file);
+      if (this.idOf(file) === null || !(SOURCE.test(file) || isOther)) continue;
+      // An import that was not found can be there now.
+      if (entry.errors || (!isOther && mentions(this.sourceOf(file), isMeant))) {
+        outside.reached.add(file);
+      }
+      const declaration = this.locate(file, { asSource: entry.source });
+      if (!mentions(readFileSync(declaration, "utf8"), isMeant)) continue;
+      outside.retold.add(file);
+      if (isOther) entry.asks = "?";
+    }
+    return outside;
+  }
+
+  /**
    * Compares the repo with the state. `changed` files need a check; `reached` ones too, because a
    * file they can see changed without needing a check of its own, or is gone.
    */
-  findChanges(rootNames) {
+  findChanges(rootNames, outside) {
     const { files } = this.state;
     const changed = new Set();
     const gone = [];
@@ -543,8 +629,8 @@ export class TypeProgram {
       else if (id !== entry.id) changed.add(file);
     }
     const reshaped = this.updateDeclarations(changed);
-    for (const file of gone) reshaped.set(file, new Set([ALL]));
-    const reached = new Set(this.affectedBy(reshaped));
+    for (const file of [...outside.retold, ...gone]) reshaped.set(file, new Set([ALL]));
+    const reached = new Set([...outside.reached, ...this.affectedBy(reshaped)]);
     for (const file of gone) {
       reached.delete(file);
       rmSync(this.locate(file), { force: true });
@@ -624,12 +710,14 @@ export class TypeProgram {
       if (target === null || isInstalled(target) || isOtherPackageType(target)) continue;
       const base = target.replace(/\.([cm]?)jsx?$/, "");
       const found = [
-        target,
+        // The compiler takes a script's types, when it has some beside it, before the script.
+        ...(base === target ? [target] : []),
         ...[
           ".ts",
           ".tsx",
           ".d.ts",
           ".mts",
+          ".d.mts",
           ".js",
           ".jsx",
           ".mjs",
@@ -637,6 +725,7 @@ export class TypeProgram {
           "/index.tsx",
           "/index.js",
         ].map((end) => base + end),
+        target,
       ].find((name) => statSync(path.join(this.root, name), { throwIfNoEntry: false })?.isFile());
       if (!found || this.state.files[found] || added.has(found)) continue;
       if (!SOURCE.test(found) && !found.endsWith(".json")) continue;
@@ -729,7 +818,9 @@ export class TypeProgram {
       const reached = new Set(seenBy.get(file));
       followGlobals(file, names, reached);
       for (const next of reached) {
-        grow(next, declarationOf(next).receive(this.changesSeenBy(next, changes)));
+        // Another package has deleted a file without one. It counts as changed already.
+        const declaration = declarationOf(next);
+        if (declaration) grow(next, declaration.receive(this.changesSeenBy(next, changes)));
       }
     }
     for (const user of this.usersOf(changes)) affected.add(user);
@@ -770,7 +861,8 @@ export class TypeProgram {
 
   async checkFiles(changed, reached) {
     const { state } = this;
-    const stillThere = state.pending.filter((file) => state.files[file]);
+    // Also new files, which have no entry before their first check.
+    const stillThere = state.pending.filter((file) => this.idOf(file) !== null);
     const pending = new Set([...changed, ...reached, ...stillThere]);
     const retyped = new Set([...changed].filter((file) => this.canHaveNewTypes(file)));
     const importers = Object.keys(state.files).filter((file) =>
@@ -779,6 +871,7 @@ export class TypeProgram {
     if (importers.length <= CHECK_WITH_CHANGE) for (const file of importers) pending.add(file);
     if (pending.size > 0) this.linkInstalls([...pending]);
     const isLeft = (file) => !this.unfinished.has(file);
+    const hasErrors = (file) => state.files[file]?.errors;
     for (let left = [...pending].filter(isLeft); left.length > 0; ) {
       state.pending = [...pending];
       this.save();
@@ -790,6 +883,12 @@ export class TypeProgram {
       // Files in the same run already saw each other's new types.
       for (const file of this.affectedBy(reshaped)) if (!batched.has(file)) pending.add(file);
       left = [...pending].filter(isLeft);
+      if (this.bail && left.length > 0 && batch.some(hasErrors)) {
+        state.pending = left;
+        this.save();
+        const { output } = this.report();
+        return { ok: false, output: `${output}stopped here, ${left.length} files not checked\n` };
+      }
     }
     state.pending = [...pending];
     this.save();
@@ -806,9 +905,11 @@ export class TypeProgram {
 
   /** Writes the config of a run that loads `batch` as source. */
   writePart(batch, { everything }) {
-    const { config, files, installed } = this.state;
+    const { config, files, installed, pending } = this.state;
     const broad = batch.filter((file) => files[file]?.broad);
-    const sources = broad.length > 0 ? [...new Set([...batch, ...this.importsOf(broad)])] : batch;
+    // A new file has no declaration before its own turn, and a file before it can import it.
+    const added = pending.filter((file) => !files[file] && !this.unfinished.has(file));
+    const sources = [...new Set([...batch, ...added, ...this.importsOf(broad)])];
     writeJson(path.join(this.dir, "sources.json"), sources);
     for (const file of sources) this.copyIn(file);
     const inTypes = (file) =>
@@ -1146,7 +1247,7 @@ export class TypeProgram {
       writeFileSync(declaration, text);
     }
     const entry = {
-      id: this.idOf(file),
+      id: this.checkedId(file),
       parts: declared?.parts ?? { [ALL]: sha1(text) },
       refs,
       sees: usesSource ? refs : mentionedFiles({ text, file, references: refs, paths }),
@@ -1189,6 +1290,28 @@ export class TypeProgram {
     const target = this.locate(file, { asSource: true });
     mkdirSync(path.dirname(target), { recursive: true });
     copyFileSync(path.join(this.root, file), target);
+    if (this.isBeingEdited(file)) this.edited.set(file, contentId(target));
+  }
+
+  /** Git listed the files before this check started, so an edit after that is not in their ids. */
+  isBeingEdited(file) {
+    const { mtimeMs } = statSync(path.join(this.root, file), { throwIfNoEntry: false }) ?? {};
+    return !(mtimeMs < this.started - CLOCK_STEP);
+  }
+
+  /** The id of what this check read, also when the file was edited, or edited back, meanwhile. */
+  checkedId(file) {
+    if (isOtherPackageType(file) || this.unfinished.has(file) || !this.isBeingEdited(file)) {
+      return this.idOf(file);
+    }
+    const id = this.edited.get(file) ?? contentId(path.join(this.root, file));
+    this.edited.set(file, id);
+    return id;
+  }
+
+  /** Whether something that was checked is not what git listed. */
+  get hasEdits() {
+    return [...this.edited].some(([file, id]) => id !== this.idOf(file));
   }
 
   /** Files of another package must find that package's own node_modules. */

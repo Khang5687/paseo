@@ -11,7 +11,6 @@ import { cpSync, mkdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
 
 /** Where the driver sits in the tarball, next to Paseo.app; fork-update.sh and the window read it. */
 export const SMOKE_DIR = "fork-smoke";
@@ -21,6 +20,8 @@ export async function buildSmokeDriver({ root, outDir }) {
   const desktop = path.join(root, "packages", "desktop");
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
+  // Imported here: fork-mac-sign.mjs reads SMOKE_DIR in a checkout without node_modules.
+  const { build } = await import("esbuild");
   await build({
     entryPoints: [path.join(desktop, "e2e", "packaged-app-smoke.js")],
     outfile: path.join(outDir, SMOKE_ENTRY),

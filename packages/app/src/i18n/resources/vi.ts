@@ -475,6 +475,17 @@ export const vi: TranslationResources = {
       question: "Bạn muốn tiếp tục thế nào?",
       proposedPlan: "Kế hoạch đề xuất",
     },
+    failure: {
+      stopped: "Agent đã dừng: {{reason}}",
+      retry: "Thử lại",
+      retryFailed: "Không gửi lại được tin nhắn",
+      showDetails: "Xem chi tiết",
+      hideDetails: "Ẩn chi tiết",
+    },
+    pictureNotFound: {
+      named: "Không tìm thấy ảnh: {{label}}",
+      unnamed: "Không tìm thấy ảnh",
+    },
   },
   agentPanel: {
     states: {
@@ -482,6 +493,7 @@ export const vi: TranslationResources = {
       failedToLoad: "Không tải được agent",
       reconnecting: "Đang kết nối lại",
       updating: "Đang cập nhật tin nhắn",
+      loadingReplySlow: "Đang tải câu trả lời. Kết nối chậm.",
       loadingAgent: "Đang tải agent",
       loadingHistory: "Đang tải lịch sử agent",
       timelineSyncFailed: "Không làm mới được lịch sử agent.",
@@ -612,6 +624,8 @@ export const vi: TranslationResources = {
     showPassword: "Hiện mật khẩu",
     hidePassword: "Ẩn mật khẩu",
     sendToAgent: "Gửi kết quả cho agent",
+    addedToMessage: "Đã thêm vào tin nhắn",
+    addToMessageFailed: "Không thêm được kết quả vào tin nhắn",
     todoRunLines_one: "{{count}} dòng",
     todoRunLines_other: "{{count}} dòng",
     todoRunLog: "Nhật ký đầy đủ trên {{host}}: {{path}}",
@@ -620,6 +634,7 @@ export const vi: TranslationResources = {
     todoRunChipRemove: "Bỏ kết quả của {{label}}",
     todoRunChipRemoveFailed: "Không bỏ được kết quả",
     todoRunNoOutput: "Không có đầu ra",
+    todoRunStopped: "đã dừng",
     rerun: "Chạy lại",
     copyOutput: "Sao chép kết quả",
     copied: "Đã sao chép",
@@ -2398,6 +2413,28 @@ export const vi: TranslationResources = {
     actions: {
       settings: "Cài đặt",
     },
+    install: {
+      npm: {
+        install: "Cài Paseo trên máy tính",
+        start: "Khởi động Paseo",
+        getPairingLink: "Bật relay để lấy link ghép nối",
+        getQrCode: "Bật relay để lấy mã QR",
+      },
+      docker: {
+        run: "Đặt mật khẩu của bạn rồi chạy",
+        connect: "Dùng {{label}} với mật khẩu đó",
+        guide: "Hướng dẫn",
+      },
+      desktop: {
+        label: "Máy tính",
+        install: "Cài ứng dụng trên máy tính",
+        download: "Tải xuống",
+        openSettings: "Mở Cài đặt",
+        selectHost: "Chọn máy chủ của bạn",
+        pairDevice: "Chọn {{label}}",
+      },
+    },
+    alreadyRunning: "Đã chạy Paseo rồi?",
   },
   modelSelector: {
     title: "Chọn provider",
@@ -2525,7 +2562,7 @@ export const vi: TranslationResources = {
       role: "Vai trò",
       roleHint: "Chủ sở hữu có thể mời người khác và quản lý quyền truy cập",
       openRouteWarning:
-        "Bảo vệ đang tắt. Ai có địa chỉ này đều kết nối được với quyền chủ sở hữu cho tới khi bạn bật Bảo vệ.",
+        "Kiểm soát truy cập đang tắt. Ai có địa chỉ này đều kết nối được với quyền chủ sở hữu cho tới khi bạn bật kiểm soát truy cập.",
       connection: "Kết nối",
       direct: "Trực tiếp",
       create: "Tạo lời mời",
@@ -2546,13 +2583,16 @@ export const vi: TranslationResources = {
       expiresDays: "Dùng một lần · Hết hạn sau {{count}} ngày",
       expired: "Lời mời đã hết hạn",
       createNew: "Tạo lời mời mới",
+      joined: "{{name}} đã tham gia",
+      devicePaired: "Đã ghép nối thiết bị",
+      noLongerActive: "Lời mời không còn hiệu lực",
       createFailed: "Không tạo được lời mời",
       noLink: "Địa chỉ máy chủ đã đổi trong lúc tạo lời mời. Hãy thử lại.",
       noAccount:
         "Thiết bị này chưa được ghép với tài khoản nào trên máy chủ này nên không thể tạo lời mời. Trên máy chủ, chạy {{command}}, rồi mở liên kết trên thiết bị này.",
     },
     access: {
-      title: "Truy cập",
+      title: "Kiểm soát truy cập",
       passwordLabel: "Mật khẩu",
       passwordNotSetSummary: "Chưa đặt",
       passwordNotSetHint: "Ai có link ghép nối đều kết nối được",
@@ -2562,12 +2602,14 @@ export const vi: TranslationResources = {
       passwordEnvHint: "Do PASEO_PASSWORD trên máy chủ này kiểm soát",
       yourAccountTitle: "Tài khoản của bạn",
       sharedTitle: "Truy cập chung",
-      protectionLabel: "Bảo vệ",
-      protectionHint: "Chỉ tài khoản được mời mới kết nối được",
-      relayOnlyLabel: "Chỉ cần lời mời qua relay",
-      relayOnlyHint: "Trực tiếp và Tailscale vẫn mở",
-      protectionHintPassword: "Tài khoản được mời và ai có mật khẩu đều kết nối được",
-      relayOnlyHintPassword: "Relay cần lời mời hoặc mật khẩu",
+      enableLabel: "Bật kiểm soát truy cập",
+      enableHint: "Chỉ tài khoản được mời mới kết nối được",
+      enableHintPassword: "Tài khoản được mời và ai có mật khẩu đều kết nối được",
+      enableEnvHint: "Do PASEO_PASSWORD kiểm soát",
+      relayUpgradeLabel: "Link relay cũ vẫn kết nối được mà không cần lời mời.",
+      relayUpgradeAction: "Yêu cầu lời mời qua relay",
+      relayLatchWarning:
+        "Nếu sau này bạn tắt kiểm soát truy cập, kết nối qua relay vẫn cần lời mời.",
       roleOwner: "Chủ sở hữu",
       roleCollaborator: "Cộng tác viên",
       deviceCountNone: "Không có thiết bị",
@@ -2583,12 +2625,13 @@ export const vi: TranslationResources = {
       inviteeUnnamed: "Tài khoản được mời",
       loading: "Đang tải quyền truy cập...",
       loadError: "Không tải được quyền truy cập",
-      turnOffProtectionTitle: "Tắt bảo vệ?",
-      turnOffProtectionMessage:
-        "Ai có liên kết hoặc truy cập mạng đều kết nối được mà không cần lời mời.",
-      turnOffProtectionConfirm: "Tắt",
-      turnOffProtectionMessagePassword: "Ai có mật khẩu đều kết nối được mà không cần lời mời.",
-      turnOffProtectionRelayNote: "Chỉ cần lời mời qua relay vẫn bật.",
+      disableTitle: "Tắt kiểm soát truy cập?",
+      disableMessage: "Ai ở trong mạng của bạn đều kết nối được mà không cần lời mời.",
+      disableRelayNote: "Kết nối qua relay vẫn cần lời mời.",
+      disableConfirm: "Tắt",
+      disableRemovePasswordMessage:
+        "Ai ở trong mạng của bạn đều kết nối được mà không cần lời mời, và mật khẩu máy chủ sẽ bị gỡ.",
+      disabling: "Đang tắt...",
       otherConnectionsTitle: "Kết nối khác",
       revokeDeviceTitle: "Thu hồi {{name}}?",
       revokeDeviceMessage: "Thiết bị này sẽ ngắt kết nối và mất quyền truy cập.",
@@ -2597,18 +2640,22 @@ export const vi: TranslationResources = {
       revokeInviteTitle: "Thu hồi lời mời cho {{name}}?",
       revokeInviteMessage: "Liên kết mời sẽ không dùng được nữa.",
       revokePasswordNote: "Ai có mật khẩu máy chủ vẫn kết nối được.",
-      protectionError: "Không đổi được chế độ bảo vệ",
+      changeError: "Không đổi được kiểm soát truy cập",
       revokeError: "Không thu hồi được",
     },
-    protection: {
-      title: "Bật bảo vệ",
-      intro: "Chỉ tài khoản được mời mới kết nối được. Người khác có thể kết nối lại bằng lời mời.",
+    accessImpact: {
+      enableTitle: "Bật kiểm soát truy cập",
+      enableIntro:
+        "Chỉ tài khoản được mời mới kết nối được. Người khác có thể kết nối lại bằng lời mời.",
+      enableConfirm: "Bật kiểm soát truy cập",
+      enabling: "Đang bật...",
+      relayTitle: "Yêu cầu lời mời qua relay",
+      relayIntro:
+        "Kết nối qua relay sẽ cần lời mời. Kết nối LAN và Tailscale vẫn mở. Không thể hoàn tác.",
+      relayConfirm: "Yêu cầu lời mời",
+      relayConfirming: "Đang cập nhật...",
       staysConnected: "Vẫn kết nối",
       disconnects: "Sẽ ngắt kết nối",
-      confirm: "Bật bảo vệ",
-      confirming: "Đang bật...",
-      introPassword:
-        "Tài khoản được mời và ai có mật khẩu đều kết nối được. Người khác có thể kết nối lại bằng lời mời hoặc mật khẩu.",
       clientsLoading: "Đang kiểm tra ai đang kết nối...",
       clientsUnavailable: "Không kiểm tra được ai đang kết nối. Một số kết nối có thể bị ngắt.",
     },
@@ -2626,10 +2673,15 @@ export const vi: TranslationResources = {
       hide: "Ẩn mật khẩu",
       setInfo:
         "Các thiết bị từ xa khác sẽ ngắt kết nối ngay và cần mật khẩu này. Thiết bị này vẫn giữ kết nối.",
+      setInfoAccessControl:
+        "Khi có mật khẩu, kiểm soát truy cập luôn bật. Thiết bị có quyền truy cập riêng vẫn giữ kết nối. Các kết nối từ xa khác sẽ ngắt ngay và cần mật khẩu hoặc lời mời. Thiết bị này vẫn giữ kết nối.",
       changeInfo:
         "Các thiết bị từ xa khác sẽ ngắt kết nối ngay và cần mật khẩu mới. Thiết bị này vẫn giữ kết nối.",
+      changeInfoAccessControl:
+        "Thiết bị có quyền truy cập riêng vẫn giữ kết nối. Các kết nối từ xa khác sẽ ngắt ngay và cần mật khẩu mới hoặc lời mời. Thiết bị này vẫn giữ kết nối.",
       removeWarning:
         "Ai có link ghép nối hoặc truy cập mạng đều kết nối được mà không cần mật khẩu.",
+      removeWarningKeepsAccessControl: "Kiểm soát truy cập vẫn bật. Thiết bị mới sẽ cần lời mời.",
       fields: {
         current: "Mật khẩu hiện tại",
         new: "Mật khẩu mới",
@@ -2753,15 +2805,25 @@ export const vi: TranslationResources = {
     },
     inviteRequired: {
       title: "Cần lời mời",
-      description: "{{hostName}} chỉ nhận tài khoản được mời. Hãy xin chủ máy một lời mời.",
+      description:
+        "Chỉ tài khoản được mời mới dùng được {{hostName}}. Hãy xin chủ máy một lời mời.",
     },
     accessRevoked: {
       title: "Đã bị thu hồi quyền truy cập",
       description: "Chủ máy đã gỡ quyền truy cập của bạn vào máy chủ này. Hãy xin họ lời mời mới.",
     },
-    deviceNotRecognized: {
-      title: "Không nhận ra thiết bị",
-      description: "{{hostName}} không nhận ra thiết bị này. Hãy xin chủ máy lời mời mới.",
+    deviceRevoked: {
+      title: "Thiết bị đã bị thu hồi quyền truy cập",
+      description:
+        "Thiết bị này không còn quyền truy cập {{hostName}}. Hãy xin chủ máy lời mời mới.",
+    },
+    deviceNotVerified: {
+      title: "Không xác minh được thiết bị",
+      description: "{{hostName}} không xác minh được thiết bị này. Hãy xin chủ máy lời mời mới.",
+    },
+    inviteUsed: {
+      title: "Lời mời đã được dùng",
+      description: "Lời mời này đã được dùng hoặc đã bị hủy. Hãy xin chủ máy lời mời mới.",
     },
     inviteExpired: {
       title: "Lời mời đã hết hạn",
@@ -2789,6 +2851,7 @@ export const vi: TranslationResources = {
       pairLink: "Dán link mời",
       scanQr: "Quét mã QR",
       checkForUpdates: "Kiểm tra cập nhật",
+      openSignIn: "Đăng nhập",
     },
     passwordSheet: {
       title: "Mật khẩu cho {{hostName}}",
@@ -2800,6 +2863,7 @@ export const vi: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "máy chủ này",
     hostPassword: {
       title: "Mật khẩu cho {{host}}",
       label: "Mật khẩu máy chủ",
@@ -2813,8 +2877,15 @@ export const vi: TranslationResources = {
       hostLabel: "Máy chủ",
       fingerprintLabel: "Dấu vân tay khóa",
       relayLabel: "Relay",
+      addressLabel: "Địa chỉ",
       connect: "Kết nối",
       savedHostLabel: "Máy chủ đã lưu",
+      replaceLogin: {
+        title: "Thay thông tin đăng nhập?",
+        description:
+          "Link này có thông tin đăng nhập riêng cho “{{label}}”. Dùng link sẽ thay thông tin đăng nhập đã lưu trên thiết bị này, và bạn có thể mất quyền truy cập hiện có.",
+        replace: "Thay thông tin đăng nhập",
+      },
       keyChanged: {
         title: "Danh tính máy chủ đã thay đổi",
         description:
@@ -2828,6 +2899,9 @@ export const vi: TranslationResources = {
     },
     connectionMethods: {
       title: "Thêm kết nối",
+      manual: {
+        title: "Kết nối thủ công",
+      },
       direct: {
         title: "Kết nối trực tiếp",
         description: "Mạng cục bộ hoặc VPN.",
@@ -2938,7 +3012,6 @@ export const vi: TranslationResources = {
       cameraPermissionTitle: "Quyền camera",
       cameraPermissionBody: "Cho phép truy cập camera để quét mã QR ghép nối từ daemon.",
       grantPermission: "Cấp quyền",
-      pairing: "Đang ghép nối...",
       unableToPair: "Không thể ghép nối máy chủ",
       errorTitle: "Lỗi",
     },
@@ -3299,6 +3372,12 @@ export const vi: TranslationResources = {
     notLoaded: "{{label}} không nằm trong phần chat đã tải",
     copyAnswers: "Sao chép câu trả lời",
     copiedAnswers: "Đã sao chép",
+    draft: "Chưa viết xong, nên nút Gửi bỏ qua.",
+    useDraft: "Dùng",
+    sentWaiting: 'Bạn đã gửi: "{{text}}". Đang chờ agent.',
+    notConnected: "Chưa kết nối. Câu trả lời vẫn được giữ, hãy bấm Gửi lại.",
+    pillNotSent_one: "{{count}} câu trả lời chưa gửi",
+    pillNotSent_other: "{{count}} câu trả lời chưa gửi",
   },
   board: {
     title: "Bảng điều khiển",
@@ -3408,7 +3487,53 @@ export const vi: TranslationResources = {
     sceneWarm: "Giữ sẵn",
     sceneWarmHint: "Tải con phố khi không ở bảng, để mở bảng là có ngay",
     streetLabel: "Con phố dự án. Cần bạn: {{asks}}. Đang làm: {{working}}. Xong: {{ready}}",
-    streetTo: { small: "Phố nhỏ", half: "Nửa bảng", full: "Toàn bảng" },
+    streetTo: { small: "Phố nhỏ", full: "Toàn bảng" },
+    wide: {
+      runStep: "Chạy bước {{step}}/{{total}}: {{what}}",
+      runOne: "Chạy: {{what}}",
+      asksTo: "Xin phép: {{what}}",
+      answered: "Đã trả lời. Bấm Gửi",
+      someAnswered: "Đã trả lời {{done}}/{{total}}",
+      bigStreet: "Phố lớn",
+      streetTitle: "Phố của bạn",
+      streetHint: "Chạm vào một người hoặc cửa hàng để mở cuộc trò chuyện",
+      backTo: "Về {{chat}}",
+      shopShut: "Cửa hàng này đóng cửa. Không có gì diễn ra ở đó.",
+      limits: "Hạn mức gói",
+      yourAnswers: "Câu trả lời của bạn",
+      answersFor: "{{answers}} cho {{chats}}. Chưa gửi gì cả.",
+      noAnswers: "Chưa có câu trả lời",
+      chatsCount_one: "{{count}} cuộc trò chuyện",
+      chatsCount_other: "{{count}} cuộc trò chuyện",
+      time: {
+        waiting: "chờ {{time}}",
+        working: "đang làm {{time}}",
+        finished: "xong {{time}} trước",
+        failed: "dừng {{time}} trước",
+      },
+      takeAllPicks: "Theo cả {{total}} lựa chọn",
+      message: "Tin nhắn",
+      backToAsk: "Về câu hỏi",
+      messageNote: "Tin nhắn thường. Câu hỏi vẫn mở.",
+      readChat: "Đọc cuộc trò chuyện",
+      showAnswer: "Trả lời",
+      show: "Xem",
+      answeredOne: "Đã trả lời. Chưa gửi gì cả.",
+      answeredAll: "Đã trả lời cả {{total}}. Chưa gửi gì cả.",
+      sendWhen: "Gửi tất cả câu trả lời lúc cuối, hoặc ngay bây giờ.",
+      lastOne: "Đó là cái cuối cùng.",
+      tryAgain: "Thử lại",
+      askWhat: "Hỏi lệnh làm gì",
+      whatDoes: "{{command}} làm gì?",
+      didItMyself: "Tôi đã tự làm",
+      askFresh: "Hỏi lại từ đầu",
+      askFreshMessage:
+        'Đây là yêu cầu cũ của bạn: "{{text}}". Nếu vẫn còn cần, hãy hỏi lại tôi. Nếu không, hãy bỏ nó.',
+      asksForOk: "Tác nhân xin bạn đồng ý",
+      okNotSent: "Câu trả lời chưa tới tác nhân. Hãy thử lại.",
+      takeRest: "Theo lựa chọn của tác nhân cho {{total}} câu còn lại",
+      finishedUnread: "{{total}} đã xong, chưa đọc",
+    },
     streetTest: "Thử 20 giây",
     streetTesting: "Đang thử 20 giây. Kết quả nằm trong Cài đặt",
     streetRun: "Chạy 20 giây: {{avg}} fps · 1% chậm nhất {{low}} · tệ nhất {{worst}} ms",
@@ -3450,7 +3575,6 @@ export const vi: TranslationResources = {
     scriptEnded: "Script này đã xong. Nhật ký vẫn ở trong cuộc trò chuyện.",
     runCommand: "Chạy {{command}}",
     runAgain: "Chạy lại {{command}}",
-    commandsWaitingHere: "Đang chờ bạn chạy {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · trang dự án",
@@ -3494,7 +3618,7 @@ export const vi: TranslationResources = {
     heldReason: "Tạm hoãn: {{chat}} · {{count}} · {{reason}}",
     openChat: "Mở chat",
     answerInChat: "Câu hỏi nằm trong phản hồi. Mở chat để trả lời.",
-    commandsWaiting: "Đang chờ bạn chạy {{commands}}. Chạy ở mục Việc cần làm.",
+    commandsWaiting: "Đang chờ bạn: {{commands}}. Chạy ở mục Việc cần làm.",
     summary: "Đã trả lời {{answered}}/{{total}} · câu bỏ qua vẫn giữ lại",
     send_one: "Gửi {{count}} câu trả lời",
     send_other: "Gửi {{count}} câu trả lời",
@@ -3511,6 +3635,20 @@ export const vi: TranslationResources = {
       doneFailed: "Không đánh dấu xong được",
       runLabel: "Chạy {{command}}",
       ranFailed: "Đã chạy {{command}}, mã thoát {{code}}",
+      skip: "Bỏ qua",
+      skipLabel: "Bỏ qua {{commands}}",
+      skipTitle: "Bỏ qua {{commands}}?",
+      skipReason: "Lý do (không bắt buộc)",
+      skipToast: "Đã bỏ qua trên mọi thiết bị · đã báo chat",
+      skipFailed: "Không bỏ qua được",
+      unsaid: "Tác nhân không nói lệnh này làm gì",
+      runsOn: "Chạy trên {{host}}",
+      needsPassword: "cần mật khẩu của bạn",
+      showCommand: "Hiện lệnh",
+      hideCommand: "Ẩn lệnh",
+      older: "Cũ hơn ({{total}})",
+      daysOld: "{{total}} ngày trước",
+      more: "+{{total}} lệnh nữa",
       waitingPill: "Đang chờ bạn: {{commands}}",
       waitingTitle: "Đang chờ bạn",
     },
@@ -3531,7 +3669,10 @@ export const vi: TranslationResources = {
       more_other: "Còn {{count}} đang chờ",
       openChat: "Mở chat ›",
       send: "Gửi",
+      notConnected: "Chưa kết nối. Chưa gửi gì cả, hãy thử lại.",
     },
+    loading: "Đang tải các chat của bạn…",
+    hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu chat ở đó.",
   },
   subagents: {
     parent: {
@@ -3680,6 +3821,10 @@ export const vi: TranslationResources = {
     sentByAnotherAgent: "Gửi bởi agent khác",
     showMore: "Xem thêm",
     showLess: "Thu gọn",
+    messages: {
+      one: "{{count}} tin nhắn",
+      other: "{{count}} tin nhắn",
+    },
   },
   toolCallGroup: {
     thought: "Suy nghĩ",
@@ -3708,6 +3853,12 @@ export const vi: TranslationResources = {
       other: "đã gọi Paseo {{count}} lần",
     },
     and: "và",
+    state: {
+      running: "Đang chạy",
+      completed: "Xong",
+      failed: "Lỗi",
+      canceled: "Đã dừng",
+    },
   },
   renameModal: {
     rename: "Đổi tên",
@@ -3846,6 +3997,8 @@ export const vi: TranslationResources = {
     hide: "Ẩn",
     thisChat: "chat này",
     closeTopic: "Đóng chủ đề",
+    topicClosed: "Đã đóng chủ đề",
+    undoClose: "Hoàn tác",
     newTopic: "Chủ đề mới",
     meta: {
       new: "Chủ đề mới sẽ hỏi một bản sao của {{chat}}. Bản sao chỉ đọc, không thay đổi gì.",
@@ -4119,6 +4272,7 @@ export const vi: TranslationResources = {
     thisChat: "Chat này",
     workspace: "Workspace",
     tabsAndTools: "Tab và công cụ",
+    find: "Tìm trong chat này",
   },
   hiddenChats: {
     hide: "Ẩn khỏi agent",
@@ -4137,6 +4291,8 @@ export const vi: TranslationResources = {
     newChatSwitch: "Ẩn khỏi agent",
     newChatSwitchHint: "Agent không thể liệt kê, đọc hay nhắn cho nó.",
     draftsFailed: "Không thêm được các tin nhắn đang chờ vào chat này: {{message}}",
+    relayedBy: "Gửi bởi chat ẩn {{name}} của bạn",
+    relayedByUnknown: "Gửi bởi một chat ẩn",
   },
   spend: {
     title: "Chi phí",
@@ -4411,6 +4567,7 @@ export const vi: TranslationResources = {
         local: "Cục bộ",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Giống chế độ giọng nói",
       },
       voice: "Giọng",
@@ -4504,6 +4661,17 @@ export const vi: TranslationResources = {
         missingKey: "Thiếu API key",
         baseUrl: "Base URL",
         baseUrlHint: "Dành cho server tương thích OpenAI. Để trống để dùng OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral nghe bạn trên đám mây, bằng tiếng Anh hoặc tiếng Việt. Nếu nó lỗi hoặc trả lời quá chậm, model cục bộ sẽ nghe lượt đó thay. Các từ cần chờ thêm đặt trong config.json, mục keyterms.",
+        sttMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, model cục bộ sẽ nghe.",
+        ttsHint:
+          "Mistral Voxtral đọc từ đám mây. Một giọng đọc mọi ngôn ngữ. Nếu nó lỗi hoặc trả lời quá chậm, giọng cục bộ sẽ đọc thay.",
+        ttsMissingKeyHint:
+          "Đặt MISTRAL_VIBE_API_KEY trong môi trường của máy chủ. Trước khi đặt, giọng cục bộ sẽ đọc.",
       },
       elevenlabs: {
         hint: "ElevenLabs đọc API key từ ELEVENLABS_API_KEY, hoặc OPENROUTER_API_KEY để kết nối qua OpenRouter, trong môi trường của máy chủ. Nếu không kết nối được ElevenLabs, giọng cục bộ sẽ đọc thay.",
@@ -5069,6 +5237,7 @@ export const vi: TranslationResources = {
         moveTabRight: "Chuyển tab sang phải",
         moveTabUp: "Chuyển tab lên trên",
         moveTabDown: "Chuyển tab xuống dưới",
+        toggleMaximizePane: "Phóng to hoặc thu nhỏ khung",
         closePane: "Đóng khung",
         newTerminal: "Terminal mới",
         searchFiles: "Tìm tệp",
@@ -5505,6 +5674,12 @@ export const vi: TranslationResources = {
           errorMessage: "Không gỡ được máy chủ",
           localErrorMessage: "Không gỡ được kết nối localhost",
         },
+        leave: {
+          title: "Rời máy chủ",
+          hint: "Thu hồi quyền truy cập của thiết bị này và xóa các kết nối đã lưu",
+          confirmMessage:
+            "Rời {{name}}? Quyền truy cập của thiết bị này sẽ bị thu hồi và các kết nối đã lưu sẽ bị xóa.",
+        },
       },
     },
     providers: {
@@ -5533,6 +5708,47 @@ export const vi: TranslationResources = {
       loading: "Đang tải...",
       addErrorTitle: "Không thêm được provider",
       updateErrorTitle: "Không cập nhật được provider",
+      instance: {
+        saveField: "Lưu {{label}}",
+        clear: "Xóa",
+        clearField: "Xóa {{label}}",
+        secretSaved: "Đã lưu",
+        notSet: "Chưa đặt",
+        settings: "Cài đặt",
+        name: "Tên",
+        description: "Mô tả",
+        optional: "Không bắt buộc",
+        namePlaceholder: "vd: {{baseLabel}} (Công việc)",
+        defaultMode: "Mặc định",
+        managedMode: "Paseo quản lý",
+        customMode: "Tùy chỉnh",
+        managedHint: "Paseo quản lý thư mục này và xóa nó cùng với provider.",
+        folderPath: "Đường dẫn thư mục",
+        copyField: "Sao chép {{label}}",
+        customHint: "Các thư mục nằm ngoài thư mục do Paseo quản lý sẽ được giữ lại.",
+        removeDirectory:
+          "Xóa provider, các khóa đã lưu và mọi thư mục Paseo quản lý cho nó. Các thư mục khác được giữ lại.",
+        signInTitle: "Đăng nhập từ terminal",
+        command: "lệnh",
+        copySignInCommand: "Sao chép lệnh đăng nhập",
+        duplicate: "Nhân bản",
+        duplicateHint: "Thêm một bản sao có cài đặt và đăng nhập riêng",
+        duplicateProvider: "Nhân bản provider",
+        base: "Provider",
+        create: "Tạo",
+        advanced: "Nâng cao",
+        advancedHint: "Đọc từ config.json",
+        launchCommand: "Lệnh khởi chạy",
+        defaultValue: "Mặc định",
+        environment: "Biến môi trường",
+        none: "Không có",
+        copyLabel: "Tạo bản sao",
+        secretRequiredTitle: "Cần {{field}}",
+        secretRequiredDescription: "Nhập {{field}} trong phần Cài đặt bên dưới để hoàn tất.",
+        removeHintWithoutFolder: "Xóa provider và các khóa đã lưu",
+        removeMessageWithoutFolder:
+          "Provider và các khóa đã lưu của nó sẽ bị xóa. Không thể hoàn tác.",
+      },
       actions: {
         menu: "Thao tác cho {{name}}",
         remove: "Gỡ provider",

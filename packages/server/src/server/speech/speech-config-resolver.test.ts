@@ -441,6 +441,90 @@ describe("resolveSpeechConfig with ElevenLabs Scribe speech-to-text", () => {
   });
 });
 
+describe("resolveSpeechConfig with Mistral Voxtral speech-to-text", () => {
+  const voxtralOn = {
+    features: {
+      voiceMode: { enabled: true, stt: { provider: "mistral", keyterms: ["Throwback32"] } },
+    },
+  };
+
+  test("selects Voxtral for voice and dictation, keeps the local model, and adds the site's keyterms", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: { MISTRAL_VIBE_API_KEY: "mistral-key" } as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(voxtralOn),
+    });
+
+    const voice = result.speech.mistralStt?.voice;
+    expect(voice).toMatchObject({
+      apiKey: "mistral-key",
+      baseUrl: "wss://api.mistral.ai",
+      model: "voxtral-mini-transcribe-realtime-3-1",
+    });
+    expect(voice?.keyterms).toEqual(expect.arrayContaining(["over", "Throwback32"]));
+    expect(result.speech.mistralStt?.dictation).toEqual(voice);
+    expect(result.speech.local?.models.voiceStt).toBeDefined();
+  });
+
+  test("has no Voxtral config without the Mistral key", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: {} as NodeJS.ProcessEnv,
+      persisted: PersistedConfigSchema.parse(voxtralOn),
+    });
+
+    expect(result.speech.providers.voiceStt.provider).toBe("mistral");
+    expect(result.speech.mistralStt).toBeUndefined();
+    expect(result.speech.local).toBeDefined();
+  });
+});
+
+describe("resolveSpeechConfig with Mistral Voxtral read-back", () => {
+  const persisted = (voice?: string) =>
+    PersistedConfigSchema.parse({
+      features: {
+        voiceMode: {
+          enabled: true,
+          tts: { provider: "mistral", ...(voice ? { voice } : {}) },
+        },
+      },
+    });
+  const env = { MISTRAL_VIBE_API_KEY: "mistral-key" } as NodeJS.ProcessEnv;
+
+  test("speaks as Rob unless a voice is saved, and keeps the local voice for the fallback", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env,
+      persisted: persisted(),
+    });
+
+    expect(result.speech.mistralTts).toMatchObject({
+      apiKey: "mistral-key",
+      voiceId: "voice_485",
+      model: "voxtral-mini-tts-3-1",
+      baseUrl: "https://api.mistral.ai/v1/",
+    });
+    expect(result.speech.local?.models.voiceTts).toBeDefined();
+    const saved = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env,
+      persisted: persisted("voice_3144"),
+    });
+    expect(saved.speech.mistralTts?.voiceId).toBe("voice_3144");
+  });
+
+  test("has no Voxtral voice config without the Mistral key", () => {
+    const result = resolveSpeechConfig({
+      paseoHome: "/tmp/paseo-home",
+      env: {},
+      persisted: persisted(),
+    });
+
+    expect(result.speech.providers.voiceTts.provider).toBe("mistral");
+    expect(result.speech.mistralTts).toBeUndefined();
+  });
+});
+
 describe("resolveSpeechConfig with dictation following voice mode", () => {
   const resolve = (config: unknown, env: Record<string, string> = {}) =>
     resolveSpeechConfig({

@@ -27,9 +27,9 @@ can move between Explorer and main panes.
 Keep panel implementations independent of either shell. `WorkspacePanelHost` owns mounting and
 retention. The shared Explorer owns its tab rail; `ExplorerFrame` reads `trailing.placement`,
 `trailing.width`, `trailing.minWidth`, and `trailing.containerWidth` directly from `ShellLayout`
-(`useTrailingRegionLayout`) and owns visibility, activity, and close-gesture lifetime. Platform
-adapters own drag handles and inset padding, with `ResizableDockFrame` restricting Reanimated
-widths to active handle drags.
+(`useTrailingRegionLayout`) and owns visibility, activity, close-gesture lifetime, and inset
+padding. `ResizableDockFrame` draws the divider and the drag handle, and applies a Reanimated width
+only while the handle is dragged.
 The host keeps three recently used tabs plus modified tabs; unmodified tabs beyond that budget
 can remount. Native retained content stays live, while web chat uses its existing deferred Freeze.
 Background workspaces retained in the workspace deck sit inside `ShellLayoutFreezeBoundary`, so
@@ -92,9 +92,9 @@ dismisses the sheets above it, since the tab would sit under them. The stack is 
 
 Both kinds render the same `SheetPane` (`packages/app/src/screens/workspace/sheet-pane/`): the
 header (icon, title, Back when there is a list to return to, Open as tab, Close), the pane, its
-bottom inset, and its focus. Only the container differs, a workspace sheet in `sheet-tabs.tsx` or a
-menu page in `sheet-pane/page.tsx`, so a fix to what a sheet shows lands in one place. The
-container owns Android Back; the pane never subscribes to it.
+bottom inset, and its focus. Only the container differs, a workspace sheet in
+`workspace-sheets.tsx` or a menu page in `sheet-pane/page.tsx`, so a fix to what a sheet shows lands
+in one place. The container owns Android Back; the pane never subscribes to it.
 
 Sheets are modal and cover both compact sidebars as well as the workspace. The header drags the
 sheet through `SheetDragArea`, because the panel scrolls on its own and content panning would fight
@@ -152,6 +152,12 @@ between compatible panes, but the dock cannot be split or maximized. Selecting a
 does not change workspace focus. Web dragging shares the workspace drag scope; compact layouts
 accept only reordering inside the source pane.
 
+A dock builds its content the first time that workspace's Explorer is on screen and keeps it through
+later hides, so work that has to run while Explorer is closed belongs to the workspace screen, not a
+panel. The frame reads visibility for its own workspace from the layout store, because
+`trailing.placement` follows the route and can still describe the previous workspace during a switch.
+The compact overlay on web builds eagerly so a swipe has content to reveal.
+
 Cmd+E shows or hides Explorer without changing its selected view. All layouts use the same
 workspace tabs, launcher, and panel host. Below 600 points the shell is the swipeable Explorer
 overlay; at 600 points and above it reserves width beside the workspace. Native docking keeps its
@@ -171,8 +177,8 @@ keeps Explorer underneath and closing the sheet uncovers it. Semantic navigation
 actual destination before revealing it, including deduplicated targets.
 
 Compact overlay selection and saved dock visibility are independent. Folding changes geometry,
-not either mode’s visibility intent. Native workspace retention remains one workspace; web retains
-up to ten with its existing inactive TTL.
+not either mode’s visibility intent. Phones keep the open workspace and the last one built, the iPad
+one more, and web up to ten, all with the same inactive TTL. Low memory drops the ones not open.
 
 PR discovery belongs to the active workspace: split layouts discover while active, and other
 layouts discover while Explorer is active. The rail requests summary status; selected visible PR

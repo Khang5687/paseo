@@ -88,6 +88,8 @@ export class FakeOmp implements OmpRuntime {
   private readonly command: [string, ...string[]];
   private readonly queuedCommands: OmpRpcSlashCommand[][] = [];
   private readonly queuedSessionSetups: Array<(session: FakeOmpSession) => void> = [];
+  private sessionSetup: ((session: FakeOmpSession, input: OmpStartSessionInput) => void) | null =
+    null;
   private readonly removedModels = new Set<string>();
   private readonly sessionFileModels = new Map<string, string>();
   private nextStartError: Error | null = null;
@@ -112,20 +114,7 @@ export class FakeOmp implements OmpRuntime {
     });
     this.recordedLaunches.push(launch);
     this.recordedSystemPrompts.push(input.systemPrompt?.trim() || undefined);
-    // OMP refuses `--session` for a file it never wrote.
-    if (launch.session && !existsSync(launch.session)) {
-      throw new Error(`Session "${launch.session}" not found.`);
-    }
-    if (launch.model && this.removedModels.has(launch.model)) {
-      throw new Error(`Model "${launch.model}" not found`);
-    }
-    // A headless OMP restores the model recorded in the session file and exits when it is gone.
-    const recordedModel = launch.session ? this.sessionFileModels.get(launch.session) : undefined;
-    if (!launch.model && recordedModel && this.removedModels.has(recordedModel)) {
-      throw new Error(
-        `OMP RPC process exited with code 1: Could not restore model ${recordedModel}`,
-      );
-    }
+    this.refuseUnknownSessionOrModel(launch);
     const sessionId =
       (launch.session ? this.sessionIdsByFile.get(launch.session) : undefined) ??
       `omp-session-${++this.nextSessionId}`;
@@ -146,8 +135,26 @@ export class FakeOmp implements OmpRuntime {
     }
     this.queuedSubagentSubscriptionErrors.clear();
     this.queuedSessionSetups.shift()?.(session);
+    this.sessionSetup?.(session, input);
     this.sessions.push(session);
     return session;
+  }
+
+  private refuseUnknownSessionOrModel(launch: ReturnType<typeof buildOmpLaunch>): void {
+    // OMP refuses `--session` for a file it never wrote.
+    if (launch.session && !existsSync(launch.session)) {
+      throw new Error(`Session "${launch.session}" not found.`);
+    }
+    if (launch.model && this.removedModels.has(launch.model)) {
+      throw new Error(`Model "${launch.model}" not found`);
+    }
+    // A headless OMP restores the model recorded in the session file and exits when it is gone.
+    const recordedModel = launch.session ? this.sessionFileModels.get(launch.session) : undefined;
+    if (!launch.model && recordedModel && this.removedModels.has(recordedModel)) {
+      throw new Error(
+        `OMP RPC process exited with code 1: Could not restore model ${recordedModel}`,
+      );
+    }
   }
 
   queueCommands(commands: OmpRpcSlashCommand[]): void {
@@ -156,6 +163,10 @@ export class FakeOmp implements OmpRuntime {
 
   queueSessionSetup(setup: (session: FakeOmpSession) => void): void {
     this.queuedSessionSetups.push(setup);
+  }
+
+  setSessionSetup(setup: (session: FakeOmpSession, input: OmpStartSessionInput) => void): void {
+    this.sessionSetup = setup;
   }
 
   // OMP refuses to launch with, or switch to, a model it no longer knows.
@@ -241,6 +252,8 @@ export class FakeOmpSession implements OmpRuntimeSession {
   readonly handoffRequests: Array<{ customInstructions?: string }> = [];
   readonly steerRequests: Array<{ message: string; imageCount: number }> = [];
   steerError: Error | null = null;
+  /** Holds OMP's answer to a steer, as when it first prepares the message's photo. */
+  steerAnswer: Promise<void> | null = null;
   readonly hostToolSetRequests: OmpRpcHostToolDefinition[][] = [];
   readonly hostToolResults: OmpRpcHostToolResult[] = [];
   readonly hostToolUpdates: OmpRpcHostToolUpdate[] = [];
@@ -613,6 +626,7 @@ export class FakeOmpSession implements OmpRuntimeSession {
     images?: Array<{ type: "image"; data: string; mimeType: string }>,
   ): Promise<void> {
     this.steerRequests.push({ message, imageCount: images?.length ?? 0 });
+    await this.steerAnswer;
     if (this.steerError) throw this.steerError;
   }
 

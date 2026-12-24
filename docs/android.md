@@ -66,6 +66,10 @@ Gradle auto-fetches the platform/build-tools it needs once licenses are accepted
 
 ## Local build + install
 
+The fork's own APK ("Paseo Debug" from fork `main`) comes from `node scripts/fork-android-apk.mjs`, which
+skips Gradle when only JavaScript changed. See
+[JavaScript-only builds](fork-updates.md#javascript-only-builds).
+
 The `react-native-svg@15.15.4` patch prevents header fades retaining their old painted size after
 rotation. Rebuild native Android after changing it; Metro reloads cannot update this code. Keep the
 resize hunks until upstream invalidates descendant geometry on canvas resize. Its instrumentation

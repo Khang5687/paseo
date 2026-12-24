@@ -14,6 +14,7 @@ import Pencil from "lucide-react-native/icons/pencil";
 import Pin from "lucide-react-native/icons/pin";
 import PinOff from "lucide-react-native/icons/pin-off";
 import Settings from "lucide-react-native/icons/settings";
+import Search from "lucide-react-native/icons/search";
 import Tag from "lucide-react-native/icons/tag";
 import {
   DropdownMenuItem,
@@ -23,6 +24,7 @@ import {
   type ActionStatus,
 } from "@/components/ui/dropdown-menu";
 import { Shortcut } from "@/components/ui/shortcut";
+import { openChatFind } from "@/agent-stream/chat-find/request";
 import { useHiddenChatToggle } from "@/hidden-chats/use-hidden-chat";
 import { useCopyAgentId } from "@/hooks/use-copy-agent-id";
 import { resolveAgentTaskUrl } from "@/screens/workspace/agent-task-link";
@@ -31,6 +33,8 @@ import {
   useChatSpendMenuSupported,
   type SpendMenuChat,
 } from "@/spend/chat-spend-menu-items";
+import { SideTopicsMenuItem } from "@/side-topics/menu-item";
+import { useHostSupportsSideTopics } from "@/side-topics/store";
 import { useSessionStore } from "@/stores/session-store";
 import type { Theme } from "@/styles/theme";
 import type { ShortcutKey } from "@/utils/format-shortcut";
@@ -41,6 +45,7 @@ import { layoutChatMenu, type ChatMenuGroupId, type ChatMenuItemId } from "./lay
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 const ThemedExternalLink = withUnistyles(ExternalLink);
+const ThemedSearch = withUnistyles(Search);
 const ThemedCircleCheck = withUnistyles(CircleCheck);
 const ThemedCircle = withUnistyles(Circle);
 const ThemedPin = withUnistyles(Pin);
@@ -56,6 +61,7 @@ const ThemedImport = withUnistyles(ImportIcon);
 const ThemedSettings = withUnistyles(Settings);
 const ICONS = {
   openTask: <ThemedExternalLink size={16} uniProps={mutedColorMapping} />,
+  find: <ThemedSearch size={16} uniProps={mutedColorMapping} />,
   markRead: <ThemedCircleCheck size={16} uniProps={mutedColorMapping} />,
   markUnread: <ThemedCircle size={16} uniProps={mutedColorMapping} />,
   pin: <ThemedPin size={16} uniProps={mutedColorMapping} />,
@@ -84,7 +90,10 @@ export interface ChatMenuArchive {
 }
 
 export interface ChatMenuItemsProps {
-  /** Null leaves out the rows that need one agent: Pause, Open task, Rename, Copy agent ID, Hide. */
+  /**
+   * Null leaves out the rows that need one agent: Pause, By the way, Open task, Find, Rename, Copy agent
+   * ID, Hide.
+   */
   chat: ChatMenuChat | null;
   /** What Hide from agents' confirm calls the chat; its title when absent. */
   chatName?: string | null;
@@ -121,6 +130,7 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   const { t } = useTranslation();
   const { chat, testID } = props;
   const pauseSupported = useChatSpendMenuSupported(chat);
+  const sideTopicsSupported = useHostSupportsSideTopics(chat?.serverId);
   const taskUrl = useSessionStore((state) =>
     chat
       ? resolveAgentTaskUrl(state.sessions[chat.serverId]?.agents.get(chat.agentId)?.labels)
@@ -138,6 +148,9 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   const handleOpenTask = useCallback(() => {
     if (taskUrl) void openExternalUrl(taskUrl).catch(console.error);
   }, [taskUrl]);
+  const handleFind = useCallback(() => {
+    if (chat) openChatFind(chat);
+  }, [chat]);
   const archiveTrailing = useMemo(
     () =>
       props.archive?.shortcutKeys ? <Shortcut chord={props.archive.shortcutKeys} /> : undefined,
@@ -146,7 +159,9 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
 
   const offered: Record<ChatMenuItemId, boolean> = {
     pause: pauseSupported,
+    sideTopics: sideTopicsSupported,
     openTask: taskUrl !== null,
+    find: chat !== null,
     markRead: Boolean(props.onMarkAsRead || props.onMarkAsUnread),
     pin: Boolean(props.pin),
     labels: Boolean(props.labels),
@@ -172,6 +187,14 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   const { pin, archive, copyPath, openInFileManager, importSession } = props;
   const renderRow: Record<ChatMenuItemId, () => ReactNode> = {
     pause: () => (chat ? <ChatSpendMenuItems chat={chat} testID={testID} /> : null),
+    sideTopics: () =>
+      chat ? (
+        <SideTopicsMenuItem
+          serverId={chat.serverId}
+          agentId={chat.agentId}
+          testID={testID("by-the-way")}
+        />
+      ) : null,
     openTask: () => (
       <DropdownMenuItem
         testID={testID("open-task")}
@@ -179,6 +202,11 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
         onSelect={handleOpenTask}
       >
         {t("workspace.header.actions.openTask")}
+      </DropdownMenuItem>
+    ),
+    find: () => (
+      <DropdownMenuItem testID={testID("find")} leading={ICONS.find} onSelect={handleFind}>
+        {t("chatMenu.find")}
       </DropdownMenuItem>
     ),
     markRead: () => (

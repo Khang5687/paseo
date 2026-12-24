@@ -3,17 +3,8 @@ import { useTranslation } from "react-i18next";
 import type { ViewStyle } from "react-native";
 import invariant from "tiny-invariant";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
-import {
-  ContextMenu,
-  ContextMenuContent,
-  ContextMenuItem,
-  ContextMenuSeparator,
-  ContextMenuTrigger,
-} from "@/components/ui/context-menu";
-import { useToast } from "@/contexts/toast-context";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { InlineReviewAddButton, InlineReviewThread } from "@/review";
-import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import { useWorkspaceScreenModelIfAny } from "@/workspace/context";
 import { DocumentFileHeader } from "./document-file-header";
@@ -35,6 +26,8 @@ import {
   captureScrollAnchor,
   FILE_HEADER_HEIGHT,
   resolveRelayoutScrollTop,
+  resolveScrollTarget,
+  type DiffScrollTarget,
 } from "./model";
 import { paintWebFileHeader, paintWebViewport } from "./paint.web";
 import {
@@ -44,6 +37,7 @@ import {
   type LineAtPosition,
   type WordAtPosition,
 } from "./pointer-gesture";
+import { DiffSourceContextMenu, useCopySourceText } from "./source-context-menu";
 import {
   createMeasuredAdvances,
   createAdditiveAdvances,
@@ -63,6 +57,7 @@ import type {
   DiffTypography,
   TextMeasurer,
 } from "./types";
+import { useDiffFocusRequest } from "./use-focus-request";
 import { wordRangeAtOffset } from "./word-boundaries";
 
 const DEFAULT_MONO_STACK = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
@@ -94,7 +89,6 @@ function emptyStickyHeaderCanvasSlot(): StickyHeaderCanvasSlot {
 
 export function DiffSurface(props: DiffSurfaceProps) {
   const { t } = useTranslation();
-  const toast = useToast();
   const screenModel = useWorkspaceScreenModelIfAny();
   // Outside a workspace screen (a chat open on the control board) the surface keeps its own.
   const [ownCache] = useState(() => (screenModel ? null : createDiffDocumentWorkspaceCache()));
@@ -110,9 +104,8 @@ export function DiffSurface(props: DiffSurfaceProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const modelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
   const previousModelRef = useRef<ReturnType<typeof buildDiffDocumentModel> | null>(null);
-  const consumedFocusRef = useRef<string | null>(null);
   const scrollTopRef = useRef(readInitialVerticalOffset(props.scrollStateRef));
-  const pendingScrollRestoreRef = useRef<number | null>(
+  const scrollTargetRef = useRef<DiffScrollTarget | null>(
     readPendingVerticalRestore(props.scrollStateRef),
   );
   const horizontalOffsetsRef = useRef(readInitialHorizontalOffsets(props.scrollStateRef));
@@ -215,6 +208,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       palette: props.palette,
       reviewActions,
       labels: {
+        arriving: t("common.loading"),
         binary: t("workspace.git.diff.binaryFile"),
         tooLarge: t("workspace.git.diff.tooLarge"),
       },
@@ -466,21 +460,26 @@ export function DiffSurface(props: DiffSurfaceProps) {
   useLayoutEffect(() => {
     const previous = previousModelRef.current;
     const scroll = scrollRef.current;
-    const pendingRestore = pendingScrollRestoreRef.current;
-    if (pendingRestore !== null && scroll && model.height > 0 && viewport.width > 0) {
-      const target = Math.min(
-        pendingRestore,
+    const target =
+      scrollTargetRef.current && model.height > 0 && viewport.width > 0
+        ? resolveScrollTarget(model, scrollTargetRef.current)
+        : null;
+    if (target && scroll) {
+      scroll.scrollTop = Math.min(
+        target.scrollTop,
         maxDiffScrollTop(model.height, viewport.height, contentInsetBottom),
       );
-      scroll.scrollTop = target;
       scrollTopRef.current = scroll.scrollTop;
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = scroll.scrollTop;
-      pendingScrollRestoreRef.current = null;
+      if (target.isSettled) scrollTargetRef.current = null;
     } else if (previous && scroll && previous !== model) {
       const nextScrollTop = resolveRelayoutScrollTop(previous, model, scroll.scrollTop);
       scrollTopRef.current = nextScrollTop;
       scroll.scrollTop = nextScrollTop;
-      if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = nextScrollTop;
+      // A saved offset still waiting for its files must outlive this view.
+      if (externalScrollStateRef && !scrollTargetRef.current) {
+        externalScrollStateRef.current.verticalOffset = nextScrollTop;
+      }
     }
     previousModelRef.current = model;
   }, [contentInsetBottom, externalScrollStateRef, model, viewport.height, viewport.width]);
@@ -527,32 +526,33 @@ export function DiffSurface(props: DiffSurfaceProps) {
     },
     [],
   );
-  const mode = props.mode;
-  const collapsedFilePaths = props.collapsedFilePaths;
-  const onToggleFile = props.onToggleFile;
-  useEffect(() => {
-    if (mode.kind !== "working") return;
-    const focusPath = mode.focusPath;
-    if (!focusPath) return;
-    const requestKey = `${mode.focusRequestId ?? "initial"}:${focusPath}`;
-    if (consumedFocusRef.current === requestKey) return;
-    if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
-    const file = model.files.find((entry) => entry.path === focusPath);
-    if (file && scrollRef.current) {
-      pendingScrollRestoreRef.current = null;
+  const isArriving = props.files.some((file) => file.isArriving);
+  const scrollToFile = useCallback(
+    (file: DiffFileSection) => {
+      if (!scrollRef.current) return false;
+      scrollTargetRef.current = isArriving ? { path: file.path } : null;
       scrollRef.current.scrollTop = file.top;
       scrollTopRef.current = scrollRef.current.scrollTop;
       if (externalScrollStateRef) {
         externalScrollStateRef.current.verticalOffset = scrollRef.current.scrollTop;
       }
-      consumedFocusRef.current = requestKey;
-      mode.onFocusConsumed?.(requestKey);
-    }
-  }, [collapsedFilePaths, externalScrollStateRef, mode, model.files, onToggleFile]);
+      return true;
+    },
+    [externalScrollStateRef, isArriving],
+  );
+  useDiffFocusRequest({
+    mode: props.mode,
+    files: model.files,
+    collapsedFilePaths: props.collapsedFilePaths,
+    onToggleFile: props.onToggleFile,
+    scrollToFile,
+  });
 
   const handleVerticalScroll = useCallback(
     (scrollElement: HTMLDivElement) => {
       const scrollTop = scrollElement.scrollTop;
+      const isReaderScrolling = Math.abs(scrollTop - scrollTopRef.current) > 1;
+      if (isReaderScrolling) scrollTargetRef.current = null;
       scrollTopRef.current = scrollTop;
       if (externalScrollStateRef) externalScrollStateRef.current.verticalOffset = scrollTop;
       const clearedActiveHeader = activeHeaderPathRef.current !== null;
@@ -889,14 +889,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     },
     [pointHitAt],
   );
-  const writeSourceText = useCallback(
-    (text: string) => {
-      void copyToClipboard(text)
-        .then(() => toast.copied(t("common.states.copied")))
-        .catch(() => toast.error(t("common.errors.unableToCopy")));
-    },
-    [t, toast],
-  );
+  const writeSourceText = useCopySourceText();
   const copySelectedSource = useCallback(() => {
     const currentModel = modelRef.current;
     const selection = selectionRef.current;
@@ -1053,31 +1046,15 @@ export function DiffSurface(props: DiffSurfaceProps) {
   );
 
   return (
-    <ContextMenu>
-      <ContextMenuTrigger contextOnly style={CONTEXT_TRIGGER_STYLE}>
-        {surface}
-      </ContextMenuTrigger>
-      <ContextMenuContent align="start" minWidth={180} testID="diff-source-context-menu">
-        <ContextMenuItem
-          disabled={!hasSelection}
-          onSelect={copySelectedSource}
-          testID="diff-source-copy-selection"
-        >
-          {t("common.actions.copy")}
-        </ContextMenuItem>
-        <ContextMenuItem
-          disabled={!contextHit}
-          onSelect={copyContextLine}
-          testID="diff-source-copy-line"
-        >
-          {t("common.actions.copyLine")}
-        </ContextMenuItem>
-        <ContextMenuSeparator />
-        <ContextMenuItem onSelect={selectAll} testID="diff-source-select-all">
-          {t("common.actions.selectAll")}
-        </ContextMenuItem>
-      </ContextMenuContent>
-    </ContextMenu>
+    <DiffSourceContextMenu
+      canCopy={hasSelection}
+      canCopyLine={contextHit !== null}
+      onCopy={copySelectedSource}
+      onCopyLine={copyContextLine}
+      onSelectAll={selectAll}
+    >
+      {surface}
+    </DiffSourceContextMenu>
   );
 }
 
@@ -1243,7 +1220,6 @@ const ROOT_STYLE: React.CSSProperties = {
   minHeight: 0,
   overflow: "hidden",
 };
-const CONTEXT_TRIGGER_STYLE: ViewStyle = { flex: 1, minHeight: 0 };
 const SCROLL_STYLE: React.CSSProperties = {
   position: "absolute",
   inset: 0,
@@ -1258,9 +1234,11 @@ function readInitialVerticalOffset(scrollStateRef?: { current: DiffScrollState }
   return scrollStateRef?.current.verticalOffset ?? 0;
 }
 
-function readPendingVerticalRestore(scrollStateRef?: { current: DiffScrollState }): number | null {
+function readPendingVerticalRestore(scrollStateRef?: {
+  current: DiffScrollState;
+}): DiffScrollTarget | null {
   const offset = scrollStateRef?.current.verticalOffset ?? 0;
-  return offset > 0 ? offset : null;
+  return offset > 0 ? { offset } : null;
 }
 
 function readInitialHorizontalOffsets(scrollStateRef?: {

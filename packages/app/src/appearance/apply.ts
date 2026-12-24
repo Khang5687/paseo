@@ -1,5 +1,9 @@
 import { UnistylesRuntime } from "react-native-unistyles";
-import { resolveSyntaxColors, type SyntaxThemeId } from "@getpaseo/highlight/themes";
+import {
+  resolveSyntaxColors,
+  type SyntaxColors,
+  type SyntaxThemeId,
+} from "@getpaseo/highlight/themes";
 import {
   COMFORT_CONTENT_LINE_RATIO,
   CONTENT_LINE_RATIO,
@@ -12,6 +16,7 @@ import {
   themeContentMaxWidth,
   type Theme,
 } from "@/styles/theme";
+import { readableInk } from "@/utils/color";
 import { applyRootUiFont } from "./apply-root-font";
 
 const ALL_THEME_KEYS = Object.keys(REGISTERED_THEMES) as (keyof typeof REGISTERED_THEMES)[];
@@ -41,6 +46,26 @@ export function resolveDotColorTokens(dotColors: DotColors, scheme: "light" | "d
     statusDotDanger: pick("failed"),
     statusDotNewChat: pick("newChat"),
   };
+}
+
+/** The WCAG floor for text of normal size. */
+const COMMENT_CONTRAST = 4.5;
+
+/**
+ * The chosen palette, with its comments lifted until they read on this theme's code box. Palettes
+ * grey their comments out against their own background, which is darker or lighter than ours.
+ */
+export function resolveThemeSyntax(
+  syntaxTheme: SyntaxThemeId,
+  theme: {
+    colorScheme: Theme["colorScheme"];
+    colors: Pick<Theme["colors"], "surface2" | "foreground">;
+  },
+): SyntaxColors {
+  const palette = resolveSyntaxColors(syntaxTheme, theme.colorScheme);
+  const { surface2, foreground } = theme.colors;
+  const lift = (ink: string) => readableInk(surface2, ink, foreground, COMMENT_CONTRAST);
+  return { ...palette, comment: lift(palette.comment), meta: lift(palette.meta) };
 }
 
 /**
@@ -117,7 +142,7 @@ export function applyAppearance(input: AppearanceInput): void {
           colors: {
             ...t.colors,
             ...resolveDotColorTokens(input.dotColors, "light"),
-            syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+            syntax: resolveThemeSyntax(input.syntaxTheme, t),
           },
         };
       }
@@ -132,7 +157,7 @@ export function applyAppearance(input: AppearanceInput): void {
         colors: {
           ...t.colors,
           ...resolveDotColorTokens(input.dotColors, "dark"),
-          syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+          syntax: resolveThemeSyntax(input.syntaxTheme, t),
         },
       };
     });

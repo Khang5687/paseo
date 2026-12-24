@@ -106,6 +106,12 @@ leave the chat on pre-rewind history while the new epoch streams.
 
 Initialization timeouts guard lack of catch-up progress, not the full multi-page sync. A successful page that queues the next `after` page refreshes the watchdog.
 
+A chat has one history request on the wire per direction. `fetchAgentTimelineOnce` is the only way
+the app asks: the same question joins the open request, and a different one waits for it. When the
+connection drops, the waiting ones fail with the open one, so a reconnect asks once instead of
+adding to a pile. The request may take `TIMELINE_FETCH_TIMEOUT_MS`. A shorter limit asked again for
+a page that was still on its way down a slow link, and the link then carried that page twice.
+
 Opening or resuming an agent fetches the latest available turns with a soft target of 40
 projected items. Backward pages and prompt-jump windows also include whole turns, including
 all currently available rows of an active run. There is no per-turn cap: a large run can
@@ -167,6 +173,22 @@ chat, because the timeline fetch is also what refreshes that row and the replica
 part of it. `behind`, or no entry, runs the bounded catch-up. The subscribe handler never loads an
 agent, so an agent the daemon has not loaded answers `behind` and resumes in that fetch. Hosts without `features.timelineFreshnessCheck` get no cursors and always fetch.
 
+A chat with no history, in memory or in a synchronous cache read, sends its `tail` fetch right after
+the subscribe request, without waiting for the response or for the rest of cache preparation. The
+daemon handles the two concurrently, so the fetch can read history before the subscription is
+attached, and a row appended in between reaches neither. After the response, the chat therefore
+reads once more, after the tail it applied. The chat does not wait on that read to be ready. The
+read waits until the chat is on screen and the frame showing the tail has painted, so it does not
+compete with list placement; a gap reported by a live row waits with it. A read that finds nothing
+new publishes and persists nothing. The early fetch also needs a subscribe request with no cursors:
+with cursors the daemon answers after it attaches, and the client drops live rows for a subscription
+it does not know yet. A cache that can only be read asynchronously does not count as empty: the chat
+waits for the read and resumes from what it finds.
+
+A chat whose history has never arrived still opens with its header and composer when the agent is
+known. An offline host or a failed first load is reported where the history would be, so the pane
+never claims the chat has no messages and the draft stays editable.
+
 Cached history remains readable during recovery. The chat shows Reconnecting to host while the host
 is offline and until a reconnected chat's check answers, so an unchanged chat never shows a second
 toast. Returning from background on a socket that stayed connected shows nothing until the check
@@ -186,15 +208,23 @@ set when a check or catch-up becomes owed while the turn is open, or when cached
 painted that were saved while one was, and it is saved with those messages in the replica. It
 carries the turn's start time. While it is set and the agent reads idle, the chat keeps showing that
 running turn, with its loader and elapsed timer unchanged, and there is no separate catching-up
-footer. The commit that brings the chat current clears it, in the same store write as the rows, so
-the final messages and the completed footer land together. A `current` answer is that commit with no
-rows. A check in flight keeps the hold, and `behind` keeps it until the fetched rows land. A failed
+footer. Working dots under an idle agent would claim work that is over, so after
+`SLOW_MESSAGES_DELAY_MS` a quiet "Loading the reply. Slow connection." line takes their place, and
+the Updating messages toast steps aside for it. The commit that brings the chat current clears it,
+in the same store write as the rows, so the final messages and the completed footer land together.
+A `current` answer is that commit with no rows. A check in flight keeps the hold, and `behind` keeps it until the fetched rows land. A failed
 catch-up clears it too, and the footer takes the true status. Losing the connection is not a failed
 catch-up: none can run or fail until the host returns, so the running footer stays beside
 "Reconnecting to host" and the check on reconnect resolves it. Releasing it offline would put a
 completed footer under messages known to be behind. Surfaces outside the timeline (the sidebar,
-tabs, the composer's stop and send controls) read the true status and never see this state. Live
-delivery needs no hold because `applyStreamEvent` commits queued rows before it applies turn
+tabs, the composer's stop and send controls) read the true status and never see this state.
+
+A message the app sent keeps its turn open until the host has it. Its canonical row is one proof.
+The agent row is the other, and arrives first on a slow link: a `lastUserMessageAt` newer than the
+one the row held at the send means the host took the prompt, so the row's own status counts from
+there on. Without it, a finished agent kept its working dots and Stop button until the history came.
+
+Live delivery needs no hold because `applyStreamEvent` commits queued rows before it applies turn
 liveness. Queued prompts are published as canonical `user_message` rows before `turn_started` and
 before the queue store removes them, and the client commits accepted prompt rows synchronously so
 the prompt enters the transcript and leaves the queue tray in one store write. When a foreground
@@ -272,14 +302,26 @@ owner wraps cached preparation, network catch-up, accepted timeline application,
 behind one interface. React supplies transport and projection operations without selecting a cache
 path or issuing a separate persistence notification.
 
-The viewed-timeline owner also owns how long a transcript stays in memory. An active agent's
-transcript stays resident while its chat is hidden, so switching back to it needs no fetch. An
-archived agent's transcript stays resident only while its chat is shown, for example when it is
+The viewed-timeline owner also owns how long a transcript stays in memory. A shown chat, a chat with a
+mounted panel (a background tab or a retained workspace), and a chat with an unacknowledged
+send keep theirs. Of the other active chats, the most recently shown keep theirs, up to
+`hiddenTimelineRetentionLimit` in [`resource-budget-tables.ts`](../packages/app/src/constants/resource-budget-tables.ts),
+so on desktop and browser switching back to one needs no fetch, and on iOS and Android it catches up
+from its cursor. A new owner over the same session, as after a connection switch, counts the
+transcripts already in memory against that limit, in the order the previous owner last showed them.
+The limit applies when the opened or shown chats change, before an unmounting panel has let go, so a
+chat can stay until the next change.
+
+An archived agent's transcript stays resident only while its chat is shown, for example when it is
 opened from History. When an agent is archived, or the active list drops it because its workspace
 was archived, the owner releases the transcript unless the chat is shown. It also releases the
-transcript when the chat stops being shown. A released chat leaves the opened chats. When it is
-shown again, it reads the replica cache and catches up again. A history page, live event, or cache
-read that arrives after the release is dropped.
+transcript when the chat stops being shown.
+
+A chat released for either reason leaves the opened chats. When it is shown again, it reads the
+replica cache and catches up again. A history page, live event, or cache read that arrives after the
+release is dropped. A chat panel registers itself with `useMountedAgentTimeline`, whether or not its
+history has arrived. `useAgentStreamTail` only reads, so a surface that renders a session transcript
+outside the chat panel needs both hooks, or the limit can empty it while hidden.
 
 The active-list reconciliation does not release transcripts itself. An archived agent's fresh
 history response can arrive before the active-list response that omits it, while the chat is
@@ -302,10 +344,11 @@ history. Code outside the owner does not distinguish cached and network timeline
 The first resume request is bounded. If it reports more newer history, fetch one latest complete-turn tail
 instead of replaying every missed page. Live gap recovery still pages forward until current.
 
-If the canonical window exceeds the cache item target, contains a discontiguous retained range, has a
-live head, or includes presentation data the cache cannot encode losslessly, persistence drops the
-range and keeps a display-only tail of complete available turns. The item target is soft;
-the byte budget still evicts entire cache rows. Never slice items while retaining the pre-slice range; that
+Persistence keeps the newest complete turns that reach the cache item target. The target is soft, so
+a tail page of whole turns above it is stored whole, with its range. If older items are left out, or
+the window contains a discontiguous retained range, has a live head, or includes presentation data
+the cache cannot encode losslessly, persistence drops the range and keeps a display-only tail. The
+byte budget still evicts entire cache rows. Never slice items while retaining the pre-slice range; that
 falsely certifies discarded source rows. A display-only row paints without granting synchronization
 authority, so the owner uses the ordinary bounded `tail` bootstrap.
 
@@ -327,11 +370,11 @@ The app chooses one delivery policy from `server_info.features.selectiveAgentTim
 - Selective daemons receive the chats the platform's live scope keeps (`TimelineLiveScope` in
   `viewed-timeline-sync.ts`):
   - Desktop and browser keep the chats this session has opened, plus any visible agent pane. A chat
-    enters that set the first time the user opens it and leaves when its tab closes or the session
-    ends, independently of mounted or retained React views: switching workspaces, evicting a
-    retained view, app backgrounding, and reconnect all preserve the demand. There is no
-    recent-agent limit. Hidden chats update the replica while their retained presentation stays
-    suspended until revealed.
+    enters that set the first time the user opens it and leaves when its tab closes, when its
+    transcript is [released](#client-replica-lifetime), or when the session ends. Switching
+    workspaces, evicting a retained view, app backgrounding, and reconnect do not by themselves
+    remove it. Hidden chats update the replica while their retained presentation stays suspended
+    until revealed.
   - iOS and Android keep only the chats on screen, and none while the app is not active. Each live
     update is decrypted, parsed and committed, which a phone pays for in battery for chats nobody
     sees. Showing a chat again catches up from its cached cursor like any reopen. Navigating away

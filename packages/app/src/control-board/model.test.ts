@@ -4,6 +4,7 @@ import {
   listNeedsYouChats,
   questionKey,
   type AnswerFor,
+  type NeedsYouChat,
   type NeedsYouSessionInput,
 } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
@@ -13,11 +14,15 @@ import {
   buildBoardQueue,
   countReadyToSend,
   formatElapsed,
+  formatElapsedMinutes,
   hideSentQuestions,
+  holdSendingAnswers,
   isChatFullyAnswered,
+  listBoardQuestions,
   listPicksToTake,
   listWorkingChats,
   nextChatKey,
+  type SentQuestions,
 } from "./model";
 
 function workspace(
@@ -114,6 +119,17 @@ function answers(entries: Record<string, Pick<AgentQuestionAnswer, "pick" | "tex
   };
 }
 
+/** What a SEND to these questions leaves behind. */
+function sentFrom(chats: readonly NeedsYouChat[], keys: readonly string[]): SentQuestions {
+  return new Map(
+    chats.flatMap((chat) =>
+      listBoardQuestions(chat)
+        .filter(({ key }) => keys.includes(key))
+        .map(({ key }) => [key, { chatKey: chat.key, waitingSince: chat.waitingSince }]),
+    ),
+  );
+}
+
 describe("control board", () => {
   test("focuses the chat that waited longest; the rest wait in Next up, oldest first", () => {
     const chats = waitingChats();
@@ -201,9 +217,24 @@ describe("control board", () => {
     });
   });
 
+  test("while SEND runs, the answers it took still count and new ones win", () => {
+    const chats = waitingChats();
+    const taken = answers({
+      "omen:a1:Q1": { pick: true, text: "" },
+      "mac:b1:Q4": { pick: false, text: "grid" },
+    });
+    // Alpha's message went, so its answer is gone here; beta's still waits, with new words.
+    const live = answers({ "mac:b1:Q4": { pick: false, text: "list" } });
+    const shown = holdSendingAnswers(taken, live);
+    expect(countReadyToSend(chats, live).answers).toBe(1);
+    expect(countReadyToSend(chats, shown).answers).toBe(2);
+    expect(shown("mac", "b1", question("Q4"))?.text).toBe("list");
+    expect(shown("omen", "a1", question("Q2"))).toBeUndefined();
+  });
+
   test("after SEND a chat with skipped cards stays, showing only those; a fully sent one leaves", () => {
     const chats = waitingChats();
-    const sent = new Set([
+    const sent = sentFrom(chats, [
       questionKey("omen", "a1", "Q1"),
       questionKey("omen", "a1", "Q2"),
       questionKey("omen", "a2", "Q9"),
@@ -214,7 +245,22 @@ describe("control board", () => {
     const beta = left[0];
     const betaQuestions = beta?.questionGroups.flatMap((group) => group.questions) ?? [];
     expect(betaQuestions.map((entry) => entry.id)).toEqual(["Q4"]);
-    expect(hideSentQuestions(chats, new Set())).toEqual(chats);
+    expect(hideSentQuestions(chats, new Map())).toEqual(chats);
+  });
+
+  test("a sent chat stays out while the host still has to end its waiting", () => {
+    const chats = waitingChats();
+    const [alpha] = chats;
+    if (!alpha) throw new Error("no alpha");
+    const sent = sentFrom(chats, [questionKey("omen", "a1", "Q1")]);
+    // Its questions closed; its status says waiting until the next update.
+    const closing = { ...alpha, questionGroups: [] };
+    expect(hideSentQuestions([closing], sent)).toEqual([]);
+    // It waits again for something else, so it is back.
+    const again = { ...closing, waitingSince: (alpha.waitingSince ?? 0) + 1 };
+    expect(hideSentQuestions([again], sent)).toEqual([again]);
+    const command = { ...closing, waitingCommands: ["C1"] };
+    expect(hideSentQuestions([command], sent)).toEqual([command]);
   });
 
   test("ALL PICKS, ALL CHATS takes every unanswered pick and keeps the owner's own answers", () => {
@@ -274,5 +320,13 @@ describe("control board", () => {
     expect(formatElapsed(247_000)).toBe("4:07");
     expect(formatElapsed(3_847_000)).toBe("1:04:07");
     expect(formatElapsed(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 03h");
+  });
+
+  test("speaks in minutes where the seconds do not count", () => {
+    expect(formatElapsedMinutes(-5000)).toBe("<1m");
+    expect(formatElapsedMinutes(59_999)).toBe("<1m");
+    expect(formatElapsedMinutes(60_000)).toBe("1m");
+    expect(formatElapsedMinutes(3_847_000)).toBe("1h 04m");
+    expect(formatElapsedMinutes(2 * 86_400_000 + 3 * 3_600_000)).toBe("2d 03h");
   });
 });

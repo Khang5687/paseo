@@ -480,6 +480,17 @@ export const es: TranslationResources = {
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
     },
+    failure: {
+      stopped: "El agente se detuvo: {{reason}}",
+      retry: "Reintentar",
+      retryFailed: "No se pudo enviar el mensaje de nuevo",
+      showDetails: "Mostrar detalles",
+      hideDetails: "Ocultar detalles",
+    },
+    pictureNotFound: {
+      named: "Imagen no encontrada: {{label}}",
+      unnamed: "Imagen no encontrada",
+    },
   },
   agentPanel: {
     states: {
@@ -487,6 +498,7 @@ export const es: TranslationResources = {
       failedToLoad: "No se pudo cargar el agente",
       reconnecting: "Reconectando",
       updating: "Actualizando mensajes",
+      loadingReplySlow: "Cargando la respuesta. Conexión lenta.",
       loadingAgent: "Cargando agente",
       loadingHistory: "Cargando historial del agente",
       timelineSyncFailed: "No se pudo actualizar el historial del agente.",
@@ -619,6 +631,8 @@ export const es: TranslationResources = {
     showPassword: "Mostrar contraseña",
     hidePassword: "Ocultar contraseña",
     sendToAgent: "Enviar salida al agente",
+    addedToMessage: "Añadido a tu mensaje",
+    addToMessageFailed: "No se pudo añadir la salida a tu mensaje",
     todoRunLines_one: "{{count}} línea",
     todoRunLines_other: "{{count}} líneas",
     todoRunLog: "Registro completo en {{host}}: {{path}}",
@@ -627,6 +641,7 @@ export const es: TranslationResources = {
     todoRunChipRemove: "Quitar el resultado de {{label}}",
     todoRunChipRemoveFailed: "No se pudo quitar el resultado",
     todoRunNoOutput: "Sin salida",
+    todoRunStopped: "detenido",
     rerun: "Volver a ejecutar",
     copyOutput: "Copiar salida",
     copied: "Copiado",
@@ -2427,11 +2442,33 @@ export const es: TranslationResources = {
         },
       },
     },
-    title: "Bienvenido aPaseo",
+    title: "Bienvenido a Paseo",
     subtitle: "Conecte su computadora para comenzar",
     actions: {
       settings: "Ajustes",
     },
+    install: {
+      npm: {
+        install: "Instala Paseo en tu ordenador",
+        start: "Inícialo",
+        getPairingLink: "Activa el relay para obtener un enlace de emparejamiento",
+        getQrCode: "Activa el relay para obtener un código QR",
+      },
+      docker: {
+        run: "Elige tu propia contraseña y ejecuta",
+        connect: "Usa «{{label}}» con esa contraseña",
+        guide: "Guía",
+      },
+      desktop: {
+        label: "Escritorio",
+        install: "Instala la app en tu ordenador",
+        download: "Descargar",
+        openSettings: "Abre Ajustes",
+        selectHost: "Selecciona tu host",
+        pairDevice: "Elige «{{label}}»",
+      },
+    },
+    alreadyRunning: "¿Ya tienes Paseo en marcha?",
   },
   modelSelector: {
     title: "Seleccionar proveedor",
@@ -2560,7 +2597,7 @@ export const es: TranslationResources = {
       role: "Rol",
       roleHint: "Los propietarios pueden invitar a personas y gestionar el acceso",
       openRouteWarning:
-        "La protección está desactivada. Cualquiera con esta dirección puede conectarse como propietario hasta que la actives.",
+        "El control de acceso está desactivado. Cualquiera con esta dirección puede conectarse como propietario hasta que lo actives.",
       connection: "Conexión",
       direct: "Directa",
       create: "Crear invitación",
@@ -2581,13 +2618,16 @@ export const es: TranslationResources = {
       expiresDays: "Un solo uso · Caduca en {{count}} d",
       expired: "Invitación caducada",
       createNew: "Crear invitación nueva",
+      joined: "{{name}} se ha unido",
+      devicePaired: "Dispositivo vinculado",
+      noLongerActive: "La invitación ya no está activa",
       createFailed: "No se pudo crear la invitación",
       noLink: "La dirección del host cambió mientras se creaba la invitación. Inténtalo de nuevo.",
       noAccount:
         "Este dispositivo no está vinculado a una cuenta en este host, así que no puede crear invitaciones. En el host, ejecuta {{command}} y abre el enlace en este dispositivo.",
     },
     access: {
-      title: "Acceso",
+      title: "Control de acceso",
       passwordLabel: "Contraseña",
       passwordNotSetSummary: "Sin configurar",
       passwordNotSetHint: "Cualquiera con un enlace de emparejamiento puede conectarse",
@@ -2597,12 +2637,14 @@ export const es: TranslationResources = {
       passwordEnvHint: "Controlada por PASEO_PASSWORD en este host",
       yourAccountTitle: "Tu cuenta",
       sharedTitle: "Acceso compartido",
-      protectionLabel: "Protección",
-      protectionHint: "Solo las cuentas invitadas pueden conectarse",
-      relayOnlyLabel: "Solo con invitación por relay",
-      relayOnlyHint: "Directo y Tailscale siguen abiertos",
-      protectionHintPassword: "Las cuentas invitadas y quien tenga la contraseña pueden conectarse",
-      relayOnlyHintPassword: "El relay requiere una invitación o la contraseña",
+      enableLabel: "Activar el control de acceso",
+      enableHint: "Solo las cuentas invitadas pueden conectarse",
+      enableHintPassword: "Las cuentas invitadas y quien tenga la contraseña pueden conectarse",
+      enableEnvHint: "Controlado por PASEO_PASSWORD",
+      relayUpgradeLabel: "Los enlaces de relay antiguos aún se conectan sin invitación.",
+      relayUpgradeAction: "Exigir invitaciones por relay",
+      relayLatchWarning:
+        "Si desactivas el control de acceso más adelante, las conexiones por relay seguirán necesitando una invitación.",
       roleOwner: "Propietario",
       roleCollaborator: "Colaborador",
       deviceCountNone: "Sin dispositivos",
@@ -2618,13 +2660,13 @@ export const es: TranslationResources = {
       inviteeUnnamed: "Cuenta invitada",
       loading: "Cargando acceso...",
       loadError: "No se pudo cargar el acceso",
-      turnOffProtectionTitle: "¿Desactivar la protección?",
-      turnOffProtectionMessage:
-        "Cualquiera con un enlace o acceso a la red podrá conectarse sin invitación.",
-      turnOffProtectionConfirm: "Desactivar",
-      turnOffProtectionMessagePassword:
-        "Cualquiera con la contraseña puede conectarse sin invitación.",
-      turnOffProtectionRelayNote: "Solo con invitación por relay sigue activado.",
+      disableTitle: "¿Desactivar el control de acceso?",
+      disableMessage: "Cualquiera en tu red podrá conectarse sin invitación.",
+      disableRelayNote: "Las conexiones por relay seguirán necesitando una invitación.",
+      disableConfirm: "Desactivar",
+      disableRemovePasswordMessage:
+        "Cualquiera en tu red podrá conectarse sin invitación y se quitará la contraseña del host.",
+      disabling: "Desactivando...",
       otherConnectionsTitle: "Otras conexiones",
       revokeDeviceTitle: "¿Revocar {{name}}?",
       revokeDeviceMessage: "Este dispositivo se desconecta y pierde su acceso.",
@@ -2633,19 +2675,22 @@ export const es: TranslationResources = {
       revokeInviteTitle: "¿Revocar la invitación de {{name}}?",
       revokeInviteMessage: "El enlace de invitación deja de funcionar.",
       revokePasswordNote: "Cualquiera con la contraseña del host puede seguir conectándose.",
-      protectionError: "No se pudo cambiar la protección",
+      changeError: "No se pudo cambiar el control de acceso",
       revokeError: "No se pudo revocar",
     },
-    protection: {
-      title: "Activar la protección",
-      intro:
+    accessImpact: {
+      enableTitle: "Activar el control de acceso",
+      enableIntro:
         "Solo las cuentas invitadas pueden conectarse. Las demás pueden volver a conectarse con una invitación.",
+      enableConfirm: "Activar el control de acceso",
+      enabling: "Activando...",
+      relayTitle: "Exigir invitaciones por relay",
+      relayIntro:
+        "Las conexiones por relay necesitarán una invitación. Las conexiones por LAN y Tailscale siguen abiertas. Esto no se puede deshacer.",
+      relayConfirm: "Exigir invitaciones",
+      relayConfirming: "Actualizando...",
       staysConnected: "Siguen conectados",
       disconnects: "Se desconectan",
-      confirm: "Activar la protección",
-      confirming: "Activando...",
-      introPassword:
-        "Las cuentas invitadas y quien tenga la contraseña pueden conectarse. Los demás pueden reconectarse con una invitación o la contraseña.",
       clientsLoading: "Comprobando quién está conectado...",
       clientsUnavailable:
         "No se pudo comprobar quién está conectado. Algunas conexiones podrían desconectarse.",
@@ -2664,10 +2709,16 @@ export const es: TranslationResources = {
       hide: "Ocultar contraseña",
       setInfo:
         "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán esta contraseña. Este dispositivo seguirá conectado.",
+      setInfoAccessControl:
+        "Una contraseña mantiene activado el control de acceso. Los dispositivos con acceso propio siguen conectados. Las demás conexiones remotas se desconectan de inmediato y necesitan la contraseña o una invitación. Este dispositivo seguirá conectado.",
       changeInfo:
         "Los demás dispositivos remotos se desconectarán de inmediato y necesitarán la nueva contraseña. Este dispositivo seguirá conectado.",
+      changeInfoAccessControl:
+        "Los dispositivos con acceso propio siguen conectados. Las demás conexiones remotas se desconectan de inmediato y necesitan la nueva contraseña o una invitación. Este dispositivo seguirá conectado.",
       removeWarning:
         "Cualquiera con un enlace de emparejamiento o acceso a la red podrá conectarse sin contraseña.",
+      removeWarningKeepsAccessControl:
+        "El control de acceso sigue activado. Los dispositivos nuevos necesitarán una invitación.",
       fields: {
         current: "Contraseña actual",
         new: "Nueva contraseña",
@@ -2794,16 +2845,25 @@ export const es: TranslationResources = {
     inviteRequired: {
       title: "Invitación requerida",
       description:
-        "{{hostName}} solo acepta cuentas invitadas. Pide una invitación a un propietario.",
+        "Solo las cuentas invitadas pueden usar {{hostName}}. Pide una invitación a un propietario.",
     },
     accessRevoked: {
       title: "Acceso revocado",
       description: "Un propietario eliminó tu acceso a este host. Pídele una nueva invitación.",
     },
-    deviceNotRecognized: {
-      title: "Dispositivo no reconocido",
+    deviceRevoked: {
+      title: "Acceso del dispositivo revocado",
       description:
-        "{{hostName}} no reconoce este dispositivo. Pide una nueva invitación a un propietario.",
+        "Este dispositivo ya no tiene acceso a {{hostName}}. Pide una nueva invitación a un propietario.",
+    },
+    deviceNotVerified: {
+      title: "No se pudo verificar el dispositivo",
+      description:
+        "No se pudo verificar este dispositivo en {{hostName}}. Pide una nueva invitación a un propietario.",
+    },
+    inviteUsed: {
+      title: "Invitación ya usada",
+      description: "Esta invitación ya se usó o se canceló. Pide una nueva a un propietario.",
     },
     inviteExpired: {
       title: "Invitación caducada",
@@ -2832,6 +2892,7 @@ export const es: TranslationResources = {
       pairLink: "Pegar enlace de invitación",
       scanQr: "Escanear código QR",
       checkForUpdates: "Buscar actualizaciones",
+      openSignIn: "Iniciar sesión",
     },
     passwordSheet: {
       title: "Contraseña para {{hostName}}",
@@ -2843,6 +2904,7 @@ export const es: TranslationResources = {
     },
   },
   pairing: {
+    unknownHost: "este host",
     hostPassword: {
       title: "Contraseña de {{host}}",
       label: "Contraseña del host",
@@ -2856,8 +2918,15 @@ export const es: TranslationResources = {
       hostLabel: "Host",
       fingerprintLabel: "Huella de la clave",
       relayLabel: "Relay",
+      addressLabel: "Dirección",
       connect: "Conectar",
       savedHostLabel: "Host guardado",
+      replaceLogin: {
+        title: "¿Reemplazar tu inicio de sesión?",
+        description:
+          "Este enlace trae su propio inicio de sesión para “{{label}}”. Si lo usas, reemplazará el inicio de sesión guardado en este dispositivo y podrías perder el acceso que tienes ahora.",
+        replace: "Reemplazar inicio de sesión",
+      },
       keyChanged: {
         title: "La identidad del host cambió",
         description:
@@ -2871,6 +2940,9 @@ export const es: TranslationResources = {
     },
     connectionMethods: {
       title: "Agregar conexión",
+      manual: {
+        title: "Conectar manualmente",
+      },
       direct: {
         title: "Conexión directa",
         description: "Red local o VPN.",
@@ -2984,7 +3056,6 @@ export const es: TranslationResources = {
       cameraPermissionBody:
         "Permita el acceso a la cámara para escanear el códigoQRde emparejamiento de su demonio.",
       grantPermission: "Conceder permiso",
-      pairing: "Emparejamiento...",
       unableToPair: "No se puede emparejar el host",
       errorTitle: "Error",
     },
@@ -3335,6 +3406,12 @@ export const es: TranslationResources = {
     notLoaded: "{{label}} no está en el chat cargado",
     copyAnswers: "Copiar respuestas",
     copiedAnswers: "Copiado",
+    draft: "Sin terminar, así que Enviar la omite.",
+    useDraft: "Usarlo",
+    sentWaiting: "Enviaste: «{{text}}». Esperando al agente.",
+    notConnected: "Sin conexión. Tus respuestas se conservan, toca Enviar otra vez.",
+    pillNotSent_one: "{{count}} respuesta sin enviar",
+    pillNotSent_other: "{{count}} respuestas sin enviar",
   },
   board: {
     title: "Tablero",
@@ -3445,7 +3522,53 @@ export const es: TranslationResources = {
     sceneWarmHint: "Carga la calle fuera del panel, para que el panel se abra con ella al instante",
     streetLabel:
       "Calle de tus proyectos. Te necesitan: {{asks}}. Trabajando: {{working}}. Listos: {{ready}}",
-    streetTo: { small: "Calle pequeña", half: "Media calle", full: "Calle completa" },
+    streetTo: { small: "Calle pequeña", full: "Calle completa" },
+    wide: {
+      runStep: "Ejecuta el paso {{step}} de {{total}}: {{what}}",
+      runOne: "Ejecuta: {{what}}",
+      asksTo: "Pide permiso: {{what}}",
+      answered: "Respondido. Pulsa Enviar",
+      someAnswered: "{{done}} de {{total}} respondidas",
+      bigStreet: "Calle grande",
+      streetTitle: "Tu calle",
+      streetHint: "Toca una persona o una tienda para abrir el chat",
+      backTo: "Volver a {{chat}}",
+      shopShut: "Esta tienda está cerrada. No pasa nada ahí.",
+      limits: "Límites del plan",
+      yourAnswers: "Tus respuestas",
+      answersFor: "{{answers}} para {{chats}}. Aún no se ha enviado nada.",
+      noAnswers: "Sin respuestas aún",
+      chatsCount_one: "{{count}} chat",
+      chatsCount_other: "{{count}} chats",
+      time: {
+        waiting: "esperando {{time}}",
+        working: "trabajando {{time}}",
+        finished: "terminó hace {{time}}",
+        failed: "se detuvo hace {{time}}",
+      },
+      takeAllPicks: "Usar las {{total}} sugerencias",
+      message: "Mensaje",
+      backToAsk: "Volver a la pregunta",
+      messageNote: "Un mensaje normal. La pregunta sigue abierta.",
+      readChat: "Leer el chat",
+      showAnswer: "Responder",
+      show: "Ver",
+      answeredOne: "Respondido. Aún no se ha enviado nada.",
+      answeredAll: "Las {{total}} respondidas. Aún no se ha enviado nada.",
+      sendWhen: "Envía todas tus respuestas al final, o ahora.",
+      lastOne: "Esa era la última.",
+      tryAgain: "Intentar de nuevo",
+      askWhat: "Preguntar qué hace",
+      whatDoes: "¿Qué hace {{command}}?",
+      didItMyself: "Lo hice yo",
+      askFresh: "Pregúntame de nuevo",
+      askFreshMessage:
+        'Esta es una petición tuya antigua: "{{text}}". Si sigue en pie, pregúntame de nuevo. Si no, quítala.',
+      asksForOk: "El agente pide tu permiso",
+      okNotSent: "Tu respuesta no llegó al agente. Inténtalo de nuevo.",
+      takeRest: "Usar la sugerencia del agente en las otras {{total}}",
+      finishedUnread: "{{total}} terminados sin leer",
+    },
     streetTest: "Prueba 20 s",
     streetTesting: "Probando 20 s. El resultado queda en Ajustes",
     streetRun: "Prueba de 20 s: {{avg}} fps · 1% más lento {{low}} · peor {{worst}} ms",
@@ -3487,7 +3610,6 @@ export const es: TranslationResources = {
     scriptEnded: "Este script terminó. Su registro sigue en su chat.",
     runCommand: "Ejecutar {{command}}",
     runAgain: "Ejecutar {{command}} otra vez",
-    commandsWaitingHere: "Espera que ejecutes {{commands}}.",
   },
   projectPage: {
     title: "{{project}} · página del proyecto",
@@ -3531,7 +3653,7 @@ export const es: TranslationResources = {
     heldReason: "En espera: {{chat}} · {{count}} · {{reason}}",
     openChat: "Abrir chat",
     answerInChat: "Pregunta en su respuesta. Abre el chat para responder.",
-    commandsWaiting: "Espera que ejecutes {{commands}}. Ejecútalo en Tus pendientes.",
+    commandsWaiting: "Esperando por ti: {{commands}}. Ejecútalo en Tus pendientes.",
     summary: "{{answered}} de {{total}} respondidas · las omitidas siguen abiertas",
     send_one: "Enviar {{count}} respuesta",
     send_other: "Enviar {{count}} respuestas",
@@ -3548,6 +3670,20 @@ export const es: TranslationResources = {
       doneFailed: "No se pudo marcar como hecho",
       runLabel: "Ejecutar {{command}}",
       ranFailed: "{{command}} se ejecutó, salida {{code}}",
+      skip: "Omitir",
+      skipLabel: "Omitir {{commands}}",
+      skipTitle: "¿Omitir {{commands}}?",
+      skipReason: "Motivo (opcional)",
+      skipToast: "Omitido en todos tus dispositivos · chat avisado",
+      skipFailed: "No se pudo omitir",
+      unsaid: "El agente no dijo qué hace esto",
+      runsOn: "Se ejecuta en {{host}}",
+      needsPassword: "necesita tu contraseña",
+      showCommand: "Mostrar comando",
+      hideCommand: "Ocultar comando",
+      older: "Anteriores ({{total}})",
+      daysOld: "hace {{total}} días",
+      more: "+{{total}} más",
       waitingPill: "Esperando por ti: {{commands}}",
       waitingTitle: "Esperando por ti",
     },
@@ -3568,7 +3704,10 @@ export const es: TranslationResources = {
       more_other: "{{count}} más esperando",
       openChat: "Abrir chat ›",
       send: "Enviar",
+      notConnected: "Sin conexión. No se envió nada, inténtalo de nuevo.",
     },
+    loading: "Cargando tus chats…",
+    hostsAway: "Sin conexión: {{hosts}}. Pueden faltar chats de ahí.",
   },
   subagents: {
     parent: {
@@ -3717,6 +3856,10 @@ export const es: TranslationResources = {
     sentByAnotherAgent: "Enviado por otro agente",
     showMore: "Mostrar más",
     showLess: "Mostrar menos",
+    messages: {
+      one: "{{count}} mensaje",
+      other: "{{count}} mensajes",
+    },
   },
   toolCallGroup: {
     thought: "Razonó",
@@ -3745,6 +3888,12 @@ export const es: TranslationResources = {
       other: "llamó a Paseo {{count}} veces",
     },
     and: "y",
+    state: {
+      running: "En curso",
+      completed: "Terminado",
+      failed: "Falló",
+      canceled: "Detenido",
+    },
   },
   renameModal: {
     rename: "Rebautizar",
@@ -3884,6 +4033,8 @@ export const es: TranslationResources = {
     hide: "Ocultar",
     thisChat: "este chat",
     closeTopic: "Cerrar tema",
+    topicClosed: "Tema cerrado",
+    undoClose: "Deshacer",
     newTopic: "Tema nuevo",
     meta: {
       new: "Un tema nuevo pregunta a una copia de {{chat}}. La copia puede leer, no cambiar nada.",
@@ -4158,6 +4309,7 @@ export const es: TranslationResources = {
     thisChat: "Este chat",
     workspace: "Espacio de trabajo",
     tabsAndTools: "Pestañas y herramientas",
+    find: "Buscar en este chat",
   },
   hiddenChats: {
     hide: "Ocultar a los agentes",
@@ -4176,6 +4328,8 @@ export const es: TranslationResources = {
     newChatSwitch: "Oculto a los agentes",
     newChatSwitchHint: "Los agentes no pueden listarlo, leerlo ni escribirle.",
     draftsFailed: "No se pudieron añadir los mensajes pendientes a este chat: {{message}}",
+    relayedBy: "Enviado por tu chat oculto {{name}}",
+    relayedByUnknown: "Enviado por un chat oculto",
   },
   spend: {
     title: "Gasto",
@@ -4414,6 +4568,7 @@ export const es: TranslationResources = {
         local: "Local",
         openai: "OpenAI",
         elevenlabs: "ElevenLabs",
+        mistral: "Voxtral",
         voice: "Igual que el modo de voz",
       },
       voice: "Voz",
@@ -4508,6 +4663,17 @@ export const es: TranslationResources = {
         missingKey: "Falta la clave de API",
         baseUrl: "URL base",
         baseUrlHint: "Para servidores compatibles con OpenAI. Déjala vacía para usar OpenAI.",
+      },
+      mistral: {
+        sttTitle: "Voxtral Realtime 3.1",
+        sttHint:
+          "Mistral Voxtral te escucha en la nube, en inglés o vietnamita. Si falla o tarda demasiado, el modelo local escucha ese turno. Las palabras extra que debe esperar van en config.json, en keyterms.",
+        sttMissingKeyHint:
+          "Define MISTRAL_VIBE_API_KEY en el entorno del host. Mientras tanto escucha el modelo local.",
+        ttsHint:
+          "Mistral Voxtral habla desde la nube. Una sola voz lee todos los idiomas. Si falla o responde demasiado lento, lee la voz local.",
+        ttsMissingKeyHint:
+          "Define MISTRAL_VIBE_API_KEY en el entorno del host. Mientras tanto lee la voz local.",
       },
       elevenlabs: {
         hint: "ElevenLabs lee su clave de API de ELEVENLABS_API_KEY, o de OPENROUTER_API_KEY para llegar a él mediante OpenRouter, en el entorno del host. Si no se puede acceder a ElevenLabs, lee la voz local.",
@@ -5084,6 +5250,7 @@ export const es: TranslationResources = {
         moveTabRight: "Mover pestaña a la derecha",
         moveTabUp: "Mover pestaña hacia arriba",
         moveTabDown: "Mover pestaña hacia abajo",
+        toggleMaximizePane: "Maximizar o restaurar panel",
         closePane: "Cerrar panel",
         newTerminal: "Nueva terminal",
         searchFiles: "Buscar archivos",
@@ -5510,6 +5677,12 @@ export const es: TranslationResources = {
           errorMessage: "No se puede eliminar el host",
           localErrorMessage: "Unable to remove localhost connection",
         },
+        leave: {
+          title: "Salir del host",
+          hint: "Revoca el acceso de este dispositivo y elimina las conexiones guardadas del host",
+          confirmMessage:
+            "¿Salir de {{name}}? Esto revocará el acceso de este dispositivo y eliminará sus conexiones guardadas.",
+        },
       },
     },
     providers: {
@@ -5538,6 +5711,48 @@ export const es: TranslationResources = {
       loading: "Cargando...",
       addErrorTitle: "Unable to add provider",
       updateErrorTitle: "No se puede actualizar el proveedor",
+      instance: {
+        saveField: "Guardar {{label}}",
+        clear: "Borrar",
+        clearField: "Borrar {{label}}",
+        secretSaved: "Guardado",
+        notSet: "Sin definir",
+        settings: "Ajustes",
+        name: "Nombre",
+        description: "Descripción",
+        optional: "Opcional",
+        namePlaceholder: "p. ej. {{baseLabel}} (Trabajo)",
+        defaultMode: "Predeterminada",
+        managedMode: "Gestionada",
+        customMode: "Personalizada",
+        managedHint: "Paseo gestiona esta carpeta y la elimina al quitar el proveedor.",
+        folderPath: "Ruta de la carpeta",
+        copyField: "Copiar {{label}}",
+        customHint: "Se conservan las carpetas fuera de la carpeta gestionada por Paseo.",
+        removeDirectory:
+          "Elimina el proveedor, sus claves guardadas y las carpetas que Paseo gestiona para él. Las demás se conservan.",
+        signInTitle: "Iniciar sesión desde un terminal",
+        command: "comando",
+        copySignInCommand: "Copiar el comando de inicio de sesión",
+        duplicate: "Duplicar",
+        duplicateHint: "Otra copia con sus propios ajustes e inicio de sesión",
+        duplicateProvider: "Duplicar un proveedor",
+        base: "Proveedor",
+        create: "Crear",
+        advanced: "Avanzado",
+        advancedHint: "Se lee de config.json",
+        launchCommand: "Comando de inicio",
+        defaultValue: "Predeterminado",
+        environment: "Variables de entorno",
+        none: "Ninguna",
+        copyLabel: "Crear una copia",
+        secretRequiredTitle: "Falta {{field}}",
+        secretRequiredDescription:
+          "Introduce {{field}} en Ajustes, más abajo, para terminar la configuración.",
+        removeHintWithoutFolder: "Lo elimina junto con sus claves guardadas",
+        removeMessageWithoutFolder:
+          "Se eliminarán el proveedor y sus claves guardadas. No se puede deshacer.",
+      },
       actions: {
         menu: "{{name}} actions",
         remove: "Remove provider",

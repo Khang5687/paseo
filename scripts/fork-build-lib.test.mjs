@@ -496,15 +496,46 @@ test("a check of the tree that still runs is found, so it is joined and not star
 });
 
 test("only ready entries under Open are in the next build", () => {
-  const entry = (pr, status) =>
+  const withStatus = (pr, status) =>
     `### #${pr} feat/x\n\n- status: ${status}\n- note: status: ready\n\n`;
-  const handoff = `# Handoff\n\n## Open\n\n${entry(12, "ready")}${entry(7, "ready")}${entry(9, "wip")}${entry(8, "blocked: ready soon")}## Merged\n\n${entry(3, "ready")}`;
+  const handoff = `# Handoff\n\n## Open\n\n${withStatus(12, "ready")}${withStatus(7, "ready")}${withStatus(9, "wip")}${withStatus(8, "blocked: ready soon")}## Merged\n\n${withStatus(3, "ready")}`;
   assert.deepEqual(readyPrs(handoff), [7, 12]);
 });
 
+const entry = (pr, lines) =>
+  `### #${pr} feat/x-${pr}\n\n${lines.map((line) => `- ${line}`).join("\n")}\n`;
+const handoffOf = (...entries) => `# Handoff\n\n## Open\n\n${entries.join("\n")}\n## Merged\n`;
+
+test("ready PRs come after the ones they are stacked on or say they follow", () => {
+  const text = handoffOf(
+    entry(9, ["status: ready", "stacked on: none", "note: merge after #12, both edit CLAUDE.md"]),
+    entry(12, ["status: ready", "stacked on: #15"]),
+    entry(15, ["status: ready"]),
+  );
+  assert.deepEqual(readyPrs(text), [15, 12, 9]);
+});
+
+test("a PR stacked on one that is not ready waits; one that only follows it does not", () => {
+  const text = handoffOf(
+    entry(3, ["status: wip"]),
+    entry(4, ["status: ready", "stacked on: #3 (needs its RPC)"]),
+    entry(5, ["status: ready", "stacked on: #2", "note: merge after #3"]),
+  );
+  // #2 has no entry: it is on main already.
+  assert.deepEqual(readyPrs(text), [5]);
+});
+
+test("a circle in the notes still lists both PRs once", () => {
+  const text = handoffOf(
+    entry(3, ["status: ready", "note: merge after #4"]),
+    entry(4, ["status: ready", "note: merge after #3"]),
+  );
+  assert.deepEqual(readyPrs(text).toSorted(), [3, 4]);
+});
+
 test("a --checked build takes the checked PRs only while main and the ready list still hold them", () => {
-  const entry = (pr) => `### #${pr} feat/x\n\n- status: ready\n\n`;
-  const handoff = `## Open\n\n${entry(12)}${entry(7)}${entry(9)}## Merged\n`;
+  const ready = (pr) => `### #${pr} feat/x\n\n- status: ready\n\n`;
+  const handoff = `## Open\n\n${ready(12)}${ready(7)}${ready(9)}## Merged\n`;
   const passed = { base: "aaa", prs: [7, 12], runUrl: "u" };
   assert.deepEqual(checkedSet({ passed, base: "aaa", handoff }), {
     prs: [7, 12],
@@ -513,7 +544,7 @@ test("a --checked build takes the checked PRs only while main and the ready list
   });
   assert.match(checkedSet({ passed, base: "bbb", handoff }).problem, /main moved/);
   assert.match(checkedSet({ passed: null, base: "aaa", handoff }).problem, /no merge/);
-  const blocked = `## Open\n\n${entry(7)}## Merged\n`;
+  const blocked = `## Open\n\n${ready(7)}## Merged\n`;
   assert.match(checkedSet({ passed, base: "aaa", handoff: blocked }).problem, /#12/);
 });
 

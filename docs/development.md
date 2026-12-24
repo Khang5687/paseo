@@ -53,6 +53,7 @@ than downloading a published desktop release.
 
 `PASEO_HOME` is the directory that holds runtime state (agents, worktrees, workspace config, sockets, daemon log). Resolution rules:
 
+- An empty or whitespace-only value counts as unset.
 - The **server itself** (e.g. when launched by the desktop app or `npm run start`) defaults to `~/.paseo` (see `packages/server/src/server/paseo-home.ts`).
 - **Repo dev scripts** default to `$ROOT/.dev/paseo-home`, where `$ROOT` is the current checkout or worktree root. This keeps all dev state scoped to the checkout instead of the packaged desktop app.
 - **`npm run cli -- ...`** runs through the same dev-home wrapper as the dev scripts, so the in-repo CLI automatically targets the current checkout's `.dev/paseo-home` and configured dev daemon endpoint.
@@ -680,27 +681,24 @@ default; pass `--server <server-id>` when targeting another server.
 
 ## Agent state
 
-Agent data lives at:
-
-```
-$PASEO_HOME/agents/{cwd-with-dashes}/{agent-id}.json
-```
+Agent records live in the `agents` table of `$PASEO_HOME/paseo.db`. See
+[data-model.md](data-model.md#1-agent-record).
 
 Find an agent by ID:
 
 ```bash
-find $PASEO_HOME/agents -name "{agent-id}.json"
+sqlite3 -readonly $PASEO_HOME/paseo.db "SELECT record_json FROM agents WHERE id = '{agent-id}'"
 ```
 
 Find by content:
 
 ```bash
-rg -l "some title text" $PASEO_HOME/agents/
+sqlite3 -readonly $PASEO_HOME/paseo.db "SELECT id FROM agents WHERE record_json LIKE '%some title text%'"
 ```
 
 ## Provider session files
 
-Get the session ID from the agent JSON (`persistence.sessionId`), then:
+Get the session ID from the agent record (`persistence.sessionId`), then:
 
 **Claude:**
 
@@ -750,7 +748,7 @@ Always run typecheck after changes:
 npm run typecheck
 ```
 
-It checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.
+It checks the files your change can reach and nothing else, so run it after every edit. The pre-commit hook runs the same command with `--bail`, which stops soon after the first error. You do not need to build packages first: a type change in `packages/protocol` reaches the server and the app directly.
 
 - `npm run typecheck -- --force` forgets what it knows and checks everything.
 - `npm run typecheck:full` is the plain compiler run of every package, about 6 GB and most of a minute on a quiet machine. GitHub Actions runs this one, so its answer never depends on the quick check.
@@ -763,6 +761,6 @@ The quick check checks one file against the declarations of the others. It can m
 
 ## Worktrees for fork work
 
-`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once; `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
+`node scripts/fork-worktree.mjs add <slug> <branch>` takes a worktree made ahead of time, so it is ready at once. A new branch always starts at the base as your checkout knows it, so fetch first. When nobody has built that base's packages yet, they are built in the background, and the worktree has an older build until then. Typecheck, lint and commit do not need the builds, but a test of one package that uses another does; the command prints how to wait for them. Only a new lockfile makes `add` wait for an install. Stop the command and its install stops too. `remove <slug>` refuses while work is left in it. A `git worktree add` by hand gives you a checkout without an install.
 
 Every worktree hardlinks its `node_modules` from one read-only store. `npm ci` and `npm install` are safe, because npm replaces files. To try an edit inside a dependency, make that file your own first: `cp <file> <file>.own && mv -f <file>.own <file> && chmod u+w <file>`.

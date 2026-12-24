@@ -10,7 +10,7 @@ import type {
 import type { z } from "zod";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
-import type { AgentStorage, StoredAgentRecord } from "../agent-storage.js";
+import type { AgentStorage, ChatFacts } from "../agent-storage.js";
 import { readHistoryInBackground } from "../agent-loading.js";
 import {
   resolveProjectDisplayName,
@@ -74,7 +74,9 @@ export interface MessageSearchDeps {
     | "listAgents"
     | "getAgent"
     | "closeAgent"
-    | "createAgentFromRecord"
+    | "ensureAgentInitialized"
+    | "isAgentInitializing"
+    | "loadAgentFromRecord"
     | "getRegisteredProviderIds"
     | "resumeAgentFromPersistence"
     | "hasStoredHistory"
@@ -196,7 +198,7 @@ export class MessageSearch {
       indexing = this.indexingProgress();
       const context = await this.loadContext();
       chatOf = (agentId) => {
-        const record = context.records.get(agentId);
+        const record = context.chats.get(agentId);
         return record ? this.localChat(record, context) : null;
       };
     } else {
@@ -274,7 +276,7 @@ export class MessageSearch {
     const context = await this.loadContext();
     const local = this.store.scopes();
     const chats = [...local.keys()].flatMap((agentId) => {
-      const record = context.records.get(agentId);
+      const record = context.chats.get(agentId);
       const chat = record ? this.localChat(record, context) : null;
       return chat ? [withHash(chat)] : [];
     });
@@ -297,9 +299,8 @@ export class MessageSearch {
     this.lastCopy = { signature, at: Date.now(), full };
   }
 
-  /** The chat as search shows it; null for internal chats, which search never shows. */
-  private localChat(record: StoredAgentRecord, context: SearchContext): CopiedChatFields | null {
-    if (record.internal) return null;
+  /** The chat as search shows it. Internal chats never get here. */
+  private localChat(record: ChatFacts, context: SearchContext): CopiedChatFields {
     const workspace = record.workspaceId ? context.workspaces.get(record.workspaceId) : undefined;
     const project = workspace?.projectId ? context.projects.get(workspace.projectId) : undefined;
     return {
@@ -327,13 +328,13 @@ export class MessageSearch {
   }
 
   private async loadContext(): Promise<SearchContext> {
-    const [records, workspaces, projects] = await Promise.all([
-      this.deps.agentStorage.listAll(),
+    const [chats, workspaces, projects] = await Promise.all([
+      this.deps.agentStorage.listChatFacts(),
       this.deps.listWorkspaces(),
       this.deps.listProjects(),
     ]);
     return {
-      records: new Map(records.map((record) => [record.id, record])),
+      chats: new Map(chats.map((chat) => [chat.id, chat])),
       workspaces: new Map(workspaces.map((workspace) => [workspace.workspaceId, workspace])),
       projects: new Map(projects.map((project) => [project.projectId, project])),
     };
@@ -403,7 +404,7 @@ export class MessageSearch {
 type SearchChat = CopiedChatFields;
 
 interface SearchContext {
-  records: Map<string, StoredAgentRecord>;
+  chats: Map<string, ChatFacts>;
   workspaces: Map<string, PersistedWorkspaceRecord>;
   projects: Map<string, PersistedProjectRecord>;
 }

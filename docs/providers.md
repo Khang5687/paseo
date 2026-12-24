@@ -138,9 +138,7 @@ Implement the `AgentClient` and `AgentSession` interfaces from `agent-sdk-types.
 
 Core direct providers: `claude` (in `providers/claude/agent.ts`), `codex` (`codex-app-server-agent.ts`), `opencode` (`opencode/runtime-client.ts`), `pi` (`providers/pi/agent.ts`), and `omp` (`providers/omp/agent.ts`). The dev-only `mock` provider (`mock-load-test-agent.ts`) is also direct.
 
-Claude first-party model metadata lives in `packages/server/src/server/agent/providers/claude/model-manifest.ts`. When adding or updating a Claude model, update that manifest only; the model picker thinking options and Claude-specific feature gates are derived from the manifest. Do not add model-specific Claude capability lists in feature code.
-
-Keep the curated Claude catalog: `supportedModels()` has historically omitted older versions and carries less metadata. Discovery is only an opt-in visibility gate, not a replacement catalog or an entitlement guarantee. Claude Code v2.1.197 added `resolvedModel` to disambiguate alias rows; a bare family alias does not establish access to a particular version. Explicit user-configured models must remain selectable when discovery fails or omits them.
+Claude discovers its model catalog, version, account `apiProvider`, and per-model capabilities from one `initializationResult()` handshake (`packages/server/src/server/agent/providers/claude/model-discovery.ts`). When discovery succeeds, Claude Code owns which models appear, their exact IDs, default selection, legacy status (`overflow`), effort levels, Thinking Off (`supportsThinkingOff`), and Fast Mode (`supportsFastMode`). `model-manifest.ts` provides enrichment (context windows, default effort, first-party `[1m]` opt-in siblings, COMPAT aliases) and the offline fallback when discovery fails or times out. On unrestricted first-party API-key or pre-2.1.300 alias-only probes, older version-filtered manifest rows fold in as legacy; Bedrock, Vertex, and restricted gateways keep only what Claude Code advertises.
 
 Paseo tools are not implemented as MCP tools internally. They live in a shared tool catalog under `packages/server/src/server/agent/tools/`; MCP is only the fallback adapter. The daemon resolves `agents.providers.<provider>.paseoTools` by the exact provider ID. The catalog policy belongs to the caller: it filters the tools exposed to the current agent. When that agent calls `create_agent`, the child receives the policy for the child provider ID; the caller's policy is not inherited.
 
@@ -205,7 +203,7 @@ Rewind accepts the canonical wire `messageId` and resolves it to the provider id
 
 Submitted user-message wire items carry the same Paseo ID in `messageId` and `clientMessageId`. Provider adapters attach `clientMessageId` only to the echo for that foreground submission; provider history and externally initiated user rows do not have a Paseo client ID.
 
-A turn ends when the provider's run ends, not when its background work does. An agent can start a job that outlives its reply, such as OMP's `bash` or `eval` with `async: true`. Complete the turn when the run ends, so the agent goes idle and queued messages are sent. When the job's result wakes the provider, report that run as a turn of its own without a `turnId`; `AgentManager` tracks it as an autonomous run. Holding the turn open until the job ends keeps the chat on "working" for the job's whole life and holds every queued message back. OMP marks this end `isTerminal: false`, the same as a real continuation (todo or plan reminder, queued steer, IRC), and only `awaitingAsyncWork: true` tells the two apart (`endsOmpRun` in `packages/server/src/server/agent/providers/omp/agent.ts`). To check it with a real OMP, run a dev daemon with its own `PASEO_HOME` and port, ask an OMP agent to run `bash` with `async: true` (`sleep 90; echo done`) and end its reply: the agent goes idle within a few seconds, a message sent with `queue` starts a turn at once, and when the job ends the agent wakes and replies in a new turn.
+A turn ends when the provider's run ends, not when its background work does. An agent can start a job that outlives its reply, such as OMP's `bash` or `eval` with `async: true`. Complete the turn when the run ends, so the agent goes idle and queued messages are sent. When the job's result wakes the provider, report that run as a turn of its own; `AgentManager` tracks it as an autonomous run. A provider with `steerActiveTurn` names the run with a `turnId` of its own and accepts that id for a steer (`autonomousTurnId` in the OMP and Pi adapters). Without a `turnId` the manager makes one up, the provider refuses every steer for it, and messages wait until the run ends. Holding the turn open until the job ends keeps the chat on "working" for the job's whole life and holds every queued message back. OMP marks this end `isTerminal: false`, the same as a real continuation (todo or plan reminder, queued steer, IRC), and only `awaitingAsyncWork: true` tells the two apart (`endsOmpRun` in `packages/server/src/server/agent/providers/omp/agent.ts`). To check it with a real OMP, run a dev daemon with its own `PASEO_HOME` and port, ask an OMP agent to run `bash` with `async: true` (`sleep 90; echo done`) and end its reply: the agent goes idle within a few seconds, a message sent with `queue` starts a turn at once, and when the job ends the agent wakes and replies in a new turn.
 
 Provider adapters must terminalize every transient timeline row before emitting the turn's terminal event. Codex may omit the completed `contextCompaction` item when a turn ends during compaction, so its adapter closes any pending root compaction before forwarding `turn_completed`, `turn_failed`, or `turn_canceled`. A terminal turn must never leave the client showing an operation as still loading.
 
@@ -254,7 +252,24 @@ running sessions, so the bridge cannot close it at the deadline; it sends `reque
 abandoned request instead, and the provider stops that request's work
 ([provider guide](../public-docs/plugins/providers.md#stop-a-request-paseo-cancels)).
 
-Catalogue results stay cached by identity until a refresh or a change to that provider's configuration.
+Catalogue results stay cached by identity until a refresh, a change to that provider's configuration,
+or a change to the local install it was discovered from. A provider reports that install, such as its
+CLI binary and settings file, through optional `AgentClient.getCatalogBinaryFingerprint(options)`. A
+read of a cached catalogue compares it with the token read before the last probe and probes again when
+they differ. It runs on every such read, so it may stat files but must not start a process. A failed
+probe records the token too, so it is not retried until the files change again or a refresh runs.
+
+Only a daemon read runs the comparison. A read that waits for discovery, such as creating an agent,
+gets the new catalogue. Snapshot and model-list requests answer from memory and receive the result as
+an update. The app keeps its snapshot query until an update arrives, so opening its picker is not a
+daemon read. A shim or wrapper that stays the same file across upgrades waits for the next refresh.
+
+A provider whose sessions read the catalogue back commits it in `ProviderCatalog.onPublished`, which
+the manager calls only for a result it accepts. Once the manager has probed a client, a read without a
+refresh context, such as default-model selection, commits nothing either. Committing inside `fetchCatalog` lets a probe that
+finishes late, or whose result is rejected, change sessions and controls while the picker keeps the
+newer rows.
+
 Providers change their model lists on the server without a CLI update, so the daemon refreshes
 each enabled provider about every 30 minutes (`ProviderRefreshSchedule`). One timer ticks
 `30 min / enabled providers` apart, and each tick starts at most one refresh: the provider refreshed

@@ -1,4 +1,4 @@
-import type pino from "pino";
+import type { DaemonCaller } from "../server/authorization/index.js";
 import type {
   OwnedSubscription,
   SessionDelivery,
@@ -88,7 +88,10 @@ type SnapshotSendResult =
   | { shouldContinue: false }
   | { shouldContinue: true; replay: TerminalReplayMetadata | null };
 
+import type pino from "pino";
+
 export interface TerminalSessionControllerOptions {
+  getCaller?: () => DaemonCaller | undefined;
   terminalManager: TerminalManager | null;
   emit: (msg: SessionOutboundMessage) => void;
   hasBinaryChannel: () => boolean;
@@ -97,6 +100,8 @@ export interface TerminalSessionControllerOptions {
   sessionLogger: pino.Logger;
   isScriptTerminal?: (terminal: TerminalSession) => boolean;
   subscribeTerminalMetadata?: (listener: () => void) => () => void;
+  isTerminalAllowed?: (terminal: { workspaceId?: string; cwd?: string }) => boolean;
+  isDirectoryAllowed?: (input: { workspaceId?: string; cwd?: string }) => boolean;
   listTerminalWorkspaceRefs?: () => Promise<readonly TerminalWorkspaceRef[]>;
   listTerminalWorkspaceRoots?: () => Promise<readonly string[]>;
   // Drives the snapshot catch-up fallback: a keeping-up client reports ~0 and
@@ -382,6 +387,12 @@ export class TerminalSessionController {
         await subscription?.refresh?.catch(() => undefined);
       },
       `terminal-directory:${terminalSubscriptionKey(msg.cwd, msg.workspaceId)}`,
+      this.options.isDirectoryAllowed && (msg.cwd !== undefined || msg.workspaceId !== undefined)
+        ? {
+            allow: () =>
+              this.options.isDirectoryAllowed!({ cwd: msg.cwd, workspaceId: msg.workspaceId }),
+          }
+        : undefined,
     );
     subscription = {
       cwd: msg.cwd,
@@ -625,7 +636,9 @@ export class TerminalSessionController {
         throw new Error(`Workspace ${workspaceId} is not active or does not exist`);
       }
 
+      const caller = this.options.getCaller?.();
       const session = await this.terminalManager.createTerminal({
+        ...(caller ? { origin: { source: "client" as const, caller } } : {}),
         cwd: msg.cwd,
         workspaceId,
         name: msg.name,
@@ -720,6 +733,7 @@ export class TerminalSessionController {
     try {
       const capture = await this.terminalManager.captureTerminal(msg.terminalId, {
         stripAnsi: true,
+        joinWrapped: true,
       });
       const path = await saveRunLog({
         dir,
@@ -832,6 +846,9 @@ export class TerminalSessionController {
         await stream.snapshotTask;
       },
       `terminal-output:${msg.terminalId}`,
+      this.options.isTerminalAllowed
+        ? { allow: () => this.options.isTerminalAllowed!(session) }
+        : undefined,
     );
     // COMPAT(ownedSubscriptions): added in v0.8.0, remove after 2027-03-09 once client floor >= v0.8.0.
     if (!ownership.isModern(owner.source) && msg.restore?.size) {
@@ -964,6 +981,7 @@ export class TerminalSessionController {
         start: msg.start,
         end: msg.end,
         stripAnsi: msg.stripAnsi,
+        joinWrapped: msg.joinWrapped,
       });
       this.emit({
         type: "capture_terminal_response",

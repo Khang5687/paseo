@@ -368,10 +368,12 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "features.questionBoxDrafts",
       "features.questionWithdraw",
       "features.ownerTodos",
+      "features.runResultAdd",
       "features.saveBeforeArchive",
       "features.scriptJobs",
       "features.spend",
       "features.hiddenChats",
+      "features.ownerRelay",
       "features.usageStore",
       "features.usageTaps",
       "features.questionHold",
@@ -393,6 +395,8 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "payload.kind=upsert.agent.awaitingAnswer",
       "payload.kind=upsert.agent.openQuestions",
       "payload.kind=upsert.agent.ownerTodos",
+      "payload.kind=upsert.agent.runResults.command",
+      "payload.kind=upsert.agent.runResults.stopped",
       "payload.kind=upsert.agent.todoProgress",
       "payload.kind=upsert.agent.pausedAt",
       "payload.kind=upsert.agent.hiddenFromAgents",
@@ -420,6 +424,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
     paths: [
       "payload.event.type=timeline.item.type=user_message.attachmentFiles",
       "payload.event.type=permission_requested.request.draftAnswers",
+      "payload.event.type=timeline.item.|3.status=completed.agentMessage.ownerRelay.agentId",
     ],
   },
   {
@@ -540,7 +545,11 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "waitingOver",
     ],
   },
-  { direction: "inbound", type: "send_agent_message_request", paths: ["attachmentRefs"] },
+  {
+    direction: "inbound",
+    type: "send_agent_message_request",
+    paths: ["attachmentRefs", "ownerRelay"],
+  },
   {
     direction: "inbound",
     type: "set_daemon_config_request",

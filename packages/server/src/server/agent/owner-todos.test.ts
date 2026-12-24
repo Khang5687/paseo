@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
+import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import {
   applyReplyTodos,
+  findCommandLabel,
+  foldOldTodos,
+  formatTodoSkip,
+  isTodoSkipMessage,
   markTodoDone,
   parseOwnerTodoTexts,
   parseReplyCommands,
@@ -100,15 +105,165 @@ describe("parseReplyCommands", () => {
       label: "C19",
       code: "rm -rf ~/tmp/old",
       info: "bash host=srv_mac",
+      title: "deletes the leftover folder",
     });
     expect(commands.get("C20")).toEqual({
       label: "C20",
       code: "systemctl --user restart bridge",
       info: "",
+      title: "",
     });
   });
 });
 
+describe("findCommandLabel", () => {
+  const replies = ["Use C21 now.\n\nC21: again\n```bash\nls -la\n```", REPLY, "C2: `ls -la`"];
+  const find = (command: string) =>
+    findCommandLabel(command, async (visit) => {
+      for (const reply of replies) if (visit(reply)) return;
+    });
+
+  it("finds the newest C-number a chat gave the command that ran", async () => {
+    expect(await find("rm -rf ~/tmp/old\n")).toBe("C19");
+    expect(await find("ls -la")).toBe("C21");
+  });
+
+  it("gives an edited or unnumbered command none", async () => {
+    expect(await find("rm -rf ~/tmp/old --verbose")).toBeNull();
+    expect(await find("whoami")).toBeNull();
+  });
+});
+
+describe("a command's title", () => {
+  // The theLink chat's own reply (2026-12-14): the board showed him only "run C4, C5, C6".
+  const THE_LINK_REPLY = [
+    "C4: install the updated broker (needs sudo)",
+    "```bash",
+    "sudo ./install-broker.sh",
+    "```",
+    "C5: create the `thelink` stack",
+    "```bash",
+    "agent-broker stacks add thelink",
+    "```",
+    "C6: store the Cloudflare token in that stack (it will ask you to paste it)",
+    "```bash",
+    "agent-broker token set cloudflare --stack thelink",
+    "```",
+    "",
+    "Left to do:",
+    "- **You:** make the token, then run C4, C5, C6",
+  ].join("\n");
+
+  const titleOf = (...lines: string[]) => parseReplyCommands(lines.join("\n")).get("C4")?.title;
+  const fenced = (head: string) => titleOf(head, "```bash", "true", "```");
+
+  it("says what each command of an item does", async () => {
+    const todos = await apply(THE_LINK_REPLY);
+    expect(todos?.map((todo) => todo.text)).toEqual(["make the token, then run C4, C5, C6"]);
+    expect(todos?.[0].commands?.map((command) => [command.label, command.title])).toEqual([
+      ["C4", "install the updated broker (needs sudo)"],
+      ["C5", "create the thelink stack"],
+      ["C6", "store the Cloudflare token in that stack (it will ask you to paste it)"],
+    ]);
+  });
+
+  it("reads bold, quoted and linked words, and the words after an inline command", () => {
+    expect(fenced("**C4: install the broker.**")).toBe("install the broker");
+    expect(fenced("> **C4:** install the broker:")).toBe("install the broker");
+    expect(fenced('C4: "install the broker"')).toBe("install the broker");
+    expect(fenced("C4: install [the broker](https://example.com/b)")).toBe("install the broker");
+    expect(titleOf("C4: `./install.sh` installs the broker")).toBe("installs the broker");
+    expect(titleOf("- C4: `./install.sh` (installs the broker), C5: `true` checks it")).toBe(
+      "installs the broker",
+    );
+  });
+
+  it("is empty when the agent did not say", () => {
+    expect(fenced("C4:")).toBe("");
+    expect(titleOf("C4: `./install.sh`.")).toBe("");
+  });
+
+  it("ends a very long one at a word", () => {
+    const title = fenced(`C4: ${"broker ".repeat(60)}`);
+    expect(title).toMatch(/ broker…$/);
+    expect(title!.length).toBeLessThanOrEqual(201);
+  });
+});
+
+describe("the Skip line under a command", () => {
+  const block = ["C3: puts the code back", "```bash", "git restore x.py", "```"];
+  const reasonsOf = (...after: string[]) =>
+    parseReplyCommands([...block, ...after].join("\n")).get("C3")?.skipReasons;
+
+  it("gives the command its reasons, in order", () => {
+    expect(reasonsOf("Skip C3 if: you pick option 1")).toEqual(["you pick option 1"]);
+    expect(reasonsOf("", "Skip C3 if: you pick option 1; Khánh has already sent the form")).toEqual(
+      ["you pick option 1", "Khánh has already sent the form"],
+    );
+    expect(reasonsOf("**skip c3 IF:** you pick `option 1`; ; you pick option 1;")).toEqual([
+      "you pick option 1",
+    ]);
+  });
+
+  it("gives none without the line, for another command, or lower in the reply", () => {
+    expect(reasonsOf()).toBeUndefined();
+    expect(reasonsOf("Skip C4 if: you pick option 1")).toBeUndefined();
+    expect(reasonsOf("Skip C3 if:")).toBeUndefined();
+    expect(reasonsOf("Then tell me.", "Skip C3 if: you pick option 1")).toBeUndefined();
+  });
+
+  it("keeps the first four and leaves out one too long for a button", () => {
+    expect(reasonsOf("Skip C3 if: a; b; c; d; e")).toEqual(["a", "b", "c", "d"]);
+    expect(reasonsOf(`Skip C3 if: ${"x".repeat(81)}; ${"y".repeat(80)}`)).toEqual(["y".repeat(80)]);
+  });
+
+  it("reads it under an inline command, and never into the command or the to-do", async () => {
+    const reply = [
+      "C20: `systemctl --user restart bridge`",
+      "Skip C20 if: the bridge is up",
+      "",
+      "Left to do:",
+      "- **You:** run C20",
+    ].join("\n");
+    const todos = await apply(reply);
+    expect(todos?.map((todo) => todo.text)).toEqual(["run C20"]);
+    expect(todos?.[0].commands).toEqual([
+      {
+        label: "C20",
+        code: "systemctl --user restart bridge",
+        info: "",
+        title: "",
+        skipReasons: ["the bridge is up"],
+      },
+    ]);
+    // A later reply that only names the command keeps them.
+    const next = await apply("Left to do:\n- **You:** run C20 now", { previous: todos ?? [] });
+    expect(next?.[0].commands?.[0].skipReasons).toEqual(["the bridge is up"]);
+  });
+});
+
+describe("formatTodoSkip", () => {
+  const todo = (...labels: string[]): AgentOwnerTodo => ({
+    id: "t1",
+    text: "run them",
+    listedAt: NOW,
+    commands: labels.map((label) => ({ label, code: "true", info: "" })),
+  });
+
+  it("names every command and the reason, on one line", () => {
+    expect(formatTodoSkip(todo("C3"), "  I pick\noption 1 ")).toBe("skipped C3: I pick option 1");
+    expect(formatTodoSkip(todo("C19", "C20"), "later")).toBe("skipped C19, C20: later");
+    expect(formatTodoSkip(todo("C3"), undefined)).toBe("skipped C3, no reason given");
+    expect(formatTodoSkip(todo("C3"), "  ")).toBe("skipped C3, no reason given");
+  });
+
+  it("is told apart from the owner's own messages", () => {
+    expect(isTodoSkipMessage(formatTodoSkip(todo("C19", "C20"), "Q12 yes"))).toBe(true);
+    expect(isTodoSkipMessage(formatTodoSkip(todo("C3"), undefined))).toBe(true);
+    expect(isTodoSkipMessage("skipped C3 because it failed. Q12 yes")).toBe(false);
+    expect(isTodoSkipMessage("done: run C3")).toBe(false);
+  });
+});
 function commandLabels(todo: AgentOwnerTodo): string[] | undefined {
   return todo.commands?.map((command) => command.label);
 }
@@ -128,7 +283,12 @@ describe("applyReplyTodos", () => {
       now: LATER,
     });
     expect(next).toEqual([
-      { id: first[1].id, text: "install the phone app by hand once.", listedAt: NOW },
+      {
+        id: first[1].id,
+        text: "install the phone app by hand once.",
+        listedAt: NOW,
+        lastListedAt: LATER,
+      },
     ]);
   });
 
@@ -209,6 +369,65 @@ describe("recordTodoRun", () => {
     // A rerun that succeeds still ticks it off.
     const rerun = recordTodoRun(next ?? [], [], { ...run, exitCode: 0, runId: "run-2" });
     expect(rerun?.kind).toBe("ticked");
+  });
+
+  it("ticks an item's steps one by one, and the item with the last", async () => {
+    const reply = [
+      "C5: `echo one` stops it",
+      "C6: `echo two` starts it",
+      "Left to do:",
+      "- **You:** run C5 and C6",
+    ].join("\n");
+    const todos = (await apply(reply)) ?? [];
+    const run = { todoId: todos[0].id, exitCode: 0, at: LATER };
+    const ranOf = (list: AgentOwnerTodo[] | null | undefined) =>
+      list?.[0].commands?.map((command) => command.ranAt);
+
+    const failed = recordTodoRun(todos, [], { ...run, label: "C5", runId: "a", exitCode: 1 });
+    const step = recordTodoRun(failed?.todos ?? [], [], { ...run, label: "C5", runId: "b" });
+    expect(step?.kind).toBe("step");
+    expect(ranOf(step?.todos)).toEqual([LATER, undefined]);
+    expect(step?.todos[0].lastRun).toBeUndefined();
+
+    // The same list again keeps the tick; other words with the same command start over.
+    const again = await apply(reply, { previous: step?.todos });
+    expect(ranOf(again)).toEqual([LATER, undefined]);
+    const reworded = await apply("Left to do:\n- **You:** run C5 again, then C6", {
+      previous: step?.todos,
+    });
+    expect(ranOf(reworded)).toEqual([undefined, undefined]);
+
+    // A step that fails on a second run is not done any more.
+    const undone = recordTodoRun(again ?? [], [], { ...run, label: "C5", runId: "c", exitCode: 2 });
+    expect(ranOf(undone?.todos)).toEqual([undefined, undefined]);
+
+    const last = recordTodoRun(again ?? [], [], { ...run, label: "C6", runId: "d" });
+    expect(last?.kind).toBe("ticked");
+    expect(last?.todos).toEqual([]);
+  });
+
+  it("turns old 7 days after the last reply that listed it, and comes back when listed", async () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const first = (await apply(RUN_REPLY)) ?? [];
+    // Listed again a day later: the 7 days count from then.
+    const later = new Date(Date.parse(NOW) + DAY).toISOString();
+    const todos = (await apply(RUN_REPLY, { previous: first, now: later })) ?? [];
+    expect(todos[0]).toMatchObject({ listedAt: NOW, lastListedAt: later });
+
+    const due = Date.parse(later) + 7 * DAY;
+    expect(foldOldTodos(todos, due - 1)).toBeNull();
+    const folded = foldOldTodos(todos, due)?.todos ?? [];
+    expect(folded.map((todo) => todo.old)).toEqual([true, true]);
+    expect(waitingCommandTodos(todos)).toHaveLength(1);
+    expect(waitingCommandTodos(folded)).toEqual([]);
+    // Already folded: nothing to send to the devices again.
+    expect(foldOldTodos(folded, due + DAY)).toBeNull();
+
+    const again = await apply(RUN_REPLY, { previous: folded, now: new Date(due).toISOString() });
+    expect(again?.map((todo) => todo.old)).toEqual([undefined, undefined]);
+    // A record from before lastListedAt counts from the first time.
+    const { lastListedAt: _, ...before } = todos[0];
+    expect(foldOldTodos([before], Date.parse(NOW) + 7 * DAY)?.todos[0].old).toBe(true);
   });
 
   it("ignores a run of a command the to-do does not name, or a to-do no longer listed", async () => {

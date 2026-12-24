@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
-import type { FileUploadInput } from "@getpaseo/client/internal/daemon-client";
+import {
+  DaemonConnectionError,
+  type FileUploadInput,
+} from "@getpaseo/client/internal/daemon-client";
 import { queryClient } from "@/data/query-client";
 import { DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings";
 import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
@@ -527,6 +530,24 @@ describe("dispatchComposerAgentMessage", () => {
     expect(client.calls[0]?.text).toBe(wrapSpokenInput("fix the login bug", "dictation"));
   });
 
+  it("shows a message with no words as the run results the host will add to it", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    const runResults = [{ label: "C7", exitCode: 0, lines: ["ok"] }];
+    const send = { client, agentId: "agent", attachments: [], runResults };
+
+    await dispatchComposerAgentMessage({ ...send, text: "", submission: stream });
+    await enqueueComposerAgentMessage({ ...send, text: "" });
+    await dispatchComposerAgentMessage({ ...send, text: "see this", submission: stream });
+
+    expect(client.calls.map((call) => call.text)).toEqual(["", "", "see this"]);
+    const shown = [...(stream.tail.get("agent") ?? []), ...(stream.head.get("agent") ?? [])];
+    expect(shown.flatMap((row) => (row.kind === "user_message" ? [row.text] : []))).toEqual([
+      "ran C7, exit 0, last 1 line:\n```text\nok\n```",
+      "see this",
+    ]);
+  });
+
   it("never stamps a client-guessed turnId on optimistic user messages", async () => {
     const steerClient = createFakeSendClient();
     const steerStream = createFakeStream();
@@ -731,6 +752,118 @@ describe("dispatchComposerAgentMessage", () => {
         }),
       ).rejects.toBe(error);
       expect(sentTexts(stream)).toEqual([]);
+    });
+
+    // A host that runs a message id once and answers a repeat with the first try's outcome.
+    const sendTo = (
+      host: ComposerSendClient & { calls: FakeSendCall[] },
+      answers: Array<"ok" | "queued" | Error>,
+    ): ComposerSendClient => ({
+      ...host,
+      sendAgentMessage: async (agentId, text, options) => {
+        host.calls.push({ agentId, text, options });
+        const answer = answers.shift() ?? "ok";
+        if (answer instanceof Error) throw answer;
+        return answer === "queued" ? { deliveryStatus: "queued" } : undefined;
+      },
+    });
+    const send = (
+      client: ComposerSendClient,
+      stream: FakeStream,
+      overrides: {
+        agentId?: string;
+        resendClient?: () => ComposerSendClient | null;
+        checkDelivery?: (id: string) => Promise<"missing" | "delivered">;
+      } = {},
+    ) =>
+      dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "look at this",
+        attachments: [],
+        uploadImages: passthroughUploadImages,
+        submission: stream,
+        checkDelivery: async () => "missing",
+        resendClient: () => client,
+        ...overrides,
+      });
+
+    it("sends a message the host does not show again under the same id", async () => {
+      const host = createFakeSendClient();
+      const stream = createFakeStream();
+
+      await send(sendTo(host, [lostAnswer(), "ok"]), stream);
+
+      expect(host.calls).toHaveLength(2);
+      expect(host.calls[1]).toEqual(host.calls[0]);
+      expect(sentTexts(stream)).toEqual(["look at this"]);
+    });
+
+    it("fails with the host's own reason instead of the lost connection", async () => {
+      const reason = new Error("OMP did not start within 20 seconds, so nothing was sent to it");
+      const stream = createFakeStream();
+
+      await expect(
+        send(sendTo(createFakeSendClient(), [lostAnswer(), reason]), stream),
+      ).rejects.toBe(reason);
+      expect(sentTexts(stream)).toEqual([]);
+    });
+
+    it("keeps the first outcome when the repeat never leaves, and stops after three sends", async () => {
+      const first = lostAnswer();
+      const host = createFakeSendClient();
+      const notConnected = () =>
+        new DaemonConnectionError("Transport closed", "DAEMON_CONNECTION_LOST");
+
+      await expect(
+        send(sendTo(host, [first, notConnected(), notConnected(), "ok"]), createFakeStream()),
+      ).rejects.toBe(first);
+      expect(host.calls).toHaveLength(3);
+    });
+
+    it("does not repeat a send to a host that would run it twice", async () => {
+      const first = lostAnswer();
+      const host = createFakeSendClient();
+
+      await expect(
+        send(sendTo(host, [first, "ok"]), createFakeStream(), { resendClient: () => null }),
+      ).rejects.toBe(first);
+      expect(host.calls).toHaveLength(1);
+    });
+
+    it("asks about the earlier send when the user retries an unconfirmed message", async () => {
+      const host = createFakeSendClient();
+      const client = sendTo(host, [lostAnswer(), "ok", "ok"]);
+      const stream = createFakeStream();
+      let delivery: "missing" | "delivered" = "missing";
+      const asked: string[] = [];
+      const options = {
+        agentId: "agent-retry",
+        resendClient: () => null,
+        checkDelivery: async (id: string) => {
+          asked.push(id);
+          return delivery;
+        },
+      };
+      await expect(send(client, stream, options)).rejects.toThrow("Transport closed");
+
+      delivery = "delivered";
+      await send(client, stream, options);
+      expect(host.calls).toHaveLength(1);
+      expect(asked).toEqual([host.calls[0]!.options.messageId, host.calls[0]!.options.messageId]);
+
+      // The same words sent later on purpose are a new message.
+      await send(client, stream, options);
+      expect(host.calls).toHaveLength(2);
+    });
+
+    it("sends the user's retry when the host never got the earlier message", async () => {
+      const host = createFakeSendClient();
+      const client = sendTo(host, [lostAnswer(), "ok"]);
+      const options = { agentId: "agent-lost", resendClient: () => null };
+      await expect(send(client, createFakeStream(), options)).rejects.toThrow("Transport closed");
+      await send(client, createFakeStream(), options);
+      expect(host.calls).toHaveLength(2);
     });
 
     it("does not ask the host about a send it refused", async () => {
@@ -1837,7 +1970,7 @@ describe("file upload preparation", () => {
       size: 2,
       path: "/uploads/sample.bin",
     };
-    acknowledge({ requestId: "req-1", file, error: null });
+    acknowledge({ file, error: null });
     await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
   });
 

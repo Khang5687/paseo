@@ -30,6 +30,21 @@ on:
         required: false
         type: boolean
         default: false
+      ahead:
+        description: "Built before main has the commit (fork-stage-lib.mjs): offer it only once main does"
+        required: false
+        type: boolean
+        default: false
+      tries:
+        description: "How often this build already gave up waiting for a Mac"
+        required: false
+        type: number
+        default: 0
+      fresh:
+        description: "Compile everything instead of starting from what the last build kept"
+        required: false
+        type: boolean
+        default: false
 
 # One at a time; a newer dispatch waits, and GitHub keeps only the newest waiting one.
 concurrency:
@@ -38,6 +53,8 @@ concurrency:
 
 permissions:
   contents: read
+  # To read what the last build kept (scripts/fork-kept.mjs).
+  actions: read
 
 jobs:
   plan:
@@ -63,6 +80,57 @@ jobs:
         env:
           SHA: ${{ inputs.sha }}
 
+  # The JavaScript on Linux, beside the Mac: there Metro alone took 4 to 6 minutes.
+  js:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
+    uses: ./.github/workflows/fork-apps.yml
+    with:
+      sha: ${{ inputs.sha }}
+      build: ${{ inputs.build || github.run_id }}
+      apps: '["ios"]'
+
+  # When GitHub has no Mac at once it looks again only every 5 minutes, and after 15 it gives up and
+  # the build has failed. A new run often has one within seconds.
+  again:
+    needs: plan
+    if: needs.plan.outputs.build == 'true' && inputs.tries < 6
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          sparse-checkout: scripts
+      - name: Start again when there is no Mac
+        run: node scripts/fork-ios-again.mjs no-mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS: ${{ toJSON(inputs) }}
+
+  # The kept folders may be why: without this every later build would start from them and fail too.
+  fresh:
+    needs: [plan, ipa]
+    if: failure() && needs.ipa.result == 'failure' && !inputs.fresh
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          sparse-checkout: scripts
+      - name: Start again without the kept folders
+        run: node scripts/fork-ios-again.mjs failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS: ${{ toJSON(inputs) }}
+
   ipa:
     needs: plan
     if: needs.plan.outputs.build == 'true'
@@ -72,6 +140,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
         with:
@@ -82,7 +151,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-          cache: "npm"
 
       - name: Use Xcode 27.1, as the store builds
         run: |
@@ -98,15 +166,23 @@ jobs:
         env:
           BUILD: ${{ inputs.build }}
 
-      - name: Install dependencies with retry
-        run: node scripts/npm-retry.mjs ci
+      # The packages, the downloaded pods and what Xcode compiled.
+      - name: Restore what the last build kept
+        if: ${{ !inputs.fresh }}
+        run: node scripts/fork-kept.mjs restore ios-kept
+        env:
+          GH_TOKEN: ${{ github.token }}
 
-      - name: Build app dependencies
-        run: npm run build:app-deps
+      # Only installs: the packages' own JavaScript reaches the app through the js job.
+      - name: Install dependencies
+        run: |
+          node scripts/fork-prepare.mjs --install-only
+          # npm ci runs this too, but not when it is skipped. It downloads only what is missing.
+          node packages/react-native-enriched-markdown/postinstall.mjs
 
       - name: Expo prebuild (iOS, Paseo Debug variant)
         working-directory: packages/app
-        run: npx expo prebuild --platform ios --clean --non-interactive
+        run: node ../../scripts/fork-ios-prebuild.mjs "$(xcodebuild -version)" "$APP_VARIANT"
         env:
           APP_VARIANT: development
           NODE_ENV: production
@@ -134,16 +210,20 @@ jobs:
           workspace="$(ls -d *.xcworkspace | head -n 1)"
           scheme="${workspace%.xcworkspace}"
           log="$RUNNER_TEMP/xcodebuild.log"
+          # The kept files are the same ones on another disk.
+          defaults write com.apple.dt.XCBuild IgnoreFileSystemDeviceInodeChanges -bool YES
           xcodebuild \
             -workspace "$workspace" \
             -scheme "$scheme" \
             -configuration Release \
             -destination "generic/platform=iOS" \
-            -derivedDataPath build \
+            -derivedDataPath "$DERIVED" \
             -showBuildTimingSummary \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            COMPILATION_CACHE_ENABLE_CACHING=YES \
+            COMPILATION_CACHE_CAS_PATH="$HOME/Library/Caches/fork-xcode" \
             build > "$log" 2>&1 < /dev/null &
           pid=$!
           SECONDS=0
@@ -195,18 +275,36 @@ jobs:
           NODE_ENV: production
           PASEO_FORK_BUILD_SHA: ${{ inputs.sha }}
           PASEO_FORK_BUILD_ID: ${{ steps.id.outputs.build }}
-          # The "Bundle React Native code and images" phase runs Metro (`expo export:embed`). Its
-          # transform workers need more than the 2 GB heap Node sizes from this runner's 7 GB of
-          # RAM (the generated ws-outbound.aot.js validator is 15 MB); under it Metro sat at 0% CPU
-          # waiting on a worker until the job timed out. With 4 GB it bundles in about 6 minutes.
-          # desktop-release.yml raises the heap for the same file.
-          NODE_OPTIONS: --max-old-space-size=4096
+          DERIVED: /Users/runner/Library/Caches/fork-derived
+          # The js job makes the bundle.
+          SKIP_BUNDLING: "1"
+
+      - name: Put the JavaScript in
+        run: |
+          js="$RUNNER_TEMP/js"
+          for attempt in $(seq 60); do
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name ios --dir "$js" && break
+            sleep 10
+          done
+          test "$(cat "$js/commit")" = "$SHA"
+          mkdir "$js/files"
+          zstd -q -d -c "$js/js.tar.zst" | tar -xf - -C "$js/files"
+          # A copy: what Xcode made is kept for the next build.
+          mkdir -p "$RUNNER_TEMP/ipa/Payload"
+          cp -R ~/Library/Caches/fork-derived/Build/Products/Release-iphoneos/*.app "$RUNNER_TEMP/ipa/Payload/"
+          app="$(ls -d "$RUNNER_TEMP"/ipa/Payload/*.app)"
+          test ! -e "$app/main.jsbundle"
+          test ! -e "$app/assets"
+          cp "$js/files/bundle.hbc" "$app/main.jsbundle"
+          # The folder is the app's own root: it holds the app's `assets/`.
+          cp -R "$js/files/assets/assets" "$app/assets"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ inputs.sha }}
 
       - name: Pack the IPA
         run: |
-          app="$(ls -d packages/app/ios/build/Build/Products/Release-iphoneos/*.app)"
-          mkdir -p "$RUNNER_TEMP/ipa/Payload"
-          cp -R "$app" "$RUNNER_TEMP/ipa/Payload/"
+          app="$(ls -d "$RUNNER_TEMP"/ipa/Payload/*.app)"
           plutil -convert json -o "$RUNNER_TEMP/info.json" "$app/Info.plist"
           (cd "$RUNNER_TEMP/ipa" && zip -qry ../Paseo.ipa Payload)
           ls -l "$RUNNER_TEMP/Paseo.ipa"
@@ -218,11 +316,24 @@ jobs:
         run: >
           node scripts/fork-ios-publish.mjs publish
           --ipa "$RUNNER_TEMP/Paseo.ipa" --info "$RUNNER_TEMP/info.json"
-          --build "$BUILD" --sha "$SHA"
+          --build "$BUILD" --sha "$SHA" ${{ inputs.ahead && '--if-pushed' || '' }}
         env:
           GH_TOKEN: ${{ github.token }}
           BUILD: ${{ steps.id.outputs.build }}
           SHA: ${{ inputs.sha }}
+
+      # After the app is out, so nobody waits for it.
+      - name: Pack what this build made
+        run: |
+          node scripts/fork-kept.mjs pack ios-kept node_modules packages/*/node_modules \
+            packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor/{grammars,tree-sitter,generated-*}} \
+            packages/app/ios ~/Library/Caches/{CocoaPods,fork-xcode,fork-derived}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-kept
+          path: ${{ runner.temp }}/ios-kept.tar.zst
+          compression-level: 0
+          retention-days: 30
 
       # Also on a cancel or a timeout, which is when the log matters most.
       - name: Upload the build log

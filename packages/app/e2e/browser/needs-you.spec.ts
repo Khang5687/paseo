@@ -1,9 +1,14 @@
 import { expect, test, type Page } from "../support/fixtures";
 import {
+  readScrollMetrics,
+  scrollChatAwayFromBottom,
+} from "../support/helpers/agent-bottom-anchor";
+import {
   openAgentRoute,
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
+import { getServerId } from "../support/helpers/server-id";
 
 // Needs you: two chats in two projects end with ❓ questions. The page lists both, one Send sends
 // each chat only its own answers, and the skipped card stays. Driven by taps.
@@ -152,4 +157,59 @@ test.describe("phone width", () => {
       await seeded.beta.cleanup();
     }
   });
+});
+
+async function expectAtEndWithQuestion(page: Page) {
+  await expect(page.getByText("Harbor colors").filter({ visible: true }).last()).toBeInViewport({
+    timeout: 60_000,
+  });
+  await expect
+    .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
+    .toBeLessThanOrEqual(72);
+}
+
+async function readFurtherUp(page: Page, agentId: string) {
+  await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
+    .toContain(agentId);
+}
+
+test("a card and a notification open the chat at its question, not where he was reading", async ({
+  page,
+}) => {
+  const story = Array.from({ length: 60 }, (_, index) => `Paragraph ${index} of the story.`);
+  const chat = await seedMockAgentWorkspace({
+    repoPrefix: "needs-you-latest-",
+    title: "Harbor chat",
+    initialPrompt: "Plan the harbor.",
+    featureValues: {
+      mockAssistantResponse: [
+        ...story,
+        questionsReply([{ label: "Q400", title: "Harbor colors", pick: "blue" }]),
+      ].join("\n\n"),
+    },
+  });
+  try {
+    await chat.client.waitForFinish(chat.agentId, 30_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentRoute(page, chat);
+    await readFurtherUp(page, chat.agentId);
+
+    // The app starts again on Needs you, so the chat is drawn anew.
+    await page.goto("/needs-you");
+    await page.getByTestId(`needs-you-open-${chat.workspaceId}`).click();
+    await expectAtEndWithQuestion(page);
+
+    // The chat is on screen already when the notification is tapped.
+    await readFurtherUp(page, chat.agentId);
+    await page.evaluate(
+      (data) =>
+        window.dispatchEvent(new CustomEvent("paseo:web-notification-click", { detail: { data } })),
+      { serverId: getServerId(), agentId: chat.agentId },
+    );
+    await expectAtEndWithQuestion(page);
+  } finally {
+    await chat.cleanup();
+  }
 });
