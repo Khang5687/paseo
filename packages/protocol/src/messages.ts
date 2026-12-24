@@ -3194,6 +3194,10 @@ export const AgentQueueWithdrawRequestMessageSchema = z.object({
   type: z.literal("agent.queue.withdraw.request"),
   agentId: z.string(),
   messageId: z.string(),
+  // COMPAT(queueEditRunResults): fork, optional. The message goes back to the composer, so the
+  // host makes the run results it carried wait on the chat again and leaves them out of the
+  // returned text. A host from before this field returns the text with the results written out.
+  restoreRunResults: z.boolean().optional(),
   requestId: z.string(),
 });
 

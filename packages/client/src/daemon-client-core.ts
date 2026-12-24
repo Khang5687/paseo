@@ -6306,17 +6306,23 @@ export class DaemonClientCore {
     );
   }
 
+  /** `restoreRunResults`: the message is taken back to edit, so its run results wait again. */
   async withdrawAgentQueueItem(
     agentId: string,
     messageId: string,
-    options: { requestId?: string; timeout?: number } = {},
+    options: { requestId?: string; timeout?: number; restoreRunResults?: boolean } = {},
   ): Promise<AgentQueueWithdrawResult> {
     this.assertAgentMessageQueueSupported();
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.withdraw.response">({
         requestId: options.requestId,
         timeout: options.timeout,
-        message: { type: "agent.queue.withdraw.request", agentId, messageId },
+        message: {
+          type: "agent.queue.withdraw.request",
+          agentId,
+          messageId,
+          ...(options.restoreRunResults ? { restoreRunResults: true } : {}),
+        },
       });
     if (payload.error) throw new Error(payload.error);
     if (payload.withdrawn) {

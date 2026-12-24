@@ -107,8 +107,34 @@ const FROM_THE_SESSION = {
   lastError: undefined,
 };
 
-/** Stores the record, opens its chat as a restarted daemon does, and reads the record back. */
-async function reopen(persistence: StoredAgentRecord["persistence"]) {
+/** What a switch replaces: the provider, its session and its settings. */
+const FROM_THE_TARGET = {
+  provider: "claude",
+  config: expect.not.objectContaining({ modeId: "full-access" }),
+  lastModeId: null,
+  persistence: expect.objectContaining({ provider: "claude" }),
+  previousSessions: [
+    { provider: "claude", sessionId: "older-session" },
+    expect.objectContaining({ provider: "codex" }),
+  ],
+  runtimeInfo: expect.objectContaining({ provider: "claude" }),
+  controls: expect.any(Array),
+  lastCapabilities: expect.objectContaining({ supportsStreaming: true }),
+  lastAvailableModes: expect.any(Array),
+  lastCommands: undefined,
+  sessionMetrics: undefined,
+  lastStatus: "idle",
+  lastError: undefined,
+  updatedAt: expect.any(String),
+  lastActivityAt: expect.any(String),
+};
+
+/** Stores the record, runs `act` on a manager that just started, and reads the record back. */
+async function recordAfter(
+  persistence: StoredAgentRecord["persistence"],
+  act: (manager: AgentManager) => Promise<unknown>,
+  whileTargetOpens?: (manager: AgentManager) => Promise<unknown>,
+) {
   const root = await createTempDir("stored-record-restore-");
   onTestFinished(() => removeTempDir(root));
   const logger = createTestLogger();
@@ -117,12 +143,19 @@ async function reopen(persistence: StoredAgentRecord["persistence"]) {
   await storage.upsert(before);
   const { draft, draftHistory } = before;
   await storage.mutateDraft(MAIN_ID, () => ({ fields: { draft, draftHistory }, result: null }));
-  const manager = new AgentManager({
-    clients: { codex: createTestAgentClient("codex") },
+  const manager: AgentManager = new AgentManager({
+    clients: {
+      codex: createTestAgentClient("codex"),
+      claude: createTestAgentClient("claude", {
+        beforeCreateSession: async () => {
+          await whileTargetOpens?.(manager);
+        },
+      }),
+    },
     registry: storage,
     logger,
   });
-  await manager.loadAgentFromRecord(MAIN_ID);
+  await act(manager);
   await manager.flush();
   await storage.flush();
   const after = await storage.get(MAIN_ID);
@@ -135,6 +168,40 @@ test.each([
   ["without a provider session", null],
   ["with its provider session", HANDLE],
 ])("a stored chat opened %s keeps every field of its record", async (_name, persistence) => {
-  const { before, after } = await reopen(persistence);
+  const { before, after } = await recordAfter(persistence, (manager) =>
+    manager.loadAgentFromRecord(MAIN_ID),
+  );
   expect(after).toEqual({ ...before, ...FROM_THE_SESSION });
+});
+
+test.each<[string, (manager: AgentManager) => Promise<unknown>]>([
+  ["an open chat", (manager) => manager.loadAgentFromRecord(MAIN_ID)],
+  ["a chat not opened since the daemon started", async () => {}],
+  [
+    "a chat that was closed",
+    async (manager) => {
+      await manager.loadAgentFromRecord(MAIN_ID);
+      await manager.closeAgent(MAIN_ID);
+    },
+  ],
+])("a provider switch of %s keeps every field that is the chat's own", async (_name, prepare) => {
+  const late = { id: "run-2", label: "C2", exitCode: 1, lines: [], at: "2026-01-03T00:00:00.000Z" };
+  const { before, after } = await recordAfter(
+    HANDLE,
+    async (manager) => {
+      await prepare(manager);
+      await manager.switchAgentProvider(MAIN_ID, {
+        toProvider: "claude",
+        prompt: "Go on here.",
+        messageId: "message-2",
+      });
+    },
+    // A run that ends while the target opens must not be lost either.
+    (manager) => manager.addRunResult(MAIN_ID, late),
+  );
+  expect(after).toEqual({
+    ...before,
+    ...FROM_THE_TARGET,
+    runResults: [...before.runResults, late],
+  });
 });
