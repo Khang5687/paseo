@@ -46,6 +46,11 @@ export interface DaemonDatabase {
   write<T>(fn: (sql: WriteSql) => T): T;
   /** One consistent read. Nested in a read or write, it joins the outer transaction. */
   read<T>(fn: (sql: ReadSql) => T): T;
+  /**
+   * Makes every committed write survive a power cut. A commit alone survives a crash of the daemon,
+   * not of the machine, so call this before removing the only other copy of what was written.
+   */
+  flush(): void;
   /** Checkpoints the WAL and closes the file. Later calls throw `DatabaseClosedError`. */
   close(): void;
 }
@@ -336,6 +341,15 @@ export class SqliteDaemonDatabase implements DaemonDatabase {
   checkpointOffThread(file: string): void {
     this.connection.exec(`PRAGMA wal_autocheckpoint = ${OFF_THREAD_AUTOCHECKPOINT_BACKSTOP_PAGES}`);
     this.checkpointer = { kind: "pending", path: file };
+  }
+
+  flush(): void {
+    this.assertOpen();
+    if (this.state !== "none") throw new Error("Cannot flush the database inside a transaction");
+    const result = this.connection.prepare("PRAGMA wal_checkpoint(FULL)").get() as
+      | { busy: number }
+      | undefined;
+    if (result?.busy) throw new Error("Database WAL checkpoint was blocked by another connection");
   }
 
   close(): void {

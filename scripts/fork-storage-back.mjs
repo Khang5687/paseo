@@ -7,7 +7,8 @@
 // It writes every chat and workspace from paseo.db back to the JSON files, takes those tables out
 // and gives the accounts table its old shape. Timelines, queues and logins stay where they are:
 // both builds read them there. The next start of a newer build moves the JSON files in again.
-// Safe to repeat after a crash: the database changes last, in one transaction.
+// Safe to repeat after a crash or a power cut: the database changes last, in one transaction.
+import { execFileSync } from "node:child_process";
 import {
   constants,
   copyFileSync,
@@ -114,6 +115,9 @@ const done = [
     ? writeWorkspaces()
     : "projects/workspaces.v2.json kept: its move had not finished",
 ];
+
+// The files must be on the disk before the tables go, or a power cut could lose both.
+execFileSync("sync");
 
 db.exec(`
 BEGIN IMMEDIATE;

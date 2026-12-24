@@ -70,6 +70,7 @@ export class MessageReceipts {
       logger,
       pruneBatchSize: PRUNE_BATCH_SIZE,
       prune: (beforeMs, limit) => table.pruneCompleted(beforeMs, limit),
+      flush: () => database.flush(),
       importLegacy: (cutoffMs, signal) =>
         importLegacyReceipts({ directory: legacyDirectory, table, cutoffMs, signal, logger }),
     });
