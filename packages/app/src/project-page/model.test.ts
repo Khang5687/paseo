@@ -8,6 +8,7 @@ import {
   oneof,
   property,
   record,
+  type Arbitrary,
 } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
@@ -105,23 +106,28 @@ const COMMAND_TODO = {
 } as unknown as NonNullable<ProjectPageAgentInput["ownerTodos"]>[number];
 
 /** One thing a chat can be doing, and the word he must read for it. */
-const situations = oneof(
-  constantFrom(
-    { says: "Needs you", fields: { openQuestions: [QUESTION] } },
-    { says: "Needs you", fields: { ownerTodos: [COMMAND_TODO] } },
-    {
-      says: "Needs you",
-      fields: { requiresAttention: true, attentionReason: "permission" as const },
-    },
-    { says: "Failed", fields: { requiresAttention: true, attentionReason: "error" as const } },
-    {
-      says: "Done, not opened",
-      fields: { requiresAttention: true, attentionReason: "finished" as const },
-    },
-    { says: "Working", fields: { status: "running" as const, turn: OPEN_TURN } },
-    { says: "Paused", fields: { pausedAt: "2026-12-24T09:00:00.000Z" } },
-    { says: "idle 4m", fields: {} },
-  ),
+interface Situation {
+  says: string;
+  fields: Partial<ProjectPageAgentInput>;
+}
+const SITUATIONS: Situation[] = [
+  { says: "Needs you", fields: { openQuestions: [QUESTION] } },
+  { says: "Needs you", fields: { ownerTodos: [COMMAND_TODO] } },
+  {
+    says: "Needs you",
+    fields: { requiresAttention: true, attentionReason: "permission" },
+  },
+  { says: "Failed", fields: { requiresAttention: true, attentionReason: "error" } },
+  {
+    says: "Done, not opened",
+    fields: { requiresAttention: true, attentionReason: "finished" },
+  },
+  { says: "Working", fields: { status: "running", turn: OPEN_TURN } },
+  { says: "Paused", fields: { pausedAt: "2026-12-24T09:00:00.000Z" } },
+  { says: "idle 4m", fields: {} },
+];
+const situations: Arbitrary<Situation> = oneof(
+  constantFrom(...SITUATIONS),
   integer({ min: 1, max: 9 }).map((waitingOn) => ({
     says: `Waiting on ${waitingOn}`,
     fields: { waitingOn },
