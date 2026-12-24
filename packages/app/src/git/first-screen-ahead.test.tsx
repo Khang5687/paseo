@@ -34,21 +34,15 @@ describe("useFirstScreenAhead", () => {
   });
 
   it("does not start while the chat list is open, and keeps what it started", () => {
-    act(() => {
-      usePanelStore.getState().showMobileAgentList();
-    });
+    act(() => usePanelStore.getState().showMobileAgentList());
     const hook = renderHook(() => useFirstScreenAhead(true));
     const wait = (ms: number) => act(() => vi.advanceTimersByTime(ms));
     wait(FIRST_SCREEN_DELAY_MS * 5);
     expect(hook.result.current).toBe(false);
-    act(() => {
-      usePanelStore.getState().showMobileAgent();
-    });
+    act(() => usePanelStore.getState().showMobileAgent());
     wait(FIRST_SCREEN_DELAY_MS);
     expect(hook.result.current).toBe(true);
-    act(() => {
-      usePanelStore.getState().showMobileAgentList();
-    });
+    act(() => usePanelStore.getState().showMobileAgentList());
     expect(hook.result.current).toBe(true);
   });
 });
