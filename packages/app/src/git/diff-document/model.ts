@@ -305,15 +305,23 @@ function appendNewFileRows(candidate: {
   return { bottom: top + DIFF_BODY_BORDER_HEIGHT, maximumHorizontalOverflow };
 }
 
+const PICTURE_PATH = /\.(?:avif|bmp|gif|heic|ico|jpe?g|png|webp)$/i;
+
 /** What stands in for the lines of a file that has none to show, or null when it has them. */
 export function fileStatusLabel(
   file: BuildDiffDocumentModelInput["files"][number],
   labels: BuildDiffDocumentModelInput["labels"],
 ): string | null {
   if (file.isArriving) return labels.arriving;
-  if (file.status === "binary") return labels.binary;
+  if (file.status === "binary") {
+    return PICTURE_PATH.test(file.path) && !file.isDeleted ? labels.picture : labels.binary;
+  }
   if (file.status === "too_large") return labels.tooLarge;
-  return null;
+  if (file.hunks.length > 0) return null;
+  if (file.oldPath) return `${labels.movedFrom} ${file.oldPath}`;
+  if (file.isNew) return labels.emptyAdded;
+  if (file.isDeleted) return labels.emptyDeleted;
+  return labels.noLines;
 }
 
 /**

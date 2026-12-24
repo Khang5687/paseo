@@ -2,6 +2,8 @@ import {
   MergeConflictError,
   MergeFromBaseConflictError,
   NotGitRepoError,
+  PullConflictError,
+  UnresolvedConflictError,
 } from "../utils/checkout-git.js";
 import { runGitCommand } from "../utils/run-git-command.js";
 
@@ -37,6 +39,9 @@ export function toCheckoutError(error: unknown): CheckoutErrorPayload {
     return { code: "MERGE_CONFLICT", message: error.message };
   }
   if (error instanceof MergeFromBaseConflictError) {
+    return { code: "MERGE_CONFLICT", message: error.message };
+  }
+  if (error instanceof UnresolvedConflictError || error instanceof PullConflictError) {
     return { code: "MERGE_CONFLICT", message: error.message };
   }
   if (error instanceof Error) {

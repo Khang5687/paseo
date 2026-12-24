@@ -4192,8 +4192,8 @@ writes it back reports only `{ type: "changed" }`. A deleted file that comes bac
 `{ type: "changed" }`.
 
 A write rejects with `PluginFileConflictError` when the file changed on disk after the handle's
-last read or write. Pass `{ force: true }` to write anyway. A write rejects with
-`PluginFileDeletedError` when the file is gone, with or without `force`. The handle's own writes do not notify
+last read or write, and with `PluginFileDeletedError` when the file is gone. Pass `{ force: true }`
+to write anyway, which creates a deleted file again. The handle's own writes do not notify
 its watchers. Paseo owns the URL from `url()`: it stays valid until a URL for a newer version
 resolves or the tab closes. Do not build daemon URLs from `file.path`; local URLs also work when
 the daemon is remote.
@@ -4239,7 +4239,8 @@ A panel that holds unsaved edits reads with `readText()` once, then handles `wat
 4. On `{ type: "changed" }` with nothing unsaved, read again. With unsaved edits, show a conflict
    and let the user reload or overwrite with `{ force: true }`.
 5. On `PluginFileConflictError`, show the same conflict.
-6. On `{ type: "deleted" }` or `PluginFileDeletedError`, tell the user the file is gone.
+6. On `{ type: "deleted" }` or `PluginFileDeletedError`, tell the user the file is gone, and offer to
+   save it again with `{ force: true }`.
 
 Write pending edits before the component unmounts: opening the tab with another panel or closing
 the tab unmounts it. Paseo asks before closing a tab whose panel reports unsaved changes. The

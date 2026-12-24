@@ -45,13 +45,16 @@ Taps tab:
 
 ## What 1% of the limit buys
 
-The card shows how many list-price dollars of work one point (1%) of a week limit pays for, and
-whether that moves: the provider resized the limit, or something outside these machines uses it. It
-has its own range (6 hours, 24 hours, 7 days), a picker for the limit (Claude, Fable, ChatGPT) when
-the store has more than one, a bar per step, and a thin line of agents running on that limit's
-models. A tap on the chart picks the nearest bar and shows from when to when it ran, its dollars,
-points, limit left and agents; the mouse does the same on hover. A daemon that does not send
-`limitValue` gets an update line instead.
+The card shows how many list-price dollars of work one point (1%) of a login's week limit pays for,
+and whether that moves: the provider resized the limit, or something outside these machines uses it.
+It is an estimate, and one day can be far off, so the card says to compare weeks.
+
+It has a picker for the limit (Claude, Fable, ChatGPT) when the store has more than one, its own
+range (6 hours, 24 hours, 7 days), a row per login with its plan and its number, a bar per step, and
+a thin line of agents running on that limit's models. The chart shows one login; a tap on a row
+changes it. Until then it is the login with the most dollars in the range. A tap on the chart picks
+the nearest bar and shows from when to when it ran, its dollars, points, limit left and agents; the
+mouse does the same on hover. A daemon that does not send `logins` gets an update line instead.
 
 Every bar has the same width and stands where its step ended, so quiet hours stay empty. When an
 hour is too narrow for a bar and a gap, neighbours share one bar (four hours on a phone's week):
@@ -60,23 +63,30 @@ their dollars over their points.
 The daemon works out the steps (`packages/server/src/server/usage-store/limit-value.ts`); the app
 sums them per range.
 
-- **All logins of a plan are one limit.** The store has no login on a spend row, so the rises of all
-  logins add up against all the plan's dollars. "Limit used" can pass 100% in a range for that
-  reason. "Limit left" is the mean over the logins.
+- **One login at a time, never a sum or a mean of several.** A point of a Max 20x login pays for about
+  four times the work of a Max 5x one, so a pooled number moves whenever work moves between them.
+  `spend.account` holds the same label as `limits.account`, and a login's rise stands against its own
+  dollars only. `limits.plan` names the plan ("Max 20x"); a store without that column shows the label
+  alone.
+- **Dollars without a known login count nowhere.** Only OMP rows name one; Codex and Claude Code
+  sessions do not record it. Dollars of a login whose limits nobody reads are left out too. When they
+  are more than 5% of the range, the card says how much.
+- **A plan none of whose requests names a login has no number.** The store is from before logins were
+  recorded, and the card says that it needs newer data.
+- **Agents running counts all logins**, because a run does not record its login.
 - **A step ends at the first reading where the limit rose by at least a point.** The limits are whole
   points read once an hour, so a step is an hour or longer, and one step's number is rough. The
   range's average is all dollars over all points, never the mean of the bars.
 - **A reading belongs to the hour in its `at`, though it is taken some 7 minutes later.** The rise
   from the 14:00 reading to the 15:00 one stands against the `spend` hour that starts at 14:00.
 - **A rise without any request has unknown dollars, not $0.** The collector misses runs that save no
-  session (`codex exec --ephemeral`), so when `spend` has no row on the limit's models in a whole
-  step, `costUsd` is null. The chart then has a grey dot and no bar, the average and the 7-day
+  session (`codex exec --ephemeral`), so when `spend` has no row of that login on the limit's models
+  in a whole step, `costUsd` is null. The chart then has a grey dot and no bar, the average and the 7-day
   comparison leave out the step's rise, and the numbers under the chart say "Not all use was
   recorded". "Limit used" still counts the rise. A step with at least one request counts as recorded,
   so a partly missed one reads too low.
 - **A reset counts nothing.** A login that reads lower, or whose window ended since its last reading,
-  goes on from the new value. When no login could be measured, that stretch's dollars are left out
-  too.
+  goes on from the new value, and that stretch's dollars are left out too.
 - **Week windows only, by full name.** The 5-hour limit drains while it fills. `week` counts every
   model of the plan. `fable:week`, the Claude plan's own limit for Fable, counts only Fable's
   dollars; with all of them, 1% of Fable would show what Opus spent. The store has it since
@@ -158,9 +168,9 @@ Unit tests: `packages/server/src/server/usage-store/reader.test.ts` (periods, ha
 splits, newest limits, runs per day, answer time and open questions, taps by period and local hour,
 missing file and tables, read-only), `packages/server/src/server/usage-store/tap-writer.test.ts`
 (counts add up, no store or table means no write, old hours skipped, waits out the collector),
-`packages/server/src/server/usage-store/limit-value.test.ts` (steps, two logins, resets, a gap, no
-dollars, window names, plans), `packages/app/src/usage-store/limit-value.test.ts` (range average,
-change, chart layout, time axis),
+`packages/server/src/server/usage-store/limit-value.test.ts` (steps, two logins with work
+moving between them, unknown logins, resets, a gap, no dollars, window names, plans), `packages/app/src/usage-store/limit-value.test.ts` (range average,
+login order, the 5% line, change, chart layout, time axis),
 `packages/app/src/usage-store/model.test.ts` (period starts, formatting, account cards, bars, taps
 summary) and `packages/app/src/usage-store/taps.test.ts` (batches, the switch, screen and chat
 counting, device kind).
@@ -178,8 +188,8 @@ By hand with fake data:
    Agent usage in the sidebar (on a phone-width window: More, then Agent usage).
 4. You should see the Week total and project rows; switch to Account for the limit cards; open
    Runs, tap a day for its failed runs, and tap "Your answer time" for the longest waits. Under the
-   rows of the Agents tab, "What 1% of the limit buys" reads about $12 for Claude and $3 for
-   ChatGPT.
+   rows of the Agents tab, "What 1% of the limit buys" reads about $14 for Claude 1
+   (Max 20x), $9 for Claude 2 (Max 5x) and $3 for ChatGPT.
 5. Taps: open a few screens and two chats, wait 5 seconds, then open Agent usage, Taps. Your
    screens show under Most used screens and today's bar under Chats opened.
    `sqlite3 /tmp/usage.db 'SELECT * FROM taps'` lists the rows: names and counts only. The fixture

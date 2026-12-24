@@ -183,7 +183,7 @@ function useDiscardChangesAction({
     },
     [discardPath],
   );
-  return discardSupported && diffMode === "uncommitted" ? handleDiscardPath : undefined;
+  return discardSupported && diffMode !== "base" ? handleDiscardPath : undefined;
 }
 
 /** The way through the changed files, for the "file" presentation. */
@@ -2183,6 +2183,7 @@ export function ChangesSurface({
         editor={reviewActions.sheetEditor}
         reviewActions={reviewActions}
         onChangeBody={reviewActions.onChangeEditorBody}
+        onDismiss={reviewActions.onDismissEditor}
       />
       <CodeNoteSheet flow={codeNoteFlow} />
 

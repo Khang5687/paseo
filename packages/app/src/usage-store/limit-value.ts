@@ -1,4 +1,8 @@
-import type { UsageStoreLimitStep } from "@getpaseo/protocol/usage-store/schemas";
+import type {
+  UsageStoreLimitLogin,
+  UsageStoreLimitStep,
+  UsageStoreLimitValue,
+} from "@getpaseo/protocol/usage-store/schemas";
 
 export type LimitRange = "6h" | "24h" | "7d";
 export const LIMIT_RANGES: readonly LimitRange[] = ["6h", "24h", "7d"];
@@ -67,7 +71,7 @@ function sumSteps(steps: readonly UsageStoreLimitStep[]): LimitTotals | null {
 }
 
 /**
- * One range of a limit's steps, up to the last whole hour: the store has one reading an hour. The
+ * One range of a login's steps, up to the last whole hour: the store has one reading an hour. The
  * average is all recorded dollars over the points they paid for, never the mean of the bars: a step
  * of one point would weigh as much as a step of nine.
  */
@@ -92,6 +96,43 @@ export function viewLimitValue(
     changePct = Math.round((totals.valueUsd / baseline.valueUsd - 1) * 100);
   }
   return { fromMs, toMs, steps: shown, totals, changePct };
+}
+
+/** Fewer lost dollars than this share of a range are not worth a line. */
+const UNKNOWN_LOGIN_MIN_SHARE = 0.05;
+
+export interface LimitLoginView {
+  login: UsageStoreLimitLogin;
+  view: LimitValueView;
+}
+
+export interface LimitLoginsView {
+  /** Never added up: a point of one plan pays for more than a point of another. */
+  logins: LimitLoginView[];
+  /** Dollars of the range without a known login; null when they are 5% or less. */
+  unknownUsd: number | null;
+}
+
+/** One range of a limit, login by login; the most recorded dollars in the range first. */
+export function viewLimitLogins(
+  { logins = [], unknownLogin = [] }: UsageStoreLimitValue,
+  range: LimitRange,
+  nowMs: number,
+): LimitLoginsView {
+  const views = logins.map((login) => ({ login, view: viewLimitValue(login.steps, range, nowMs) }));
+  const spent = ({ view }: LimitLoginView) => view.totals?.costUsd ?? 0;
+  views.sort((a, b) => spent(b) - spent(a));
+  const toMs = Math.floor(nowMs / HOUR_MS) * HOUR_MS;
+  const fromMs = toMs - RANGE_MS[range];
+  let unknownUsd = 0;
+  for (const { hourMs, costUsd } of unknownLogin) {
+    if (hourMs >= fromMs && hourMs < toMs) unknownUsd += costUsd;
+  }
+  const allUsd = views.reduce((sum, view) => sum + spent(view), unknownUsd);
+  return {
+    logins: views,
+    unknownUsd: unknownUsd > allUsd * UNKNOWN_LOGIN_MIN_SHARE ? unknownUsd : null,
+  };
 }
 
 /** Both axes have this many gaps, so they share their grid lines. */

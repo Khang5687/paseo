@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  availableComparison,
   resolveWorkingDiffComparisonFromState,
   selectWorkingDiffComparisonInState,
   type WorkingDiffComparisonState,
@@ -34,6 +35,13 @@ describe("working diff comparison", () => {
   it.each([true, false])("defaults to All changes when checkout dirtiness is %s", (isDirty) => {
     const status = { ...checkout, isDirty };
     expect(resolveWorkingDiffComparisonFromState(emptyState(), status)).toBe("all");
+  });
+
+  it("shows uncommitted changes where All changes has no base to compare with", () => {
+    const noCommits = { isGit: true, baseRef: undefined };
+    expect(availableComparison("all", noCommits)).toBe("uncommitted");
+    expect(availableComparison("all", { isGit: true, baseRef: "main" })).toBe("all");
+    expect(availableComparison("all", { isGit: false, baseRef: undefined })).toBe("all");
   });
 
   it.each(["all", "base", "uncommitted"] as const)(

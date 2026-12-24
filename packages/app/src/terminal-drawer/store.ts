@@ -37,6 +37,9 @@ type PersistedDrawerState = z.infer<typeof PersistedDrawerStateSchema>;
 interface TerminalDrawerStoreState extends PersistedDrawerState {
   /** Bumped to ask a mounted drawer to focus its terminal. Not persisted. */
   focusRequests: Record<string, number>;
+  /** The chat each popped-out terminal came from, so its tab can go back. Not persisted. */
+  poppedFrom: Record<string, string>;
+  rememberPopOut: (terminalId: string, agentId: string) => void;
   updateChat: (key: string, patch: Partial<ChatDrawerView>) => void;
   requestFocus: (key: string) => void;
   setDesktopHeight: (height: number) => void;
@@ -48,6 +51,9 @@ export const useTerminalDrawerStore = create<TerminalDrawerStoreState>()(
       chats: {},
       desktopHeight: DESKTOP_DRAWER_DEFAULT_HEIGHT,
       focusRequests: {},
+      poppedFrom: {},
+      rememberPopOut: (terminalId, agentId) =>
+        set((state) => ({ poppedFrom: { ...state.poppedFrom, [terminalId]: agentId } })),
       updateChat: (key, patch) =>
         set((state) => {
           const next = { ...(state.chats[key] ?? CLOSED_VIEW), ...patch };

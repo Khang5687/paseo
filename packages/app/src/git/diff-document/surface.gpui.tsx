@@ -26,6 +26,7 @@ import { lineNumberGutterWidth } from "@/components/code-insets";
 import { buildUnifiedDiffLines, type UnifiedDiffDisplayLine } from "@/utils/diff-layout";
 import { compactHighlightTokens, formatDiffContentText } from "@/utils/diff-rendering";
 import { DocumentFileHeader } from "./document-file-header";
+import { diffStatusLabels } from "./status-labels";
 import { retainHorizontalOffsetsForPaths, horizontalOffsetForPath } from "./horizontal-offsets";
 import { FILE_HEADER_HEIGHT, fileStatusLabel } from "./model";
 import type { FileRowWindow } from "./row-window";
@@ -57,7 +58,7 @@ interface FileBodySource {
   file: ChangedFile;
   isCollapsed: boolean;
   /** Set when a message stands in for the source, which then has no lines. */
-  notice: "arriving" | "binary" | "too_large" | null;
+  notice: "arriving" | "binary" | "too_large" | "no_lines" | null;
   lines: UnifiedDiffDisplayLine[];
   maxLineNumber: number;
   /** The longest code line and hunk header, which set the width of an unwrapped file. */
@@ -307,7 +308,8 @@ function useSourceMenu(bodies: FileBodySource[]) {
 
 function fileNotice(file: ChangedFile): FileBodySource["notice"] {
   if (file.isArriving) return "arriving";
-  return file.status === "binary" || file.status === "too_large" ? file.status : null;
+  if (file.status === "binary" || file.status === "too_large") return file.status;
+  return file.hunks.length === 0 ? "no_lines" : null;
 }
 
 function fileBodySource(file: ChangedFile): FileBodySource {
@@ -467,11 +469,7 @@ const FileBody = memo(function FileBody({
   );
 
   if (body.notice) {
-    const label = fileStatusLabel(file, {
-      arriving: t("common.loading"),
-      binary: t("workspace.git.diff.binaryFile"),
-      tooLarge: t("workspace.git.diff.tooLarge"),
-    });
+    const label = fileStatusLabel(file, diffStatusLabels(t));
     return (
       <View style={[statusStyle, styles.status]} testID="diff-status">
         <ColoredText color={palette.foregroundMuted} fontFamily={code.fontFamily}>

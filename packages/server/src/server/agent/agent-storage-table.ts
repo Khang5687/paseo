@@ -215,6 +215,7 @@ export const agentStorageSchema: SchemaModule = {
 };
 
 const LEGACY_IMPORT_KEY = "legacy_json_import_v1";
+const DAEMON_RUN_KEY = "daemon_run";
 
 const LegacyImportSchema = z.object({
   importedCount: z.number(),
@@ -569,13 +570,24 @@ export class AgentStorageTable {
   }
 
   readLegacyImport(): AgentLegacyImport | null {
+    const value = this.readMeta(LEGACY_IMPORT_KEY);
+    return value === null ? null : LegacyImportSchema.parse(JSON.parse(value));
+  }
+
+  /** How the last daemon run stands, as restart recovery wrote it. */
+  readDaemonRun(): string | null {
+    return this.readMeta(DAEMON_RUN_KEY);
+  }
+
+  writeDaemonRun(run: string): void {
+    this.database.write((sql) => writeMeta(sql, DAEMON_RUN_KEY, run));
+  }
+
+  private readMeta(key: string): string | null {
     const row = this.database.read((sql) =>
-      sql.get<{ value: string }>(
-        "SELECT value FROM agent_storage_meta WHERE key = ?",
-        LEGACY_IMPORT_KEY,
-      ),
+      sql.get<{ value: string }>("SELECT value FROM agent_storage_meta WHERE key = ?", key),
     );
-    return row ? LegacyImportSchema.parse(JSON.parse(row.value)) : null;
+    return row?.value ?? null;
   }
 
   /**
@@ -683,10 +695,14 @@ function replaceProviderSessions(sql: WriteSql, record: StoredAgentRecord): void
 }
 
 function writeLegacyImport(sql: WriteSql, marker: AgentLegacyImport): void {
+  writeMeta(sql, LEGACY_IMPORT_KEY, JSON.stringify(marker));
+}
+
+function writeMeta(sql: WriteSql, key: string, value: string): void {
   sql.run(
     "INSERT INTO agent_storage_meta (key, value) VALUES (?, ?) " +
       "ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-    LEGACY_IMPORT_KEY,
-    JSON.stringify(marker),
+    key,
+    value,
   );
 }

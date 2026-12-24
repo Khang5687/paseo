@@ -12,6 +12,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import type { UsageStoreLimitValue } from "@getpaseo/protocol/usage-store/schemas";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import type { Theme } from "@/styles/theme";
 import {
@@ -20,9 +21,10 @@ import {
   LIMIT_RANGES,
   nearestBar,
   timeTicks,
-  viewLimitValue,
+  viewLimitLogins,
   type LimitBarStep,
   type LimitChart,
+  type LimitLoginView,
   type LimitRange,
   type LimitTotals,
   type LimitValueView,
@@ -33,6 +35,7 @@ const PLOT_HEIGHT = 140;
 /** Above the plot, for the label of a bar that reaches the top. */
 const LABEL_HEIGHT = 18;
 const TIME_LABEL_WIDTH = 56;
+const DOLLAR_AXIS_WIDTH = 48;
 type Limit = UsageStoreLimitValue["limit"];
 /** `app` is where else the same login is used. */
 const LIMIT_NAMES: Record<Limit, { name: string; app: string }> = {
@@ -43,8 +46,8 @@ const LIMIT_NAMES: Record<Limit, { name: string; app: string }> = {
 const STEP_ACTIONS = [{ name: "increment" }, { name: "decrement" }];
 
 /**
- * What 1% of a week limit buys in list-price dollars: a bar where each step ended, with a line of
- * agents running. See docs/usage-page.md.
+ * What 1% of a login's week limit buys in list-price dollars: a bar where each step ended, with a
+ * line of agents running. One login at a time, never a blend. See docs/usage-page.md.
  */
 export function LimitValueCard({
   limitValue,
@@ -56,31 +59,42 @@ export function LimitValueCard({
 }): ReactElement {
   const { t } = useTranslation();
   let message: string | null = null;
-  if (!limitValue) message = t("usageStore.limitValue.needsUpdate", { host: hostLabel });
+  // Daemons without `logins` sent the logins added up, a number that says nothing.
+  if (!limitValue || limitValue.some((entry) => !entry.logins))
+    message = t("usageStore.limitValue.needsUpdate", { host: hostLabel });
   else if (limitValue.length === 0) message = t("usageStore.limits.none");
   return (
     <View style={styles.card} testID="limit-value-card">
       <Text style={styles.title}>{t("usageStore.limitValue.title")}</Text>
-      {limitValue && limitValue.length > 0 ? <LimitValueBody limitValue={limitValue} /> : null}
-      {message ? <Text style={styles.muted}>{message}</Text> : null}
+      {message === null && limitValue ? (
+        <LimitValueBody limitValue={limitValue} hostLabel={hostLabel} />
+      ) : (
+        <Text style={styles.muted} testID="limit-value-message">
+          {message}
+        </Text>
+      )}
     </View>
   );
 }
 
 function LimitValueBody({
   limitValue,
+  hostLabel,
 }: {
   limitValue: readonly UsageStoreLimitValue[];
+  hostLabel: string;
 }): ReactElement {
   const { t } = useTranslation();
   const [limit, setLimit] = useState<Limit>("claude");
   const [range, setRange] = useState<LimitRange>("24h");
-  // A limit can leave the store while the page is open; the first one left takes its place.
+  const [account, setAccount] = useState<string | null>(null);
+  // A limit or a login can leave the store while the page is open; the first one takes its place.
   const current = limitValue.find((entry) => entry.limit === limit) ?? limitValue[0]!;
-  const view = useMemo(
-    () => viewLimitValue(current.steps, range, Date.now()),
-    [current.steps, range],
+  const { logins, unknownUsd } = useMemo(
+    () => viewLimitLogins(current, range, Date.now()),
+    [current, range],
   );
+  const shown = logins.find(({ login }) => login.account === account) ?? logins[0];
   const limitOptions = useMemo<SegmentedControlOption<Limit>[]>(
     () =>
       limitValue.map((entry) => ({
@@ -99,20 +113,10 @@ function LimitValueBody({
       })),
     [t],
   );
-  const { totals } = view;
+  const { name, app } = LIMIT_NAMES[current.limit];
 
   return (
     <>
-      <View style={styles.totalLine}>
-        <Text style={styles.total} testID="limit-value-total">
-          {dollars(totals?.valueUsd)}
-        </Text>
-        <Text style={styles.muted}>{t("usageStore.listPrice")}</Text>
-      </View>
-      {/* Always a line, so a range with nothing to compare does not move the chart. */}
-      <Text style={styles.muted} testID="limit-value-change">
-        {changeText(view.changePct, t)}
-      </Text>
       <View style={styles.pickers}>
         {limitOptions.length > 1 ? (
           <SegmentedControl
@@ -131,11 +135,90 @@ function LimitValueBody({
           testID="limit-value-ranges"
         />
       </View>
-      <LimitValueChart view={view} range={range} />
-      <Text style={styles.muted}>
-        {t("usageStore.limitValue.note", { plan: LIMIT_NAMES[current.limit].app })}
-      </Text>
+      {shown ? (
+        <>
+          {logins.length > 1 ? (
+            <View accessibilityRole="radiogroup" testID="limit-value-logins">
+              {logins.map((entry) => (
+                <LoginRow
+                  key={entry.login.account}
+                  entry={entry}
+                  selected={entry === shown}
+                  onSelect={setAccount}
+                />
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.muted} testID="limit-value-login">
+              {[planName(shown.login.plan), shown.login.account].filter(Boolean).join(" · ")}
+            </Text>
+          )}
+          <View style={styles.totalLine}>
+            <Text style={styles.total} testID="limit-value-total">
+              {dollars(shown.view.totals?.valueUsd)}
+            </Text>
+            <Text style={styles.muted}>{t("usageStore.listPrice")}</Text>
+          </View>
+          {/* Always a line, so a range with nothing to compare does not move the chart. */}
+          <Text style={styles.muted} testID="limit-value-change">
+            {changeText(shown.view.changePct, t)}
+          </Text>
+          <LimitValueChart view={shown.view} range={range} />
+          {unknownUsd === null ? null : (
+            <Text style={styles.muted} testID="limit-value-unknown-login">
+              {t("usageStore.limitValue.unknownLogin", {
+                amount: dollars(unknownUsd),
+                limit: name,
+              })}
+            </Text>
+          )}
+          <Text style={styles.muted}>{t("usageStore.limitValue.note", { plan: app })}</Text>
+        </>
+      ) : (
+        <Text style={styles.muted} testID="limit-value-message">
+          {t("usageStore.limitValue.needsLogins", { host: hostLabel, limit: name })}
+        </Text>
+      )}
     </>
+  );
+}
+
+/** The provider's own word, which can be lower case ("plus"). */
+function planName(plan: string): string {
+  return plan.charAt(0).toUpperCase() + plan.slice(1);
+}
+
+/** One login with its own number, so two plans can be compared; a press puts it in the chart. */
+function LoginRow({
+  entry: { login, view },
+  selected,
+  onSelect,
+}: {
+  entry: LimitLoginView;
+  selected: boolean;
+  onSelect: (account: string) => void;
+}): ReactElement {
+  const handlePress = useCallback(() => onSelect(login.account), [login.account, onSelect]);
+  const accessibilityState = useMemo(() => ({ checked: selected }), [selected]);
+  const value = dollars(view.totals?.valueUsd);
+  const plan = planName(login.plan);
+  return (
+    <PressHighlight
+      style={[styles.login, selected && styles.loginSelected]}
+      highlightStyle={styles.loginSelected}
+      onPress={handlePress}
+      accessibilityRole="radio"
+      accessibilityState={accessibilityState}
+      aria-checked={selected}
+      accessibilityLabel={[plan, login.account, value].filter(Boolean).join(", ")}
+      testID={`limit-value-login-${login.account}`}
+    >
+      {plan ? <Text style={styles.loginPlan}>{plan}</Text> : null}
+      <Text style={[styles.muted, styles.loginAccount]} numberOfLines={1}>
+        {login.account}
+      </Text>
+      <Text style={styles.loginPlan}>{value}</Text>
+    </PressHighlight>
   );
 }
 
@@ -231,7 +314,11 @@ function LimitValueChart({
       <View style={styles.plotRow}>
         <View style={styles.dollarAxis}>
           {chart.dollarTicks.map((tick, index) => (
-            <Text key={tick} style={[styles.axisLabel, styles.dollarLabel, tickPlace(index)]}>
+            <Text
+              key={tick}
+              style={[styles.axisLabel, styles.dollarLabel, tickPlace(index)]}
+              numberOfLines={1}
+            >
               {formatAxisDollars(tick, dollarStep)}
             </Text>
           ))}
@@ -499,6 +586,26 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
     gap: theme.spacing[2],
   },
+  login: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    minHeight: 44,
+    paddingHorizontal: theme.spacing[3],
+    borderRadius: theme.borderRadius.md,
+  },
+  loginSelected: {
+    backgroundColor: theme.colors.surface2,
+  },
+  loginPlan: {
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.sm,
+    fontWeight: theme.fontWeight.medium,
+    fontVariant: ["tabular-nums"],
+  },
+  loginAccount: {
+    flex: 1,
+  },
   legend: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -536,7 +643,7 @@ const styles = StyleSheet.create((theme) => ({
     pointerEvents: "none",
   },
   dollarAxis: {
-    width: 40,
+    width: DOLLAR_AXIS_WIDTH,
   },
   agentAxis: {
     width: 24,
@@ -584,7 +691,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   timeAxis: {
     height: LABEL_HEIGHT,
-    marginLeft: 40 + theme.spacing[2],
+    marginLeft: DOLLAR_AXIS_WIDTH + theme.spacing[2],
   },
   timeLabel: {
     position: "absolute",

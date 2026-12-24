@@ -36,6 +36,9 @@ export function createOfflineFileSession(entry: OfflineFile): FileSession {
     async write() {
       throw new Error(i18n.t("offlineFiles.readOnly"));
     },
+    async create() {
+      throw new Error(i18n.t("offlineFiles.readOnly"));
+    },
     async createUrl() {
       const url = await resolveAttachmentPreviewUrl(entry.attachment);
       return {

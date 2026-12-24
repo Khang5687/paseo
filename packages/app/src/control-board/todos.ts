@@ -39,6 +39,31 @@ export function buildBoardTodos(
   ];
 }
 
+/** One command of a to-do whose Run card takes the big area. */
+export interface BoardTodoRun {
+  todo: BoardTodo;
+  label: string;
+}
+
+/**
+ * The run the big area shows, following the live row. A clean run ticks its to-do off, which takes
+ * the row off the board; the run then stays as it was last shown, so he can read what it printed.
+ */
+export function shownTodoRun(
+  /** The to-do he opened. */
+  opened: { key: string; label: string },
+  todos: readonly BoardTodo[],
+  last: BoardTodoRun | null,
+): BoardTodoRun | null {
+  const { key, label } = opened;
+  const shown = last?.todo.row.key === key && last.label === label ? last : null;
+  const todo = todos.find(
+    (entry) =>
+      entry.row.key === key && entry.steps.some((step) => step.run && step.command.label === label),
+  );
+  return !todo || todo === shown?.todo ? shown : { todo, label };
+}
+
 /** A to-do the big area shows with its steps. */
 export interface BigTodo {
   todo: BoardTodo;

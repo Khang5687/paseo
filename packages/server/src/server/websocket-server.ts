@@ -2344,6 +2344,7 @@ export class VoiceAssistantWebSocketServer {
               return undefined;
             });
           if (!sendBoundedPhysicalFrame(params)) throw new Error("Source is closed");
+          return undefined;
         },
         deliver: (frame) =>
           this.handleRawMessage(ws, typeof frame === "string" ? frame : Buffer.from(frame)),

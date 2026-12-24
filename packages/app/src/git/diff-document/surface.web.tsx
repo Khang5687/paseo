@@ -8,6 +8,7 @@ import { InlineReviewAddButton, InlineReviewThread } from "@/review";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import { useWorkspaceScreenModelIfAny } from "@/workspace/context";
 import { DocumentFileHeader } from "./document-file-header";
+import { diffStatusLabels } from "./status-labels";
 import {
   diffInteractionWindowTop,
   diffMaterializationWindow,
@@ -207,11 +208,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
       measureText: measurement,
       palette: props.palette,
       reviewActions,
-      labels: {
-        arriving: t("common.loading"),
-        binary: t("workspace.git.diff.binaryFile"),
-        tooLarge: t("workspace.git.diff.tooLarge"),
-      },
+      labels: diffStatusLabels(t),
       materializationWindow: diffMaterializationWindow(fileWindowTop, viewport.height),
       materializationAnchor: previousModelRef.current
         ? captureScrollAnchor(previousModelRef.current, scrollTopRef.current)
@@ -378,12 +375,15 @@ export function DiffSurface(props: DiffSurfaceProps) {
       paintHeight,
     });
   }, [loadedTypography, measurement, props.headerTypography, props.palette, viewport.height]);
+  // A frame outlives the render that asked for it. It paints what the last render knows, or the
+  // lines whose font arrived in between stay off the screen until something else asks for a paint.
+  const paintLatest = useStableEvent(paint);
   const schedulePaint = useCallback(
     (force = true) => {
       if (force) forcePaintRef.current = true;
-      if (frameRef.current === null) frameRef.current = requestAnimationFrame(paint);
+      if (frameRef.current === null) frameRef.current = requestAnimationFrame(paintLatest);
     },
-    [paint],
+    [paintLatest],
   );
   useLayoutEffect(() => {
     const root = rootRef.current;

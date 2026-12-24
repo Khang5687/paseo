@@ -1,4 +1,5 @@
 import type { ListTerminalsResponse } from "@getpaseo/protocol/messages";
+import { terminalNameLabel } from "@/code-run/run-name";
 
 export type DrawerTerminal = ListTerminalsResponse["payload"]["terminals"][number];
 
@@ -20,6 +21,40 @@ export function selectChatTerminals(
       const byCreated = (left.createdAt ?? "").localeCompare(right.createdAt ?? "");
       return byCreated !== 0 ? byCreated : left.id.localeCompare(right.id);
     });
+}
+
+/** What a shell at its prompt calls itself: its folder, with the user and machine or without. */
+const IDLE_TITLE = /^(?:[^\s/@]+@[^\s/:]+:\s*)?(~|~?\/.*)$/;
+/** The host's own name for a terminal opened with +. */
+const HOST_NAME = /^Terminal \d+$/;
+
+function drawerTabLabel(terminal: DrawerTerminal, fallback: string): string {
+  const title = terminal.title?.trim() ?? "";
+  const folder = IDLE_TITLE.exec(title)?.[1];
+  // A running program names itself.
+  if (title && !folder) return title;
+  const name = terminalNameLabel(terminal.name).trim();
+  if (name && !(folder && HOST_NAME.test(name))) return name;
+  return folder ? (folder.split("/").findLast(Boolean) ?? folder) : fallback;
+}
+
+/**
+ * The tabs' names, in order and no two the same. A terminal that waits at its prompt is called by
+ * the command it was opened for, else by its folder: the full path is the same for every terminal
+ * of a chat, and a tab cuts off its end.
+ */
+export function drawerTabLabels(
+  terminals: readonly DrawerTerminal[],
+  fallback: (index: number) => string,
+): string[] {
+  const taken = new Set<string>();
+  return terminals.map((terminal, index) => {
+    const base = drawerTabLabel(terminal, fallback(index));
+    let label = base;
+    for (let count = 2; taken.has(label); count += 1) label = `${base} ${count}`;
+    taken.add(label);
+    return label;
+  });
 }
 
 /** The remembered terminal while it lives, else the newest one. */
