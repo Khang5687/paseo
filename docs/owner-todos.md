@@ -71,10 +71,18 @@ words after `C19:` (in the inline form, the words after the code) as `title` on 
 Markdown removed and cut at a word before 200 characters.
 
 - **One command:** the title is the main text. Below it, small: "C19 · Runs on omen", with "needs
-  your password" when `sudo` is a command word in it, then the item's own sentence in full.
+  your password" when `sudo` is a command word in it. The item's own sentence follows, as small,
+  only when it adds something to the title: another step or a condition ("run C19, then restart the
+  phone"). A sentence that is "run C7" with its reason, or with where the command was written, stays
+  out; it is in the chat's reply. In doubt it shows, because a hidden step is worse than a repeat.
 - **Several commands:** the item's sentence, then each command as a numbered step with its own
   title, machine and Run. Only the first step not yet run has the strong button. A step whose
   command ended with exit 0 shows a tick (`ranAt`).
+- **The title is cleaned the same way on every screen:** it starts with a capital, except after
+  "Waiting on you:" and for a name or a file ("iPad"). A bracket at its end that only says sudo or a
+  password goes, when the small line says it already. A title that was only that bracket counts as no
+  words.
+- **Run is the one strong button.** Skip and Done are quiet, and at the same height.
 - **The agent gave no words:** the row says "The agent did not say what this does". Open chat is
   the strong button and Run a quiet one. In the chat's own panel it is Show command, which opens
   the command to read.
@@ -84,7 +92,8 @@ older than titles. The second shows the C-number and no complaint, since the age
 said it.
 
 `packages/app/src/needs-you/command-steps.ts` holds the shared reading of a to-do's commands (title,
-password, ran, current step), for any screen that lists them.
+password, ran, current step, what the sentence adds), for any screen that lists them. Its word lists
+are English and Vietnamese; a sentence in another language shows in full.
 
 ## Old asks
 
