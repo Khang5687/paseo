@@ -63,7 +63,7 @@ export { loadingSwitchContent, SWITCH_ERROR_CONTENT };
 export type { FirstContent, SwitchDestination, WorkspaceSwitchCommand };
 
 /** Switches that finish sooner than this never show a spinner behind the closing drawer. */
-export const SWITCH_SPINNER_DELAY_MS = 180;
+export const SWITCH_SPINNER_DELAY_MS = 600;
 
 function prepareHistory(destination: ActiveWorkspaceSelection) {
   const sessions = useSessionStore.getState();
