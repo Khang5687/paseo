@@ -3127,6 +3127,7 @@ export class DaemonClientCore {
   }
 
   private sendSessionPayload(payload: SessionInboundMessage): Promise<void> {
+    (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`>${payload.type}`);
     const wire = this.legacyProviderOptions()?.prepare(payload) ?? payload;
     return this.sendJsonMessage("session", payload.type, { type: "session", message: wire }, () => {
       if (!("requestId" in payload) || typeof payload.requestId !== "string") return;
@@ -11367,7 +11368,10 @@ export class DaemonClientCore {
       return;
     }
 
+    const markType = parsed.data.message.type;
+    (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`<${markType}:${bytes}`);
     this.dispatchSessionMessage(parsed.data.message, bytes, startMs);
+    (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`<<${markType}`);
   }
 
   private dispatchSessionMessage(
