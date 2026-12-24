@@ -1882,6 +1882,7 @@ function agentWithEveryField(): Required<Agent> {
     runResults: [{ id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: iso }],
     todoProgress: { completed: 3, total: 7 },
     pausedAt: iso,
+    pausedBy: "agent-main",
     hiddenFromAgents: true,
     ownerDrafts: [{ id: "draft-1", text: "From a hidden chat", createdAt: iso }],
   };

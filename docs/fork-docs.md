@@ -16,7 +16,8 @@ Docs about what only the fork has. Open one before you touch its feature. The do
 | [docs/project-page.md](project-page.md)                   | Project page: one page per project, how it opens, where each part reads from, check route                                      |
 | [docs/save-before-archive.md](save-before-archive.md)     | Save before archive: the "save it first?" box, the host-side save, the handover of a main agent, "Not saved", check route      |
 | [docs/script-jobs.md](script-jobs.md)                     | Script jobs: a long script as a chat pill with time left and its log, the death rule, the end push, agent steps                |
-| [docs/spend.md](spend.md)                                 | Spend: what counts, counter resets, unknown cost, the spend warning and its one-per-window rule, Pause, check route            |
+| [docs/spend.md](spend.md)                                 | Spend: what counts, counter resets, unknown cost, the spend warning and its one-per-window rule, check route                   |
+| [docs/pause.md](pause.md)                                 | Pause and On hold: what stops, which subagents a hold takes and wakes, what goes quiet, timers, other hosts, check route       |
 | [docs/hidden-chats.md](hidden-chats.md)                   | Hidden chats: out of sight of every agent, who counts as an agent, cut links, messages as the owner's ask, check route         |
 | [docs/offline-files.md](offline-files.md)                 | Saved on this device: where copies come from, pinning and limits, the workspace-less Saved file view                           |
 | [docs/downloads.md](downloads.md)                         | Where Download saves: the ask-where setting per platform, iOS Documents exposure, Android folder picker limit                  |

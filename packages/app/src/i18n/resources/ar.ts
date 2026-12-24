@@ -4542,6 +4542,9 @@ export const ar: TranslationResources = {
     pausedToast: "سيتوقف مؤقتًا بعد هذا الدور",
     resumedToast: "تم الاستئناف",
     paused: "متوقف مؤقتًا",
+    onHold: "مؤجل",
+    onHoldToast: "سيؤجل بعد هذا الدور",
+    onHoldRemoteToast: "سيؤجل بعد هذا الدور. يواصل الوكلاء الفرعيون على المضيفين الآخرين العمل.",
     push: {
       open: "فتح",
       pause: "أوقفه مؤقتًا",

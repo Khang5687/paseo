@@ -1160,7 +1160,7 @@ export class Session {
     });
   }
 
-  /** The owner's own message resumes a paused chat before it is sent (docs/spend.md). */
+  /** The owner's own message resumes a paused chat before it is sent (docs/pause.md). */
   private async resumePausedForOwner(agentId: string): Promise<void> {
     const live = this.agentManager.getAgent(agentId);
     const pausedAt = live ? live.pausedAt : (await this.agentStorage.get(agentId))?.pausedAt;
@@ -7444,6 +7444,7 @@ export class Session {
           paseoHome: this.paseoHome,
           worktreesRoot: this.worktreesRoot,
           providerSnapshotManager: this.providerSnapshotManager,
+          agentMessages: () => this.agentMessages,
         },
         {
           kind: "session",
@@ -13655,6 +13656,7 @@ export class Session {
         prompt,
         ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
       };
+      await this.resumePausedForOwner(agentId);
       if (msg.activeTurnBehavior === "queue") {
         await this.queueProviderSwitch(agentId, msg, providerSwitch, request, attachments);
         await this.agentQueue.flush({ agentId });

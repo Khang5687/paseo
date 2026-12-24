@@ -188,7 +188,7 @@ export type SidebarWorkspaceRowSubject = Pick<
   Partial<
     Pick<
       SidebarWorkspaceEntry,
-      "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused" | "commandsOnly"
+      "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused" | "onHold" | "commandsOnly"
     >
   > &
   Partial<
@@ -400,6 +400,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               waitingOn={workspace.waitingOnJob}
               steps={workspace.steps}
               paused={workspace.paused}
+              onHold={workspace.onHold}
               labels={labels}
               workspace={workspace}
             />

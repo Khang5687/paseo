@@ -3772,7 +3772,7 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
-  /** Pauses a chat after its turn, or resumes it (docs/spend.md). Needs `features.spend`. */
+  /** Pauses a chat after its turn, or resumes it (docs/pause.md). Needs `features.spend`. */
   async setAgentPaused(agentId: string, paused: boolean, requestId?: string): Promise<void> {
     const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.pause.set.response">({
       requestId,

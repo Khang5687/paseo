@@ -80,8 +80,10 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   waitingOnJob: string | null;
   /** "3 of 7 steps" while its working chat goes through its own to-do list; null otherwise. */
   steps?: { completed: number; total: number } | null;
-  /** A chat here is paused after its turn (docs/spend.md). */
+  /** A chat here is paused after its turn (docs/pause.md). */
   paused?: boolean;
+  /** The paused chat is a main agent on hold with its subagents. */
+  onHold?: boolean;
   // A new main agent here that the user has not opened yet: the row shows a "New" tag.
   isNew?: boolean;
 }
@@ -220,12 +222,16 @@ function archiveSaveFields(
 
 function activityFields(
   activity: WorkspaceAgentActivity | undefined,
-): Pick<SidebarWorkspaceEntry, "nextRunAt" | "waitingOnJob" | "steps" | "paused" | "isNew"> {
+): Pick<
+  SidebarWorkspaceEntry,
+  "nextRunAt" | "waitingOnJob" | "steps" | "paused" | "onHold" | "isNew"
+> {
   return {
     nextRunAt: activity?.nextRunAt ?? null,
     waitingOnJob: activity?.waitingOn ?? null,
     steps: activity?.steps ?? null,
     paused: activity?.paused === true,
+    onHold: activity?.onHold === true,
     isNew: activity?.hasUnseenAgent ?? false,
   };
 }
