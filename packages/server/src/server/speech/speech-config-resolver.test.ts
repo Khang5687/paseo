@@ -501,7 +501,7 @@ describe("resolveSpeechConfig with Mistral Voxtral read-back", () => {
     expect(result.speech.mistralTts).toMatchObject({
       apiKey: "mistral-key",
       voiceId: "voice_485",
-      model: "voxtral-mini-tts-3-1",
+      model: "voxtral-mini-tts-3-0",
       baseUrl: "https://api.mistral.ai/v1/",
     });
     expect(result.speech.local?.models.voiceTts).toBeDefined();

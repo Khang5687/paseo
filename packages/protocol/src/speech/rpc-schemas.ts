@@ -27,7 +27,7 @@ export const OPENROUTER_ELEVENLABS_VOICES = [
 ] as const;
 export const DEFAULT_OPENROUTER_ELEVENLABS_VOICE = "sarah";
 
-// Mistral's preset voices that `voxtral-mini-tts-3-1` speaks (`GET /v1/audio/voices`, checked
+// Mistral's preset voices that Voxtral TTS speaks (`GET /v1/audio/voices`, checked
 // 2026-12-24). The first one is the default. Any of them reads any language it is given.
 export const MISTRAL_TTS_VOICES = [
   { id: "voice_485", name: "Rob", locale: "en-US" },

@@ -322,7 +322,7 @@ Choose **Voxtral** under **Settings > Voice > Listening** (voice mode) or **Spee
 - **`language`** sets one language, such as `"en"`, in place of the English and Vietnamese pair.
 - **The voice trace says who heard each turn**, as with Scribe.
 
-Voxtral can also be the spoken voice (TTS 3.1). Choose **Voxtral** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"mistral"` (or `PASEO_VOICE_TTS_PROVIDER=mistral`). It needs the same `MISTRAL_VIBE_API_KEY`. Mistral charges about $13 per million characters.
+Voxtral can also be the spoken voice (TTS 3.0, which reads Vietnamese more clearly than 3.1). Choose **Voxtral** under **Settings > Voice > Speaking**, or set `features.voiceMode.tts.provider` to `"mistral"` (or `PASEO_VOICE_TTS_PROVIDER=mistral`). It needs the same `MISTRAL_VIBE_API_KEY`. Mistral charges about $13 per million characters.
 
 - **One voice for every language.** The default is Rob; Settings lists Mistral's preset voices. `voice` in `config.json` also takes a voice saved in your Mistral workspace.
 - **Short Vietnamese lines can come out garbled**, mostly very short ones or ones full of English words. Setting `"model": "voxtral-mini-tts-3-0"` next to `provider` read Vietnamese much better in our test.

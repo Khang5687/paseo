@@ -4,7 +4,9 @@ import type { PersistedConfig } from "../../../persisted-config.js";
 import { MISTRAL_API_KEY_ENV } from "../../../session/voice/voice-cleanup.js";
 import type { RequestedSpeechProviders } from "../../speech-types.js";
 
-export const DEFAULT_MISTRAL_TTS_MODEL = "voxtral-mini-tts-3-1";
+// 3.0, not 3.1: with voice_485 a Vietnamese transcriber understood 79 of 80 short Vietnamese
+// sentences on 3.0 and 59 of 80 on 3.1 (2026-12-24). See docs/voice-readback.md#voxtral.
+export const DEFAULT_MISTRAL_TTS_MODEL = "voxtral-mini-tts-3-0";
 export const MISTRAL_API_BASE_URL = "https://api.mistral.ai/v1/";
 
 export interface MistralTtsConfig {

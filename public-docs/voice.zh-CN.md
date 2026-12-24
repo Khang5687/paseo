@@ -315,7 +315,7 @@ Mistral 的 Voxtral（realtime 3.1）也可以负责收听：语音模式和消�
 - **`language`** 指定一种语言，例如 `"en"`，代替默认的英语和越南语组合。
 - **语音追踪同样会记录每一轮由谁听写。**
 
-Voxtral 也可以作为朗读声音（TTS 3.1）。在 **设置 > 语音 > 朗读** 中选择 **Voxtral**，或把 `features.voiceMode.tts.provider` 设为 `"mistral"`（或设置 `PASEO_VOICE_TTS_PROVIDER=mistral`）。它使用同一个 `MISTRAL_VIBE_API_KEY`。Mistral 的价格约为每百万字符 13 美元。
+Voxtral 也可以作为朗读声音（TTS 3.0，读越南语比 3.1 更清楚）。在 **设置 > 语音 > 朗读** 中选择 **Voxtral**，或把 `features.voiceMode.tts.provider` 设为 `"mistral"`（或设置 `PASEO_VOICE_TTS_PROVIDER=mistral`）。它使用同一个 `MISTRAL_VIBE_API_KEY`。Mistral 的价格约为每百万字符 13 美元。
 
 - **所有语言使用同一个声音。** 默认是 Rob；设置页列出 Mistral 的预设音色。`config.json` 中的 `voice` 也可以填写保存在你 Mistral 工作区里的音色。
 - **很短的越南语句子可能读得含混**，多见于极短或夹杂很多英语单词的句子。在我们的测试中，在 `provider` 旁设置 `"model": "voxtral-mini-tts-3-0"` 读越南语好得多。
