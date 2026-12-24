@@ -158,18 +158,21 @@ async function expectOnlyFileCallout(page: Page, title: string): Promise<void> {
 
 async function expectDeletedFileNotice(page: Page): Promise<void> {
   await expectOnlyFileCallout(page, "File deleted on disk");
-  await expect(fileCallout(page)).toContainText("The open copy is preserved.");
-  await expect(visibleFilePane(page).getByText("Changed on disk", { exact: true })).toHaveCount(0);
-  await expect(fileCallout(page).getByRole("button", { name: "Overwrite" })).toHaveCount(0);
-  await expect(fileCallout(page).getByRole("button", { name: "Reload" })).toHaveCount(0);
+  await expect(fileCallout(page)).toContainText("Your copy is still here.");
+  await expect(
+    visibleFilePane(page).getByText("This file changed while you were typing", { exact: true }),
+  ).toHaveCount(0);
+  await expect(fileCallout(page).getByRole("button", { name: "Save it again" })).toBeEnabled();
+  await expect(fileCallout(page).getByRole("button", { name: "Keep mine" })).toHaveCount(0);
+  await expect(fileCallout(page).getByRole("button", { name: "Use the agent's" })).toHaveCount(0);
 }
 
 async function expectDirtyConflictCanReload(page: Page): Promise<void> {
-  await expectOnlyFileCallout(page, "Changed on disk");
-  await expect(fileCallout(page).getByRole("button", { name: "Overwrite" })).toBeEnabled();
-  await expect(fileCallout(page).getByRole("button", { name: "Reload" })).toBeEnabled();
+  await expectOnlyFileCallout(page, "This file changed while you were typing");
+  await expect(fileCallout(page).getByRole("button", { name: "Keep mine" })).toBeEnabled();
+  await expect(fileCallout(page).getByRole("button", { name: "Use the agent's" })).toBeEnabled();
   page.once("dialog", (dialog) => dialog.accept());
-  await fileCallout(page).getByRole("button", { name: "Reload" }).click();
+  await fileCallout(page).getByRole("button", { name: "Use the agent's" }).click();
   await expect(visibleFileEditor(page)).toContainText("const external = true;");
   await expect(fileCallout(page)).toHaveCount(0);
 }
@@ -480,7 +483,7 @@ test.describe("CodeMirror workspace file editing", () => {
         localContent: "const localWins = 5;\n",
         externalContent: "const diskLoses = 6;\n",
       });
-      await page.getByRole("button", { name: "Overwrite", exact: true }).click();
+      await page.getByRole("button", { name: "Keep mine", exact: true }).click();
       await expectFileText(sourcePath, "const localWins = 5;\n");
       for (const fileName of ["one.ts", "two.ts", "three.ts", "four.ts"]) {
         await openWorkspaceFile(page, fileName);
@@ -576,7 +579,7 @@ test.describe("CodeMirror workspace file editing", () => {
       .first()
       .click({ button: "right" });
     await page.getByRole("menuitem", { name: "Close", exact: true }).click();
-    expect(closePrompt).toContain("Closing it will discard the draft.");
+    await expect.poll(() => closePrompt).toContain("Closing it will discard the draft.");
 
     await expect(page.getByTestId("file-source-editor")).toBeVisible();
     await expect(page.getByTestId("workspace-tab-modified-file_draft.ts")).toBeVisible();
@@ -712,7 +715,7 @@ test.describe("Workspace file change conflicts", () => {
     await expect(fileCallout(page)).toHaveCount(0);
   });
 
-  test("a deleted file keeps the open copy with one notice and no resolution actions", async ({
+  test("a deleted file keeps the open copy with one notice, and can be saved again", async ({
     page,
     withWorkspace,
   }) => {
@@ -727,6 +730,10 @@ test.describe("Workspace file change conflicts", () => {
     await expectDeletedFileNotice(page);
     await expectFileCalloutWasRendered(page, "File deleted on disk");
     await expect(visibleFileEditor(page)).toContainText("const present = true;");
+
+    await fileCallout(page).getByRole("button", { name: "Save it again" }).click();
+    await expectFileText(filePath, "const present = true;\n");
+    await expect(fileCallout(page)).toHaveCount(0);
   });
 
   test("a path that stops being a file keeps the open copy and follows the file back", async ({

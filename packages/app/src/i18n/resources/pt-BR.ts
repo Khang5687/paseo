@@ -1372,8 +1372,7 @@ export const ptBR: TranslationResources = {
             "Ver {{noun}} não está disponível agora porque o {{brand}} não está conectado",
           pullNoRemote:
             "Pull não está disponível aqui porque esta branch ainda não está conectada a um remoto",
-          pullDirty:
-            "Pull não está disponível enquanto há alterações locais. Faça commit ou stash primeiro",
+          pullDirty: "Pull não está disponível enquanto há alterações locais. Faça commit primeiro",
           pullUpToDate: "Pull não está disponível porque esta branch já está atualizada",
           pushNoRemote:
             "Push não está disponível aqui porque esta branch ainda não está conectada a um remoto",
@@ -1385,7 +1384,7 @@ export const ptBR: TranslationResources = {
           pullAndPushNoRemote:
             "Pull e push não estão disponíveis aqui porque esta branch ainda não está conectada a um remoto",
           pullAndPushDirty:
-            "Pull e push não estão disponíveis enquanto há alterações locais. Faça commit ou stash primeiro",
+            "Pull e push não estão disponíveis enquanto há alterações locais. Faça commit primeiro",
           pullAndPushNoIncoming:
             "Pull e push não estão disponíveis porque não há alterações de entrada para puxar primeiro",
           pullAndPushInSync:
@@ -1398,13 +1397,13 @@ export const ptBR: TranslationResources = {
             "Criar PR não está disponível porque esta branch ainda não tem commits novos",
           mergeNoBase: "Merge não está disponível porque não foi possível determinar a branch base",
           mergeDirty:
-            "Merge não está disponível enquanto há alterações locais. Faça commit ou stash primeiro",
+            "Merge não está disponível enquanto há alterações locais. Faça commit primeiro",
           mergeNothing:
             "Merge não está disponível porque esta branch ainda não tem nada novo para merge",
           updateNoBase:
             "Atualizar não está disponível porque não foi possível determinar a branch base",
           updateDirty:
-            "Atualizar não está disponível enquanto há alterações locais. Faça commit ou stash primeiro",
+            "Atualizar não está disponível enquanto há alterações locais. Faça commit primeiro",
           updateCurrent:
             "Atualizar não está disponível porque esta branch já está atualizada com {{baseRef}}",
           mergePrNoGithub:
@@ -1526,6 +1525,11 @@ export const ptBR: TranslationResources = {
           loadError: "Falha ao carregar commits",
           empty: "Ainda não há commits",
         },
+        picture: "A imagem mudou. Abra o arquivo para vê-la.",
+        movedFrom: "Movido de:",
+        emptyAdded: "Arquivo novo vazio",
+        emptyDeleted: "Arquivo excluído. Estava vazio.",
+        noLines: "Só espaços ou permissões mudaram",
       },
       openInEditor: {
         open: "Abrir",
@@ -2332,7 +2336,6 @@ export const ptBR: TranslationResources = {
     uncommittedTitle: "Alterações sem commit",
     uncommittedMessage: "Você tem alterações sem commit. Fazer stash antes de trocar de branch?",
     stashAndSwitch: "Fazer stash e trocar",
-    failedToStash: "Falha ao fazer stash das alterações",
     failedToSwitch: "Falha ao trocar de branch",
     restoreStashTitle: "Restaurar alterações em stash?",
     restoreStashMessage:
@@ -2340,6 +2343,9 @@ export const ptBR: TranslationResources = {
     restore: "Restaurar",
     later: "Depois",
     stashRestored: "Alterações em stash restauradas",
+    restoreSaved: "Restaurar alterações salvas",
+    failedToRestore: "Não foi possível restaurar as alterações",
+    noBranch: "Sem branch",
   },
   agentAutocomplete: {
     searchingWorkspace: "Buscando workspace...",
@@ -3760,15 +3766,16 @@ export const ptBR: TranslationResources = {
         unsavedChanges: "Alterações não salvas",
         saving: "Salvando...",
         saveFailed: "Falha ao salvar",
-        changedOnDisk: "Alterado no disco",
+        changedOnDisk: "Este arquivo mudou enquanto você digitava",
         vimMode: "Modo Vim {{mode}}",
         cursor: "Linha {{line}}, coluna {{column}}",
         deletedTitle: "Arquivo excluído do disco",
-        preservedDescription: "A cópia aberta foi preservada.",
-        conflictDescription: "O conteúdo local foi preservado. Escolha qual versão manter.",
-        overwrite: "Sobrescrever",
-        reload: "Recarregar",
-        reloadTitle: "Recarregar do disco?",
+        preservedDescription: "Sua cópia ainda está aqui. Salve de novo para recuperar o arquivo.",
+        conflictDescription:
+          "O que você digitou ainda não foi salvo. Veja a diferença e escolha uma versão.",
+        overwrite: "Manter a minha",
+        reload: "Usar a do agente",
+        reloadTitle: "Usar a versão do agente?",
         live: {
           addRow: "Linha",
           addColumn: "Coluna",
@@ -3794,7 +3801,11 @@ export const ptBR: TranslationResources = {
             hide: "Ocultar teclado",
           },
         },
-        reloadMessage: "Suas alterações locais serão perdidas.",
+        reloadMessage: "O que você digitou será perdido.",
+        compare: "Ver a diferença",
+        compareTitle: "O que mudou",
+        compareLegend: "Em vermelho, o seu texto. Em verde, o que o agente escreveu.",
+        saveAgain: "Salvar de novo",
       },
     },
     files: {

@@ -3,6 +3,14 @@ import { useDraftStore } from "@/stores/draft-store";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { DaemonConnectionError, type DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record as fileRecord,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useBrowserStore } from "@/desktop/browser/store";
 import { setPanelInstanceAttributes } from "@/panels/panel-instance-attributes";
@@ -268,10 +276,14 @@ function seedAgent(
     .setAgents(SERVER_ID, (current) => new Map(current).set(agent.id, agent));
 }
 
-function setModified(tabId: string, suspendPendingSave?: () => () => void): void {
+function setModified(
+  tabId: string,
+  suspendPendingSave?: () => () => void,
+  savePendingChanges?: () => Promise<boolean>,
+): void {
   setPanelInstanceAttributes(
     { workspace: WORKSPACE, tabId },
-    { modified: true, suspendPendingSave },
+    { modified: true, suspendPendingSave, savePendingChanges },
   );
 }
 
@@ -297,6 +309,40 @@ afterEach(() => {
   }
   seedSessionHosts([]);
   useDraftStore.setState({ drafts: {} });
+});
+
+it("rule: closing a file saves the words in it, and asks only when they could not be saved", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(fileRecord({ typed: boolean(), saves: boolean() }), { minLength: 1, maxLength: 4 }),
+      constantFrom("one by one", "together"),
+      async (files, how) => {
+        const { closeTab, closeTabs, dialog } = setup();
+        open({ kind: "file", path: "src/stays.ts" });
+        const stays = openTabIds();
+        const written: string[] = [];
+        const tabIds = files.map((file, index) => {
+          const tabId = open({ kind: "file", path: `src/${index}.ts` });
+          const save = async () => file.saves && written.push(tabId) > 0;
+          setPanelInstanceAttributes({ workspace: WORKSPACE, tabId }, { modified: false });
+          if (file.typed) setModified(tabId, undefined, save);
+          return tabId;
+        });
+        const unsaved = files.filter((file) => file.typed && !file.saves).length;
+        dialog.answer(...Array<boolean>(how === "together" ? 1 : unsaved).fill(true));
+        if (how === "together") {
+          await closeTabs(WORKSPACE_KEY, tabIds, "others");
+          expect(dialog.prompts).toHaveLength(1);
+          expect(dialog.prompts[0]?.message.includes("unsaved changes")).toBe(unsaved > 0);
+        } else {
+          for (const tabId of tabIds) await closeTab(WORKSPACE_KEY, tabId);
+          expect(dialog.prompts).toHaveLength(unsaved);
+        }
+        expect(written).toHaveLength(files.filter((file) => file.typed && file.saves).length);
+        expect(openTabIds()).toEqual(stays);
+      },
+    ),
+  );
 });
 
 describe("closing a tab with no guard", () => {
@@ -350,6 +396,21 @@ describe("closing a tab with unsaved work", () => {
     expect(openTabIds()).toContain(tabId);
     expect(saves).toEqual(["suspended", "resumed"]);
   });
+});
+
+it("asks after a while when the host does not answer the save", async () => {
+  vi.useFakeTimers();
+  const { closeTab, dialog } = setup();
+  const tabId = open({ kind: "file", path: "src/a.ts" });
+  setModified(tabId, undefined, () => new Promise(() => {}));
+  dialog.answer(false);
+
+  const closing = closeTab(WORKSPACE_KEY, tabId);
+  await vi.advanceTimersByTimeAsync(3_000);
+
+  await expect(closing).resolves.toBe(false);
+  expect(dialog.prompts).toHaveLength(1);
+  vi.useRealTimers();
 });
 
 describe("closing a New Agent tab", () => {

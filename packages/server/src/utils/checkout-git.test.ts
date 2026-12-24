@@ -13,6 +13,15 @@ import {
 } from "fs";
 import { join } from "path";
 import { win32 } from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record,
+  uniqueArray,
+} from "fast-check";
 import pino from "pino";
 import { base64EncryptedWireByteLength, maxSecuredPlaintextByteLength } from "@getpaseo/relay";
 import {
@@ -40,9 +49,11 @@ import {
   MergeConflictError,
   MergeFromBaseConflictError,
   NotGitRepoError,
+  PullConflictError,
   pullCurrentBranch,
   pushCurrentBranch,
   resolveBranchCheckout,
+  UnresolvedConflictError,
   parseWorktreeList,
   renameCurrentBranch,
   isPaseoWorktreePath,
@@ -325,6 +336,113 @@ function commitFile(cwd: string, path: string, content: string, message: string)
   execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", message], { cwd });
 }
 
+function runTestGit(cwd: string, ...args: string[]): string {
+  return execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+}
+
+/** Leaves the repository in an unfinished merge, with a conflict in each of the named files. */
+function startConflictedMerge(repoDir: string, names: readonly string[]): void {
+  const writeAll = (text: string, message: string) => {
+    for (const name of names) writeFileSync(join(repoDir, name), text);
+    runTestGit(repoDir, "add", "-A");
+    runTestGit(repoDir, "commit", "-m", message);
+  };
+  writeAll("the line\n", "Add the files");
+  runTestGit(repoDir, "checkout", "-q", "-b", "other");
+  writeAll("their line\n", "Their side");
+  runTestGit(repoDir, "checkout", "-q", "main");
+  writeAll("our line\n", "Our side");
+  spawnSync("git", ["merge", "other"], { cwd: repoDir });
+}
+
+it("rule: a commit never holds conflict marks, and the refusal names a file that has them", async () => {
+  const fileNames = ["notes.txt", "a b.txt", "-dash.txt", "[x].txt", "chú ý.txt"];
+  await assertProperty(
+    asyncProperty(
+      uniqueArray(record({ name: constantFrom(...fileNames), fixed: boolean() }), {
+        selector: (file) => file.name,
+        minLength: 1,
+      }),
+      async (files) => {
+        const { tempDir, repoDir } = initRepo();
+        startConflictedMerge(
+          repoDir,
+          files.map((file) => file.name),
+        );
+        const before = runTestGit(repoDir, "rev-parse", "HEAD");
+        for (const { name } of files.filter((file) => file.fixed)) {
+          writeFileSync(join(repoDir, name), "both lines\n");
+        }
+        const stillMarked = files.filter((file) => !file.fixed).map((file) => file.name);
+
+        const refusal = await commitAll(repoDir, "Finish the merge").then(
+          () => null,
+          (error: Error) => error,
+        );
+
+        const committed = runTestGit(repoDir, "rev-parse", "HEAD") !== before;
+        const marksInCommit = spawnSync("git", ["grep", "-l", "^<<<<<<<", "HEAD"], {
+          cwd: repoDir,
+          encoding: "utf8",
+        }).stdout;
+        removeTempDirSync(tempDir);
+        expect(marksInCommit).toBe("");
+        expect(committed).toBe(stillMarked.length === 0);
+        expect(stillMarked.some((name) => refusal?.message.includes(name) ?? false)).toBe(
+          stillMarked.length > 0,
+        );
+      },
+    ),
+    { numRuns: 20 },
+  );
+}, 60_000);
+
+it("rule: Pull brings the new commits in, or says in one line which file stops it and leaves everything as it was", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom(null, "true", "false"),
+      array(constantFrom("shared.txt", "mine.txt"), { maxLength: 2 }),
+      array(constantFrom("shared.txt", "theirs.txt"), { minLength: 1, maxLength: 2 }),
+      async (rebase, ourFiles, theirFiles) => {
+        const { tempDir, repoDir } = initRepo();
+        const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
+        const teammate = cloneUpstream();
+        if (rebase) runTestGit(repoDir, "config", "pull.rebase", rebase);
+        ourFiles.forEach((name, index) => commitFile(repoDir, name, `ours ${index}\n`, "Ours"));
+        theirFiles.forEach((name, index) =>
+          commitFile(teammate, name, `theirs ${index}\n`, "Theirs"),
+        );
+        runTestGit(teammate, "push", "-q");
+        const before = runTestGit(repoDir, "rev-parse", "HEAD");
+        const bothWroteShared =
+          ourFiles.includes("shared.txt") && theirFiles.includes("shared.txt");
+
+        const refusal = await pullCurrentBranch(repoDir).then(
+          () => null,
+          (error: Error) => error,
+        );
+
+        const after = runTestGit(repoDir, "rev-parse", "HEAD");
+        const arrived = theirFiles.filter((name) => existsSync(join(repoDir, name)));
+        const kept = ourFiles.filter((name) => existsSync(join(repoDir, name)));
+        const pending = runTestGit(repoDir, "status", "--porcelain");
+        removeTempDirSync(tempDir);
+        expect(pending).toBe("");
+        expect(kept).toEqual(ourFiles);
+        if (!bothWroteShared) {
+          expect(refusal?.message).toBeUndefined();
+          expect(arrived).toEqual(theirFiles);
+          return;
+        }
+        expect(after).toBe(before);
+        expect(refusal?.message).toContain("shared.txt");
+        expect(refusal?.message.split("\n")).toHaveLength(1);
+      },
+    ),
+    { numRuns: 20 },
+  );
+}, 60_000);
+
 describe("checkout git utilities", () => {
   let tempDir: string;
   let repoDir: string;
@@ -342,6 +460,49 @@ describe("checkout git utilities", () => {
   afterEach(() => {
     __resetCheckoutShortstatCacheForTests();
     __resetPullRequestStatusCacheForTests();
+  });
+
+  it("refuses to commit a merge whose conflict marks are still in the file", async () => {
+    startConflictedMerge(repoDir, ["notes.txt"]);
+
+    await expect(commitAll(repoDir, "Merge other")).rejects.toThrow(
+      new UnresolvedConflictError(["notes.txt"]),
+    );
+    expect(readTextFile(join(repoDir, "notes.txt"))).toContain("<<<<<<<");
+    expect(runTestGit(repoDir, "diff", "--name-only", "--diff-filter=U").trim()).toBe("notes.txt");
+  });
+
+  it("pulls a branch that has commits on both sides", async () => {
+    const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
+    const teammate = cloneUpstream();
+    commitFile(teammate, "theirs.txt", "theirs\n", "Theirs");
+    runTestGit(teammate, "push", "-q");
+    commitFile(repoDir, "ours.txt", "ours\n", "Ours");
+
+    await pullCurrentBranch(repoDir);
+
+    expect(existsSync(join(repoDir, "theirs.txt"))).toBe(true);
+    expect(existsSync(join(repoDir, "ours.txt"))).toBe(true);
+  });
+
+  it("undoes a pull that conflicts and names the file", async () => {
+    const { cloneUpstream } = setupRemoteTrackingMain(repoDir, tempDir);
+    const teammate = cloneUpstream();
+    commitFile(teammate, "notes.txt", "theirs\n", "Theirs");
+    runTestGit(teammate, "push", "-q");
+    commitFile(repoDir, "notes.txt", "ours\n", "Ours");
+
+    await expect(pullCurrentBranch(repoDir)).rejects.toThrow(new PullConflictError(["notes.txt"]));
+
+    expect(readTextFile(join(repoDir, "notes.txt"))).toBe("ours\n");
+    expect(runTestGit(repoDir, "status", "--porcelain")).toBe("");
+  });
+
+  it("says when there is nothing to discard because the file is already committed", async () => {
+    commitFile(repoDir, "file.txt", "committed\n", "Change the file");
+
+    await expect(discardChanges(repoDir, ["file.txt"])).rejects.toThrow("already committed");
+    expect(readTextFile(join(repoDir, "file.txt"))).toBe("committed\n");
   });
 
   it("rejects changing the base of a local checkout without creating metadata", async () => {

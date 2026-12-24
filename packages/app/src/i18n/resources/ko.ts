@@ -1366,7 +1366,7 @@ export const ko: TranslationResources = {
         unavailable: {
           viewPrNoForge: "{{brand}}가 연결되지 않아 지금은 {{noun}} 보기를 사용할 수 없습니다.",
           pullNoRemote: "이 브랜치가 아직 원격에 연결되어 있지 않아 여기서 풀을 사용할 수 없습니다",
-          pullDirty: "로컬 변경 사항이 있어 풀을 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+          pullDirty: "로컬 변경 사항이 있어 풀을 사용할 수 없습니다. 먼저 커밋하세요",
           pullUpToDate: "이 브랜치가 이미 최신 상태이므로 풀을 사용할 수 없습니다",
           pushNoRemote:
             "이 브랜치가 아직 원격에 연결되어 있지 않아 여기서 푸시를 사용할 수 없습니다",
@@ -1376,7 +1376,7 @@ export const ko: TranslationResources = {
           pullAndPushNoRemote:
             "이 브랜치가 아직 원격에 연결되어 있지 않아 여기서 풀 후 푸시를 사용할 수 없습니다",
           pullAndPushDirty:
-            "로컬 변경 사항이 있어 풀 후 푸시를 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+            "로컬 변경 사항이 있어 풀 후 푸시를 사용할 수 없습니다. 먼저 커밋하세요",
           pullAndPushNoIncoming:
             "먼저 가져올 변경 사항이 없으므로 풀 후 푸시를 사용할 수 없습니다.",
           pullAndPushInSync: "이 브랜치가 이미 동기화되어 있어 풀 후 푸시를 사용할 수 없습니다",
@@ -1385,12 +1385,10 @@ export const ko: TranslationResources = {
             "{{brand}}가 연결되어 있지 않기 때문에 지금은 {{noun}} 생성을 사용할 수 없습니다.",
           createPrNoCommits: "이 브랜치에 아직 새 커밋이 없어 PR 생성을 사용할 수 없습니다",
           mergeNoBase: "기준 브랜치를 확인할 수 없어 병합을 사용할 수 없습니다",
-          mergeDirty:
-            "로컬 변경 사항이 있어 병합을 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+          mergeDirty: "로컬 변경 사항이 있어 병합을 사용할 수 없습니다. 먼저 커밋하세요",
           mergeNothing: "이 브랜치에 아직 병합할 새 항목이 없어 병합을 사용할 수 없습니다",
           updateNoBase: "기준 브랜치를 확인할 수 없어 업데이트를 사용할 수 없습니다",
-          updateDirty:
-            "로컬 변경 사항이 있어 업데이트를 사용할 수 없습니다. 먼저 커밋하거나 스태시하세요",
+          updateDirty: "로컬 변경 사항이 있어 업데이트를 사용할 수 없습니다. 먼저 커밋하세요",
           updateCurrent:
             "이 브랜치가 이미 {{baseRef}}와 최신 상태이므로 업데이트를 사용할 수 없습니다",
           mergePrNoGithub: "GitHub가 연결되어 있지 않아 지금은 PR 병합을 사용할 수 없습니다",
@@ -1509,6 +1507,11 @@ export const ko: TranslationResources = {
           loadError: "커밋을 로드하지 못했습니다.",
           empty: "아직 커밋이 없습니다.",
         },
+        picture: "이미지가 변경되었습니다. 파일을 열어 확인하세요.",
+        movedFrom: "이동 전 위치:",
+        emptyAdded: "비어 있는 새 파일",
+        emptyDeleted: "삭제된 파일입니다. 비어 있었습니다.",
+        noLines: "공백이나 권한만 바뀌었습니다",
       },
       openInEditor: {
         open: "열기",
@@ -2323,7 +2326,6 @@ export const ko: TranslationResources = {
     uncommittedTitle: "커밋되지 않은 변경 사항",
     uncommittedMessage: "커밋되지 않은 변경 사항이 있습니다. 브랜치를 전환하기 전에 스태시할까요?",
     stashAndSwitch: "스태시 후 전환",
-    failedToStash: "변경 사항을 스태시하지 못했습니다",
     failedToSwitch: "브랜치를 전환하지 못했습니다",
     restoreStashTitle: "스태시된 변경 사항을 복원할까요?",
     restoreStashMessage:
@@ -2331,6 +2333,9 @@ export const ko: TranslationResources = {
     restore: "복원",
     later: "나중에",
     stashRestored: "스태시된 변경 사항이 복원되었습니다",
+    restoreSaved: "저장된 변경 사항 복원",
+    failedToRestore: "변경 사항을 복원하지 못했습니다",
+    noBranch: "브랜치 없음",
   },
   agentAutocomplete: {
     searchingWorkspace: "워크스페이스 검색 중...",
@@ -3741,15 +3746,16 @@ export const ko: TranslationResources = {
         unsavedChanges: "저장되지 않은 변경사항",
         saving: "저장 중...",
         saveFailed: "저장 실패",
-        changedOnDisk: "디스크에서 변경됨",
+        changedOnDisk: "입력하는 동안 이 파일이 변경되었습니다",
         vimMode: "Vim 모드 {{mode}}",
         cursor: "{{line}} 라인, {{column}} 열",
         deletedTitle: "디스크에서 파일이 삭제되었습니다.",
-        preservedDescription: "열린 복사본은 보존됩니다.",
-        conflictDescription: "로컬 버퍼가 보존되었습니다. 유지할 버전을 선택하세요.",
-        overwrite: "덮어쓰기",
-        reload: "새로고침",
-        reloadTitle: "디스크에서 다시 로드하시겠습니까?",
+        preservedDescription: "사본은 그대로 있습니다. 다시 저장하면 파일이 복구됩니다.",
+        conflictDescription:
+          "입력한 내용이 아직 저장되지 않았습니다. 차이를 보고 하나를 선택하세요.",
+        overwrite: "내 것 유지",
+        reload: "에이전트 것 사용",
+        reloadTitle: "에이전트 버전을 사용할까요?",
         live: {
           addRow: "행",
           addColumn: "열",
@@ -3775,7 +3781,11 @@ export const ko: TranslationResources = {
             hide: "키보드 숨기기",
           },
         },
-        reloadMessage: "로컬 변경사항이 손실됩니다.",
+        reloadMessage: "입력한 내용이 사라집니다.",
+        compare: "차이 보기",
+        compareTitle: "다른 점",
+        compareLegend: "빨간색은 내 내용, 초록색은 에이전트가 쓴 내용입니다.",
+        saveAgain: "다시 저장",
       },
     },
     files: {

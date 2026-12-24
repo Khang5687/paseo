@@ -5400,9 +5400,11 @@ describe("session stash list handling", () => {
     });
 
     expect(workspaceGitService.listStashes).toHaveBeenCalledTimes(1);
-    expect(workspaceGitService.listStashes).toHaveBeenCalledWith("/tmp/repo", {
-      paseoOnly: true,
-    });
+    expect(workspaceGitService.listStashes).toHaveBeenCalledWith(
+      "/tmp/repo",
+      { paseoOnly: true },
+      { force: true, reason: "stash-list-request" },
+    );
     expect(messages).toContainEqual({
       type: "stash_list_response",
       payload: { cwd: "/tmp/repo", entries, error: null, requestId: "request-stashes" },

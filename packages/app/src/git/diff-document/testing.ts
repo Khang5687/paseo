@@ -1,5 +1,21 @@
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
-import type { BuildDiffDocumentModelInput, DiffPalette, TextMeasurer } from "./types";
+import type {
+  BuildDiffDocumentModelInput,
+  DiffPalette,
+  DiffStatusLabels,
+  TextMeasurer,
+} from "./types";
+
+export const testDiffLabels: DiffStatusLabels = {
+  arriving: "Loading",
+  binary: "Binary",
+  picture: "Picture",
+  tooLarge: "Too large",
+  movedFrom: "Moved from:",
+  emptyAdded: "Empty",
+  emptyDeleted: "Deleted empty",
+  noLines: "No lines",
+};
 
 export const testDiffPalette: DiffPalette = {
   surface: "#000",
@@ -55,7 +71,7 @@ export function createTestDiffModelInput(
     typography: { family: "monospace", size: 12, lineHeight: 18 },
     measureText,
     palette: testDiffPalette,
-    labels: { arriving: "Loading", binary: "Binary", tooLarge: "Too large" },
+    labels: testDiffLabels,
     ...overrides,
   };
 }

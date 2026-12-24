@@ -12,7 +12,10 @@ import type {
 } from "@/runtime/agent-archive-reconciler";
 import { buildArchiveAgentTabDialog } from "@/utils/archive-confirm";
 import { i18n } from "@/i18n/i18next";
-import { getWorkspacePanelAttributes } from "@/panels/panel-instance-attributes";
+import {
+  getWorkspacePanelAttributes,
+  type SavePendingChanges,
+} from "@/panels/panel-instance-attributes";
 import { panelResourceKey, panelSupportsHost } from "@/panels/panel-manifest";
 import {
   buildHostTerminalsQueryKey,
@@ -78,6 +81,9 @@ export interface WorkspaceTabClosePorts {
 export type BulkCloseScope = "left" | "right" | "others";
 
 export type ClosingWorkspaceTabs = Readonly<Record<string, ReadonlySet<string> | undefined>>;
+
+/** How long a close waits for unsaved work to be written before it asks what to do with it. */
+const SAVE_BEFORE_CLOSE_TIMEOUT_MS = 3_000;
 
 const BULK_CLOSE_PROMPTS = {
   left: {
@@ -507,13 +513,38 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     }
   }
 
+  /**
+   * Writes what a tab has not saved yet. Resolves true when nothing in the tab is lost by closing
+   * it, and answers at once when there is nothing to write.
+   */
+  function saveBeforeClosing(workspaceKey: string, tabId: string): boolean | Promise<boolean> {
+    const { modified, savePendingChanges } = getWorkspacePanelAttributes(workspaceKey, tabId);
+    if (!modified) return true;
+    return savePendingChanges ? saveOrGiveUp(savePendingChanges) : false;
+  }
+
+  /** A host that does not answer counts as unsaved, so the tab asks instead of hanging. */
+  async function saveOrGiveUp(savePendingChanges: SavePendingChanges): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const givenUp = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), SAVE_BEFORE_CLOSE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([savePendingChanges(), givenUp]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function confirmDiscardChanges(
     workspaceKey: string,
     tabId: string,
     draftModified = false,
   ): Promise<boolean> {
+    const saving = saveBeforeClosing(workspaceKey, tabId);
+    const saved = typeof saving === "boolean" ? saving : await saving;
+    if (saved && !draftModified) return true;
     const attributes = getWorkspacePanelAttributes(workspaceKey, tabId);
-    if (!attributes.modified && !draftModified) return true;
     const resumePendingSave = attributes.suspendPendingSave?.();
     const confirmed = await ports.confirm({
       title: i18n.t("workspace.tabs.confirmations.unsavedTitle"),
@@ -710,10 +741,11 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
         ? "layout-only"
         : "archive",
     );
+    const saved = await Promise.all(
+      tabsToClose.map((tab) => saveBeforeClosing(workspaceKey, tab.tabId)),
+    );
     const modifiedCount = tabsToClose.filter(
-      (tab) =>
-        isDraftModified(serverId, tab.target) ||
-        getWorkspacePanelAttributes(workspaceKey, tab.tabId).modified,
+      (tab, index) => isDraftModified(serverId, tab.target) || !saved[index],
     ).length;
     const message = buildBulkCloseConfirmationMessage(groups, BULK_CLOSE_LABELS);
     const confirmed = await ports.confirm({

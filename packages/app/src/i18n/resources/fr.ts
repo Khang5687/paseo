@@ -1380,7 +1380,7 @@ export const fr: TranslationResources = {
           pullNoRemote:
             "Pull indisponible : cette branche n’est pas encore liée à un dépôt distant",
           pullDirty:
-            "Pull indisponible tant que vous avez des modifications locales : commitez-les ou remisez-les d’abord",
+            "Pull indisponible tant que vous avez des modifications locales : commitez-les d’abord",
           pullUpToDate: "Pull indisponible : cette branche est déjà à jour",
           pushNoRemote:
             "Push indisponible : cette branche n’est pas encore liée à un dépôt distant",
@@ -1391,7 +1391,7 @@ export const fr: TranslationResources = {
           pullAndPushNoRemote:
             "Pull et push indisponibles : cette branche n’est pas encore liée à un dépôt distant",
           pullAndPushDirty:
-            "Pull et push indisponibles tant que vous avez des modifications locales : commitez-les ou remisez-les d’abord",
+            "Pull et push indisponibles tant que vous avez des modifications locales : commitez-les d’abord",
           pullAndPushNoIncoming:
             "Pull et push indisponibles : aucune modification entrante à récupérer",
           pullAndPushInSync: "Pull et push indisponibles : cette branche est déjà synchronisée",
@@ -1403,12 +1403,12 @@ export const fr: TranslationResources = {
             "Impossible de créer une PR : cette branche n’a pas encore de nouveau commit",
           mergeNoBase: "Fusion indisponible : impossible de déterminer la branche de base",
           mergeDirty:
-            "Fusion indisponible tant que vous avez des modifications locales : commitez-les ou remisez-les d’abord",
+            "Fusion indisponible tant que vous avez des modifications locales : commitez-les d’abord",
           mergeNothing:
             "Fusion indisponible : cette branche n’a encore rien de nouveau à fusionner",
           updateNoBase: "Mise à jour indisponible : impossible de déterminer la branche de base",
           updateDirty:
-            "Mise à jour indisponible tant que vous avez des modifications locales : commitez-les ou remisez-les d’abord",
+            "Mise à jour indisponible tant que vous avez des modifications locales : commitez-les d’abord",
           updateCurrent:
             "Mise à jour indisponible : cette branche est déjà à jour avec {{baseRef}}",
           mergePrNoGithub:
@@ -1531,6 +1531,11 @@ export const fr: TranslationResources = {
           loadError: "Impossible de charger les commits",
           empty: "Aucun commit pour l’instant",
         },
+        picture: "Image modifiée. Ouvrez le fichier pour la voir.",
+        movedFrom: "Déplacé depuis :",
+        emptyAdded: "Nouveau fichier vide",
+        emptyDeleted: "Fichier supprimé. Il était vide.",
+        noLines: "Seuls des espaces ou des droits ont changé",
       },
       openInEditor: {
         open: "Ouvrir",
@@ -2364,7 +2369,6 @@ export const fr: TranslationResources = {
     uncommittedMessage:
       "Vous avez des modifications non commitées. Les remiser avant de changer de branche ?",
     stashAndSwitch: "Remiser et changer",
-    failedToStash: "Impossible de remiser les modifications",
     failedToSwitch: "Impossible de changer de branche",
     restoreStashTitle: "Restaurer les modifications remisées ?",
     restoreStashMessage:
@@ -2372,6 +2376,9 @@ export const fr: TranslationResources = {
     restore: "Restaurer",
     later: "Plus tard",
     stashRestored: "Modifications remisées restaurées",
+    restoreSaved: "Restaurer les modifications mises de côté",
+    failedToRestore: "Impossible de restaurer les modifications",
+    noBranch: "Aucune branche",
   },
   agentAutocomplete: {
     searchingWorkspace: "Recherche dans l’espace de travail…",
@@ -3813,15 +3820,17 @@ export const fr: TranslationResources = {
         unsavedChanges: "Modifications non enregistrées",
         saving: "Enregistrement…",
         saveFailed: "Échec de l’enregistrement",
-        changedOnDisk: "Modifié sur le disque",
+        changedOnDisk: "Ce fichier a changé pendant votre saisie",
         vimMode: "Mode Vim {{mode}}",
         cursor: "Ligne {{line}}, colonne {{column}}",
         deletedTitle: "Fichier supprimé du disque",
-        preservedDescription: "La copie ouverte est conservée.",
-        conflictDescription: "Le contenu local a été conservé. Choisissez la version à garder.",
-        overwrite: "Écraser",
-        reload: "Recharger",
-        reloadTitle: "Recharger depuis le disque ?",
+        preservedDescription:
+          "Votre copie est toujours là. Enregistrez-la de nouveau pour rétablir le fichier.",
+        conflictDescription:
+          "Votre texte n’est pas encore enregistré. Regardez la différence, puis choisissez une version.",
+        overwrite: "Garder la mienne",
+        reload: "Prendre celle de l’agent",
+        reloadTitle: "Utiliser la version de l’agent ?",
         live: {
           addRow: "Ligne",
           addColumn: "Colonne",
@@ -3847,7 +3856,11 @@ export const fr: TranslationResources = {
             hide: "Masquer le clavier",
           },
         },
-        reloadMessage: "Vos modifications locales seront perdues.",
+        reloadMessage: "Le texte que vous avez saisi sera perdu.",
+        compare: "Voir la différence",
+        compareTitle: "Ce qui diffère",
+        compareLegend: "En rouge, votre texte. En vert, celui de l’agent.",
+        saveAgain: "Enregistrer de nouveau",
       },
     },
     files: {

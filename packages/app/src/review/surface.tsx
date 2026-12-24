@@ -123,6 +123,7 @@ export function useInlineReviewController(input: {
 }): InlineReviewActions & {
   sheetEditor: InlineReviewEditorState | null;
   onChangeEditorBody: (body: string) => void;
+  onDismissEditor: () => void;
 } {
   const isCompact = useIsCompactFormFactor();
   const reviewComments = useReviewDraftComments(input.reviewDraftKey);
@@ -141,6 +142,7 @@ export function useInlineReviewController(input: {
       editor: isCompact ? null : editor,
       sheetEditor: isCompact ? editor : null,
       onChangeEditorBody: model.setBody,
+      onDismissEditor: model.dismiss,
       onStartComment: model.start,
       onEditComment: model.edit,
       onCancelEditor: model.cancel,
