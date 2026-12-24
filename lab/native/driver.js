@@ -209,7 +209,18 @@ function matches(root, until) {
     if (!isCovered) until.shownAt ??= performance.now();
     return !isCovered;
   }
-  return changed(root.current, (fiber) => String(testIdOf(fiber) ?? "").startsWith(until.testID));
+  // A page built ahead is in the tree before the tap, on a screen the navigator keeps at 0.
+  return Boolean(
+    walk(
+      root.current,
+      (fiber) => String(testIdOf(fiber) ?? "").startsWith(until.testID) && !isOnWaitingScreen(fiber),
+    ),
+  );
+}
+function isOnWaitingScreen(fiber) {
+  for (let node = fiber.return; node; node = node.return)
+    if (node.memoizedProps?.activityState === 0) return true;
+  return false;
 }
 function check(root) {
   if (!matches(root, armed.until)) return;
