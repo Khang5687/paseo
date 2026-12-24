@@ -427,8 +427,8 @@ const ChartDrawing = withUnistyles(function ChartDrawing({
           <Circle
             key={bar.x}
             cx={bar.x + bar.width / 2}
-            cy={PLOT_HEIGHT - 3}
-            r={chosen === index ? 2.5 : 1.5}
+            cy={PLOT_HEIGHT - 7}
+            r={chosen === index ? 3.5 : 2.5}
             fill={lineColor}
             fillOpacity={fillOpacity}
           />
