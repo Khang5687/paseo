@@ -38,6 +38,10 @@ env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/speed-home PASEO_LISTEN=127.0.0.1:68
   >> "$out/daemon.log" 2>&1 &
 node /tmp/lab/seed-app-speed.mjs --url http://127.0.0.1:6812 --projects /tmp/speed-projects --world /tmp/world.json \
   --client "$PWD/packages/client/dist/daemon-client.js" || exit 1
+# "busy": another program in the phone takes a steady share of a core, so taps land near every edge there is.
+if [[ $LABEL == *busy* ]]; then
+  adb shell 'nohup sh -c "while :; do i=0; while [ \$i -lt 4000 ]; do i=\$((i+1)); done; sleep 0.02; done" > /dev/null 2>&1 &'
+fi
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/native/control.mjs packages/app/scripts/lab-control.mjs
 timeout 5400 node packages/app/scripts/lab-control.mjs "$out" "$ROUNDS" $names 2>&1 | tee "$out/control.log"
