@@ -333,6 +333,8 @@ interface QuestionChat {
   title: string;
   open: AgentOpenQuestion[];
   elsewhere: ElsewhereQuestion[];
+  // On hold (docs/pause.md): it asks the owner for nothing, so it keeps no question.
+  onHold: boolean;
 }
 
 function assignQuestions(
@@ -5944,9 +5946,13 @@ export class AgentManager {
     if (agent) {
       const pause = change(agent);
       if (!pause) return false;
+      const wasHeld = Boolean(agent.pausedBy);
       agent.pausedAt = pause.pausedAt;
       agent.pausedBy = pause.pausedBy;
       await this.persistAndEmitState(agent);
+      if (wasHeld !== Boolean(agent.pausedBy)) {
+        await this.moveQuestionsForHold(agentId, agent.openQuestions, !wasHeld);
+      }
       return true;
     }
     const registry = this.requireRegistry();
@@ -5962,6 +5968,9 @@ export class AgentManager {
     };
     await registry.upsert(nextRecord);
     this.dispatchStoredAgentUpdated(nextRecord);
+    if (Boolean(record.pausedBy) !== Boolean(nextRecord.pausedBy)) {
+      await this.moveQuestionsForHold(agentId, nextRecord.openQuestions, !record.pausedBy);
+    }
     return true;
   }
 
@@ -11280,6 +11289,7 @@ export class AgentManager {
           title: record.title ?? live?.config.title ?? "",
           open: state.openQuestions ?? [],
           elsewhere: state.elsewhereQuestions ?? [],
+          onHold: Boolean(state.pausedBy),
         };
       });
   }
@@ -11295,7 +11305,11 @@ export class AgentManager {
     const projectOf = await loadQuestionProjects();
     for (const label of labels) {
       for (const chat of chats) {
-        if (chat.id === asker.id || !chat.open.some((question) => question.label === label)) {
+        if (
+          chat.id === asker.id ||
+          chat.onHold ||
+          !chat.open.some((question) => question.label === label)
+        ) {
           continue;
         }
         if (isSameQuestion(await projectOf(asker, label), await projectOf(chat, label))) {
@@ -11332,13 +11346,105 @@ export class AgentManager {
         keepers,
       });
       assignQuestions(agent, settled);
-      for (const [label, line] of movedQuestionLines(steps)) {
-        const had = before.some((question) => question.label === label);
-        if (had && !settled.open.some((question) => question.label === label)) {
-          await this.handQuestionOver(agent.id, label, line);
-        }
+      const moved = movedQuestionLines(steps);
+      const gone = before
+        .flatMap((question) => question.label ?? [])
+        .filter((label) => !settled.open.some((question) => question.label === label));
+      for (const label of gone) {
+        const line = moved.get(label);
+        if (line) await this.handQuestionOver(agent.id, label, line);
+        else if (!agent.pausedBy) await this.closeOnHeldChats(agent, label);
       }
     });
+  }
+
+  // Answered or dropped in a chat that stood in for one on hold: the held copy closes too, or
+  // Resume would ask the owner again.
+  private async closeOnHeldChats(
+    closer: { id: string; cwd: string },
+    label: string,
+  ): Promise<void> {
+    const held = (await this.listQuestionChats()).filter(
+      (chat) => chat.onHold && chat.id !== closer.id,
+    );
+    if (held.length === 0) return;
+    const projectOf = await loadQuestionProjects();
+    for (const chat of held) {
+      const open = chat.open.filter((question) => question.label !== label);
+      if (open.length === chat.open.length) continue;
+      if (!isSameQuestion(await projectOf(closer, label), await projectOf(chat, label))) continue;
+      await this.storeQuestions(chat.id, { open, elsewhere: chat.elsewhere });
+    }
+  }
+
+  // A chat went on hold: a question another chat asked meanwhile opens there. Or it came back: of
+  // two boxes for one question, the chat that asked first keeps its own.
+  private async moveQuestionsForHold(
+    agentId: string,
+    questions: readonly AgentOpenQuestion[] | undefined,
+    onHold: boolean,
+  ): Promise<void> {
+    if (onHold) {
+      await this.releaseQuestions(agentId, questions);
+      return;
+    }
+    const labels = (questions ?? []).flatMap((question) => question.label ?? []);
+    if (labels.length === 0) return;
+    await this.inQuestionTurn(async () => {
+      for (const label of labels) await this.keepFirstAsked(agentId, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId }, "agent.questions.close_double_failed");
+    });
+  }
+
+  private async keepFirstAsked(resumedId: string, label: string): Promise<void> {
+    const chats = await this.listQuestionChats();
+    const resumed = chats.find((chat) => chat.id === resumedId);
+    if (!resumed) return;
+    const projectOf = await loadQuestionProjects();
+    const project = await projectOf(resumed, label);
+    const holders: { chat: QuestionChat; question: AgentOpenQuestion }[] = [];
+    for (const chat of chats) {
+      if (chat.onHold && chat !== resumed) continue;
+      const question = chat.open.find((open) => open.label === label);
+      if (!question) continue;
+      if (chat !== resumed && !isSameQuestion(project, await projectOf(chat, label))) continue;
+      holders.push({ chat, question });
+    }
+    const [first, ...others] = holders.sort((a, b) =>
+      a.question.askedAt.localeCompare(b.question.askedAt),
+    );
+    for (const { chat, question } of others) {
+      const settled = settleElsewhere({
+        before: chat.open.filter((open) => open !== question),
+        after: chat.open,
+        elsewhere: chat.elsewhere,
+        steps: [],
+        keepers: new Map([[label, { agentId: first.chat.id, title: first.chat.title }]]),
+      });
+      const reply = await this.getLastAssistantMessage(chat.id);
+      const line = askedQuestionLines([
+        { kind: "reply", text: reply ?? "", at: question.askedAt },
+      ]).get(label);
+      await this.storeQuestions(chat.id, {
+        open: settled.open,
+        elsewhere: settled.elsewhere.map((entry) =>
+          entry.label === label && !entry.line
+            ? Object.assign({}, entry, { line: line ?? "" })
+            : entry,
+        ),
+      });
+      // Marks that named this chat now name the one that keeps the box.
+      for (const other of chats) {
+        if (other === chat || other === first.chat) continue;
+        const next = handOver(other, chat.id, label, {
+          id: first.chat.id,
+          title: first.chat.title,
+          question: first.question,
+        });
+        if (next) await this.storeQuestions(other.id, next);
+      }
+    }
   }
 
   // The chat is gone without an answer: each of its questions opens where it was asked meanwhile.
@@ -11357,7 +11463,9 @@ export class AgentManager {
 
   private async handQuestionOver(from: string, label: string, moveLine?: string): Promise<void> {
     const chats = await this.listQuestionChats();
-    const picked = pickHeir(chats, from, label, moveLine);
+    // A chat on hold gets it only when no other waits.
+    const awake = chats.filter((chat) => !chat.onHold);
+    const picked = pickHeir(awake, from, label, moveLine) ?? pickHeir(chats, from, label, moveLine);
     if (!picked) return;
     const title = chats.find((chat) => chat.id === picked.id)?.title ?? "";
     const heir = { ...picked, title };
@@ -11436,7 +11544,17 @@ export class AgentManager {
     const words = ownerWords(text);
     if (words === null) return;
     const open = answerTextQuestions(agent.openQuestions, words);
+    const answered = agent.openQuestions.flatMap((question) =>
+      question.label && !open.some((left) => left.id === question.id) ? question.label : [],
+    );
     agent.openQuestions = open.length > 0 ? open : undefined;
+    if (answered.length === 0 || agent.pausedBy) return;
+    const closed = this.inQuestionTurn(async () => {
+      for (const label of answered) await this.closeOnHeldChats(agent, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId: agent.id }, "agent.questions.close_held_failed");
+    });
+    this.trackBackgroundTask(closed);
   }
 
   // The failed state is only shown while error attention is unread, so every new failure raises

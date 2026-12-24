@@ -81,8 +81,10 @@ function createHost() {
   async function chat(title: string, project: string) {
     const cwd = join(root, project);
     mkdirSync(cwd, { recursive: true });
+    // Main agents, so Pause puts one on hold.
     const agent = await manager.createAgent({ provider: "codex", cwd, title }, undefined, {
       workspaceId: undefined,
+      labels: { role: "main" },
     });
     const send = async (message: string, reply: string) => {
       replies.set(title, reply);
@@ -239,6 +241,91 @@ test("two chats asking at the same moment make one box", async () => {
   const open = [...(await host.state(first.id)).open, ...(await host.state(second.id)).open];
   expect(open).toEqual(["Q1"]);
 });
+
+test("a chat on hold keeps no question, and after Resume one box stays", async () => {
+  const host = createHost();
+  const voice = await host.chat("Voice manager", "paseo");
+  const manager = await host.chat("Paseo manager", "paseo");
+  await voice.reply(ask("Q654"));
+  await manager.reply(ask("Q654"));
+
+  await host.manager.setPaused(voice.id, true);
+  expect((await host.state(manager.id)).open).toEqual(["Q654"]);
+  expect((await host.state(voice.id)).open).toEqual(["Q654"]);
+
+  await host.manager.setPaused(voice.id, false);
+  expect((await host.state(voice.id)).open).toEqual(["Q654"]);
+  expect(await host.state(manager.id)).toEqual({
+    open: [],
+    elsewhere: [
+      expect.objectContaining({
+        line: "❓ **Q654** - **Storage**: SQLite or Postgres?",
+        agentId: voice.id,
+        title: "Voice manager",
+      }),
+    ],
+  });
+});
+
+test("a question first asked while its keeper is on hold opens, and an answer closes both", async () => {
+  const host = createHost();
+  const voice = await host.chat("Voice manager", "paseo");
+  const manager = await host.chat("Paseo manager", "paseo");
+  await voice.reply(ask("Q654"));
+  await host.manager.setPaused(voice.id, true);
+  await manager.reply(ask("Q654"));
+  expect((await host.state(manager.id)).open).toEqual(["Q654"]);
+
+  await manager.send("Q654 a", "Noted.");
+  await host.manager.setPaused(voice.id, false);
+  expect((await host.state(voice.id)).open).toEqual([]);
+  expect((await host.state(manager.id)).open).toEqual([]);
+});
+
+test("with chats on hold and resumed, the owner is never asked one question twice", async () => {
+  const chatIndex = nat({ max: 2 });
+  const kind = constantFrom("ask" as const, "answer" as const, "hold" as const, "resume" as const);
+  await assert(
+    asyncProperty(
+      array(record({ kind, chat: chatIndex }), { minLength: 6, maxLength: 20 }),
+      async (steps) => {
+        const host = createHost();
+        const chats = [];
+        for (let i = 0; i < 3; i += 1) {
+          chats.push(await host.chat(`chat-${randomUUID()}`, "paseo"));
+        }
+        const held = new Set<number>();
+        // Asked and not answered: some chat must still have it.
+        let asked = false;
+        for (const step of steps) {
+          const chat = chats[step.chat];
+          if (step.kind === "hold") {
+            await host.manager.setPaused(chat.id, true);
+            held.add(step.chat);
+          } else if (step.kind === "resume") {
+            await host.manager.setPaused(chat.id, false);
+            held.delete(step.chat);
+          } else if (held.has(step.chat)) {
+            continue;
+          } else if (step.kind === "ask") {
+            await chat.reply(ask("Q1"));
+            asked = true;
+          } else if ((await host.state(chat.id)).open.includes("Q1")) {
+            await chat.send("Q1 a", "Noted.");
+            asked = false;
+          }
+          const showing = [];
+          for (const [index, each] of chats.entries()) {
+            if ((await host.state(each.id)).open.includes("Q1")) showing.push(index);
+          }
+          expect(showing.filter((index) => !held.has(index)).length).toBeLessThanOrEqual(1);
+          expect(showing.length > 0).toBe(asked);
+        }
+      },
+    ),
+    { numRuns: 60 },
+  );
+}, 120_000);
 
 test("a moved question goes to the chat the line names", () => {
   const waiting = (id: string, askedAt: string) => ({
