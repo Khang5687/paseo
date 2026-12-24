@@ -70,6 +70,7 @@ interface TestPaseoDaemonOptions {
   plugins?: PaseoDaemonConfig["plugins"];
   onLifecycleIntent?: PaseoDaemonConfig["onLifecycleIntent"];
   startOwnerListener?: PaseoDaemonDependencies["startOwnerListener"];
+  crashLoopWindowMs?: PaseoDaemonDependencies["crashLoopWindowMs"];
 }
 
 export interface TestPaseoDaemon {
@@ -127,6 +128,7 @@ export async function createTestPaseoDaemon(
       builtinPlugins: options.builtinPlugins ?? new BuiltinPluginLoader(undefined, []),
       lazyTerminalWorker: options.lazyTerminalWorker ?? true,
       startOwnerListener: options.startOwnerListener,
+      crashLoopWindowMs: options.crashLoopWindowMs,
       serverFeatureOverrides: {
         daemonStatusRpc: options.daemonStatusRpcCapability,
         relayConfig: options.relayConfigCapability,

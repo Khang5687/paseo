@@ -79,7 +79,7 @@ import { DaemonClient } from "../test-utils/daemon-client.js";
 async function restartFixture(
   root: string,
   settings: { resumeOnStartup?: boolean; resumePrompt?: string } = {},
-  fixture: { holdResume?: boolean } = {},
+  fixture: { holdResume?: boolean; crashLoopWindowMs?: number } = {},
 ) {
   const child = fork(
     fileURLToPath(new URL("../test-utils/finish-subscription-daemon.ts", import.meta.url)),
@@ -430,7 +430,10 @@ async function createBusyAgent(client: DaemonClient, paseoHome: string, cwd: str
 async function withDaemons(
   run: (daemons: {
     root: string;
-    start(): ReturnType<typeof restartFixture>;
+    start(
+      settings?: Parameters<typeof restartFixture>[1],
+      fixture?: Parameters<typeof restartFixture>[2],
+    ): ReturnType<typeof restartFixture>;
     connect(port: number): Promise<DaemonClient>;
   }) => Promise<void>,
 ): Promise<void> {
@@ -440,10 +443,10 @@ async function withDaemons(
   try {
     await run({
       root,
-      async start() {
-        const fixture = await restartFixture(root);
-        processes.push(fixture.child);
-        return fixture;
+      async start(settings, fixture) {
+        const daemon = await restartFixture(root, settings, fixture);
+        processes.push(daemon.child);
+        return daemon;
       },
       async connect(port) {
         const client = await connectClient(port);
@@ -511,6 +514,99 @@ test.each([false, true])(
       expect(notice).toBeGreaterThan(followUp);
       expect(prompts[notice]).toContain("finished.");
       expect(prompts[notice]).not.toContain("was closed");
+    });
+  },
+  60000,
+);
+
+/** The resumed turn stays open too, so the next crash cuts it off again. */
+const HOLDING_RESUME = { resumeOnStartup: true, resumePrompt: "HOLD_CHILD and go on" };
+async function waitForResumes(root: string, paseoHome: string, agentId: string, count: number) {
+  await expect.poll(() => promptsContaining(root, "and go on"), SETTLE).toHaveLength(count);
+  await expect
+    .poll(
+      async () =>
+        (await withHomeAgentStorage(paseoHome, (storage) => storage.get(agentId)))?.lastStatus,
+      SETTLE,
+    )
+    .toBe("running");
+}
+
+test("two crashes in a row leave the chat stopped, and a planned restart resumes again", async () => {
+  await withDaemons(async ({ root, start, connect }) => {
+    const first = await start(HOLDING_RESUME);
+    const agentId = await createBusyAgent(await connect(first.port), first.paseoHome, first.cwd);
+    await stopFixture(first.child, true);
+
+    const second = await start(HOLDING_RESUME);
+    await waitForResumes(root, second.paseoHome, agentId, 1);
+    await stopFixture(second.child, true);
+
+    const third = await start(HOLDING_RESUME);
+    const client = await connect(third.port);
+    expect((await client.fetchAgent(agentId))?.agent).toMatchObject({
+      status: "closed",
+      lastError: STOPPED_BY_RESTART_MESSAGE,
+    });
+    await expect
+      .poll(async () => JSON.stringify(await client.fetchAgentTimeline(agentId)), SETTLE)
+      .toContain(STOPPED_BY_RESTART_MESSAGE);
+    expect(await promptsContaining(root, "and go on")).toHaveLength(1);
+
+    // The owner sends it on its way, and asks for the next two restarts.
+    await client.sendMessage(agentId, "HOLD_CHILD once more");
+    await waitForResumes(root, third.paseoHome, agentId, 1);
+    await stopFixture(third.child, false);
+    const fourth = await start(HOLDING_RESUME);
+    await waitForResumes(root, fourth.paseoHome, agentId, 2);
+    await stopFixture(fourth.child, false);
+    const fifth = await start(HOLDING_RESUME);
+    await waitForResumes(root, fifth.paseoHome, agentId, 3);
+  });
+}, 90000);
+
+type RunningFixture = Awaited<ReturnType<typeof restartFixture>>;
+test.each([
+  {
+    name: "a planned stop comes soon after a crash",
+    crashLoopWindowMs: undefined,
+    endSecondRun: (second: RunningFixture) => stopFixture(second.child, false),
+  },
+  {
+    name: "the daemon ran past the crash window before it crashed again",
+    crashLoopWindowMs: 1,
+    endSecondRun: async (second: RunningFixture) => {
+      await expect
+        .poll(
+          () => withHomeAgentStorage(second.paseoHome, (storage) => storage.readDaemonRun()),
+          SETTLE,
+        )
+        .toBe("running");
+      await stopFixture(second.child, true);
+    },
+  },
+  {
+    name: "what the daemon saved about its last run is broken",
+    crashLoopWindowMs: undefined,
+    endSecondRun: async (second: RunningFixture) => {
+      await stopFixture(second.child, true);
+      await withHomeAgentStorage(second.paseoHome, (storage) => storage.writeDaemonRun("{oops"));
+    },
+  },
+])(
+  "the chat resumes a second time when $name",
+  async ({ crashLoopWindowMs, endSecondRun }) => {
+    await withDaemons(async ({ root, start, connect }) => {
+      const first = await start(HOLDING_RESUME);
+      const agentId = await createBusyAgent(await connect(first.port), first.paseoHome, first.cwd);
+      await stopFixture(first.child, true);
+
+      const second = await start(HOLDING_RESUME, { crashLoopWindowMs });
+      await waitForResumes(root, second.paseoHome, agentId, 1);
+      await endSecondRun(second);
+
+      const third = await start(HOLDING_RESUME);
+      await waitForResumes(root, third.paseoHome, agentId, 2);
     });
   },
   60000,
