@@ -1,6 +1,6 @@
 import { useCallback, useEffect, type ReactElement } from "react";
 import { FilePathMenu, useFilePathMenuPaths, type FilePathMenuPoint } from "@/file-path-menu/menu";
-import type { TerminalLocalFileLinkTarget } from "./terminal-local-link-provider";
+import type { TerminalLocalFileLinkTarget } from "@/components/terminal-emulator-contract";
 
 export interface TerminalFileLinkMenuRequest {
   /** Distinguishes two right clicks on the same link, so each one reopens the menu. */

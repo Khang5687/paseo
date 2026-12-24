@@ -9,6 +9,7 @@ import * as THREE from "three";
 import { buildArt, TPM, AW, AH, rng } from "./art.js";
 import { planStreet } from "./plan.js";
 import { AutoLevel } from "./auto.js";
+import { GLOW_FRAGMENT } from "./glow.js";
 
 const ASK = [0.42, 0.24, 1.0]; // #a78bfa, the asking colour, pushed in saturation so it stays purple after tone mapping
 const DONE = [0.2, 0.83, 0.6]; // #34d399
@@ -2234,18 +2235,7 @@ void main(){
   vec3 p = c + right * aQ.x * s.x * .5 + up * aQ.y * s.y * .5;
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.);
 }`,
-    fragmentShader: `
-precision highp float; varying vec2 vQ; varying vec3 vC; varying float vT, vA; uniform float uTime;
-void main(){
-  float r = length(vQ), a;
-  if (vT == 1.) a = smoothstep(1., .86, r) * (.55 + .45 * r) * .9;
-  else if (vT == 2.) a = smoothstep(1., 0., r) * .5 * (.7 + .3 * sin(vQ.x * 4. + uTime));
-  else if (vT == 3.) a = smoothstep(1., .2, r) * 1.5;
-  else if (vT == 4.) { float y = vQ.y * .5 + .5; a = exp(-vQ.x * vQ.x * 7.) * pow(1. - y, 1.5) * (.75 + .25 * sin(y * 40. - uTime * 6.)) * 2.2; }
-  else if (vT == 5.) { float y = vQ.y * .5 + .5; float w = mix(1., .12, y); a = smoothstep(w, w * .2, abs(vQ.x)) * pow(y, .7) * .12 * (1. - smoothstep(.92, 1., y)); }
-  else { float k = max(0., 1. - r); a = k * k * .55 + exp(-r * r * 18.) * .6; }
-  gl_FragColor = vec4(vC * a * vA, 1.);
-}`,
+    fragmentShader: GLOW_FRAGMENT,
   });
   const glowMesh = new THREE.Mesh(glowGeo, glowMat);
   glowMesh.frustumCulled = false;
@@ -2553,7 +2543,7 @@ void main(){
   c *= mix(vec3(1.), vec3(1.05, 1., .93), smoothstep(.3, .9, l));
   c *= mix(vec3(1.), vec3(1.1, 1.01, .86), smoothstep(.04, .22, l) * (1. - smoothstep(.55, .95, l)));   // lit mid-tones lean warm, the darks stay blue
   vec2 v = vUv - .5; c *= 1. - dot(v, v) * .9;
-  c = pow(c, vec3(1. / 2.2));
+  c = pow(max(c, 0.), vec3(1. / 2.2));   // the shadow tint takes red under zero, and that has no power
   if (uGrain > 0.) c += (fract(sin(dot(floor(vUv * uPx) + fract(uTime * 7.) * 91., vec2(12.9898, 78.233))) * 43758.5453) - .5) * uGrain;
   gl_FragColor = vec4(c, 1.);
 }`,

@@ -8,7 +8,7 @@
     "packages/app/src/components/draggable-list.web.test.tsx"
   ],
   "e2e": [
-    "packages/app/e2e/browser/sidebar-reorder.spec.ts",
+    "packages/app/e2e/browser/sidebar-groups-and-ordering.spec.ts",
     "packages/app/e2e/browser/schedules-project-target.spec.ts"
   ]
 }

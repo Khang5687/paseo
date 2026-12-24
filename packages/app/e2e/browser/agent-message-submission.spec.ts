@@ -27,7 +27,11 @@ import {
   startRunningMockAgent,
   submitMessage,
 } from "../support/helpers/composer";
-import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import {
+  openAgentRoute,
+  seedMockAgentWorkspace,
+  waitForMockAgentRunning,
+} from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import {
   createAgentTabFromMenu,
@@ -1131,6 +1135,7 @@ test.describe("Agent message submission", () => {
       await expectComposerVisible(page);
       await submitMessage(page, "Interrupt this submitted turn.");
       await expectRunningAgentChrome(page, title);
+      await waitForMockAgentRunning(agent);
 
       await cancelAgent(page);
 
@@ -1141,6 +1146,7 @@ test.describe("Agent message submission", () => {
   });
 
   test("reconciles every agent surface when interrupt completion is missed", async ({ page }) => {
+    const subscriptions = observeTimelineSubscriptions(page);
     const gate = await installDaemonWebSocketGate(page);
     const title = "Missed interrupt completion";
     const agent = await seedMockAgentWorkspace({
@@ -1151,8 +1157,12 @@ test.describe("Agent message submission", () => {
     try {
       await openAgentRoute(page, agent);
       await expectComposerVisible(page);
+      // The daemon sends turn_canceled only to a subscribed client, and the composer accepts
+      // input before the app subscribes.
+      await subscriptions.waitForSubscribedAgents([agent.agentId], { match: "includes" });
       await submitMessage(page, "Interrupt without delivering the terminal event.");
       await expectRunningAgentChrome(page, title);
+      await waitForMockAgentRunning(agent);
       gate.setAgentStreamEventSuppressed("turn_canceled", true);
 
       await cancelAgent(page);

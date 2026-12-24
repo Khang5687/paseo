@@ -5,6 +5,6 @@
   "e2e": [
     "packages/app/e2e/browser/assistant-file-link-any-host.spec.ts",
     "packages/app/e2e/browser/assistant-file-link-menu.spec.ts",
-    "packages/app/e2e/browser/usage-modal.spec.ts"
+    "packages/app/e2e/browser/usage.spec.ts"
   ]
 }

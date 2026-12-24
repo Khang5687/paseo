@@ -1,5 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { offersVoiceMode, showsVoiceModeBesidePrimary } from "./voice-mode-offer";
+import {
+  offersVoiceMode,
+  showsStopBesideSend,
+  showsVoiceModeBesidePrimary,
+} from "./voice-mode-offer";
+
+describe("showsStopBesideSend", () => {
+  const onlyRunResults = {
+    primaryActionKind: "send",
+    allowEmptySubmit: true,
+    hasSendableContent: false,
+    isAgentRunning: true,
+  } as const;
+
+  it("keeps Stop in reach while run results wait on a working agent", () => {
+    expect(showsStopBesideSend(onlyRunResults)).toBe(true);
+  });
+
+  it("leaves Send alone once something is typed, or when nothing runs", () => {
+    expect(showsStopBesideSend({ ...onlyRunResults, hasSendableContent: true })).toBe(false);
+    expect(showsStopBesideSend({ ...onlyRunResults, isAgentRunning: false })).toBe(false);
+  });
+
+  it("shows no second Stop where Stop is already the button", () => {
+    expect(showsStopBesideSend({ ...onlyRunResults, primaryActionKind: "active" })).toBe(false);
+  });
+});
 
 describe("offersVoiceMode", () => {
   it("offers voice on the new-chat screen before the agent exists", () => {

@@ -242,6 +242,25 @@ export function parseReplyCommands(
   return commands;
 }
 
+/**
+ * The C-number the chat gave a command that ran, from its replies, newest first. Null when it gave
+ * none, which includes a command edited before it ran.
+ */
+export async function findCommandLabel(
+  ranCommand: string,
+  scanReplies: (visit: (reply: string) => boolean) => Promise<void>,
+): Promise<string | null> {
+  const wanted = ranCommand.trim();
+  let found: string | null = null;
+  await scanReplies((reply) => {
+    for (const command of parseReplyCommands(reply).values()) {
+      if (command.code.replace(/\r\n?/g, "\n").trim() === wanted) found = command.label;
+    }
+    return found !== null;
+  });
+  return found;
+}
+
 function mentionedLabels(text: string): string[] {
   return [...new Set((text.match(COMMAND_MENTION) ?? []).map((label) => label.toUpperCase()))];
 }

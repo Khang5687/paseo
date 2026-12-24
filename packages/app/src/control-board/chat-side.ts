@@ -6,28 +6,13 @@ import { buildBoardQueue, type BoardQueue } from "./model";
 
 /** Where the two halves sit and how big they are. Change the layout here and nowhere else. */
 export const BOARD_CHAT_LAYOUT = {
-  /** Wide: the question's share of the row, on the left; the chat gets the rest. */
-  wideQuestionShare: 0.4,
-  /** Wide: on a big screen the question stops growing here and the chat takes what is left. */
-  wideQuestionMaxWidth: 680,
-  /** Tall: the chat's share of the height, on top, until the owner drags the handle. */
-  tallChatShare: 0.58,
-  /** Tall: the handle never squeezes either half under this share. */
-  tallMinShare: 0.25,
-  /** Tall: the strip the handle sits in. */
-  tallHandleHeight: 24,
+  /** A phone on its side: the question's share of the row, on the left; the chat gets the rest. */
+  sideQuestionShare: 0.5,
   /** Phone: the question bar at the bottom, without the safe area. */
   phoneBarHeight: 68,
   /** Phone: what the pulled-up question leaves of the chat, under the status bar. */
   phoneSheetTopGap: 52,
 } as const;
-
-/** A dragged split, kept so that both halves stay usable. */
-export function clampChatShare(share: number): number {
-  const { tallMinShare, tallChatShare } = BOARD_CHAT_LAYOUT;
-  if (!Number.isFinite(share)) return tallChatShare;
-  return Math.min(1 - tallMinShare, Math.max(tallMinShare, share));
-}
 
 /** Where the phone's question rests once a drag ends: a flick decides, else the nearer end. */
 export function settleQuestionSheet(input: {

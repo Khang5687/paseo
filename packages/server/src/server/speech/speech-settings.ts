@@ -28,7 +28,7 @@ import { DEFAULT_REPLY_WINDOW_SECONDS } from "../session/voice/mic-flow.js";
 import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-  VOICE_CLEANUP_KEY_ENV,
+  MISTRAL_API_KEY_ENV,
 } from "../session/voice/voice-cleanup.js";
 
 // Smart end-of-talk starts off until its measurements justify on (see docs/voice-send.md).
@@ -47,7 +47,7 @@ function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS
     provider: cleanup?.provider ?? "mistral",
     model: cleanup?.model ?? DEFAULT_VOICE_CLEANUP_MODEL,
     timeoutMs: cleanup?.timeoutMs ?? DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-    hasApiKey: Boolean(firstString(env[VOICE_CLEANUP_KEY_ENV])),
+    hasApiKey: Boolean(firstString(env[MISTRAL_API_KEY_ENV])),
   };
 }
 
@@ -115,6 +115,23 @@ function elevenLabsSiteStatus(
   return route ? { hasApiKey: true, route } : { hasApiKey: false };
 }
 
+/** What the app may know about a cloud provider's key: that there is one, never the key. */
+function cloudSiteStatus(
+  provider: string,
+  kind: "stt" | "tts",
+  savedApiKey: unknown,
+  env: NodeJS.ProcessEnv,
+): { hasApiKey?: boolean; route?: ElevenLabsRoute } {
+  if (provider === "openai") {
+    return { hasApiKey: typeof savedApiKey === "string" && savedApiKey.trim().length > 0 };
+  }
+  if (provider === "elevenlabs") return elevenLabsSiteStatus(kind, env);
+  if (provider === "mistral") {
+    return { hasApiKey: Boolean(firstString(env[MISTRAL_API_KEY_ENV])) };
+  }
+  return {};
+}
+
 /**
  * How fast read-back is spoken. The chosen setting wins; before one is chosen, a local voice
  * speed set in config or `PASEO_VOICE_LOCAL_TTS_SPEED` still applies (it predates the setting);
@@ -161,7 +178,7 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
     const configured = site?.provider === provider ? site : undefined;
     const { apiKey, ...fields } = configured ?? {};
     const openaiModelEnv = kind === "stt" ? "STT_MODEL" : "TTS_MODEL";
-    if (provider !== "elevenlabs") {
+    if (provider === "openai" || provider === "local") {
       recordOverride(`${path}.model`, [provider === "openai" ? openaiModelEnv : localModelEnv]);
     }
     if (kind === "stt") {
@@ -187,19 +204,12 @@ export function readSpeechSettings(persisted: PersistedConfig, env: NodeJS.Proce
       } else recordOverride(`${path}.voice`, ["TTS_VOICE"]);
     } else if (provider === "elevenlabs") {
       if (kind === "tts") recordOverride(`${path}.voice`, ["ELEVENLABS_VOICE_ID"]);
-    } else if (kind === "tts") {
+    } else if (provider === "local" && kind === "tts") {
       recordOverride(`${path}.speakerId`, ["PASEO_VOICE_LOCAL_TTS_SPEAKER_ID"]);
       recordOverride(`${path}.speed`, ["PASEO_VOICE_LOCAL_TTS_SPEED"]);
       recordOverride(`${path}.numThreads`, ["PASEO_VOICE_LOCAL_TTS_THREADS"]);
     }
-    return {
-      ...fields,
-      provider,
-      ...(provider === "openai"
-        ? { hasApiKey: typeof apiKey === "string" && apiKey.trim().length > 0 }
-        : {}),
-      ...(provider === "elevenlabs" ? elevenLabsSiteStatus(kind, env) : {}),
-    };
+    return { ...fields, provider, ...cloudSiteStatus(provider, kind, apiKey, env) };
   }
 
   return {

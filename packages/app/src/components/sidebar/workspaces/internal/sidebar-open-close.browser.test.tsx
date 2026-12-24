@@ -11,6 +11,7 @@ import { page } from "vitest/browser";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { SidebarModelProvider, SidebarWorkspaceList } from "@/components/sidebar/workspaces";
 import type { DraggableListProps } from "@/components/draggable-list.types";
+import { RetainedPanelActivity } from "@/components/retained-panel";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
 import { defaultHostAppearance } from "@/hosts/appearance";
@@ -165,9 +166,11 @@ it("opens and closes without rendering the rows again, and shows a change made w
     setOpen = updateOpen;
     return (
       <SidebarModelProvider active={open} keyboardNavigationActive={false}>
-        <View style={BOX}>
-          <SidebarWorkspaceList dragGestureHostActive={open} />
-        </View>
+        <RetainedPanelActivity active={open}>
+          <View style={BOX}>
+            <SidebarWorkspaceList />
+          </View>
+        </RetainedPanelActivity>
       </SidebarModelProvider>
     );
   }

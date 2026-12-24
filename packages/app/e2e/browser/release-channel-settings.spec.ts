@@ -48,5 +48,5 @@ test("a stored Beta preference shows as Stable", async ({ page }) => {
 
   await expect(
     releaseChannelRow(page).getByRole("button", { name: "Stable", exact: true }),
-  ).toHaveAttribute("aria-selected", "true");
+  ).toHaveAttribute("aria-pressed", "true");
 });

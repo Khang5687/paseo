@@ -43,12 +43,12 @@ import { MESSAGE_ACTION_SLOP, messageActionGap, useTouchSlop } from "@/component
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import { FilePathMenu, useFilePathMenuPaths } from "@/file-path-menu/menu";
+import { useMeasuredWidth, type MeasuredWidthReader } from "@/hooks/use-measured-width";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useRevealsWithoutHover } from "@/hooks/hover-reveal";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
 import { CONTENT_LINE_RATIO, ICON_SIZE, type Theme } from "@/styles/theme";
-import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { LabelShimmer, useLabelMeasurements } from "@/components/label-shimmer";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type {
@@ -182,6 +182,7 @@ const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
 const ThemedChevronRightIcon = withUnistyles(ChevronRight);
+const ThemedChevronDownIcon = withUnistyles(ChevronDown);
 const ThemedNotificationInfo = withUnistyles(Info);
 const ThemedNotificationWarning = withUnistyles(TriangleAlertIcon);
 const ThemedNotificationError = withUnistyles(XCircle);
@@ -330,6 +331,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[4],
     paddingVertical: theme.spacing[4],
     minWidth: 0,
+    maxWidth: "100%",
     flexShrink: 1,
   },
   inlineRef: {
@@ -399,8 +401,7 @@ interface UserMessageAttachmentsProps {
   hasText: boolean;
   client?: DaemonClient | null;
   serverId?: string;
-  /** The room the line has inside the bubble; null until the message has been laid out. */
-  availableWidth: number | null;
+  room: MeasuredWidthReader;
 }
 
 /** What a user message carries: one line of chips, or a summary when they would not fit. */
@@ -411,7 +412,7 @@ function UserMessageAttachments({
   hasText,
   client,
   serverId,
-  availableWidth,
+  room,
 }: UserMessageAttachmentsProps) {
   const style = useAttachmentPreviewStyle(hasText);
   if (images.length === 0 && attachments.length === 0 && hostFiles.length === 0) {
@@ -425,7 +426,7 @@ function UserMessageAttachments({
         hostFiles={hostFiles}
         client={client}
         serverId={serverId}
-        availableWidth={availableWidth}
+        room={room}
       />
     </View>
   );
@@ -605,10 +606,11 @@ export const UserMessage = memo(function UserMessage({
   }, []);
   const images = useMemo(() => [...fileImages, ...ownDaemonImages], [fileImages, ownDaemonImages]);
   const hasAttachments = images.length > 0 || attachments.length + hostFiles.length > 0;
-  const [attachmentLineWidth, setAttachmentLineWidth] = useState<number | null>(null);
-  const handleColumnLayout = useCallback((event: LayoutChangeEvent) => {
-    setAttachmentLineWidth(event.nativeEvent.layout.width);
-  }, []);
+  const attachmentRoom = useMeasuredWidth();
+  const handleColumnLayout = useCallback(
+    (event: LayoutChangeEvent) => attachmentRoom.set(event.nativeEvent.layout.width),
+    [attachmentRoom],
+  );
   const getMessageContent = useCallback(() => message, [message]);
   const hasWaitingNote = useMessageHasWaitingNote();
   const hasContent = hasText || hasAttachments;
@@ -694,7 +696,7 @@ export const UserMessage = memo(function UserMessage({
               hasText={hasText}
               client={client}
               serverId={serverId}
-              availableWidth={attachmentLineWidth}
+              room={attachmentRoom}
             />
             {hasOwnText ? (
               <AppearanceText
@@ -1200,9 +1202,6 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
   },
   secondaryLabelActive: {
     color: theme.colors.foreground,
-  },
-  chevron: {
-    flexShrink: 0,
   },
   openFileButton: {
     marginRight: theme.spacing[2],
@@ -1970,11 +1969,14 @@ function ExpandableBadgeLabelRow({
 //   - LUCIDE_TOOL_ICON_NUDGE_LEFT: regular tool icons (path mostly fills
 //     the viewBox); needs ~1px left shift.
 //   - LUCIDE_CHEVRON_NUDGE_LEFT: chevron-right (path in right half of
-//     viewBox, and we scale it 1.3×); needs ~4px left shift.
+//     viewBox, and drawn larger than the tool icons); needs ~4px left shift.
 // If we ever want this exact, the principled fix is a custom <Svg> wrapper
 // with a tight viewBox per icon — see option (2) in the design discussion.
 const LUCIDE_TOOL_ICON_NUDGE_LEFT: ViewStyle = { marginLeft: -1 };
 const LUCIDE_CHEVRON_NUDGE_LEFT: ViewStyle = { marginLeft: -4 };
+// 1.3× the 12px tool icons. The chevron takes its size and direction from the icon itself because a
+// scale or rotate transform inside a scroll view stops GPUI from compositing its scroll layer.
+const DISCLOSURE_CHEVRON_SIZE = 15.6;
 
 function renderExpandableBadgeIcon({
   isError,
@@ -2007,17 +2009,18 @@ function renderExpandableBadgeIcon({
 
 function renderExpandableBadgeIconSlot({
   showChevron,
-  chevronStyle,
+  isExpanded,
   iconNode,
 }: {
   showChevron: boolean;
-  chevronStyle: StyleProp<ViewStyle>;
+  isExpanded: boolean;
   iconNode: ReactNode;
 }): ReactNode {
   if (showChevron) {
+    const Chevron = isExpanded ? ThemedChevronDownIcon : ThemedChevronRightIcon;
     return (
-      <View style={chevronStyle}>
-        <ThemedChevronRightIcon size={12} uniProps={foregroundColorMapping} />
+      <View style={LUCIDE_CHEVRON_NUDGE_LEFT}>
+        <Chevron size={DISCLOSURE_CHEVRON_SIZE} uniProps={foregroundColorMapping} />
       </View>
     );
   }
@@ -2176,22 +2179,11 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     [isActive],
   );
 
-  const chevronStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.chevron,
-      LUCIDE_CHEVRON_NUDGE_LEFT,
-      inlineUnistylesStyle({
-        transform: isExpanded ? [{ scale: 1.3 }, { rotate: "90deg" }] : [{ scale: 1.3 }],
-      }),
-    ],
-    [isExpanded],
-  );
-
   const ThemedIcon = useMemo(() => (icon ? withUnistyles(icon) : null), [icon]);
   const iconNode = renderExpandableBadgeIcon({ isError, isActive, ThemedIcon });
   const iconSlotNode = renderExpandableBadgeIconSlot({
     showChevron: isInteractive && isActive,
-    chevronStyle,
+    isExpanded,
     iconNode,
   });
 

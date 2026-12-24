@@ -23,7 +23,6 @@ import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { seedSessionHosts } from "@/test/seed-session";
-import { parseHostWorkspaceRouteFromPathname } from "@/utils/host-routes";
 import { redirectIfArchivingActiveWorkspace } from "@/utils/sidebar-workspace-archive-redirect";
 import {
   archiveWorkspaceWithUndo,
@@ -53,12 +52,8 @@ vi.mock("expo-router", () => {
 function connectPhone(): () => void {
   const navigation = {
     isReady: () => true,
-    getRootState: () => ({ routes: [] }),
-    getCurrentRoute: () => {
-      const params = parseHostWorkspaceRouteFromPathname(phone.path);
-      if (params) return { name: "workspace/[workspaceId]/index", params };
-      return { name: phone.path.startsWith("/new") ? "new" : "settings/[section]" };
-    },
+    // Without a stack key the app moves through the router, which sets the path.
+    getRootState: () => ({ routes: [{ name: phone.path.replace(/\?.*/, "").slice(1) }] }),
     addListener: () => () => {},
   };
   return registerWorkspaceRouteNavigationRef({

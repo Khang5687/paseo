@@ -935,6 +935,7 @@ function QuestionForm({
 
 const styles = StyleSheet.create((theme) => ({
   container: {
+    flexShrink: 1,
     padding: theme.spacing[3],
     borderRadius: theme.spacing[2],
     borderWidth: 1,

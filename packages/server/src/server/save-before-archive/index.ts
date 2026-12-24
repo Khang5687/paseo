@@ -107,8 +107,10 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
       const agent = await load(agentId);
       if (agent.provider !== READER_PROVIDER) return null;
       const previous = agent.config.model ?? null;
-      await agentManager.setAgentModel(agentId, CHEAP_MODEL);
-      return () => agentManager.setAgentModel(agentId, previous);
+      await agentManager.applyAgentConfig(agentId, { modelId: CHEAP_MODEL });
+      return async () => {
+        await agentManager.applyAgentConfig(agentId, { modelId: previous });
+      };
     },
     sendPrompt: async (agentId, text) => {
       const agentMessages = host.getAgentMessages();

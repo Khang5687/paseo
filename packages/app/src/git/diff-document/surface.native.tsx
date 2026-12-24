@@ -80,6 +80,7 @@ import {
   type NativeTextLayout,
   type NativeHeaderTextLayout,
 } from "./text.native";
+import { useDiffFocusRequest } from "./use-focus-request";
 import type {
   DiffDocumentModel,
   DiffFileSection,
@@ -105,7 +106,6 @@ export function DiffSurface(props: DiffSurfaceProps) {
     dependencies: readonly unknown[];
     models: ReturnType<typeof buildDiffDocumentModel>[];
   } | null>(null);
-  const consumedFocusRef = useRef<string | null>(null);
   const externalScrollStateRef = props.scrollStateRef;
   const scrollTargetRef = useRef<DiffScrollTarget | null>(
     externalScrollStateRef && externalScrollStateRef.current.verticalOffset > 0
@@ -325,30 +325,26 @@ export function DiffSurface(props: DiffSurfaceProps) {
     syncHorizontalOffsets(retained);
   }, [horizontalOffsets, props.files, syncHorizontalOffsets]);
 
-  const mode = props.mode;
-  const editing = mode.kind === "working" && Boolean(mode.reviewActions?.editor);
+  const editing = props.mode.kind === "working" && Boolean(props.mode.reviewActions?.editor);
   const revealEditor = useRevealReviewEditor({ rootRef, scrollRef, scrollTop, editing });
-  const collapsedFilePaths = props.collapsedFilePaths;
-  const onToggleFile = props.onToggleFile;
-  useEffect(() => {
-    if (mode.kind !== "working") return;
-    const focusPath = mode.focusPath;
-    if (!focusPath) return;
-    const requestKey = `${mode.focusRequestId ?? "initial"}:${focusPath}`;
-    if (consumedFocusRef.current === requestKey) return;
-    if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
-    const file = model.files.find((entry) => entry.path === focusPath);
-    if (file) {
-      scrollTargetRef.current = model.files.some((entry) => entry.file.isArriving)
-        ? { path: focusPath }
-        : null;
+  const isArriving = props.files.some((file) => file.isArriving);
+  const scrollToFile = useCallback(
+    (file: DiffFileSection) => {
+      scrollTargetRef.current = isArriving ? { path: file.path } : null;
       scrollTop.value = file.top;
       scrollRef.current?.scrollTo({ y: file.top, animated: false });
       syncScrollOffset(file.top);
-      consumedFocusRef.current = requestKey;
-      mode.onFocusConsumed?.(requestKey);
-    }
-  }, [collapsedFilePaths, mode, model.files, onToggleFile, scrollTop, syncScrollOffset]);
+      return true;
+    },
+    [isArriving, scrollTop, syncScrollOffset],
+  );
+  useDiffFocusRequest({
+    mode: props.mode,
+    files: model.files,
+    collapsedFilePaths: props.collapsedFilePaths,
+    onToggleFile: props.onToggleFile,
+    scrollToFile,
+  });
   const contentStyle = useMemo(
     () => ({
       minHeight: Math.max(model.height, viewport.height) + contentInsetBottom,

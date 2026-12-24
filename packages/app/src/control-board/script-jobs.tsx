@@ -122,11 +122,9 @@ export function useRunningScriptJobs(): { jobs: BoardScriptJob[]; readers: React
 
 export function ScriptJobReadout({
   jobs,
-  large = false,
   onOpen,
 }: {
   jobs: readonly BoardScriptJob[];
-  large?: boolean;
   /** Opens the first job's log in the big area. */
   onOpen: (key: string) => void;
 }): ReactElement | null {
@@ -144,14 +142,14 @@ export function ScriptJobReadout({
       onPress={handlePress}
       accessibilityRole="button"
       accessibilityLabel={t("board.openLog", { title: first.item.description ?? "" })}
-      style={[styles.readout, large ? styles.readoutLarge : null]}
+      style={styles.readout}
       highlightStyle={styles.readoutPressed}
       testID="board-script-job"
     >
       <Lamp on tone="green" />
       <View style={styles.text}>
         <View style={styles.titleRow}>
-          <Text style={[styles.title, large ? styles.titleLarge : null]} numberOfLines={1}>
+          <Text style={styles.title} numberOfLines={1}>
             {first.item.description ?? ""}
           </Text>
           {jobs.length > 1 ? (
@@ -161,7 +159,7 @@ export function ScriptJobReadout({
         </View>
         <View style={styles.barRow}>
           {progress.fraction === null ? null : (
-            <View style={[styles.track, large ? styles.trackLarge : null]}>
+            <View style={styles.track}>
               <View
                 style={[
                   styles.fill,
@@ -171,18 +169,15 @@ export function ScriptJobReadout({
               />
             </View>
           )}
-          <Text style={[styles.label, large ? styles.labelLarge : null]} numberOfLines={1}>
+          <Text style={styles.label} numberOfLines={1}>
             {progress.label}
           </Text>
         </View>
       </View>
-      <View style={[styles.window, large ? styles.windowLarge : null]}>
-        <MinutesText
-          since={Date.parse(first.item.startedAt)}
-          style={[styles.elapsed, large ? styles.elapsedLarge : null]}
-        />
+      <View style={styles.window}>
+        <MinutesText since={Date.parse(first.item.startedAt)} style={styles.elapsed} />
       </View>
-      <Text style={[styles.chevron, large ? styles.chevronLarge : null]}>›</Text>
+      <Text style={styles.chevron}>›</Text>
     </PressHighlight>
   );
 }
@@ -197,7 +192,8 @@ export function ScriptLogView({
 }: {
   job: BoardScriptJob;
   phone: boolean;
-  onClose: () => void;
+  /** Null on the wide board, whose head has Close. */
+  onClose: (() => void) | null;
 }): ReactElement {
   const { t, i18n } = useTranslation();
   const now = useNow(PROGRESS_STEP_MS);
@@ -278,9 +274,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: 20,
     fontWeight: "500",
   },
-  chevronLarge: {
-    fontSize: 28,
-  },
   logView: {
     flex: 1,
     minHeight: 0,
@@ -317,9 +310,6 @@ const styles = StyleSheet.create((theme) => ({
     fontFamily: theme.fontFamily.mono,
     fontSize: 12.5,
     lineHeight: 18,
-  },
-  readoutLarge: {
-    gap: 14,
   },
   text: {
     flexShrink: 1,
@@ -387,10 +377,6 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: BOARD.window,
     boxShadow: BOARD.windowShadow,
   },
-  windowLarge: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-  },
   elapsed: {
     color: BOARD.lcdGreen,
     fontFamily: theme.fontFamily.mono,
@@ -399,8 +385,5 @@ const styles = StyleSheet.create((theme) => ({
     textShadowColor: BOARD.lcdGreenGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,
-  },
-  elapsedLarge: {
-    fontSize: 24,
   },
 }));

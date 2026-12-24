@@ -9,8 +9,5 @@
     "packages/app/src/components/markdown/styles.test.ts",
     "packages/app/src/components/markdown/table-links.browser.test.tsx"
   ],
-  "e2e": [
-    "packages/app/e2e/browser/mermaid-fullscreen.spec.ts",
-    "packages/app/e2e/browser/mermaid-streaming.spec.ts"
-  ]
+  "e2e": ["packages/app/e2e/browser/mermaid.spec.ts"]
 }

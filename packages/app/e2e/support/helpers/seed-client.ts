@@ -32,6 +32,7 @@ interface SeedProjectDescriptor {
  */
 export interface SeedDaemonClient {
   fetchAgentTimeline: import("@getpaseo/client/internal/daemon-client").DaemonClient["fetchAgentTimeline"];
+  addAgentRunResult: import("@getpaseo/client/internal/daemon-client").DaemonClient["addAgentRunResult"];
   patchDaemonConfig(
     config: import("@getpaseo/protocol/messages").MutableDaemonConfigPatch,
   ): Promise<{ config: import("@getpaseo/protocol/messages").MutableDaemonConfig }>;

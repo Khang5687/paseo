@@ -277,6 +277,12 @@ function shouldEmitLongOptionsPermission(prompt: AgentPromptInput): boolean {
   );
 }
 
+function shouldEmitCommandPermission(prompt: AgentPromptInput): boolean {
+  return /emit\s+(?:a\s+)?synthetic\s+permission\s+for\s+a\s+long\s+command/i.test(
+    promptToText(prompt),
+  );
+}
+
 function shouldEmitTurnFailure(prompt: AgentPromptInput): boolean {
   return /emit\s+(?:a\s+)?synthetic\s+turn\s+failure/i.test(promptToText(prompt));
 }
@@ -1038,6 +1044,7 @@ export class MockLoadTestAgentSession implements AgentSession {
     const settledAssistantImageMarkdown = parseSettledAssistantImageMarkdown(prompt);
     const steeringReplayShape = parseSteeringReplayShape(prompt);
     const heldTodo = parseHeldTodoPrompt(prompt);
+    const toolPermission = this.buildToolPermission(turn, prompt);
     const heldToolCallMs = parseHeldToolCallMs(prompt);
     const backgroundShellMs = parseBackgroundShellMs(prompt);
     const scheduleTurn = () => {
@@ -1075,8 +1082,8 @@ export class MockLoadTestAgentSession implements AgentSession {
         this.scheduleSettledAssistantTurn(turn, settledAssistantImageMarkdown);
       } else if (shouldEmitPlanApprovalPrompt(prompt)) {
         this.schedulePermission(turn, this.buildPlanRequest(turn));
-      } else if (shouldEmitLongOptionsPermission(prompt)) {
-        this.schedulePermission(turn, this.buildLongOptionsRequest(turn));
+      } else if (toolPermission) {
+        this.schedulePermission(turn, toolPermission);
       } else if (shouldStartBackgroundJob(prompt)) {
         this.scheduleBackgroundJobTurn(turn);
       } else if (questionPrompt) {
@@ -1561,6 +1568,15 @@ export class MockLoadTestAgentSession implements AgentSession {
     turn.timer.unref?.();
   }
 
+  private buildToolPermission(
+    turn: ActiveTurn,
+    prompt: AgentPromptInput,
+  ): AgentPermissionRequest | null {
+    if (shouldEmitLongOptionsPermission(prompt)) return this.buildLongOptionsRequest(turn);
+    if (shouldEmitCommandPermission(prompt)) return this.buildCommandRequest(turn);
+    return null;
+  }
+
   // A tool permission whose choices carry a label and a long description in one action label,
   // the way ACP providers forward an agent's multiple-choice question.
   private buildLongOptionsRequest(turn: ActiveTurn): AgentPermissionRequest {
@@ -1597,6 +1613,33 @@ export class MockLoadTestAgentSession implements AgentSession {
       ],
       metadata: {
         source: "mock_long_options",
+      },
+    };
+  }
+
+  // A command that no answer box holds in full.
+  private buildCommandRequest(turn: ActiveTurn): AgentPermissionRequest {
+    const steps = Array.from(
+      { length: 30 },
+      (_, index) =>
+        `rsync -a --delete ./build/part-${index + 1}/ backup:/srv/site/part-${index + 1}/`,
+    );
+    return {
+      id: `mock-command-${turn.turnId}`,
+      provider: this.provider,
+      name: "MockCommand",
+      kind: "tool",
+      title: "Copy the site to the backup server",
+      description: "It replaces what is there.",
+      input: {},
+      detail: { type: "shell", command: steps.join(" && \\\n") },
+      actions: [
+        { id: "allow", label: "Allow once", behavior: "allow", variant: "primary" },
+        { id: "always", label: "Always allow", behavior: "allow", variant: "secondary" },
+        { id: "deny", label: "Deny", behavior: "deny", variant: "danger" },
+      ],
+      metadata: {
+        source: "mock_command",
       },
     };
   }
