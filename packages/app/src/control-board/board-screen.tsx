@@ -110,7 +110,14 @@ import {
 import { BoardSettingsPanel } from "./settings-panel";
 import { StreetStack } from "./scene/street-stack";
 import { TodoBlock, TodoRunView, type TodoRunFocus } from "./todo-block";
-import { bigCommandTodos, buildBoardTodos, type BigTodo, type BoardTodo } from "./todos";
+import {
+  bigCommandTodos,
+  buildBoardTodos,
+  shownTodoRun,
+  type BigTodo,
+  type BoardTodo,
+  type BoardTodoRun,
+} from "./todos";
 import { describeAsk, describeQuestionBar } from "./question-bar";
 import { SendFailureNote } from "./send-failure-note";
 import { takePicks } from "./take-picks";
@@ -225,20 +232,14 @@ function useBoardProjects() {
   return { projects, isInitialLoad, viewKeyFor };
 }
 
-/** The to-do run the big area shows, following the live row; null when its view is not open. */
-function findTodoRun(view: BoardView, todos: readonly BoardTodo[]) {
-  if (view.kind !== "todo") return null;
-  const todo = todos.find(
-    (entry) =>
-      entry.row.key === view.key &&
-      entry.steps.some((step) => step.run && step.command.label === view.label),
+function useTodoRun(view: BoardView, todos: readonly BoardTodo[]): BoardTodoRun | null {
+  const [last, setLast] = useState<BoardTodoRun | null>(null);
+  const todoRun = useMemo(
+    () => (view.kind === "todo" ? shownTodoRun(view, todos, last) : null),
+    [last, todos, view],
   );
-  return todo ? { todo, label: view.label } : null;
-}
-
-function useTodoRun(view: BoardView, todos: readonly BoardTodo[]) {
-  const todoRun = useMemo(() => findTodoRun(view, todos), [todos, view]);
-  // A to-do a clean run ticked off leaves the list: the big area goes back to the round.
+  if (todoRun && todoRun !== last) setLast(todoRun);
+  // Opened after its to-do was ticked off: there is nothing to show.
   useEffect(() => {
     if (view.kind === "todo" && !todoRun) showRound();
   }, [todoRun, view.kind]);
@@ -909,8 +910,8 @@ interface BigAreaProps {
   gauges: readonly BoardGauge[];
   jobs: readonly BoardScriptJob[];
   todos: readonly BoardTodo[];
-  /** A to-do's run the owner opened: it takes the big area until it ends or he closes it. */
-  todoRun: { todo: BoardTodo; label: string } | null;
+  /** A to-do's run the owner opened: it takes the big area until he closes it. */
+  todoRun: BoardTodoRun | null;
   replies: readonly BoardReply[];
   readyChats: readonly ReadyChat[];
   working: readonly WorkingChat[];

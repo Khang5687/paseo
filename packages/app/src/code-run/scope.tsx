@@ -56,12 +56,3 @@ export function CodeRunComposerProvider({
 export function useCodeRunComposer(): ComposerEditingSession | null {
   return useContext(ComposerContext);
 }
-
-/** `serverId` is the host the run lives on, which a fence's `host=` can make another host. */
-export function codeRunKey(
-  serverId: string,
-  scope: Pick<CodeRunScope, "agentId" | "messageKey">,
-  codeHash: string,
-): string {
-  return [serverId, scope.agentId, scope.messageKey, codeHash].join("\u0000");
-}

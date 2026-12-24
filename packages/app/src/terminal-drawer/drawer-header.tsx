@@ -1,5 +1,5 @@
-import { useCallback } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef } from "react";
+import { ScrollView, Text, View, type LayoutChangeEvent } from "react-native";
 import { useTranslation } from "react-i18next";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
 import ExternalLink from "lucide-react-native/icons/external-link";
@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
 import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import type { DrawerTerminal } from "./model";
+import { drawerTabLabels, type DrawerTerminal } from "./model";
 
 const ThemedPlus = withUnistyles(Plus);
 const ThemedTrash = withUnistyles(Trash2);
@@ -22,30 +22,38 @@ const ThemedMaximize = withUnistyles(Maximize2);
 const ThemedMinimize = withUnistyles(Minimize2);
 const ThemedHide = withUnistyles(ChevronDown);
 
+/** The part of the tab before the open one that stays in view, so it shows there are more. */
+const TAB_SCROLL_MARGIN = 24;
+
 function DrawerTab({
-  terminal,
-  index,
+  terminalId,
+  label,
   active,
+  compact,
   onSelect,
+  onPlaced,
 }: {
-  terminal: DrawerTerminal;
-  index: number;
+  terminalId: string;
+  label: string;
   active: boolean;
+  compact: boolean;
   onSelect: (terminalId: string) => void;
+  onPlaced: (terminalId: string, x: number) => void;
 }) {
-  const { t } = useTranslation();
-  // The host's name ("Terminal 3") stays put when another tab closes; a shell title wins over it.
-  const label =
-    terminal.title?.trim() || terminal.name || t("terminalDrawer.tabTitle", { index: index + 1 });
-  const handlePress = useCallback(() => onSelect(terminal.id), [onSelect, terminal.id]);
+  const handlePress = useCallback(() => onSelect(terminalId), [onSelect, terminalId]);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => onPlaced(terminalId, event.nativeEvent.layout.x),
+    [onPlaced, terminalId],
+  );
   return (
     <PressHighlight
       accessibilityRole="tab"
       accessibilityState={active ? SELECTED : UNSELECTED}
       onPress={handlePress}
-      style={[styles.tab, active && styles.tabActive]}
+      onLayout={handleLayout}
+      style={[styles.tab, compact && styles.tabCompact, active && styles.tabActive]}
       highlightStyle={styles.tabPressed}
-      testID={`terminal-drawer-tab-${terminal.id}`}
+      testID={`terminal-drawer-tab-${terminalId}`}
     >
       <Text numberOfLines={1} style={[styles.tabLabel, active && styles.tabLabelActive]}>
         {label}
@@ -91,9 +99,33 @@ export function DrawerHeader({
   const { t } = useTranslation();
   const iconSize = paneContentToolbarIconSize(compact);
   const hasActive = activeTerminalId !== null;
+  const labels = useMemo(
+    () => drawerTabLabels(terminals, (index) => t("terminalDrawer.tabTitle", { index: index + 1 })),
+    [t, terminals],
+  );
+  const scrollRef = useRef<ScrollView>(null);
+  const places = useRef(new Map<string, number>());
+  const scrollToTab = useCallback((terminalId: string) => {
+    const x = places.current.get(terminalId);
+    if (x === undefined) return;
+    scrollRef.current?.scrollTo({ x: Math.max(0, x - TAB_SCROLL_MARGIN), animated: true });
+  }, []);
+  // A new terminal is picked before its tab has a place, so its first layout scrolls to it.
+  const handlePlaced = useCallback(
+    (terminalId: string, x: number) => {
+      const isNew = !places.current.has(terminalId);
+      places.current.set(terminalId, x);
+      if (isNew && terminalId === activeTerminalId) scrollToTab(terminalId);
+    },
+    [activeTerminalId, scrollToTab],
+  );
+  useEffect(() => {
+    if (activeTerminalId) scrollToTab(activeTerminalId);
+  }, [activeTerminalId, scrollToTab]);
   return (
     <View style={styles.header}>
       <ScrollView
+        ref={scrollRef}
         horizontal
         showsHorizontalScrollIndicator={false}
         style={styles.tabs}
@@ -102,12 +134,16 @@ export function DrawerHeader({
         {terminals.map((terminal, index) => (
           <DrawerTab
             key={terminal.id}
-            terminal={terminal}
-            index={index}
+            terminalId={terminal.id}
+            label={labels[index]}
             active={terminal.id === activeTerminalId}
+            compact={compact}
             onSelect={onSelect}
+            onPlaced={handlePlaced}
           />
         ))}
+      </ScrollView>
+      <View style={styles.actions}>
         <ToolbarButton
           label={t("terminalDrawer.newTerminal")}
           onPress={onAdd}
@@ -117,8 +153,6 @@ export function DrawerHeader({
         >
           <ThemedPlus size={iconSize} uniProps={mutedIconColorMapping} />
         </ToolbarButton>
-      </ScrollView>
-      <View style={styles.actions}>
         {onShowChat ? (
           <Button
             variant="outline"
@@ -200,6 +234,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[2],
     paddingVertical: theme.spacing[1],
     borderRadius: theme.borderRadius.md,
+  },
+  tabCompact: {
+    maxWidth: 140,
   },
   tabActive: {
     backgroundColor: theme.colors.surface2,

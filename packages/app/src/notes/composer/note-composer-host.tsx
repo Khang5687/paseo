@@ -41,6 +41,7 @@ import {
 import type { Note, NoteAnchor, NoteCommandCondition } from "@/notes/model";
 import { reminderDay } from "@/notes/screen/note-row-model";
 import { createNote, deleteNote, editNote, useHostNotes, useNotesStore } from "@/notes/store";
+import { terminalTabLabel } from "@/panels/tab-labels";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -188,7 +189,7 @@ function useTerminalOptions(serverId: string, anchorWorkspaceId: string | undefi
     return list.map((terminal) => ({
       id: terminal.id,
       value: terminal.id,
-      label: terminal.title?.trim() || terminal.name,
+      label: terminalTabLabel(terminal, terminal.id),
       description: terminal.cwd ? shortenPath(terminal.cwd) : undefined,
     }));
   }, [anchorWorkspaceId, query.data]);

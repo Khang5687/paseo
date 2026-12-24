@@ -83,6 +83,25 @@ export function removeTerminalFromPayload(terminalId: string) {
   };
 }
 
+/** `null` hands the terminal to the workspace, which shows it as a tab. */
+export function setTerminalOwnerInPayload(terminalId: string, ownerAgentId: string | null) {
+  return function updatePayload(
+    current: ListTerminalsPayload | undefined,
+  ): ListTerminalsPayload | undefined {
+    if (!current) {
+      return current;
+    }
+    return {
+      ...current,
+      terminals: current.terminals.map((terminal) =>
+        terminal.id === terminalId
+          ? { ...terminal, ownerAgentId: ownerAgentId ?? undefined }
+          : terminal,
+      ),
+    };
+  };
+}
+
 export function upsertCreatedTerminalPayload(input: {
   current: ListTerminalsPayload | undefined;
   terminal: CreatedTerminal;

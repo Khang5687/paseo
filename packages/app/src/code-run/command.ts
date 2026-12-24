@@ -60,7 +60,7 @@ function consoleCommandLines(lines: readonly string[]): string[] {
 }
 
 /**
- * The keystrokes that run a command in an interactive POSIX shell and leave its timing and
+ * The keystrokes that run a command in a fresh interactive POSIX shell and leave its timing and
  * exit status in the terminal text.
  *
  * - The first line turns on comments for zsh, which ignores `#` at its prompt by default.
@@ -68,19 +68,38 @@ function consoleCommandLines(lines: readonly string[]): string[] {
  * - The `{ }` group makes the shell read every line before running any, so a command that
  *   reads stdin (sudo, a confirmation) cannot swallow the lines after it, and one status
  *   covers the whole block.
- * - The start and status lines are plain text stamped with the host's clock, so a card that
- *   reattaches after the command ended reads both from the captured screen. Every wrapper
- *   line carries the nonce so the card can hide it.
+ * - The start and status lines are text stamped with the host's clock, so a card that
+ *   reattaches after the command ended reads both from the captured screen. They are printed
+ *   hidden (SGR 8): a capture keeps them, a person sees `$ <title>` and the output.
+ * - The group clears the terminal first, which takes the echo of this wrapper away.
+ * - Ctrl-C drops the rest of the typed line, so the status is also printed from the shell's next
+ *   prompt (bash and zsh). An INT trap cannot do it: with one set, the shell runs the lines after
+ *   the command Ctrl-C killed. The function runs once. Its name starts with `_paseo_precmd`, which
+ *   Paseo's bash integration takes for its own prompt hook and not for a command he typed.
  */
-export function buildRunInput(command: string, nonce: string): string {
+export function buildRunInput(command: string, nonce: string, title: string): string {
+  const shown = `'${title.replaceAll("'", "'\\''")}'`;
   const lines = [
     `: ${nonce}; setopt interactive_comments 2>/dev/null`,
-    `{ printf '[start %s] %s\\n' "$(date +%s)" ${nonce}`,
+    [
+      "{ _paseo_precmd_run() { set -- $?",
+      "unset -f _paseo_precmd_run",
+      "PROMPT_COMMAND=${PROMPT_COMMAND#_paseo_precmd_run; }",
+      `printf '\\n\\033[8m[exit %s %s] %s\\033[m\\n' "$1" "$(date +%s)" ${nonce}`,
+      'return "$1"; }',
+      'PROMPT_COMMAND="_paseo_precmd_run; ${PROMPT_COMMAND-}"',
+      `if [ -n "\${ZSH_VERSION-}" ]; then eval 'precmd_functions+=(_paseo_precmd_run)'; fi`,
+      // The title too: the shell integration would show this wrapper as the running program.
+      `printf '\\033[H\\033[2J\\033[3J\\033]2;%s\\007$ %s\\n\\033[8m[start %s] %s\\033[m\\n' ${shown} ${shown} "$(date +%s)" ${nonce}`,
+    ].join("; "),
     ...command.split("\n"),
-    `}; printf '\\n[exit %s %s] %s\\n' "$?" "$(date +%s)" ${nonce}`,
+    `}; _paseo_precmd_run ${nonce}`,
   ];
   return `${lines.join("\r")}\r`;
 }
+
+/** What a shell reports for a command Ctrl-C ended. */
+export const INTERRUPTED_EXIT_CODE = 130;
 
 export interface RunOutput {
   /** Lines the command printed, without the shell's echo of the wrapper. */
@@ -132,6 +151,9 @@ export function readRunOutput(input: {
     if (start) startedAt = Number(start[1]);
     if (line.includes(nonce)) echoEnd = index;
   }
+  // The shell still shows the typed wrapper: it has not started the command yet.
+  if (echoEnd !== -1 && startedAt === null && exitCode === null)
+    return { lines: [], exitCode, durationSeconds, screen: false };
   if (echoEnd === -1 && complete) {
     if (!settled) return { lines: [], exitCode, durationSeconds, screen: false };
     // The command cleared the screen or switched to the alternate one. Show what it drew;
@@ -254,9 +276,11 @@ function longestBacktickRun(text: string): number {
   return longest;
 }
 
+export const RUN_NONCE_PREFIX = "paseo-run-";
+
 /** Short random token that marks one run's wrapper lines in the terminal. */
 export function createRunNonce(): string {
-  return `paseo-run-${Math.random().toString(36).slice(2, 10)}`;
+  return `${RUN_NONCE_PREFIX}${Math.random().toString(36).slice(2, 10)}`;
 }
 
 /** Stable identity of a fence's text inside one message. */

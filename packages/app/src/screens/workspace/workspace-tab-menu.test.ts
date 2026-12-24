@@ -225,6 +225,40 @@ describe("buildWorkspaceTabMenuEntries", () => {
     expect(onRenameTab).toHaveBeenCalledWith(terminalTab);
   });
 
+  it("offers a terminal tab's way into the chat only when its chat is known", () => {
+    const onSelect = vi.fn();
+    const build = (moveIntoChat: { label: string; onSelect: () => void } | null) =>
+      buildWorkspaceTabMenuEntries({
+        surface: "mobile",
+        tab: {
+          key: "terminal_abc",
+          tabId: "terminal_abc",
+          kind: "terminal",
+          target: { kind: "terminal", terminalId: "terminal-abc" },
+        },
+        index: 0,
+        tabCount: 1,
+        menuTestIDBase: "menu",
+        moveIntoChat,
+        onCopyResumeCommand: vi.fn(),
+        onCopyAgentId: vi.fn(),
+        onCopyTerminalId: vi.fn(),
+        onReloadAgent: vi.fn(),
+        onRenameTab: vi.fn(),
+        onCloseTab: vi.fn(),
+        onCloseTabsBefore: vi.fn(),
+        onCloseTabsAfter: vi.fn(),
+        onCloseOtherTabs: vi.fn(),
+      }).find((entry) => entry.key === "move-into-chat");
+
+    expect(build(null)).toBeUndefined();
+    const entry = build({ label: "Move into the chat", onSelect });
+    if (entry?.kind !== "item") throw new Error("Move entry missing");
+    expect(entry.testID).toBe("menu-move-into-chat");
+    entry.onSelect();
+    expect(onSelect).toHaveBeenCalledOnce();
+  });
+
   it("puts a file tab's file actions and Open with ahead of the close actions", () => {
     const entries = buildWorkspaceTabMenuEntries({
       surface: "desktop",
