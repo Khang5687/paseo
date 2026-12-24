@@ -1,3 +1,4 @@
+import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
 
@@ -1190,7 +1191,6 @@ export const en = {
       confirmations: {
         close: "Close",
         cancel: "Cancel",
-        archive: "Archive",
         unsavedTitle: "Unsaved changes",
         unsavedMessage:
           "This tab has changes that have not been saved. Closing it will discard the draft.",
@@ -1199,9 +1199,6 @@ export const en = {
         bulkUnsaved: "{{count}} tab(s) have unsaved changes. Closing will discard those drafts.",
         closeTerminalTitle: "Close terminal?",
         closeTerminalMessage: "Any running process in this terminal will be stopped immediately.",
-        archiveRunningAgentTitle: "Archive running agent?",
-        archiveRunningAgentMessage:
-          "This agent is still running. Archiving it will stop the agent and close the tab.",
         closeTabsLeftTitle: "Close tabs to the left?",
         closeTabsRightTitle: "Close tabs to the right?",
         closeOtherTabsTitle: "Close other tabs?",
@@ -3088,7 +3085,6 @@ export const en = {
   },
   rewind: {
     tooltip: "Rewind to this message",
-    warning: "This action cannot be undone",
     actions: {
       conversation: "Rewind conversation",
       files: "Rewind files",
@@ -5562,7 +5558,7 @@ export const en = {
         unavailable: "Connect to this host to manage agents",
         resumeOnStartup: {
           title: "Resume agents after restart",
-          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.",
+          info: "Reopen agents that were working when the host stopped and send the resume prompt. Applies after graceful restarts and crashes.\n\nOn by default. When off, those agents stay stopped until you send a message.",
           hint: "Continue interrupted work automatically.",
           prompt: "Resume prompt",
           edit: "Edit",
@@ -5702,8 +5698,6 @@ export const en = {
           hint: "Restarts the daemon process. The app will reconnect automatically",
           confirm: "Restart",
           confirmTitle: "Restart {{name}}",
-          confirmMessage:
-            "This will restart the daemon. Agents running on it will keep going; the app will reconnect automatically.",
           restarting: "Restarting...",
           unableToReconnectTitle: "Unable to reconnect",
           unableToReconnectMessage:
@@ -5719,8 +5713,6 @@ export const en = {
             "Failed to send the restart request. Paseo reconnects automatically-try again once the host shows as online.",
           closeTerminals: "Restart and close terminals",
           closeTerminalsHint: "Restart and also close every terminal running on this host.",
-          closeTerminalsConfirmMessage:
-            "This will restart the daemon and close every terminal on it, ending the programs running in them. The app will reconnect automatically.",
           dialogFailedMessage: "Unable to open the restart confirmation dialog.",
         },
         update: {
@@ -5730,8 +5722,7 @@ export const en = {
           hint: "Update the daemon to the latest version and restart it",
           confirm: "Update",
           confirmTitle: "Update {{name}}",
-          confirmMessage:
-            "This will update the daemon to the latest version and restart it. Running agents will be briefly interrupted.",
+          confirmMessage: "This will update the daemon to the latest version and restart it.",
           updating: "Updating...",
           phaseStarting: "Preparing update...",
           phaseDownloading: "Downloading packages...",
@@ -6066,6 +6057,7 @@ export const en = {
     retry: "Retry",
   },
   mcpServer: mcpServer.en,
+  consequences: consequences.en,
 } as const;
 
 type WidenStringLeaves<T> = {

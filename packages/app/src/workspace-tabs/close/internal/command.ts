@@ -10,7 +10,8 @@ import type {
   SetAgentArchiveDesiredBatchItem,
   SetAgentArchiveDesiredOptions,
 } from "@/runtime/agent-archive-reconciler";
-import { buildArchiveAgentTabDialog } from "@/utils/archive-confirm";
+import { buildArchiveConfirmDialog, describeStoppedWork } from "@/utils/archive-confirm";
+import { getCurrentAgentArchiveImpact } from "@/workspace/archive-impact";
 import { i18n } from "@/i18n/i18next";
 import { getWorkspacePanelAttributes } from "@/panels/panel-instance-attributes";
 import { panelResourceKey, panelSupportsHost } from "@/panels/panel-manifest";
@@ -110,20 +111,38 @@ const BULK_CLOSE_LABELS: BulkCloseConfirmationLabels = {
   agents: (counts) => i18n.t("workspace.tabs.confirmations.bulk.agents", counts),
 };
 
-function getAgent(serverId: string, agentId: string): Agent | null {
-  const session = useSessionStore.getState().sessions[serverId];
+type Sessions = ReturnType<typeof useSessionStore.getState>["sessions"];
+
+function getAgent(
+  serverId: string,
+  agentId: string,
+  sessions: Sessions = useSessionStore.getState().sessions,
+): Agent | null {
+  const session = sessions[serverId];
   return session?.agents?.get(agentId) ?? session?.agentDetails?.get(agentId) ?? null;
 }
 
-function getAgentClosePolicy(serverId: string, agentId: string) {
-  const agent = getAgent(serverId, agentId);
+function getAgentClosePolicy(serverId: string, agentId: string, sessions?: Sessions) {
+  const agent = getAgent(serverId, agentId, sessions);
   const parentAgent = agent?.parentAgentId
-    ? (getAgent(serverId, agent.parentAgentId) ?? undefined)
+    ? (getAgent(serverId, agent.parentAgentId, sessions) ?? undefined)
     : undefined;
   return {
     agent,
     policy: resolveCloseAgentTabPolicy(agent, parentAgent),
   };
+}
+
+/** Whether closing this tab archives its chat; every other tab only leaves the screen. */
+export function doesTabCloseArchiveChat(
+  sessions: Sessions,
+  serverId: string,
+  target: WorkspaceTabTarget,
+): boolean {
+  return (
+    target.kind === "agent" &&
+    getAgentClosePolicy(serverId, target.agentId, sessions).policy.kind === "archive-on-close"
+  );
 }
 
 function isMissingAgentRecordError(error: unknown, message: string): boolean {
@@ -587,7 +606,13 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     if (
       closePolicy.kind === "archive-on-close" &&
       !agent?.archivedAt &&
-      !(await ports.confirm(buildArchiveAgentTabDialog(agent)))
+      !(await ports.confirm(
+        buildArchiveConfirmDialog({
+          subject: "agent",
+          name: agent?.title,
+          stops: getCurrentAgentArchiveImpact({ serverId, agentIds: [agentId] }),
+        }),
+      ))
     ) {
       return false;
     }
@@ -715,7 +740,15 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
         isDraftModified(serverId, tab.target) ||
         getWorkspacePanelAttributes(workspaceKey, tab.tabId).modified,
     ).length;
-    const message = buildBulkCloseConfirmationMessage(groups, BULK_CLOSE_LABELS);
+    const stops = getCurrentAgentArchiveImpact({
+      serverId,
+      agentIds: groups.archiveAgentTabs.map((tab) => tab.agentId),
+      closingTabAgentIds: new Set(groups.layoutOnlyAgentTabs.map((tab) => tab.agentId)),
+    });
+    const message = [
+      buildBulkCloseConfirmationMessage(groups, BULK_CLOSE_LABELS),
+      ...describeStoppedWork(stops),
+    ].join("\n");
     const confirmed = await ports.confirm({
       title: i18n.t(titleKey),
       message:

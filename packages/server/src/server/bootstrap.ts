@@ -1431,6 +1431,8 @@ async function assemblePaseoDaemon({
     eligible: async (record) =>
       !record.pausedAt &&
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
+    noteStopped: (agentId, message) =>
+      agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),
   });
   agentManager.setPendingResumes(restartRecovery);
   await restartRecovery.prepareStartup();
