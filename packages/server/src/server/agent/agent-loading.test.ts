@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { expect, test, vi } from "vitest";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
@@ -27,6 +28,113 @@ import type {
 } from "./agent-sdk-types.js";
 import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createDaemonTestContext } from "../test-utils/daemon-test-context.js";
+import { createTestAgentMessages } from "../test-utils/agent-messages.js";
+
+type CheckAnswer = "yes" | "no" | "error" | "late" | "lost";
+
+/** A provider whose availability check gives the listed answers, then "yes". */
+function createFaultyCheckClient() {
+  let answers: CheckAnswer[] = [];
+  const started: string[] = [];
+  const base = createTestAgentClient("codex", {
+    onStartTurn: (prompt) => started.push(JSON.stringify(prompt)),
+  });
+  const client: AgentClient = {
+    provider: base.provider,
+    capabilities: base.capabilities,
+    createSession: (...args) => base.createSession(...args),
+    resumeSession: (...args) => base.resumeSession(...args),
+    fetchCatalog: (options) => base.fetchCatalog(options),
+    isAvailable: async () => {
+      const answer = answers.shift() ?? "yes";
+      if (answer === "error") throw new Error("check failed");
+      // The process launcher answers after the deadline, or never.
+      if (answer === "late" || answer === "lost") {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        if (answer === "late") setTimeout(resolve, 60);
+        await promise;
+      }
+      return answer !== "no";
+    },
+  };
+  return {
+    client,
+    started: (text: string) => started.some((prompt) => prompt.includes(text)),
+    setAnswers(next: readonly CheckAnswer[]) {
+      answers = [...next];
+    },
+  };
+}
+
+/** Wakes two sleeping agents, one by message and one directly, and creates a third meanwhile. */
+async function wakeAndCreateWith(answers: readonly CheckAnswer[]): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-loading-check-faults-"));
+  const logger = createTestLogger();
+  const provider = createFaultyCheckClient();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: provider.client },
+    registry: storage,
+    logger,
+    rescueTimeouts: { providerCheckMs: 30 },
+  });
+  const deps = { agentManager: manager, agentStorage: storage, logger };
+  const messages = createTestAgentMessages(deps);
+  const create = () =>
+    manager.createAgent({ provider: "codex", cwd: root }, undefined, { workspaceId: undefined });
+  const [messaged, loaded] = [(await create()).id, (await create()).id];
+  const send = (text: string, activeTurnBehavior: "steer" | "interrupt") =>
+    messages.enqueue({
+      recipientId: messaged,
+      messageId: text,
+      text,
+      source: { kind: "agent-message", agentId: "sender" },
+      activeTurnBehavior,
+    });
+  try {
+    await manager.closeAgent(messaged);
+    await manager.closeAgent(loaded);
+    manager.invalidateProviderAvailability("codex");
+    provider.setAnswers(answers);
+
+    // A start that never ends fails here, on the test's own timeout.
+    const [starts] = await Promise.all([
+      Promise.allSettled([ensureAgentLoaded(loaded, deps), create()]),
+      send("first steer", "steer"),
+      send("then interrupt", "interrupt"),
+    ]);
+    for (const start of starts) {
+      if (start.status === "fulfilled") {
+        expect(manager.getAgent(start.value.id)).not.toBeNull();
+      } else {
+        expect(String(start.reason)).toMatch(/not available|did not answer/);
+      }
+    }
+
+    provider.setAnswers([]);
+    manager.invalidateProviderAvailability("codex");
+    await expect(ensureAgentLoaded(loaded, deps)).resolves.toMatchObject({ id: loaded });
+    await send("next message", "steer");
+    await expect
+      .poll(() => ["first steer", "then interrupt", "next message"].map(provider.started), {
+        timeout: 10_000,
+      })
+      .toEqual([true, true, true]);
+  } finally {
+    await messages.close();
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+    await manager.flush();
+    await storage.flush();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("whatever the availability check does, a wake-up and a create end, and the next message works", async () => {
+  const answer = constantFrom<CheckAnswer>("yes", "no", "error", "late", "lost");
+  await assertProperty(asyncProperty(array(answer, { maxLength: 8 }), wakeAndCreateWith), {
+    numRuns: 25,
+  });
+}, 60_000);
 
 test("loads archived records for history and active records with the interactive default", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-loading-purpose-"));

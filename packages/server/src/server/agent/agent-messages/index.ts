@@ -22,6 +22,7 @@ export {
   type AgentMessageReceipt,
   type AgentMessageRemovalReason,
   type ProjectedAgentMessageReceipt,
+  type NotStartedReport,
   type RecipientClosureReason,
   type RecipientStartupStatus,
 } from "./delivery.js";

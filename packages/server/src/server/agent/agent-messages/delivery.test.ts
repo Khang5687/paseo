@@ -23,6 +23,7 @@ import {
   createMemoryAgentMessageQueueStore,
   parseAgentMessages,
   type AgentMessageQueueStore,
+  type NotStartedReport,
 } from "./index.js";
 import type { SteerReport } from "./delivery.js";
 import {
@@ -30,6 +31,8 @@ import {
   waitForDispatchOrEnqueueFailure,
 } from "../../test-utils/agent-messages.js";
 import type { AgentPromptInput, AgentTimelineItem } from "../agent-sdk-types.js";
+
+const NOT_STARTED_REPORT_MS = 60_000;
 
 function createClock() {
   let now = 0;
@@ -5662,5 +5665,113 @@ test("mixed batch carried by an interrupt reports the applied interrupt behavior
   });
 
   deliveredGate.resolve();
+  await delivery.close();
+});
+
+/** A sleeping recipient: every offer and dispatch has to wake it first. */
+function createSleepingRecipient(wakeUp: () => Promise<void>) {
+  const clock = createClock();
+  const sent: string[] = [];
+  const reports: NotStartedReport[] = [];
+  let running = false;
+  const delivery = createAgentMessageDelivery({
+    store: createMemoryAgentMessageQueueStore(),
+    schedule: clock.schedule,
+    isRunning: () => running,
+    tryRunOutOfBand: async () => {
+      await wakeUp();
+      return false;
+    },
+    dispatch: async (request) => {
+      if (running) throw new AgentTurnBusyError("busy");
+      await wakeUp();
+      if (!request.admit()) throw new Error("not admitted");
+      sent.push(...parseAgentMessages(String(request.prompt)).map((message) => message.text));
+      return "turn_started";
+    },
+    onError: () => {},
+  });
+  delivery.onNotStarted((report) => reports.push(report));
+  const enqueue = (text: string, activeTurnBehavior: "queue" | "steer" | "interrupt") =>
+    delivery.enqueue({
+      recipientId: "recipient",
+      messageId: text,
+      text,
+      source: { kind: "agent-message", agentId: "sender" },
+      activeTurnBehavior,
+    });
+  return {
+    clock,
+    delivery,
+    enqueue,
+    reports,
+    sent,
+    setRunning(value: boolean) {
+      running = value;
+    },
+  };
+}
+
+test("a steer and an interrupt whose recipient cannot wake up stay queued for the next message", async () => {
+  const failure = new Error("provider gave no answer");
+  let broken = true;
+  const wake = Promise.withResolvers<void>();
+  const { delivery, enqueue, reports, sent } = createSleepingRecipient(async () => {
+    await wake.promise;
+    if (broken) throw failure;
+  });
+  const waiting = Promise.all([enqueue("steer", "steer"), enqueue("interrupt", "interrupt")]);
+  wake.resolve();
+  expect(await waiting).toMatchObject([{ status: "queued" }, { status: "queued" }]);
+  expect((await delivery.list("recipient")).items.map((item) => item.id)).toEqual([
+    "steer",
+    "interrupt",
+  ]);
+  expect(reports).toHaveLength(1);
+  expect(reports[0]).toMatchObject({ recipientId: "recipient", error: failure });
+  expect(reports[0]!.messages.map((message) => message.id)).toEqual(["steer", "interrupt"]);
+
+  broken = false;
+  await expect(enqueue("again", "steer")).resolves.toMatchObject({ status: "dispatched" });
+  expect(sent).toEqual(["steer", "interrupt", "again"]);
+  await delivery.close();
+});
+
+test("a message that starts no turn on a sleeping recipient is reported once after a minute", async () => {
+  const wake = Promise.withResolvers<void>();
+  const { clock, delivery, enqueue, reports, sent } = createSleepingRecipient(() => wake.promise);
+  const receipt = enqueue("stuck", "interrupt");
+  const queued = enqueue("in no hurry", "queue");
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  clock.advance(NOT_STARTED_REPORT_MS - 1);
+  expect(reports).toEqual([]);
+  clock.advance(1);
+  expect(reports).toEqual([
+    {
+      recipientId: "recipient",
+      messages: [{ id: "stuck", source: { kind: "agent-message", agentId: "sender" } }],
+    },
+  ]);
+  clock.advance(NOT_STARTED_REPORT_MS * 3);
+  expect(reports).toHaveLength(1);
+  wake.resolve();
+  await receipt;
+  await (
+    await queued
+  ).dispatched;
+  expect(sent[0]).toBe("stuck");
+  await delivery.close();
+});
+
+test("a message that waits on purpose is not reported", async () => {
+  const { clock, delivery, enqueue, reports, setRunning } = createSleepingRecipient(async () => {});
+  setRunning(true);
+  await enqueue("waits for the turn", "interrupt");
+  clock.advance(NOT_STARTED_REPORT_MS);
+  await enqueue("held", "interrupt");
+  await delivery.setHeld("recipient", true);
+  setRunning(false);
+  clock.advance(NOT_STARTED_REPORT_MS);
+  expect(reports).toEqual([]);
   await delivery.close();
 });
