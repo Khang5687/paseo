@@ -613,6 +613,14 @@ test.describe("CodeMirror workspace file editing", () => {
   });
 });
 
+async function readFileIfPresent(filePath: string): Promise<string | null> {
+  try {
+    return await readFile(filePath, "utf8");
+  } catch {
+    return null;
+  }
+}
+
 test.describe("Workspace file change conflicts", () => {
   test("a temporary write gap never renders a disk-change callout", async ({
     page,
@@ -732,7 +740,8 @@ test.describe("Workspace file change conflicts", () => {
     await expect(visibleFileEditor(page)).toContainText("const present = true;");
 
     await fileCallout(page).getByRole("button", { name: "Save it again" }).click();
-    await expectFileText(filePath, "const present = true;\n");
+    // The file is missing until the save lands, and a read that throws would end the poll.
+    await expect.poll(() => readFileIfPresent(filePath)).toBe("const present = true;\n");
     await expect(fileCallout(page)).toHaveCount(0);
   });
 
