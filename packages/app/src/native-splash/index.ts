@@ -21,7 +21,10 @@ export function keepNativeSplash(): void {
   launchSurface.keep();
   controller = createNativeSplashController(
     {
-      hide: () => launchSurface.leave(),
+      hide: () => {
+        launchSurface.leave();
+        (globalThis as { __stamp?: (name: string) => void }).__stamp?.("logo-leaves");
+      },
       afterNextFrame: (callback) => {
         requestAnimationFrame(() => callback());
       },

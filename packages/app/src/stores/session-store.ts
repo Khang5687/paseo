@@ -2557,6 +2557,7 @@ export const useSessionStore = create<SessionStore>()(
         set((prev) => {
           const session = prev.sessions[serverId];
           if (!session || session.hasRestoredCachedDirectory) return prev;
+          (globalThis as { __stamp?: (name: string) => void }).__stamp?.("saved-list-read");
           return {
             ...prev,
             sessions: {
@@ -2571,6 +2572,7 @@ export const useSessionStore = create<SessionStore>()(
         set((prev) => {
           const session = prev.sessions[serverId];
           if (!session || session.agentCachedTimelineRestored.get(agentId) === true) return prev;
+          (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`saved-chat-read-${(session.agentStreamTail.get(agentId) ?? []).length > 0}`);
           const restored = new Map(session.agentCachedTimelineRestored);
           restored.set(agentId, true);
           return {

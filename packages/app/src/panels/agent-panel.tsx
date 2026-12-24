@@ -1762,6 +1762,7 @@ function ChatHistoryLoadingOverlay({
   showInitialHistoryOverlay: boolean;
 }) {
   const { t } = useTranslation();
+  (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`cover-sync-${showHistorySyncOverlay}-fill-${showInitialHistoryOverlay}`);
   if (showHistorySyncOverlay) {
     return (
       <View style={styles.historySyncOverlay}>
