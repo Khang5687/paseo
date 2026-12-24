@@ -327,7 +327,7 @@ interface Dependencies {
   canSteer?: (recipientId: string) => boolean;
   hasPendingPermission?: (recipientId: string) => boolean;
   /**
-   * Fork (docs/spend.md): the owner paused the recipient. Nothing is released until it resumes;
+   * Fork (docs/pause.md): the owner paused the recipient. Nothing is released until it resumes;
    * the recipient's next state change after the resume releases what waited.
    */
   isPaused?: (recipientId: string) => boolean;

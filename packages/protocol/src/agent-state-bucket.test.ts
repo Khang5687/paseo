@@ -78,6 +78,25 @@ describe("deriveAgentStateBucket", () => {
     ).toBe("waiting");
   });
 
+  it("shows only what a chat on hold is doing, not what it asks", () => {
+    const asks = {
+      status: "idle",
+      pendingPermissionCount: 1,
+      requiresAttention: true,
+      attentionReason: "error",
+      awaitingAnswer: true,
+      openQuestionCount: 2,
+      waitingCommandCount: 1,
+    } as const;
+    expect(deriveAgentStateBucket(asks)).toBe("needs_input");
+    expect(deriveAgentStateBucket({ ...asks, onHold: true })).toBe("done");
+    expect(deriveAgentStateBucket({ ...asks, onHold: true, waitingOn: 1 })).toBe("waiting");
+    expect(deriveAgentStateBucket({ ...asks, onHold: true, status: "running" })).toBe("running");
+    expect(getAgentStatusPriority({ ...asks, onHold: true })).toBe(
+      getAgentStatusPriority({ status: "idle" }),
+    );
+  });
+
   it("waits on the number the daemon sent, which also counts agents the agent awaits", () => {
     expect(deriveAgentStateBucket({ status: "idle", waitingOn: 3 })).toBe("waiting");
     expect(deriveAgentStateBucket({ status: "idle", waitingOn: 0 })).toBe("done");

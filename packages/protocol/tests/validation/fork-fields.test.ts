@@ -399,6 +399,7 @@ const FORK_FIELDS: Array<{ direction: Direction; type: string; paths: string[] }
       "payload.kind=upsert.agent.runResults.stopped",
       "payload.kind=upsert.agent.todoProgress",
       "payload.kind=upsert.agent.pausedAt",
+      "payload.kind=upsert.agent.pausedBy",
       "payload.kind=upsert.agent.hiddenFromAgents",
       "payload.kind=upsert.agent.ownerDrafts",
     ],

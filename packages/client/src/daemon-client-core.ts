@@ -922,6 +922,7 @@ export interface SwitchAgentProviderOptions {
   messageId?: string;
   images?: Array<{ data: string; mimeType: string }>;
   attachments?: AgentProviderSwitchRequest["attachments"];
+  attachmentRefs?: AgentProviderSwitchRequest["attachmentRefs"];
   /** Wait in the host's message queue and switch after the running turn ends. */
   activeTurnBehavior?: "queue";
 }
@@ -3771,7 +3772,7 @@ export class DaemonClientCore {
     return response.accepted;
   }
 
-  /** Pauses a chat after its turn, or resumes it (docs/spend.md). Needs `features.spend`. */
+  /** Pauses a chat after its turn, or resumes it (docs/pause.md). Needs `features.spend`. */
   async setAgentPaused(agentId: string, paused: boolean, requestId?: string): Promise<void> {
     const response = await this.sendNamespacedCorrelatedSessionRequest<"agent.pause.set.response">({
       requestId,
@@ -6306,17 +6307,23 @@ export class DaemonClientCore {
     );
   }
 
+  /** `restoreRunResults`: the message is taken back to edit, so its run results wait again. */
   async withdrawAgentQueueItem(
     agentId: string,
     messageId: string,
-    options: { requestId?: string; timeout?: number } = {},
+    options: { requestId?: string; timeout?: number; restoreRunResults?: boolean } = {},
   ): Promise<AgentQueueWithdrawResult> {
     this.assertAgentMessageQueueSupported();
     const payload =
       await this.sendNamespacedCorrelatedSessionRequest<"agent.queue.withdraw.response">({
         requestId: options.requestId,
         timeout: options.timeout,
-        message: { type: "agent.queue.withdraw.request", agentId, messageId },
+        message: {
+          type: "agent.queue.withdraw.request",
+          agentId,
+          messageId,
+          ...(options.restoreRunResults ? { restoreRunResults: true } : {}),
+        },
       });
     if (payload.error) throw new Error(payload.error);
     if (payload.withdrawn) {
@@ -6722,6 +6729,7 @@ export class DaemonClientCore {
       messageId,
       images: options.images,
       attachments: options.attachments,
+      attachmentRefs: options.attachmentRefs,
       ...(options.activeTurnBehavior ? { activeTurnBehavior: options.activeTurnBehavior } : {}),
     });
     const payload: AgentProviderSwitchResponseMessage["payload"] = await this.sendRequest({

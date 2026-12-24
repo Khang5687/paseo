@@ -4376,9 +4376,13 @@ export const ptBR: TranslationResources = {
     pausedToast: "Pausado após este turno",
     resumedToast: "Retomado",
     paused: "Pausado",
+    onHold: "Em espera",
+    onHoldToast: "Em espera após este turno",
+    onHoldRemoteToast: "Em espera após este turno. Os subagentes em outros hosts continuam.",
     push: {
       open: "Abrir",
       pause: "Pausar",
+      hold: "Colocar em espera",
     },
     mute: {
       label: "Silenciar aviso de gastos",

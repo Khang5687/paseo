@@ -1056,8 +1056,8 @@ function ComposerContentImpl({
     rawStagedSwitch.provider !== agentState.provider
       ? rawStagedSwitch
       : null;
-  // Finished runs that wait on the chat are something to send. A provider switch does not carry
-  // them, so with one staged the message needs words.
+  // Finished runs that wait on the chat are something to send. A provider switch takes them along,
+  // but an older host would send it empty, so with one staged the message needs words.
   const hasWaitingRuns = useWaitingRunResults(serverId, agentId).length > 0;
   const sendsRunsAlone =
     useHostFeature(serverId, "runResultAdd") && hasWaitingRuns && !stagedSwitch;

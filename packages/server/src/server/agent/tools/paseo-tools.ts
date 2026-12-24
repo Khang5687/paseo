@@ -2514,6 +2514,7 @@ function createToolCatalog(
           ...(options.ensureWorkspaceForCreate
             ? { ensureWorkspaceForCreate: options.ensureWorkspaceForCreate }
             : {}),
+          ...(options.agentMessages ? { agentMessages: options.agentMessages } : {}),
         },
         {
           kind: "mcp",

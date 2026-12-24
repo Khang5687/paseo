@@ -225,8 +225,8 @@ To check it again:
 
 `pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
 nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
-a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
-see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+a message or taps Resume. A paused main agent is on hold: its subagents pause with it, marked by
+`pausedBy`. See [pause.md](pause.md). The message queue is described under [Relationships](#relationships)
 and [The queue track](#the-queue-track).
 
 ## Relationships
@@ -769,8 +769,9 @@ Rows take these commands:
 
 - **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not cancel the turn).
 - **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
-  draft with its text and attachments, and stages the row's provider switch again. If the host
-  already started sending the row, the draft stays as it is.
+  draft with its text and attachments, and stages the row's provider switch again. The queue holds
+  files ahead of images, so the app puts them back in the order their `[Image #1]` and `[File #2]`
+  tokens number them. If the host already started sending the row, the draft stays as it is.
 - **Cancel** withdraws the row.
 
 A message you send directly (`steer` or `interrupt`) runs right away without sweeping the queue track;

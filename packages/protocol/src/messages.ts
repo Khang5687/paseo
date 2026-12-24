@@ -1503,6 +1503,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // When the running compaction started; null when none runs. Hosts before v0.23.0 leave it out,
   // and an app then shows the marker as it did before.
   compactingSince: z.string().nullable().optional(),
+  // COMPAT(chatHold): fork, gated on `features.chatHold`. The main agent whose hold paused the
+  // chat: its own id, or that of the one above it (docs/pause.md). Absent = paused on its own.
+  pausedBy: z.string().optional(),
   // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
   // agent (docs/hidden-chats.md). Absent = visible.
   hiddenFromAgents: z.boolean().optional(),
@@ -3201,6 +3204,10 @@ export const AgentQueueWithdrawRequestMessageSchema = z.object({
   type: z.literal("agent.queue.withdraw.request"),
   agentId: z.string(),
   messageId: z.string(),
+  // COMPAT(queueEditRunResults): fork, optional. The message goes back to the composer, so the
+  // host makes the run results it carried wait on the chat again and leaves them out of the
+  // returned text. A host from before this field returns the text with the results written out.
+  restoreRunResults: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -3549,6 +3556,9 @@ export const AgentProviderSwitchRequestSchema = z.object({
   messageId: z.string().min(1),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
+  // The `[Image #N]` and `[File #N]` numbers in the text. An older host ignores them and numbers
+  // the pictures by their order.
+  attachmentRefs: z.array(InlineAttachmentRefSchema).optional(),
   // Switch when the running turn ends instead of now. Hosts before `features.agentMessageQueue`
   // ignore it and refuse a running agent, so check the feature before sending it.
   activeTurnBehavior: z.literal("queue").optional(),
@@ -6429,6 +6439,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
+        // COMPAT(chatHold): fork. Pausing a main agent puts its subagents on hold with it and keeps
+        // it quiet (pausedBy). Without it, Pause stops that one chat only.
+        chatHold: z.boolean().optional(),
         // COMPAT(hiddenChats): fork. Chats hidden from agents (agent.hidden.set,
         // hiddenFromAgents) and old owner drafts (agent.owner_drafts.take).
         hiddenChats: z.boolean().optional(),
@@ -8003,7 +8016,8 @@ export const AgentAttentionRequiredMessageSchema = z.object({
         title: z.string(),
         body: z.string(),
         // COMPAT(spend): fork. The notification's action buttons, e.g. "spend_warning" (Open,
-        // Pause it). Absent = a plain notification.
+        // Pause it) and "spend_warning_main" (Open, Put on hold). Absent, or one the app does not
+        // know = a plain notification.
         categoryId: z.string().optional(),
         data: z.object({
           serverId: z.string(),

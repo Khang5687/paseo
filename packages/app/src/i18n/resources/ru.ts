@@ -4477,9 +4477,13 @@ export const ru: TranslationResources = {
     pausedToast: "Пауза после этого хода",
     resumedToast: "Продолжено",
     paused: "На паузе",
+    onHold: "Отложено",
+    onHoldToast: "Отложено после этого хода",
+    onHoldRemoteToast: "Отложено после этого хода. Субагенты на других хостах продолжают работу.",
     push: {
       open: "Открыть",
       pause: "Поставить на паузу",
+      hold: "Отложить",
     },
     mute: {
       label: "Отключить предупреждение о расходах",

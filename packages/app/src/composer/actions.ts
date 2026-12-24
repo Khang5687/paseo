@@ -17,6 +17,7 @@ import type {
   AgentAttachment,
   AgentSnapshotPayload,
   ForgeSearchItem,
+  InlineAttachmentRef,
   UploadedFileAttachment,
 } from "@getpaseo/protocol/messages";
 import {
@@ -93,6 +94,7 @@ export interface ComposerSendClient extends ImageSendClient {
       messageId: string;
       images?: Array<{ data: string; mimeType: string }>;
       attachments?: ReturnType<typeof splitComposerAttachmentsForSubmit>["attachments"];
+      attachmentRefs?: InlineAttachmentRef[];
       activeTurnBehavior?: "queue";
     },
   ) => Promise<{ agent?: AgentSnapshotPayload }>;
@@ -413,7 +415,7 @@ export async function dispatchComposerAgentMessage(
       input.submission.accept(input.agentId, clientMessageId);
       return;
     }
-    const imagePayload = await prepareImagePayload(input, wirePayload.images);
+    const files = await prepareMessageFiles(input, wirePayload);
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
       const result = await input.client.switchAgentProvider(input.agentId, {
         provider: input.stagedProviderSwitch.provider,
@@ -423,8 +425,7 @@ export async function dispatchComposerAgentMessage(
         providerOptions: input.stagedProviderSwitch.providerOptions,
         text,
         messageId: clientMessageId,
-        ...(imagePayload.images ? { images: imagePayload.images } : {}),
-        attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
+        ...files,
       });
       if (isQueuedDeliveryResult(result)) {
         input.submission.reject(input.agentId, clientMessageId);
@@ -447,13 +448,7 @@ export async function dispatchComposerAgentMessage(
         client.sendAgentMessage(input.agentId, text, {
           messageId: clientMessageId,
           ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
-          ...(imagePayload.images ? { images: imagePayload.images } : {}),
-          attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
-          attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
-            uploadedCount: imagePayload.attachments?.length ?? 0,
-            imageCount: wirePayload.images.length,
-            attachmentOffset: wirePayload.attachments.length,
-          }),
+          ...files,
         }),
     });
     if (delivery === "queued") {
@@ -470,14 +465,26 @@ export async function dispatchComposerAgentMessage(
   }
 }
 
-async function prepareImagePayload(
+/** Uploads the pictures of a message, and points its `[Image #N]` numbers at the uploads. */
+async function prepareMessageFiles(
   input: Pick<DispatchComposerAgentMessageInput, "client" | "uploadImages">,
-  images: AttachmentMetadata[],
+  wirePayload: ReturnType<typeof splitComposerAttachmentsForSubmit>,
 ) {
-  return await withRetainedAttachments(images, async () => {
+  const { images, attachments, attachmentRefs } = wirePayload;
+  const prepared = await withRetainedAttachments(images, async () => {
     if (input.uploadImages) return { attachments: await input.uploadImages(images) };
     return await prepareImageAttachmentsForSend({ client: input.client, images });
   });
+  const uploads = prepared.attachments ?? [];
+  return {
+    ...(prepared.images ? { images: prepared.images } : {}),
+    attachments: [...attachments, ...uploads],
+    attachmentRefs: remapImageRefsToUploadedAttachments(attachmentRefs, {
+      uploadedCount: uploads.length,
+      imageCount: images.length,
+      attachmentOffset: attachments.length,
+    }),
+  };
 }
 
 /** Images the host already holds render as images, the way its timeline echo does. */
@@ -597,12 +604,10 @@ export async function enqueueComposerAgentMessage(
       optimistic?.commit();
       return;
     }
-    const imagePayload = await prepareImagePayload(input, wirePayload.images);
     const queued = {
       messageId,
       activeTurnBehavior,
-      ...(imagePayload.images ? { images: imagePayload.images } : {}),
-      attachments: [...wirePayload.attachments, ...(imagePayload.attachments ?? [])],
+      ...(await prepareMessageFiles(input, wirePayload)),
     };
     if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
       await input.client.switchAgentProvider(input.agentId, {
@@ -623,15 +628,7 @@ export async function enqueueComposerAgentMessage(
       client: input.client,
       checkDelivery: input.checkDelivery,
       resendClient: input.resendClient,
-      send: (client) =>
-        client.sendAgentMessage(input.agentId, text, {
-          ...queued,
-          attachmentRefs: remapImageRefsToUploadedAttachments(wirePayload.attachmentRefs, {
-            uploadedCount: imagePayload.attachments?.length ?? 0,
-            imageCount: wirePayload.images.length,
-            attachmentOffset: wirePayload.attachments.length,
-          }),
-        }),
+      send: (client) => client.sendAgentMessage(input.agentId, text, queued),
     });
     optimistic?.commit();
   } catch (error) {

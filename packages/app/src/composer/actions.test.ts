@@ -1350,7 +1350,8 @@ describe("enqueueComposerAgentMessage", () => {
       },
       agentId: "agent",
       text: "do Z",
-      attachments: [],
+      attachments: [{ kind: "image", metadata: imageWithId("img-switch") }],
+      uploadImages: passthroughUploadImages,
       stagedProviderSwitch: {
         provider: "codex",
         model: "gpt-5.4",
@@ -1364,7 +1365,7 @@ describe("enqueueComposerAgentMessage", () => {
     };
     await enqueueComposerAgentMessage(input);
     // Nothing to send leaves the switch with the composer.
-    await enqueueComposerAgentMessage({ ...input, text: " " });
+    await enqueueComposerAgentMessage({ ...input, text: " ", attachments: [] });
 
     expect(queuedSwitches).toBe(1);
     expect(client.calls).toEqual([]);
@@ -1380,7 +1381,8 @@ describe("enqueueComposerAgentMessage", () => {
           text: "do Z",
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
-          attachments: [],
+          attachments: [expect.objectContaining({ id: "upload_img-switch", role: "image" })],
+          attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
         },
       },
     ]);
