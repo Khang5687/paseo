@@ -369,6 +369,52 @@ test("the start after two quick crashes resumes nothing", async () => {
   expect(await playRuns([crash, crash, crash])).toEqual([true, true, false]);
 });
 
+test("a start after two quick crashes also stops the chat a message was on its way to, and keeps stopped ones", async () => {
+  const storage = new MemoryStorage();
+  storage.daemonRun = "running-after-crash";
+  const chats = {
+    working: { lastStatus: "running" },
+    "mid-dispatch": { lastStatus: "idle" },
+    "stopped-before": { lastStatus: "closed", lastError: STOPPED_BY_RESTART_MESSAGE },
+    idle: { lastStatus: "idle" },
+    failed: { lastStatus: "error", lastError: "Provider failed" },
+  };
+  for (const [id, chat] of Object.entries(chats)) {
+    await storage.upsert(
+      parseStoredAgentRecord({
+        id,
+        provider: "claude",
+        cwd: "/repo",
+        createdAt: "2026-12-24T00:00:00.000Z",
+        updatedAt: "2026-12-24T00:00:00.000Z",
+        ...chat,
+      }),
+    );
+  }
+  const noted: string[] = [];
+  const recovery = createRestartRecovery({
+    storage,
+    settings: () => ({ enabled: true, prompt: "Resume working." }),
+    eligible: async () => true,
+    dispatch: async () => {},
+    noteStopped: async (agentId) => noted.push(agentId),
+    report: () => {},
+    listMidDispatch: async () => new Set(["mid-dispatch"]),
+  });
+
+  await recovery.prepareStartup();
+  recovery.resumePending();
+
+  expect([...recovery.crashStopped].toSorted()).toEqual([
+    "mid-dispatch",
+    "stopped-before",
+    "working",
+  ]);
+  // The line is written once, so the chat stopped before does not get it again.
+  expect(noted.toSorted()).toEqual(["mid-dispatch", "working"]);
+  expect((await storage.get("mid-dispatch"))?.lastError).toBe(STOPPED_BY_RESTART_MESSAGE);
+});
+
 test("a provider that cancels its turn as it closes is still cut off, not finished", async () => {
   const root = await mkdtemp(join(tmpdir(), "restart-recovery-cancel-"));
   const logger = createTestLogger();

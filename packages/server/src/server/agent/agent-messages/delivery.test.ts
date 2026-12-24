@@ -10,6 +10,7 @@ import {
   boolean,
   constantFrom,
   nat,
+  record as recordOf,
   uniqueArray,
 } from "fast-check";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -28,7 +29,7 @@ import {
   createDispatchTracker,
   waitForDispatchOrEnqueueFailure,
 } from "../../test-utils/agent-messages.js";
-import type { AgentPromptInput } from "../agent-sdk-types.js";
+import type { AgentPromptInput, AgentTimelineItem } from "../agent-sdk-types.js";
 
 function createClock() {
   let now = 0;
@@ -1403,6 +1404,7 @@ function createRecipient(
     outOfBand?: (prompt: AgentPromptInput) => boolean;
     store?: AgentMessageQueueStore;
     onPrompt?: (recipientId: string) => boolean;
+    history?: AgentTimelineItem[];
     /** How long the daemon's callers wait for the provider to start a turn. */
     awaitStart?: (recipientId: string, started: Promise<void>) => Promise<void>;
   } = {},
@@ -1429,6 +1431,7 @@ function createRecipient(
     isRunning: () => running,
     canSteer: () => options.canSteer ?? true,
     onPrompt: options.onPrompt,
+    readHistory: async () => options.history ?? [],
     awaitStart: options.awaitStart,
     subscribe: (listener) => {
       settleListeners.add(listener);
@@ -2237,6 +2240,146 @@ test("a queue step already in line picks up an interrupt sent after a non-sweepi
   await recipient.tick();
   await recipient.endTurn();
   expect(recipient.received).toEqual(["first", "person-1", "older", "newer", "newest"]);
+  await recipient.delivery.close();
+});
+
+const wokenBy = {
+  "an agent's message": async (recipient: ReturnType<typeof createRecipient>) => {
+    recipient.send("steer", "someone");
+    return ["someone"];
+  },
+  "a person's message": async (recipient: ReturnType<typeof createRecipient>) => {
+    await recipient.person("go on", "someone");
+    return ["someone"];
+  },
+  "a person's queued message": async (recipient: ReturnType<typeof createRecipient>) => {
+    await recipient.delivery.enqueue({
+      recipientId: "recipient",
+      messageId: "someone",
+      text: "go on",
+    });
+    return ["someone"];
+  },
+  Resume: async (recipient: ReturnType<typeof createRecipient>) => {
+    await recipient.delivery.setHeld("recipient", false);
+    return [];
+  },
+};
+
+test("rule: nothing starts a recipient the start left stopped until someone asks, and then every message arrives once", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(
+        recordOf({
+          from: constantFrom("agent", "person", "notice"),
+          urgency: constantFrom(null, "steer", "interrupt"),
+          /** The crash hit while this one was on its way. */
+          midDispatch: boolean(),
+          arrived: boolean(),
+        }),
+        { minLength: 1, maxLength: 5 },
+      ),
+      array(constantFrom("steer", "queue", "interrupt"), { maxLength: 3 }),
+      constantFrom(...(Object.keys(wokenBy) as Array<keyof typeof wokenBy>)),
+      async (saved, notices, waker) => {
+        const store = createMemoryAgentMessageQueueStore();
+        const sources = {
+          agent: { kind: "agent-message", agentId: "sender" },
+          person: null,
+          notice: { kind: "agent-notification", agentId: "child", event: "finished" },
+        } as const;
+        for (const [index, message] of saved.entries()) {
+          await store.enqueue({
+            recipientId: "recipient",
+            id: `saved-${index}`,
+            enqueuedAt: "2026-12-24T00:00:00.000Z",
+            text: `text ${index}`,
+            attachments: [],
+            source: sources[message.from],
+            unarchive: true,
+            clearPendingPermissions: false,
+            urgency: message.urgency,
+            held: false,
+          });
+        }
+        const ids = (keep: (message: (typeof saved)[number]) => boolean) =>
+          saved.flatMap((message, index) => (keep(message) ? [`saved-${index}`] : []));
+        await store.markDispatching(
+          "recipient",
+          ids((message) => message.midDispatch),
+          "2026-12-24T00:00:01.000Z",
+        );
+        const arrived = ids((message) => message.midDispatch && message.arrived);
+        const recipient = createRecipient({
+          store,
+          running: false,
+          history: arrived.map((id) => ({
+            type: "user_message",
+            text: "",
+            clientMessageId: id,
+          })),
+        });
+        await recipient.delivery.start({ stopped: new Set(["recipient"]) });
+        for (const [index, activeTurnBehavior] of notices.entries()) {
+          await recipient.delivery.enqueue({
+            recipientId: "recipient",
+            messageId: `notice-${index}`,
+            text: "A subagent finished",
+            source: sources.notice,
+            activeTurnBehavior,
+          });
+          await recipient.tick();
+        }
+        await recipient.tick(60_000);
+        expect(recipient.received).toEqual([]);
+        const waiting = [
+          ...ids((message) => !message.midDispatch || !message.arrived),
+          ...notices.map((_, index) => `notice-${index}`),
+        ];
+        const kept = await store.listByRecipient("recipient");
+        expect(kept.map((item) => [item.id, item.held])).toEqual(waiting.map((id) => [id, true]));
+
+        const asked = await wokenBy[waker](recipient);
+        for (let turn = 0; turn < 12; turn += 1) {
+          await recipient.tick();
+          await recipient.endTurn();
+        }
+        expect(recipient.received.toSorted()).toEqual([...waiting, ...asked].toSorted());
+        // Those that waited keep their order.
+        expect(recipient.received.filter((id) => id !== "someone")).toEqual(waiting);
+        await recipient.delivery.close();
+      },
+    ),
+  );
+});
+
+test("a stopped recipient with an empty queue is not woken by a notice either", async () => {
+  const recipient = createRecipient({ running: false });
+  await recipient.delivery.start({ stopped: new Set(["recipient"]) });
+  await recipient.delivery.enqueue({
+    recipientId: "recipient",
+    messageId: "notice",
+    text: "A subagent finished",
+    source: { kind: "agent-notification", agentId: "child", event: "finished" },
+  });
+  await recipient.tick(60_000);
+  expect(recipient.received).toEqual([]);
+
+  await recipient.person("go on", "someone");
+  await recipient.endTurn();
+  await recipient.tick();
+  expect(recipient.received).toEqual(["someone", "notice"]);
+
+  // It works again, so the next notice comes in as usual.
+  await recipient.endTurn();
+  await recipient.delivery.enqueue({
+    recipientId: "recipient",
+    messageId: "later",
+    text: "A subagent finished",
+    source: { kind: "agent-notification", agentId: "child", event: "finished" },
+  });
+  await recipient.tick();
+  expect(recipient.received).toEqual(["someone", "notice", "later"]);
   await recipient.delivery.close();
 });
 

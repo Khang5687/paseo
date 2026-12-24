@@ -1438,6 +1438,12 @@ async function assemblePaseoDaemon({
     crashLoopWindowMs: dependencies.crashLoopWindowMs,
     reportCrashLoop: () =>
       logger.warn("Daemon crashed twice in a row; interrupted agents stay stopped"),
+    listMidDispatch: async () =>
+      new Set(
+        (await agentMessageQueueStore.listAll())
+          .filter((item) => item.state === "dispatching")
+          .map((item) => item.recipientId),
+      ),
   });
   agentManager.setPendingResumes(restartRecovery);
   await restartRecovery.prepareStartup();
@@ -2717,6 +2723,7 @@ async function assemblePaseoDaemon({
             await wsServer.agentMessages.start({
               waitForResume: (agentId) =>
                 restartRecovery.waitForResume(agentId, new AbortController().signal),
+              stopped: restartRecovery.crashStopped,
             });
             restartRecovery.resumePending();
             // Restore PR watches before subscriptions evaluate whether targets have settled.

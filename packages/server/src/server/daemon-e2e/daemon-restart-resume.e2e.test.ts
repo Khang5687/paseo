@@ -565,6 +565,60 @@ test("two crashes in a row leave the chat stopped, and a planned restart resumes
   });
 }, 90000);
 
+test("a chat that two crashes left stopped keeps its queue and its notices until someone writes", async () => {
+  await withDaemons(async ({ root, start, connect }) => {
+    const first = await start(HOLDING_RESUME);
+    const client = await connect(first.port);
+    const parent = await createBusyAgent(client, first.paseoHome, first.cwd);
+    const children = [
+      await createBusyAgent(client, first.paseoHome, first.cwd),
+      await createBusyAgent(client, first.paseoHome, first.cwd),
+    ];
+    const mcp = new Client({ name: "crash-parent", version: "1" });
+    await mcp.connect(
+      new StreamableHTTPClientTransport(
+        new URL(`http://127.0.0.1:${first.port}/_internal/mcp/agents?callerAgentId=${parent}`),
+        { requestInit: ownerRequest(first.ownerEndpoint!) },
+      ),
+    );
+    for (const agentId of children) {
+      await mcp.callTool({ name: "subscribe_agent", arguments: { agentId } });
+    }
+    await mcp.close();
+    await client.sendMessage(parent, "WAITING_NOTE", { activeTurnBehavior: "queue" });
+    await stopFixture(first.child, true);
+    const second = await start(HOLDING_RESUME);
+    await expect.poll(() => promptsContaining(root, "and go on"), SETTLE).toHaveLength(3);
+    await stopFixture(second.child, true);
+
+    /** The owner sends a child on its way. Its finish notice joins the parent's queue and waits. */
+    async function expectQueueWaits({ port, paseoHome }: RunningFixture, notices: number) {
+      await (await connect(port)).sendMessage(children[notices - 1]!, "CHILD_GOES_ON");
+      await expect
+        .poll(() => readSavedQueue(paseoHome, parent), SETTLE)
+        .toMatchObject([
+          { text: "WAITING_NOTE", held: true },
+          ...Array.from({ length: notices }, () => ({ held: true })),
+        ]);
+      await new Promise((resolve) => setTimeout(resolve, 3000));
+      expect(await promptsContaining(root, "WAITING_NOTE")).toEqual([]);
+      expect(await readPrompts(root)).toEqual([]);
+    }
+    const third = await start(HOLDING_RESUME);
+    await expectQueueWaits(third, 1);
+    // Another crash, now with nothing at work: the chat stays stopped.
+    await stopFixture(third.child, true);
+    const fourth = await start(HOLDING_RESUME);
+    await expectQueueWaits(fourth, 2);
+
+    await (await connect(fourth.port)).sendMessage(parent, "OWNER_WRITES");
+    await expect.poll(() => readSavedQueue(fourth.paseoHome, parent), SETTLE).toEqual([]);
+    expect(await promptsContaining(root, "WAITING_NOTE")).toHaveLength(1);
+    const notified = (await readPrompts(root)).join("\n");
+    for (const agentId of children) expect(notified).toContain(`Agent ${agentId}`);
+  });
+}, 90000);
+
 type RunningFixture = Awaited<ReturnType<typeof restartFixture>>;
 test.each([
   {
@@ -728,6 +782,65 @@ test("a retried queued message is delivered once across a restart, with its imag
   });
 }, 60000);
 
+/** What a daemon leaves when it dies with a queued message on its way to the provider. */
+async function saveMidDispatch(paseoHome: string, agentId: string, id: string, text: string) {
+  const database = openDaemonDatabase({
+    path: path.join(paseoHome, "paseo.db"),
+    modules: [agentMessageQueueSchema],
+    logger: createTestLogger(),
+  });
+  try {
+    const store = createSqliteAgentMessageQueueStore(database);
+    await store.enqueue({
+      id,
+      recipientId: agentId,
+      enqueuedAt: new Date().toISOString(),
+      text,
+      attachments: [],
+      source: null,
+      unarchive: true,
+      clearPendingPermissions: false,
+      urgency: null,
+      held: false,
+    });
+    await store.markDispatching(agentId, [id], new Date().toISOString());
+  } finally {
+    database.close();
+  }
+}
+
+test("the message on its way when the daemon crashed twice is not sent again until someone writes", async () => {
+  await withDaemons(async ({ root, start, connect }) => {
+    const first = await start(HOLDING_RESUME);
+    const client = await connect(first.port);
+    const { id: agentId } = await client.createAgent({
+      provider: "claude",
+      cwd: first.cwd,
+      modeId: "full-access",
+    });
+    await client.close();
+    await stopFixture(first.child, false);
+    await saveMidDispatch(first.paseoHome, agentId, "crasher", "CRASHES_THE_DAEMON");
+    await withHomeAgentStorage(first.paseoHome, (storage) =>
+      storage.writeDaemonRun("running-after-crash"),
+    );
+
+    const second = await start(HOLDING_RESUME);
+    await expect
+      .poll(() => readSavedQueue(second.paseoHome, agentId), SETTLE)
+      .toMatchObject([{ id: "crasher", state: "queued", held: true }]);
+    const restarted = await connect(second.port);
+    expect((await restarted.fetchAgent(agentId))?.agent.lastError).toBe(STOPPED_BY_RESTART_MESSAGE);
+
+    await restarted.sendMessage(agentId, "OWNER_WRITES");
+    await expect.poll(() => promptsContaining(root, "CRASHES_THE_DAEMON"), SETTLE).toHaveLength(1);
+    const prompts = await readAllPrompts(root);
+    expect(prompts.findIndex((prompt) => prompt.includes("OWNER_WRITES"))).toBeLessThan(
+      prompts.findIndex((prompt) => prompt.includes("CRASHES_THE_DAEMON")),
+    );
+  });
+}, 60000);
+
 test("a message the saved timeline holds is not sent again after a crash mid-dispatch", async () => {
   await withDaemons(async ({ root, start, connect }) => {
     const first = await start();
@@ -742,31 +855,8 @@ test("a message the saved timeline holds is not sent again after a crash mid-dis
     expect((await client.waitForFinish(agent.id, 15000)).status).toBe("idle");
     await client.close();
     await stopFixture(first.child, false);
-    // What a daemon leaves when it dies after the provider took a queued message.
     expect(existsSync(path.join(first.paseoHome, "agent-queues"))).toBe(false);
-    const database = openDaemonDatabase({
-      path: path.join(first.paseoHome, "paseo.db"),
-      modules: [agentMessageQueueSchema],
-      logger: createTestLogger(),
-    });
-    try {
-      const store = createSqliteAgentMessageQueueStore(database);
-      await store.enqueue({
-        id: "crashed-delivery",
-        recipientId: agent.id,
-        enqueuedAt: new Date().toISOString(),
-        text,
-        attachments: [],
-        source: null,
-        unarchive: true,
-        clearPendingPermissions: false,
-        urgency: null,
-        held: false,
-      });
-      await store.markDispatching(agent.id, ["crashed-delivery"], new Date().toISOString());
-    } finally {
-      database.close();
-    }
+    await saveMidDispatch(first.paseoHome, agent.id, "crashed-delivery", text);
 
     const second = await start();
     const restarted = await connect(second.port);
