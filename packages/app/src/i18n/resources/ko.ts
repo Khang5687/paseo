@@ -3642,6 +3642,8 @@ export const ko: TranslationResources = {
       skip: "건너뛰기",
       skipLabel: "{{commands}} 건너뛰기",
       skipTitle: "{{commands}}을(를) 건너뛸까요?",
+      skipItemTitle: "이 할 일을 건너뛸까요?",
+      skipped: "{{commands}} 건너뜀",
       skipReason: "이유(선택 사항)",
       skipToast: "모든 기기에서 건너뜀 · 채팅에 알림",
       skipFailed: "건너뛰지 못했습니다",

@@ -8,7 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -44,7 +44,7 @@ import {
   STATUS_INDICATOR_ALERT_SIZE,
   STATUS_INDICATOR_FILLED_DOT_SIZE,
 } from "@/utils/status-indicator-geometry";
-import type { Theme } from "@/styles/theme";
+import { SPACING, type Theme } from "@/styles/theme";
 import { pillStyles } from "@/components/ui/pill";
 import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
 import { useComposerStatusLine } from "./status-line";
@@ -182,6 +182,8 @@ export interface ComposerTrackPillProps {
  * the row and pushing the next pill out of view; the panel shows the full text.
  */
 const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
+/** On each side of the pills. On a phone narrower than the widest pill, the pill ends there too. */
+const BAR_INSET = SPACING[4];
 
 /**
  * Size of the panel, not the pill: the pill is capped at `PILL_MAX_WIDTH`, the panel is not. The
@@ -282,7 +284,16 @@ function ComposerTrackPillTrigger({
   const ariaExpandedProps = isWeb ? { "aria-expanded": open } : null;
   const pillBody = useComposerPillBody();
   const isCompact = useIsCompactFormFactor();
-  const compactWidth = roomy ? styles.pillRoomyCompact : styles.pillCompact;
+  const { width: windowWidth } = useWindowDimensions();
+  const compactWidth = useMemo(
+    () => ({
+      maxWidth: Math.min(
+        roomy ? PILL_MAX_WIDTH.roomyCompact : PILL_MAX_WIDTH.compact,
+        windowWidth - 2 * BAR_INSET,
+      ),
+    }),
+    [roomy, windowWidth],
+  );
   const wideWidth = roomy ? styles.pillRoomyWide : styles.pillWide;
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
@@ -601,7 +612,7 @@ const styles = StyleSheet.create((theme) => {
       right: 0,
       bottom: 0,
       alignItems: "center",
-      paddingHorizontal: theme.spacing[4],
+      paddingHorizontal: BAR_INSET,
     },
     barCompact: {
       paddingBottom: COMPOSER_PILL_CLEARANCE.compact,
@@ -649,8 +660,6 @@ const styles = StyleSheet.create((theme) => {
       minWidth: 0,
       gap: theme.spacing[2],
     },
-    pillCompact: { maxWidth: PILL_MAX_WIDTH.compact },
-    pillRoomyCompact: { maxWidth: PILL_MAX_WIDTH.roomyCompact },
     pillRoomyWide: { maxWidth: PILL_MAX_WIDTH.roomyWide },
     pillWide: { maxWidth: PILL_MAX_WIDTH.wide },
     // The label gives up width before the mark and progress bar do, so it is what ends in "…".

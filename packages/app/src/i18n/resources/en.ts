@@ -3642,6 +3642,8 @@ export const en = {
       skip: "Skip",
       skipLabel: "Skip {{commands}}",
       skipTitle: "Skip {{commands}}?",
+      skipItemTitle: "Skip this to-do?",
+      skipped: "Skipped {{commands}}",
       skipReason: "Reason (optional)",
       skipToast: "Skipped on all your devices · chat told",
       skipFailed: "Could not skip it",

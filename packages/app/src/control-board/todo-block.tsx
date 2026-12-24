@@ -9,7 +9,7 @@ import { leadsWithOwnJob, todoSentence, type CommandStep } from "@/needs-you/com
 import { chatLabel } from "@/needs-you/model";
 import { daysSinceListed, TodoRunCard, useTodoRunScope } from "@/needs-you/owner-todos";
 import { useTodoSkip, type TodoSkip } from "@/needs-you/skip-todo";
-import { StepMeta, StepTitle } from "@/needs-you/todo-step";
+import { SkippedCommands, StepMeta, StepTitle } from "@/needs-you/todo-step";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { BOARD } from "./board-colors";
@@ -106,9 +106,7 @@ export function SkipKey({
       disabled={skip.disabled}
       onPress={skip.toggle}
       style={style}
-      accessibilityLabel={
-        skip.open ? undefined : t("needsYou.todos.skipLabel", { commands: skip.labels })
-      }
+      accessibilityLabel={skip.open ? undefined : skip.label}
       testID={testID}
     />
   );
@@ -191,7 +189,7 @@ function TodoRow({
   const { text } = todo.row.todo;
   // Older than titles: the item's own words are all there is.
   const titled = only !== null && only.title.kind !== "unknown" && !leadsWithOwnJob(text, steps);
-  const sentence = todoSentence(text, steps);
+  const sentence = todoSentence(todo.row.todo, steps);
   const chat = chatLabel(todo.row);
   return (
     <View style={styles.row} testID={`board-todo-row-${todo.row.todo.id}`}>
@@ -203,6 +201,7 @@ function TodoRow({
             </Text>
           )}
           {shown ? <RowStep step={shown} scope={scope} leads={titled} /> : null}
+          <SkippedCommands todo={todo.row.todo} style={styles.rowMeta} />
           {titled && sentence ? (
             <Text style={styles.nextStep} numberOfLines={2}>
               {sentence}

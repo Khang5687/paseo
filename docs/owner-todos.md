@@ -128,12 +128,20 @@ buttons, a line for your own words, and Skip. A reason button sends at once; an 
 reason. Escape, or Skip in the row again, closes it.
 
 `agent.todo.skip.request` takes the [Done](#done) path on the chat's host, so the item goes on every
-device, the chat stops waiting, and a later reply that lists it again does not bring it back. Only
-the message differs, so the agent never reads a skip as done:
+device, the chat stops waiting, and a later reply that lists it again does not bring it back.
+
+An item with another job keeps that job. After Skip on "send the email, and run C21" the row reads
+"Send the email", with "Skipped C21" small under it, until Done or a Skip of its own, which asks
+"Skip this to-do?". The host moves the C-numbers from `commands` to `skipped` on the to-do, so an
+app that does not know `skipped` shows a plain to-do.
+
+Only the message differs from Done, so the agent never reads a skip as done:
 
 - `skipped C19: <reason>`
 - `skipped C19, no reason given`
-- `skipped C19, C20: <reason>` for an item that names several. One skip leaves all of them out.
+- `skipped C19, C20: <reason>` for an item that names several. One skip leaves out all that have not
+  run.
+- `skipped "send the email": <reason>` for the job that was left.
 
 A reason may name an open question ("you said no to Q12"), and a reason button holds the agent's
 words, not yours. So these messages never answer a ❓ question, unlike everything else you send.
@@ -149,7 +157,8 @@ reason can say something else. A line for another C-number, or lower in the repl
 nothing. The line stays in the chat as plain text, and the reasons travel on the command as
 `skipReasons`.
 
-The button shows only on a host with `features.ownerTodoSkip`. A to-do with no command has no Skip.
+The button shows only on a host with `features.ownerTodoSkip`. A to-do that never named a command
+has no Skip.
 
 ## Done
 
@@ -286,6 +295,7 @@ gave the command a C-number, the agent would not know what ran, so the result op
    on Needs you and on the board: "Skip C2?" opens in the row with the buttons `a` and `b`. Tap `a`:
    the toast says "Skipped on all your devices · chat told", the row goes, and the chat shows
    `skipped C2: a`. Do it once more with your own words, and once with the line left empty.
+   Then skip the command of "send the email, and run C3": the email stays, with "Skipped C3".
 
 9. Give three commands, list them in one item ("make the token, then run C4, C5, C6"), and give a
    fourth with no words after its C-number. The item shows three steps with one strong Run; run the

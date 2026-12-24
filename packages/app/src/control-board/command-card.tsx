@@ -32,7 +32,7 @@ export function CommandCard({ big, ...card }: CardProps & { big: BigTodo }): Rea
   const skip = useTodoSkip(row);
   const skipping = skip.available && skip.open;
   // Skip takes the place of the steps, so then only the sentence says what he skips.
-  const sentence = skipping ? sentenceCase(row.todo.text) : todoSentence(row.todo.text, steps);
+  const sentence = skipping ? sentenceCase(row.todo.text) : todoSentence(row.todo, steps);
   return (
     <View
       style={[styles.card, phone ? styles.cardPhone : null]}

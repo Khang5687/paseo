@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
-import { CopyAnswersButton } from "@/questions/copy-answers-button";
+import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
@@ -170,28 +170,16 @@ export function NeedsYouFooter({
   const getCopyText = useCallback(() => copyAnswersText(chats, answerFor), [answerFor, chats]);
 
   return (
-    <View style={footerStyle}>
-      <Text style={styles.footerText} testID="needs-you-summary">
-        {t("needsYou.summary", { answered, total })}
-      </Text>
-      <View style={styles.footerActions}>
-        <CopyAnswersButton
-          getText={getCopyText}
-          disabled={answered === 0}
-          testID="needs-you-copy"
-        />
-        <Button
-          variant="default"
-          size="sm"
-          disabled={answered === 0}
-          loading={sending}
-          onPress={handleSend}
-          testID="needs-you-send"
-        >
-          {t("needsYou.send", { count: answered })}
-        </Button>
-      </View>
-    </View>
+    <AnswersFooter
+      summary={t("needsYou.summary", { answered, total })}
+      sendLabel={t("needsYou.send", { count: answered })}
+      getCopyText={getCopyText}
+      answered={answered}
+      sending={sending}
+      onSend={handleSend}
+      style={footerStyle}
+      ids="needs-you"
+    />
   );
 }
 
@@ -244,10 +232,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
     paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingVertical: theme.spacing[3],
     borderTopWidth: 1,
@@ -256,15 +240,5 @@ const styles = StyleSheet.create((theme) => ({
   },
   footerInColumn: {
     paddingHorizontal: theme.spacing[3],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  footerText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
 }));

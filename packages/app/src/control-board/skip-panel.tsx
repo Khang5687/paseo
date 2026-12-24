@@ -14,10 +14,9 @@ import { Key } from "./keycap";
  * focus and hover, so they would turn light in a light app theme.
  */
 export function BoardSkipPanel({ skip, testID }: { skip: TodoSkip; testID: string }): ReactElement {
-  const { t } = useTranslation();
   return (
     <View style={styles.panel} testID={testID}>
-      <Text style={styles.title}>{t("needsYou.todos.skipTitle", { commands: skip.labels })}</Text>
+      <Text style={styles.title}>{skip.title}</Text>
       <SkipReasons skip={skip} testID={testID} />
       <SkipField skip={skip} testID={testID} />
     </View>

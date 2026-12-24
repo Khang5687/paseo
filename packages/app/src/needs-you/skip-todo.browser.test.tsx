@@ -112,6 +112,11 @@ const TWO_JOBS_RAN: OwnerTodoRow = {
   todo: { ...TWO_JOBS.todo, commands: [{ ...C21, ranAt: "2026-12-24T01:00:00Z" }] },
 };
 
+const TWO_JOBS_SKIPPED: OwnerTodoRow = {
+  ...TWO_JOBS,
+  todo: { ...TWO_JOBS.todo, commands: undefined, skipped: ["C21"] },
+};
+
 // Last listed nine days and one hour ago.
 const OLD: OwnerTodoRow = {
   ...ROW,
@@ -271,6 +276,22 @@ describe("what a command is for", () => {
     expect(
       get("chat-todo-step-t21-C21").querySelector('[role="img"][aria-label="Done"]'),
     ).not.toBeNull();
+  });
+
+  it("keeps the other job after a skip, with a Skip of its own", async () => {
+    await page.viewport(360, 844);
+    render(<OwnerTodoRowView row={TWO_JOBS} />);
+    act(() => get("needs-you-todo-skip-t21").click());
+    expect(get("needs-you-todo-skip-panel").textContent).toContain("Skip C21?");
+    await act(async () => get("needs-you-todo-skip-panel-send").click());
+    // The host's answer closes the panel; its new list leaves the email.
+    expect(find("needs-you-todo-skip-panel")).toBeNull();
+    render(<OwnerTodoRowView row={TWO_JOBS_SKIPPED} inChat />);
+    expect(get("chat-todo-t21").textContent).toBe(
+      "Send the code-link email to Dr. Dwight from Outlook DraftsSkipped C21SkipDone",
+    );
+    act(() => get("chat-todo-skip-t21").click());
+    expect(get("chat-todo-skip-panel").textContent).toContain("Skip this to-do?");
   });
 
   it("wraps the buttons when they are wider than the row", async () => {

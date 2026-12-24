@@ -3685,6 +3685,8 @@ export const es: TranslationResources = {
       skip: "Omitir",
       skipLabel: "Omitir {{commands}}",
       skipTitle: "¿Omitir {{commands}}?",
+      skipItemTitle: "¿Omitir este pendiente?",
+      skipped: "{{commands}}: omitido",
       skipReason: "Motivo (opcional)",
       skipToast: "Omitido en todos tus dispositivos · chat avisado",
       skipFailed: "No se pudo omitir",

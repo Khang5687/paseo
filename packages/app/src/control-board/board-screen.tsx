@@ -563,6 +563,7 @@ function BoardContent(): ReactElement {
       label={t("board.newChat")}
       small={!phone}
       onPress={handleNewChat}
+      style={phone ? styles.newChatPhone : null}
       testID="board-new-chat"
     />
   );
@@ -626,6 +627,8 @@ function BoardContent(): ReactElement {
       </View>
     );
   } else if (phone) {
+    // Taller when its keys take two lines.
+    const phoneBar = Math.max(PHONE_BAR + insets.bottom, stripHeight);
     layout = (
       <View
         style={styles.root}
@@ -636,9 +639,11 @@ function BoardContent(): ReactElement {
         <View style={[styles.topBar, { paddingTop: 6 + insets.top }]}>
           <WashLayer on={washing} testID={null} />
           <Key label={t("board.back")} small onPress={handleBack} testID="board-back" />
-          <Text style={styles.topTitle}>{t("board.title")}</Text>
+          <Text style={styles.topTitle} numberOfLines={1}>
+            {t("board.title")}
+          </Text>
           {settingsKey}
-          <ClockReadout style={styles.topClock} />
+          <ClockReadout style={styles.topBarClock} />
         </View>
         {/* The street (docs/control-board.md, "The street") sits over the board's own parts. */}
         <StreetStack
@@ -646,17 +651,19 @@ function BoardContent(): ReactElement {
           covered={settingsOpen}
           busy={ready.answers > 0 || view.kind === "markup"}
           layout={`phone ${Math.round(viewport.width)}x${Math.round(viewport.height)}`}
-          below={PHONE_BAR + insets.bottom}
+          below={phoneBar}
         >
-          {pageOf([styles.phoneContent, { paddingBottom: 96 + insets.bottom }], {
+          {pageOf([styles.phoneContent, { paddingBottom: phoneBar + 20 }], {
             below: 0,
             covered: insets.bottom,
           })}
         </StreetStack>
-        <Panel style={[styles.bottomBar, { paddingBottom: 8 + insets.bottom }]}>
-          {newChatKey}
-          {sendKey}
-        </Panel>
+        <View style={styles.bottomBar} onLayout={handleStripLayout}>
+          <Panel style={[styles.bottomBarKeys, { paddingBottom: 8 + insets.bottom }]}>
+            {newChatKey}
+            {sendKey}
+          </Panel>
+        </View>
         {overlays}
       </View>
     );
@@ -716,7 +723,7 @@ function BoardContent(): ReactElement {
 }
 
 const PAGE_SCROLL = "page";
-/** The keys that sit over the bottom of the phone's board. */
+/** The keys that sit over the bottom of the phone's board, on one line. */
 const PHONE_BAR = 76;
 const LOW_GAP = 6;
 const LOW_BOTTOM = 4;
@@ -830,8 +837,8 @@ function SendKey({
 }): ReactElement {
   const { t } = useTranslation();
   const lit = answers > 0;
-  return (
-    <View style={[styles.sendGroup, phone ? styles.sendGroupPhone : null]}>
+  const keys = (
+    <>
       {lit ? (
         <PressHighlight
           onPress={openReview}
@@ -862,8 +869,11 @@ function SendKey({
         testID="board-send"
         accessibilityLabel={t("board.sendLabel", { answers, count: chats })}
       />
-    </View>
+    </>
   );
+  // Straight in the phone's bar: a growing group around a growing key measures as wide as the bar,
+  // and Android then keeps room for a second line that is not there.
+  return phone ? keys : <View style={styles.sendGroup}>{keys}</View>;
 }
 
 function ClockReadout({ style }: { style?: StyleProp<ViewStyle> }): ReactElement {
@@ -1699,7 +1709,7 @@ const styles = StyleSheet.create((theme) => ({
   lowGap: {
     gap: LOW_GAP,
   },
-  // Wraps, so on a narrow phone with big text the clock does not run off the screen.
+  // Wraps, so on a narrow phone with big text the clock goes under the rest.
   topBar: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -1713,14 +1723,21 @@ const styles = StyleSheet.create((theme) => ({
     borderBottomColor: "#050506",
     boxShadow: "0 1px 0 rgba(255,255,255,0.05)",
   },
+  // Never narrower than its words: the row wraps before it squeezes them.
   topTitle: {
-    flex: 1,
+    flexGrow: 1,
+    flexShrink: 0,
+    maxWidth: "100%",
     color: BOARD.text,
     fontSize: 16,
     fontWeight: "700",
   },
   topClock: {
     alignSelf: "center",
+  },
+  topBarClock: {
+    alignSelf: "center",
+    marginLeft: "auto",
   },
   phoneContent: {
     gap: 12,
@@ -1732,6 +1749,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   sheetBar: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 10,
     paddingTop: 10,
     paddingHorizontal: 12,
@@ -1742,7 +1760,11 @@ const styles = StyleSheet.create((theme) => ({
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  // With big text SEND takes a line of its own instead of running off the screen.
+  bottomBarKeys: {
     flexDirection: "row",
+    flexWrap: "wrap",
     gap: 10,
     paddingTop: 10,
     paddingHorizontal: 12,
@@ -1773,9 +1795,12 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 14,
     paddingBottom: 10,
   },
+  // Grows only on a line of its own: beside SEND, SEND takes the room.
+  newChatPhone: {
+    flexGrow: 1,
+  },
   sendPhone: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 9999,
   },
   sendLow: {
     minWidth: 112,
@@ -1785,10 +1810,6 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "stretch",
     gap: 8,
-  },
-  sendGroupPhone: {
-    flex: 1,
-    minWidth: 0,
   },
   sendLegend: {
     justifyContent: "center",

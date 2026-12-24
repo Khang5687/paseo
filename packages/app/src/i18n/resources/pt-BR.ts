@@ -3662,6 +3662,8 @@ export const ptBR: TranslationResources = {
       skip: "Pular",
       skipLabel: "Pular {{commands}}",
       skipTitle: "Pular {{commands}}?",
+      skipItemTitle: "Pular esta tarefa?",
+      skipped: "{{commands}}: pulado",
       skipReason: "Motivo (opcional)",
       skipToast: "Pulado em todos os seus dispositivos · chat avisado",
       skipFailed: "Não foi possível pular",

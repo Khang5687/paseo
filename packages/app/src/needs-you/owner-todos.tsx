@@ -26,7 +26,7 @@ import { commandSteps, leadsWithOwnJob, todoSentence, type CommandStep } from ".
 import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
-import { StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
+import { SkippedCommands, StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
 
 const OlderChevron = withUnistyles(ChevronRight, (theme) => ({
   color: theme.colors.foregroundMuted,
@@ -110,7 +110,7 @@ export function OwnerTodoRowView({
   const steps = useMemo(() => commandSteps(row.todo.commands), [row.todo.commands]);
   const only = steps.length === 1 && !leadsWithOwnJob(row.todo.text, steps) ? steps[0] : null;
   const titled = only !== null && only.title.kind !== "unknown";
-  const sentence = todoSentence(row.todo.text, steps);
+  const sentence = todoSentence(row.todo, steps);
   const { serverId, workspaceId, agentId } = row;
 
   const handleOpen = useCallback(() => {
@@ -140,6 +140,7 @@ export function OwnerTodoRowView({
       {titled ? <StepTitle step={only} /> : <Text style={styles.itemText}>{sentence}</Text>}
       {only ? <StepMeta step={only} scope={scope} /> : null}
       {titled && sentence ? <Text style={styles.itemSmall}>{sentence}</Text> : null}
+      <SkippedCommands todo={row.todo} />
       {inChat ? null : (
         <Text style={styles.itemSmall} numberOfLines={1}>
           {row.todo.old
@@ -183,7 +184,7 @@ export function OwnerTodoRowView({
               leftIcon={SkipForward}
               disabled={skip.disabled}
               onPress={skip.toggle}
-              accessibilityLabel={t("needsYou.todos.skipLabel", { commands: skip.labels })}
+              accessibilityLabel={skip.label}
               aria-expanded={skip.open}
               style={todoButtonStyles.button}
               textStyle={todoButtonStyles.quietLabel}

@@ -3762,6 +3762,8 @@ export const ar: TranslationResources = {
       skip: "تخطٍّ",
       skipLabel: "تخطي {{commands}}",
       skipTitle: "تخطي {{commands}}؟",
+      skipItemTitle: "تخطي هذه المهمة؟",
+      skipped: "تم تخطي {{commands}}",
       skipReason: "السبب (اختياري)",
       skipToast: "تم التخطي على كل أجهزتك · أُبلغت المحادثة",
       skipFailed: "تعذّر التخطي",
