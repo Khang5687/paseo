@@ -748,7 +748,7 @@ export interface DaemonClientConfig {
   clientId: string;
   /**
    * Asked once per connection, when the daemon has admitted it. Frames that come before the returned
-   * promise settles are kept, then handled in order, one task each. Requests go out meanwhile.
+   * promise settles are kept, then handled in order, all in one task. Requests go out meanwhile.
    */
   holdDataUntil?: () => Promise<void> | null;
   /** Create one cache for the confirmed daemon identity, retained for this client lifetime. */
@@ -11195,17 +11195,17 @@ export class DaemonClientCore {
     if (!until) return;
     const held: unknown[] = [];
     this.heldFrames = held;
-    const handleNext = () => {
-      // The connection these came from is gone.
-      if (this.heldFrames !== held) return;
-      if (held.length === 0) {
-        this.heldFrames = null;
-        return;
+    // In one go, so the app draws once for all of them. A timer per frame waits for the phone's next
+    // picture each time, which made this data seconds late.
+    const handleHeld = () => {
+      // The loop ends early when the connection these came from is gone, also by one of them.
+      for (const data of held) {
+        if (this.heldFrames !== held) return;
+        this.receiveTransportMessage(data);
       }
-      setTimeout(handleNext, 0);
-      this.receiveTransportMessage(held.shift());
+      if (this.heldFrames === held) this.heldFrames = null;
     };
-    void until.then(handleNext);
+    void until.then(handleHeld);
   }
 
   private handleTransportMessage(data: unknown): void {
