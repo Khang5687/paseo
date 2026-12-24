@@ -2,6 +2,7 @@ import type { TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 
 export const vi: TranslationResources = {
   schedules: {
@@ -5510,12 +5511,8 @@ export const vi: TranslationResources = {
           title: "System prompt",
           hint: "Thêm system prompt cho mọi agent",
           sheetTitle: "Thêm vào system prompt",
-          accessibilityLabel: "Thêm vào system prompt",
           placeholder: "Luôn trả lời ngắn gọn.",
           edit: "Sửa",
-          reset: "Đặt lại",
-          save: "Lưu",
-          saving: "Đang lưu...",
         },
       },
       agents: {
@@ -6047,4 +6044,5 @@ export const vi: TranslationResources = {
   // Not translated yet: the MCP Server screen shows English.
   mcpServer: mcpServer.en,
   consequences: consequences.vi,
+  settingsHelp: settingsHelp.vi,
 };

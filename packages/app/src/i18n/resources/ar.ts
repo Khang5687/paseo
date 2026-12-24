@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 
 export const ar: TranslationResources = {
   schedules: {
@@ -5657,12 +5658,8 @@ export const ar: TranslationResources = {
           title: "موجه النظام",
           hint: "إضافة موجه النظام إلى كافة الوكلاء",
           sheetTitle: "إلحاق موجه النظام",
-          accessibilityLabel: "إلحاق موجه النظام",
           placeholder: "اجعل الردود موجزة دائمًا.",
           edit: "تحرير",
-          reset: "إعادة ضبط",
-          save: "حفظ",
-          saving: "جارٍ الحفظ...",
         },
       },
       agents: {
@@ -6190,4 +6187,5 @@ export const ar: TranslationResources = {
   },
   mcpServer: mcpServer.ar,
   consequences: consequences.ar,
+  settingsHelp: settingsHelp.ar,
 };

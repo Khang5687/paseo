@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 
 export const fr: TranslationResources = {
   schedules: {
@@ -5616,12 +5617,8 @@ export const fr: TranslationResources = {
           title: "Prompt système",
           hint: "Ajoute un prompt système à tous les agents",
           sheetTitle: "Ajouter un prompt système",
-          accessibilityLabel: "Ajouter un prompt système",
           placeholder: "Toujours répondre de façon concise.",
           edit: "Modifier",
-          reset: "Réinitialiser",
-          save: "Enregistrer",
-          saving: "Enregistrement…",
         },
       },
       agents: {
@@ -6156,4 +6153,5 @@ export const fr: TranslationResources = {
   },
   mcpServer: mcpServer.fr,
   consequences: consequences.fr,
+  settingsHelp: settingsHelp.fr,
 };

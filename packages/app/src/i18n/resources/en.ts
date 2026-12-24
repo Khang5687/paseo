@@ -1,6 +1,7 @@
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginGallery } from "./plugin-gallery";
+import { settingsHelp } from "./settings-help";
 
 export const en = {
   schedules: {
@@ -5596,12 +5597,8 @@ export const en = {
           title: "System prompt",
           hint: "Adds a system prompt to all agents",
           sheetTitle: "Append system prompt",
-          accessibilityLabel: "Append system prompt",
           placeholder: "Always keep replies concise.",
           edit: "Edit",
-          reset: "Reset",
-          save: "Save",
-          saving: "Saving...",
         },
       },
       agents: {
@@ -6131,6 +6128,7 @@ export const en = {
   },
   mcpServer: mcpServer.en,
   consequences: consequences.en,
+  settingsHelp: settingsHelp.en,
 } as const;
 
 type WidenStringLeaves<T> = {

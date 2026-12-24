@@ -21,10 +21,8 @@ import {
 } from "@getpaseo/protocol/terminal-profiles";
 import { AgentProfilesPage, type AgentProfilesBeforeLeaveGuard } from "@/agent-profiles";
 import { AgentSkillsSection } from "@/agent-skills";
-import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { PageLayout } from "@/components/page-layout";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { FormTextInput } from "@/components/ui/form-field";
 import { Alert as InlineAlert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { StatusBadge, type StatusBadgeVariant } from "@/components/ui/status-badge";
@@ -53,6 +51,7 @@ import { openProviderSettings } from "@/navigation/settings-navigation";
 import { HostUsageSection } from "@/usage";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 import { useSessionStore } from "@/stores/session-store";
+import { SettingsTextSheet, useSettingsTextSheet } from "@/settings-edits/text-sheet";
 import { settingsStyles } from "@/styles/settings";
 import type { HostProfile } from "@/types/host-connection";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -926,48 +925,16 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
   const { t } = useTranslation();
   const isConnected = useHostRuntimeIsConnected(serverId);
   const { config, patchConfig } = useDaemonConfig(serverId);
-  const persistedPrompt = config?.appendSystemPrompt ?? "";
-  const [draft, setDraft] = useState(persistedPrompt);
-  const [isEditing, setIsEditing] = useState(false);
-  const [isSaving, setIsSaving] = useState(false);
-  const header = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.orchestration.systemPrompt.sheetTitle") }),
-    [t],
+  const editKey = `system-prompt::${serverId}`;
+  const sheet = useSettingsTextSheet(editKey);
+
+  const handleSave = useCallback(
+    async (text: string) => {
+      const saved = await patchConfig({ appendSystemPrompt: text });
+      if (!saved) throw new Error(t("workspace.terminal.hostDisconnected"));
+    },
+    [patchConfig, t],
   );
-
-  useEffect(() => {
-    setDraft(persistedPrompt);
-  }, [persistedPrompt]);
-
-  const hasChanges = draft !== persistedPrompt;
-
-  const handleOpen = useCallback(() => {
-    setDraft(persistedPrompt);
-    setIsEditing(true);
-  }, [persistedPrompt]);
-
-  const handleClose = useCallback(() => {
-    if (isSaving) return;
-    setDraft(persistedPrompt);
-    setIsEditing(false);
-  }, [isSaving, persistedPrompt]);
-
-  const handleSave = useCallback(() => {
-    setIsSaving(true);
-    void patchConfig({ appendSystemPrompt: draft })
-      .then(() => {
-        setIsEditing(false);
-        return;
-      })
-      .catch((error) => {
-        console.error("[HostPage] Failed to save append system prompt", error);
-      })
-      .finally(() => setIsSaving(false));
-  }, [draft, patchConfig]);
-
-  const handleReset = useCallback(() => {
-    setDraft(persistedPrompt);
-  }, [persistedPrompt]);
 
   if (!isConnected) return null;
 
@@ -978,49 +945,21 @@ function AppendSystemPromptRow({ serverId }: { serverId: string }) {
         hint={t("settings.host.orchestration.systemPrompt.hint")}
         testID="host-page-append-system-prompt-card"
       >
-        <Button variant="outline" onPress={handleOpen} testID="host-page-append-system-prompt-edit">
+        <Button variant="outline" onPress={sheet.open} testID="host-page-append-system-prompt-edit">
           {t("settings.host.orchestration.systemPrompt.edit")}
         </Button>
       </SettingsRow>
 
-      {isEditing ? (
-        <AdaptiveModalSheet
-          header={header}
-          visible
-          onClose={handleClose}
-          testID="host-page-append-system-prompt-sheet"
-          desktopMaxWidth={560}
-        >
-          <FormTextInput
-            multiline
-            numberOfLines={4}
-            testID="host-page-append-system-prompt-input"
-            accessibilityLabel={t("settings.host.orchestration.systemPrompt.accessibilityLabel")}
-            initialValue={draft}
-            onChangeText={setDraft}
-            placeholder={t("settings.host.orchestration.systemPrompt.placeholder")}
-          />
-          <View style={styles.appendPromptActions}>
-            <Button
-              variant="ghost"
-              onPress={handleReset}
-              disabled={!hasChanges || isSaving}
-              testID="host-page-append-system-prompt-reset"
-            >
-              {t("settings.host.orchestration.systemPrompt.reset")}
-            </Button>
-            <Button
-              variant="default"
-              onPress={handleSave}
-              disabled={!hasChanges || isSaving}
-              testID="host-page-append-system-prompt-save"
-            >
-              {isSaving
-                ? t("settings.host.orchestration.systemPrompt.saving")
-                : t("settings.host.orchestration.systemPrompt.save")}
-            </Button>
-          </View>
-        </AdaptiveModalSheet>
+      {sheet.isOpen ? (
+        <SettingsTextSheet
+          editKey={editKey}
+          title={t("settings.host.orchestration.systemPrompt.sheetTitle")}
+          placeholder={t("settings.host.orchestration.systemPrompt.placeholder")}
+          savedText={config?.appendSystemPrompt ?? ""}
+          onSave={handleSave}
+          onClose={sheet.close}
+          testID="host-page-append-system-prompt"
+        />
       ) : null}
     </>
   );
@@ -1443,11 +1382,6 @@ const styles = StyleSheet.create((theme) => ({
   },
   connectionError: {
     marginBottom: theme.spacing[6],
-  },
-  appendPromptActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
   },
   emptyCard: {
     padding: theme.spacing[4],

@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 
 export const ptBR: TranslationResources = {
   schedules: {
@@ -5498,12 +5499,8 @@ export const ptBR: TranslationResources = {
           title: "Prompt do sistema",
           hint: "Adiciona um prompt do sistema a todos os agentes",
           sheetTitle: "Acrescentar prompt do sistema",
-          accessibilityLabel: "Acrescentar prompt do sistema",
           placeholder: "Mantenha as respostas sempre concisas.",
           edit: "Editar",
-          reset: "Redefinir",
-          save: "Salvar",
-          saving: "Salvando...",
         },
       },
       agents: {
@@ -6026,4 +6023,5 @@ export const ptBR: TranslationResources = {
   },
   mcpServer: mcpServer["pt-BR"],
   consequences: consequences.ptBR,
+  settingsHelp: settingsHelp.ptBR,
 };

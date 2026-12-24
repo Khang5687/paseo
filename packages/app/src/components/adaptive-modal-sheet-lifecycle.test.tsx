@@ -25,8 +25,15 @@ const sheetHarness = vi.hoisted(() => {
   const events: Array<"present" | "dismiss"> = [];
   let latestOnChange: ((index: number) => void) | undefined;
   let latestOnDismiss: (() => void) | undefined;
+  let latestCanDragAway: boolean | undefined;
 
   return {
+    setCanDragAway(next: boolean | undefined) {
+      latestCanDragAway = next;
+    },
+    get canDragAway() {
+      return latestCanDragAway;
+    },
     putPortal(next: React.ReactNode) {
       portalNode = next;
       for (const listener of listeners) listener();
@@ -110,8 +117,12 @@ vi.mock("@gorhom/bottom-sheet", async () => {
           children,
           onChange,
           onDismiss,
+          enablePanDownToClose,
+          backdropComponent: Backdrop,
         }: {
           children?: React.ReactNode;
+          enablePanDownToClose?: boolean;
+          backdropComponent?: React.ComponentType;
           onChange?: (index: number) => void;
           onDismiss?: () => void;
         },
@@ -119,6 +130,7 @@ vi.mock("@gorhom/bottom-sheet", async () => {
       ) => {
         const [presented, setPresented] = useState(false);
         sheetHarness.setCallbacks(onChange, onDismiss);
+        sheetHarness.setCanDragAway(enablePanDownToClose);
         React.useEffect(() => {
           sheetHarness.recordMount();
           return () => sheetHarness.recordUnmount();
@@ -143,7 +155,12 @@ vi.mock("@gorhom/bottom-sheet", async () => {
           }),
           [],
         );
-        return presented ? <Portal>{children}</Portal> : null;
+        return presented ? (
+          <Portal>
+            {Backdrop ? <Backdrop /> : null}
+            {children}
+          </Portal>
+        ) : null;
       },
     ),
     useBottomSheetInternal: () => ({
@@ -153,7 +170,7 @@ vi.mock("@gorhom/bottom-sheet", async () => {
       animatedPosition: shared(0),
       enableDynamicSizing: true,
     }),
-    useBottomSheetModal: () => ({ dismiss: noop }),
+    useBottomSheetModal: () => ({ dismiss: () => sheetHarness.recordEvent("dismiss") }),
     useBottomSheet: () => ({ close: noop }),
   };
 });
@@ -304,5 +321,47 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
     expect(onClose).toHaveBeenCalledTimes(2);
     expect(onDismiss).toHaveBeenCalledTimes(3);
     expect(sheetHarness.stats.unmounts).toBe(3);
+  });
+
+  it("stays up while closing it has to be asked for first", () => {
+    const onClose = vi.fn();
+    const render = (dismissible: true | "ask") =>
+      act(() =>
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SafeAreaProvider initialMetrics={SAFE_AREA}>
+              <CoreRegistriesProvider>
+                <AdaptiveModalSheet
+                  visible
+                  onClose={onClose}
+                  dismissible={dismissible}
+                  contextBridge={null}
+                >
+                  <Text>Body</Text>
+                </AdaptiveModalSheet>
+                <PortalProbe />
+              </CoreRegistriesProvider>
+            </SafeAreaProvider>
+          </I18nextProvider>,
+        ),
+      );
+    const pressBackdrop = () =>
+      act(() =>
+        container
+          .querySelector<HTMLElement>(`[aria-label="${i18n.t("common.bottomSheetBackdrop")}"]`)
+          ?.click(),
+      );
+
+    render("ask");
+    act(() => sheetHarness.emitChange(0));
+    pressBackdrop();
+    expect(sheetHarness.canDragAway).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sheetHarness.stats.events).toEqual(["present"]);
+
+    render(true);
+    pressBackdrop();
+    expect(sheetHarness.canDragAway).toBe(true);
+    expect(sheetHarness.stats.events).toEqual(["present", "dismiss"]);
   });
 });
