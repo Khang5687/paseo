@@ -39,11 +39,13 @@ export function createNativeSplashController(
     hold() {
       if (hidden) return () => undefined;
       holds += 1;
+      (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`hold-${holds}`);
       let released = false;
       return () => {
         if (released) return;
         released = true;
         holds -= 1;
+        (globalThis as { __stamp?: (name: string) => void }).__stamp?.(`release-${holds}`);
         if (holds > 0 || hidden || checkScheduled) return;
         checkScheduled = true;
         port.afterNextFrame(hideIfReleased);
