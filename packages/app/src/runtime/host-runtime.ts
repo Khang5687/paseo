@@ -68,7 +68,7 @@ import {
 import { resolveAppVersion } from "@/utils/app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import { getAppDeviceKeyStore, type AppDeviceKeyStore } from "@/devices/device-key-store";
-import { whenSavedScreenShown } from "@/native-splash";
+import { untilSavedScreenShown } from "@/native-splash";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import {
   HostConfirmations,
@@ -842,6 +842,7 @@ export function buildRuntimeClientConfig(input: {
     frameCodecs: createAppFrameCodecs(),
     trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
     logger: createHostLogger(() => host.serverId),
+    holdDataUntil: untilSavedScreenShown,
     providerSnapshots: "wire",
     createPluginClientBundleStore: createHostPluginClientBundleStore,
     ...(isLocalIpcConnection(connection)
@@ -858,32 +859,6 @@ export function buildRuntimeClientConfig(input: {
     base,
     getConnectedOrigin: input.getConnectedOrigin,
   });
-}
-
-/**
- * The key answers a host's greeting, and the host's data comes right after. At an app start it waits
- * for the saved chat, which would otherwise be built between two parts of that data.
- */
-function afterSavedScreen(store: DeviceKeyStore): DeviceKeyStore {
-  const { perDaemon } = store;
-  return {
-    ...store,
-    getOrCreateKeypair: async (serverId) => {
-      await whenSavedScreenShown();
-      return store.getOrCreateKeypair(serverId);
-    },
-    ...(perDaemon
-      ? {
-          perDaemon: {
-            ...perDaemon,
-            getKeypair: async (serverId: string) => {
-              await whenSavedScreenShown();
-              return perDaemon.getKeypair(serverId);
-            },
-          },
-        }
-      : null),
-  };
 }
 
 function createDefaultDeps(
@@ -917,7 +892,7 @@ function createDefaultDeps(
           runtimeGeneration,
           capabilities: appCapabilities,
           getConnectedOrigin,
-          getDeviceKeyStore: () => afterSavedScreen(deviceKeys),
+          getDeviceKeyStore: () => deviceKeys,
           enrollNewKey,
         }),
       ),
@@ -953,13 +928,11 @@ function createDefaultDeps(
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(signal ? { signal } : {}),
           capabilities: appCapabilities,
+          holdDataUntil: untilSavedScreenShown,
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
         },
-        {
-          ...defaultDaemonConnectionDependencies,
-          getDeviceKeyStore: () => afterSavedScreen(deviceKeys),
-        },
+        { ...defaultDaemonConnectionDependencies, getDeviceKeyStore: () => deviceKeys },
       );
     },
     getClientId: () => getOrCreateClientId(),
