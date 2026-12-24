@@ -118,7 +118,53 @@ function machine() {
   }
   return used;
 }
+/** Processor time inside the phone, in ms: by program, besides the app's own threads. */
+function phonePrograms() {
+  const used = {};
+  for (const line of shell("cat /proc/[0-9]*/stat 2>/dev/null || true").split("\n")) {
+    const match = /^\d+ \((.*)\) (.*)$/.exec(line);
+    if (!match) continue;
+    const fields = match[2].split(" ");
+    used[match[1]] = (used[match[1]] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
+  }
+  return used;
+}
+/** Processor time of each thread of the emulator, in ms: its cores, its drawing. */
+function emulatorThreads() {
+  const used = {};
+  for (const pid of readdirSync("/proc").filter((name) => /^\d+$/.test(name))) {
+    try {
+      if (!readFileSync(`/proc/${pid}/comm`, "utf8").startsWith("qemu-system")) continue;
+      for (const thread of readdirSync(`/proc/${pid}/task`)) {
+        const line = readFileSync(`/proc/${pid}/task/${thread}/stat`, "utf8");
+        const match = /^\d+ \((.*)\) (.*)$/s.exec(line);
+        const fields = match[2].split(" ");
+        used[match[1]] = (used[match[1]] ?? 0) + (Number(fields[11]) + Number(fields[12])) * 10;
+      }
+    } catch {
+      // it ended meanwhile
+    }
+  }
+  return used;
+}
+const usedSince = (before, after) =>
+  Object.fromEntries(
+    Object.entries(after)
+      .map(([name, ms]) => [name, ms - (before[name] ?? 0)])
+      .filter(([, ms]) => ms >= 20)
+      .sort((a, b) => b[1] - a[1]),
+  );
+/** The same work every time: how long this machine takes for it now, in ms. */
+function yardstick() {
+  const start = performance.now();
+  let sum = 0;
+  for (let n = 0; n < 2e7; n += 1) sum = (sum + n * 7) % 1000003;
+  return Math.round((performance.now() - start) * 10) / 10 + (sum < 0 ? 1 : 0);
+}
 async function measured(variant, part, args) {
+  const yard = [yardstick()];
+  const phoneBefore = phonePrograms();
+  const emulatorBefore = emulatorThreads();
   const machineBefore = machine();
   const before = threads();
   const sample = await ask("measure", args);
@@ -134,7 +180,10 @@ async function measured(variant, part, args) {
       .map(([name, ms]) => [name, ms - (machineBefore[name] ?? 0)])
       .filter(([name, ms]) => ms >= 30 || name === "steal"),
   );
-  record(variant, part, { ...sample, cpu, host });
+  const emulator = usedSince(emulatorBefore, emulatorThreads());
+  const inPhone = usedSince(phoneBefore, phonePrograms());
+  yard.push(yardstick());
+  record(variant, part, { ...sample, cpu, host, emulator, phone: inPhone, yard });
   return sample;
 }
 async function attempt(variant, part, run) {
@@ -960,6 +1009,23 @@ async function session(variant, count) {
     await sleep(6000);
     // "built": only once what is kept ready is there, many times.
     const isBuilt = process.env.LABEL.includes("built");
+    if (count) {
+      // Where the thread's time goes in a tap back: three taps in one profile.
+      await sampled(variant, "whenback", async () => {
+        for (let time = 0; time < 3; time += 1) {
+          await ask("go", { serverId, workspaceId: big.workspaceId });
+          await sleep(3600);
+          await ask("press", { testID: "menu-button" });
+          await sleep(700);
+          await ask("measure", {
+            ...opening(back.workspaceId),
+            until: deck(back.workspaceId),
+            count: false,
+          });
+          await sleep(3500);
+        }
+      });
+    }
     for (let delay = isBuilt ? 3200 : 0; delay <= 4000; delay += 400)
       for (let time = 0; time < (isBuilt ? 5 : 2); time += 1)
         await attempt(variant, `when-${delay}`, async () => {

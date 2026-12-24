@@ -19,12 +19,17 @@ const hook = {
     global.__mark?.("commit");
     if (counting) {
       const { renders } = counting;
+      const causesBefore = { ...counting.causes };
       count(root.current, false, "");
       const { actualDuration } = root.current;
       counting.timeline.push([
         Math.round(lastCommit - counting.start),
         Math.round(actualDuration ?? 0),
         counting.renders - renders,
+        // What started this screen update, at most four causes.
+        Object.keys(counting.causes)
+          .filter((cause) => counting.causes[cause] !== causesBefore[cause])
+          .slice(0, 4),
       ]);
     }
     if (armed) check(root);
