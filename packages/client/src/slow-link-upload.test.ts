@@ -153,7 +153,7 @@ class SlowUplink extends EventEmitter {
       if (part?.opcode === FileTransferOpcode.FileChunk) {
         this.arrivedFileBytes += part.payload.byteLength;
       }
-      if (part?.opcode === FileTransferOpcode.FileEnd) {
+      if (part?.opcode === FileTransferOpcode.FileEnd && !this.hangs) {
         const file = {
           type: "uploaded_file",
           id: "upload",
@@ -281,6 +281,41 @@ test("rule: a file arrives whole over a slow link, from a computer and from a ph
 
       expect(uplink.closes).toEqual([]);
       expect(answers).toEqual([sizeKib * KIB]);
+      expect(client.isUploading).toBe(false);
+      await client.close();
+    }),
+    { numRuns: 50 },
+  );
+});
+
+test("rule: a file upload that fails is over, so the app may change its route again", async () => {
+  useSlowLinkClock();
+  const anyEnd = recordOf({
+    linkLost: boolean(),
+    afterSeconds: integer({ min: 0, max: 200 }),
+  });
+  await assertProperty(
+    asyncProperty(anyLink, anySizeKib, anyEnd, async (link, sizeKib, end) => {
+      const { client, uplink } = await connectOver(link);
+      uplink.hangs = true;
+      const bytes = new Uint8Array(sizeKib * KIB);
+      const outcomes: string[] = [];
+      void client.uploadFile({ fileName: "photo.jpg", mimeType: "image/jpeg", bytes }).then(
+        () => outcomes.push("sent"),
+        () => outcomes.push("failed"),
+      );
+      expect(client.isUploading).toBe(true);
+
+      if (end.linkLost) {
+        await vi.advanceTimersByTimeAsync(end.afterSeconds * 1000);
+        uplink.close(1006, "lost");
+        uplink.emit("close", 1006, "");
+      }
+      await letThrough(uplink, sizeKib, { at: 0, seconds: 0 });
+      // The daemon has 60 seconds from the last piece to answer.
+      await vi.advanceTimersByTimeAsync(70_000);
+
+      expect(outcomes).toEqual(["failed"]);
       expect(client.isUploading).toBe(false);
       await client.close();
     }),
