@@ -1,0 +1,14 @@
+{
+  "pr": 577,
+  "title": "feat(app): read an archived chat without unarchiving it",
+  "tests": [
+    "packages/app/src/archived-chat/read-archived-chat.browser.test.tsx",
+    "packages/app/src/components/sidebar/workspaces/internal/switch-regression.browser.test.tsx",
+    "packages/app/src/screens/workspace/gate/workspace-gate.browser.test.tsx",
+    "packages/app/src/screens/workspace/workspace-route-state.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/read-archived-chat.spec.ts",
+    "packages/app/e2e/browser/worktree-restore.spec.ts"
+  ]
+}
