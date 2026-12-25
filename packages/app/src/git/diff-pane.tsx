@@ -1989,7 +1989,7 @@ export function ChangesSurface({
   const diffContent: ReactElement = (
     <View style={styles.diffContainer}>
       <DiffBodyContent
-        active={isActive || opensNext}
+        active={isActive}
         isStatusLoading={isStatusLoading}
         statusErrorMessage={statusErrorMessage}
         notGit={notGit}
