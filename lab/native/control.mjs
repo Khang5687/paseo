@@ -1195,6 +1195,30 @@ async function session(variant, count) {
     });
     return;
   }
+  // "picdark": pictures of Changes, light and dark, at rest and moved sideways.
+  if (process.env.LABEL.includes("picdark")) {
+    const shot = (name) =>
+      writeFileSync(`${out}/${variant}-${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+    shell("settings put global sysui_demo_allowed 1");
+    for (const night of ["no", "yes"])
+      await attempt(variant, `changes-${night}`, async () => {
+        shell(`cmd uimode night ${night}`);
+        await launch();
+        await sleep(6000);
+        await ask("go", { serverId, workspaceId: big.workspaceId });
+        await sleep(4000);
+        await ask("go", { serverId, workspaceId: opened.at(-1) });
+        await sleep(4000);
+        await ask("press", { testID: "workspace-explorer-toggle" });
+        await sleep(5000);
+        shot(`changes-night-${night}`);
+        shell("input swipe 400 700 150 700 400");
+        await sleep(1500);
+        shot(`changes-night-${night}-sideways`);
+      });
+    shell("cmd uimode night no");
+    return;
+  }
   // "stillmem": what a still of the last screen costs in memory: kept away, and on the screen over the real chat.
   if (process.env.LABEL.includes("stillmem")) {
     const look = async (what, part, time) => {
