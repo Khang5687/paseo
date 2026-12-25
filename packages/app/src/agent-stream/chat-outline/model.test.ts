@@ -539,6 +539,20 @@ describe("the kept prompt index", () => {
     expect(index.getState()).toEqual({ status: "idle", prompts: [] });
   });
 
+  it("refuses an answer about another history", async () => {
+    const index = new PromptIndex(async () => ({
+      requestId: "r",
+      agentId: "a",
+      epoch: "older",
+      prompts: [prompt(7)],
+      error: null,
+    }));
+    index.follow({ epoch: "e", rewindSeq: null });
+    index.need([]);
+    await settled(index);
+    expect(index.getState().prompts).toEqual([]);
+  });
+
   it("keeps what it had when a refresh fails, and can ask again", async () => {
     let isDown = false;
     const index = new PromptIndex(async () => {

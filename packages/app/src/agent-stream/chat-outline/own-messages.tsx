@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useState, type RefObject } from "react";
 import { useTranslation } from "react-i18next";
 import { Keyboard, Text, View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -11,7 +11,6 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { hasTouchPrimaryPointer } from "@/hooks/pointer-capabilities";
 import { resolveContentMaxWidth, useSettings } from "@/hooks/use-settings";
-import { useStableEvent } from "@/hooks/use-stable-event";
 import { useHostFeature } from "@/runtime/host-features";
 import { SPACING, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -24,19 +23,17 @@ import { CHAT_OUTLINE_GUTTER_INSET, CHAT_OUTLINE_MIN_PANEL_WIDTH } from "./geome
 import { OutlineHandle } from "./handle";
 import { OutlineLines } from "./lines";
 import { MessageList } from "./message-list";
-import { findCurrentMessage } from "./messages";
 import type { ActivePromptSource } from "./model";
 import { subscribeOwnMessagesRequests, takeOwnMessagesRequest } from "./request";
 import { placeScrubTrack } from "./scrub";
 import { useAwake } from "./use-awake";
 import { useOwnMessages, type OwnMessages as Messages } from "./use-own-messages";
+import { useWayBack } from "./use-way-back";
 
 /** Fewer than this are found faster by scrolling. */
 const MIN_MESSAGES_FOR_HANDLE = 5;
 /** The arrow to the end, and the space over it. */
 const ARROW_CLEARANCE = FLOATING_CONTROL_SIZE + SPACING[2];
-/** A jump can touch the end for a moment while its rows get their height. */
-const AT_END_MS = 600;
 
 const ThemedUndo = withUnistyles(Undo);
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -243,58 +240,6 @@ function SupportedOwnMessages({
       ) : null}
     </View>
   );
-}
-
-/**
- * The way back after a jump. From the end of the chat that is the arrow, which shows by then. From
- * anywhere else the first place is kept through a run of jumps, until it is used or the reader
- * reaches the end.
- */
-function useWayBack(input: {
-  messages: Messages;
-  reading: ActivePromptSource;
-  nearBottom: NearBottom;
-  viewportRef: RefObject<StreamViewportHandle | null>;
-  onJump: (seq: number) => void;
-  onCancelJump: () => void;
-}) {
-  const { messages, reading, nearBottom, viewportRef, onJump, onCancelJump } = input;
-  const [hasBack, setHasBack] = useState(false);
-  const goRef = useRef<(() => void) | null>(null);
-  const forget = useCallback(() => {
-    goRef.current = null;
-    setHasBack(false);
-  }, []);
-  useEffect(() => {
-    if (!hasBack) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const unsubscribe = nearBottom.subscribe(() => {
-      clearTimeout(timer);
-      if (nearBottom.get()) timer = setTimeout(forget, AT_END_MS);
-    });
-    return () => {
-      unsubscribe();
-      clearTimeout(timer);
-    };
-  }, [forget, hasBack, nearBottom]);
-
-  const remember = useStableEvent(() => {
-    if (goRef.current || nearBottom.get()) return;
-    const returnToPlace = viewportRef.current?.rememberPlace?.() ?? null;
-    const seq = messages.all[findCurrentMessage(messages.all, reading.getActiveSeq())]?.seq;
-    if (!returnToPlace && seq === undefined) return;
-    goRef.current = () => {
-      if (!returnToPlace?.() && seq !== undefined) onJump(seq);
-    };
-    setHasBack(true);
-  });
-  const goBack = useCallback(() => {
-    const go = goRef.current;
-    forget();
-    onCancelJump();
-    go?.();
-  }, [forget, onCancelJump]);
-  return { hasBack, remember, goBack };
 }
 
 function BackPill({

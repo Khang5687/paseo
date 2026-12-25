@@ -3,9 +3,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useNearBottom } from "../near-bottom";
 import type { StreamViewportHandle } from "../strategy";
+import { createActivePromptPublisher } from "./model";
 import { useChatOutline } from "./use-chat-outline";
 import { useOwnMessages, type OwnMessagesInput } from "./use-own-messages";
+import { useWayBack } from "./use-way-back";
 
 const runtime = vi.hoisted(() => ({
   listAgentTimelinePrompts: vi.fn(),
@@ -63,6 +66,107 @@ describe("useOwnMessages", () => {
     await act(async () => rerender(input("no")));
     await act(async () => rerender(input("now")));
     expect(asked()).toBe(3);
+  });
+});
+
+describe("useWayBack", () => {
+  /** A chat with a message at every tenth row, read at row 80. */
+  function openChat(rememberPlace?: () => () => boolean) {
+    const calls: string[] = [];
+    const reading = createActivePromptPublisher();
+    reading.publish(80);
+    const all = [10, 20, 80, 90].map((seq) => ({
+      seq,
+      number: null,
+      text: `message ${seq}`,
+      at: 0,
+      fromScript: false,
+    }));
+    const messages = { all, own: all, status: "ready" as const, retry: () => {} };
+    const viewportRef = {
+      current: { rememberPlace } as Partial<StreamViewportHandle> as StreamViewportHandle,
+    };
+    const { result } = renderHook(() => {
+      const nearBottom = useNearBottom("agent-1");
+      const back = useWayBack({
+        messages,
+        reading,
+        nearBottom,
+        viewportRef,
+        onJump: (seq) => calls.push(`jump ${seq}`),
+        onCancelJump: () => calls.push("cancel"),
+      });
+      return { ...back, nearBottom };
+    });
+    const jumpTo = (seq: number) =>
+      act(() => {
+        result.current.remember();
+        result.current.nearBottom.set(false);
+        reading.publish(seq);
+      });
+    act(() => result.current.nearBottom.set(false));
+    return { result, calls, jumpTo };
+  }
+
+  it("goes to the first place after a run of jumps, by the row or by its message", () => {
+    const places: string[] = [];
+    let left = 0;
+    const phone = openChat(() => {
+      left += 1;
+      const place = `place ${left}`;
+      return () => places.push(place) > 0;
+    });
+    phone.jumpTo(20);
+    phone.jumpTo(10);
+    expect(phone.result.current.hasBack).toBe(true);
+    act(() => phone.result.current.goBack());
+    expect(places).toEqual(["place 1"]);
+    expect(phone.result.current.hasBack).toBe(false);
+
+    const web = openChat();
+    web.jumpTo(20);
+    web.jumpTo(10);
+    act(() => web.result.current.goBack());
+    expect(web.calls).toEqual(["cancel", "jump 80"]);
+
+    // The row the reader left is gone.
+    const pruned = openChat(() => () => false);
+    pruned.jumpTo(20);
+    act(() => pruned.result.current.goBack());
+    expect(pruned.calls).toEqual(["cancel", "jump 80"]);
+  });
+
+  it("gives up a jump whose message still loads before it moves the list", () => {
+    const calls: string[] = [];
+    const chat = openChat(() => () => calls.push("moved", ...chat.calls) > 0);
+    chat.jumpTo(10);
+    act(() => chat.result.current.goBack());
+    expect(calls).toEqual(["moved", "cancel"]);
+  });
+
+  it("is not offered from the end, and leaves when the reader stays there", () => {
+    vi.useFakeTimers();
+    try {
+      const chat = openChat();
+      const reachEnd = (isAtEnd: boolean) => act(() => chat.result.current.nearBottom.set(isAtEnd));
+      reachEnd(true);
+      chat.jumpTo(10);
+      expect(chat.result.current.hasBack).toBe(false);
+
+      chat.jumpTo(20);
+      expect(chat.result.current.hasBack).toBe(true);
+      // Rows still getting their height touch the end for a moment.
+      reachEnd(true);
+      act(() => vi.advanceTimersByTime(100));
+      reachEnd(false);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(chat.result.current.hasBack).toBe(true);
+      reachEnd(true);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(chat.result.current.hasBack).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
