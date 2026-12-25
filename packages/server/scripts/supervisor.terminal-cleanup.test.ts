@@ -3,6 +3,14 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  oneof,
+  record,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 // A real supervisor with scripted workers. Each worker generation logs what it sees to an
@@ -97,6 +105,54 @@ function scriptedWorker(firstIntent: string, secondIntent = "") {
 }
 
 const stopKeeping = `process.send({ type: "paseo:shutdown", reason: "test", keepTerminals: true });`;
+
+/** How one daemon ends: the first two before it was ready. */
+const beforeReady = constantFrom("fails to start", "is stopped too early");
+const oneRestart = constantFrom("crashes", "restarts and keeps", "restarts and closes");
+const lastEnd = constantFrom("stops and keeps", "stops and closes");
+
+/** The worker of a run whose daemons end as `ends` says, one after the other. */
+function workerEnding(ends: readonly string[]) {
+  return `
+    const end = ${JSON.stringify(ends)}[generation - 1];
+    process.on("message", (message) => {
+      if (message.type === "paseo:graceful-shutdown") process.exit(0);
+    });
+    const ask = (type, keepTerminals) => process.send({ type, reason: "test", keepTerminals });
+    if (end === "fails to start") process.exit(1);
+    if (end === "is stopped too early") process.kill(process.ppid, "SIGTERM");
+    else process.send({ type: "paseo:ready", listen: "e" + generation, serverId: "srv" }, () => {
+      if (end === "crashes") process.exit(1);
+      if (end === "restarts and keeps") ask("paseo:restart", true);
+      if (end === "restarts and closes") ask("paseo:restart", false);
+      if (end === "stops and keeps") ask("paseo:shutdown", true);
+      if (end === "stops and closes") ask("paseo:shutdown", false);
+    });
+  `;
+}
+
+test("rule: open terminals close only when a daemon that ran is told to close them", async () => {
+  const life = record({
+    // One crash at most: a second one soon after makes the supervisor give up.
+    restarts: array(oneRestart, { maxLength: 2 }).filter(
+      (ends) => ends.filter((end) => end === "crashes").length < 2,
+    ),
+    last: oneof(beforeReady, lastEnd),
+  });
+  await assertProperty(
+    asyncProperty(life, async ({ restarts, last }) => {
+      const ends = [...restarts, last];
+      const result = await runSupervisorWith(workerEnding(ends), 20_000);
+      const told = ends.filter((end) => end.endsWith("and closes")).length;
+      const ranBefore = restarts.length > 0;
+      const stoppedEarly = last === "is stopped too early" && ranBefore ? 1 : 0;
+      const closed = result.events.filter((event) => event === "cleanup").length;
+      expect(closed, result.output).toBe(told + stoppedEarly);
+      expect(result.events.filter((event) => event !== "cleanup")).toHaveLength(ends.length);
+    }),
+    { numRuns: 6, interruptAfterTimeLimit: 90_000 },
+  );
+}, 60_000);
 
 describe("supervisor terminal cleanup", () => {
   test("a keep restart passes keepTerminals and never cleans up", async () => {

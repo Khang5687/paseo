@@ -1,5 +1,6 @@
 import { setImmediate as waitForCommandContinuations } from "node:timers/promises";
 import { Command } from "commander";
+import { assert as assertProperty, asyncProperty, constantFrom, integer, record } from "fast-check";
 import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
@@ -95,6 +96,52 @@ const actions = [
 ];
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+/** Confirms every answer at once, so a command that does send one ends too. */
+class ConfirmingClient extends PermissionClient {
+  override async respondToPermissionAndWait(
+    ...answer: Parameters<PermissionClient["respondToPermission"]>
+  ): Promise<void> {
+    await this.respondToPermission(...answer);
+  }
+}
+
+/** What `permit allow` or `permit deny` answers from the shell of an agent, and what it sent. */
+async function runInShell(input: {
+  action: (typeof actions)[number];
+  shell: string;
+  agent: string;
+  request: string;
+}) {
+  vi.stubEnv("PASEO_AGENT_ID", input.shell);
+  const client = new ConfirmingClient();
+  const all = input.request === "all";
+  const command = input.action.create(async () => client)(
+    input.agent,
+    all ? undefined : input.request,
+    { ...options, ...(all ? { all } : {}) },
+    new Command(),
+  );
+  const code = await command.then(
+    () => "answered",
+    (error: { code: string }) => error.code,
+  );
+  return { code, sent: client.responses.size };
+}
+
+it("rule: the shell of the agent that asked sends no answer, however it names the agent or the request", async () => {
+  const ask = record({
+    action: constantFrom(...actions),
+    shell: constantFrom(agentId, ` ${agentId} `),
+    agent: integer({ min: 4, max: agentId.length }).map((length) => agentId.slice(0, length)),
+    request: constantFrom("all", requests[0].id, requests[1].id, requests[1].id.slice(0, 12)),
+  });
+  await assertProperty(
+    asyncProperty(ask, async (input) => {
+      expect(await runInShell(input)).toEqual({ code: "OWN_REQUEST", sent: 0 });
+    }),
+  );
 });
 
 for (const action of actions) {

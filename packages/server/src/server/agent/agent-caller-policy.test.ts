@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -697,6 +707,43 @@ describe("agent MCP caller authorization policy", () => {
 
     await h.catalogFor(other.id).executeTool("respond_to_permission", answer(asker.id, "allow"));
     expect(session.responded).toHaveLength(1);
+  });
+
+  it("rule: an agent never answers its own prompt, however it names itself or words the answer", async () => {
+    const h = await createHarness();
+    const asker = await h.spawn("claude", { modeId: "default" });
+    const other = await h.spawn("claude", { modeId: "default" });
+    const session = h.clients.claude.sessions[0]!;
+    const answers = record({
+      nameLength: integer({ min: 8, max: asker.id.length }),
+      response: oneof(
+        constantFrom({ behavior: "allow" as const }, { behavior: "deny" as const }),
+        record({ behavior: constantFrom("deny" as const), message: string() }),
+        record({ behavior: constantFrom("allow" as const), selectedActionId: string() }),
+      ),
+    });
+    let prompts = 0;
+    await assertProperty(
+      asyncProperty(array(answers, { minLength: 1, maxLength: 3 }), async (tries) => {
+        prompts += 1;
+        const requestId = `perm-${prompts}`;
+        const before = session.responded.length;
+        session.requestPermission(requestId);
+        await h.agentManager.flush();
+        for (const { nameLength, response } of tries) {
+          const args = { agentId: asker.id.slice(0, nameLength), requestId, response };
+          const own = h.catalogFor(asker.id).executeTool("respond_to_permission", args);
+          await expect(own).rejects.toThrow("An agent cannot answer its own request");
+        }
+        expect(session.responded).toHaveLength(before);
+        await h.catalogFor(other.id).executeTool("respond_to_permission", {
+          agentId: asker.id,
+          requestId,
+          response: { behavior: "allow" },
+        });
+        expect(session.responded).toHaveLength(before + 1);
+      }),
+    );
   });
 
   // Fork: upstream lets an agent see and answer its descendants' prompts only.
