@@ -1,4 +1,4 @@
-import { Canvas, Group, Picture, type SkPicture } from "@shopify/react-native-skia";
+import { SkiaPictureView, type SkPicture } from "@shopify/react-native-skia";
 import {
   useCallback,
   useEffect,
@@ -547,9 +547,7 @@ function NativeCanvasFileHeader({
   if (headerHeight === 0) return null;
   return (
     <Animated.View style={[style, stickyStyle]}>
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Picture picture={picture} />
-      </Canvas>
+      <StillPicture picture={picture} />
       <DocumentFileHeader
         file={file}
         selectedPath={selectedPath}
@@ -774,9 +772,7 @@ function NativeCanvasSlabView({
   const splitClipWidth = columnWidth - file.gutterWidth - CODE_LEFT_PADDING;
   return (
     <View pointerEvents="none" style={style} testID={`git-diff-canvas-${slab.key}`}>
-      <Canvas style={StyleSheet.absoluteFill}>
-        <Picture picture={pictures.fixed} />
-      </Canvas>
+      <StillPicture picture={pictures.fixed} />
       <NativeSlabCode
         picture={pictures.content.unified}
         path={slab.path}
@@ -808,10 +804,23 @@ function NativeCanvasSlabView({
           />
         </>
       ) : null}
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Picture picture={pictures.gutter} />
-      </Canvas>
+      <StillPicture picture={pictures.gutter} />
     </View>
+  );
+}
+
+// What a Canvas asks for by default.
+const STILL_VIEW = { colorSpace: "p3" };
+
+/** A drawing that never moves. A Canvas would keep a list of drawing commands for it as well. */
+function StillPicture({ picture }: { picture: SkPicture }) {
+  return (
+    <SkiaPictureView
+      {...STILL_VIEW}
+      pointerEvents="none"
+      style={StyleSheet.absoluteFill}
+      picture={picture}
+    />
   );
 }
 
@@ -832,11 +841,7 @@ function NativeSlabCode({
   clipWidth: number;
   height: number;
 }) {
-  const pictureTransform = useDerivedValue(() => [
-    {
-      translateX: -clipX - (wrapLines ? 0 : horizontalOffsetForPath(horizontalOffsets.value, path)),
-    },
-  ]);
+  void [wrapLines, horizontalOffsets, path];
   const clipStyle = useMemo<ViewStyle>(
     () => ({
       position: "absolute",
@@ -851,11 +856,7 @@ function NativeSlabCode({
   if (clipWidth <= 0 || height <= 0) return null;
   return (
     <View pointerEvents="none" style={clipStyle}>
-      <Canvas pointerEvents="none" style={StyleSheet.absoluteFill}>
-        <Group transform={pictureTransform}>
-          <Picture picture={picture} />
-        </Group>
-      </Canvas>
+      <StillPicture picture={picture} />
     </View>
   );
 }
