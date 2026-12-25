@@ -63,7 +63,7 @@ import { releaseBoardAudio, setBoardFeedbackSettings } from "./feedback";
 import { SegmentGauge, useBoardGauges } from "./gauge";
 import type { BoardGauge } from "./gauges";
 import { describeHeldChat, heldLine, HeldView, type HeldChat } from "./held-view";
-import { HoldKey, Key, KEY_ARROW, KeyLegendContext } from "./keycap";
+import { HoldKey, Key, KeyLegendContext } from "./keycap";
 import {
   allChatsAnswered,
   countReadyToSend,
@@ -78,7 +78,7 @@ import {
   type SentQuestions,
   type WorkingChat,
 } from "./model";
-import { openFullChat } from "./open";
+import { openChatOnBoard, openFullChat } from "./open";
 import { Annunciator, ElapsedReadout, Engraved, HostChip, Lamp, Panel, Readout } from "./parts";
 import {
   closeBoardChat,
@@ -128,6 +128,7 @@ import { BoardMarkUpPad } from "./markup-pad";
 import { BigViewHead, KeptScrollView, ProjectLink, ProjectLinksContext } from "./view-parts";
 import { WideBoard } from "./wide/board-wide";
 import { WIDE_GAP } from "./wide/layout";
+import { boardText } from "./text-size";
 
 // The control board (docs/control-board.md): a full-screen cockpit for the iPad and the phone.
 // The big area answers one waiting chat at a time; the rail shows what else waits and what runs;
@@ -387,6 +388,15 @@ function BoardContent(): ReactElement {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [focusKey, view]);
 
+  const runningTop = useRef(0);
+  const handleRunningLayout = useCallback((event: LayoutChangeEvent) => {
+    runningTop.current = event.nativeEvent.layout.y;
+  }, []);
+  const showRunning = useCallback(
+    () => scrollRef.current?.scrollTo({ y: runningTop.current, animated: true }),
+    [],
+  );
+
   const [headBottom, setHeadBottom] = useState<number | null>(null);
   // Measured in the window: add the scroll, so the toast clears the head where it sits unscrolled.
   const handleHeadBottom = useCallback(
@@ -547,6 +557,7 @@ function BoardContent(): ReactElement {
       ready={readyChats.length}
       catchUp={catchUp}
       flashing={flashing}
+      onWorking={showRunning}
     />
   );
   const sendKey = (
@@ -572,7 +583,7 @@ function BoardContent(): ReactElement {
     <Key
       label={t("board.settings")}
       small
-      tone="dark"
+      tone="quiet"
       onPress={openSettings}
       testID="board-settings-key"
     />
@@ -590,7 +601,9 @@ function BoardContent(): ReactElement {
       {pageInfo}
       <TodoBlock todos={todos} hostLabels={hostLabels} onRun={runTodo} />
       <NextUpBlock chats={queue.nextUp} answerFor={answerFor} hostLabels={hostLabels} />
-      <RunningBlock chats={working} hostLabels={hostLabels} />
+      <View onLayout={handleRunningLayout}>
+        <RunningBlock chats={working} hostLabels={hostLabels} />
+      </View>
     </BoardPage>
   );
 
@@ -852,14 +865,14 @@ function SendKey({
         </PressHighlight>
       ) : null}
       <Key
-        label={t("board.send")}
-        tone={lit ? "lit" : "dark"}
+        label={t(sending ? "settings.notifications.sending" : "board.send")}
+        tone="lit"
         lamp="off"
         disabled={!lit || sending}
         onPress={onPress}
         style={phone ? styles.sendPhone : styles.sendLow}
         testID="board-send"
-        accessibilityLabel={t("board.sendLabel", { answers, count: chats })}
+        accessibilityLabel={sending ? undefined : t("board.sendLabel", { answers, count: chats })}
       />
     </>
   );
@@ -1407,7 +1420,7 @@ function NextChatKey({
       lamp={nextKey ? "on" : "off"}
       disabled={!nextKey}
       onPress={handlePress}
-      trailing={allAnswered ? undefined : KEY_ARROW}
+      arrow={!allAnswered}
       style={style}
       testID="board-next-chat"
     />
@@ -1445,7 +1458,7 @@ function RoundFoot({
       {hasQuestions ? (
         <Key
           label={t("board.allPicks")}
-          tone={chatPicks.length > 0 ? "lit" : "dark"}
+          tone="lit"
           disabled={chatPicks.length === 0}
           onPress={handleChatPicks}
           style={styles.footKey}
@@ -1459,10 +1472,10 @@ function RoundFoot({
         onConfirm={handleAllPicks}
         testID="board-all-picks-all-chats"
       />
-      <FootNote wide={wide} allAnswered={allAnswered} waitingCount={waitingCount} />
       {hasNext ? (
-        <NextChatKey chat={chat} chats={chats} answerFor={answerFor} style={styles.footKey} />
+        <NextChatKey chat={chat} chats={chats} answerFor={answerFor} style={styles.footNext} />
       ) : null}
+      <FootNote wide={wide} allAnswered={allAnswered} waitingCount={waitingCount} />
     </View>
   );
 }
@@ -1499,12 +1512,14 @@ function CountsPanel({
   ready,
   catchUp,
   flashing,
+  onWorking,
 }: {
   needYou: number;
   working: number;
   ready: number;
   catchUp: CatchUpCounts;
   flashing: boolean;
+  onWorking: () => void;
 }): ReactElement {
   const { t } = useTranslation();
   return (
@@ -1530,6 +1545,7 @@ function CountsPanel({
           count={working}
           label={t("board.working")}
           tone="green"
+          onPress={onWorking}
           testID="board-count-working"
         />
       </View>
@@ -1604,18 +1620,67 @@ function NextUpRow({
   const handlePress = useCallback(() => afterTyping(() => focusBoardChat(chat.key)), [chat.key]);
   const notSent = useBoardPlace((state) => findSendFailure(state.sendFailures, chat) !== null);
   const kind = notSent ? t("board.notSent") : describeAsk(chat, t);
-  // The row's key lies under its words, beside the project's key and not around it: a button inside
-  // a button is invalid HTML. The words let presses through to it.
+  return (
+    <RailRow
+      chat={chat}
+      label={[chat.title, chat.projectName, kind].filter(Boolean).join(", ")}
+      onPress={handlePress}
+      testID={`board-next-${chat.workspaceId}`}
+      projectTestID={`board-next-project-${chat.workspaceId}`}
+      hostLabel={hostLabel}
+      kind={kind}
+      failed={notSent}
+    >
+      <WaitTimer since={chat.waitingSince} seconds={false} />
+      <QuestionLamps chat={chat} answerFor={answerFor} />
+    </RailRow>
+  );
+}
+
+/**
+ * A chat in a list of the page. The row's key lies under its words, beside the project's key and not
+ * around it: a button inside a button is invalid HTML. The words let presses through to it.
+ */
+function RailRow({
+  chat,
+  label,
+  onPress,
+  testID,
+  projectTestID,
+  working = false,
+  hostLabel,
+  kind,
+  failed = false,
+  children,
+}: {
+  chat: Pick<WorkingChat, "serverId" | "projectId" | "projectName" | "title">;
+  label: string;
+  onPress: () => void;
+  testID: string;
+  projectTestID: string;
+  working?: boolean;
+  hostLabel: string;
+  /** What it asks for, in a few words. */
+  kind?: string;
+  failed?: boolean;
+  /** Its timer and lamps, on the right. */
+  children: ReactNode;
+}): ReactElement {
   return (
     <View style={styles.row}>
       <PressHighlight
-        onPress={handlePress}
+        onPress={onPress}
         accessibilityRole="button"
-        accessibilityLabel={[chat.title, chat.projectName, kind].filter(Boolean).join(", ")}
-        testID={`board-next-${chat.workspaceId}`}
+        accessibilityLabel={label}
+        testID={testID}
         style={styles.rowKey}
         highlightStyle={styles.rowKeyPressed}
       />
+      {working ? (
+        <View pointerEvents="none">
+          <Lamp on tone="green" small />
+        </View>
+      ) : null}
       <View style={styles.rowText} pointerEvents="box-none">
         <View pointerEvents="none">
           <Text style={styles.rowTitle} numberOfLines={1}>
@@ -1627,21 +1692,23 @@ function NextUpRow({
             serverId={chat.serverId}
             projectId={chat.projectId}
             name={chat.projectName}
+            style={styles.rowProjectKey}
             textStyle={styles.rowProject}
             compact
-            testID={`board-next-project-${chat.workspaceId}`}
+            testID={projectTestID}
           />
           <View style={styles.rowSubWords} pointerEvents="none">
             <HostChip label={hostLabel} small />
-            <Text style={[styles.rowSubText, notSent ? styles.notSent : null]} numberOfLines={1}>
-              {kind}
-            </Text>
+            {kind ? (
+              <Text style={[styles.rowSubText, failed ? styles.notSent : null]} numberOfLines={1}>
+                {kind}
+              </Text>
+            ) : null}
           </View>
         </View>
       </View>
       <View style={styles.rowSide} pointerEvents="none">
-        <WaitTimer since={chat.waitingSince} seconds={false} />
-        <QuestionLamps chat={chat} answerFor={answerFor} />
+        {children}
       </View>
     </View>
   );
@@ -1663,28 +1730,34 @@ function RunningBlock({
       testID="board-running"
     >
       {chats.map((chat) => (
-        <View key={chat.key} style={styles.row} testID={`board-running-${chat.workspaceId}`}>
-          <Lamp on tone="green" small />
-          <View style={styles.rowText}>
-            <Text style={styles.rowTitle} numberOfLines={1}>
-              {chat.title}
-            </Text>
-            <View style={styles.rowSub}>
-              <ProjectLink
-                serverId={chat.serverId}
-                projectId={chat.projectId}
-                name={chat.projectName}
-                textStyle={styles.rowProject}
-                compact
-                testID={`board-running-project-${chat.workspaceId}`}
-              />
-              <HostChip label={hostLabels.get(chat.serverId) ?? chat.serverId} small />
-            </View>
-          </View>
-          <WaitTimer since={chat.runningSince} tone="green" seconds={false} />
-        </View>
+        <RunningRow
+          key={chat.key}
+          chat={chat}
+          hostLabel={hostLabels.get(chat.serverId) ?? chat.serverId}
+        />
       ))}
     </RailBlock>
+  );
+}
+
+function RunningRow({ chat, hostLabel }: { chat: WorkingChat; hostLabel: string }): ReactElement {
+  const { t } = useTranslation();
+  const handlePress = useCallback(
+    () => afterTyping(() => openChatOnBoard(chat, null, { tab: "working" })),
+    [chat],
+  );
+  return (
+    <RailRow
+      chat={chat}
+      label={[chat.title, chat.projectName, t("board.working")].filter(Boolean).join(", ")}
+      onPress={handlePress}
+      testID={`board-running-${chat.workspaceId}`}
+      projectTestID={`board-running-project-${chat.workspaceId}`}
+      working
+      hostLabel={hostLabel}
+    >
+      <WaitTimer since={chat.runningSince} tone="green" seconds={false} />
+    </RailRow>
   );
 }
 
@@ -1721,7 +1794,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
     maxWidth: "100%",
     color: BOARD.text,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
     fontWeight: "700",
   },
   topClock: {
@@ -1765,6 +1838,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   strip: {
     flexDirection: "row",
+    // As under the phone's page: big text takes a second line, never the edge.
+    flexWrap: "wrap",
     alignItems: "center",
     gap: 12,
     paddingTop: 6,
@@ -1820,8 +1895,8 @@ const styles = StyleSheet.create((theme) => ({
   sendLegendText: {
     color: BOARD.lcd,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 13,
-    lineHeight: 17,
+    fontSize: boardText(theme, 13),
+    lineHeight: boardText(theme, 17),
     fontWeight: "700",
     textShadow: `0 0 6px ${BOARD.lcdGlow}`,
   },
@@ -1874,7 +1949,7 @@ const styles = StyleSheet.create((theme) => ({
   crumbText: {
     flexShrink: 1,
     color: "#cfcfd7",
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
   },
   crumbTitle: {
     color: "#ffffff",
@@ -1888,7 +1963,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   metaText: {
     color: "#b9b9c2",
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   metaAnswered: {
     color: BOARD.greenText,
@@ -1918,10 +1993,10 @@ const styles = StyleSheet.create((theme) => ({
     gap: 4,
   },
   waitLabel: {
-    fontSize: 10.5,
+    fontSize: boardText(theme, 10.5),
   },
   waitSmall: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   // It scrolls, so the cards go on to the panel's edge.
   body: {
@@ -1949,13 +2024,13 @@ const styles = StyleSheet.create((theme) => ({
   },
   notice: {
     color: "#c9c9d2",
-    fontSize: 19,
-    lineHeight: 28,
+    fontSize: boardText(theme, 19),
+    lineHeight: boardText(theme, 28),
     paddingHorizontal: 6,
   },
   noticePhone: {
-    fontSize: 15.5,
-    lineHeight: 22,
+    fontSize: boardText(theme, 15.5),
+    lineHeight: boardText(theme, 22),
     paddingHorizontal: 2,
   },
   foot: {
@@ -1974,6 +2049,10 @@ const styles = StyleSheet.create((theme) => ({
   footKey: {
     flexGrow: 1,
   },
+  // A row of its own above the note, so neither the note nor its own words ever move it.
+  footNext: {
+    flexBasis: "100%",
+  },
   othersLabel: {
     // Its own words' width, so with too little room beside the keys it takes the next line whole.
     // It may not shrink: Android would squeeze it to a letter per line instead of moving it down.
@@ -1983,7 +2062,7 @@ const styles = StyleSheet.create((theme) => ({
     alignSelf: "center",
     textAlign: "right",
     color: BOARD.muted,
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
   },
   notSent: {
     color: BOARD.red,
@@ -1992,7 +2071,7 @@ const styles = StyleSheet.create((theme) => ({
     flexBasis: "100%",
     textAlign: "left",
     color: BOARD.greenText,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     fontWeight: "600",
   },
   idle: {
@@ -2005,20 +2084,20 @@ const styles = StyleSheet.create((theme) => ({
     flexWrap: "wrap",
   },
   idleClock: {
-    fontSize: 36,
-    lineHeight: 42,
+    fontSize: boardText(theme, 36),
+    lineHeight: boardText(theme, 42),
   },
   idleDate: {
     gap: 2,
   },
   idleDay: {
     color: BOARD.text,
-    fontSize: 17,
+    fontSize: boardText(theme, 17),
     fontWeight: "600",
   },
   idleDateText: {
     color: BOARD.muted,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   idleGauges: {
     flexDirection: "row",
@@ -2058,19 +2137,19 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 10,
-    height: 16,
+    minHeight: 16,
   },
   blockCount: {
     color: "#e6e6ee",
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   blockRows: {
     gap: 6,
   },
   none: {
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
     paddingHorizontal: 10,
     paddingTop: 2,
     paddingBottom: 4,
@@ -2110,7 +2189,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   rowTitle: {
     color: BOARD.text,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "500",
   },
   rowSub: {
@@ -2121,10 +2200,14 @@ const styles = StyleSheet.create((theme) => ({
   rowSubText: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
+  },
+  // Short enough that the middle of the row is always the row's own key.
+  rowProjectKey: {
+    maxWidth: "38%",
   },
   rowProject: {
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
   },
   rowSide: {
     alignItems: "flex-end",

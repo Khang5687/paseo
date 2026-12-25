@@ -13,6 +13,7 @@ import {
   type CatchUpPart,
 } from "./catch-up";
 import { Lamp, type LampTone } from "./parts";
+import { boardText } from "./text-size";
 
 // The catch-up line (docs/control-board.md): "6 waiting · 4 finished · 1 failed". Each number is a
 // key that opens its list; a part at zero is left out; all zero reads "Nothing needs you". `short`,
@@ -83,7 +84,7 @@ export function CatchUpLine({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   line: {
     flexDirection: "row",
     alignItems: "center",
@@ -113,7 +114,7 @@ const styles = StyleSheet.create({
   },
   partText: {
     color: BOARD.text,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     fontWeight: "600",
   },
   idleText: {
@@ -123,6 +124,6 @@ const styles = StyleSheet.create({
   },
   dot: {
     color: BOARD.muted,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
   },
-});
+}));

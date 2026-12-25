@@ -10,6 +10,7 @@ import { BOARD } from "./board-colors";
 import { pickBoardGauges, type BoardGauge, type GaugeTone } from "./gauges";
 import { Engraved } from "./parts";
 import { MINUTE_MS, useNow } from "./use-now";
+import { boardText } from "./text-size";
 
 // The plan-limit gauges (docs/control-board.md): twenty segments in a recessed window, tick
 // marks every quarter with the amber and red zones under them, and the percent and reset time.
@@ -148,11 +149,11 @@ const styles = StyleSheet.create((theme) => ({
     overflow: "hidden",
   },
   label: {
-    fontSize: 10,
+    fontSize: boardText(theme, 10),
   },
   reset: {
     color: BOARD.muted,
-    fontSize: 10.5,
+    fontSize: boardText(theme, 10.5),
     fontFamily: theme.fontFamily.mono,
   },
   meterRow: {
@@ -237,7 +238,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.lcd,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     textShadowColor: BOARD.lcdGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,

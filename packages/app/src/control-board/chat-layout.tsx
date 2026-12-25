@@ -26,6 +26,7 @@ import {
 import { BoardChatSide } from "./chat-side-view";
 import { Lamp, Panel } from "./parts";
 import { setQuestionUp, useBoardPlace } from "./place-store";
+import { boardText } from "./text-size";
 
 // How chat and question share the screen (docs/control-board.md, "Chat beside the question"). The
 // sizes are in `BOARD_CHAT_LAYOUT`.
@@ -258,7 +259,7 @@ export function SheetQuestion({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   flex: {
     flex: 1,
     minWidth: 0,
@@ -331,12 +332,12 @@ const styles = StyleSheet.create({
   },
   barTitle: {
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
   },
   barText: {
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   sheetQuestion: {
     backgroundColor: BOARD.background,
@@ -346,4 +347,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingBottom: 12,
   },
-});
+}));

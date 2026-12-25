@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import type { NeedsYouSessionInput } from "@/needs-you/model";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
@@ -105,6 +106,32 @@ function sessions() {
   };
 }
 
+/** Lines of a reply as agents write them, and the words he should read. */
+const REPLY_LINES = constantFrom(
+  ["## Part 1", "Part 1"],
+  ["- **A. Straight to the last chat.**", "A. Straight to the last chat."],
+  ["1. Run `npm test`, *then* push", "Run npm test, then push"],
+  ["See [the page](https://example.com/a)", "See the page"],
+  ["| way | taps |\n| --- | :-: |\n| A | 2 |", "way · taps\nA · 2"],
+  ["![Login page](/tmp/shots/login.png)", "Login page"],
+  ["> Đổi màu nhé 🎹?", "Đổi màu nhé 🎹?"],
+  ["Plain words, 3 * 4 and a_b_c", "Plain words, 3 * 4 and a_b_c"],
+  ["", ""],
+);
+
+it("rule: a finished chat's reply reads as plain words, whatever Markdown it was written in", () => {
+  assertProperty(
+    property(array(REPLY_LINES, { minLength: 1, maxLength: 8 }), (lines) => {
+      const reply = lines.map(([written]) => written).join("\n\n");
+      // An empty line between two of them may go.
+      const readLines = (text: string) => text.split("\n").filter(Boolean);
+      expect(readLines(plainReplyText(reply))).toEqual(
+        lines.flatMap(([, read]) => readLines(read)),
+      );
+    }),
+  );
+});
+
 describe("READY", () => {
   it("holds the finished-unread and failed chats only, failed first, then the oldest", () => {
     const chats = listReadyChats(sessions());
@@ -187,8 +214,15 @@ describe("READY", () => {
       "login.png and a",
     );
     expect(plainReplyText('![Login (new)](/tmp/a(1).png "After"), ok')).toBe("Login (new), ok");
-    // Links and everything else stay as written.
-    expect(plainReplyText("See [the shot](/tmp/shot.png)!")).toBe("See [the shot](/tmp/shot.png)!");
+    expect(plainReplyText("See [the shot](/tmp/shot.png)!")).toBe("See the shot!");
+  });
+
+  it("shows a reply with a heading, bold words and a table in plain words", () => {
+    expect(
+      plainReplyText(
+        "## Part 1\n\n- **A. Straight to the last chat.**\n\n| way | taps |\n| --- | --- |\n| A | 2 |\n\nDone",
+      ),
+    ).toBe("Part 1\nA. Straight to the last chat.\n\nway · taps\nA · 2\n\nDone");
   });
 
   it("lights Mark up only for a reply that shows a picture", () => {

@@ -8,6 +8,7 @@ import { formatResetTime } from "@/usage/format";
 import { BOARD } from "../board-colors";
 import type { BoardGauge, GaugeTone } from "../gauges";
 import { MINUTE_MS, useNow } from "../use-now";
+import { boardText } from "../text-size";
 
 // The plan limits over the wide board's list: a small window with one bar each, and the names,
 // percents and reset times behind a tap.
@@ -97,11 +98,11 @@ export function LimitsPanel({ gauges }: { gauges: readonly BoardGauge[] }): Reac
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   window: {
     flex: 1,
     minWidth: 0,
-    height: 44,
+    minHeight: 44,
     marginBottom: 4,
     justifyContent: "center",
     gap: 4,
@@ -145,7 +146,7 @@ const styles = StyleSheet.create({
   },
   title: {
     color: BOARD.text,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
     fontWeight: "700",
   },
   row: {
@@ -160,15 +161,15 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     color: BOARD.text,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
   },
   percent: {
     color: "#ffffff",
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "700",
   },
   reset: {
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
-});
+}));
