@@ -22,7 +22,7 @@ import {
   listReadyChats,
   type ReadyChat,
 } from "./ready";
-import { saveBoardReply, setReplying, useBoardReplies } from "./reply-store";
+import { saveBoardReply, setReplying, useBoardReplies, useReplyText } from "./reply-store";
 import { SendFailureNote } from "./send-failure-note";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
 import { boardText } from "./text-size";
@@ -236,8 +236,8 @@ const EXPANDED = { expanded: true };
 const COLLAPSED = { expanded: false };
 
 /** The saved words, and a key that changes when they changed anywhere but in the box. */
-function useReplyWords(chatKey: string) {
-  const text = useBoardReplies((state) => state.replies[chatKey]?.text ?? "");
+function useReplyWords(chatKey: string, agentId: string) {
+  const text = useReplyText(chatKey, agentId);
   const [fieldKey, setFieldKey] = useState(0);
   const typed = useRef(text);
   useEffect(() => {
@@ -259,7 +259,7 @@ function ReplyBox({
   field: ReturnType<typeof useAnswerField>;
 }): ReactElement {
   const { t } = useTranslation();
-  const { text, fieldKey, typed } = useReplyWords(chat.key);
+  const { text, fieldKey, typed } = useReplyWords(chat.key, agentId);
   const handleChange = useCallback(
     (value: string) => {
       typed.current = value;
@@ -311,7 +311,7 @@ export function ReadyRow({
 }): ReactElement {
   const { t } = useTranslation();
   const replying = useBoardReplies((state) => state.replying.has(chat.key));
-  const hasReply = useBoardReplies((state) => Boolean(state.replies[chat.key]));
+  const hasReply = Boolean(useReplyText(chat.key, chat.replyAgentId));
   const failure = useBoardPlace((state) => state.sendFailures[chat.key]);
   const lastReply = useLastReply(chat);
   const actions = useReadyActions();

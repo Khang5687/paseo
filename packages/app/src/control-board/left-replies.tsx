@@ -16,12 +16,23 @@ import { boardText } from "./text-size";
 
 type Sessions = ReturnType<typeof useSessionStore.getState>["sessions"];
 
-/** Only a host whose list of chats is here can say so: an offline one keeps its replies in SEND. */
-function isChatArchived({ serverId, workspaceId }: BoardReply, sessions: Sessions): boolean {
+/**
+ * The workspace is archived, or only the agent he wrote to: /clear and /exit leave the workspace.
+ * A host whose lists are not here cannot say so, and keeps its replies in SEND.
+ */
+function isChatArchived(
+  { serverId, workspaceId, agentId }: BoardReply,
+  sessions: Sessions,
+): boolean {
   const session = sessions[serverId];
-  if (!session?.hasHydratedWorkspaces) return false;
-  const workspace = session.workspaces.get(workspaceId);
-  return !workspace || workspace.archivingAt !== null;
+  if (!session) return false;
+  if (session.hasHydratedWorkspaces) {
+    const workspace = session.workspaces.get(workspaceId);
+    if (!workspace || workspace.archivingAt !== null) return true;
+  }
+  if (!session.hasHydratedAgents) return false;
+  const agent = session.agents.get(agentId) ?? session.agentDetails.get(agentId);
+  return !agent || Boolean(agent.archivedAt);
 }
 
 /** The typed replies: the ones the next SEND takes, and the ones whose chat is archived. */
