@@ -104,6 +104,8 @@ export class FrameTransport {
       supportsDrain?: boolean;
       /** Without drain a message is still split up to this size; the socket must hold all of it. */
       unpacedChunkBytes?: number;
+      /** Throws when the socket cannot take a whole message now; a half sent one ends the connection. */
+      assertCapacity?: (bytes: number) => void;
       /** Writes are admitted synchronously in order; promises track only their drain. */
       supportsConcurrentWrites?: boolean;
       minCompressBytes?: number;
@@ -363,6 +365,7 @@ export class FrameTransport {
       wire.set(bytes.subarray(offset, end), HEADER);
       return this.io.send(wire, true);
     };
+    this.io.assertCapacity?.(bytes.byteLength);
     const first = writeChunk(0);
     return (async () => {
       await first;

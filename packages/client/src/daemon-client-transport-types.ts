@@ -6,6 +6,8 @@ export interface DaemonTransport {
   local?: boolean;
   /** True when frames reach the daemon through a relay. A routed channel takes its origin's. */
   relayed?: boolean;
+  /** Throws when `send` would refuse this many bytes now. */
+  assertCapacity?: (bytes: number) => void;
   send: (data: string | Uint8Array | ArrayBuffer) => void | Promise<void>;
   /**
    * Calls the handler while queued outbound bytes leave the socket. Absent when the socket

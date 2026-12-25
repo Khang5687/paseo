@@ -4,6 +4,7 @@
   "tests": [
     "packages/client/src/daemon-client.test.ts",
     "packages/client/src/slow-link-upload.test.ts",
-    "packages/server/src/server/websocket-server.relay-reconnect.test.ts"
+    "packages/server/src/server/websocket-server.relay-reconnect.test.ts",
+    "packages/server/src/server/connected-hosts/hosts.e2e.test.ts"
   ]
 }

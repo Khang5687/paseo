@@ -2526,6 +2526,7 @@ export class DaemonClientCore {
           return Math.min(transport.maxFrameBytes ?? Infinity, PROGRESS_FRAME_BYTES);
         },
         unpacedChunkBytes: UNPACED_CHUNK_BYTES,
+        assertCapacity: (bytes) => transport.assertCapacity?.(bytes),
         send: (frame) => transport.send(frame),
         onFailure: () => transport.close(4003, "Transport send failed"),
         onProtocolError: () => transport.close(4003, "Invalid frame transport"),
