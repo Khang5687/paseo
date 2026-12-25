@@ -4,6 +4,7 @@ import {
   matchFont,
   type SkFont,
   type SkParagraph,
+  type SkParagraphBuilder,
 } from "@shopify/react-native-skia";
 import { fragmentTextForRange, visibleRowRange } from "./model";
 import { codeTextColor } from "./palette";
@@ -59,6 +60,9 @@ export function createNativeHeaderTextLayout(input: {
   };
 }
 
+/** Skia counts every builder as 1 MB until the engine cleans up: one serves all headers. */
+let headerBuilder: SkParagraphBuilder | undefined;
+
 export function shapeNativeHeaderText(input: {
   layout: NativeHeaderTextLayout;
   text: string;
@@ -66,7 +70,9 @@ export function shapeNativeHeaderText(input: {
   tone: NativeHeaderTextTone;
   maximumWidth?: number;
 }): NativeShapedHeaderText {
-  const paragraph = Skia.ParagraphBuilder.Make({ maxLines: 1, ellipsis: "…" })
+  headerBuilder ??= Skia.ParagraphBuilder.Make({ maxLines: 1, ellipsis: "…" });
+  headerBuilder.reset();
+  const paragraph = headerBuilder
     .pushStyle({
       ...(input.layout.families ? { fontFamilies: input.layout.families } : {}),
       fontSize: input.size === "body" ? input.layout.fontSize : input.layout.statFontSize,
