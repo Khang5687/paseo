@@ -23,6 +23,7 @@ import {
   TerminalStreamOpcode,
 } from "@getpaseo/protocol/terminal-stream-protocol";
 import { CLIENT_CAPS } from "@getpaseo/protocol/client-capabilities";
+import { FrameTransport } from "@getpaseo/protocol/frame-transport";
 import { APPLICATION_SOCKET_LEASE_MS } from "./websocket/physical-socket.js";
 
 type SocketListener = (...args: unknown[]) => void;
@@ -808,6 +809,36 @@ describe("relay external socket reconnect behavior", () => {
 
     await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS * 2);
 
+    expect(socket.readyState).toBe(3);
+    await server.close();
+  });
+
+  test("keeps a socket while the pieces of a big message still arrive", async () => {
+    const server = createServer();
+    const socket = new MockSocket();
+    await server.attachExternalSocket(socket, { transport: "relay" });
+    const capabilities = { [CLIENT_CAPS.binaryChunkingV1]: true };
+    socket.emit("message", JSON.stringify(createHelloMessage("cid-slow-uplink", { capabilities })));
+    await vi.waitFor(() => expect(sentServerInfoEnvelopes(socket)).toHaveLength(1));
+    socket.emit("message", JSON.stringify({ type: "ping" }));
+    const pieces: Uint8Array[] = [];
+    const sender = new FrameTransport({
+      frameBytes: 1024,
+      send: (piece) => void pieces.push(asUint8Array(piece)!),
+      deliver: () => {},
+    });
+    sender.enabled = true;
+    await sender.send(JSON.stringify({ type: "session", message: { text: "x".repeat(8 * 1024) } }));
+
+    // The last piece stays on its way, so no whole message ever arrives.
+    for (const piece of pieces.slice(0, -1)) {
+      await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS / 2);
+      socket.emit("message", piece);
+    }
+    expect(pieces.length).toBeGreaterThan(5);
+    expect(socket.readyState).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS * 2);
     expect(socket.readyState).toBe(3);
     await server.close();
   });

@@ -1116,6 +1116,10 @@ export type FileUploadInput = FileUploadInputBase &
 
 /** Bytes per `FileUploadSource.read`; each read is split into `chunkSize` frames. */
 const UPLOAD_READ_BLOCK_BYTES = 1024 * 1024;
+/** The daemon confirms an upload in pieces of this size, so a 20 KB/s link shows life every 6 s. */
+const UPLOAD_CONFIRM_BYTES = 128 * 1024;
+/** Unconfirmed upload bytes a socket that does not report its own buffer may hold. */
+const UPLOAD_UNPACED_WINDOW_BYTES = 1024 * 1024;
 
 function resolveFileUploadSource(input: FileUploadInput): FileUploadSource {
   if (input.source) return input.source;
@@ -1870,6 +1874,9 @@ function sendDeadlineMs(
 const RECENT_PROVIDER_SESSIONS_TIMEOUT_MS = 100_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
+// Largest frame of a chunked message. The daemon keeps a connection only while whole frames arrive,
+// and Node's socket reports a frame as sent only when all of it left, so a big one looks silent.
+const PROGRESS_FRAME_BYTES = 256 * 1024;
 const DEFAULT_LIVENESS_TIMEOUT_MS = 5000;
 const LIVENESS_HEARTBEAT_INTERVAL_MS = 10_000;
 const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
@@ -2514,7 +2521,7 @@ export class DaemonClientCore {
           return transport.supportsDrain;
         },
         get frameBytes() {
-          return transport.maxFrameBytes ?? 32 * 1024 * 1024;
+          return Math.min(transport.maxFrameBytes ?? Infinity, PROGRESS_FRAME_BYTES);
         },
         send: (frame) => transport.send(frame),
         onFailure: () => transport.close(4003, "Transport send failed"),
@@ -8552,15 +8559,21 @@ export class DaemonClientCore {
     isSettled: () => boolean;
     responsePromise: Promise<FileUploadResult>;
     sendFrame: (frame: Uint8Array) => Promise<unknown>;
+    onPieceArrived: () => void;
   }): Promise<boolean> {
     const { source, chunkSize, requestId, uploadTransport, isSettled, responsePromise, sendFrame } =
       params;
-    const unpaced = uploadTransport?.supportsDrain === false;
-    // On transports without bufferedAmount backpressure (React Native / Android OkHttp),
-    // confirm a 1 MiB window has drained via a correlated session ping/pong before queuing
-    // more chunks so OkHttp's 16 MiB outbound queue never overflows and closes with code 1001.
-    const unpacedFlushWindowBytes = 1024 * 1024;
-    let unpacedBytesSinceFlush = 0;
+    const { onPieceArrived } = params;
+    // The daemon's pongs are the only proof that these bytes arrive: React Native never reports what
+    // its socket still holds, and elsewhere the kernel, an SSH tunnel or a relay holds megabytes the
+    // socket no longer counts. So a ping follows every piece, and each pong keeps the link alive.
+    const unconfirmed: Promise<void>[] = [];
+    let unconfirmedBytes = 0;
+    let bytesSincePing = 0;
+    // Without bufferedAmount nothing else paces the upload, and Android's OkHttp closes the socket
+    // (1001) once 16 MiB wait in it.
+    const maxUnconfirmedBytes =
+      uploadTransport?.supportsDrain === false ? UPLOAD_UNPACED_WINDOW_BYTES : Infinity;
     // Only one read block is held at a time, so memory stays flat for any file size.
     const readBlockSize = Math.max(chunkSize, UPLOAD_READ_BLOCK_BYTES);
 
@@ -8587,19 +8600,28 @@ export class DaemonClientCore {
             payload: chunk,
           }),
         );
-        if (!unpaced) continue;
-        unpacedBytesSinceFlush += chunk.byteLength;
+        bytesSincePing += chunk.byteLength;
+        // The daemon's answer to the whole upload confirms the last piece.
         const sentAll = blockStart + offset + chunk.byteLength >= source.size;
-        if (unpacedBytesSinceFlush < unpacedFlushWindowBytes || sentAll) {
-          continue;
-        }
-        unpacedBytesSinceFlush = 0;
+        if (bytesSincePing < UPLOAD_CONFIRM_BYTES || sentAll) continue;
         if (isSettled()) return true;
         this.assertUploadTransportConnected(uploadTransport);
-        const flushPing = this.ping({ timeoutMs: 0 });
-        void flushPing.catch(() => undefined);
-        await Promise.race([flushPing, responsePromise]);
-        if (isSettled()) return true;
+        const pieceBytes = bytesSincePing;
+        const arrived = this.ping({ timeoutMs: 0 }).then(() => {
+          unconfirmed.shift();
+          unconfirmedBytes -= pieceBytes;
+          onPieceArrived();
+          return undefined;
+        });
+        // A lost connection fails the upload itself.
+        void arrived.catch(() => undefined);
+        unconfirmed.push(arrived);
+        unconfirmedBytes += pieceBytes;
+        bytesSincePing = 0;
+        if (unconfirmedBytes >= maxUnconfirmedBytes) {
+          await Promise.race([unconfirmed[0], responsePromise]);
+          if (isSettled()) return true;
+        }
       }
     }
 
@@ -8617,9 +8639,8 @@ export class DaemonClientCore {
     const uploadTransport = this.transport;
     const resolvedRequestId = this.createRequestId(input.requestId);
     const modifiedAt = input.modifiedAt ?? new Date().toISOString();
-    // Do not start the 60s RPC deadline while chunks are still streaming; slow uplinks can
-    // legitimately take longer than 60s to finish sending all chunks. The response deadline
-    // starts once FileEnd is sent.
+    // The daemon answers only when the last byte is in, which takes minutes on a slow link. Its 60s
+    // start once FileEnd is handed to the socket, and start again with every piece that arrives.
     const responsePromise = this.sendCorrelatedRequest({
       requestId: resolvedRequestId,
       message: {
@@ -8648,6 +8669,19 @@ export class DaemonClientCore {
     );
     const sendFrame = (frame: Uint8Array) =>
       Promise.race([this.sendBinaryFrame(frame), responsePromise]);
+    let responseDeadline: ReturnType<typeof setTimeout> | undefined;
+    const startResponseDeadline = () => {
+      clearTimeout(responseDeadline);
+      responseDeadline = setTimeout(() => {
+        this.rejectWaitersForRequestId(
+          resolvedRequestId,
+          new DaemonConnectionError(
+            `No response to file.upload.request after ${DEFAULT_SESSION_RPC_TIMEOUT_MS}ms`,
+            "DAEMON_REQUEST_TIMEOUT",
+          ),
+        );
+      }, DEFAULT_SESSION_RPC_TIMEOUT_MS);
+    };
     try {
       await sendFrame(
         encodeFileTransferFrame({
@@ -8672,6 +8706,9 @@ export class DaemonClientCore {
         isSettled: () => settled,
         responsePromise,
         sendFrame,
+        onPieceArrived: () => {
+          if (responseDeadline) startResponseDeadline();
+        },
       });
       if (settledDuringChunks) return await responsePromise;
 
@@ -8690,18 +8727,12 @@ export class DaemonClientCore {
     }
 
     if (settled) return await responsePromise;
-    let responseDeadline: ReturnType<typeof setTimeout> | null = null;
+    startResponseDeadline();
     try {
-      const timeoutError = new DaemonConnectionError(
-        `No response to file.upload.request after ${DEFAULT_SESSION_RPC_TIMEOUT_MS}ms`,
-        "DAEMON_REQUEST_TIMEOUT",
-      );
-      responseDeadline = setTimeout(() => {
-        this.rejectWaitersForRequestId(resolvedRequestId, timeoutError);
-      }, DEFAULT_SESSION_RPC_TIMEOUT_MS);
       return await responsePromise;
     } finally {
-      if (responseDeadline !== null) clearTimeout(responseDeadline);
+      clearTimeout(responseDeadline);
+      responseDeadline = undefined;
     }
   }
 
