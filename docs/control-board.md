@@ -545,11 +545,15 @@ that typed replies come back from this device and half answers from the host.
   sidebar, no keyboard shortcuts. Back leaves: it goes back, or to the host's root when the app
   opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
-  lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. That does not work on
-  web for what re-renders alone: a scoped theme reaches only what renders together with it, and the
-  rest falls back to the app theme. So the Skip panel is drawn from the palette (`skip-panel.tsx`),
-  and the to-do Run card shows in the app's own theme.
+  lamps take `theme.colors.signature`. An agent's Markdown (`dark-scope.tsx`) and the text field are
+  inside `ScopedTheme name="dark"`. That reaches only what renders together with it: a part that
+  renders alone later takes the app's theme, on web and on native. So the Markdown waits for its
+  parser and carries the dark theme's CSS variables on web, the Skip panel is drawn from the palette
+  (`skip-panel.tsx`), and the shared cards (question box, permission, plan, to-do Run) show on their
+  own surface in the app's theme, as in the chat.
+  The component tests' Unistyles stub has one theme and ignores `ScopedTheme`, so it draws the Markdown dark
+  on dark. Look at colours in the running app: "the board in a light app theme" in
+  `control-board-wide.spec.ts` reads them.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a
   raw `Pressable` with a lint exception; haptics only behind `supportsTouchHaptics`.
 

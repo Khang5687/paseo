@@ -18,7 +18,7 @@ import {
 } from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { router, type Href } from "expo-router";
-import { ScopedTheme, StyleSheet } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { useAndroidBack } from "@/components/picture-stage";
@@ -1311,10 +1311,8 @@ function RoundBody({
       {chat.permissions.map((permission) => (
         <CardWithBoxes key={permission.key} style={styles.permission}>
           <Engraved>{t("board.permission")}</Engraved>
-          {/* The shared permission card, in the dark theme so it sits on the board. */}
-          <ScopedTheme name="dark">
-            <PermissionRequestCard permission={permission} client={client} isUncapped />
-          </ScopedTheme>
+          {/* In the app's own theme, as in the chat: a dark one is lost where the card redraws alone. */}
+          <PermissionRequestCard permission={permission} client={client} isUncapped />
         </CardWithBoxes>
       ))}
       {chat.waitingCommands.length > 0 && bigTodos.length === 0 ? (
