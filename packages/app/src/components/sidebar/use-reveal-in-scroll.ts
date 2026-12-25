@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
 import type { View } from "react-native";
 import { resolveRevealOffset } from "@/components/sidebar/reveal-offset";
+import { isWeb } from "@/constants/platform";
 
 /**
  * Rows and chips keep landing for a while after a start, the far rows of a long list last (10 s,
@@ -11,6 +12,10 @@ const HOLD_MS = 15_000;
 const RETRY_MS = 100;
 /** A native scroll lands a few frames after the call; until then the list stands where it was. */
 const SETTLE_MS = 300;
+/** An item shown this soon after a press in the list is what he pressed: he already sees it. */
+const PRESS_MS = 2000;
+/** A press, a finger, or a wheel in the list; "click" is also what a key or a screen reader sends. */
+const WEB_TOUCHES = ["pointerdown", "touchstart", "wheel", "click"] as const;
 
 interface Box {
   start: number;
@@ -35,7 +40,10 @@ interface Held {
 }
 
 export interface RevealInScroll {
-  /** Scrolls the item onto the screen, and holds it there while the content still grows. */
+  /**
+   * Scrolls the item onto the screen, and holds it there while the content still grows. Not for an
+   * item he opens with a press in the list: the list stays where he pressed.
+   */
   show: (item: View) => void;
   /** The same item in a new view: a row that moved to another group mounts again. */
   replaced: (item: View) => void;
@@ -45,6 +53,8 @@ export interface RevealInScroll {
   scrolledByApp: (offset: number) => void;
   /** Lets go of the item: the list now stands where he asked for. */
   release: () => void;
+  /** Put it on the view behind `viewportRef`: a finger on the list ends the hold. Native only. */
+  onTouchStart: (() => void) | undefined;
 }
 
 export function useRevealInScroll({
@@ -70,6 +80,26 @@ export function useRevealInScroll({
   const held = useRef<Held | null>(null);
   const retry = useRef<ReturnType<typeof setTimeout>>(undefined);
   const lastPass = useRef(0);
+  const pressedAt = useRef(0);
+  const pressed = useCallback(() => {
+    held.current = null;
+    pressedAt.current = Date.now();
+  }, []);
+  useEffect(() => {
+    if (!isWeb) return;
+    const list = viewportRef.current as unknown as HTMLElement | null;
+    if (!list) return;
+    const touched = (event: Event) => {
+      if (event.type === "wheel") held.current = null;
+      else pressed();
+    };
+    // Capture: a row may stop its own press from going up.
+    const options = { capture: true, passive: true };
+    for (const type of WEB_TOUCHES) list.addEventListener(type, touched, options);
+    return () => {
+      for (const type of WEB_TOUCHES) list.removeEventListener(type, touched, options);
+    };
+  }, [pressed, viewportRef]);
   const reveal = useCallback(async () => {
     const current = held.current;
     if (!current || Date.now() > current.until) return;
@@ -121,6 +151,7 @@ export function useRevealInScroll({
   return useMemo(
     () => ({
       show: (item) => {
+        if (Date.now() - pressedAt.current < PRESS_MS) return;
         held.current = { item, offset: null, scrolledAt: 0, until: Date.now() + HOLD_MS };
         void reveal();
       },
@@ -137,7 +168,8 @@ export function useRevealInScroll({
       release: () => {
         held.current = null;
       },
+      onTouchStart: isWeb ? undefined : pressed,
     }),
-    [reveal],
+    [pressed, reveal],
   );
 }

@@ -33,17 +33,32 @@ function chat(id: string, options: { parent?: string; archived?: boolean } = {})
 }
 
 /** Renames the chat `main` in a row that holds `agents`, and returns both names after it. */
-async function renameMain(agents: readonly Agent[], name: string) {
+async function renameMain(
+  agents: readonly Agent[],
+  name: string,
+  { hostKeepsOwnNames = true, rowNamedByHim = false } = {},
+) {
   const store = useSessionStore.getState();
   store.initializeSession(HOST, null as unknown as DaemonClient);
+  store.updateSessionServerInfo(HOST, {
+    serverId: HOST,
+    hostname: HOST,
+    version: "0.23.0",
+    features: { workspaceTitleFollowsChat: hostKeepsOwnNames },
+  });
   store.setAgents(HOST, new Map(agents.map((agent) => [agent.id, agent])));
   const names = { chat: "Old name", row: "Old name" };
   const client = {
     updateAgent: async (_id: string, update: { name: string }) => {
       names.chat = update.name;
     },
-    setWorkspaceTitle: async (_id: string, title: string) => {
-      names.row = title;
+    setWorkspaceTitle: async (
+      _id: string,
+      title: string,
+      _requestId?: string,
+      options?: { followsChat?: boolean },
+    ) => {
+      if (!(options?.followsChat && rowNamedByHim)) names.row = title;
     },
   } as unknown as DaemonClient;
   const queryClient = { invalidateQueries: async () => undefined } as unknown as QueryClient;
@@ -82,4 +97,10 @@ it("puts the new name on a row with one chat and its subagent", async () => {
     chat: "Trip",
     row: "Trip",
   });
+});
+
+it("leaves a row he named himself alone, also on a host that cannot tell", async () => {
+  const kept = { chat: "Trip", row: "Old name" };
+  expect(await renameMain([chat("main")], "Trip", { rowNamedByHim: true })).toEqual(kept);
+  expect(await renameMain([chat("main")], "Trip", { hostKeepsOwnNames: false })).toEqual(kept);
 });
