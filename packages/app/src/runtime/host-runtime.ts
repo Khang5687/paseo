@@ -68,6 +68,7 @@ import {
 import { resolveAppVersion } from "@/utils/app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import { getAppDeviceKeyStore, type AppDeviceKeyStore } from "@/devices/device-key-store";
+import { untilSavedScreenShown } from "@/native-splash";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import {
   HostConfirmations,
@@ -841,6 +842,7 @@ export function buildRuntimeClientConfig(input: {
     frameCodecs: createAppFrameCodecs(),
     trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
     logger: createHostLogger(() => host.serverId),
+    holdDataUntil: untilSavedScreenShown,
     providerSnapshots: "wire",
     createPluginClientBundleStore: createHostPluginClientBundleStore,
     ...(isLocalIpcConnection(connection)
@@ -926,6 +928,7 @@ function createDefaultDeps(
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(signal ? { signal } : {}),
           capabilities: appCapabilities,
+          holdDataUntil: untilSavedScreenShown,
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
         },

@@ -2,6 +2,7 @@ import { useRouter, type Href } from "expo-router";
 import { useCallback, useMemo } from "react";
 import { useArchivedWorkspace, type ArchivedWorkspaceLookup } from "@/archived-workspaces";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
+import { useFirstScreenAwaitsHost } from "@/native-splash";
 import { getHostRuntimeStore, useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import {
   canSyncVisibleAgents,
@@ -127,6 +128,8 @@ function shouldInspectWorkspaceRecovery(input: {
   archive: ArchivedWorkspaceLookup;
 }): boolean {
   if (!input.hasHydratedWorkspaces || input.workspace !== null) return false;
+  // Asked beside the archive lookup, not after it: the notice needs both answers.
+  if (input.archive.pending) return true;
   // A lookup the host failed leaves the question open, and inspection can ask it again.
   if (input.archive.workspace !== null || input.archive.failed) return true;
   return input.pendingOpenTarget?.kind === "agent";
@@ -192,6 +195,10 @@ export function useWorkspaceGate(
     recovery: recovery.state,
     isLookingUpArchive: archive.pending,
   });
+
+  useFirstScreenAwaitsHost(
+    isRouteFocused && (routeState.kind === "loading" || !hasHydratedWorkspaces),
+  );
 
   const visibleAgentIds = useVisibleWorkspaceAgentIds({
     workspaceKey,

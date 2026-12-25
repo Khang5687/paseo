@@ -747,6 +747,11 @@ export interface DaemonClientConfig {
   sessionPermissions?: import("@getpaseo/protocol/messages").DaemonPermission[];
   url: string;
   clientId: string;
+  /**
+   * Asked once per connection, when the daemon has admitted it. Frames that come before the returned
+   * promise settles are kept, then handled in order, all in one task. Requests go out meanwhile.
+   */
+  holdDataUntil?: () => Promise<void> | null;
   /** Create one cache for the confirmed daemon identity, retained for this client lifetime. */
   createPluginClientBundleStore?: (serverId: string) => PluginClientBundleStore;
   clientType?: "mobile" | "browser" | "cli" | "mcp" | "hub";
@@ -2341,6 +2346,8 @@ export class DaemonClientCore {
   private readonly logServerId: string | null;
   private readonly logClientIdHash: string;
   private readonly logGeneration: number | null;
+  /** Frames kept by `holdDataUntil`, or null when each is handled as it comes. */
+  private heldFrames: unknown[] | null = null;
   private lastServerInfoMessage: ServerInfoStatusPayload | null = null;
   private runtimeMetricsInterval: ReturnType<typeof setInterval> | null = null;
   private runtimeMetrics: DaemonClientRuntimeMetrics | null = null;
@@ -11241,6 +11248,7 @@ export class DaemonClientCore {
   }
 
   private disposeTransport(code = 1001, reason = "Reconnecting"): void {
+    this.heldFrames = null;
     this.helloDeviceKey = null;
     this.sentDeviceAuthHello = false;
     this.sentInviteInHello = false;
@@ -11299,7 +11307,37 @@ export class DaemonClientCore {
     this.connectionAttempt = null;
   }
 
+  private holdData(): void {
+    const until = this.config.holdDataUntil?.();
+    if (!until) return;
+    const held: unknown[] = [];
+    this.heldFrames = held;
+    // In one go, so the app draws once for all of them. A timer per frame waits for the phone's next
+    // picture each time, which made this data seconds late.
+    const handleHeld = () => {
+      const errors: unknown[] = [];
+      for (const data of held) {
+        // The connection these came from is gone, maybe closed by one of them.
+        if (this.heldFrames !== held) break;
+        // A listener's throw costs its own message, as it does without a wait.
+        try {
+          this.receiveTransportMessage(data);
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (this.heldFrames === held) this.heldFrames = null;
+      if (errors.length > 0) throw errors[0];
+    };
+    void until.then(handleHeld);
+  }
+
   private handleTransportMessage(data: unknown): void {
+    if (this.heldFrames) this.heldFrames.push(data);
+    else this.receiveTransportMessage(data);
+  }
+
+  private receiveTransportMessage(data: unknown): void {
     const rawData =
       data && typeof data === "object" && "data" in data ? (data as { data: unknown }).data : data;
 
@@ -11312,7 +11350,7 @@ export class DaemonClientCore {
       void rawData
         .arrayBuffer()
         .then((buffer) => {
-          if (this.transport === transport) this.handleTransportMessage(buffer);
+          if (this.transport === transport) this.receiveTransportMessage(buffer);
           return;
         })
         .catch(() => {
@@ -12084,6 +12122,7 @@ export class DaemonClientCore {
       this.saveAdmittedDeviceKey(serverInfo, proved);
       this.clearConnectionAttempt();
       this.reconnectAttempt = 0;
+      this.holdData();
       this.updateConnectionState({ status: "connected" }, { event: "HELLO_SERVER_INFO" });
       this.startLivenessHeartbeat();
       this.diffStreams.connected(serverInfo.features?.diffSubscription === true);
