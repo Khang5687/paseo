@@ -226,7 +226,7 @@ export function ProjectView({
         <KeptScrollView
           area={`project:${project.viewKey}`}
           style={styles.scroll}
-          contentContainerStyle={styles.groups}
+          contentStyle={styles.groups}
         >
           {body}
         </KeptScrollView>

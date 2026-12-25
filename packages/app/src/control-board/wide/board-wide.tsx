@@ -7,7 +7,7 @@ import { useToast } from "@/contexts/toast-context";
 import { KeyboardRoom, useKeyboardIsOver } from "@/keyboard/shift";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import { afterTyping } from "../answer-typing";
+import { afterTyping, AnswerTypingArea } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { useBoardMessage } from "../board-send";
 import type { BoardChatTarget } from "../chat-side";
@@ -320,7 +320,9 @@ function ShownPanel({
       )}
       {/* The chat stays under the big street, so it is there at once when he comes back. */}
       <View style={[styles.main, big || idle ? styles.gone : null]}>
-        <PanelBody {...props} shown={shown} typing={typing} narrow={narrow} />
+        <AnswerTypingArea below={WIDE_GAP}>
+          <PanelBody {...props} shown={shown} typing={typing} narrow={narrow} />
+        </AnswerTypingArea>
       </View>
       <KeyboardRoom below={WIDE_GAP} />
     </View>

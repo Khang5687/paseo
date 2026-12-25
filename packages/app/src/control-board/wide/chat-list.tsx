@@ -236,7 +236,7 @@ export function ChatList({
       area={area}
       scrollRef={scrollRef}
       style={styles.list}
-      contentContainerStyle={styles.rows}
+      contentStyle={styles.rows}
       onLayout={onLayout}
     >
       {rows.length > 0 ? draw(rows) : <Text style={styles.empty}>{empty}</Text>}

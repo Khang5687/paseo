@@ -5,13 +5,8 @@ import { useTranslation } from "react-i18next";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
-import {
-  focusBoardChat,
-  setBoardView,
-  setDock,
-  setReplying,
-  takeOutBoardReply,
-} from "./place-store";
+import { focusBoardChat, setBoardView, setDock } from "./place-store";
+import { setReplying, takeOutBoardReply } from "./reply-store";
 import { takeOutAnswer, type ReviewAnswer, type ReviewGroup } from "./review";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 
@@ -169,7 +164,7 @@ export function ReviewView({
       {phone ? (
         <View style={styles.groups}>{body}</View>
       ) : (
-        <KeptScrollView area="review" style={styles.scroll} contentContainerStyle={styles.groups}>
+        <KeptScrollView area="review" style={styles.scroll} contentStyle={styles.groups}>
           {body}
         </KeptScrollView>
       )}

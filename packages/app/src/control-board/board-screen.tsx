@@ -49,7 +49,7 @@ import {
   afterTyping,
   AnswerScrollView,
   AnswerTypingArea,
-  useTypedCardInView,
+  CardWithBoxes,
   useTypingInLittleRoom,
 } from "./answer-typing";
 import { BOARD } from "./board-colors";
@@ -91,7 +91,6 @@ import {
   setQuestionUp,
   showRound,
   useBoardPlace,
-  type BoardReply,
   type BoardView,
 } from "./place-store";
 import { findProjectViewKey, groupProjectChats } from "./projects";
@@ -99,6 +98,7 @@ import { ProjectView } from "./project-view";
 import { BoardQuestionCard } from "./question-card";
 import type { ReadyChat } from "./ready";
 import { ReadyView, useReadyChats } from "./ready-view";
+import { useBoardReplies, type BoardReply } from "./reply-store";
 import { ReviewView } from "./review-view";
 import { listReviewGroups } from "./review";
 import {
@@ -217,8 +217,8 @@ function useBoardTodos(): BoardTodo[] {
   }, [ownerTodos, runningHostsKey]);
 }
 
-function useBoardReplies(): BoardReply[] {
-  const replies = useBoardPlace((state) => state.replies);
+function useRepliesToSend(): BoardReply[] {
+  const replies = useBoardReplies((state) => state.replies);
   return useMemo(() => Object.values(replies), [replies]);
 }
 
@@ -350,7 +350,7 @@ function BoardContent(): ReactElement {
   const mode = resolveBoardMode({ isLow, isCompact, isPage });
   useAndroidBack(side !== null && !wide, stepBackFromChat);
   const { sending, shownAnswerFor: answerFor, send } = useBoardSend(useAnswerFor());
-  const replies = useBoardReplies();
+  const replies = useRepliesToSend();
   const ready = useMemo(
     () => countReadyToSend(chats, answerFor, replies),
     [answerFor, chats, replies],
@@ -730,46 +730,37 @@ const LOW_BOTTOM = 4;
 // With the chat on top, its head is the one toasts have to clear.
 const ignoreHeadBottom = () => {};
 
-interface BoardPageProps {
-  scrollRef: RefObject<ScrollView | null>;
+/** The board as one page: it ends at the keyboard and brings the box typed in into view. */
+function BoardPage({
+  scrollRef,
+  contentStyle,
+  below,
+  covered,
+  children,
+}: {
+  scrollRef?: RefObject<ScrollView | null>;
   contentStyle: StyleProp<ViewStyle>;
   /** From the page's bottom to the bottom safe area: keys the keyboard covers first. */
   below: number;
   /** The page's own foot in the bottom safe area, which stays under the keyboard. */
   covered: number;
   children: ReactNode;
-}
-
-/** The board as one page: it ends at the keyboard and brings the card typed in into view. */
-function BoardPage({ below, ...page }: BoardPageProps): ReactElement {
+}): ReactElement {
   return (
     <AnswerTypingArea below={below}>
       <View style={styles.flex}>
-        <PageScroll {...page} />
+        <KeptScrollView
+          area={PAGE_SCROLL}
+          scrollRef={scrollRef}
+          style={styles.flex}
+          contentStyle={contentStyle}
+          covered={covered}
+        >
+          {children}
+        </KeptScrollView>
         <KeyboardRoom below={below} />
       </View>
     </AnswerTypingArea>
-  );
-}
-
-function PageScroll({
-  scrollRef,
-  contentStyle,
-  covered,
-  children,
-}: Omit<BoardPageProps, "below">): ReactElement {
-  const { contentRef, onLayout, onContentLayout } = useTypedCardInView(scrollRef, covered);
-  return (
-    <KeptScrollView
-      area={PAGE_SCROLL}
-      scrollRef={scrollRef}
-      style={styles.flex}
-      onLayout={onLayout}
-    >
-      <View ref={contentRef} onLayout={onContentLayout} style={contentStyle} collapsable={false}>
-        {children}
-      </View>
-    </KeptScrollView>
   );
 }
 
@@ -1305,13 +1296,13 @@ function RoundBody({
         <SendFailureNote failure={failure} testID={`board-not-sent-${chat.workspaceId}`} />
       ) : null}
       {chat.permissions.map((permission) => (
-        <View key={permission.key} style={styles.permission}>
+        <CardWithBoxes key={permission.key} style={styles.permission}>
           <Engraved>{t("board.permission")}</Engraved>
           {/* The shared permission card, in the dark theme so it sits on the board. */}
           <ScopedTheme name="dark">
             <PermissionRequestCard permission={permission} client={client} />
           </ScopedTheme>
-        </View>
+        </CardWithBoxes>
       ))}
       {chat.waitingCommands.length > 0 && bigTodos.length === 0 ? (
         <Text style={[styles.notice, styles.noticePhone]}>

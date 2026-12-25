@@ -10,6 +10,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type { PendingPermission } from "@/types/shared";
+import { CardWithBoxes } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { Key } from "../keycap";
 import { DockAsk, dockText } from "./dock-frame";
@@ -33,9 +34,11 @@ function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactEl
   const client = useHostRuntimeClient(serverId);
   return (
     <DockAsk keys={null}>
-      <ScopedTheme name="dark">
-        <PermissionRequestCard permission={permission} client={client} />
-      </ScopedTheme>
+      <CardWithBoxes>
+        <ScopedTheme name="dark">
+          <PermissionRequestCard permission={permission} client={client} />
+        </ScopedTheme>
+      </CardWithBoxes>
     </DockAsk>
   );
 }
