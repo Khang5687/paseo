@@ -485,6 +485,19 @@ describe("MessageSearch find in one chat", () => {
     expect(await count()).toBe(2);
   });
 
+  it("finds words at the very start of a block, and after a NUL", async () => {
+    const f = fixture();
+    await chat(f, "a1", [
+      entry({ type: "user_message", text: "\0target", messageId: "m1" }),
+      entry({ type: "assistant_message", text: "target\n\ntarget target" }),
+    ]);
+    const search = await f.open();
+    const counts = async (query: string) =>
+      (await search.findInChat({ ...scope, query }))!.page.locations.map(({ count }) => count);
+    expect(await counts("target")).toEqual([1, 3]);
+    expect(await counts("target target")).toEqual([1]);
+  });
+
   it("parses a reply once for words that cross a line, not for every letter", async () => {
     const f = fixture();
     await chat(f, "a1", replies(50));
