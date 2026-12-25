@@ -1,5 +1,5 @@
 import type { SwitchDiagnostics } from "@/watchdog";
-import { showLook } from "./last-look";
+import { noteLook, showLook } from "./last-look";
 import type { MobilePanelSelection } from "@/stores/panel-store";
 import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 import type { AfterPaintScheduler } from "@/utils/after-paint-scheduler";
@@ -144,6 +144,7 @@ export function createWorkspaceSwitch(deps: {
 
   /** Drop the switch with no destination frame to wait for: uncover and go idle now. */
   function abandon(): void {
+    noteLook(`abandon ${new Error().stack?.split("\n").slice(1, 6).join(" < ")}`);
     const ended = endAttempt();
     applyPresentation(IDLE_PRESENTATION);
     if (ended) emit();
