@@ -17,7 +17,8 @@
 //   node scripts/fork-worktree.mjs fill [--store]                `add` and `spare` call it: install
 //                                                                and build this checkout in the
 //                                                                `heavy` line; --store keeps the
-//                                                                result for other worktrees
+//                                                                result for other worktrees;
+//                                                                --install-only: no builds
 //
 // `add` takes a spare: a finished worktree of the same base, made ahead of time at the lowest
 // priority, renamed and switched to the branch. Then it starts the next spare in the background.
@@ -34,8 +35,9 @@
 //   outputs/<packages key>  built packages, copied, because builds rewrite them in place
 //
 // A key the store lacks is filled from the main checkout when its last fork-prepare matches, else by
-// running fork-prepare in the new worktree. That is the slow path, once per key. It waits in the
-// `heavy` line, up to an hour, so nothing holds the store's lock meanwhile.
+// running fork-prepare in the new worktree. That is the slow path, once per key. An install starts
+// from the one that is there, or the last one of the store, and only fetches what differs. It waits
+// in the `heavy` line, up to an hour, so nothing holds the store's lock meanwhile.
 //
 // Hardlinked files are one file on disk: an edit in place would change every worktree. The store's
 // files are therefore read-only. npm replaces files instead of editing them, so `npm ci` and
@@ -74,6 +76,8 @@ import { isMainModule } from "./is-main-module.mjs";
 
 const INSTALL_STAMP = "node_modules/.fork-install-stamp";
 const PACKAGES_STAMP = "node_modules/.fork-packages-stamp";
+// What fork-prepare.mjs needs to go on from an install.
+const INSTALLED_WITH = "node_modules/.fork-install-patches.json";
 // Tools write these in place, so a worktree starts without them.
 const TOOL_CACHES = [".cache", ".vite", ".vite-temp", ".vitest"];
 const KEEP = { modules: 2, outputs: 6 };
@@ -301,9 +305,10 @@ const PREPARE = path.join(import.meta.dirname, "fork-prepare.mjs");
 const TYPECHECK = path.join(import.meta.dirname, "fork-typecheck.mjs");
 const keysOf = (worktree) =>
   parseKeys(run(process.execPath, [PREPARE, "--keys"], { cwd: worktree }));
+const isInstalled = (worktree, keys) =>
+  readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install;
 const isPrepared = (worktree, keys) =>
-  readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install &&
-  readStamp(path.join(worktree, PACKAGES_STAMP)) === keys.packages;
+  isInstalled(worktree, keys) && readStamp(path.join(worktree, PACKAGES_STAMP)) === keys.packages;
 
 /** Runs one of the fork's scripts in a checkout at the lowest priority, without waiting for it. */
 function runLater(script, args, cwd) {
@@ -507,26 +512,49 @@ function takeFromStore(root, worktree, keys, timer) {
     );
   }
   withStore(() => {
-    if (existsSync(modules) && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
-      timer.run("link node_modules", () => {
-        for (const dir of moduleDirs(worktree)) {
-          rmSync(path.join(worktree, dir), { recursive: true, force: true });
-        }
-        linkModules(modules, worktree, moduleDirsOf(modules));
-      });
+    const isMissing = !existsSync(path.join(worktree, "node_modules"));
+    // Another lockfile's install, for fork-prepare to go on from. Its stamp says so.
+    const install = existsSync(modules) ? modules : isMissing && newestIn(path.dirname(modules));
+    if (install && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
+      timer.run("link node_modules", () => placeModules(install, worktree));
     }
     const built = readStamp(path.join(worktree, PACKAGES_STAMP));
     // An older build, until this one's is there. Its stamp says so.
     const from = existsSync(outputs) ? outputs : built === "" && newestIn(path.dirname(outputs));
     if (from && built !== keys.packages && existsSync(path.join(worktree, "node_modules"))) {
-      // Forced: a stamp that an earlier version of this script stored is read-only.
-      timer.run("copy built packages", () =>
-        run("cp", ["-af", "--reflink=auto", `${from}/.`, worktree]),
-      );
+      timer.run("copy built packages", () => {
+        // The stamp last: a copy that is stopped halfway does not count as built.
+        rmSync(path.join(worktree, PACKAGES_STAMP), { force: true });
+        run("cp", ["-af", "--reflink=auto", path.join(from, "packages"), worktree]);
+        copyTree(from, worktree, [PACKAGES_STAMP]);
+      });
     }
     if (existsSync(modules)) touchAndPrune(modules, KEEP.modules);
     if (existsSync(outputs)) touchAndPrune(outputs, KEEP.outputs);
   });
+}
+
+/**
+ * Gives a checkout the install of a store entry. The links are made beside it and moved in with the
+ * root folder last: that one has the stamp, and `cp` can write a stamp before most packages.
+ */
+function placeModules(entry, worktree) {
+  const partial = path.join(worktree, ".dev/node_modules-partial");
+  rmSync(partial, { recursive: true, force: true });
+  const dirs = moduleDirsOf(entry);
+  linkModules(entry, partial, dirs);
+  for (const stamp of [INSTALL_STAMP, INSTALLED_WITH]) {
+    rmSync(path.join(worktree, stamp), { force: true });
+  }
+  for (const dir of moduleDirs(worktree)) {
+    rmSync(path.join(worktree, dir), { recursive: true, force: true });
+  }
+  for (const dir of dirs.toSorted((a, b) => b.length - a.length)) {
+    // The last install can be of a base with another set of packages.
+    mkdirSync(path.dirname(path.join(worktree, dir)), { recursive: true });
+    renameSync(path.join(partial, dir), path.join(worktree, dir));
+  }
+  rmSync(partial, { recursive: true });
 }
 
 /** The entry of a store folder that was used last. */
@@ -542,14 +570,15 @@ function newestIn(folder) {
  * Installs and builds the checkout in the `heavy` line. While it waited there, another worktree may
  * have stored the same. Only a checkout nobody edits yet may store its result.
  */
-function installAndBuild(root, { store }) {
+function installAndBuild(root, { store, "install-only": installOnly }) {
   process.env.FORK_OWNER_PID ??= String(process.pid);
   waitForTurn();
   const timer = createTimer(log);
   const keys = keysOf(root);
   takeFromStore(root, root, keys, timer);
-  if (isPrepared(root, keys)) return;
-  run(process.execPath, [PREPARE], { cwd: root, stdio: ["ignore", 2, 2] });
+  if (installOnly ? isInstalled(root, keys) : isPrepared(root, keys)) return;
+  const args = [PREPARE, "--update", ...(installOnly ? ["--install-only"] : [])];
+  run(process.execPath, args, { cwd: root, stdio: ["ignore", 2, 2] });
   if (store) withStore(() => addMissing(root, keys, { link: true }));
 }
 
@@ -557,22 +586,23 @@ function installAndBuild(root, { store }) {
 function prepareCheckout(root, worktree, timer, { canBuildLater }) {
   const keys = timer.run("hash install and package inputs", () => keysOf(worktree));
   if (!isPrepared(worktree, keys)) takeFromStore(root, worktree, keys, timer);
+  const fill = (name, args) =>
+    timer.run(`${name} (nothing in the store matches)`, () =>
+      run(process.execPath, [import.meta.filename, "fill", "--store", ...args], {
+        cwd: worktree,
+        env: { ...process.env, FORK_OWNER_PID: String(process.pid) },
+        stdio: ["ignore", 2, 2],
+      }),
+    );
+  if (canBuildLater && !isInstalled(worktree, keys)) fill("install", ["--install-only"]);
   if (!isPrepared(worktree, keys)) {
-    const isInstalled = readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install;
-    if (canBuildLater && isInstalled) {
+    if (canBuildLater) {
       // Type checks, lint and commits read the sources. Tests of a package that uses another one
       // read its build.
       runLater(import.meta.filename, ["fill"], worktree);
       log(`building the packages in the background; to wait for it: node ${PREPARE}`);
     } else {
-      const env = { ...process.env, FORK_OWNER_PID: String(process.pid) };
-      timer.run("install and build (nothing in the store matches)", () =>
-        run(process.execPath, [import.meta.filename, "fill", "--store"], {
-          cwd: worktree,
-          env,
-          stdio: ["ignore", 2, 2],
-        }),
-      );
+      fill("install and build", []);
     }
   }
 
@@ -648,6 +678,7 @@ if (isMainModule(import.meta.url)) {
       "no-refill": { type: "boolean", default: false },
       store: { type: "boolean", default: false },
       lockfile: { type: "boolean", default: false },
+      "install-only": { type: "boolean", default: false },
     },
   });
   const [action, slug, branch, base] = positionals;

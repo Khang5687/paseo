@@ -1,0 +1,5 @@
+{
+  "pr": 540,
+  "title": "feat(scripts): a new lockfile installs only what differs in a worktree",
+  "tests": ["scripts/fork-worktree.test.mjs"]
+}

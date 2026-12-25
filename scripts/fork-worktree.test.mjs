@@ -104,6 +104,14 @@ function fakeProgram({ home, env, write }, name, script) {
   return `${path.join(home, "bin")}${path.delimiter}${env.PATH}`;
 }
 
+/** Whether the packages of a checkout are built from its sources and install. */
+function isBuilt(checkout, { env }) {
+  const prepare = [path.join(scripts, "fork-prepare.mjs"), "--keys"];
+  const { stdout } = spawnSync(process.execPath, prepare, { cwd: checkout, env, encoding: "utf8" });
+  const stamp = path.join(checkout, "node_modules/.fork-packages-stamp");
+  return existsSync(stamp) && readFileSync(stamp, "utf8").trim() === parseKeys(stdout).packages;
+}
+
 async function until(what, isTrue) {
   const end = Date.now() + 20_000;
   while (!isTrue()) {
@@ -319,8 +327,211 @@ mkdir -p packages/expo-two-way-audio/build`,
   };
   moveBase("packages/protocol/src/index.ts");
   assert.equal(lockfileOnly(), false, "nothing to install");
-  moveBase("package-lock.json");
-  assert.equal(lockfileOnly(), true, "a new lockfile");
+  for (const input of ["package-lock.json", "patches/a.patch"]) {
+    moveBase(input);
+    assert.equal(lockfileOnly(), true, input);
+  }
+});
+
+test("a new lockfile only brings what differs, with fresh packages for other patches", async (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, worktree } = repo;
+  repo.env.PATH = fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) cat "$HOME/npm-version" 2>/dev/null || exec REAL --version; exit ;; esac
+[ "$1" = run ] || echo "$1" >> "$HOME/npm-calls"
+[ "$1" != ci ] || rm -rf node_modules
+if [ "$1" = install ] && [ -e "$HOME/moves-lockfile" ]; then echo moved > package-lock.json; fi
+if [ "$1" = install ] && [ -e "$HOME/fails" ]; then exit 1; fi
+for name in lib patched; do
+  mkdir -p node_modules/$name
+  [ -e node_modules/$name/index.js ] || cat package-lock.json > node_modules/$name/index.js
+done
+echo '{}' > node_modules/.package-lock.json
+for name in highlight protocol client relay plugin server cli; do mkdir -p packages/$name/dist; done
+mkdir -p packages/expo-two-way-audio/build`,
+  );
+  write(main, "scripts/npm-retry.mjs", readFileSync(path.join(scripts, "npm-retry.mjs"), "utf8"));
+  const moveBase = (version) => {
+    write(main, "package-lock.json", version);
+    write(
+      main,
+      "patches/patched+1.patch",
+      `diff --git a/node_modules/patched/index.js b/node_modules/patched/index.js\n${version}\n`,
+    );
+    git(main, "add", ".");
+    git(main, "commit", "-qm", version);
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  };
+  const calls = () => readFileSync(path.join(home, "npm-calls"), "utf8").trim().split("\n");
+  const spare = path.join(home, ".paseo-spare-upstream-main");
+  const installed = (dir) =>
+    ["lib", "patched"].map((name) =>
+      readFileSync(path.join(dir, `node_modules/${name}/index.js`), "utf8"),
+    );
+
+  // The main checkout's install does not say which patches it has.
+  moveBase("one");
+  const made = worktree("spare");
+  assert.ok(made.ok, made.output);
+  assert.deepEqual(calls(), ["ci"]);
+
+  moveBase("two");
+  assert.ok(worktree("spare").ok);
+  assert.deepEqual(calls(), ["ci", "install"]);
+  assert.deepEqual(installed(spare), ["one", "two"]);
+  assert.equal(statSync(path.join(spare, "node_modules/patched/index.js")).mode & 0o222, 0);
+
+  moveBase("three");
+  const added = worktree("add", "one", "feat/one", "upstream/main", "--no-refill");
+  assert.ok(added.ok, added.output);
+  assert.match(added.output, /building the packages in the background/);
+  assert.deepEqual(calls(), ["ci", "install", "install"]);
+  assert.deepEqual(installed(path.join(home, "paseo-one")), ["one", "three"]);
+  await until("its packages are built", () => isBuilt(path.join(home, "paseo-one"), repo));
+
+  // npm found the lockfile wrong: then it is not a small step from the last one.
+  write(home, "moves-lockfile", "");
+  moveBase("four");
+  const again = worktree("spare");
+  assert.ok(again.ok, again.output);
+  assert.deepEqual(calls().slice(3), ["install", "ci"]);
+  assert.deepEqual(installed(spare), ["four", "four"]);
+  assert.equal(git(spare, "status", "--porcelain"), "");
+
+  rmSync(path.join(home, "moves-lockfile"));
+  write(home, "fails", "");
+  moveBase("five");
+  assert.ok(worktree("spare").ok);
+  assert.deepEqual(calls().slice(5), ["install", "ci"]);
+  assert.deepEqual(installed(spare), ["five", "five"]);
+
+  rmSync(path.join(home, "fails"));
+  write(home, "npm-version", "1.0.0\n");
+  moveBase("six");
+  assert.ok(worktree("spare").ok);
+  assert.deepEqual(calls().slice(7), ["ci"], "another npm starts from nothing");
+
+  // Without a spare, an install goes on from the last one in the store. A run that died while it
+  // stored one left this.
+  const store = path.join(home, ".paseo-fork-build/worktree-store");
+  write(store, "modules/dead.partial-x/node_modules/lib/index.js", "half\n");
+  for (const name of ["upstream-main", "upstream-main-2", "origin-main"]) {
+    rmSync(path.join(home, `.paseo-spare-${name}`, ".dev/spare-ready"));
+  }
+  moveBase("seven");
+  const without = worktree("add", "two", "feat/two", "upstream/main", "--no-refill");
+  assert.ok(without.ok, without.output);
+  assert.deepEqual(calls().slice(8), ["install"]);
+  assert.deepEqual(installed(path.join(home, "paseo-two")), ["six", "seven"]);
+  await until("its packages are built", () => isBuilt(path.join(home, "paseo-two"), repo));
+
+  // Its agent can edit while the builds run, so they are nobody else's.
+  const own = readFileSync(path.join(home, "paseo-one/node_modules/.fork-packages-stamp"), "utf8");
+  assert.equal(existsSync(path.join(store, "outputs", own)), false);
+});
+
+test("a spare whose install was stopped halfway is installed from nothing the next time", async (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, worktree, start } = repo;
+  repo.env.PATH = fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) exec REAL --version ;; esac
+[ "$1" = run ] || echo "$1" >> "$HOME/npm-calls"
+[ "$1" != ci ] || rm -rf node_modules
+mkdir -p node_modules/lib
+if [ "$1" = install ] && [ -e "$HOME/hang" ]; then
+  rm -f node_modules/lib/index.js
+  echo $$ > "$HOME/half"
+  exec sleep 300
+fi
+# As the real one: a package that has a package.json is left as it is.
+if [ ! -e node_modules/lib/package.json ]; then
+  echo '{}' > node_modules/lib/package.json
+  cat package-lock.json > node_modules/lib/index.js
+fi
+echo '{}' > node_modules/.package-lock.json
+for name in highlight protocol client relay plugin server cli; do mkdir -p packages/$name/dist; done
+mkdir -p packages/expo-two-way-audio/build`,
+  );
+  write(main, "scripts/npm-retry.mjs", readFileSync(path.join(scripts, "npm-retry.mjs"), "utf8"));
+  const moveBase = (version) => {
+    write(main, "package-lock.json", version);
+    git(main, "add", ".");
+    git(main, "commit", "-qm", version);
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  };
+  moveBase("one");
+  assert.ok(worktree("spare").ok);
+  moveBase("two");
+  write(home, "hang", "");
+  const half = path.join(home, "half");
+  const stopped = start(["spare"]);
+  await until("npm is halfway", () => existsSync(half) && readFileSync(half, "utf8") !== "");
+  stopped.kill("SIGTERM");
+  await until("npm is gone", () => !isAlive(Number(readFileSync(half, "utf8"))));
+  rmSync(path.join(home, "hang"));
+
+  const again = worktree("spare");
+  assert.ok(again.ok, again.output);
+  const calls = readFileSync(path.join(home, "npm-calls"), "utf8").trim().split("\n");
+  assert.deepEqual(calls, ["ci", "install", "ci"]);
+  assert.ok(worktree("add", "one", "feat/one", "upstream/main", "--no-refill").ok);
+  const lib = path.join(home, "paseo-one/node_modules/lib/index.js");
+  assert.equal(readFileSync(lib, "utf8"), "two");
+});
+
+test("a spare that was stopped while it got its packages gets the rest the next time", async (t) => {
+  for (const [what, copied, stamp, file] of [
+    [
+      "install",
+      `*" -a -l "*"/worktree-store/modules/"*"/node_modules "*`,
+      "node_modules/.fork-install-stamp",
+      "node_modules/lib/index.js",
+    ],
+    [
+      "builds",
+      `*"/worktree-store/outputs/"*" "*"/.paseo-spare-upstream-main "*`,
+      "node_modules/.fork-packages-stamp",
+      "packages/protocol/dist/index.js",
+    ],
+  ]) {
+    const repo = createRepo(t);
+    const { home, main, git, worktree, start } = repo;
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+    // Fills the store.
+    assert.ok(worktree("add", "zero", "feat/zero", "origin/main", "--no-refill").ok);
+    const half = path.join(home, "half");
+    // `cp` takes the files of a folder in the order of their inodes, so a stamp can come first.
+    const PATH = fakeProgram(
+      repo,
+      "cp",
+      `case " $* " in ${copied})
+  for target; do :; done
+  for from; do case "$from" in *worktree-store*)
+    [ ! -e "$from/.fork-install-stamp" ] || { mkdir "$target"; REAL "$from/.fork-install-stamp" "$target/"; }
+    [ ! -e "$from/${stamp}" ] || REAL "$from/${stamp}" "$target/${stamp}"
+  esac; done
+  echo $$ > "$HOME/half"
+  exec sleep 300 ;;
+esac
+exec REAL "$@"`,
+    );
+    const stopped = start(["spare"], { PATH });
+    await until(`the ${what} are halfway`, () => existsSync(half) && readFileSync(half, "utf8"));
+    stopped.kill("SIGKILL");
+    process.kill(Number(readFileSync(half, "utf8")));
+    await once(stopped, "exit");
+    rmSync(path.join(home, "bin/cp"));
+
+    const again = worktree("spare");
+    assert.ok(again.ok, again.output);
+    const spare = path.join(home, ".paseo-spare-upstream-main");
+    assert.ok(existsSync(path.join(spare, ".dev/spare-ready")));
+    assert.ok(existsSync(path.join(spare, file)), `the spare is ready without its ${what}`);
+  }
 });
 
 test("a new worktree that is cancelled stops its install", async (t) => {
