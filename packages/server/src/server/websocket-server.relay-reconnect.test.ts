@@ -1,6 +1,7 @@
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
 import { SessionDelivery } from "./session/owned-subscriptions/index.js";
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { assert as assertProperty, asyncProperty, integer, option } from "fast-check";
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import type { Server as HTTPServer } from "http";
 import type pino from "pino";
 import type { AgentManager } from "./agent/agent-manager.js";
@@ -254,12 +255,16 @@ class InFlightDroppingRelaySocket extends MockSocket {
   delivered: unknown[] = [];
   private inFlight = new Set<NodeJS.Timeout>();
 
+  constructor(private readonly delayMs = 20) {
+    super();
+  }
+
   override send(data: unknown): void {
     super.send(data);
     const timer = setTimeout(() => {
       this.inFlight.delete(timer);
       this.delivered.push(data);
-    }, 20);
+    }, this.delayMs);
     this.inFlight.add(timer);
   }
 
@@ -538,6 +543,39 @@ function holdSessionCleanup(session: (typeof sessionMock.instances)[number]): {
   session.cleanup.mockImplementationOnce(() => pending);
   return { finish };
 }
+
+test("rule: a phone the host refuses over the relay hears why before the line drops", async () => {
+  vi.useFakeTimers();
+  onTestFinished(() => void vi.useRealTimers());
+  const server = createServer({
+    auth: { password: "$2b$12$OLxyuuP9uLK30Uzc4wQX0O6liuU/Q1t5P2b0Ebf36mULvpVK3DRZW" },
+  });
+  const helloRejection = { capabilities: { [CLIENT_CAPS.helloRejection]: true } };
+  let phones = 0;
+  await assertProperty(
+    asyncProperty(
+      // The relay takes this long to hand a frame over; the host waits one second for it.
+      integer({ min: 1, max: 900 }),
+      option(integer({ min: 0, max: 2_000 }), { nil: null }),
+      async (delayMs, hangsUpAfterMs) => {
+        const phone = new InFlightDroppingRelaySocket(delayMs);
+        await server.attachExternalSocket(phone, { transport: "relay" });
+        const hello = createHelloMessage(`phone-${(phones += 1)}`, helloRejection);
+        phone.emit("message", JSON.stringify(hello));
+        await vi.advanceTimersByTimeAsync(delayMs);
+        const heard = phone.delivered.map((data) => JSON.parse(String(data)));
+        expect(heard).toContainEqual(expect.objectContaining({ type: "hello.rejected" }));
+        if (hangsUpAfterMs !== null) {
+          await vi.advanceTimersByTimeAsync(hangsUpAfterMs);
+          if (phone.readyState === 1) phone.emit("close", 1000, "");
+        }
+        await vi.advanceTimersByTimeAsync(RELAY_HELLO_REJECTION_CLOSE_DELAY_MS);
+        expect(phone.readyState).toBe(3);
+      },
+    ),
+  );
+  await server.close();
+});
 
 describe("relay external socket reconnect behavior", () => {
   test("closes only a hello socket when post-admission setup throws", async () => {

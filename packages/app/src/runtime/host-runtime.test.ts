@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, integer } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -821,6 +822,48 @@ class BrowserClientLifecycle {
     };
   }
 }
+
+it("rule: the password sheet opens only once every way to reach the machine refused me", async () => {
+  useHostRuntimeClock();
+  // How many tries a connection is down for, as in a restart, before it refuses me.
+  const triesDown = array(integer({ min: 0, max: 6 }), { minLength: 1, maxLength: 4 });
+  await assertProperty(
+    asyncProperty(triesDown, async (downs) => {
+      const connections = downs.map(
+        (_, index): HostConnection => ({
+          id: `direct:lan${index}:6767`,
+          type: "directTcp",
+          endpoint: `lan${index}:6767`,
+        }),
+      );
+      const downsLeft = new Map(connections.map(({ id }, index) => [id, downs[index]]));
+      const refusedBy = new Set<string>();
+      const store = new HostRuntimeStore({
+        storage: createMemoryHostRuntimeStorage(),
+        deps: {
+          createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+          connectToDaemon: async ({ connection }) => {
+            const left = downsLeft.get(connection.id) ?? 0;
+            downsLeft.set(connection.id, left - 1);
+            if (left > 0) throw new Error("connect ECONNREFUSED");
+            refusedBy.add(connection.id);
+            throw new DaemonAuthenticationError("password_required");
+          },
+          getClientId: async () => "cid_password_sheet",
+        },
+      });
+      const opensAt: number[] = [];
+      store.subscribe("srv_test", () => {
+        if (store.getSnapshot("srv_test")?.helloRejection) opensAt.push(refusedBy.size);
+      });
+      store.syncHosts([makeHost({ connections, preferredConnectionId: connections[0].id })]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      store.syncHosts([]);
+
+      expect(new Set(opensAt)).toEqual(new Set([connections.length]));
+    }),
+  );
+});
 
 describe("HostRuntimeController", () => {
   it("publishes an old host and mounts observations through the client interface", async () => {

@@ -214,6 +214,7 @@ import { createSaveBeforeArchive, findAgentHome } from "./save-before-archive/in
 import { wrapSessionMessage, type SessionOutboundMessage } from "./messages.js";
 import type { TerminalManager } from "../terminal/terminal-manager.js";
 import { startWorkerTerminalManager } from "../terminal/worker-terminal-manager.js";
+import { stopTerminals } from "./terminal-shutdown.js";
 import { withTerminalCreateHook } from "../terminal/terminal-create-hook.js";
 import { applyTerminalAgentHookSetting } from "../terminal/agent-hooks/terminal-agent-hook-setting.js";
 import { daemonKeyFingerprint, loadOrCreateDaemonKeyPair } from "./daemon-keypair.js";
@@ -2965,14 +2966,8 @@ async function assemblePaseoDaemon({
       }).catch((error) => logger.warn({ err: error }, "Failed to close active tunnels"));
       await pluginRuntime.stopAllPlugins();
       try {
-        if (keepTerminals) {
-          // Owner moves are fire-and-forget; requests already sent get their answers first.
-          // Each request has its own timeout, so this wait is bounded.
-          await terminalManager.detach({ afterPendingRequests: true });
-          logger.info("Terminals left running for the next daemon");
-        } else {
-          await terminalManager.closeTerminals();
-        }
+        await stopTerminals(terminalManager, { keepTerminals });
+        if (keepTerminals) logger.info("Terminals left running for the next daemon");
       } catch (error) {
         // Finish the rest of the shutdown, then report it: the supervisor and `daemon stop`
         // retry the cleanup from the record the reaper kept.
