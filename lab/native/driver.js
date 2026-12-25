@@ -256,6 +256,13 @@ function press(testID) {
   onPressOut?.(event);
   onPress(event);
 }
+/** What the engine says about its memory: how often it cleaned, and what it thinks is outside of it. */
+const heap = () =>
+  Object.fromEntries(
+    Object.entries(globalThis.HermesInternal?.getInstrumentedStats?.() ?? {}).filter(([name]) =>
+      /numGCs|gcCPU|externalBytes|allocatedBytes|heapSize/i.test(name),
+    ),
+  );
 async function quiet(ms = 700) {
   const until = Date.now() + 15000;
   while (performance.now() - lastCommit < ms && Date.now() < until) await wait(50);
@@ -362,6 +369,7 @@ const commands = {
   measure: async ({ testID, go, until, count: counts }) => {
     counting = counts ? newCounts() : null;
     const firstCommit = commits;
+    const heaps = [heap()];
     const start = performance.now();
     const marks = [];
     global.__mark = (name) => marks.push([Math.round(performance.now() - start), name]);
@@ -377,14 +385,17 @@ const commands = {
     const uiFrames = stopFrames();
     if (!result) throw new Error(`never saw ${JSON.stringify(until)}`);
     const { committed, drawn } = result;
+    heaps.push(heap());
     global.__mark = undefined;
     await quiet();
+    heaps.push(heap());
     const react = counting && summary(counting);
     counting = null;
     const sent = traffic;
     traffic = null;
     return {
       handled,
+      heaps,
       sent,
       marks,
       panel: until.panelAt && until.panelAt - start,
