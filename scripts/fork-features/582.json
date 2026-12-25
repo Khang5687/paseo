@@ -1,0 +1,9 @@
+{
+  "pr": 582,
+  "title": "fix(scripts): a switch always leaves a daemon running, on chats it can read",
+  "tests": [
+    "scripts/fork-remote-daemon.test.mjs",
+    "scripts/fork-sync.test.mjs",
+    "scripts/fork-update-checkout.test.mjs"
+  ]
+}
