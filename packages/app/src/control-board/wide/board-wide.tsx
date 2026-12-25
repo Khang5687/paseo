@@ -27,6 +27,7 @@ import {
 } from "../place-store";
 import type { ReadyChat } from "../ready";
 import { useReadyActions } from "../ready-view";
+import type { BoardReply } from "../reply-store";
 import { useSceneStore, type SceneTap } from "../scene/scene-store";
 import type { StreetSource } from "../scene/street-feed";
 import { findTapped } from "../scene/street-model";
@@ -69,6 +70,7 @@ export interface WideBoardProps {
   /** The settings lie over the board. */
   covered: boolean;
   toSend: { answers: number; chats: number };
+  leftReplies: readonly BoardReply[];
   sending: boolean;
   onSend: () => void;
   onBack: () => void;
@@ -206,6 +208,7 @@ export function WideBoard(props: WideBoardProps): ReactElement {
             onLimits={toggleLimits}
             street={streetKey}
             toSend={props.toSend}
+            leftReplies={props.leftReplies}
             sending={props.sending}
             onBack={props.onBack}
             onSettings={props.onSettings}

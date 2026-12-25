@@ -3486,6 +3486,7 @@ export const ptBR: TranslationResources = {
     closedElsewhereWords:
       "Esta pergunta foi respondida ou retirada em outro lugar. Suas palavras não foram enviadas.",
     copyWords: "Copiar minhas palavras",
+    replyChatArchived: "Este chat foi arquivado, então Enviar deixa sua resposta de fora.",
     questionUp: "Mostrar a pergunta",
     questionDown: "Voltar ao chat",
     heldWorking: "Este chat está trabalhando nisso.",

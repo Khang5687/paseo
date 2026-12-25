@@ -15,6 +15,7 @@ import {
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { queryClient } from "@/data/query-client";
+import { questionKey, type NeedsYouChat } from "@/needs-you/model";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { buildAnswerMessage } from "@/questions/answer-message";
 import {
@@ -22,6 +23,7 @@ import {
   saveQuestionAnswer,
   useQuestionAnswerStore,
 } from "@/questions/answer-store";
+import { addClosedQuestion, resetBoardPlace } from "./place-store";
 import { BoardQuestionCard } from "./question-card";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -35,6 +37,19 @@ const QUESTION: AgentOpenQuestion = {
   body: "",
   pick: "Blue",
   askedAt: "2026-12-20T00:00:00Z",
+};
+
+const CLOSED_CHAT: NeedsYouChat = {
+  key: `${SERVER_ID}:chat`,
+  serverId: SERVER_ID,
+  workspaceId: "chat",
+  projectId: null,
+  projectName: null,
+  title: "Chat",
+  waitingSince: null,
+  questionGroups: [{ agentId: AGENT_ID, questions: [QUESTION] }],
+  permissions: [],
+  waitingCommands: [],
 };
 
 let root: Root | null = null;
@@ -114,6 +129,19 @@ function unmountCard() {
   root = null;
   container = null;
   useQuestionAnswerStore.setState({ answers: {} });
+  resetBoardPlace();
+}
+
+/** One press of a key after the other, or a paste: the box has the cursor and gets these words. */
+function typeWords(words: string): void {
+  const box = find("board-question-Q1-text");
+  if (!(box instanceof HTMLTextAreaElement)) throw new Error("No box");
+  act(() => box.focus());
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  act(() => {
+    setValue?.call(box, words);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  });
 }
 
 afterEach(unmountCard);
@@ -253,6 +281,10 @@ it("rule: the box grows with his words, so up to four lines of them show whole",
         const line = Number.parseFloat(getComputedStyle(box).lineHeight);
         const whole = heightOnPaper(box, parts.join(between));
         expect(box.clientHeight).toBeGreaterThanOrEqual(Math.min(whole, line * 4) - 1);
+        // From the fifth line on the box scrolls, so the question over it keeps its room.
+        const { paddingTop, paddingBottom } = getComputedStyle(box);
+        const padding = Number.parseFloat(paddingTop) + Number.parseFloat(paddingBottom);
+        expect(box.clientHeight).toBeLessThanOrEqual(line * 4 + padding + 1);
       },
     ),
     { numRuns: 25 },
@@ -267,6 +299,39 @@ describe("BoardQuestionCard", () => {
 
     act(() => find("board-question-Q1-change")?.click());
     expect(find("board-question-Q1-answered")).toBeNull();
+  });
+
+  it.each([null, "half a word from the phone"])(
+    "stays open when he leaves the box with his words in it (from elsewhere meanwhile: %s)",
+    (elsewhere) => {
+      mountCard();
+      typeWords("dark blue");
+      if (elsewhere) leaveHalfTyped(elsewhere);
+      act(() => find("board-question-Q1-text")?.blur());
+
+      expect(find("board-question-Q1-answered")).toBeNull();
+      expect((find("board-question-Q1-text") as HTMLTextAreaElement).value).toBe("dark blue");
+      expect(sent()).toBe("Q1 (Button color) dark blue");
+    },
+  );
+
+  it("answers nothing by Enter once the question closed under his hands", () => {
+    addClosedQuestion({
+      key: questionKey(SERVER_ID, AGENT_ID, QUESTION.id),
+      words: "dark blue",
+      agentId: AGENT_ID,
+      question: QUESTION,
+      chat: CLOSED_CHAT,
+      after: [],
+      groupIndex: 0,
+      chatIndex: 0,
+    });
+    mountCard();
+    finish("Enter");
+
+    expect(sent()).toBeNull();
+    expect(find("board-question-Q1-closed")).not.toBeNull();
+    expect((find("board-question-Q1-text") as HTMLTextAreaElement).value).toBe("dark blue");
   });
 
   it("shows an answer of three lines whole in its box", () => {

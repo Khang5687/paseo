@@ -6,12 +6,14 @@ import { useIndicatorMotion } from "@/components/indicator-motion";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { afterTyping } from "../answer-typing";
 import { BOARD } from "../board-colors";
+import { LeftReplies } from "../left-replies";
 import { Lamp, MinutesText, type LampTone } from "../parts";
 import { setOlderOpen, useBoardPlace } from "../place-store";
 import { Pulse } from "../pulse";
 import { FLASH, SLOW_FLASH } from "../pulse-cycles";
 import { plainReplyText, type ReadyChat } from "../ready";
 import { useLastReply } from "../ready-view";
+import type { BoardReply } from "../reply-store";
 import { KeptScrollView } from "../view-parts";
 import type { RowLine, WideTab } from "./model";
 import { boardText } from "../text-size";
@@ -213,6 +215,7 @@ export function ChatList({
   olderRows,
   selectedKey,
   empty,
+  leftReplies,
 }: {
   tab: WideTab;
   rows: readonly ListRow[];
@@ -222,6 +225,8 @@ export function ChatList({
   olderRows: readonly ListRow[];
   selectedKey: string | null;
   empty: string;
+  /** Over the rows of every list. */
+  leftReplies: readonly BoardReply[];
 }): ReactElement {
   const { t } = useTranslation();
   const area = `wide:${tab}`;
@@ -240,6 +245,7 @@ export function ChatList({
       contentStyle={styles.rows}
       onLayout={onLayout}
     >
+      <LeftReplies replies={leftReplies} />
       {rows.length > 0 ? draw(rows) : <Text style={styles.empty}>{empty}</Text>}
       {todoRows.length > 0 ? (
         <Text style={styles.group}>{`${t("board.toDo")} · ${todoRows.length}`}</Text>

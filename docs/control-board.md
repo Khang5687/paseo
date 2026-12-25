@@ -122,7 +122,8 @@ sized up, and the catch-up line; the page leaves the gauges and script out then.
 
 - **Only a key you cannot press looks dead.** The dim face with grey letters comes from `disabled`. A
   live key beside more important ones (Settings, Close) is `quiet`: the dim face with letters of at
-  least 4.5 to 1 contrast.
+  least 4.5 to 1 contrast. A lit key's letters are dark violet, and darker still where the Asks you
+  colour is too deep for that (pink and red in a light theme).
 - **SEND** reads "Sending..." and takes no press until the host has every answer.
 - **Questions are Markdown.** A title is shown in plain words, the text and the pick through the
   chat's renderer. A finished chat's reply in a list is plain words too (`plainReplyText`).
@@ -218,6 +219,11 @@ and Android a picture key (see [Mark-up pad](#mark-up-pad)).
   device until you SEND it or take it out, also across a reload or a restart (`reply-store.ts`). It
   counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent as a plain
   message (`board-send.ts`). Needs you does not see these replies.
+- **A reply whose chat was archived before SEND stays behind.** A message to an archived chat brings
+  the chat back, so SEND leaves the reply out and does not count it. A red card over the phone's page,
+  or over the wide board's list, shows your words with Copy my words and Take out
+  (`left-replies.tsx`). Unarchive the chat and the reply is in SEND again. While a host is offline
+  nobody knows what was archived there, so its replies stay in SEND.
 - **Open,** on a phone, shows the chat [on the board](#chat-beside-the-question), still unread, with
   Mark read beside it. Close goes back to the READY list, and the chat you had picked in the round
   stays picked.
@@ -610,8 +616,8 @@ on the page record as `screen_board`.
   clicks: `board-keys.browser.test.tsx` (each rule under [Keys and words](#keys-and-words), Next chat
   in its place, the rows and lamps) and `board-typing.browser.test.tsx` (the box typed in is over the
   keyboard). `board-testing.tsx` mounts it; use it for the next rule. `question-card.browser.test.tsx`
-  has the card, `reply-box.browser.test.tsx` the reply box up to SEND, `reply-store.test.ts` the kept
-  replies.
+  has the card, `reply-box.browser.test.tsx` the reply box up to SEND and the replies an archived chat
+  leaves behind, `reply-store.test.ts` the kept replies.
 - The wide board, e2e: `packages/app/e2e/browser/control-board-wide.spec.ts`. At 1180×820 and 820×1180
   six long questions, three commands, a long command that asks for an OK and a reply of 60 lines: each
   key that answers is whole in the window and takes the tap at its middle, with the street off, on and

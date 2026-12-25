@@ -3476,6 +3476,7 @@ export const vi: TranslationResources = {
     closedElsewhereWords:
       "Câu hỏi này đã được trả lời hoặc bỏ ở nơi khác. Lời bạn gõ chưa được gửi.",
     copyWords: "Chép lời của tôi",
+    replyChatArchived: "Cuộc trò chuyện này đã được lưu trữ, nên GỬI bỏ qua trả lời của bạn.",
     questionUp: "Hiện câu hỏi",
     questionDown: "Về cuộc trò chuyện",
     heldWorking: "Cuộc trò chuyện này đang làm.",

@@ -3476,6 +3476,7 @@ export const ja: TranslationResources = {
     closedElsewhereWords:
       "この質問は別の場所で回答されたか、取り下げられました。入力した内容は送信されていません。",
     copyWords: "入力内容をコピー",
+    replyChatArchived: "このチャットはアーカイブされたため、返信は送信されません。",
     questionUp: "質問を表示",
     questionDown: "チャットに戻る",
     heldWorking: "このチャットは作業中です。",

@@ -3249,8 +3249,9 @@ void main(){
     }
     if (probe) {
       stepProbe(now, tick);
-      // A lower level gave the canvas a new size and so emptied it: draw before the screen shows it.
-      if (probe || !undrawn) return;
+      // A lower level or a turned phone gave the canvas a new size and so emptied it: draw before
+      // the screen shows it.
+      if (!undrawn) return;
     }
     if (!drawsNow(now, tick)) return;
     const fresh = !last,

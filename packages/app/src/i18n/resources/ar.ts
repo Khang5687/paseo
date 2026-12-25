@@ -3550,6 +3550,7 @@ export const ar: TranslationResources = {
     closedElsewhere: "تمت الإجابة على هذا السؤال أو سُحب في مكان آخر.",
     closedElsewhereWords: "تمت الإجابة على هذا السؤال أو سُحب في مكان آخر. لم تُرسل كلماتك.",
     copyWords: "انسخ كلماتي",
+    replyChatArchived: "أُرشفت هذه المحادثة، لذلك لن يُرسل ردك.",
     questionUp: "إظهار السؤال",
     questionDown: "العودة إلى المحادثة",
     heldWorking: "هذه المحادثة تعمل على ذلك.",

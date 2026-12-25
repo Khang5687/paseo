@@ -3535,6 +3535,8 @@ export const fr: TranslationResources = {
     closedElsewhereWords:
       "Cette question a reçu une réponse ou a été retirée ailleurs. Votre texte n'a pas été envoyé.",
     copyWords: "Copier mon texte",
+    replyChatArchived:
+      "Cette discussion a été archivée, donc Envoyer laisse votre réponse de côté.",
     questionUp: "Afficher la question",
     questionDown: "Retour à la discussion",
     heldWorking: "Cette discussion y travaille.",
