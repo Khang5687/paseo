@@ -19,7 +19,7 @@ beforeEach(() => {
 
 function Chat({ name, active, log }: { name: string; active: boolean; log: string[] }) {
   const model = useMemo(() => ({ open: () => log.push(`open ${name}`) }), [log, name]);
-  const widget = useRef<PaneFindHandle>({ focus: () => log.push(`focus ${name}`) });
+  const widget = useRef<PaneFindHandle>({ focus: () => log.push(`focus ${name}`), blur: () => {} });
   useChatFindShortcut({ model, widget, active });
   return null;
 }
