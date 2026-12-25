@@ -98,6 +98,8 @@ const OPEN_QUESTIONS = { fast: 2, slow: 1 };
 const LOAD_DEADLINE_MS = 5000;
 /** Typing and quick steps pass by without a page read for each match. */
 const LOOK_AHEAD_DELAY_MS = 300;
+/** After a rest this much longer at the newest match, the page of the oldest is read too. */
+const OLDEST_AHEAD_DELAY_MS = 700;
 /** How many matches further up a page is read ahead for. */
 const LOOK_AHEAD_REACH = 3;
 
@@ -393,6 +395,7 @@ export class ChatFindModel {
     clearTimeout(this.scanTimer);
     this.scanTimer = undefined;
     const start = performance.now();
+    const wasScanned = this.scanned;
     let more = this.countNext() !== null;
     while (more) {
       this.scanMs = performance.now() - start;
@@ -401,6 +404,8 @@ export class ChatFindModel {
     }
     if (more) this.scanTimer = setTimeout(this.scan, 0);
     this.update();
+    // The host may have named its matches before the loaded ones were counted.
+    if (this.scanned && !wasScanned) this.lookAheadSoon();
   };
 
   /** Lists the loaded messages that match, and the host's locations of messages not loaded. */
@@ -647,7 +652,10 @@ export class ChatFindModel {
     });
   }
 
-  /** Reads the pages the next press may need: one further up and one further down. */
+  /**
+   * Reads the pages the next press may need: one further up and one further down. The press down
+   * from the newest match goes to the oldest one.
+   */
   private lookAheadSoon() {
     clearTimeout(this.lookAheadTimer);
     this.lookAheadTimer = setTimeout(() => {
@@ -658,7 +666,16 @@ export class ChatFindModel {
       const older = this.matches.slice(index + 1, index + 1 + LOOK_AHEAD_REACH).find(missing);
       const newer = this.matches.slice(Math.max(0, index - 1), index).find(missing);
       const seqs = [older, newer].flatMap((match) => (match ? [match.seq] : []));
-      void this.lookAhead.keep(resultEpoch, seqs);
+      const oldest = this.state.complete ? this.matches.at(-1) : undefined;
+      const far = oldest && missing(oldest) && !seqs.includes(oldest.seq) ? oldest.seq : null;
+      // Once read it stays, so a search reads it one time however the reader steps.
+      const kept = far !== null && this.lookAhead.has(far);
+      void this.lookAhead.keep(resultEpoch, kept ? [...seqs, far] : seqs);
+      if (far === null || kept || index > 0) return;
+      this.lookAheadTimer = setTimeout(
+        () => void this.lookAhead.keep(resultEpoch, [...seqs, far]),
+        OLDEST_AHEAD_DELAY_MS,
+      );
     }, LOOK_AHEAD_DELAY_MS);
   }
 

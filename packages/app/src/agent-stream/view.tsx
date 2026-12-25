@@ -790,6 +790,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const {
       start: historyWindowStart,
       hasLocalHistory,
+      revealed: revealedHistory,
       revealLoadedHistory,
       loadOlder,
     } = useStreamHistoryWindow({
@@ -1594,6 +1595,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       agentId,
                       segments: renderModel.segments,
                       historyRowRevision,
+                      revealedHistory,
                       liveHeadRowRevision: expandedToolCallGroups,
                       boundary,
                       renderers,

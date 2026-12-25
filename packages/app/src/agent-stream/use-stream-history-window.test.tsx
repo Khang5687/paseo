@@ -77,6 +77,29 @@ describe("useStreamHistoryWindow", () => {
     expect(result.current.start).toBe(4);
   });
 
+  it("says where the window began before a message was revealed, and nothing after a page up", async () => {
+    Object.defineProperty(globalThis, "__PASEO_E2E_WEB_MOUNTED_RECENT_STREAM_ITEMS", {
+      value: 2,
+      configurable: true,
+    });
+    const items = [0, 1, 2, 3].flatMap((turn) => [
+      message(`u${turn}`, "user_message"),
+      message(`a${turn}`, "assistant_message"),
+    ]);
+    const { result } = renderHook(() =>
+      useStreamHistoryWindow({ items, loadRemoteOlder: vi.fn() }),
+    );
+    expect(result.current.revealed).toBeNull();
+
+    act(() => void result.current.revealLoadedHistory("a1"));
+    expect(result.current.start).toBe(2);
+    expect(result.current.revealed).toEqual({ messageId: "a1", endId: "u3" });
+
+    await act(async () => result.current.loadOlder());
+    expect(result.current.start).toBe(0);
+    expect(result.current.revealed).toBeNull();
+  });
+
   it("keeps live appends inside the rendered window", () => {
     Object.defineProperty(globalThis, "__PASEO_E2E_WEB_MOUNTED_RECENT_STREAM_ITEMS", {
       value: 2,

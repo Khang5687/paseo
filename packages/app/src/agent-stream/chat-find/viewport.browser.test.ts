@@ -63,6 +63,23 @@ it("counts occurrences across every block row of the message", async () => {
   expect(found).toEqual({ occurrence: 2, count: 3 });
 });
 
+it("asks for a message that is not mounted before the next frame", () => {
+  const asked: string[] = [];
+  const search = new AbortController();
+  const reveal = createFindViewport({
+    getBindings: () => ({
+      viewportRef: { current: null },
+      revealLoadedMessage: (messageId) => asked.push(messageId) > 0,
+      visibleMessageIds: new Set<string>(),
+    }),
+    getRoot: () => null,
+    highlightName: "paseo-chat-find-test",
+  }).reveal("message-1", NEEDLE, 0, search.signal);
+  expect(asked).toEqual(["message-1"]);
+  search.abort();
+  return expect(reveal).rejects.toThrow("Search cancelled");
+});
+
 // The settle loop asks for the target position every frame while the viewport moves,
 // and rows mount and unmount as it does. A flat index into the message would name a
 // different occurrence each time the row set changed; the chosen row owns it instead.

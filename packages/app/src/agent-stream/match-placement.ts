@@ -49,5 +49,9 @@ export function placeMatch(input: {
   // A negative offset may scroll past the end, where the list would bounce.
   const end = Math.max(0, input.contentHeight - input.viewportHeight);
   const pastEnd = Math.min(0, input.rowTop + input.topRoom - end);
-  return { viewOffset: Math.max(input.coveredTop - into, pastEnd), topRoom, inView };
+  const viewOffset = Math.max(input.coveredTop - into, pastEnd);
+  const goal = Math.min(end, Math.max(0, input.rowTop + input.topRoom - viewOffset));
+  // Near an end of the chat the words may stay outside the free area; no scroll brings them nearer.
+  const isThere = topRoom === input.topRoom && Math.abs(goal - input.scrollOffset) <= 1;
+  return { viewOffset, topRoom, inView: inView || isThere };
 }

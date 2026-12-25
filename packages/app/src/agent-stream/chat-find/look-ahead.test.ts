@@ -55,6 +55,21 @@ it("lets go of pages from another epoch, also of one still being read", async ()
   expect(reads.slice(0, 3)).toEqual([1, 9, 1]);
 });
 
+it("reads the pages in the order given, and knows the ones on their way", async () => {
+  const { lookAhead, reads, arrive } = createPages();
+  void lookAhead.keep("epoch", [9]);
+  // The far page is asked for while the near one is still being read.
+  void lookAhead.keep("epoch", [9, 1]);
+  expect(reads).toEqual([9]);
+  expect(lookAhead.has(1)).toBe(true);
+  await arrive(9);
+  expect(reads).toEqual([9, 1]);
+  await arrive(1);
+  expect(lookAhead.take(1)).toBeDefined();
+  expect(lookAhead.has(1)).toBe(false);
+  expect(lookAhead.has(9)).toBe(true);
+});
+
 it("goes on after a page that could not be read", async () => {
   const { lookAhead, reads, arrive, fail } = createPages();
   void lookAhead.keep("epoch", [1, 9]);

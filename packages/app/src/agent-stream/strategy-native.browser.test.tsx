@@ -1235,6 +1235,103 @@ describe("showMatch", () => {
     expect(passed.size).toBeGreaterThan(4);
   });
 
+  it("holds the match for another second each time a row changes height", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    const now = Date.now.bind(Date);
+    let later = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+    try {
+      for (const [row, height] of [
+        [22, 60],
+        [19, 90],
+      ]) {
+        later += 700;
+        await chat.grow(row, height);
+        await waitForCommitsToStop();
+      }
+      expect(chat.top(20)).toBe(HEADER + FADE);
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
+  it("goes to a match at once, and from the end only after the chat has let go of it", async () => {
+    const chat = await openFind();
+    const goesAtOnce = async (index: number) => {
+      let moved = 0;
+      await act(async () => {
+        const from = chat.offset();
+        chat.viewport().showMatch?.({ messageId: `msg-${index}`, depth: 0 });
+        moved = chat.offset() - from;
+      });
+      await expect.poll(() => chat.top(index), settled).toBe(HEADER + FADE);
+      return moved !== 0;
+    };
+    expect(await goesAtOnce(25)).toBe(true);
+    await act(async () => chat.viewport().scrollToBottom());
+    await expect.poll(() => chat.top(SHORT_ROW_COUNT - 1), settled).not.toBeNull();
+    await waitForCommitsToStop();
+    expect(await goesAtOnce(10)).toBe(false);
+  });
+
+  it("leaves the chat and its room alone while a finger is on it", async () => {
+    const chat = await openFind();
+    await chat.draw(KEYBOARD);
+    await chat.show(0);
+    await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    await chat.dragTo(600);
+    const height = chat.contentHeight();
+    await chat.draw(0, 0);
+    await waitForCommitsToStop();
+    expect(chat.contentHeight()).toBe(height - BAR);
+    expect(chat.offset()).toBe(600);
+  });
+
+  it("takes the room away without moving the text of a reader further down", async () => {
+    const chat = await openFind();
+    await chat.draw(KEYBOARD);
+    await chat.show(0);
+    await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    // Until then find brings the match back.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+    await act(async () => {
+      host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = 600;
+    });
+    await waitForCommitsToStop();
+    const height = chat.contentHeight();
+    await chat.draw(0);
+    const top = chat.top(15);
+    expect(top).not.toBeNull();
+    const tops = new Set<number | null>();
+    await chat.draw(0, 0);
+    for (let frame = 0; frame < 30; frame += 1) {
+      tops.add(chat.top(15));
+      await nextFrame();
+    }
+    expect(chat.contentHeight()).toBeLessThan(height - BAR);
+    expect(tops).toEqual(new Set([top]));
+  });
+
+  it("moves the chat in one direction when find closes at the oldest message", async () => {
+    const chat = await openFind();
+    await chat.draw(KEYBOARD);
+    await chat.show(0);
+    await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    const height = chat.contentHeight();
+    await chat.draw(0, 0);
+    const tops: number[] = [];
+    while (chat.contentHeight() > height - BAR - KEYBOARD / 2) {
+      tops.push(chat.top(0)!);
+      await nextFrame();
+    }
+    const beforeRoomWent = tops.at(-1)!;
+    await waitForCommitsToStop();
+    expect(tops.length).toBeGreaterThan(4);
+    expect(Math.abs(chat.top(0)! - beforeRoomWent)).toBeLessThanOrEqual(1);
+  });
+
   it("stops holding the match after 5 seconds, also while a reply keeps growing", async () => {
     const chat = await openFind();
     await chat.show(20);
