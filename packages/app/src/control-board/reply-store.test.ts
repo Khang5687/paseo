@@ -175,6 +175,14 @@ test("rule: a typed reply waits for SEND until it is sent or taken out, also aft
   );
 });
 
+test("a reply typed while a slow disk is still read is there after a restart", async () => {
+  const before = await openApp(true);
+  before.saveBoardReply(replyTo("a", "Ship it"));
+  await readDisk(before);
+
+  expect(waitingWords(await openApp())).toEqual({ a: "Ship it" });
+});
+
 test("a reply typed before a reload is still there, with its box open", async () => {
   const before = await openApp();
   before.setReplying("omen:a", true);

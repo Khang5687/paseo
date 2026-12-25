@@ -2,7 +2,9 @@
   "pr": 547,
   "title": "fix(app): the board keeps every answer box over the keyboard and typed replies across a reload",
   "tests": [
+    "packages/app/src/components/question-form-card.browser.test.tsx",
     "packages/app/src/control-board/board-typing.browser.test.tsx",
+    "packages/app/src/control-board/reply-box.browser.test.tsx",
     "packages/app/src/control-board/reply-store.test.ts",
     "packages/app/src/control-board/review.test.ts"
   ],

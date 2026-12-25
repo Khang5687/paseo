@@ -1962,9 +1962,12 @@ function PermissionActionButton({
 export function PermissionRequestCard({
   permission,
   client,
+  isUncapped,
 }: {
   permission: PendingPermission;
   client: DaemonClient | null;
+  /** A box of questions is as high as its words: the screen around it scrolls the whole card. */
+  isUncapped?: boolean;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
@@ -2003,6 +2006,7 @@ export function PermissionRequestCard({
           responseError={responseError}
           client={client}
           onDraftChange={answer.saveDraft}
+          isUncapped={isUncapped}
         />
       </MarkdownOccurrenceContext.Provider>
     );
