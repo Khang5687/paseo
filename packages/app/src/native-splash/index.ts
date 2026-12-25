@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect } from "react";
+import { AppState } from "react-native";
 import { isNative } from "@/constants/platform";
 import { createNativeSplashController, type NativeSplashController } from "./internal/controller";
 import { launchSurface } from "./internal/launch-surface";
@@ -24,6 +25,19 @@ const launchEnd = new Promise<void>((resolve) => {
 });
 let releaseLaunch: (() => void) | null = null;
 
+/** Android can start the app for a push, with no window. What waits for a screen counts from the window. */
+function afterWindow(callback: () => void, ms: number): void {
+  if (AppState.currentState === "active") {
+    setTimeout(callback, ms);
+    return;
+  }
+  const subscription = AppState.addEventListener("change", (state) => {
+    if (state !== "active") return;
+    subscription.remove();
+    setTimeout(callback, ms);
+  });
+}
+
 /**
  * Call once at the JS entry. The launch surface (the native splash, or on Android the
  * `LaunchScreen` that replaces it) then covers the app until the root navigator has committed its
@@ -45,13 +59,13 @@ export function keepNativeSplash(): void {
         requestAnimationFrame(() => callback());
       },
       startTimer: (callback, ms) => {
-        setTimeout(callback, ms);
+        afterWindow(callback, ms);
       },
     },
     { capMs: CAP_MS },
   );
   releaseLaunch = controller.hold();
-  setTimeout(letHostsIn, HOSTS_WAIT_CAP_MS);
+  afterWindow(letHostsIn, HOSTS_WAIT_CAP_MS);
 }
 
 /**
