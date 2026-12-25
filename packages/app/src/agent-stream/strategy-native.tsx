@@ -232,6 +232,7 @@ function NativeStreamViewport(
     onNearBottomChange,
     onFollowingEndChange,
     onReadingPositionChange,
+    onScrollOffset,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -928,6 +929,7 @@ function NativeStreamViewport(
     if (!isEndPinnedRef.current && isListPlacedRef.current) {
       lastReadingAnchorRef.current = listRef.current?.anchorVisibleContent({ hold: false }) ?? null;
       onReadingPositionChange?.(readingRowId(lastReadingAnchorRef.current));
+      onScrollOffset?.(contentOffset.y);
     }
 
     evaluateHistoryStart();

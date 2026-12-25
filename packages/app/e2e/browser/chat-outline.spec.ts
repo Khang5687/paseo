@@ -414,6 +414,26 @@ test.describe("your messages on a phone", () => {
       await page.mouse.move(x, y - 60, { steps: 5 });
       const bubble = page.getByTestId("chat-outline-bubble");
       await expect(bubble).toBeVisible();
+      // Dropped where it began.
+      await page.mouse.move(x, y - 10, { steps: 5 });
+      await page.mouse.up();
+      await expect(bubble).toHaveCount(0);
+      await expect(page.getByTestId("chat-outline-back")).toHaveCount(0);
+
+      // Taken away, as a call or a second gesture does.
+      await page.mouse.down();
+      await page.mouse.move(x, y - 10);
+      await page.mouse.move(x, 20, { steps: 12 });
+      await expect(bubble).toContainText(agent.oldestPrompt);
+      await handle.dispatchEvent("pointercancel", { pointerId: 1, pointerType: "mouse" });
+      await expect(bubble).toHaveCount(0);
+      await page.mouse.up();
+      await expect(page.getByTestId("chat-outline-back")).toHaveCount(0);
+      await expectTimelinePromptNotMounted(page, agent.oldestPrompt);
+
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - 10);
       await page.mouse.move(x, 20, { steps: 12 });
       await expect(bubble).toContainText(agent.oldestPrompt);
       await expectTimelinePromptNotMounted(page, agent.oldestPrompt);
@@ -430,6 +450,45 @@ test.describe("your messages on a phone", () => {
           .first()
           .getByText(agent.oldestPrompt, { exact: true }),
       ).not.toBeInViewport();
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("the arrow to the end gives up a jump whose message still loads", async ({ page }) => {
+    test.setTimeout(150_000);
+    const agent = await seedLongMockAgentTimeline({ turns: TURNS });
+    try {
+      const jumps = await trackPromptJumpRequests(page, agent.agentId);
+      await openAgentChat(page, agent);
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+      const arrow = page.getByTestId("scroll-to-bottom-button");
+      await page.mouse.move(150, 300);
+      await expect(async () => {
+        await page.mouse.wheel(0, -900);
+        await expect(arrow).toBeVisible({ timeout: 700 });
+      }).toPass();
+
+      jumps.hold();
+      await page.getByTestId("workspace-header-menu-trigger").click();
+      await page.getByTestId("workspace-header-own-messages").click();
+      await page.getByTestId("chat-outline-messages").hover();
+      const fifth = page.getByRole("button", { name: /^Message 5, / });
+      await expect(async () => {
+        await page.mouse.wheel(0, -4_000);
+        await expect(fifth).toBeInViewport({ timeout: 500 });
+      }).toPass();
+      await fifth.click();
+      await expect.poll(() => jumps.heldCount()).toBe(1);
+      await arrow.click();
+      await expect(arrow).toHaveCount(0);
+
+      jumps.release();
+      // The answer still joins the chat, and a jump would follow within a few frames.
+      await page.waitForTimeout(1_500);
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await expect(arrow).toHaveCount(0);
+      await expectTimelinePromptNotMounted(page, agent.prompts[4]);
     } finally {
       await agent.cleanup();
     }
@@ -452,6 +511,7 @@ test.describe("your messages on a phone", () => {
       await openList();
       const newest = page.getByRole("button", { name: new RegExp(`^Message ${TURNS}, `) });
       await expect(newest).toBeInViewport();
+      await expect(newest).toHaveAttribute("aria-current", "true");
       const scriptRow = page.getByRole("button", { name: /The nightly check is green/ });
       await expect(scriptRow).toHaveCount(0);
       await testInfo.attach("your messages, phone", {

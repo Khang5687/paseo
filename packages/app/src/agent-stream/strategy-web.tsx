@@ -477,6 +477,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     onNearBottomChange,
     onFollowingEndChange,
     onReadingPositionChange,
+    onScrollOffset,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -1230,10 +1231,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       readingAnchor.scroll(currentScrollTop);
     }
     updateScrollMetrics();
+    onScrollOffset?.(currentScrollTop);
     evaluateHistoryStart();
   }, [
     evaluateHistoryStart,
     hasUpwardInputEvidence,
+    onScrollOffset,
     isJumpSettling,
     readingAnchor,
     rearmHistoryStartFromUserIntent,
