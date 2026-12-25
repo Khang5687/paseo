@@ -314,6 +314,7 @@ export const vi: TranslationResources = {
       moveUp: "Lên trên",
       moveDown: "Xuống dưới",
       reorder: "Kéo để sắp xếp lại",
+      show: "Xem",
       showMore: "Xem thêm {{count}}",
       showLess: "Thu gọn",
       updateFailed: "Không cập nhật được hàng đợi",
@@ -389,6 +390,7 @@ export const vi: TranslationResources = {
     },
     sendingPhotos_one: "Đang gửi {{count}} ảnh…",
     sendingPhotos_other: "Đang gửi ảnh {{current}}/{{count}}…",
+    messageDeclinesRequest: "Gửi tin nhắn sẽ từ chối yêu cầu ở trên.",
     sendInBackground: {
       notice_one: "Đang gửi {{count}} ảnh tới {{chat}}",
       notice_other: "Đang gửi {{count}} ảnh tới {{chat}}",
@@ -2061,6 +2063,11 @@ export const vi: TranslationResources = {
       chooseProject: "Chọn dự án",
     },
     titlePlaceholder: "Tiêu đề (không bắt buộc)",
+    createNotice: {
+      waitsForHost: "Mất kết nối tới {{host}}. Chat sẽ bắt đầu khi có kết nối lại.",
+      providerGone: "{{provider}} không dùng được trên {{host}}. Hãy chọn model khác.",
+      modelGone: "{{model}} không còn được cung cấp. Chat này dùng {{used}}.",
+    },
     errors: {
       hostDisconnected: "Máy chủ chưa kết nối",
       createWorktreeFailed: "Không thể tạo worktree",

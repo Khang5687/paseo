@@ -313,6 +313,7 @@ export const ko: TranslationResources = {
       moveUp: "위로 이동",
       moveDown: "아래로 이동",
       reorder: "드래그하여 순서 변경",
+      show: "보기",
       showMore: "{{count}}개 더 보기",
       showLess: "간단히 보기",
       updateFailed: "대기열을 업데이트할 수 없습니다",
@@ -388,6 +389,7 @@ export const ko: TranslationResources = {
     },
     sendingPhotos_one: "사진 {{count}}장 보내는 중…",
     sendingPhotos_other: "사진 {{count}}장 중 {{current}}번째 보내는 중…",
+    messageDeclinesRequest: "메시지를 보내면 위의 요청이 거부됩니다.",
     sendInBackground: {
       notice_one: "{{chat}}에 사진 {{count}}장 보내는 중",
       notice_other: "{{chat}}에 사진 {{count}}장 보내는 중",
@@ -2066,6 +2068,11 @@ export const ko: TranslationResources = {
       chooseProject: "프로젝트 선택",
     },
     titlePlaceholder: "제목(선택 사항)",
+    createNotice: {
+      waitsForHost: "{{host}}에 연결되어 있지 않습니다. 다시 연결되면 채팅이 시작됩니다.",
+      providerGone: "{{host}}에서 {{provider}}을(를) 사용할 수 없습니다. 다른 모델을 선택하세요.",
+      modelGone: "{{model}}은(는) 더 이상 제공되지 않습니다. 이 채팅은 {{used}}을(를) 사용합니다.",
+    },
     errors: {
       hostDisconnected: "호스트가 연결되어 있지 않습니다",
       createWorktreeFailed: "워크트리를 생성하지 못했습니다",

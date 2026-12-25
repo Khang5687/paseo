@@ -314,6 +314,7 @@ export const ja: TranslationResources = {
       moveUp: "上に移動",
       moveDown: "下に移動",
       reorder: "ドラッグして並べ替え",
+      show: "表示",
       showMore: "さらに{{count}}件表示",
       showLess: "表示を減らす",
       updateFailed: "キューを更新できません",
@@ -389,6 +390,7 @@ export const ja: TranslationResources = {
     },
     sendingPhotos_one: "写真 {{count}} 枚を送信中…",
     sendingPhotos_other: "写真を送信中（{{current}}/{{count}}）…",
+    messageDeclinesRequest: "メッセージを送ると、上のリクエストは拒否されます。",
     sendInBackground: {
       notice_one: "写真 {{count}} 枚を {{chat}} に送信中",
       notice_other: "写真 {{count}} 枚を {{chat}} に送信中",
@@ -2077,6 +2079,11 @@ export const ja: TranslationResources = {
       chooseProject: "プロジェクトを選択",
     },
     titlePlaceholder: "タイトル（任意）",
+    createNotice: {
+      waitsForHost: "{{host}} に接続できません。接続が戻るとチャットが始まります。",
+      providerGone: "{{provider}} は {{host}} で利用できません。別のモデルを選んでください。",
+      modelGone: "{{model}} は提供が終了しました。このチャットでは {{used}} を使います。",
+    },
     errors: {
       hostDisconnected: "ホストが接続されていません",
       createWorktreeFailed: "ワークツリーの作成に失敗しました",

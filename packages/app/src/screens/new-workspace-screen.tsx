@@ -4,8 +4,16 @@ import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import type { ReactElement, ReactNode } from "react";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -90,7 +98,7 @@ import type { MessagePayload } from "@/composer/types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { AgentAttachment, ForgeSearchItem } from "@getpaseo/protocol/messages";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentProvider } from "@getpaseo/protocol/agent-types";
+import type { AgentModelDefinition, AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { WorkspaceDraftTabSetup, WorkspaceTabTarget } from "@/workspace-tabs/model";
 import { isEmptyWorkspaceSubmission, runCreateEmptyWorkspace } from "./new-workspace-empty";
 import {
@@ -118,12 +126,17 @@ import {
   BranchInWorktreeError,
   createNewWorkspaceSetup,
   refActionOf,
+  rememberedIsolation,
   useNewWorkspaceSetupState,
+  withRememberedIsolation,
   type NewWorkspaceSetup,
   type SetupInputs,
   type SetupPlacement,
 } from "./new-workspace/setup-model";
+import { isProviderStillResolving, resolveCreateNotice } from "./new-workspace/create-notice";
+import { CreateNoticeLine } from "./new-workspace/create-notice-line";
 import type { PickedProject } from "./new-workspace/picked-project";
+import { useSubmitWhenReady } from "./new-workspace/use-submit-when-ready";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
 import {
@@ -208,6 +221,13 @@ interface NewWorkspaceScreenProps {
   onPickProject: (project: PickedProject) => void;
 }
 
+const NO_MODELS: AgentModelDefinition[] = [];
+
+interface ChatSubmission {
+  payload: MessagePayload;
+  onAgentCreated?: CreateChatAgentInput["onAgentCreated"];
+}
+
 // A terminal launch sends argv, not a message: there is nothing to attach and
 // no draft to persist, so the composer's attachment and draft seams are inert.
 const NO_TERMINAL_ATTACHMENTS: UserComposerAttachment[] = [];
@@ -236,18 +256,20 @@ interface WorkspaceIsolationState {
 // the authoritative placement arrives, unsupported projects fall back to local.
 function useWorkspaceIsolation(input: {
   setup: NewWorkspaceSetup;
+  /** What the form creates in, whose last isolation it starts with. */
+  target: Pick<SetupInputs, "serverId" | "placement">;
   supportsMultiplicity: boolean;
   canCreateWorktree: boolean;
   existingWorktrees: readonly ExistingWorktree[];
   projectDirectory: string | null;
 }): WorkspaceIsolationState {
   const { setup, supportsMultiplicity, canCreateWorktree, existingWorktrees } = input;
-  // The last isolation choice is remembered alongside the other New Workspace
+  // The last isolation choice of each project is remembered alongside the other New Workspace
   // form preferences (provider, model, mode). A manual in-screen pick overrides
-  // the remembered default until the screen remounts.
+  // the remembered one until another project is picked or the screen remounts.
   const { preferences } = useFormPreferences();
   const { manualIsolation, existingWorktreePath: chosenPath } = useNewWorkspaceSetupState(setup);
-  const isolation = manualIsolation ?? preferences.isolation ?? "local";
+  const isolation = manualIsolation ?? rememberedIsolation(preferences, input.target);
   // A worktree that left the list (removed since it was chosen) is no choice.
   const existingWorktreePath =
     canCreateWorktree && existingWorktrees.some((worktree) => worktree.path === chosenPath)
@@ -1129,7 +1151,7 @@ export function NewWorkspaceScreen({
     cwd: selectedSourceDirectory,
     enabled: supportsWorktreeList && isConnected,
   });
-  const { setup, pluginProject, canCreateWorktree, isPending } = usePluginSetup({
+  const { setup, setupTarget, pluginProject, canCreateWorktree, isPending } = usePluginSetup({
     serverId: selectedServerId,
     project: selectedProject,
     choice: projectChoice.kind,
@@ -1192,6 +1214,7 @@ export function NewWorkspaceScreen({
     workingDirectory,
   } = useWorkspaceIsolation({
     setup,
+    target: setupTarget,
     supportsMultiplicity: supportsWorkspaceMultiplicity,
     canCreateWorktree,
     existingWorktrees,
@@ -1547,12 +1570,25 @@ export function NewWorkspaceScreen({
     ],
   );
 
+  const handleHoldChat = useCallback(() => {
+    setErrorMessage(null);
+    setPendingAction("chat");
+  }, []);
+  const createChat = useCreateChat({
+    composerState,
+    isConnected,
+    hostProjectsLoaded,
+    workingDirectory,
+    submit: submitNewWorkspace,
+    onHold: handleHoldChat,
+  });
   const handleSubmitNewWorkspace = useCallback(
     (payload: MessagePayload) => {
       recordTap("new_chat");
-      return submitNewWorkspace(payload);
+      if (isEmptyWorkspaceSubmission(payload)) return submitNewWorkspace(payload);
+      return createChat({ payload });
     },
-    [submitNewWorkspace],
+    [createChat, submitNewWorkspace],
   );
 
   const startVoice = useVoiceOptional()?.startVoice;
@@ -1568,9 +1604,9 @@ export function NewWorkspaceScreen({
   const handleStartVoiceChat = useCallback(() => {
     if (!startVoice) return;
     recordTap("voice_mode_start");
-    void submitNewWorkspace(
-      { text: "", attachments: [], cwd: workingDirectory ?? "" },
-      (agent, outcome) =>
+    void createChat({
+      payload: { text: "", attachments: [], cwd: workingDirectory ?? "" },
+      onAgentCreated: (agent, outcome) =>
         startVoiceInNewChat({
           serverId: selectedServerId,
           agentId: agent.id,
@@ -1580,15 +1616,22 @@ export function NewWorkspaceScreen({
           startVoice,
           onError: (error) => toast.error(toErrorMessage(error)),
         }),
-    );
-  }, [
-    existingWorktreePath,
-    selectedServerId,
-    startVoice,
-    submitNewWorkspace,
-    toast,
-    workingDirectory,
-  ]);
+    });
+  }, [createChat, existingWorktreePath, selectedServerId, startVoice, toast, workingDirectory]);
+
+  const {
+    line: createNoticeLine,
+    blocksCreate,
+    blocksVoiceChat,
+  } = useCreateNotice({
+    host: allHosts.find((host) => host.serverId === selectedServerId),
+    composerState,
+    draft: chatDraft,
+    isPending,
+    isConnected,
+    isFork: forkDraftSetup !== null,
+    isSubmissionInFlight,
+  });
 
   const handleSubmitTerminalLaunch = useCallback(async () => {
     try {
@@ -1819,8 +1862,9 @@ export function NewWorkspaceScreen({
       submitButtonAccessibilityLabel={t("newWorkspace.create")}
       submitButtonTestID="workspace-create-submit"
       submitIcon="return"
+      topAccessory={createNoticeLine}
       isSubmitLoading={isPending}
-      isSubmitBlocked={isSubmissionInFlight}
+      isSubmitBlocked={blocksCreate}
       waitForForgeAutoAttachOnSubmit
       submitBehavior="preserve-and-lock"
       blurOnSubmit={true}
@@ -1843,7 +1887,7 @@ export function NewWorkspaceScreen({
       agentControls={agentControlsWithDisabled}
       error={composerError}
       onStartVoiceChat={startVoice ? handleStartVoiceChat : undefined}
-      isStartVoiceChatDisabled={isVoiceUnavailable || isSubmissionInFlight}
+      isStartVoiceChatDisabled={isVoiceUnavailable || blocksVoiceChat}
     />
   );
   return (
@@ -1860,6 +1904,92 @@ export function NewWorkspaceScreen({
       {importSession.sheet}
     </FileDropZone>
   );
+}
+
+type DraftComposerState = ReturnType<typeof useAgentInputDraft>["composerState"];
+
+/** What makes the chat. Pressed before the app knows his project and provider, it waits for them. */
+function useCreateChat({
+  composerState,
+  isConnected,
+  hostProjectsLoaded,
+  workingDirectory,
+  submit,
+  onHold,
+}: {
+  composerState: DraftComposerState;
+  isConnected: boolean;
+  hostProjectsLoaded: boolean;
+  workingDirectory: string | null;
+  submit: (
+    payload: MessagePayload,
+    onAgentCreated?: CreateChatAgentInput["onAgentCreated"],
+  ) => Promise<void>;
+  onHold: () => void;
+}): (submission: ChatSubmission) => Promise<void> {
+  const isProjectKnown = workingDirectory !== null || hostProjectsLoaded;
+  const isProviderResolving = isProviderStillResolving({
+    provider: composerState?.selectedProvider ?? null,
+    isModelLoading: composerState?.isModelLoading ?? false,
+    isConnected,
+  });
+  const isReady = isProjectKnown && !isProviderResolving;
+  const submitChat = useCallback(
+    ({ payload, onAgentCreated }: ChatSubmission) =>
+      // The folder may have been unknown too when he pressed.
+      submit({ ...payload, cwd: workingDirectory ?? payload.cwd }, onAgentCreated),
+    [submit, workingDirectory],
+  );
+  const submitWhenReady = useSubmitWhenReady(isReady, submitChat);
+  return useCallback(
+    (submission) => {
+      if (!isReady) onHold();
+      return submitWhenReady(submission);
+    },
+    [isReady, onHold, submitWhenReady],
+  );
+}
+
+type MessageDraft = Pick<ReturnType<typeof useAgentInputDraft>, "textSource" | "attachments">;
+
+function useHasMessage({ textSource, attachments }: MessageDraft): boolean {
+  const readHasWords = useCallback(() => textSource.getSnapshot().trim() !== "", [textSource]);
+  const hasWords = useSyncExternalStore(textSource.subscribe, readHasWords, readHasWords);
+  return hasWords || attachments.length > 0;
+}
+
+/** The line above the message box, and whether Create has to wait for him to change something. */
+function useCreateNotice(input: {
+  host: HostProfile | undefined;
+  composerState: DraftComposerState;
+  draft: MessageDraft;
+  isPending: boolean;
+  isConnected: boolean;
+  isFork: boolean;
+  isSubmissionInFlight: boolean;
+}): { line: ReactElement | null; blocksCreate: boolean; blocksVoiceChat: boolean } {
+  const { composerState, host, isSubmissionInFlight } = input;
+  const startsChat = useHasMessage(input.draft);
+  const { preferences } = useFormPreferences();
+  const provider = composerState?.selectedProvider ?? null;
+  const lastModelId = preferences.providerPreferences?.[provider ?? ""]?.model ?? null;
+  const notice = resolveCreateNotice({
+    isPending: input.isPending,
+    isConnected: input.isConnected,
+    provider,
+    entries: composerState?.allProviderEntries,
+    models: composerState?.availableModels ?? NO_MODELS,
+    usedModelId: composerState?.effectiveModelId ?? "",
+    // A fork keeps the model of the chat it comes from.
+    lastModelId: input.isFork ? null : lastModelId,
+  });
+  const isProviderGone = notice?.kind === "providerGone";
+  return {
+    line: notice ? <CreateNoticeLine notice={notice} host={host?.label ?? ""} /> : null,
+    // With nothing in the box Create makes an empty workspace, which needs no provider.
+    blocksCreate: isSubmissionInFlight || (isProviderGone && startsChat),
+    blocksVoiceChat: isSubmissionInFlight || isProviderGone,
+  };
 }
 
 /**
@@ -1914,13 +2044,14 @@ function usePluginSetup(input: {
   // the draft is keyed per mount. A command and a pick run the same effects.
   const [setup] = useState(() =>
     createNewWorkspaceSetup(inputs, {
-      persistIsolation: (isolation) => void updatePreferences({ isolation }),
+      persistIsolation: (isolation, target) =>
+        void updatePreferences((current) => withRememberedIsolation(current, target, isolation)),
       syncBaseAttachment: (item) =>
         setAttachments((attachments) => syncPickerPrAttachment({ attachments, item })),
     }),
   );
   useLayoutEffect(() => setup.syncInputs(inputs));
-  return { setup, pluginProject, canCreateWorktree, isPending: locked };
+  return { setup, setupTarget: inputs, pluginProject, canCreateWorktree, isPending: locked };
 }
 
 function setupPlacementOf(

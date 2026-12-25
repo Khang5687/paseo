@@ -318,6 +318,7 @@ export const ru: TranslationResources = {
       moveUp: "Переместить вверх",
       moveDown: "Переместить вниз",
       reorder: "Перетащите, чтобы изменить порядок",
+      show: "Показать",
       showMore: "Показать ещё {{count}}",
       showLess: "Свернуть",
       updateFailed: "Не удалось обновить очередь",
@@ -397,6 +398,7 @@ export const ru: TranslationResources = {
     sendingPhotos_other: "Отправка фото {{current}} из {{count}}…",
     sendingPhotos_few: "Отправка фото {{current}} из {{count}}…",
     sendingPhotos_many: "Отправка фото {{current}} из {{count}}…",
+    messageDeclinesRequest: "Отправка сообщения отклонит запрос выше.",
     sendInBackground: {
       notice_one: "Отправка {{count}} фото в {{chat}}",
       notice_other: "Отправка {{count}} фото в {{chat}}",
@@ -2104,6 +2106,11 @@ export const ru: TranslationResources = {
       chooseProject: "Выберите проект",
     },
     titlePlaceholder: "Заголовок (необязательно)",
+    createNotice: {
+      waitsForHost: "Нет связи с {{host}}. Чат начнётся, когда она восстановится.",
+      providerGone: "{{provider}} недоступен на {{host}}. Выберите другую модель.",
+      modelGone: "{{model}} больше не предлагается. В этом чате будет {{used}}.",
+    },
     errors: {
       hostDisconnected: "Хост не подключён",
       createWorktreeFailed: "Не удалось создать worktree.",

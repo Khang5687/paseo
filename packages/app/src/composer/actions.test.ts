@@ -900,7 +900,7 @@ describe("dispatchComposerAgentMessage", () => {
           attachments: [],
           checkDelivery: async () => "queued",
         }),
-      ).resolves.toBeUndefined();
+      ).resolves.toEqual(expect.any(String));
     });
 
     it("fails a queued message the host never got", async () => {

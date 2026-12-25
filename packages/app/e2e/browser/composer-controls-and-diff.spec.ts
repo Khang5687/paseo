@@ -976,6 +976,8 @@ test.describe("Composer queue", () => {
         });
 
         await test.step("Send now on one client updates the other", async () => {
+          // The rows ignore a press while they slide into the place of one that left.
+          await page.waitForTimeout(700);
           await sendQueuedMessageNow(page, urgent);
           await expectDeliveredOnce(second.page, urgent);
           await expect(
@@ -1055,9 +1057,9 @@ test.describe("Composer queue", () => {
           { width: 390, height: 500 },
         ]) {
           await page.setViewportSize(viewport);
-          await expect(queuedRow(page, initial)).toBeVisible();
           await expectComposerOnScreen(page);
           await showAllQueuedRows(page);
+          await expect(queuedRow(page, initial)).toBeVisible();
 
           await scrollQueueFrom(page, initial, 5000);
           await expect(queuedRow(page, last)).toBeInViewport({ ratio: 0.99 });

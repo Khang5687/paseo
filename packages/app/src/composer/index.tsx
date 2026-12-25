@@ -224,6 +224,8 @@ import { ComposerCompactAttachments } from "@/composer/attachments/compact-tray"
 import { ComposerRunResultChips } from "@/composer/run-results/run-result-chips";
 import { useWaitingRunResults, waitingRunMessages } from "@/composer/run-results/waiting";
 import type { RestoredQueuedMessage } from "@/composer/queue/actions";
+import { ComposerPermissionNote } from "@/composer/permission-note";
+import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
 import { ComposerInputCap } from "@/composer/dock";
@@ -709,8 +711,8 @@ interface ComposerBaseProps {
 type ComposerSubmitProps =
   | {
       submitBehavior?: "clear";
-      /** Puts words back in the box above what it holds. */
-      onReturnDraft: (draft: DraftInput) => void;
+      /** Joins words with what the box holds, above it unless told. */
+      onReturnDraft: (draft: DraftInput, place?: "above" | "below") => void;
     }
   | { submitBehavior: "preserve-and-lock"; onReturnDraft?: undefined };
 
@@ -1235,9 +1237,10 @@ function ComposerContentImpl({
     setEditingPhoto,
     sendOriginalImages,
     setSendOriginalImages,
-    isEditingQueuedMessage,
-    setIsEditingQueuedMessage,
+    editedMessageAhead,
+    setEditedMessageAhead,
   } = useChatChoices(targetKey);
+  const isEditingQueuedMessage = editedMessageAhead !== null;
 
   const attachButtonRef = useRef<View | null>(null);
   const messageInputRef = useRef<MessageInputRef>(null);
@@ -1525,9 +1528,12 @@ function ComposerContentImpl({
 
   const appendAttachments = useCallback(
     (added: UserComposerAttachment[]) => {
-      // The list and the input below belong to the chat on screen now.
+      // The list and the input below belong to the chat on screen now, so these go in the draft.
       if (!isTargetShown()) {
-        setSelectedAttachments((prev) => [...prev, ...added]);
+        const labels = inlineRefsEnabled ? [...inlineRefLabels(added).values()] : [];
+        const text = labels.map((label) => `[${label}]`).join(" ");
+        if (onReturnDraft) onReturnDraft({ text, attachments: added }, "below");
+        else setSelectedAttachments((prev) => [...prev, ...added]);
         return;
       }
       const before = latestAttachmentsRef.current;
@@ -1544,7 +1550,7 @@ function ComposerContentImpl({
       latestAttachmentsRef.current = after;
       setSelectedAttachments((prev) => [...prev, ...added]);
     },
-    [inlineRefsEnabled, isTargetShown, setSelectedAttachments],
+    [inlineRefsEnabled, isTargetShown, onReturnDraft, setSelectedAttachments],
   );
 
   const addImages = useCallback(
@@ -1777,6 +1783,8 @@ function ComposerContentImpl({
   });
   // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
   const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
+  // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
+  const canMoveQueued = useHostFeature(serverId, "agentQueueControls");
   const activeSendBehavior = resolveActiveSendBehavior(
     isEditingQueuedMessage ? "queue" : appSettings.sendBehavior,
     hasPendingPermission && !isEditingQueuedMessage,
@@ -1796,14 +1804,15 @@ function ComposerContentImpl({
       text: string,
       queuedAttachments: ComposerAttachment[],
       spoken: boolean,
-      activeTurnBehavior?: ActiveTurnBehavior,
+      activeTurnBehavior: ActiveTurnBehavior | undefined,
+      ahead: readonly string[] | null,
     ) => {
       if (!client) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
       }
       const targetAgentId = agentIdRef.current;
       const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
-      await enqueueComposerAgentMessage({
+      const messageId = await enqueueComposerAgentMessage({
         client,
         agentId: targetAgentId,
         text,
@@ -1827,8 +1836,13 @@ function ComposerContentImpl({
           if (sent) settleStagedProviderSwitch(serverId, targetAgentId, sent);
         },
       });
+      if (!messageId || !ahead || !canMoveQueued) return;
+      // The message is safe in the queue by now, so its place is no reason to call the send failed.
+      await returnToPlaceInQueue({ client, agentId: targetAgentId, messageId, ahead }).catch(
+        (error) => console.warn("[Composer] Failed to move the edited message back", error),
+      );
     },
-    [client, sendPhotosInBackground, serverId, supportsForgeSearch, t],
+    [canMoveQueued, client, sendPhotosInBackground, serverId, supportsForgeSearch, t],
   );
 
   // The error line shows only in the chat it belongs to, and he may be reading another one by now.
@@ -1848,6 +1862,7 @@ function ComposerContentImpl({
       activeTurnBehavior?: ActiveTurnBehavior,
       spoken = false,
     ) => {
+      setEditedMessageAhead(null);
       // The host holds every message while the chat compacts, so it goes straight to the queue
       // instead of showing as a sent bubble first.
       const waitsForCompaction = isCompacting(
@@ -1874,6 +1889,7 @@ function ComposerContentImpl({
             queuedAttachments,
             spoken,
             waitsForCompaction ? activeTurnBehavior : undefined,
+            editedMessageAhead,
           );
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
@@ -1935,6 +1951,7 @@ function ComposerContentImpl({
       beginSubmit,
       clearDraft,
       completeSubmit,
+      editedMessageAhead,
       enqueueMessage,
       getDraftRevision,
       hasExternalContent,
@@ -1947,6 +1964,7 @@ function ComposerContentImpl({
       returnedWords,
       boundInput,
       textSource,
+      setEditedMessageAhead,
       setIsProcessing,
       serverId,
       setSendError,
@@ -1965,7 +1983,6 @@ function ComposerContentImpl({
         sendOriginalImages,
       );
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
-      setIsEditingQueuedMessage(false);
 
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
@@ -1985,7 +2002,6 @@ function ComposerContentImpl({
       runComposerClientCommand,
       sendMessageWithContent,
       sendOriginalImages,
-      setIsEditingQueuedMessage,
     ],
   );
 
@@ -2243,10 +2259,10 @@ function ComposerContentImpl({
       if (message.providerSwitch) {
         useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
       }
-      setIsEditingQueuedMessage(true);
+      setEditedMessageAhead(message.ahead);
       focusInput();
     },
-    [agentId, focusInput, returnToDraft, serverId, setIsEditingQueuedMessage],
+    [agentId, focusInput, returnToDraft, serverId, setEditedMessageAhead],
   );
   const handleQueuedMessageAlreadySending = useCallback(() => {
     toastErrorRef.current(t("composer.queue.alreadySending"));
@@ -2262,7 +2278,6 @@ function ComposerContentImpl({
     (payload: MessagePayload) => {
       const outgoingAttachments = buildOutgoingAttachments(attachments);
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
-      setIsEditingQueuedMessage(false);
       void sendMessageWithContent(
         payload.text,
         outgoingAttachments,
@@ -2271,13 +2286,7 @@ function ComposerContentImpl({
         payload.spoken,
       );
     },
-    [
-      attachments,
-      buildOutgoingAttachments,
-      runComposerClientCommand,
-      sendMessageWithContent,
-      setIsEditingQueuedMessage,
-    ],
+    [attachments, buildOutgoingAttachments, runComposerClientCommand, sendMessageWithContent],
   );
 
   // An open autocomplete owns the arrows; otherwise they may recall sent messages.
@@ -2645,20 +2654,21 @@ function ComposerContentImpl({
   // Fullscreen fills the dock slot: the chain down to the input stretches and drops
   // the inline padding, which the fullscreen presentation supplies itself.
   const inputAreaContainerStyle = useMemo(
-    () => [
-      styles.inputAreaContainer,
-      isComposerLocked && styles.inputAreaLocked,
-      isFullscreen && styles.inputAreaFullscreen,
-    ],
-    [isComposerLocked, isFullscreen],
+    () => [styles.inputAreaContainer, isFullscreen && styles.inputAreaFullscreen],
+    [isFullscreen],
   );
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],
     [isFullscreen],
   );
   const messageInputContainerStyle = useMemo(
-    () => [styles.messageInputContainer, isFullscreen && styles.fullscreenFill],
-    [isFullscreen],
+    () => [
+      styles.messageInputContainer,
+      // The lines above the box keep their full color: one may say why it is locked.
+      isComposerLocked && styles.inputLocked,
+      isFullscreen && styles.fullscreenFill,
+    ],
+    [isComposerLocked, isFullscreen],
   );
 
   const attachmentTray = useMemo(
@@ -3006,6 +3016,9 @@ function ComposerContentImpl({
             ) : null}
             {isFullscreen ? null : stagedSwitchBannerNode}
             {!isFullscreen && sendErrorNode}
+            {!isFullscreen && activeSendBehavior !== "queue" ? (
+              <ComposerPermissionNote serverId={serverId} agentId={agentId} text={textSource} />
+            ) : null}
 
             <ComposerInputCap fullscreen={isFullscreen}>
               <ComposerAutocompleteBinding
@@ -3084,7 +3097,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "visible",
     paddingHorizontal: theme.spacing[4],
   },
-  inputAreaLocked: {
+  inputLocked: {
     opacity: 0.6,
   },
   inputAreaFullscreen: {

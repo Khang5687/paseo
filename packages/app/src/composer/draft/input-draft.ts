@@ -70,8 +70,8 @@ export interface AgentInputDraft {
   editText: (text: string) => void;
   replaceText: (text: string) => void;
   restoreIfEmpty: (draft: DraftInput) => boolean;
-  /** Puts words that come back above what the box holds; see `joinDrafts`. */
-  returnDraft: (draft: DraftInput) => void;
+  /** Joins words that come back with what the box holds, above it unless told; see `joinDrafts`. */
+  returnDraft: (draft: DraftInput, place?: "above" | "below") => void;
   textReplacement: TextReplacement;
   attachments: UserComposerAttachment[];
   setAttachments: (updater: AttachmentUpdater) => void;
@@ -205,10 +205,11 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
   );
 
   const returnDraft = useCallback(
-    (returned: DraftInput) => {
+    (returned: DraftInput, place: "above" | "below" = "above") => {
       const store = useDraftStore.getState();
       store.flushDraftText(draftKey);
-      const draft = joinDrafts(returned, store.getDraftInput(draftKey) ?? EMPTY_DRAFT);
+      const held = store.getDraftInput(draftKey) ?? EMPTY_DRAFT;
+      const draft = place === "above" ? joinDrafts(returned, held) : joinDrafts(held, returned);
       store.saveDraftInput({ draftKey, draft });
       publishTextReplacement("replace", draft.text);
     },

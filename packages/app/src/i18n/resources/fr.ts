@@ -315,6 +315,7 @@ export const fr: TranslationResources = {
       moveUp: "Monter",
       moveDown: "Descendre",
       reorder: "Faire glisser pour réorganiser",
+      show: "Voir",
       showMore: "Afficher {{count}} de plus",
       showLess: "Afficher moins",
       updateFailed: "Impossible de mettre à jour la file d’attente",
@@ -390,6 +391,7 @@ export const fr: TranslationResources = {
     },
     sendingPhotos_one: "Envoi de {{count}} photo…",
     sendingPhotos_other: "Envoi de la photo {{current}} sur {{count}}…",
+    messageDeclinesRequest: "Envoyer un message refuse la demande ci-dessus.",
     sendInBackground: {
       notice_one: "Envoi de {{count}} photo à {{chat}}",
       notice_other: "Envoi de {{count}} photos à {{chat}}",
@@ -2095,6 +2097,11 @@ export const fr: TranslationResources = {
       chooseProject: "Choisir un projet",
     },
     titlePlaceholder: "Titre (facultatif)",
+    createNotice: {
+      waitsForHost: "Pas de connexion à {{host}}. Le chat démarre à son retour.",
+      providerGone: "{{provider}} n'est pas disponible sur {{host}}. Choisissez un autre modèle.",
+      modelGone: "{{model}} n'est plus proposé. Ce chat utilise {{used}}.",
+    },
     errors: {
       hostDisconnected: "L’hôte n’est pas connecté",
       createWorktreeFailed: "Impossible de créer le worktree",
