@@ -1515,6 +1515,8 @@ interface Above {
   /** Only the host knows these two, and it answers after the chat is drawn. */
   drafts: boolean;
   queue: number;
+  /** The host sends the queue only when he says so. */
+  held?: boolean;
 }
 
 /** Lines above the message box as the host knows them, sent when the test lets it answer. */
@@ -1549,7 +1551,8 @@ function lateHost() {
       subscribe: (listener: () => void) => {
         waiting.push(() => {
           const items = resource === AgentQueueCollection ? queueOf(agentId) : [];
-          const data = { items, byId: new Map(), meta: { held: false } };
+          const held = above.get(agentId)?.held ?? false;
+          const data = { items, byId: new Map(), meta: { held } };
           snapshot = { ...snapshot, status: "ready", data };
           listener();
         });
@@ -1731,8 +1734,57 @@ test.each([390, 1180])(
     expect(left + wide <= sentAt.left || top >= sentAt.bottom).toBe(true);
     const pressed = document.elementFromPoint(left + wide / 2, top + height / 2);
     expect(button.contains(pressed)).toBe(true);
+
+    await filmOpening(B, host.answer);
+    const [atNextVisit] = await filmOpening(A, host.answer);
+    // From then on it has a row of its own.
+    expect(ends[0]! - atNextVisit!).toBeGreaterThanOrEqual(32);
   },
 );
+
+/** Opens a chat with two queued messages, then another chat. */
+async function leaveQueue(status: "idle" | "running", held: boolean) {
+  const host = lateHost();
+  await connect(host.answers, host.features);
+  const { client } = useSessionStore.getState().sessions[SERVER_ID]!;
+  const asked = vi.spyOn(getHostRuntimeStore(), "getClient").mockReturnValue(client);
+  onTestFinished(() => asked.mockRestore());
+  host.above.set(A.agentId, { ...NOTHING_ABOVE, queue: 2, held });
+  seedAgent(A, { status });
+  await filmOpening(A, host.answer);
+  expect(onScreen("composer-queue-list")).toBe(true);
+  await filmOpening(B, host.answer);
+  return host;
+}
+
+test("shows a queue on hold again at once, still on hold", async () => {
+  const host = await leaveQueue("idle", true);
+  await filmOpening(A, () => {
+    expect(onScreen("composer-queue-list")).toBe(true);
+    expect(page.getByRole("button", { name: "Resume queue" }).elements()).toHaveLength(1);
+    host.answer();
+  });
+});
+
+test("does not bring back the rows an agent has sent and finished since", async () => {
+  const host = await leaveQueue("running", false);
+  host.above.set(A.agentId, NOTHING_ABOVE);
+  seedAgent(A, { status: "idle" });
+  await filmOpening(A, () => {
+    expect(onScreen("composer-queue-list")).toBe(false);
+    host.answer();
+  });
+});
+
+test("takes the rows of his last visit away when the host has sent them since", async () => {
+  const host = await leaveQueue("running", false);
+  host.above.set(A.agentId, NOTHING_ABOVE);
+  await filmOpening(A, () => {
+    expect(onScreen("composer-queue-list")).toBe(true);
+    host.answer();
+  });
+  expect(onScreen("composer-queue-list")).toBe(false);
+});
 
 test("leaves the Copy button of the last answer its press room beside a late old drafts button", async () => {
   const host = lateHost();

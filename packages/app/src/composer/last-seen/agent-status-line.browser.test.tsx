@@ -180,3 +180,19 @@ it("gives the room back once the host says there is nothing left to show", async
   expect(tops[0]! - tops.at(-1)!).toBe(32);
   expect(new Set(await start({ heartbeat: false, topic: false }, ARRIVALS)).size).toBe(1);
 });
+
+it.each(ARRIVALS)("keeps the room as long as the %s may still bring a pill", async (last) => {
+  useLastSeenStore.setState({ chats: {} });
+  await start({ heartbeat: true, topic: false }, ARRIVALS);
+  const others = ARRIVALS.filter((what) => what !== last);
+  const tops = await start({ heartbeat: false, topic: false }, [...others, last]);
+  const kept = tops[0]!;
+  expect(tops).toEqual([kept, kept, kept, kept, kept - 32]);
+});
+
+it("takes no room once the only pill goes while the chat is open", async () => {
+  useLastSeenStore.setState({ chats: {} });
+  const tops = await start({ heartbeat: true, topic: false }, ARRIVALS);
+  await act(async () => setSchedules([]));
+  expect(tops.at(-1)! - boxTop()).toBe(32);
+});
