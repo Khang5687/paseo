@@ -16,5 +16,5 @@ export function useFirstScreenAhead(opensNext: boolean): boolean {
     if (!opensNext || isDue) return;
     return scheduleAfterCalm(FIRST_SCREEN_DELAY_MS, () => setIsDue(true));
   }, [isDue, opensNext, scheduleAfterCalm]);
-  return opensNext && isDue;
+  return false;
 }
