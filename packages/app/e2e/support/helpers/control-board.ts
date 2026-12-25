@@ -132,3 +132,46 @@ export async function expectInReach(key: Locator): Promise<void> {
     )
     .toBe(true);
 }
+
+/** The words of a part drawn at less than 4.5 to 1 on what is behind them. Dead keys may look dead. */
+function listWeakWords(part: Element): string[] {
+  const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  if (!context) throw new Error("No canvas to read colours with");
+  const read = (color: string): number[] => {
+    context.clearRect(0, 0, 1, 1);
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    return [...context.getImageData(0, 0, 1, 1).data];
+  };
+  const lay = ([red, green, blue, alpha]: number[], under: number[]): number[] =>
+    [red, green, blue].map((value, index) => (value * alpha + under[index] * (255 - alpha)) / 255);
+  const brightness = (color: number[]): number => {
+    const [red, green, blue] = color.map((value) => {
+      const share = value / 255;
+      return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+  };
+  const backOf = (element: Element | null): number[] =>
+    element
+      ? lay(read(getComputedStyle(element).backgroundColor), backOf(element.parentElement))
+      : [255, 255, 255];
+  return [...part.querySelectorAll("*")].flatMap((element) => {
+    const words = [...element.childNodes]
+      .filter((node) => node.nodeType === Node.TEXT_NODE)
+      .map((node) => node.textContent?.trim())
+      .join("");
+    const isShown = element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    if (!words || !isShown || element.closest("[aria-disabled=true]")) return [];
+    const back = backOf(element);
+    const ink = lay(read(getComputedStyle(element).color), back);
+    const [dark, light] = [brightness(ink), brightness(back)].sort((a, b) => a - b);
+    const contrast = (light + 0.05) / (dark + 0.05);
+    return contrast < 4.5 ? [`${words}: ${contrast.toFixed(1)}`] : [];
+  });
+}
+
+/** Every word of the part can be read. */
+export async function expectWordsRead(part: Locator): Promise<void> {
+  await expect.poll(() => part.evaluate(listWeakWords)).toEqual([]);
+}

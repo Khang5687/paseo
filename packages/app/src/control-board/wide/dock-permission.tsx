@@ -31,7 +31,8 @@ export function PermissionDock(props: PermissionDockProps): ReactElement {
 }
 
 /**
- * A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view.
+ * A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view,
+ * in the app's own theme, since its fields redraw alone and would lose a dark one.
  * With the keyboard up there is no room for that: the dock scrolls the whole card to the box he
  * types in.
  */
@@ -41,9 +42,7 @@ function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactEl
   return (
     <DockAsk keys={null}>
       <CardWithBoxes>
-        <ScopedTheme name="dark">
-          <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
-        </ScopedTheme>
+        <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
       </CardWithBoxes>
     </DockAsk>
   );
@@ -82,11 +81,12 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
           {t("board.wide.okNotSent")}
         </Text>
       ) : null}
-      {/* On web the dark theme reaches only what renders with its parent, so it is right here. */}
-      <ScopedTheme name="dark">
-        {answer.planMarkdown ? (
-          <PlanCard title={answer.title} text={answer.planMarkdown} disableOuterSpacing />
-        ) : (
+      {answer.planMarkdown ? (
+        // In the app's own theme, as in the chat: it folds, and a dark one is lost when it redraws.
+        <PlanCard title={answer.title} text={answer.planMarkdown} disableOuterSpacing />
+      ) : (
+        // The dark theme reaches only what renders with its parent, so it is right here.
+        <ScopedTheme name="dark">
           <View style={styles.detail}>
             <ToolCallDetailsContent
               detail={answer.detail}
@@ -94,8 +94,8 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
               hideWhenEmpty
             />
           </View>
-        )}
-      </ScopedTheme>
+        </ScopedTheme>
+      )}
       {choices.map(draw)}
     </DockAsk>
   );

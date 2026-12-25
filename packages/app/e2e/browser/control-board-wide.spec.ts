@@ -8,6 +8,7 @@ import {
   expectNoStreet,
   expectReplyInsideChat,
   expectStreetLive,
+  expectWordsRead,
   focusChat,
   openBoard,
   pickGraphics,
@@ -135,6 +136,88 @@ async function withKeyboardRoom(page: Page, run: () => Promise<void>): Promise<v
   });
   await run();
   await style.evaluate((element) => element.parentNode?.removeChild(element));
+}
+
+/** One of each block an agent writes, with a code block of each kind. */
+const MARKDOWN_BODY = [
+  "which one opens the last chat?",
+  "",
+  "- **A.** Straight to `the last chat`, see [the notes](https://example.com/notes).",
+  "",
+  "| way | taps |",
+  "| --- | --- |",
+  "| A | 1 |",
+  "",
+  "> One tap is enough.",
+  "",
+  "```ts",
+  'const back = "home"; // the way out',
+  "```",
+  "",
+  "```sh",
+  "npm run check",
+  "```",
+].join("\n");
+
+for (const [device, viewport] of [
+  ["a phone", { width: 390, height: 844 }],
+  ["an iPad", SIDEWAYS],
+] as const) {
+  test.describe(`the board in a light app theme on ${device}`, () => {
+    test.use({ viewport });
+
+    test("shows every word of what the agent asks", async ({ page }) => {
+      test.setTimeout(180_000);
+      await page.addInitScript(() =>
+        localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "light" })),
+      );
+      const seeded: MockAgentWorkspace[] = [];
+      try {
+        const asking = await seedAsking("board-light-ask-", "Lock screen", [
+          {
+            label: "Q1",
+            title: "Which way",
+            body: MARKDOWN_BODY,
+            pick: "**A**, straight to the `last chat`, see [the notes](https://example.com/notes)",
+          },
+        ]);
+        seeded.push(asking);
+        const boxed = await seedPermission(
+          "board-light-box-",
+          "Emit synthetic questions: two free-write questions.",
+        );
+        seeded.push(boxed);
+        const planned = await seedPermission(
+          "board-light-plan-",
+          "Emit a synthetic plan approval.",
+        );
+        seeded.push(planned);
+        await openAgentRoute(page, asking);
+        await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+        // Straight onto the board: its Markdown comes before the parser has loaded.
+        await page.goto("/board");
+
+        const question = (await focusChat(page, asking, false)).getByTestId("board-question-Q1");
+        await expect(question.getByText("npm")).toBeVisible();
+        await expectWordsRead(question);
+        await question.getByText("npm").scrollIntoViewIfNeeded();
+        await shoot(page, "light-question");
+
+        // Half an answer brings a key that was not there, and the card draws it alone.
+        const box = await focusChat(page, boxed, false);
+        await box.getByRole("textbox").first().fill("git@example.com:me/app.git");
+        await expect(box.getByText("Send what I have")).toBeVisible();
+        await expectWordsRead(box);
+        await shoot(page, "light-box");
+
+        const plan = await focusChat(page, planned, false);
+        await shoot(page, "light-plan");
+        await expectWordsRead(plan);
+      } finally {
+        for (const chat of seeded) await chat.cleanup();
+      }
+    });
+  });
 }
 
 for (const size of [SIDEWAYS, UPRIGHT]) {

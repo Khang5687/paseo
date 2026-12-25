@@ -5,6 +5,7 @@ import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
+import { useMarkdownParserReady } from "@/components/markdown/parser-ready";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { FormTextInput } from "@/components/ui/form-field";
 import { useIsCompactFormFactor } from "@/constants/layout";
@@ -377,6 +378,20 @@ export function BoardQuestionCard({
   );
 }
 
+/**
+ * An agent's Markdown in the dark theme. It waits for the parser: what mounts after the theme's own
+ * render is drawn in the app's theme, and a cold start mounts the code blocks that late.
+ */
+function DarkMarkdown({ text }: { text: string }): ReactElement | null {
+  const isParserReady = useMarkdownParserReady();
+  if (!isParserReady) return null;
+  return (
+    <ScopedTheme name="dark">
+      <MarkdownRenderer text={text} />
+    </ScopedTheme>
+  );
+}
+
 /** The words under a question's title, as the chat shows them. */
 export function QuestionBody({
   text,
@@ -388,9 +403,7 @@ export function QuestionBody({
   if (!text.trim()) return null;
   return (
     <View style={style}>
-      <ScopedTheme name="dark">
-        <MarkdownRenderer text={text} />
-      </ScopedTheme>
+      <DarkMarkdown text={text} />
     </View>
   );
 }
@@ -407,9 +420,7 @@ export function PickNote({
   return (
     <View style={[styles.pickNote, style]}>
       <Text style={styles.pickLabel}>{t("board.agentPick")}</Text>
-      <ScopedTheme name="dark">
-        <MarkdownRenderer text={pick} />
-      </ScopedTheme>
+      <DarkMarkdown text={pick} />
     </View>
   );
 }
