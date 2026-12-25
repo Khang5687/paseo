@@ -13,6 +13,7 @@ import { questionKey } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
 import { afterTyping, useAnswerField } from "./answer-typing";
+import { DarkScope } from "./dark-scope";
 import { BOARD } from "./board-colors";
 import type { ClosedQuestion } from "./closed-question";
 import { Key } from "./keycap";
@@ -379,16 +380,16 @@ export function BoardQuestionCard({
 }
 
 /**
- * An agent's Markdown in the dark theme. It waits for the parser: what mounts after the theme's own
- * render is drawn in the app's theme, and a cold start mounts the code blocks that late.
+ * An agent's Markdown in the dark theme. It waits for the parser: a block that mounts after the
+ * scope's own render takes the app's theme, and on a cold start every block would.
  */
 function DarkMarkdown({ text }: { text: string }): ReactElement | null {
   const isParserReady = useMarkdownParserReady();
   if (!isParserReady) return null;
   return (
-    <ScopedTheme name="dark">
+    <DarkScope>
       <MarkdownRenderer text={text} />
-    </ScopedTheme>
+    </DarkScope>
   );
 }
 

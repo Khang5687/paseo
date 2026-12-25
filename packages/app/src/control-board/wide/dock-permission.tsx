@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { Text, View } from "react-native";
-import { ScopedTheme, StyleSheet } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
@@ -81,20 +81,13 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
           {t("board.wide.okNotSent")}
         </Text>
       ) : null}
+      {/* In the app's own theme, as in the chat: a dark one is lost where a part redraws alone. */}
       {answer.planMarkdown ? (
-        // In the app's own theme, as in the chat: it folds, and a dark one is lost when it redraws.
         <PlanCard title={answer.title} text={answer.planMarkdown} disableOuterSpacing />
       ) : (
-        // The dark theme reaches only what renders with its parent, so it is right here.
-        <ScopedTheme name="dark">
-          <View style={styles.detail}>
-            <ToolCallDetailsContent
-              detail={answer.detail}
-              maxHeight={DETAIL_HEIGHT}
-              hideWhenEmpty
-            />
-          </View>
-        </ScopedTheme>
+        <View style={styles.detail}>
+          <ToolCallDetailsContent detail={answer.detail} maxHeight={DETAIL_HEIGHT} hideWhenEmpty />
+        </View>
       )}
       {choices.map(draw)}
     </DockAsk>
@@ -153,7 +146,7 @@ const styles = StyleSheet.create((theme) => ({
   detail: {
     overflow: "hidden",
     borderRadius: 10,
-    backgroundColor: BOARD.window,
+    backgroundColor: theme.colors.surface1,
   },
   failed: {
     color: BOARD.red,
