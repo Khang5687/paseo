@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -24,6 +25,19 @@ import {
   vitestFileResults,
   vitestFileSeconds,
 } from "./fork-lib.mjs";
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constant,
+  jsonValue,
+  oneof,
+  option,
+  property,
+  string,
+} from "./property-tests.mjs";
+
+const checkScript = path.join(import.meta.dirname, "fork-check.mjs");
 
 const queue = {
   pr: 58,
@@ -431,4 +445,82 @@ test("MemAvailable is read from /proc/meminfo text", () => {
   const meminfo = "MemTotal:       31457280 kB\nMemFree:  100 kB\nMemAvailable:   10485760 kB\n";
   assert.equal(memAvailableGb(meminfo), 10);
   assert.equal(memAvailableGb("MemTotal: 1 kB\n"), null);
+});
+
+const testsOf = (features) => features.flatMap((feature) => feature.tests);
+
+test("rule: a fork PR whose test list is written wrong is named, and the check goes on", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-features-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+  const save = (feature) =>
+    writeFileSync(path.join(root, FEATURES_DIR, `${feature.pr}.json`), JSON.stringify(feature));
+  save(queue);
+  const list = array(string({ minLength: 1 }), { maxLength: 3 });
+  // Left out, a list as it should be, or whatever else JSON can hold.
+  const field = oneof(constant(undefined), list, jsonValue(), array(jsonValue(), { maxLength: 3 }));
+  assertProperty(
+    property(field, field, boolean(), (tests, e2e, untested) => {
+      save({ pr: 9, title: "new", tests, e2e, ...(untested && { untested: "docs only" }) });
+      const isList = (value) =>
+        Array.isArray(value) && value.every((file) => typeof file === "string");
+      const named = [];
+      if (!isList(tests)) named.push('scripts/fork-features/9.json: "tests" must be a list');
+      if (e2e !== undefined && !isList(e2e)) {
+        named.push('scripts/fork-features/9.json: "e2e" must be a list');
+      }
+      const listed = (tests?.length ?? 0) + (e2e?.length ?? 0);
+      if (named.length === 0 && listed === 0 && !untested) named.push("#9 lists no tests");
+
+      let runs;
+      let errors;
+      const check = () => {
+        const features = loadFeatures(root);
+        errors = validateFeatures(features, { exists: () => true, mergedPrs: [9, queue.pr] });
+        runs = planTestRuns(testsOf(features));
+      };
+      assert.doesNotThrow(check);
+      assert.deepEqual(
+        errors.map((error, index) => error.slice(0, named[index]?.length)),
+        named,
+      );
+      assert.equal(runs.flatMap((run) => run.files).includes(queue.tests[0]), true);
+    }),
+  );
+});
+
+test("rule: a list of routes an older app left behind never reaches the type check", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  execFileSync("git", ["init", "--quiet", root]);
+  mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
+  const types = path.join(root, "packages/app/.expo/types");
+  const seen = path.join(root, "seen");
+  mkdirSync(path.join(root, "bin"));
+  writeFileSync(
+    path.join(root, "bin/npm"),
+    `#!/bin/sh\n[ "$2" != typecheck ] || ls ${types} >${seen}\nexit 0\n`,
+    { mode: 0o755 },
+  );
+  assertProperty(
+    property(option(string(), { freq: 3 }), boolean(), (oldRoutes, wasOpened) => {
+      rmSync(path.join(root, "packages"), { recursive: true, force: true });
+      if (wasOpened || oldRoutes !== null) mkdirSync(types, { recursive: true });
+      if (oldRoutes !== null) writeFileSync(path.join(types, "router.d.ts"), oldRoutes);
+      const result = spawnSync("node", [checkScript, "--job", "static"], {
+        cwd: root,
+        encoding: "utf8",
+        // HEAVY_HELD: this check does not queue behind the big jobs of the machine.
+        env: {
+          ...process.env,
+          PATH: `${root}/bin:${process.env.PATH}`,
+          TMPDIR: root,
+          HEAVY_HELD: "1",
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(readFileSync(seen, "utf8"), "");
+    }),
+    { interruptAfterTimeLimit: 60_000, numRuns: 12 },
+  );
 });

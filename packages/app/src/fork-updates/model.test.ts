@@ -1,3 +1,10 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  property,
+  stringMatching,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { selectActiveSidebarCallout } from "@/contexts/sidebar-callout-state";
@@ -327,6 +334,46 @@ describe("fork update card", () => {
       }),
     ).toEqual({ kind: "macWaitingCharger", actions: ["whatsNew", "restart"] });
   });
+});
+
+// What git, curl and ssh write when the Mac has no network.
+const noNetwork = constantFrom(
+  "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com",
+  "ssh: Could not resolve hostname omen: nodename nor servname provided, or not known",
+  "ssh: connect to host omen port 22: Network is unreachable",
+  "ssh: connect to host 100.64.0.1 port 22: Operation timed out",
+  "curl: (28) Failed to connect to github.com port 443: Connection timed out",
+);
+const logLine = stringMatching(/^[a-z][\w ./:'-]{0,300}[a-z]$/);
+const emptyLines = stringMatching(/^(\n[ \t]{0,3}){1,4}$/);
+
+it("rule: a failed Mac update says the last thing its log says, and says so when the Mac is offline", () => {
+  assertProperty(
+    property(array(logLine, { maxLength: 3 }), noNetwork, emptyLines, (lines, offline, empty) => {
+      // The failure ends the log, and a log ends with a line break or a few.
+      for (const [last, isOffline] of [
+        [offline, true],
+        [lines[0], false],
+      ] as const) {
+        if (last === undefined) continue;
+        const log = [...lines, last].join("\n") + empty;
+        const card = describeForkUpdateCard({
+          platform: "mac",
+          updateAvailable: true,
+          download: { kind: "none" },
+          install: { kind: "failed", message: log },
+          prefetch: { kind: "none" },
+        });
+        const message = card?.kind === "installFailed" ? card.message : "";
+        const { reason, offline: saysOffline } = describeForkUpdateFailure(message);
+        expect(saysOffline).toBe(isOffline);
+        // A short line whole, a long one as far as the card has room.
+        expect(reason?.length).toBeLessThanOrEqual(200);
+        expect(last.startsWith(reason?.replace(/…$/, "") || "nothing")).toBe(true);
+        if (last.length <= 200) expect(reason).toBe(last);
+      }
+    }),
+  );
 });
 
 describe("why an update stopped", () => {

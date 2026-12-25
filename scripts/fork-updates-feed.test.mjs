@@ -13,6 +13,17 @@ import {
   recomputeChanges,
   shippedTo,
 } from "./fork-updates-feed.mjs";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  option,
+  nat,
+  oneof,
+  property,
+  record,
+  subarray,
+} from "./property-tests.mjs";
 
 function mainRepo(t) {
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-updates-feed-"));
@@ -283,4 +294,50 @@ test("the public Mac feed drops phone fields and local paths and offers only bui
   assert.equal(feed.builds[1].mac, null);
   assert.equal(JSON.stringify(feed).includes("/home/"), false);
   assert.equal(JSON.stringify(feed).includes(".apk"), false);
+});
+
+test("rule: What's new has one line for everything from upstream, and none for a change that reaches no app", () => {
+  const reachesAnApp = [
+    "packages/app/src/composer.tsx",
+    "packages/server/src/server/session.ts",
+    "packages/desktop/src/main.ts",
+  ];
+  const reachesNone = [
+    "scripts/fork-build.mjs",
+    "docs/fork-updates.md",
+    "packages/app/src/composer.test.tsx",
+    ".github/workflows/fork-check.yml",
+  ];
+  const commit = oneof(
+    record({
+      title: constantFrom("Update card", "fix(app): Merge upstream/main twice", "Sync: faster"),
+      files: subarray([...reachesAnApp, ...reachesNone]),
+    }),
+    constantFrom(
+      "Merge remote-tracking branch 'upstream/main'",
+      "Merge remote-tracking branch 'upstream/main' into sync",
+    ).map((subject) => ({ subject, upstream: true })),
+    constantFrom("fix typo", "Merge branch 'fix/a'").map((subject) => ({ subject })),
+  );
+  const upstream = record({ count: nat(500), version: option(constantFrom("0.22.0", "1.0.0")) });
+  assertProperty(
+    property(array(commit, { maxLength: 8 }), upstream, (commits, brought) => {
+      const main = commits.map(({ title, ...rest }, index) =>
+        title ? { subject: `Merge #${index + 1}: ${title}`, ...rest } : rest,
+      );
+      const lines = parseChanges(main, brought);
+      const ships = (file) => reachesAnApp.includes(file);
+
+      const ours = commits.flatMap(({ title, files }, index) =>
+        title && files.some(ships) ? [{ pr: index + 1, title }] : [],
+      );
+      assert.deepEqual(
+        lines.filter(({ pr }) => pr !== null),
+        ours,
+      );
+      const theirs = lines.filter(({ pr }) => pr === null).map(({ title }) => title);
+      assert.equal(theirs.length, commits.some((entry) => entry.upstream) ? 1 : 0);
+      if (theirs.length > 0) assert.match(theirs[0], new RegExp(`: ${brought.count} change`));
+    }),
+  );
 });
