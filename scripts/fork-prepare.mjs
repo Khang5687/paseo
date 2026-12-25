@@ -6,6 +6,9 @@
 //
 //   node scripts/fork-prepare.mjs            install and build what changed (in the cwd's checkout)
 //   node scripts/fork-prepare.mjs --install-only   leave the packages unbuilt (fork-ios-ipa.yml)
+//   node scripts/fork-prepare.mjs --update   install only the packages that differ from what is
+//                                            here (fork-worktree.mjs; the builds that are installed
+//                                            somewhere always get a whole `npm ci`)
 //   node scripts/fork-prepare.mjs --dry-run  say what would run; change nothing
 //   node scripts/fork-prepare.mjs --keys     print install=<hash> and packages=<hash>, the inputs of
 //                                            the two parts below; fork-check.yml keys its caches by
@@ -14,6 +17,7 @@
 //
 // install   npm ci, when package-lock.json, patches/, the postinstall script, Node or npm differ
 //           from the last install. Stamp: node_modules/.fork-install-stamp (npm ci deletes it).
+//           With --update `npm install`, which leaves the other packages where they are.
 // packages  build:server:clean (highlight, protocol, client, relay, plugin, server, cli) plus
 //           expo-two-way-audio, which covers build:server, build:plugin and build:app-deps. Runs
 //           when the install, the root build config or any package source (tracked or untracked,
@@ -24,7 +28,7 @@
 // to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs). The install and the
 // builds stop when this script is stopped, or the process FORK_OWNER_PID names is gone.
 import { spawnSync } from "node:child_process";
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -44,6 +48,7 @@ const { values: args } = parseArgs({
   options: {
     "dry-run": { type: "boolean", default: false },
     "install-only": { type: "boolean", default: false },
+    update: { type: "boolean", default: false },
     keys: { type: "boolean", default: false },
   },
 });
@@ -52,20 +57,62 @@ const log = (message) => process.stderr.write(`[fork-prepare] ${message}\n`);
 const root = gitRoot();
 const timer = createTimer(log);
 
-async function run(command, commandArgs) {
+async function attempt(command, commandArgs) {
   log(`${command} ${commandArgs.join(" ")}`);
   const owner = Number(process.env.FORK_OWNER_PID);
   // Build output goes to stderr so callers' stdout stays theirs.
   const options = { owner, cwd: root, stdio: ["ignore", 2, 2] };
   const status = await runForOwner(command, commandArgs, options);
-  if (status !== 0) {
-    log(`${command} ${commandArgs.join(" ")} failed (exit ${status})`);
-    process.exit(1);
-  }
+  if (status !== 0) log(`${command} ${commandArgs.join(" ")} failed (exit ${status})`);
+  return status === 0;
+}
+
+async function run(command, commandArgs) {
+  if (!(await attempt(command, commandArgs))) process.exit(1);
 }
 
 const installStamp = path.join(root, "node_modules", ".fork-install-stamp");
 const packagesStamp = path.join(root, "node_modules", ".fork-packages-stamp");
+// The patches that are in the installed packages, and the Node and npm that installed them.
+const installedWith = path.join(root, "node_modules", ".fork-install-patches.json");
+
+function currentPatches() {
+  const dir = path.join(root, "patches");
+  const files = existsSync(dir) ? readdirSync(dir) : [];
+  const patches = files.map((file) => [file, readFileSync(path.join(dir, file), "utf8")]);
+  return { by: `${process.version} ${npmVersion}`, patches: Object.fromEntries(patches) };
+}
+
+/**
+ * Brings node_modules up to date without taking it down. False when that is not possible: the
+ * caller then installs everything.
+ */
+async function updateInstall() {
+  if (!existsSync(installedWith)) return false;
+  const last = JSON.parse(readFileSync(installedWith, "utf8"));
+  const now = currentPatches();
+  if (last.by !== now.by) return false;
+  rmSync(installStamp, { force: true });
+  // A package cannot lose its old patch: with another one it has to come fresh.
+  const { workspaces = [] } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  for (const file of new Set([...Object.keys(last.patches), ...Object.keys(now.patches)])) {
+    if (last.patches[file] === now.patches[file]) continue;
+    const text = `${last.patches[file] ?? ""}\n${now.patches[file] ?? ""}`;
+    const patched = text.matchAll(/^diff --git a\/(node_modules\/(?:@[^/ ]+\/)?[^/ ]+)\//gm);
+    for (const name of new Set([...patched].map((match) => match[1]))) {
+      for (const dir of ["", ...workspaces]) {
+        rmSync(path.join(root, dir, name), { recursive: true, force: true });
+      }
+    }
+  }
+  const lockfile = path.join(root, "package-lock.json");
+  const wanted = readFileSync(lockfile);
+  const isDone = await attempt("npm", ["install", "--no-audit", "--no-fund", "--prefer-offline"]);
+  if (readFileSync(lockfile).equals(wanted)) return isDone;
+  writeFileSync(lockfile, wanted);
+  log("npm install changed the lockfile, so this is not what it says");
+  return false;
+}
 
 /** A new file: the old one can be read-only, or shared with the worktree store. */
 function writeStamp(stamp, key) {
@@ -121,9 +168,13 @@ if (installFresh) {
 } else if (args["dry-run"]) {
   timer.record("npm ci", 0, "would run");
 } else {
-  await timer.run("npm ci", () =>
-    run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
-  );
+  const isUpdated = args.update && (await timer.run("npm install", updateInstall));
+  if (!isUpdated) {
+    await timer.run("npm ci", () =>
+      run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
+    );
+  }
+  writeStamp(installedWith, JSON.stringify(currentPatches()));
   writeStamp(installStamp, installKey);
 }
 

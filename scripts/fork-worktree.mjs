@@ -17,7 +17,8 @@
 //   node scripts/fork-worktree.mjs fill [--store]                `add` and `spare` call it: install
 //                                                                and build this checkout in the
 //                                                                `heavy` line; --store keeps the
-//                                                                result for other worktrees
+//                                                                result for other worktrees;
+//                                                                --install-only: no builds
 //
 // `add` takes a spare: a finished worktree of the same base, made ahead of time at the lowest
 // priority, renamed and switched to the branch. Then it starts the next spare in the background.
@@ -34,8 +35,9 @@
 //   outputs/<packages key>  built packages, copied, because builds rewrite them in place
 //
 // A key the store lacks is filled from the main checkout when its last fork-prepare matches, else by
-// running fork-prepare in the new worktree. That is the slow path, once per key. It waits in the
-// `heavy` line, up to an hour, so nothing holds the store's lock meanwhile.
+// running fork-prepare in the new worktree. That is the slow path, once per key. An install starts
+// from the one that is there, or the last one of the store, and only fetches what differs. It waits
+// in the `heavy` line, up to an hour, so nothing holds the store's lock meanwhile.
 //
 // Hardlinked files are one file on disk: an edit in place would change every worktree. The store's
 // files are therefore read-only. npm replaces files instead of editing them, so `npm ci` and
@@ -301,9 +303,10 @@ const PREPARE = path.join(import.meta.dirname, "fork-prepare.mjs");
 const TYPECHECK = path.join(import.meta.dirname, "fork-typecheck.mjs");
 const keysOf = (worktree) =>
   parseKeys(run(process.execPath, [PREPARE, "--keys"], { cwd: worktree }));
+const isInstalled = (worktree, keys) =>
+  readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install;
 const isPrepared = (worktree, keys) =>
-  readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install &&
-  readStamp(path.join(worktree, PACKAGES_STAMP)) === keys.packages;
+  isInstalled(worktree, keys) && readStamp(path.join(worktree, PACKAGES_STAMP)) === keys.packages;
 
 /** Runs one of the fork's scripts in a checkout at the lowest priority, without waiting for it. */
 function runLater(script, args, cwd) {
@@ -507,12 +510,15 @@ function takeFromStore(root, worktree, keys, timer) {
     );
   }
   withStore(() => {
-    if (existsSync(modules) && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
+    const isMissing = !existsSync(path.join(worktree, "node_modules"));
+    // Another lockfile's install, for fork-prepare to go on from. Its stamp says so.
+    const install = existsSync(modules) ? modules : isMissing && newestIn(path.dirname(modules));
+    if (install && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
       timer.run("link node_modules", () => {
         for (const dir of moduleDirs(worktree)) {
           rmSync(path.join(worktree, dir), { recursive: true, force: true });
         }
-        linkModules(modules, worktree, moduleDirsOf(modules));
+        linkModules(install, worktree, moduleDirsOf(install));
       });
     }
     const built = readStamp(path.join(worktree, PACKAGES_STAMP));
@@ -542,14 +548,15 @@ function newestIn(folder) {
  * Installs and builds the checkout in the `heavy` line. While it waited there, another worktree may
  * have stored the same. Only a checkout nobody edits yet may store its result.
  */
-function installAndBuild(root, { store }) {
+function installAndBuild(root, { store, "install-only": installOnly }) {
   process.env.FORK_OWNER_PID ??= String(process.pid);
   waitForTurn();
   const timer = createTimer(log);
   const keys = keysOf(root);
   takeFromStore(root, root, keys, timer);
-  if (isPrepared(root, keys)) return;
-  run(process.execPath, [PREPARE], { cwd: root, stdio: ["ignore", 2, 2] });
+  if (installOnly ? isInstalled(root, keys) : isPrepared(root, keys)) return;
+  const args = [PREPARE, "--update", ...(installOnly ? ["--install-only"] : [])];
+  run(process.execPath, args, { cwd: root, stdio: ["ignore", 2, 2] });
   if (store) withStore(() => addMissing(root, keys, { link: true }));
 }
 
@@ -557,22 +564,23 @@ function installAndBuild(root, { store }) {
 function prepareCheckout(root, worktree, timer, { canBuildLater }) {
   const keys = timer.run("hash install and package inputs", () => keysOf(worktree));
   if (!isPrepared(worktree, keys)) takeFromStore(root, worktree, keys, timer);
+  const fill = (name, args) =>
+    timer.run(`${name} (nothing in the store matches)`, () =>
+      run(process.execPath, [import.meta.filename, "fill", "--store", ...args], {
+        cwd: worktree,
+        env: { ...process.env, FORK_OWNER_PID: String(process.pid) },
+        stdio: ["ignore", 2, 2],
+      }),
+    );
+  if (canBuildLater && !isInstalled(worktree, keys)) fill("install", ["--install-only"]);
   if (!isPrepared(worktree, keys)) {
-    const isInstalled = readStamp(path.join(worktree, INSTALL_STAMP)) === keys.install;
-    if (canBuildLater && isInstalled) {
+    if (canBuildLater) {
       // Type checks, lint and commits read the sources. Tests of a package that uses another one
       // read its build.
       runLater(import.meta.filename, ["fill"], worktree);
       log(`building the packages in the background; to wait for it: node ${PREPARE}`);
     } else {
-      const env = { ...process.env, FORK_OWNER_PID: String(process.pid) };
-      timer.run("install and build (nothing in the store matches)", () =>
-        run(process.execPath, [import.meta.filename, "fill", "--store"], {
-          cwd: worktree,
-          env,
-          stdio: ["ignore", 2, 2],
-        }),
-      );
+      fill("install and build", []);
     }
   }
 
@@ -648,6 +656,7 @@ if (isMainModule(import.meta.url)) {
       "no-refill": { type: "boolean", default: false },
       store: { type: "boolean", default: false },
       lockfile: { type: "boolean", default: false },
+      "install-only": { type: "boolean", default: false },
     },
   });
   const [action, slug, branch, base] = positionals;
