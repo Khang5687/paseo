@@ -127,6 +127,12 @@ popover and in the sheet, over the keyboard too. A track pill does this with `ow
 `ComposerTrackScroll` (`packages/app/src/composer/track-scroll.tsx`), which also keeps the field
 you type in on the screen.
 
+On a phone each `flex: 1` box between the surface and that `ScrollView` also needs `flexShrink: 1`.
+Yoga sizes such a box by its content while the sheet has no height yet, keeps that size when the
+sheet gets one, and does not shrink it unless told to, so what stands under the list ends below the
+screen. A browser shrinks it by itself. `packages/app/src/test/phone-sheet.tsx`, the sheet the
+browser tests draw, sizes its boxes the way a phone does.
+
 ## A page that fills the sheet
 
 A page can carry its own content instead of rows: `{ id, fill: true, content }`. Only the sheet
