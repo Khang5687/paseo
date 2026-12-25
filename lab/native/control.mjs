@@ -1137,6 +1137,27 @@ async function session(variant, count) {
       });
     }
   });
+  // "every": each kind of opening a chat, many times: the long chat, back from it, and the long chat again.
+  if (process.env.LABEL.includes("every")) {
+    await attempt(variant, "open-long", async () => {
+      for (let time = 0; time < 5; time += 1) {
+        await sleep(4000);
+        await measure(time === 0 ? "open-long" : "long-again", {
+          go: { serverId, workspaceId: big.workspaceId },
+          until: deck(big.workspaceId),
+        });
+        record(variant, "memory", memoryParts());
+        if (time === 4) return;
+        await sleep(4000);
+        await drawer();
+        await measure("back-from-long", {
+          ...opening(opened.at(-1)),
+          until: deck(opened.at(-1)),
+        });
+      }
+    });
+    return;
+  }
   if (process.env.LABEL.includes("keep"))
     await attempt(variant, "idle", async () => {
       await sleep(5000);
