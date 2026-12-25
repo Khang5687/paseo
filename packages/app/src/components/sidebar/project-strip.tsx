@@ -233,6 +233,7 @@ function SidebarProjectRail() {
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
   const open = useSidebarRailOpenStore((state) => state.open) && unfoldChatList === null;
   const hasPluginItems = useHasPluginProjectRailItems();
+  const { selected: needsYouOpen } = useOpenNeedsYou();
   const handleShowAll = useCallback(() => {
     clearProjectFilters();
     unfoldChatList?.();
@@ -308,7 +309,12 @@ function SidebarProjectRail() {
       >
         <RailOpenToggle open={open} />
         <RailNeedsYouButton open={open} />
-        <RailAllButton selected={model.allSelected} onPress={handleShowAll} open={open} />
+        {/* The ring says where he is, so it leaves All while the Needs you page is open. */}
+        <RailAllButton
+          selected={model.allSelected && !needsYouOpen}
+          onPress={handleShowAll}
+          open={open}
+        />
         <View style={styles.railDivider} />
         <View style={styles.railListArea}>
           <DraggableList

@@ -16,12 +16,21 @@ const metrics = {
   tabGap: 4,
   minTabWidth: 64,
   maxTabWidth: 160,
+  roomyTabWidth: 280,
 };
 
 describe("computeWorkspaceTabLayout", () => {
   it.each([
-    // Room for every tab at the maximum: 120 + 16 + 3*4 + 3*160 = 628.
-    { case: "a roomy row", viewportWidth: 628, tabCount: 3, compact: false, expected: 160 },
+    // Room for every tab at the roomy width: 120 + 16 + 3*4 + 3*280 = 988.
+    { case: "a roomy row", viewportWidth: 988, tabCount: 3, compact: false, expected: 280 },
+    { case: "a wider row", viewportWidth: 1400, tabCount: 1, compact: false, expected: 280 },
+    {
+      case: "a row with some room",
+      viewportWidth: 628,
+      tabCount: 3,
+      compact: false,
+      expected: 160,
+    },
     { case: "a tight row", viewportWidth: 500, tabCount: 4, compact: false, expected: 87 },
     { case: "a fractional share", viewportWidth: 502.5, tabCount: 4, compact: false, expected: 87 },
     { case: "the minimum boundary", viewportWidth: 408, tabCount: 4, compact: false, expected: 64 },

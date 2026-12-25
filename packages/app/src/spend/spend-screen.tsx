@@ -74,6 +74,7 @@ function SpendScreenContent(): ReactElement {
           onValueChange={setPeriod}
           size="sm"
           testID="spend-tabs"
+          style={styles.tabs}
         />
         {drilled ? (
           <Button
@@ -208,6 +209,10 @@ const styles = StyleSheet.create((theme) => ({
   scroll: {
     flex: 1,
     minHeight: 0,
+  },
+  // As wide as the tabs, like every other tab switch.
+  tabs: {
+    alignSelf: "flex-start",
   },
   scrollContent: {
     width: "100%",

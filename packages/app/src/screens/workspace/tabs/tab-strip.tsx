@@ -104,6 +104,8 @@ const TAB_MODIFIED_DOT_SIZE = 8;
 const TAB_RAIL_GLYPH_SIZE = paneContentToolbarIconSize(false);
 const TAB_MIN_WIDTH = 64;
 const TAB_MAX_WIDTH = 160;
+/** A name is not cut beside an empty tab bar. */
+const TAB_ROOMY_WIDTH = 280;
 const TAB_TRAILING_WIDTH = 48;
 const TAB_CLOSE_SIZE = 18;
 const TAB_CLOSE_INSET = 4;
@@ -736,6 +738,7 @@ function buildWorkspaceTabLayoutMetrics(input: {
     tabGap: TAB_CHIP_GAP,
     minTabWidth: TAB_MIN_WIDTH,
     maxTabWidth: TAB_MAX_WIDTH,
+    roomyTabWidth: TAB_ROOMY_WIDTH,
   };
 }
 
@@ -1145,7 +1148,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
     // Neither the chip nor its wrappers may set `flexGrow`. React Native's Yoga lets a growing child
-    // fill a content-sized parent up to its `maxWidth`, which makes every short tab TAB_MAX_WIDTH
+    // fill a content-sized parent up to its `maxWidth`, which makes every short tab as wide as the widest
     // wide. The minimum sits here so the painted pill reaches it, not only the slot around it.
     flexShrink: 1,
     minWidth: TAB_MIN_WIDTH,
