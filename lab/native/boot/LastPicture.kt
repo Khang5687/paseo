@@ -51,6 +51,20 @@ object LastPicture {
     decor.addView(cover, ViewGroup.LayoutParams(-1, -1))
     cover.viewTreeObserver.registerFrameCommitCallback { Log.i("SPEEDMARK", "picture-drawn") }
     val main = Handler(Looper.getMainLooper())
+    // Says what the page holds when the view that ends the picture is not found.
+    main.postDelayed({
+      val names = ArrayList<String>()
+      var count = 0
+      fun walk(view: View) {
+        count += 1
+        (view.tag as? String)?.let { names.add(it) }
+        view.getTag(com.facebook.react.R.id.react_test_id)?.let { if (it != view.tag) names.add("id:$it") }
+        if (view is ViewGroup) for (index in 0 until view.childCount) walk(view.getChildAt(index))
+      }
+      walk(decor)
+      Log.i("SPEEDTREE", "$count views, page ${page.visibility}, cover ${cover.parent != null}: " + names.filter { it.contains("launch") || it.contains("message") }.take(20))
+      Log.i("SPEEDTREE", names.take(60).toString())
+    }, 6000)
     val look = object : Runnable {
       override fun run() {
         if (isLaunchDone(page)) {
@@ -61,7 +75,7 @@ object LastPicture {
             main.post { decor.removeView(cover) }
           }
         } else {
-          main.postDelayed(this, 8)
+          main.postDelayed(this, 16)
         }
       }
     }
@@ -70,7 +84,7 @@ object LastPicture {
 
   /** The app puts this view on its first screen once nothing covers the chat any more. */
   private fun isLaunchDone(view: View): Boolean {
-    if (view.getTag(com.facebook.react.R.id.react_test_id) == "launch-done") return true
+    if ((view.tag ?: view.getTag(com.facebook.react.R.id.react_test_id)) == "launch-done") return true
     if (view !is ViewGroup) return false
     for (index in view.childCount - 1 downTo 0) if (isLaunchDone(view.getChildAt(index))) return true
     return false

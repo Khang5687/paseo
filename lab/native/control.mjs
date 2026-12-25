@@ -1991,6 +1991,9 @@ async function bootSession(variant) {
   if (!variant.startsWith("pic") && !(process.env.LABEL.includes("final") && variant === "now"))
     return;
   if (variant.startsWith("pic")) {
+    await launch();
+    await sleep(9000);
+    console.log(shell("logcat -d -s SPEEDTREE:I SPEEDMARK:I AndroidRuntime:E"));
     // Other colours than on the picture: then it must not show.
     shell("cmd uimode night yes");
     await run("boot-other-colours", 1);
