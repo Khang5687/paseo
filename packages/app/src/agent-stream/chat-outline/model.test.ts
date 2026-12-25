@@ -24,6 +24,7 @@ import {
   positionAtOffset,
   scrubOffset,
   scrubPosition,
+  type ScrubAnchor,
   type ScrubTrack,
 } from "./scrub";
 import {
@@ -357,6 +358,16 @@ describe("the list of outline messages", () => {
     );
   });
 
+  it("shows the words of the loaded row, for the host cuts its own", () => {
+    const text = 'Read <system-agent-home kind="script"> in the notes';
+    const [message] = listOutlineMessages({
+      indexed: [{ ...prompt(7), preview: "Read <system" }],
+      loaded: [{ ...prompt(7), preview: text }],
+      complete: true,
+    });
+    expect(message).toMatchObject({ seq: 7, number: 1, text });
+  });
+
   it("takes only the prompts of this history from the loaded rows", () => {
     const row = (id: string, seq: number, epoch: string): StreamItem => ({
       id,
@@ -462,6 +473,22 @@ describe("a drag through the messages", () => {
     );
   });
 
+  it("keeps small steps until the finger is clearly back, so its border does not flicker", () => {
+    assertProperty(
+      property(tracks, integer({ min: 49, max: 72 }), integer({ min: 0, max: 48 }), (...input) => {
+        const [track, border, back] = input;
+        const start = { position: 0, y: 0, fine: false };
+        const isFine = (from: ScrubAnchor, away: number) =>
+          moveScrub(from, track, { y: 0, away }).fine;
+        expect(isFine(start, border)).toBe(false);
+        const small = moveScrub(start, track, { y: 0, away: 73 });
+        expect(small.fine).toBe(true);
+        expect(isFine(small, border)).toBe(true);
+        expect(isFine(small, back)).toBe(false);
+      }),
+    );
+  });
+
   it("reaches every message with small steps, however long the chat is", () => {
     const reachEach = (track: ScrubTrack) => {
       const start = { position: 0, y: 0, fine: false };
@@ -486,6 +513,9 @@ describe("a drag through the messages", () => {
           expect(height - 180 - 44).toBeLessThan(96);
           return;
         }
+        // Shorter than this, a drag is no better than the list.
+        expect(track.travel).toBeGreaterThanOrEqual(96);
+        expect(track.travel).toBeLessThanOrEqual(320);
         expect(track.top).toBeGreaterThanOrEqual(100);
         expect(track.top + track.travel + 44).toBe(height - 80);
       }),
@@ -578,5 +608,16 @@ describe("the kept prompt index", () => {
     expect(keepPromptIndex("chat-0", create)).toBe(first);
     for (let chat = 1; chat <= 20; chat += 1) keepPromptIndex(`chat-${chat}`, create);
     expect(keepPromptIndex("chat-0", create)).not.toBe(first);
+  });
+
+  it("forgets the chat that was opened longest ago, not the newest or one opened again", () => {
+    const create = () => new PromptIndex(() => Promise.reject(new Error("unused")));
+    const chats = Array.from({ length: 20 }, (_, chat) => keepPromptIndex(`kept-${chat}`, create));
+    keepPromptIndex("kept-0", create);
+    const newest = keepPromptIndex("kept-20", create);
+    expect(keepPromptIndex("kept-20", create)).toBe(newest);
+    expect(keepPromptIndex("kept-0", create)).toBe(chats[0]);
+    expect(keepPromptIndex("kept-19", create)).toBe(chats[19]);
+    expect(keepPromptIndex("kept-1", create)).not.toBe(chats[1]);
   });
 });

@@ -823,6 +823,29 @@ describe("jumps", () => {
     },
   );
 
+  it("glides to a near message and goes to a far one at once", async () => {
+    const chat = await openChat();
+    /** How far the list moves in the first frame that moves it. */
+    const firstStepTo = async (index: number) => {
+      const start = scroller().scrollTop;
+      let step = 0;
+      await act(async () => {
+        chat.viewport().scrollToMessage?.(`msg-${index}`);
+        for (let frame = 0; frame < 60; frame += 1) {
+          await nextFrame();
+          step ||= Math.abs(scroller().scrollTop - start);
+        }
+      });
+      await expect.poll(() => chat.missedBy(index), settled).toBeLessThanOrEqual(1);
+      return step;
+    };
+    const near = chat.onScreen()[0].index - 1;
+    const nearStep = await firstStepTo(near);
+    expect(nearStep).toBeGreaterThan(0);
+    expect(nearStep).toBeLessThan(VIEWPORT_HEIGHT / 4);
+    expect(await firstStepTo(20)).toBeGreaterThan(VIEWPORT_HEIGHT);
+  });
+
   it("goes back to the exact line after a far jump", async () => {
     const chat = await openChat();
     const before = chat.onScreen();

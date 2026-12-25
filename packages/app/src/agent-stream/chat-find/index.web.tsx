@@ -14,6 +14,7 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
 import { ChatFindModel } from "./model";
+import { ChatFindOpenProvider } from "./open.web";
 import { useChatFindShortcut } from "./shortcut";
 import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps, ChatFindExpansionProps } from "./types";
@@ -119,7 +120,9 @@ export function ChatFind({
       {/* A search result's landed match fades out through this one; it stays empty otherwise. */}
       <style ref={fadeStyle} />
       <Search.Provider value={search}>
-        <SelectedMessage.Provider value={state.selectedItemId}>{children}</SelectedMessage.Provider>
+        <SelectedMessage.Provider value={state.selectedItemId}>
+          <ChatFindOpenProvider value={state.open}>{children}</ChatFindOpenProvider>
+        </SelectedMessage.Provider>
       </Search.Provider>
       {state.open && (
         <View style={styles.overlay} dataSet={WIDGET_DATASET}>

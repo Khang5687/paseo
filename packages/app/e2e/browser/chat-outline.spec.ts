@@ -544,7 +544,21 @@ test.describe("your messages on a phone", () => {
         "true",
       );
       await page.getByTestId("chat-outline-search").click();
-      await expect(page.getByRole("button", { name: "Close Find", exact: true })).toBeVisible();
+      const closeFind = page.getByRole("button", { name: "Close Find", exact: true });
+      await expect(closeFind).toBeVisible();
+      const handle = page.getByTestId("chat-outline-handle");
+      await page.mouse.move(150, 400);
+      for (let step = 0; step < 4; step += 1) {
+        await page.mouse.wheel(0, 500);
+        await page.waitForTimeout(400);
+        // Read at once: a handle that did wake would be gone again before `expect` gives up.
+        expect(await handle.count()).toBe(0);
+      }
+      await closeFind.click();
+      await expect(async () => {
+        await page.mouse.wheel(0, 500);
+        await expect(handle).toBeVisible({ timeout: 700 });
+      }).toPass();
 
       // Opened again, the chat holds its newest messages and what was kept of the jump far back.
       await page.reload();

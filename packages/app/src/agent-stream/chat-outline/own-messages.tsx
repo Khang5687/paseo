@@ -15,6 +15,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { SPACING, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import type { StreamItem } from "@/types/stream";
+import { useIsChatFindOpen } from "../chat-find/open";
 import { openChatFind } from "../chat-find/request";
 import { useIsNearBottom, type NearBottom } from "../near-bottom";
 import type { ScrollMoves } from "../scroll-moves";
@@ -133,7 +134,13 @@ function SupportedOwnMessages({
   const [isListOpen, setIsListOpen] = useState(false);
   // The rows stay while the sheet slides away.
   const [isListMounted, setIsListMounted] = useState(false);
-  const { phase, hold } = useAwake({ enabled: isActive && track !== null, moves, nearBottom });
+  // Find's own steps move the chat, and the handle would lie on the message they stop at.
+  const isFinding = useIsChatFindOpen();
+  const { phase, hold } = useAwake({
+    enabled: isActive && track !== null && !isFinding,
+    moves,
+    nearBottom,
+  });
 
   let wanted: "no" | "quiet" | "now" = "no";
   if (isListMounted || phase !== "asleep") wanted = "now";
