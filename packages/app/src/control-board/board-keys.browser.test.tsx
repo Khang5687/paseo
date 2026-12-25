@@ -11,7 +11,7 @@ import {
   tuple,
   type Arbitrary,
 } from "fast-check";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { saveQuestionAnswer } from "@/questions/answer-store";
 import { DOT_COLOR_SWATCHES } from "@/styles/theme";
@@ -22,6 +22,7 @@ import {
   clearBoard,
   isBare,
   mountBoard,
+  nextFrame,
   openBeside,
   settledRect,
   showChats,
@@ -44,6 +45,7 @@ beforeAll(async () => {
   board = await mountBoard({ window: { width: 390, height: 844 } });
 });
 afterAll(() => board.unmount());
+afterEach(() => vi.restoreAllMocks());
 
 const PHONE_UPRIGHT = record({
   width: integer({ min: 320, max: 440 }),
@@ -367,6 +369,49 @@ it(
   LIMIT,
 );
 
+/** A box he cannot scroll that the browser had to move to show the key: for him it is cut there. */
+function movedClip(key: HTMLElement): Element | null {
+  for (let box = key.parentElement; box; box = box.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(box);
+    if (overflowX === "hidden" && box.scrollLeft !== 0) return box;
+    if (overflowY === "hidden" && box.scrollTop !== 0) return box;
+  }
+  return null;
+}
+
+/** No key leaves the screen, lies under something or loses a part of its own words. */
+async function checkKeysWhole(screen: Screen): Promise<void> {
+  await settledRect(await find("board-screen"));
+  const counts = document.querySelectorAll<HTMLElement>(
+    "[role='tab'][data-testid^='board-count-']",
+  );
+  for (const key of [...keys(), ...counts]) {
+    const { left, right } = key.getBoundingClientRect();
+    expect(left, key.dataset.testid).toBeGreaterThanOrEqual(0);
+    expect(right, key.dataset.testid).toBeLessThanOrEqual(screen.width);
+    // The names of chats and projects may end in dots; the board's own words may not.
+    if (/next-asks|running-works|project|chat-row|ready-reply/.test(key.dataset.testid ?? "")) {
+      continue;
+    }
+    for (const words of wordsOf(key)) {
+      const said = `${key.dataset.testid}: ${words.textContent}`;
+      expect(Number.parseFloat(getComputedStyle(words).fontSize), said).toBeGreaterThanOrEqual(9);
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      const all = range.getBoundingClientRect();
+      // Neither cut by their own box nor over the edge of the key.
+      expect(all.width, said).toBeLessThanOrEqual(words.getBoundingClientRect().width + 0.1);
+      expect(all.left, said).toBeGreaterThanOrEqual(left);
+      expect(all.right, said).toBeLessThanOrEqual(right);
+    }
+    // A finger goes through a key that is off, so what is over it cannot be asked.
+    if (!isLive(key)) continue;
+    key.scrollIntoView({ block: "center" });
+    expect(isBare(key), `${key.dataset.testid} is under something`).toBe(true);
+    expect(movedClip(key), `${key.dataset.testid} is over the edge of its panel`).toBeNull();
+  }
+}
+
 async function checkTextSize(screen: Screen, textSize: number, waiting: TestChat[]): Promise<void> {
   const titleSize = async () =>
     Number.parseFloat(getComputedStyle(await find("board-question-Q1-text")).fontSize);
@@ -379,32 +424,7 @@ async function checkTextSize(screen: Screen, textSize: number, waiting: TestChat
   showChats([...waiting, DONE, WORKS]);
   // Sizes are rounded to half a pixel.
   expect(Math.abs((await titleSize()) - (usual * textSize) / TEXT_SIZE)).toBeLessThan(0.6);
-  await settledRect(await find("board-screen"));
-  for (const key of keys()) {
-    const { left, right } = key.getBoundingClientRect();
-    expect(left, key.dataset.testid).toBeGreaterThanOrEqual(0);
-    expect(right, key.dataset.testid).toBeLessThanOrEqual(screen.width);
-    // The names of chats and projects may end in dots; the board's own words may not.
-    if (/next-asks|running-works|project|chat-row|ready-reply/.test(key.dataset.testid ?? "")) {
-      continue;
-    }
-    for (const words of wordsOf(key)) {
-      expect(
-        Number.parseFloat(getComputedStyle(words).fontSize),
-        `${key.dataset.testid}: ${words.textContent}`,
-      ).toBeGreaterThanOrEqual(9);
-      const all = document.createRange();
-      all.selectNodeContents(words);
-      expect(
-        all.getBoundingClientRect().width,
-        `${key.dataset.testid}: ${words.textContent}`,
-      ).toBeLessThanOrEqual(words.getBoundingClientRect().width + 0.1);
-    }
-    // A finger goes through a key that is off, so what is over it cannot be asked.
-    if (!isLive(key)) continue;
-    key.scrollIntoView({ block: "center" });
-    expect(isBare(key), `${key.dataset.testid} is under something`).toBe(true);
-  }
+  await checkKeysWhole(screen);
 }
 
 it(
@@ -434,10 +454,19 @@ it.each(
 )(
   "keeps every key and its name whole at $width x $height, Interface size $textSize",
   async ({ textSize, ...screen }) => {
-    await checkTextSize(screen, textSize, [
-      asking("asks-0", "Lock screen"),
-      asking("asks-1", "Login page"),
-    ]);
+    const waiting = [asking("asks-0", "Lock screen"), asking("asks-1", "Login page")];
+    await checkTextSize(screen, textSize, waiting);
+    // SEND has longer words while it sends, beside a window that counts.
+    const { waits } = holdMessages();
+    answer(waiting[1], 0);
+    const send = await find("board-send");
+    await vi.waitFor(() => expect(isLive(send)).toBe(true));
+    await checkKeysWhole(screen);
+    send.click();
+    await vi.waitFor(() => expect(waits).toHaveLength(1));
+    await checkKeysWhole(screen);
+    waits[0].resolve();
+    await vi.waitFor(() => expect(send.textContent).not.toBe("Sending..."));
   },
 );
 
@@ -447,14 +476,17 @@ const SENDS = oneof(
   tuple(constant("board-dock-send"), WIDE, waitingChats(1, 1)),
 );
 
-async function checkSending(
-  [sendKey, screen, waiting]: [string, Screen, TestChat[]],
-  arrives: boolean,
-): Promise<void> {
+interface Wait {
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
+/** The host takes every message and says nothing about it until the test does. */
+function holdMessages() {
   const client = getHostRuntimeStore().getClient(BOARD_HOST);
   if (!client) throw new Error("The host is not online");
-  clearBoard();
-  const waits: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  vi.restoreAllMocks();
+  const waits: Wait[] = [];
   const send = vi
     .spyOn(client, "sendAgentMessage")
     .mockImplementation(
@@ -463,6 +495,15 @@ async function checkSending(
           waits.push({ resolve: () => resolve({}), reject }),
         ),
     );
+  return { send, waits };
+}
+
+async function checkSending(
+  [sendKey, screen, waiting]: [string, Screen, TestChat[]],
+  arrives: boolean,
+): Promise<void> {
+  clearBoard();
+  const { send, waits } = holdMessages();
   showChats(waiting);
   waiting[0].questions?.forEach((_, index) => answer(waiting[0], index));
   await board.resize(screen);
@@ -482,7 +523,6 @@ async function checkSending(
   }
   // The box beside the chat goes with the chat that has its answers.
   await vi.waitFor(() => expect(key.isConnected ? key.textContent : usual).toBe(usual));
-  send.mockRestore();
 }
 
 it(
@@ -511,8 +551,8 @@ async function checkShowMore(screen: Screen, textSize: number, words: string): P
   expect(more).toBe(text.getBoundingClientRect().height > shown + 1);
   reply.click();
   if (!more) {
-    await settledRect(reply);
-    expect(reply.textContent).not.toContain("Show less");
+    await nextFrame();
+    expect((await find("board-ready-reply-done")).textContent).not.toContain("Show less");
     return;
   }
   await vi.waitFor(() =>

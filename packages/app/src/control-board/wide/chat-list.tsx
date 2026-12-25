@@ -317,7 +317,7 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: "100%",
     color: BOARD.muted,
     // Three lamps share the list's width, so bigger than this a word loses its end.
-    fontSize: Math.min(boardText(theme, 12.5), 14),
+    fontSize: Math.min(boardText(theme, 12.5), 13),
     lineHeight: boardText(theme, 16),
     fontWeight: "600",
   },

@@ -397,7 +397,9 @@ export function isBare(part: Element): boolean {
   const points = [
     [left + 8, top + 8],
     [right - 8, top + 8],
+    [left + 1, (top + bottom) / 2],
     [(left + right) / 2, (top + bottom) / 2],
+    [right - 1, (top + bottom) / 2],
     [left + 8, bottom - 8],
     [right - 8, bottom - 8],
   ] as const;
