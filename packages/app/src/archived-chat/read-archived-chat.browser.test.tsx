@@ -296,6 +296,34 @@ it("find opens in an archived chat", async () => {
   await expect.element(page.getByRole("textbox", { name: "Find in this chat" })).toBeVisible();
 });
 
+it("a chat that failed to load is asked for once more when the host comes back, and shows", async () => {
+  const connection = await connect();
+  const { workspace, agentIds, expected } = seed(PLAIN);
+  const held = useSessionStore.getState().sessions[SERVER_ID]!.agents;
+  forgetAgents(agentIds);
+  let asked = 0;
+  fetchAgent = async () => {
+    asked += 1;
+    throw new Error("The host is busy.");
+  };
+  await show(workspace, gateFor(workspace, agentIds, PLAIN));
+  await expect.poll(() => onScreen("agent-load-error")).toBe(true);
+
+  await act(async () => connection.disconnect());
+  expect(onScreen("agent-load-error")).toBe(true);
+  expect(asked).toBe(1);
+
+  fetchAgent = async () => {
+    asked += 1;
+    useSessionStore.getState().setAgents(SERVER_ID, held);
+    return null;
+  };
+  await act(async () => connection.reconnect());
+  await expect.poll(() => onScreen(`agent-chat-${expected}`)).toBe(true);
+  expect(onScreen("agent-load-error")).toBe(false);
+  expect(asked).toBe(2);
+});
+
 function seed(archived: Archived) {
   workspaceCounter += 1;
   const workspace = workspaceRef(SERVER_ID, `ws-${workspaceCounter}`);
@@ -567,6 +595,7 @@ function recordRequests(client: DaemonClient): DaemonClient {
 }
 
 async function connect() {
+  const connection = createHostConnection();
   const features = {
     agentTimelinePromptIndex: true,
     sideTopics: true,
@@ -576,7 +605,7 @@ async function connect() {
     createConnectedHostClient({
       serverId: SERVER_ID,
       features,
-      connection: createHostConnection(),
+      connection,
       answers: { fetchAgent: () => fetchAgent() },
     }),
   );
@@ -593,6 +622,7 @@ async function connect() {
     ...PENDING_VIEWED_TIMELINE,
     getAgentTimelineStatus: () => "ready",
   });
+  return connection;
 }
 
 beforeEach(async () => {
