@@ -352,6 +352,43 @@ test.describe("Projects settings — compact navigation", () => {
     await expect(page.getByTestId("settings-sidebar")).toBeVisible();
   });
 
+  test("Back asks before it drops unsaved project settings, and Save is always on screen", async ({
+    page,
+    editableProject,
+  }) => {
+    await gotoAppShell(page);
+    await openCompactSettings(page, buildNewWorkspaceRoute({ serverId: getServerId() }));
+    await page.getByRole("button", { name: "Projects", exact: true }).click();
+    await openProjectSettings(page, editableProject.name);
+    const projectUrl = page.url();
+    await expect(page.getByTestId("save-button")).toBeInViewport();
+
+    await editWorktreeSetup(page, updatedSetup);
+    await expect(page.getByTestId("project-settings-unsaved")).toHaveText(
+      "Changes are not saved yet",
+    );
+
+    const setupInput = page.getByRole("textbox", { name: "Worktree setup commands" });
+    for (const leave of [
+      () => page.getByRole("button", { name: "Back", exact: true }).click(),
+      () => page.evaluate(() => window.history.back()),
+    ]) {
+      const asked = page.waitForEvent("dialog");
+      const left = leave();
+      const dialog = await asked;
+      expect(dialog.message()).toContain("Throw away your changes?");
+      await dialog.dismiss();
+      await left;
+      await expect(page).toHaveURL(projectUrl);
+      await expect(setupInput).toHaveValue(updatedSetup.join("\n"));
+    }
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page).toHaveURL(buildProjectsSettingsRoute(getServerId()));
+    expect(JSON.parse(await readProjectConfigFile(editableProject))).toEqual(initialPaseoConfig);
+  });
+
   test("remove project deletes the project from Paseo and returns to Projects", async ({
     page,
     editableProject,

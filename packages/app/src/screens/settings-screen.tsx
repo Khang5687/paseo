@@ -78,8 +78,10 @@ import {
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { WindowChromeRegion, WindowChromeSafeArea } from "@/utils/desktop-window";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { SettingsLeaveGuardProvider, type SettingsLeaveGuard } from "@/settings-edits";
 import { BackHeader } from "@/components/headers/back-header";
 import { PageLayout } from "@/components/page-layout";
+import { PageFooterProvider } from "@/components/page-layout/footer";
 import { KeyboardShortcutsSection } from "@/screens/settings/keyboard-shortcuts-section";
 import { EditorSection } from "@/screens/settings/editor-section";
 import { FilesSection } from "@/screens/settings/files-section";
@@ -1347,10 +1349,8 @@ function SettingsSidebar({
   );
 }
 
-interface SettingsBeforeLeaveGuard {
-  isDirty: () => boolean;
-  confirmDiscard: () => Promise<boolean>;
-  subscribeDirty?: (listener: () => void) => () => void;
+interface SettingsBeforeLeaveGuard extends Omit<SettingsLeaveGuard, "subscribeDirty"> {
+  subscribeDirty?: SettingsLeaveGuard["subscribeDirty"];
 }
 
 /**
@@ -1443,6 +1443,7 @@ function SettingsDetailPane({
   content: React.ReactNode;
 }) {
   const isStandaloneAgentProfilesView = view.kind === "host" && view.section === "agent-profiles";
+  const [footer, setFooter] = useState<ReactNode>(null);
   const pageTitle =
     !isCompactLayout &&
     (view.kind === "project" || view.kind === "provider" || view.kind === "clientHost")
@@ -1469,8 +1470,11 @@ function SettingsDetailPane({
             actions={detailActions}
             titleTestID={isCompactLayout ? undefined : "settings-detail-header-title"}
             testID={isCompactLayout ? undefined : "settings-detail-scroll-body"}
+            footer={footer}
           >
-            {content}
+            <SettingsLeaveGuardProvider register={onRegisterBeforeLeave}>
+              <PageFooterProvider show={setFooter}>{content}</PageFooterProvider>
+            </SettingsLeaveGuardProvider>
           </PageLayout>
         )}
       </View>

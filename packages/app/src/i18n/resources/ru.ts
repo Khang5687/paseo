@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 import { stateNames } from "./state-names";
 
 export const ru: TranslationResources = {
@@ -5678,12 +5679,8 @@ export const ru: TranslationResources = {
           title: "Системный промпт",
           hint: "Добавляет системный промпт всем агентам",
           sheetTitle: "Добавить системный промпт",
-          accessibilityLabel: "Добавить системный промпт",
           placeholder: "Всегда отвечайте кратко.",
           edit: "Редактировать",
-          reset: "Сбросить",
-          save: "Сохранить",
-          saving: "Сохранение...",
         },
       },
       agents: {
@@ -6228,4 +6225,5 @@ export const ru: TranslationResources = {
   },
   mcpServer: mcpServer.ru,
   consequences: consequences.ru,
+  settingsHelp: settingsHelp.ru,
 };

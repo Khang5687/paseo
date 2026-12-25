@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 import { stateNames } from "./state-names";
 
 export const es: TranslationResources = {
@@ -5552,12 +5553,8 @@ export const es: TranslationResources = {
           title: "Aviso del sistema",
           hint: "Agrega un mensaje del sistema a todos los agentes.",
           sheetTitle: "Agregar mensaje del sistema",
-          accessibilityLabel: "Agregar mensaje del sistema",
           placeholder: "Mantenga siempre respuestas concisas.",
           edit: "Editar",
-          reset: "Restablecer",
-          save: "Guardar",
-          saving: "Guardando...",
         },
       },
       agents: {
@@ -6082,4 +6079,5 @@ export const es: TranslationResources = {
   },
   mcpServer: mcpServer.es,
   consequences: consequences.es,
+  settingsHelp: settingsHelp.es,
 };

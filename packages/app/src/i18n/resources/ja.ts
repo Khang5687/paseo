@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 import { stateNames } from "./state-names";
 
 export const ja: TranslationResources = {
@@ -5510,12 +5511,8 @@ export const ja: TranslationResources = {
           title: "システムプロンプト",
           hint: "すべてのエージェントにシステムプロンプトを追加します",
           sheetTitle: "システムプロンプトを追加",
-          accessibilityLabel: "システムプロンプトを追加",
           placeholder: "常に返答を簡潔にしてください。",
           edit: "編集",
-          reset: "リセット",
-          save: "保存",
-          saving: "保存中...",
         },
       },
       agents: {
@@ -6037,4 +6034,5 @@ export const ja: TranslationResources = {
   },
   mcpServer: mcpServer.ja,
   consequences: consequences.ja,
+  settingsHelp: settingsHelp.ja,
 } as const;

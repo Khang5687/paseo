@@ -95,6 +95,17 @@ can import `SettingsGroup` and `SettingsSection` directly from their modules in
 `@/components/settings/headings/`.
 The plugin UI entry exposes the same components; keep them independent of storage and routing.
 
+Text that waits for Save goes through `packages/app/src/settings-edits`: `SettingsTextSheet` for one
+long text, `useSettingsEdit` for a page of fields. Typed text goes away only when it is saved or the
+question "Throw away your changes?" is answered yes, on every way out: X, backdrop, Escape, Back,
+another settings page. A lost host or a newer file unmounts the editor without asking, so the changes
+are kept by key and the next editor opened under that key shows them again. A sheet whose closing can
+be refused passes `dismissible="ask"` to `AdaptiveModalSheet`; a phone sheet that has started to slide
+away cannot be brought back.
+
+Page-wide controls such as Save go in `PageFooter` (`components/page-layout/footer.tsx`), which stays
+on screen under the scrolling page.
+
 ## Data gating
 
 Aggregate hooks return a discriminated load state:

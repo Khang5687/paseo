@@ -2,6 +2,7 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 import { stateNames } from "./state-names";
 
 export const ko: TranslationResources = {
@@ -5544,12 +5545,8 @@ export const ko: TranslationResources = {
           title: "시스템 프롬프트",
           hint: "모든 에이전트에 시스템 프롬프트를 추가합니다",
           sheetTitle: "시스템 프롬프트 추가",
-          accessibilityLabel: "시스템 프롬프트 추가",
           placeholder: "항상 답변을 간결하게 유지하세요.",
           edit: "편집",
-          reset: "재설정",
-          save: "저장",
-          saving: "저장하는 중...",
         },
       },
       agents: {
@@ -6068,4 +6065,5 @@ export const ko: TranslationResources = {
   },
   mcpServer: mcpServer.ko,
   consequences: consequences.ko,
+  settingsHelp: settingsHelp.ko,
 };

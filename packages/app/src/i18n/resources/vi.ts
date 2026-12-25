@@ -2,6 +2,7 @@ import type { TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 import { stateNames } from "./state-names";
 
 export const vi: TranslationResources = {
@@ -5539,12 +5540,8 @@ export const vi: TranslationResources = {
           title: "System prompt",
           hint: "Thêm system prompt cho mọi agent",
           sheetTitle: "Thêm vào system prompt",
-          accessibilityLabel: "Thêm vào system prompt",
           placeholder: "Luôn trả lời ngắn gọn.",
           edit: "Sửa",
-          reset: "Đặt lại",
-          save: "Lưu",
-          saving: "Đang lưu...",
         },
       },
       agents: {
@@ -6075,4 +6072,5 @@ export const vi: TranslationResources = {
   },
   mcpServer: mcpServer.vi,
   consequences: consequences.vi,
+  settingsHelp: settingsHelp.vi,
 };

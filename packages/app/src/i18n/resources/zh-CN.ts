@@ -2,6 +2,7 @@ import { type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
 import { stateNames } from "./state-names";
 
 export const zhCN: TranslationResources = {
@@ -5448,12 +5449,8 @@ export const zhCN: TranslationResources = {
           title: "系统提示词",
           hint: "为所有智能体添加系统提示词",
           sheetTitle: "追加系统提示词",
-          accessibilityLabel: "追加系统提示词",
           placeholder: "始终保持回复简洁。",
           edit: "编辑",
-          reset: "重置",
-          save: "保存",
-          saving: "保存中...",
         },
       },
       agents: {
@@ -5963,4 +5960,5 @@ export const zhCN: TranslationResources = {
   },
   mcpServer: mcpServer["zh-CN"],
   consequences: consequences.zhCN,
+  settingsHelp: settingsHelp.zhCN,
 };
