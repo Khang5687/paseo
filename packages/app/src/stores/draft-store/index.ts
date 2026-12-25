@@ -49,6 +49,7 @@ import { createValidatedPersistStorage } from "@/storage/validated-persist-stora
 import { listOfflineFileAttachmentIds } from "@/offline-files/store";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import { AfterPaintPublication } from "@/composer/after-paint-publication";
+import { joinDrafts } from "@/composer/draft/join-drafts";
 import { applyMetadataPatch } from "@/composer/draft/metadata";
 import { hasDraftContent } from "@/composer/draft/input-draft-core";
 
@@ -67,6 +68,8 @@ interface DraftStoreActions {
   }) => void;
   /** Records that `version` matches the daemon's copy, unless the draft moved on since. */
   markDraftSynced: (input: { draftKey: string; version: number }) => void;
+  /** Moves the words, attachments and metadata of one draft into another, above what it holds. */
+  moveDraftInput: (input: { from: string; to: string }) => void;
   restoreDraftInputIfEmpty: (input: { draftKey: string; draft: DraftInput }) => boolean;
   /** Saves what `update` makes of the current input; an emptied input abandons the draft. */
   updateDraftInput: (input: {
@@ -385,6 +388,26 @@ export const useDraftStore = create<DraftStore>()(
           };
         });
         scheduleAttachmentGc();
+      },
+
+      moveDraftInput: ({ from, to }) => {
+        if (from === to) return;
+        const { flushDraftText, getDraftInput } = get();
+        flushDraftText(from);
+        flushDraftText(to);
+        const moved = getDraftInput(from);
+        if (moved) {
+          get().saveDraftInput({
+            draftKey: to,
+            draft: joinDrafts(moved, getDraftInput(to) ?? { text: "", attachments: [] }),
+          });
+          get().clearDraftInput({ draftKey: from, lifecycle: "abandoned" });
+        }
+        const metadata = get().metadataByDraftKey[from];
+        if (metadata) {
+          get().patchDraftMetadata({ draftKey: to, patch: metadata });
+          get().clearDraftMetadata({ draftKey: from });
+        }
       },
 
       applySyncedDraftInput: ({ draftKey, draft, updatedAt }) => {

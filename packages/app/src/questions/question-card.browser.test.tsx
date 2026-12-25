@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import {
   array,
   assert as assertProperty,
+  asyncProperty,
   commands,
   constant,
   constantFrom,
@@ -20,7 +21,8 @@ import type {
   AgentQuestionAnswer,
   AgentQuestionAnswerFile,
 } from "@getpaseo/protocol/messages";
-import { i18n as testI18n } from "@/i18n/i18next";
+import { i18n as testI18n, loadLocale } from "@/i18n/i18next";
+import { LANGUAGE_OPTIONS, type SupportedLocale } from "@/i18n/locales";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { buildAnswerMessage } from "./answer-message";
 import { useQuestionAnswerStore } from "./answer-store";
@@ -344,6 +346,42 @@ describe("the field for his own words", () => {
   });
 });
 
+describe("whose words a pick is", () => {
+  const LOCALES = LANGUAGE_OPTIONS.flatMap(({ value }) => (value === "system" ? [] : value));
+  async function readsIn(locale: SupportedLocale) {
+    await act(async () => void (await testI18n.changeLanguage(locale)));
+  }
+  function sendLine() {
+    act(() => root.render(<SendLine />));
+    return find("send")?.textContent;
+  }
+  afterEach(() => readsIn("en"));
+
+  it("rule: the pick stands as the agent's own on the card, once, in every language", async () => {
+    await Promise.all(LOCALES.map(loadLocale));
+    const pick = constantFrom("I put it on the Omen", "Yes: A, one key", "Yes, start now", "no");
+    await assertProperty(
+      asyncProperty(constantFrom(...LOCALES), pick, async (locale, said) => {
+        await readsIn(locale);
+        const mine = testI18n.t("questions.myPick");
+        open({ pick: said });
+        const text = container.textContent ?? "";
+        expect(text).toContain(`➡️ **${mine}** ${said}`);
+        expect(text.split(mine)).toHaveLength(2);
+
+        // Once he took it, "my" would be his.
+        tap("open-question-Q1-pick");
+        const folded = find("open-question-Q1-answered")?.textContent ?? "";
+        expect(folded).toContain(`· ${testI18n.t("questions.agentPick", { pick: said })}`);
+        expect(folded).not.toContain(mine);
+        // The agent reads English, whatever language he reads.
+        expect(sendLine()).toBe(`Q1 (Theme) yes: the agent's pick "${said}"`);
+      }),
+      { numRuns: 40 },
+    );
+  });
+});
+
 describe("Markdown on a question card", () => {
   it("shows a title and a picked answer as words, without their marks", () => {
     open({ title: "Keep `main`?", pick: "**yes**, keep [it](https://paseo.sh)" });
@@ -382,7 +420,7 @@ describe("Markdown on a question card", () => {
         expect(plainText()).not.toMatch(marks);
         expect(container.textContent).toContain(source(body));
         tap("open-question-Q1-pick");
-        expect(plainText()).toContain(`${plain(title)} · ${plain(pick)}`);
+        expect(plainText()).toContain(`${plain(title)} · Agent's pick: ${plain(pick)}`);
         expect(plainText()).not.toMatch(marks);
       }),
       { numRuns: 25 },

@@ -7,7 +7,7 @@ import {
   saveQuestionAnswer,
   useQuestionAnswerStore,
 } from "@/questions/answer-store";
-import type { BoardReply } from "./place-store";
+import type { BoardReply } from "./reply-store";
 import { listReviewGroups, takeOutAnswer } from "./review";
 
 const serverId = "review-host";
@@ -48,7 +48,7 @@ const answerFor: AnswerFor = (server, agentId, entry) =>
 
 function reply(workspaceId: string, text: string): BoardReply {
   return {
-    key: `${serverId}:${workspaceId}`,
+    key: `${serverId}:${workspaceId}:agent-${workspaceId}`,
     serverId,
     workspaceId,
     agentId: `agent-${workspaceId}`,
@@ -88,7 +88,7 @@ describe("the review behind SEND's count", () => {
       [`${serverId}:gamma`, ["Q4"]],
       [`${serverId}:done`, []],
     ]);
-    expect(groups[2]?.reply?.text).toBe("Ship it");
+    expect(groups[2]?.replies.map(({ text }) => text)).toEqual(["Ship it"]);
   });
 
   it("taking an answer out opens the card again, even over the host's older copy", () => {

@@ -514,8 +514,10 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minHeight: 0,
   },
+  // `flexShrink` for a phone's sheet, see `rawSheetFrameFilled`.
   rawFillPage: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawEndMarker: {

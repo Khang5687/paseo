@@ -12,7 +12,12 @@ import {
   openModelPicker,
   seedModelProvider,
 } from "../support/helpers/agent-profiles";
+import { awaitAssistantMessage } from "../support/helpers/agent-stream";
 import { gotoAppShell } from "../support/helpers/app";
+import {
+  expectChatHistoryAttachment,
+  forkMostRecentAssistantTurnToNewWorkspace,
+} from "../support/helpers/assistant-fork";
 import {
   composerLocator,
   enterComposerFullscreen,
@@ -23,10 +28,11 @@ import {
 } from "../support/helpers/composer";
 import { captureWorkspaceAgentRequest } from "../support/helpers/creation";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { keepStorageOnNextLoad } from "../support/helpers/hosts";
 import { gotoWorkspace } from "../support/helpers/launcher";
-import { openAgentRoute } from "../support/helpers/mock-agent";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   chooseModel,
   expectCreatedModelAgents,
@@ -37,10 +43,12 @@ import {
 import {
   chooseProjectWithKeyboard,
   expectNewWorkspaceDraft,
+  expectWorkspaceIsolationSelected,
   fillNewWorkspaceDraft,
   openGlobalNewWorkspaceComposer,
   openNewWorkspaceComposer,
   selectNewWorkspaceProject,
+  selectWorkspaceIsolation,
   submitNewWorkspaceEmpty,
   submitNewWorkspacePrompt,
 } from "../support/helpers/new-workspace";
@@ -69,6 +77,7 @@ import { escapeRegex } from "../support/helpers/regex";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
+import { buildNewWorkspaceRoute } from "@/utils/host-routes";
 
 // What the New workspace form launches (chat or a terminal profile), which provider, model and
 // mode it starts from, and what the workspace looks like once the daemon answers.
@@ -177,6 +186,40 @@ async function savePreferencesForNextLoad(
     { key: PREFERENCES_KEY, value: preferences && JSON.stringify(preferences) },
   );
   await keepStorageOnNextLoad(page);
+}
+
+/** The app reaches its host at `connect`, and knows its projects at `listProjects`. */
+async function holdHostConnection(page: Page) {
+  let connect = () => {};
+  const mayConnect = new Promise<void>((resolve) => {
+    connect = resolve;
+  });
+  let listProjects = () => {};
+  const mayListProjects = new Promise<void>((resolve) => {
+    listProjects = resolve;
+  });
+  await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+    let server: ReturnType<typeof browser.connectToServer> | null = null;
+    const waiting: Array<string | Buffer> = [];
+    const send = async (message: string | Buffer) => {
+      if (message.toString().includes('"fetch_workspaces_request"')) await mayListProjects;
+      if (server) server.send(message);
+      else waiting.push(message);
+    };
+    browser.onMessage((message) => void send(message));
+    const connectToServer = async () => {
+      await mayConnect;
+      server = browser.connectToServer();
+      server.onMessage((message) => browser.send(message));
+      for (const message of waiting) server.send(message);
+    };
+    void connectToServer();
+  });
+  return { connect, listProjects };
+}
+
+function createNotice(page: Page, kind: "waitsForHost" | "providerGone" | "modelGone") {
+  return page.getByTestId(`create-notice-${kind}`).filter({ visible: true });
 }
 
 /** Saves Codex in Default permissions with thinking on, and returns the model it picked. */
@@ -679,6 +722,118 @@ test.describe("New workspace provider defaults", () => {
       await client.close();
       await provider.restore();
       await workspace.cleanup();
+    }
+  });
+
+  test("rule: Create pressed before the host answers starts the chat in its project once it does", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "create-waits-" });
+    try {
+      const host = await holdHostConnection(page);
+      const { projectId } = workspace;
+      await page.goto(buildNewWorkspaceRoute({ serverId: getServerId(), projectId }));
+      await submitNewWorkspacePrompt(page, "Start when you can");
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
+
+      host.connect();
+      await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
+        timeout: 30_000,
+      });
+      host.listProjects();
+      await expect(page).toHaveURL(/\/workspace\//, { timeout: 60_000 });
+      await expect(page.getByTestId("user-message").last()).toContainText("Start when you can");
+      const { entries } = await workspace.client.fetchAgents();
+      expect(
+        entries
+          .filter(({ agent }) => agent.cwd === workspace.repoPath)
+          .map(({ agent }) => agent.provider),
+      ).toEqual(["mock"]);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("rule: with the last provider gone Create makes no chat, but still an empty workspace", async ({
+    page,
+  }) => {
+    const workspace = await seedWorkspace({ repoPrefix: "provider-gone-" });
+    try {
+      await gotoAppShell(page);
+      await savePreferencesForNextLoad(page, {
+        provider: "retired-provider",
+        providerPreferences: { "retired-provider": { model: "retired-model" } },
+      });
+      await gotoWorkspace(page, workspace.workspaceId);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, workspace);
+      await expect(createNotice(page, "providerGone")).toContainText("retired-provider");
+
+      const create = composerRoot(page).getByRole("button", { name: "Create" });
+      await fillNewWorkspaceDraft(page, "Fix the login page");
+      await expect(create).toBeDisabled();
+      await fillNewWorkspaceDraft(page, "");
+      await expect(create).toBeEnabled();
+      const formUrl = page.url();
+      await submitNewWorkspaceEmpty(page);
+      await expect(page).not.toHaveURL(formUrl, { timeout: 60_000 });
+      await expect(page).toHaveURL(/\/workspace\//);
+      const { entries } = await workspace.client.fetchAgents();
+      expect(entries.filter(({ agent }) => agent.cwd === workspace.repoPath)).toEqual([]);
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+
+  test("rule: names the last model when it is gone, except on a fork, which keeps its own", async ({
+    page,
+  }) => {
+    const session = await seedMockAgentWorkspace({
+      repoPrefix: "model-gone-",
+      title: "Model gone",
+      initialPrompt: "emit 1 coalesced agent stream updates for a model that is gone.",
+      model: "ten-second-stream",
+    });
+    try {
+      await gotoAppShell(page);
+      await savePreferencesForNextLoad(page, {
+        provider: "mock",
+        providerPreferences: { mock: { model: "retired-model", mode: "load-test" } },
+      });
+      await openAgentRoute(page, session);
+      await awaitAssistantMessage(page);
+      await session.client.waitForFinish(session.agentId, 45_000);
+
+      await openGlobalNewWorkspaceComposer(page);
+      await expect(createNotice(page, "modelGone")).toContainText("retired-model");
+
+      await page.goBack();
+      await forkMostRecentAssistantTurnToNewWorkspace(page);
+      await expectChatHistoryAttachment(page);
+      await expectRememberedModel(page, "Ten second stream");
+      await expect(createNotice(page, "modelGone")).toHaveCount(0);
+    } finally {
+      await session.cleanup();
+    }
+  });
+
+  test("rule: each project keeps its own choice of worktree or project directory", async ({
+    page,
+  }) => {
+    const projectA = await seedWorkspace({ repoPrefix: "isolation-a-" });
+    const projectB = await seedWorkspace({ repoPrefix: "isolation-b-" });
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, projectA);
+      await selectWorkspaceIsolation(page, "worktree");
+      await openNewWorkspaceComposer(page, projectB);
+      await expectWorkspaceIsolationSelected(page, "local");
+      await openNewWorkspaceComposer(page, projectA);
+      await expectWorkspaceIsolationSelected(page, "worktree");
+    } finally {
+      await projectB.cleanup();
+      await projectA.cleanup();
     }
   });
 

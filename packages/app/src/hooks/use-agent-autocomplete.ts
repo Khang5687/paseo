@@ -17,6 +17,7 @@ import { useSessionStore } from "@/stores/session-store";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { useKeyedState } from "@/hooks/use-keyed-state";
+import { fileMentionOption } from "@/composer/file-mention-option";
 import { pluginDisplayName, usePluginList } from "@/plugins/plugin-list";
 import { resolveProviderLabel } from "@/utils/provider-definitions";
 import type { ClientSlashCommand } from "@/client-slash-commands";
@@ -295,14 +296,13 @@ function buildAutocompleteOptions(input: BuildAutocompleteOptionsInput): AgentAu
   const activeFileMention = input.activeFileMention;
   if (input.mode === "file" && activeFileMention) {
     const orderedEntries = orderAutocompleteOptions(input.fileSuggestions);
-    return orderedEntries.map((entry) => ({
-      type: "workspace_entry" as const,
-      id: `${entry.kind}:${entry.path}`,
-      label: entry.path,
-      icon: entry.kind,
-      entryPath: entry.path,
-      mention: activeFileMention,
-    }));
+    return orderedEntries.map((entry) =>
+      Object.assign(fileMentionOption(entry), {
+        type: "workspace_entry" as const,
+        entryPath: entry.path,
+        mention: activeFileMention,
+      }),
+    );
   }
 
   return [];

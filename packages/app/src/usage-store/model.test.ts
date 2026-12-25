@@ -1,3 +1,11 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { UsageStoreLimit, UsageStoreTaps } from "@getpaseo/protocol/usage-store/schemas";
 import {
@@ -10,6 +18,7 @@ import {
   summarizeTaps,
   tapScreenKey,
   usageStoreRangeStarts,
+  usageStoreStatus,
 } from "./model";
 
 function limit(overrides: Partial<UsageStoreLimit>): UsageStoreLimit {
@@ -23,6 +32,52 @@ function limit(overrides: Partial<UsageStoreLimit>): UsageStoreLimit {
     ...overrides,
   };
 }
+
+const NO_REPORT = { host: null, report: null, loading: false, failed: false };
+const usageHost = constantFrom(
+  { state: "answered", status: "online" as const, connectingFirst: false, listed: true },
+  { state: "greeting", status: "online" as const, connectingFirst: false, listed: false },
+  { state: "connecting", status: "connecting" as const, connectingFirst: true, listed: false },
+  { state: "away", status: "offline" as const, connectingFirst: false, listed: false },
+);
+
+it("rule: the usage page says there is nothing only after every computer has answered", () => {
+  assertProperty(
+    property(
+      array(record({ host: usageHost, label: constantFrom("Omen", "Mac") }), { maxLength: 4 }),
+      boolean(),
+      (entries, hostListLoaded) => {
+        const hosts = entries.map(({ host, label }) => ({ ...host, label }));
+        const status = usageStoreStatus({ report: NO_REPORT, hosts, hostListLoaded });
+        const allAnswered = hostListLoaded && hosts.every((host) => host.state === "answered");
+        expect(status?.kind === "none").toBe(allAnswered);
+      },
+    ),
+  );
+});
+
+describe("usageStoreStatus", () => {
+  const omen = { label: "Omen", connectingFirst: false, listed: true } as const;
+
+  it("says which computer is away", () => {
+    const hosts = [{ ...omen, status: "offline" as const, listed: false }];
+    expect(usageStoreStatus({ report: NO_REPORT, hosts, hostListLoaded: true })).toEqual({
+      kind: "away",
+      hosts: ["Omen"],
+    });
+  });
+
+  it("loads, fails and shows the numbers of the computer that has them", () => {
+    const hosts = [{ ...omen, status: "online" as const }];
+    const host = { serverId: "omen", label: "Omen" };
+    const read = (report: Parameters<typeof usageStoreStatus>[0]["report"]) =>
+      usageStoreStatus({ report, hosts, hostListLoaded: true });
+    expect(read({ ...NO_REPORT, host, loading: true })).toEqual({ kind: "loading" });
+    expect(read({ ...NO_REPORT, host, failed: true })).toEqual({ kind: "failed" });
+    const report = {} as NonNullable<Parameters<typeof read>[0]["report"]>;
+    expect(read({ ...NO_REPORT, host, report })).toBeNull();
+  });
+});
 
 describe("usageStoreRangeStarts", () => {
   it("starts today at midnight, the week on Monday and the month on the 1st", () => {

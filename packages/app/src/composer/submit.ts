@@ -69,8 +69,10 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   queueMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
   submitMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
-  setUserInput: (text: string) => void;
-  setAttachments: (attachments: TAttachment[]) => void;
+  /** Empties the box: the message is on its way. */
+  clearInput: () => void;
+  /** Hands back a message that was not sent. The box may hold newer words, which stay. */
+  returnToInput: (input: { message: string; attachments: TAttachment[] }) => void;
   getDraftRevision: () => number;
   setSendError: (message: string | null) => void;
   setIsProcessing: (isProcessing: boolean) => void;
@@ -110,8 +112,7 @@ export async function submitAgentInput<TAttachment>(
   try {
     // Clear immediately so the submitted timeline row and composer state stay in sync.
     if (shouldClearOnSubmit) {
-      input.setUserInput("");
-      input.setAttachments([]);
+      input.clearInput();
     }
     const submittedRevision = shouldClearOnSubmit ? input.getDraftRevision() : null;
     input.setSendError(null);
@@ -127,10 +128,7 @@ export async function submitAgentInput<TAttachment>(
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
       input.onSubmitError?.(error);
-      if (shouldClearOnSubmit && input.getDraftRevision() === submittedRevision) {
-        input.setUserInput(trimmedMessage);
-        input.setAttachments(attachments);
-      }
+      if (shouldClearOnSubmit) input.returnToInput({ message: trimmedMessage, attachments });
       if (!(error instanceof SubmitErrorShownByCaller)) {
         input.setSendError(describeSendError(error, input.failedToSendMessage));
       }

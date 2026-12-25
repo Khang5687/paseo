@@ -1,8 +1,5 @@
 import type { CappedAssistantMessage } from "./assistant-message-render-limit.shared";
-export {
-  getUtf8ByteLength,
-  type CappedAssistantMessage,
-} from "./assistant-message-render-limit.shared";
+export type { CappedAssistantMessage } from "./assistant-message-render-limit.shared";
 
 const graphemeSegmenter =
   typeof Intl.Segmenter === "function"

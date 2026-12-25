@@ -1,8 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import { View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { SettingsCard, SettingsInput, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { ComboboxItem } from "@/components/ui/combobox";
@@ -85,12 +84,11 @@ export function InstanceSheet({
   );
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button style={styles.footerButton} variant="secondary" onPress={close}>
+      <SheetActions>
+        <Button variant="secondary" onPress={close}>
           {t("common.actions.cancel")}
         </Button>
         <Button
-          style={styles.footerButton}
           variant="default"
           onPress={handleCreate}
           disabled={!canCreate}
@@ -99,7 +97,7 @@ export function InstanceSheet({
         >
           {t("settings.providers.instance.create")}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [canCreate, creating, close, handleCreate, t],
   );
@@ -196,14 +194,3 @@ function BaseOption({
     />
   );
 }
-
-const styles = StyleSheet.create((theme) => ({
-  footer: {
-    flex: 1,
-    flexDirection: "row",
-    gap: theme.spacing[3],
-  },
-  footerButton: {
-    flex: 1,
-  },
-}));

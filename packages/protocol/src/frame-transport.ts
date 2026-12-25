@@ -29,6 +29,8 @@ const FLAG_BACKGROUND = 8;
 const VALID_FLAGS_MASK = FLAG_START | FLAG_END | FLAG_ENCODED | FLAG_BACKGROUND;
 /** Confirms one background piece. A bare header: pieces are confirmed in the order they arrive. */
 const KIND_RECEIPT = 2;
+/** Says that a piece of a message arrived which is not whole yet. A bare header. */
+const KIND_PROGRESS = 3;
 
 /**
  * Deterministic codec selection: picks the first server-advertised codec ID
@@ -74,6 +76,12 @@ export class FrameTransport {
   enabled = false;
   /** The client reads background pieces. Without it a background send is an ordinary one. */
   background = false;
+  /**
+   * Tell the peer about each piece of a message that is not whole yet. A big message holds the ping
+   * behind it for minutes on a slow link, and its bytes may wait where the peer's socket no longer
+   * counts them, so this is its only proof that the link is alive.
+   */
+  reportsProgress = false;
   codec: FrameCodec | undefined;
   private assembly: Assembly | undefined;
   private backgroundAssembly: Assembly | undefined;
@@ -94,6 +102,13 @@ export class FrameTransport {
     private readonly io: {
       frameBytes: number;
       supportsDrain?: boolean;
+      /** Without drain a message is still split up to this size; the socket must hold all of it. */
+      unpacedChunkBytes?: number;
+      /**
+       * Throws when the socket has no room for a whole message now, because a half sent one ends the
+       * connection. It keeps no room: other senders can still fill the socket between two pieces.
+       */
+      assertCapacity?: (bytes: number) => void;
       /** Writes are admitted synchronously in order; promises track only their drain. */
       supportsConcurrentWrites?: boolean;
       minCompressBytes?: number;
@@ -102,6 +117,8 @@ export class FrameTransport {
       send: (frame: TransportFrame, waitForDrain: boolean) => void | Promise<void>;
       deliver: (frame: TransportFrame) => void;
       onActivity?: () => void;
+      /** The peer has another piece of a message that is not whole yet. */
+      onPieceArrived?: () => void;
       onFailure?: (error: unknown) => void;
       onProtocolError?: (error: FrameTransportProtocolError) => void;
     },
@@ -135,7 +152,7 @@ export class FrameTransport {
     if (byteLength > this.maxMessageBytes) throw new Error("Logical message too large");
     if (this.closed) throw new Error("Transport closed");
     if (options.background && this.background) return this.queueBackground(frame, byteLength);
-    const canChunk = this.enabled && this.io.supportsDrain !== false;
+    const canChunk = this.canChunk(byteLength);
     const codec = this.codec;
     const shouldEncode =
       codec !== undefined && byteLength >= this.minCompressBytes && !routesEncodedFrame(frame);
@@ -255,6 +272,11 @@ export class FrameTransport {
     return completion;
   }
 
+  private canChunk(byteLength: number): boolean {
+    if (!this.enabled) return false;
+    return this.io.supportsDrain !== false || byteLength <= (this.io.unpacedChunkBytes ?? 0);
+  }
+
   private queueBackground(frame: TransportFrame, byteLength: number): Promise<void> {
     if (this.backgroundBytes + byteLength > this.maxMessageBytes) {
       const error = new Error("Background output queue exceeded its byte limit");
@@ -348,6 +370,7 @@ export class FrameTransport {
       wire.set(bytes.subarray(offset, end), HEADER);
       return this.io.send(wire, true);
     };
+    this.io.assertCapacity?.(bytes.byteLength);
     const first = writeChunk(0);
     return (async () => {
       await first;
@@ -366,7 +389,8 @@ export class FrameTransport {
       throw this.toProtocolError(error);
     }
     this.io.onActivity?.();
-    if (isBackgroundPiece(frame)) void this.confirmPiece();
+    if (isBackgroundPiece(frame)) void this.sendNote(KIND_RECEIPT);
+    else if (this.reportsProgress && this.assembly && !assembled) void this.sendNote(KIND_PROGRESS);
     if (assembled === undefined) return;
 
     // Fast path: no async decode pending — preserve zero-overhead synchronous delivery.
@@ -437,9 +461,9 @@ export class FrameTransport {
     });
   }
 
-  private async confirmPiece(): Promise<void> {
+  private async sendNote(kind: typeof KIND_RECEIPT | typeof KIND_PROGRESS): Promise<void> {
     try {
-      await this.io.send(new Uint8Array([OPCODE, VERSION, KIND_RECEIPT, 0]), false);
+      await this.io.send(new Uint8Array([OPCODE, VERSION, kind, 0]), false);
     } catch {
       // A lost link takes the sender with it, and the socket reports its own close.
     }
@@ -551,10 +575,7 @@ export class FrameTransport {
       if (this.assembly) throw new Error("Interrupted chunked message");
       return { encoded: false, frame, wireBytes: frameByteLength(frame) };
     }
-    if (this.background && frame.byteLength === HEADER && frame[2] === KIND_RECEIPT) {
-      this.acceptReceipt();
-      return;
-    }
+    if (frame.byteLength === HEADER && this.acceptNote(frame[2]!)) return;
     const { kind, start, end, encoded, background } = this.parseEnvelopeHeader(frame);
     const payload = frame.subarray(HEADER);
 
@@ -576,9 +597,16 @@ export class FrameTransport {
     return end ? this.finishAssembly(assembly) : undefined;
   }
 
-  private acceptReceipt(): void {
+  /** Whether the peer sends this kind of note. That it came is all a progress note says. */
+  private acceptNote(kind: number): boolean {
+    if (kind === KIND_PROGRESS) {
+      if (this.enabled) this.io.onPieceArrived?.();
+      return this.enabled;
+    }
+    if (kind !== KIND_RECEIPT || !this.background) return false;
     if (!this.backgroundWindow.confirm()) throw new Error("Unexpected receipt");
     this.resumeBackground();
+    return true;
   }
 
   private finishAssembly({ data: buffer, size, kind, encoded }: Assembly): AssembledFrame {

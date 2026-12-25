@@ -14,7 +14,16 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  oneof,
+  string,
+  tuple,
+} from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -29,6 +38,48 @@ import { FileUploadStore, MAX_UPLOAD_BYTES, MIN_FREE_DISK_BYTES_AFTER_UPLOAD } f
 const GIB = 1024 * 1024 * 1024;
 
 const tempDirs: string[] = [];
+
+it("rule: every file I send lands in today's folder under its own name, and none replaces another", async () => {
+  const fileName = oneof(
+    constantFrom(
+      "clip.mp4",
+      "clip-2.mp4",
+      "notes",
+      ".env",
+      "báo cáo.pdf",
+      `${"a".repeat(260)}.png`,
+    ),
+    string({ unit: "grapheme", minLength: 1, maxLength: 12 }).map((name) => `${name}.txt`),
+  );
+  // Two names for up to eight files, so one name comes back three times and more.
+  const twoNames = tuple(fileName, fileName).chain((two) =>
+    array(constantFrom(...two), { minLength: 1, maxLength: 8 }),
+  );
+  await assertProperty(
+    asyncProperty(twoNames, async (names) => {
+      const paseoHome = makePaseoHome();
+      const uploads = new FileUploadStore({ paseoHome });
+      const paths: string[] = [];
+      for (const name of names) {
+        const file = await uploadNamed(uploads, name);
+        paths.push(file!.path);
+        const saved = basename(file!.path);
+        expect(basename(dirname(dirname(file!.path)))).toBe("uploads");
+        expect(basename(dirname(file!.path))).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(file!.id).toBe(`${basename(dirname(file!.path))}/${saved}`);
+        // A plain name stays as it is, or gets a number before its ending when it is taken.
+        if (/^[\p{L}\d. -]{1,99}$/u.test(name) && name === name.trim()) {
+          const numbered = saved.replace(/-\d+(?=(\.[^.]*)?$)/, "");
+          expect([saved, numbered]).toContain(name);
+        }
+        expect(extname(saved)).toBe(extname(name.trim()));
+      }
+      expect(new Set(paths).size).toBe(names.length);
+      for (const path of paths) expect(readFileSync(path, "utf8")).toBe("hello world");
+      expect(readdirSync(join(paseoHome, "uploads"))).toHaveLength(1);
+    }),
+  );
+});
 
 describe("file uploads", () => {
   afterEach(() => {

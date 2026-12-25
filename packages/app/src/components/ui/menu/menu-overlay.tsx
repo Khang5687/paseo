@@ -29,6 +29,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { FloatingScrollView, FloatingSurface } from "@/components/ui/floating";
 import { isWeb } from "@/constants/platform";
 import type { KeyboardFocusScope } from "@/keyboard";
+import { useSettledKeyboardHeight } from "@/keyboard/shift";
 import {
   getOverlayRoot,
   OverlayLayerProvider,
@@ -132,7 +133,9 @@ export function useAnchoredPosition({
   const [actualPlacement, setActualPlacement] = useState<Placement>(side);
   const heldSideRef = useRef<Placement | null>(null);
 
-  const viewportMaxHeight = Math.max(screenHeight - 16, 0);
+  // A field in the surface, or the composer under it, brings the keyboard up over the window.
+  const visibleHeight = screenHeight - useSettledKeyboardHeight();
+  const viewportMaxHeight = Math.max(visibleHeight - 16, 0);
   const resolvedMaxHeight =
     typeof maxHeight === "number" ? Math.min(maxHeight, viewportMaxHeight) : viewportMaxHeight;
 
@@ -178,8 +181,9 @@ export function useAnchoredPosition({
     return () => {
       cancelled = true;
     };
-    // A resize moves the anchor and changes the display area, so both measurements repeat.
-  }, [anchorRect, anchorRef, open, screenWidth, screenHeight]);
+    // A resize and the keyboard move the anchor and change the display area, so both measurements
+    // repeat.
+  }, [anchorRect, anchorRef, open, screenWidth, visibleHeight]);
 
   useEffect(() => {
     if (!triggerRect || !visibleContentSize) return;
@@ -189,7 +193,7 @@ export function useAnchoredPosition({
     const result = computePosition({
       triggerRect,
       contentSize: visibleContentSize,
-      displayArea: { x: 0, y: 0, width: screenWidth, height: screenHeight },
+      displayArea: { x: 0, y: 0, width: screenWidth, height: visibleHeight },
       placement: heldSide ?? side,
       alignment: align,
       offset,
@@ -203,7 +207,7 @@ export function useAnchoredPosition({
     triggerRect,
     visibleContentSize,
     screenWidth,
-    screenHeight,
+    visibleHeight,
     side,
     align,
     offset,

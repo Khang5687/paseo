@@ -2,9 +2,7 @@ import type { PluginBadge } from "@getpaseo/plugin/client";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { bySizing } from "@/components/ui/control-geometry";
-
-/** Counts past this show as "99+". */
-const MAX_COUNT = 99;
+import { badgeCountText } from "./badge-count";
 
 /** The row's own label with the badge's count after it, for screen readers. */
 export function sidebarBadgeAccessibilityLabel(
@@ -50,9 +48,7 @@ export function SidebarBadge({
       ]}
       testID={ownerTestID ? `${ownerTestID}-badge` : undefined}
     >
-      {count === null ? null : (
-        <Text style={styles.count}>{count > MAX_COUNT ? `${MAX_COUNT}+` : String(count)}</Text>
-      )}
+      {count === null ? null : <Text style={styles.count}>{badgeCountText(count)}</Text>}
     </View>
   );
 }

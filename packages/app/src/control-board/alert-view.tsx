@@ -105,7 +105,7 @@ export function WashLayer({
         })
       : 0;
   }, [on, opacity, strength]);
-  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }));
+  const animated = useAnimatedStyle(() => ({ opacity: opacity.value }), [opacity]);
   return (
     <Animated.View
       pointerEvents="none"

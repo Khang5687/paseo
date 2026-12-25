@@ -178,6 +178,8 @@ export function usePluginAttachmentPicker(
         onOpenChange={handleOpenChange}
         onSearchQueryChange={setQuery}
         desktopPlacement="top-start"
+        // The button it opens from is only an icon wide.
+        desktopMinWidth={360}
         anchorRef={input.anchorRef}
         emptyText={attachmentSearchEmptyText(t, search)}
       />

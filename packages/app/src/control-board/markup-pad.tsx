@@ -152,7 +152,7 @@ export function BoardMarkUpPad({ pad, phone }: { pad: BoardPad; phone: boolean }
             <Key
               label={t("markup.blankPage")}
               small
-              tone="dark"
+              tone="quiet"
               onPress={showBlank}
               testID="board-pad-blank"
             />

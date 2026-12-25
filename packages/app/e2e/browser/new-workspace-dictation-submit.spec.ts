@@ -329,7 +329,7 @@ test("keeps Find focused when dictation finishes", async ({ page }) => {
     repoPrefix: "dictation-find-",
     title: "Dictation Find",
   });
-  const find = page.getByRole("textbox", { name: "Find in pane", exact: true });
+  const find = page.getByRole("textbox", { name: "Find in this chat", exact: true });
   await installSyntheticMicrophone(page);
   const harness = await installDictationFailureHarness(page, async () => {
     await page.keyboard.press("ControlOrMeta+f");

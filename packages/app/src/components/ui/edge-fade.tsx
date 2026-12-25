@@ -31,7 +31,8 @@ interface EdgeFadeSvgProps {
 function EdgeFadeSvg({ gradientId, color, edge, solidFraction }: EdgeFadeSvgProps) {
   const fromTop = edge === "top";
   return (
-    <Svg width="100%" height="100%" preserveAspectRatio="none">
+    // A view box, as iOS keeps the old size of a rect in percent when he turns the device.
+    <Svg width="100%" height="100%" viewBox="0 0 100 100" preserveAspectRatio="none">
       <Defs>
         <SvgLinearGradient
           id={gradientId}
@@ -48,7 +49,7 @@ function EdgeFadeSvg({ gradientId, color, edge, solidFraction }: EdgeFadeSvgProp
           <Stop offset={1} stopColor={color} stopOpacity={0} />
         </SvgLinearGradient>
       </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
+      <Rect x="0" y="0" width="100" height="100" fill={`url(#${gradientId})`} />
     </Svg>
   );
 }

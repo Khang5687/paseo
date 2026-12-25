@@ -17,6 +17,7 @@ import { Key } from "./keycap";
 import { Engraved, HostChip, Lamp, Panel } from "./parts";
 import { BoardSkipPanel } from "./skip-panel";
 import { commandPreview, type BoardTodo } from "./todos";
+import { boardText } from "./text-size";
 
 // The To do block on the rail and the run it opens in the big area (docs/control-board.md).
 // Run opens the chat's own Run card in the big area; its finish reports the run to the chat, so a
@@ -75,7 +76,6 @@ export function DoneKey({
     <Key
       label={label ?? t("needsYou.todos.done")}
       small={small}
-      tone={client ? "plain" : "dark"}
       disabled={!client || marking}
       onPress={handleDone}
       style={style}
@@ -102,7 +102,6 @@ export function SkipKey({
     <Key
       label={t(skip.open ? "common.actions.cancel" : "needsYou.todos.skip")}
       small={small}
-      tone={skip.disabled ? "dark" : "plain"}
       disabled={skip.disabled}
       onPress={skip.toggle}
       style={style}
@@ -378,12 +377,12 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: 8,
     paddingHorizontal: 10,
-    height: 16,
+    minHeight: 16,
   },
   blockCount: {
     color: "#e6e6ee",
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   blockRows: {
     gap: 6,
@@ -417,7 +416,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   rowTitle: {
     color: BOARD.text,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "500",
   },
   rowSub: {
@@ -429,25 +428,25 @@ const styles = StyleSheet.create((theme) => ({
   rowChat: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   rowMeta: {
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   nextStep: {
     color: BOARD.tagText,
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
     fontWeight: "400",
   },
   command: {
     color: BOARD.tagText,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   failed: {
     color: BOARD.red,
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
     fontWeight: "700",
   },
   // Grows by a hair, like the buttons of `needs-you/owner-todos.tsx`.
@@ -477,14 +476,14 @@ const styles = StyleSheet.create((theme) => ({
   },
   olderArrow: {
     color: BOARD.muted,
-    fontSize: 18,
+    fontSize: boardText(theme, 18),
   },
   olderArrowOpen: {
     transform: [{ rotate: "90deg" }],
   },
   olderText: {
     color: BOARD.muted,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
   },
   head: {
     flexDirection: "row",
@@ -504,14 +503,14 @@ const styles = StyleSheet.create((theme) => ({
   },
   headTitle: {
     color: "#ffffff",
-    fontSize: 16.5,
+    fontSize: boardText(theme, 16.5),
     fontWeight: "600",
-    lineHeight: 22,
+    lineHeight: boardText(theme, 22),
   },
   headChat: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   card: {
     marginTop: 12,

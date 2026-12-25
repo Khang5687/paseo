@@ -7,8 +7,9 @@ import {
   type ReactElement,
   type ReactNode,
   type RefObject,
+  useContext,
 } from "react";
-import { Pressable, Text, useWindowDimensions, View } from "react-native";
+import { Pressable, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated from "react-native-reanimated";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -46,7 +47,12 @@ import {
 } from "@/utils/status-indicator-geometry";
 import { SPACING, type Theme } from "@/styles/theme";
 import { pillStyles } from "@/components/ui/pill";
-import { COMPOSER_PILL_CLEARANCE, useComposerPillBody } from "./pill-styles";
+import {
+  COMPOSER_PILL_CLEARANCE,
+  ComposerPillRowContext,
+  useComposerPillBody,
+  type ComposerPillRow,
+} from "./pill-styles";
 import { useComposerStatusLine } from "./status-line";
 
 const ThemedClock = withUnistyles(Clock);
@@ -92,6 +98,21 @@ export function ComposerTrackBar({
     [onBoundaryContentSizeChange, statusLine],
   );
   useEffect(() => () => statusLine?.reportStatusWidth(0), [statusLine]);
+  const [pillCount, setPillCount] = useState(0);
+  const [rowWidth, setRowWidth] = useState<number | null>(null);
+  const addPill = useCallback(() => {
+    setPillCount((count) => count + 1);
+    return () => setPillCount((count) => count - 1);
+  }, []);
+  const handleRowLayout = useCallback(
+    (event: LayoutChangeEvent) => setRowWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const hasOnePill = pillCount === 1;
+  const pillRow = useMemo<ComposerPillRow>(
+    () => ({ addPill, hasOnePill, width: rowWidth }),
+    [addPill, hasOnePill, rowWidth],
+  );
   return (
     <View
       style={
@@ -100,7 +121,12 @@ export function ComposerTrackBar({
       dataSet={statusLine ? undefined : CHAT_COLUMN_RAIL_DATASET}
       pointerEvents="box-none"
     >
-      <View ref={trackViewportRef} style={styles.trackViewport} pointerEvents="box-none">
+      <View
+        ref={trackViewportRef}
+        style={styles.trackViewport}
+        pointerEvents="box-none"
+        onLayout={handleRowLayout}
+      >
         <GestureDetector gesture={scrollGesture}>
           <Animated.ScrollView
             testID="composer-track-scroll"
@@ -114,7 +140,7 @@ export function ComposerTrackBar({
             scrollEventThrottle={16}
           >
             <View style={styles.track} pointerEvents="box-none">
-              {children}
+              <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>
             </View>
           </Animated.ScrollView>
         </GestureDetector>
@@ -175,11 +201,17 @@ export interface ComposerTrackPillProps {
   panelStatus?: string | null;
   /** The text is what he has to read, so the pill gets more of the line. */
   roomy?: boolean;
+  /**
+   * The body scrolls by itself: a `ComposerTrackScroll`, and after it what has to stay on the
+   * screen however long the list is, such as Send.
+   */
+  ownScroll?: boolean;
 }
 
 /**
  * The widest a pill gets. A long label (a held question's reason) ends in "…" instead of filling
- * the row and pushing the next pill out of view; the panel shows the full text.
+ * the row and pushing the next pill out of view; the panel shows the full text. On a phone a pill
+ * with no other beside it has nothing to push away, so it may fill the row.
  */
 const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
 /** On each side of the pills. On a phone narrower than the widest pill, the pill ends there too. */
@@ -233,6 +265,7 @@ export function ComposerTrackPill({
   pages,
   panelStatus,
   roomy = false,
+  ownScroll = false,
 }: ComposerTrackPillProps): ReactElement {
   return (
     <MenuRoot compactMode="sheet">
@@ -251,7 +284,7 @@ export function ComposerTrackPill({
         minWidth={PANEL_MIN_WIDTH}
         maxWidth={PANEL_MAX_WIDTH}
         maxHeight={PANEL_MAX_HEIGHT}
-        scrollable
+        scrollable={!ownScroll}
         testID={`${testID}-panel`}
       >
         <ComposerTrackPanelTitle
@@ -285,15 +318,18 @@ function ComposerTrackPillTrigger({
   const pillBody = useComposerPillBody();
   const isCompact = useIsCompactFormFactor();
   const { width: windowWidth } = useWindowDimensions();
-  const compactWidth = useMemo(
-    () => ({
+  const row = useContext(ComposerPillRowContext);
+  const rowWidth = row?.width ?? windowWidth - 2 * BAR_INSET;
+  const isAlone = row?.hasOnePill ?? false;
+  const compactWidth = useMemo(() => {
+    if (isAlone) return { maxWidth: rowWidth };
+    return {
       maxWidth: Math.min(
         roomy ? PILL_MAX_WIDTH.roomyCompact : PILL_MAX_WIDTH.compact,
         windowWidth - 2 * BAR_INSET,
       ),
-    }),
-    [roomy, windowWidth],
-  );
+    };
+  }, [isAlone, roomy, rowWidth, windowWidth]);
   const wideWidth = roomy ? styles.pillRoomyWide : styles.pillWide;
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [

@@ -235,6 +235,20 @@ describe("keyboard-shortcuts", () => {
       context: { focusScope: "terminal" },
       action: "paseo/workspace.terminal.drawer.toggle",
     },
+    ...(["message-input", "editable", "other"] as const).flatMap((focusScope) => [
+      {
+        name: `matches Cmd+F to find in the chat on Apple devices (${focusScope})`,
+        event: { key: "f", code: "KeyF", metaKey: true },
+        context: { isMac: true, usesDesktopBindings: true, focusScope },
+        action: "paseo/agent.find",
+      },
+      {
+        name: `matches Ctrl+F to find in the chat elsewhere (${focusScope})`,
+        event: { key: "f", code: "KeyF", ctrlKey: true },
+        context: { isMac: false, usesDesktopBindings: true, focusScope },
+        action: "paseo/agent.find",
+      },
+    ]),
     {
       name: "matches project jump on web via Alt+digit",
       event: { key: "2", code: "Digit2", altKey: true },
@@ -553,6 +567,22 @@ describe("keyboard-shortcuts", () => {
         });
       },
     );
+  });
+
+  it("leaves Ctrl+F to the text caret on a Mac", () => {
+    expectNoShortcutResolution({
+      event: { key: "f", code: "KeyF", ctrlKey: true },
+      context: { isMac: true, focusScope: "message-input" },
+    });
+  });
+
+  it.each(["terminal", "browser"] as const)("leaves Find to a focused %s", (focusScope) => {
+    for (const isMac of [true, false]) {
+      expectNoShortcutResolution({
+        event: { key: "f", code: "KeyF", metaKey: isMac, ctrlKey: !isMac },
+        context: { isMac, usesDesktopBindings: true, focusScope },
+      });
+    }
   });
 
   it("leaves Escape to an editable field", () => {

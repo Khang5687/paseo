@@ -2,6 +2,7 @@ import type pino from "pino";
 import type { ScheduleTarget } from "@getpaseo/protocol/schedule/types";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import { ScheduleNotFoundError, type ScheduleService } from "../../schedule/service.js";
+import { summarizeSchedule } from "../../schedule/summary.js";
 import type { SocketAgentView } from "../../hidden-chats/session-view.js";
 import { toScheduleScopeTarget, type ScheduleScopeTarget } from "../session-scope-guard.js";
 
@@ -63,16 +64,6 @@ export class ScheduleSession {
     }
   }
 
-  private toScheduleSummary(
-    schedule: Awaited<ReturnType<ScheduleService["inspect"]>>,
-  ): Extract<
-    SessionOutboundMessage,
-    { type: "schedule/list/response" }
-  >["payload"]["schedules"][number] {
-    const { runs: _runs, ...summary } = schedule;
-    return summary;
-  }
-
   private emitScheduleRpcError(
     request: Extract<
       SessionInboundMessage,
@@ -126,7 +117,7 @@ export class ScheduleSession {
         type: "schedule/create/response",
         payload: {
           requestId: request.requestId,
-          schedule: this.toScheduleSummary(schedule),
+          schedule: summarizeSchedule(schedule),
           error: null,
         },
       });
@@ -146,7 +137,7 @@ export class ScheduleSession {
         type: "schedule/list/response",
         payload: {
           requestId: request.requestId,
-          schedules: schedules.map((schedule) => this.toScheduleSummary(schedule)),
+          schedules: schedules.map((schedule) => summarizeSchedule(schedule)),
           error: null,
         },
       });
@@ -203,7 +194,7 @@ export class ScheduleSession {
         type: "schedule/pause/response",
         payload: {
           requestId: request.requestId,
-          schedule: this.toScheduleSummary(schedule),
+          schedule: summarizeSchedule(schedule),
           error: null,
         },
       });
@@ -222,7 +213,7 @@ export class ScheduleSession {
         type: "schedule/resume/response",
         payload: {
           requestId: request.requestId,
-          schedule: this.toScheduleSummary(schedule),
+          schedule: summarizeSchedule(schedule),
           error: null,
         },
       });

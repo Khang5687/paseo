@@ -28,7 +28,7 @@ const QUESTIONS_REPLY = [
 
 // What Send would send for Q100 (picked) and Q104 (typed), which Copy answers must match.
 const EXPECTED_COPY = [
-  "Q100 (Strip icons) yes: square icons with the project letter",
+  'Q100 (Strip icons) yes: the agent\'s pick "square icons with the project letter"',
   "Q104 (Sidebar order) round chips first",
 ].join("\n");
 
@@ -57,6 +57,58 @@ async function openQuestions(page: Page) {
   await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
   await pill.click();
   await expect(page.getByTestId("open-question-Q100")).toBeVisible();
+}
+
+const MANY = 8;
+const MANY_QUESTIONS_REPLY = Array.from({ length: MANY }, (_, index) =>
+  [
+    `❓ **Q${200 + index}** - **Part ${index + 1}**: ${"which way do we go here, and why? ".repeat(index + 1)}`,
+    "",
+    "➡️ the first way, because it is the smaller change",
+  ].join("\n"),
+).join("\n\n---\n\n");
+
+// Short windows stand in for what the keyboard leaves, which a test browser does not have.
+for (const { width, height, touch } of [
+  { width: 390, height: 844, touch: true },
+  { width: 390, height: 500, touch: true },
+  { width: 820, height: 1180, touch: true },
+  { width: 1440, height: 900, touch: false },
+]) {
+  test.describe(`the row with Send at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
+
+    test("stays whole on the screen however far he scrolls the questions", async ({ page }) => {
+      const workspace = await seedMockAgentWorkspace({
+        repoPrefix: "open-questions-row-",
+        title: "Questions row",
+        initialPrompt: "Plan it all.",
+        featureValues: { mockAssistantResponses: [MANY_QUESTIONS_REPLY] },
+      });
+      try {
+        await workspace.client.waitForFinish(workspace.agentId, 30_000);
+        await openAgentRoute(page, workspace);
+        const pill = page.getByTestId("open-questions-pill");
+        await expect(pill).toContainText(`${MANY} open questions`, { timeout: 30_000 });
+        await pill.click();
+        const send = page.getByTestId("open-questions-send");
+        const summary = page.getByTestId("open-questions-summary");
+        await expect(send).toBeInViewport({ ratio: 1 });
+        await expect(summary).toBeInViewport({ ratio: 1 });
+
+        // The last card scrolls all the way out from under the row.
+        const last = page.getByTestId(`open-question-Q${199 + MANY}-pick`);
+        await last.scrollIntoViewIfNeeded();
+        await last.click();
+        await expect(summary).toHaveText(`1 of ${MANY} answered · ${MANY - 1} stay open`);
+        await expect(send).toBeInViewport({ ratio: 1 });
+        await send.click({ trial: true });
+        await page.screenshot({ path: test.info().outputPath("send-row.png") });
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+  });
 }
 
 test.describe("phone width", () => {
@@ -89,7 +141,7 @@ test.describe("phone width", () => {
       await page.getByTestId("open-questions-send").tap();
       const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
       await expect(sent).toContainText(
-        "Q100 (Strip icons) yes: square icons with the project letter",
+        'Q100 (Strip icons) yes: the agent\'s pick "square icons with the project letter"',
       );
       await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
       await expect(sent).not.toContainText("Q101");
@@ -165,8 +217,12 @@ test.describe("phone width, taking an answer back", () => {
       const field = page.getByTestId("open-question-Q104-text");
       await field.fill("round chips first");
       await field.press("Enter");
-      await page.getByTestId("open-question-Q104-change").tap();
-      await expect(page.getByTestId("open-question-Q104-text")).toHaveValue("round chips first");
+      // The sheet shrinks to the folded card, so the button moves: a tap may land beside it.
+      await expect(async () => {
+        await page.getByTestId("open-question-Q104-change").tap({ timeout: 2_000 });
+        await expect(field).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(field).toHaveValue("round chips first");
       await expect(summary).toHaveText("1 of 3 answered · 2 stay open");
     } finally {
       await other.close();

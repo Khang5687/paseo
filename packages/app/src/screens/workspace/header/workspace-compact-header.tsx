@@ -1,4 +1,5 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
+import { useChatFindTitleAction } from "@/agent-stream/chat-find/reach";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
@@ -81,6 +82,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
   );
 
   const activeChat = useHeaderActiveChat(activeTab);
+  const titleAction = useChatFindTitleAction(activeChat);
   const chatTerminalToggle = useHeaderChatTerminalToggle(activeTab, isCompact);
   const actions = useMemo(
     () => (
@@ -167,6 +169,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
       isLoading={fields.isLoading}
       title={fields.title}
       subtitle={subtitle}
+      titleAction={titleAction}
       inDesktopTitlebar={inDesktopTitlebar}
       hostNotice={hostNotice}
       tabSwitcher={tabSwitcher}

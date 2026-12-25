@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, integer } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -28,6 +29,7 @@ import {
 } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { queryClient } from "@/data/query-client";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
@@ -50,11 +52,13 @@ import { inMemoryDeviceKeyStorage } from "@/test-utils/device-key-storage";
 import { replicaPayloadBytes } from "./replica-cache/payload-bytes";
 import type { ReplicaRow, ReplicaRowSize, ReplicaRowStore } from "./replica-cache/row-store";
 
+import type { ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import { subscriptionFixture } from "./subscription-fixture";
 import type { HostConfirmationRequest } from "./host-confirmation";
 
 class FakeDaemonClient {
   signedInAnew = false;
+  isUploading = false;
   supportsBackgroundWorkspaces(): boolean {
     return false;
   }
@@ -821,6 +825,48 @@ class BrowserClientLifecycle {
     };
   }
 }
+
+it("rule: the password sheet opens only once every way to reach the machine refused me", async () => {
+  useHostRuntimeClock();
+  // How many tries a connection is down for, as in a restart, before it refuses me.
+  const triesDown = array(integer({ min: 0, max: 6 }), { minLength: 1, maxLength: 4 });
+  await assertProperty(
+    asyncProperty(triesDown, async (downs) => {
+      const connections = downs.map(
+        (_, index): HostConnection => ({
+          id: `direct:lan${index}:6767`,
+          type: "directTcp",
+          endpoint: `lan${index}:6767`,
+        }),
+      );
+      const downsLeft = new Map(connections.map(({ id }, index) => [id, downs[index]]));
+      const refusedBy = new Set<string>();
+      const store = new HostRuntimeStore({
+        storage: createMemoryHostRuntimeStorage(),
+        deps: {
+          createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+          connectToDaemon: async ({ connection }) => {
+            const left = downsLeft.get(connection.id) ?? 0;
+            downsLeft.set(connection.id, left - 1);
+            if (left > 0) throw new Error("connect ECONNREFUSED");
+            refusedBy.add(connection.id);
+            throw new DaemonAuthenticationError("password_required");
+          },
+          getClientId: async () => "cid_password_sheet",
+        },
+      });
+      const opensAt: number[] = [];
+      store.subscribe("srv_test", () => {
+        if (store.getSnapshot("srv_test")?.helloRejection) opensAt.push(refusedBy.size);
+      });
+      store.syncHosts([makeHost({ connections, preferredConnectionId: connections[0].id })]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      store.syncHosts([]);
+
+      expect(new Set(opensAt)).toEqual(new Set([connections.length]));
+    }),
+  );
+});
 
 describe("HostRuntimeController", () => {
   it("publishes an old host and mounts observations through the client interface", async () => {
@@ -1721,6 +1767,95 @@ describe("HostRuntimeController", () => {
     }
     expect(switched).toBe(true);
     expect(controller.getSnapshot().client).not.toBeNull();
+  });
+
+  it("rule: a faster route waits for an upload, and is taken once the upload is over", async () => {
+    useHostRuntimeClock();
+    const tcp: HostConnection = { id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" };
+    const socket: HostConnection = {
+      id: "socket:/run/paseo.sock",
+      type: "directSocket",
+      path: "/run/paseo.sock",
+    };
+    // An upload may start before a look at the routes, or while the faster one is connecting.
+    const starts = ["none", "before", "while connecting"] as const;
+    const upload = integer({ min: 0, max: 2 }).map((index) => starts[index]);
+    const fasterRoute = integer({ min: 0, max: 1 }).map((index) => [relayAlternate, socket][index]);
+    await assertProperty(
+      asyncProperty(fasterRoute, array(upload, { maxLength: 8 }), async (faster, uploads) => {
+        const clients: FakeDaemonClient[] = [];
+        const latencies: Record<string, number | Error> = { [tcp.id]: 15, [faster.id]: 900 };
+        if (faster === socket) latencies[socket.id] = new Error("ENOENT");
+        let whenConnecting = () => {};
+        let opened = 0;
+        const deps = makeDeps(latencies, clients);
+        const controller = new HostRuntimeController({
+          host: makeHost({ connections: [tcp, faster], preferredConnectionId: tcp.id }),
+          deps: {
+            ...deps,
+            createClient: (input) => {
+              const client = deps.createClient(input) as unknown as FakeDaemonClient;
+              const connect = client.connect.bind(client);
+              client.connect = async () => {
+                opened += 1;
+                whenConnecting();
+                await connect();
+              };
+              return client as unknown as DaemonClient;
+            },
+          },
+        });
+        await controller.start({ autoProbe: false });
+        const active = () => controller.getSnapshot().client as unknown as FakeDaemonClient;
+        const first = active();
+        first.heartbeatReportsRtt(300);
+        latencies[faster.id] = 10;
+
+        const look = async () => {
+          await vi.advanceTimersByTimeAsync(31 * 60_000);
+          await controller.runProbeCycleNow();
+        };
+        for (const start of uploads) {
+          const client = active();
+          client.isUploading = start === "before";
+          whenConnecting = () => (client.isUploading ||= start === "while connecting");
+          opened = 0;
+          await look();
+          // The slow link is busy: no second connection is opened over it to be thrown away.
+          if (start === "before") expect(opened).toBe(0);
+          if (client.isUploading) {
+            expect(client.isDisposed()).toBe(false);
+            expect(active()).toBe(client);
+          }
+          client.isUploading = false;
+        }
+
+        whenConnecting = () => {};
+        for (let index = 0; index < 3; index += 1) await look();
+        expect(controller.getSnapshot().activeConnectionId).toBe(faster.id);
+        await controller.stop();
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("a changed password does not wait for an upload", async () => {
+    useHostRuntimeClock();
+    const host = makeHost({ connections: [relayPrimary], preferredConnectionId: relayPrimary.id });
+    const clients: FakeDaemonClient[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps({ [relayPrimary.id]: 10 }, clients),
+    });
+    await controller.start({ autoProbe: false });
+    const first = controller.getSnapshot().client as unknown as FakeDaemonClient;
+    first.isUploading = true;
+
+    await controller.updateHost({ ...host, password: "new" });
+
+    expect(first.isDisposed()).toBe(true);
+    expect(controller.getSnapshot().client).not.toBe(first);
+    await controller.stop();
   });
 
   it("does not switch on a transient latency spike", async () => {
@@ -3421,6 +3556,18 @@ const storedWithUnreadableEntries = [
   { serverId: "srv_future", label: "future host", connections: [futureConnection] },
 ];
 
+function timelineEntry(seq: number, text: string) {
+  return {
+    seqStart: seq,
+    seqEnd: seq,
+    sourceSeqRanges: [{ startSeq: seq, endSeq: seq }],
+    collapsed: [],
+    provider: "codex",
+    item: { type: "assistant_message" as const, text },
+    timestamp: `2026-08-26T10:00:0${seq}.000Z`,
+  };
+}
+
 async function bootWithRegistry(registry: string): Promise<{
   store: HostRuntimeStore;
   storage: HostRuntimeStorage;
@@ -3452,6 +3599,150 @@ async function readRegistry(storage: HostRuntimeStorage): Promise<unknown> {
 }
 
 describe("HostRuntimeStore", () => {
+  /** A chat of which only row 2 is loaded; the host's page around it holds row 1. */
+  async function readAheadFixture() {
+    const host = makeHost({ connections: [directA] });
+    const { serverId } = host;
+    const served = { epoch: "epoch-1", maxSeq: 2, reads: 0 };
+    const page = (
+      direction: "tail" | "before",
+      entry: ReturnType<typeof timelineEntry>,
+    ): Parameters<ViewedTimelineOwner["applyTimelineResponse"]>[0] => {
+      const cursor = { epoch: served.epoch, seq: entry.seqStart };
+      return {
+        requestId: "page",
+        agentId: "agent",
+        agent: null,
+        direction,
+        projection: "projected",
+        reset: false,
+        epoch: served.epoch,
+        error: null,
+        hasNewer: false,
+        hasOlder: direction === "tail",
+        staleCursor: false,
+        gap: false,
+        window: { minSeq: 1, maxSeq: served.maxSeq, nextSeq: served.maxSeq + 1 },
+        startCursor: cursor,
+        endCursor: cursor,
+        entries: [entry],
+      };
+    };
+    const client = Object.assign(makeConnectedProbeClient(5), {
+      async fetchAgentTimeline() {
+        served.reads += 1;
+        return page("before", timelineEntry(1, `read ${served.reads}`));
+      },
+    });
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage({
+        "@paseo:e2e": "1",
+        "@paseo:daemon-registry": JSON.stringify([host]),
+      }),
+      deps: {
+        getClientId: async () => "read-ahead",
+        createClient: () => client as unknown as DaemonClient,
+        connectToDaemon: async () => ({
+          client: client as unknown as DaemonClient,
+          serverId,
+          hostname: null,
+        }),
+      },
+    });
+    const loaded = () => {
+      const session = useSessionStore.getState().sessions[serverId];
+      return [
+        ...(session?.agentStreamTail.get("agent") ?? []),
+        ...(session?.agentStreamHead.get("agent") ?? []),
+      ]
+        .flatMap((item) => (item.kind === "assistant_message" ? [item.text] : []))
+        .join(" ");
+    };
+    await store.boot();
+    await expect.poll(() => store.getSnapshot(serverId)?.connectionStatus).toBe("online");
+    useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
+    const owner = store.createViewedTimelineOwner(serverId, {
+      afterPaint: afterPaintScheduler,
+      canCheckFreshness: () => false,
+      observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
+      readCursor: () => undefined,
+      fetchPage: async () => ({ hasNewer: false, endCursor: null, outcome: "applied" }),
+      fetchLatestTail: async () => undefined,
+      reportError: () => undefined,
+    });
+    useSessionStore.getState().setViewedTimelineSync(serverId, owner);
+    owner.applyTimelineResponse(page("tail", timelineEntry(2, "newest")));
+    return {
+      served,
+      page,
+      owner,
+      loaded,
+      readAhead: () =>
+        store.readAgentTimelineAhead(serverId, "agent", {
+          direction: "before",
+          cursor: { epoch: "epoch-1", seq: 2 },
+        }),
+      dispose() {
+        owner.dispose();
+        store.syncHosts([]);
+        useSessionStore.getState().clearSession(serverId);
+      },
+    };
+  }
+
+  it("keeps a page read ahead out of the chat until it is asked for", async () => {
+    const { served, loaded, readAhead, dispose } = await readAheadFixture();
+    try {
+      const showPage = await readAhead();
+      expect(loaded()).toBe("newest");
+      await showPage();
+      expect(loaded()).toContain("read 1");
+      expect(served.reads).toBe(1);
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reads a page read ahead again when the chat has grown since", async () => {
+    const { served, owner, loaded, readAhead, dispose } = await readAheadFixture();
+    try {
+      const showPage = await readAhead();
+      served.maxSeq = 3;
+      // Still in the queue when the reader presses.
+      owner.applyStreamEvent("agent", {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "assistant_message", text: "go on", messageId: "go-on" },
+        },
+        seq: 3,
+        epoch: "epoch-1",
+        timestamp: new Date("2026-08-26T10:00:03.000Z"),
+      });
+      await showPage();
+      expect(served.reads).toBe(2);
+      expect(loaded()).toContain("read 2");
+      expect(loaded()).not.toContain("read 1");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reads a page read ahead again when the history was replaced since", async () => {
+    const { served, page, owner, readAhead, loaded, dispose } = await readAheadFixture();
+    try {
+      const showPage = await readAhead();
+      served.epoch = "epoch-2";
+      owner.applyTimelineResponse({ ...page("tail", timelineEntry(2, "replaced")), reset: true });
+      await showPage();
+      expect(served.reads).toBe(2);
+      expect(loaded()).toContain("read 2");
+      expect(loaded()).not.toContain("read 1");
+    } finally {
+      dispose();
+    }
+  });
+
   function gatewayRecoveryFixture() {
     const parent = new FakeDaemonClient();
     parent.connectedHosts = true;

@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  integer,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import type { AgentTimelineItem, ToolCallDetail } from "@getpaseo/protocol/agent-types";
@@ -233,6 +243,101 @@ function makeSubmittedUserMessage(
     timestamp: new Date(1000),
   });
 }
+
+const photoSends = array(boolean(), { minLength: 1, maxLength: 5 });
+
+it("rule: a message the host took is never left below a later reply", () => {
+  assertProperty(
+    property(photoSends, boolean(), (taken, streaming) => {
+      const copies = taken.map((_, index) =>
+        makeSubmittedUserMessage(`photo ${index}`, `client-${index}`),
+      );
+      const ids = (isTaken: boolean) =>
+        copies.flatMap((copy, index) => (taken[index] === isTaken ? [copy.clientMessageId!] : []));
+      // He comes back to the chat after a later turn: the page holds that turn alone, because the
+      // messages the host took lie further back.
+      const result = processTimelineResponse({
+        ...baseTimelineInput,
+        currentTail: streaming ? [] : copies,
+        currentHead: streaming ? copies : [],
+        currentCursor: { epoch: "epoch-1", startSeq: 10, endSeq: 10 },
+        sendingClientMessageIds: copies.map((copy) => copy.clientMessageId!),
+        hostConfirmedClientMessageIds: ids(true),
+        payload: {
+          ...baseTimelineInput.payload,
+          direction: "tail",
+          reset: true,
+          window: { minSeq: 1, maxSeq: 400, nextSeq: 401 },
+          startCursor: { seq: 300 },
+          endCursor: { seq: 400 },
+          hasOlder: true,
+          entries: [makeTimelineEntry(300, "later turn reply", "assistant_message", 400)],
+        },
+      });
+      const shown = [...result.tail, ...result.head].flatMap((item) =>
+        item.kind === "user_message" ? [item.clientMessageId] : [],
+      );
+      expect(shown).toEqual(ids(false));
+      expect(result.acknowledgedClientMessageIds.toSorted()).toEqual(ids(true));
+    }),
+  );
+});
+
+const heldSends = uniqueArray(
+  record({
+    seq: integer({ min: 5, max: 38 }),
+    isShownTwice: boolean(),
+    words: constantFrom("a", "b"),
+  }),
+  { selector: ({ seq }) => seq, minLength: 1, maxLength: 5 },
+);
+
+it("rule: a message the host already has is on screen once, however the chat was read again", () => {
+  assertProperty(
+    property(heldSends, (sends) => {
+      const inOrder = sends.toSorted((left, right) => left.seq - right.seq);
+      const id = (seq: number) => `client-${seq}`;
+      const hostRows = inOrder
+        .filter(({ isShownTwice }) => isShownTwice)
+        .map(({ seq, words }) =>
+          createUserMessage({
+            id: `host-${seq}`,
+            clientMessageId: id(seq),
+            messageId: id(seq),
+            text: words,
+            timestamp: new Date(1000 + seq),
+            timelineCursor: { epoch: "epoch-1", seq, anchorSeq: seq },
+          }),
+        );
+      const copies = inOrder.map(({ seq, words }) => makeSubmittedUserMessage(words, id(seq)));
+      const result = processTimelineResponse({
+        ...coveredCopyTailInput,
+        currentTail: [...hostRows, makeAssistantItem("reply", "reply"), ...copies],
+        sendingClientMessageIds: copies.map((copy) => copy.clientMessageId!),
+        payload: {
+          ...coveredCopyTailInput.payload,
+          entries: [
+            ...inOrder.map(({ seq, words }) => ({
+              ...makeTimelineEntry(seq, words, "user_message"),
+              item: {
+                type: "user_message" as const,
+                text: words,
+                messageId: id(seq),
+                clientMessageId: id(seq),
+              },
+            })),
+            makeTimelineEntry(39, "reply", "assistant_message", 40),
+          ],
+        },
+      });
+      const shown = result.tail.flatMap((item) => (item.kind === "user_message" ? [item] : []));
+      const expected = inOrder.map(({ seq }) => id(seq));
+      expect(shown.map((item) => item.clientMessageId!).toSorted()).toEqual(expected.toSorted());
+      // None still counts as on its way.
+      expect(result.acknowledgedClientMessageIds.toSorted()).toEqual(expected.toSorted());
+    }),
+  );
+});
 
 describe("deriveAgentStreamTurnLiveness", () => {
   it("tracks start through every terminal turn event", () => {

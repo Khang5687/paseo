@@ -76,7 +76,13 @@ export async function loadOwnForkBuild(): Promise<void> {
  * runs only once this app knows it is no fork build; fork builds update through this store.
  */
 export function useStockDesktopUpdaterAllowed(): boolean {
-  return useForkUpdatesStore((state) => state.ownLoaded && state.own === null);
+  return useForkUpdatesStore(stockDesktopUpdaterAllowed);
+}
+
+export function stockDesktopUpdaterAllowed(
+  state: Pick<ForkUpdatesState, "own" | "ownLoaded">,
+): boolean {
+  return state.ownLoaded && state.own === null;
 }
 
 /**
