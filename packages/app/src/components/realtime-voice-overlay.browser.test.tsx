@@ -209,6 +209,7 @@ it("rule: every button of the voice bar is whole and free, on any phone, text si
         isTalking: boolean(),
       }),
       async (screenWidth, fontScale, language, now) => {
+        unmountBar();
         await i18n.changeLanguage(language);
         voice.liveText = now.isTalking ? LONG_TALK : "";
         voice.waitingForOver = now.waitsForOver;
@@ -217,7 +218,6 @@ it("rule: every button of the voice bar is whole and free, on any phone, text si
           : { state: "listening", mode: "always", endsAt: null };
         const bar = await mountBar(screenWidth, fontScale, now.isMuted);
         expectFits(bar, i18n.t(`realtimeVoice.actions.${now.isMuted ? "unmute" : "mute"}`));
-        unmountBar();
       },
     ),
     { numRuns: 40 },

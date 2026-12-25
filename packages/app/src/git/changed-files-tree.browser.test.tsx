@@ -69,6 +69,7 @@ it("rule: the list marks the file he read last, however he came to it", async ()
   await page.viewport(1180, 820);
   await assertProperty(
     asyncProperty(array(anyStep, { minLength: 1, maxLength: 8 }), async (steps) => {
+      unmountFromApp();
       act(() => useChangedFileReaderStore.setState({ available: true, pathByWorkspace: {} }));
       await mountInApp(<ListWithReader />);
       let lastRead: string[] = [];
@@ -82,7 +83,6 @@ it("rule: the list marks the file he read last, however he came to it", async ()
         } else act(() => openFile(path));
         await expect.poll(markedFiles).toEqual(lastRead);
       }
-      unmountFromApp();
     }),
     { numRuns: 25 },
   );

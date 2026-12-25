@@ -151,12 +151,12 @@ it("rule: on a phone the board lists every running script, the one that began fi
         maxLength: 4,
       }),
       (chats) => {
+        cleanup();
         seedScripts(chats);
         const { container } = withPhoneArrays(() => render(<RunningScripts />));
         const listed = [...container.querySelectorAll("li")].map((row) => Number(row.textContent));
         const expected = chats.flatMap(({ running }) => running).sort((a, b) => a - b);
         expect(listed).toEqual(expected);
-        cleanup();
       },
     ),
   );

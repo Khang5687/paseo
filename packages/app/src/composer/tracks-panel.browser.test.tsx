@@ -315,6 +315,7 @@ it("rule: a long label never pushes the next pill out of view, and its own mark 
         suffix: option(constantFrom("+2 more"), { nil: undefined }),
       }),
       (width, text, { bucket, progress, suffix }) => {
+        unmountAll();
         const chat = { position: "relative", width, height: 120 } as const;
         mount(twoPills({ bucket, text, suffix, progress }, width < 600, chat));
         const line = byTestID("composer-track-scroll").getBoundingClientRect();
@@ -329,7 +330,6 @@ it("rule: a long label never pushes the next pill out of view, and its own mark 
           expect(left).toBeGreaterThanOrEqual(shown.left);
           expect(right).toBeLessThanOrEqual(shown.right);
         }
-        unmountAll();
       },
     ),
     { numRuns: 30 },

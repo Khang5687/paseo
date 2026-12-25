@@ -13,6 +13,7 @@ it("rule: a screen reader says which choice is on, in a way a button may carry",
       nat(4),
       constantFrom("track", "pills"),
       (count, picked, variant) => {
+        cleanup();
         const values = Array.from({ length: count }, (_, index) => `choice-${index}`);
         const { getByTestId } = render(
           <SegmentedControl
@@ -27,7 +28,6 @@ it("rule: a screen reader says which choice is on, in a way a button may carry",
           values.map((_, index) => String(index === picked % count)),
         );
         expect(buttons.filter((button) => button.hasAttribute("aria-selected"))).toEqual([]);
-        cleanup();
       },
     ),
   );

@@ -20,9 +20,9 @@ test("rule: the tip about setup shows only in a worktree of a project without a 
   assertProperty(
     property(
       record({
-        projectId: constantFrom("prj_local", null),
-        projectKind: constantFrom("git", "directory", null),
-        projectRootPath: constantFrom("/repo/project", "", null),
+        projectId: option(constantFrom("prj_local")),
+        projectKind: option(constantFrom("git", "git", "directory")),
+        projectRootPath: option(constantFrom("/repo/project", "/repo/project", "")),
         workspaceKind: constantFrom("worktree", "local_checkout", "checkout", "directory"),
       }),
       option(oneof(setupCommands, array(setupCommands, { maxLength: 3 })), { nil: undefined }),

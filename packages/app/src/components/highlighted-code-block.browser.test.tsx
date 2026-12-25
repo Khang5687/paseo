@@ -57,6 +57,8 @@ it("rule: a code block draws on a phone, whatever is in it and with or without a
         constantFrom("bash", "ts", "md", "", null, undefined),
         constantFrom(undefined, RUN_CONTROL, { ...RUN_CONTROL, available: false }),
         (lines, language, run) => {
+          act(() => root.render(null));
+          errorSpy.mockClear();
           act(() =>
             root.render(
               <ToastProvider>
@@ -72,7 +74,6 @@ it("rule: a code block draws on a phone, whatever is in it and with or without a
           );
           // Text outside a Text: the web only complains, a phone does not draw the chat at all.
           expect(errorSpy.mock.calls.filter(isTextNodeError)).toEqual([]);
-          act(() => root.render(null));
         },
       ),
     );
