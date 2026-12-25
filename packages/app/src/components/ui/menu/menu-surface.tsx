@@ -459,6 +459,7 @@ function MenuSheetSurface({
   onDismiss,
 }: MenuSurfaceProps & { onDismiss: () => void }): ReactElement | null {
   const { height: windowHeight } = useWindowDimensions();
+  const { top: topInset } = useSafeAreaInsets();
   const menu = useMenuContext("MenuSurface");
   const { value: surfaceValue } = useSubAnchors();
   const sheetDataSet = useMemo(
@@ -568,6 +569,9 @@ function MenuSheetSurface({
       // sheet up instead, which is the only thing a content-sized sheet can usefully do.
       keyboardBehavior="interactive"
       keyboardBlurBehavior="restore"
+      // The keyboard can push the sheet up as far as it goes. Stop it under the clock.
+      // A fill page never gets that far, and its height is a share of the whole window.
+      topInset={fillPage ? 0 : topInset}
     >
       {renderSheetBody()}
     </IsolatedBottomSheetModal>

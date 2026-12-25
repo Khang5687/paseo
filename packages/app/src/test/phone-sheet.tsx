@@ -18,7 +18,7 @@ import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
  * A bottom sheet that draws, for tests of what is inside one: the shared stub draws nothing.
  * It places the sheet as Gorhom does: at the window's foot, as tall as the height its content
  * reports up to `maxDynamicContentSize`, and `keyboardBehavior="interactive"` moves it up by the
- * keyboard as far as the window goes. One sheet at a time.
+ * keyboard as far as the window goes, less `topInset`. One sheet at a time.
  *
  * What is in it is sized as on a phone, see `sizeAsOnAPhone`.
  */
@@ -93,11 +93,13 @@ export const BottomSheetModal = forwardRef(function PhoneSheet(
   {
     children,
     maxDynamicContentSize = window.innerHeight,
+    topInset = 0,
     onChange,
     onDismiss,
   }: {
     children: ReactNode;
     maxDynamicContentSize?: number;
+    topInset?: number;
     onChange?: (index: number) => void;
     onDismiss?: () => void;
   },
@@ -118,12 +120,18 @@ export const BottomSheetModal = forwardRef(function PhoneSheet(
   }, [onChange, presented]);
   maxHeight = maxDynamicContentSize;
   if (!presented) return null;
-  return <PresentedSheet>{children}</PresentedSheet>;
+  return <PresentedSheet topInset={topInset}>{children}</PresentedSheet>;
 });
 
-function PresentedSheet({ children }: { children: ReactNode }): ReactElement {
+function PresentedSheet({
+  topInset,
+  children,
+}: {
+  topInset: number;
+  children: ReactNode;
+}): ReactElement {
   useState(() => {
-    animatedLayoutState.value = { ...NO_LAYOUT, containerHeight: window.innerHeight };
+    animatedLayoutState.value = { ...NO_LAYOUT, containerHeight: window.innerHeight - topInset };
     animatedDetentsState.value = {};
     animatedPosition.value = 0;
     raiseSheetKeyboard(0);
@@ -140,10 +148,17 @@ function PresentedSheet({ children }: { children: ReactNode }): ReactElement {
     observer.observe(sheet, { subtree: true, childList: true, attributeFilter: ["style"] });
     return () => observer.disconnect();
   }, []);
-  const position = useAnimatedStyle(() => ({ top: animatedPosition.value }), [animatedPosition]);
+  const position = useAnimatedStyle(
+    () => ({ top: topInset + animatedPosition.value }),
+    [animatedPosition, topInset],
+  );
   const style = useMemo(() => [SHEET_STYLE, position], [position]);
   return createPortal(
-    <Animated.View ref={sheetRef as unknown as Ref<Animated.View>} style={style}>
+    <Animated.View
+      ref={sheetRef as unknown as Ref<Animated.View>}
+      style={style}
+      testID="phone-sheet"
+    >
       <Animated.View style={HANDLE_STYLE} />
       {children}
     </Animated.View>,
