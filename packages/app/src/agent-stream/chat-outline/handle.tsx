@@ -1,11 +1,10 @@
-import { useCallback, useEffect, useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { GestureDetector } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { StyleSheet } from "react-native-unistyles";
 import { floatingChrome } from "@/components/ui/floating-control";
-import { PressHighlight } from "@/components/ui/press-highlight";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { SPACING } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
@@ -51,12 +50,13 @@ export function OutlineHandle({
   const { t } = useTranslation();
   const reducedMotion = useReducedMotion();
   const current = useCurrentMessage(messages, reading, nearBottom);
-  const { gesture, pick, position, track, isDragPress } = useScrub({
+  const { gesture, pick, position, track, isTouched, pressProps } = useScrub({
     messages,
     current,
     travel,
     inward: -1,
     onHold,
+    onTap: onOpen,
     onPick,
   });
   const opacity = useSharedValue(0);
@@ -68,10 +68,7 @@ export function OutlineHandle({
     opacity: opacity.value,
     transform: [{ translateY: scrubOffset(position.value, track.value) }],
   }));
-  const open = useCallback(() => {
-    if (!isDragPress()) onOpen();
-  }, [isDragPress, onOpen]);
-  const isHeld = pick !== null;
+  const isHeld = isTouched || pick !== null;
   const handleStyle = useMemo(() => [styles.handle, isHeld && styles.handleHeld], [isHeld]);
 
   return (
@@ -82,19 +79,17 @@ export function OutlineHandle({
           pointerEvents={visible ? "auto" : "none"}
           style={[styles.place, inlineUnistylesStyle({ top }), place]}
         >
-          <PressHighlight
-            onPress={open}
-            accessibilityRole="button"
+          <View
+            {...pressProps}
             accessibilityLabel={t("chatOutline.title")}
             accessibilityHint={t("chatOutline.handleHint")}
             style={handleStyle}
-            highlightStyle={styles.handleHeld}
             testID="chat-outline-handle"
           >
             <View style={styles.shortLine} />
             <View style={styles.longLine} />
             <View style={styles.shortLine} />
-          </PressHighlight>
+          </View>
         </Animated.View>
       </GestureDetector>
       {pick ? (

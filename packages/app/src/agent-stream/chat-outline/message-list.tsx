@@ -1,4 +1,4 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Text,
@@ -29,6 +29,7 @@ const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMut
 
 const MIN_ROW_HEIGHT = 56;
 const ROW_PADDING = 8;
+const MAX_PLACE_FRAMES = 20;
 
 /** Rows hold two lines of the reader's own text size, and all have one height. */
 function useRowHeight(): number {
@@ -200,6 +201,8 @@ function PlacedRows({
   const shownRowsRef = useRef<OutlineMessage[] | null>(null);
   // A native list cannot scroll to rows it has not laid out. The place waits for its new size.
   const waitingRef = useRef(false);
+  const waitFrameRef = useRef(0);
+  useEffect(() => () => cancelAnimationFrame(waitFrameRef.current), []);
 
   const place = (offset: number, hasNewSize: boolean) => {
     placedRef.current = offset;
@@ -207,10 +210,18 @@ function PlacedRows({
     waitingRef.current = hasNewSize && isNative;
     listRef.current?.scrollToOffset({ offset, animated: false });
   };
+  // The new size is told before the native view has it, so the scroll is repeated until it lands.
   const placeAgain = useCallback(() => {
-    if (!waitingRef.current) return;
-    waitingRef.current = false;
-    listRef.current?.scrollToOffset({ offset: offsetRef.current, animated: false });
+    let triesLeft = MAX_PLACE_FRAMES;
+    const tryAgain = () => {
+      if (!waitingRef.current) return;
+      triesLeft -= 1;
+      if (triesLeft <= 0) waitingRef.current = false;
+      listRef.current?.scrollToOffset({ offset: offsetRef.current, animated: false });
+      waitFrameRef.current = requestAnimationFrame(tryAgain);
+    };
+    cancelAnimationFrame(waitFrameRef.current);
+    tryAgain();
   }, []);
   const stopWaiting = useCallback(() => {
     waitingRef.current = false;
@@ -253,7 +264,10 @@ function PlacedRows({
   const [isPlaced, setIsPlaced] = useState(false);
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (isWeb) setIsPlaced(true);
-    if (!waitingRef.current) offsetRef.current = event.nativeEvent.contentOffset.y;
+    const offset = event.nativeEvent.contentOffset.y;
+    if (waitingRef.current && Math.abs(offset - offsetRef.current) > 1) return;
+    waitingRef.current = false;
+    offsetRef.current = offset;
   }, []);
   const getItemLayout = useCallback(
     (_rows: ArrayLike<OutlineMessage> | null | undefined, index: number) => ({

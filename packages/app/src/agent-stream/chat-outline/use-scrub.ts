@@ -1,8 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AccessibilityActionEvent } from "react-native";
 import { Gesture } from "react-native-gesture-handler";
 import { useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
+import { isWeb } from "@/constants/platform";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useReducedMotion } from "@/hooks/use-reduced-motion";
 import { useStableEvent } from "@/hooks/use-stable-event";
@@ -18,6 +20,9 @@ import {
 const MOVE_MS = 120;
 /** A fast drag passes many messages a frame. Closer buzzes run together into one. */
 const HAPTIC_GAP_MS = 40;
+/** A slow tap is still a tap. */
+const TAP_MS = 5000;
+const ACTIVATE_ACTIONS = [{ name: "activate" }] as const;
 
 export interface ScrubPick {
   /** The messages as they were when the drag began: the list can grow under the finger. */
@@ -29,6 +34,9 @@ export interface ScrubPick {
  * Runs through the messages under a finger. A drag up or down takes the touch; a sideways one is
  * left to the panels that open from the screen's sides. Letting go picks the message, and letting
  * go on the one the handle began at does nothing.
+ *
+ * The tap is a gesture too. On Android a `Pressable` under a pan asks for the touch a moment after
+ * it lands, and that cancels the pan when the finger has not moved by then.
  */
 export function useScrub(input: {
   messages: readonly OutlineMessage[];
@@ -42,16 +50,17 @@ export function useScrub(input: {
   /** A finger is on the control, dragging or not. */
   onHold?: (held: boolean) => void;
   onStart?: () => void;
+  onTap: () => void;
   onPick: (seq: number) => void;
 }) {
-  const { messages, current, travel, inward, fromFinger = false, onHold, onStart, onPick } = input;
+  const { messages, current, travel, inward, fromFinger = false } = input;
+  const { onHold, onStart, onTap, onPick } = input;
   const reducedMotion = useReducedMotion();
   const [pick, setPick] = useState<ScrubPick | null>(null);
   const isDragging = pick !== null;
   // Read when the drag ends, which can come before the first render of a quick one.
   const pickedFromRef = useRef<readonly OutlineMessage[]>(messages);
   const isDraggingRef = useRef(false);
-  const isDragPressRef = useRef(false);
   const lastHapticRef = useRef(0);
 
   const track = useSharedValue<ScrubTrack>({ count: messages.length, travel });
@@ -76,12 +85,17 @@ export function useScrub(input: {
     lastHapticRef.current = now;
     void Haptics.selectionAsync().catch(() => {});
   };
-  const hold = useStableEvent((held: boolean) => onHold?.(held));
+  const [isTouched, setIsTouched] = useState(false);
+  const hold = useStableEvent((held: boolean) => {
+    setIsTouched(held);
+    onHold?.(held);
+  });
   // Removed under a finger, the control never hears that it left.
-  useEffect(() => () => hold(false), [hold]);
+  const letGo = useStableEvent(() => onHold?.(false));
+  useEffect(() => letGo, [letGo]);
+  const press = useStableEvent(onTap);
   const begin = useStableEvent((index: number) => {
     isDraggingRef.current = true;
-    isDragPressRef.current = true;
     pickedFromRef.current = messages;
     onStart?.();
     buzz();
@@ -95,15 +109,11 @@ export function useScrub(input: {
     const target = pickedFromRef.current[index];
     isDraggingRef.current = false;
     setPick(null);
-    // On web the release also clicks the button under the finger.
-    setTimeout(() => {
-      isDragPressRef.current = false;
-    }, 0);
     if (isDropped && target && index !== from) onPick(target.seq);
     else position.value = current;
   });
 
-  const gesture = useMemo(
+  const pan = useMemo(
     () =>
       Gesture.Pan()
         .activeOffsetY([-6, 6])
@@ -155,7 +165,53 @@ export function useScrub(input: {
     ],
   );
 
-  /** Whether a press is only the tail of a drag. */
-  const isDragPress = useCallback(() => isDragPressRef.current, []);
-  return { gesture, pick, position, track, isDragPress };
+  const gesture = useMemo(
+    () =>
+      Gesture.Exclusive(
+        pan,
+        Gesture.Tap()
+          .maxDuration(TAP_MS)
+          .onEnd((_event, success) => {
+            if (success) scheduleOnRN(press);
+          }),
+      ),
+    [pan, press],
+  );
+  const pressProps = usePressProps(press);
+  return { gesture, pick, position, track, isTouched, pressProps };
+}
+
+/** What a `Pressable` would add to the tap: a screen reader's press, and the keyboard's on web. */
+function usePressProps(press: () => void) {
+  const onAccessibilityAction = useCallback(
+    (event: AccessibilityActionEvent) => {
+      if (event.nativeEvent.actionName === "activate") press();
+    },
+    [press],
+  );
+  const web = useMemo(() => {
+    if (!isWeb) return {};
+    return {
+      tabIndex: 0 as const,
+      onKeyDown: (event: { key?: string; preventDefault?: () => void }) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault?.();
+        press();
+      },
+      // A screen reader's click has no detail and passes the gesture by.
+      onClick: (event: { detail?: number }) => {
+        if (event.detail === 0) press();
+      },
+    };
+  }, [press]);
+  return useMemo(
+    () => ({
+      accessible: true,
+      accessibilityRole: "button" as const,
+      accessibilityActions: ACTIVATE_ACTIONS,
+      onAccessibilityAction,
+      ...web,
+    }),
+    [onAccessibilityAction, web],
+  );
 }

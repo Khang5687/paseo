@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-// oxlint-disable-next-line paseo/no-raw-pressable -- The lines and the space behind the list draw no fill of their own.
+// oxlint-disable-next-line paseo/no-raw-pressable -- The space behind the list draws no fill of its own.
 import { Pressable, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
@@ -93,12 +93,17 @@ export function OutlineLines({
   }, [close, isActive]);
   useAndroidBackPress(panel !== null, close);
 
+  const press = useCallback(() => {
+    // A click where a trackpad points goes there. A tap opens the list.
+    if (panel?.opened === "pointer") pick(panel.seq);
+    else setPanel({ opened: "press" });
+  }, [panel, pick]);
   const {
     gesture: drag,
     pick: dragged,
     position,
     track,
-    isDragPress,
+    pressProps,
   } = useScrub({
     messages: own,
     current,
@@ -106,6 +111,7 @@ export function OutlineLines({
     inward: 1,
     fromFinger: true,
     onStart: close,
+    onTap: press,
     onPick,
   });
   const hover = useMemo(() => {
@@ -131,13 +137,6 @@ export function OutlineLines({
     () => Gesture.Hover().runOnJS(true).onStart(stay).onFinalize(leave),
     [leave, stay],
   );
-  const press = useCallback(() => {
-    if (isDragPress()) return;
-    // A click where a trackpad points goes there. A tap opens the list.
-    if (panel?.opened === "pointer") pick(panel.seq);
-    else setPanel({ opened: "press" });
-  }, [isDragPress, panel, pick]);
-
   const marked = resolveActiveChatOutlineTick(dragged?.index ?? current, own.length, lineCount);
   const panelHeight = Math.min(PANEL_MAX_HEIGHT, paneHeight - topInset - 2 * SPACING[4]);
   if (lineCount < 2 || travel > paneHeight - topInset) return null;
@@ -157,16 +156,15 @@ export function OutlineLines({
           collapsable={false}
           style={[styles.lines, inlineUnistylesStyle({ top, height: travel })]}
         >
-          <Pressable
-            onPress={press}
-            accessibilityRole="button"
+          <View
+            {...pressProps}
             accessibilityLabel={t("chatOutline.title")}
             accessibilityHint={t("chatOutline.handleHint")}
             style={styles.press}
             testID="chat-outline-lines"
           >
             <Ticks count={lineCount} marked={marked} messages={own} />
-          </Pressable>
+          </View>
         </View>
       </GestureDetector>
       {panel ? (
