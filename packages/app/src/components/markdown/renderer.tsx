@@ -354,6 +354,21 @@ function resolveLinkMenuWorkspace(
   };
 }
 
+/** The source with the found words marked. A fading mark changes only its opacity, not the source. */
+function useFindMark(markdown: string, mark: ChatFindMark | null) {
+  const text = mark?.text ?? null;
+  const anyAccent = mark?.anyAccent === true;
+  const shownMarkdown = useMemo(
+    () => (text === null ? markdown : markMarkdownSource(markdown, text, { anyAccent })),
+    [markdown, text, anyAccent],
+  );
+  return {
+    shownMarkdown,
+    marked: shownMarkdown !== markdown,
+    markOpacity: mark?.opacity ?? 0,
+  };
+}
+
 const MarkdownPart = memo(function MarkdownPart({
   text,
   compact = false,
@@ -395,13 +410,7 @@ const MarkdownPart = memo(function MarkdownPart({
       imageOccurrence,
       { ephemeral: ephemeralOccurrence, streaming },
     );
-  const markText = findMark?.text ?? null;
-  const markOpacity = findMark?.opacity ?? 0;
-  const shownMarkdown = useMemo(
-    () => (markText === null ? markdown : markMarkdownSource(markdown, markText)),
-    [markdown, markText],
-  );
-  const marked = shownMarkdown !== markdown;
+  const { shownMarkdown, marked, markOpacity } = useFindMark(markdown, findMark);
   const { t } = useTranslation();
   const toast = useOptionalToast();
   const [image, setImage] = useState<ImageLightboxSource | null>(null);

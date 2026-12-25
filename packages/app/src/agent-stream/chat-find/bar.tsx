@@ -52,21 +52,26 @@ export function ChatFindBar({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  // More matches may turn up while the rest of the chat is searched.
+  const total = state.complete ? state.count : `${state.count}+`;
   let status = "";
   if (state.phase === "searching") status = t("paneFind.searching");
   else if (state.phase === "loading") status = t("paneFind.loading");
   else if (state.phase === "error") status = t("paneFind.failed");
-  else if (state.query.trim())
-    status = state.count
-      ? t("paneFind.position", { current: state.occurrence + 1, total: state.count })
-      : t("paneFind.noMatches");
+  else if (state.query.trim()) {
+    if (!state.count) status = t("paneFind.noMatches");
+    // A message that arrived after the search found nothing: the reader stays where they are.
+    else if (!state.selectedItemId) status = t("paneFind.total", { total });
+    else status = t("paneFind.position", { current: state.occurrence + 1, total });
+  }
   return (
     <>
       <PaneFind
         ref={widget}
         query={state.query}
         status={status}
-        canNavigate={state.phase === "ready" && state.count > 0}
+        canNavigate={state.phase !== "error" && state.count > 0}
+        nextIsUp
         onQueryChange={model.setQuery}
         onNext={onNext}
         onPrevious={onPrevious}

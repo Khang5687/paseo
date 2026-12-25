@@ -10,15 +10,11 @@ import {
 } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { findShortcutPlatform, isFindShortcut } from "@/pane-find";
-import { usePaneFocus } from "@/panels/pane-context";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { hasActiveOverlay } from "@/keyboard";
-import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import { ChatFindBar, useChatFindRequests } from "./bar";
+import { createHostFindOperations } from "./host-operations";
 import { ChatFindModel } from "./model";
+import { useChatFindShortcut } from "./shortcut";
 import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps, ChatFindExpansionProps } from "./types";
 import { useLandedMatch } from "./landing.web";
@@ -72,23 +68,11 @@ export function ChatFind({
   const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
   bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
   const [highlightName] = useState(() => `paseo-chat-find-${++nextHighlightId}`);
-  const { isInteractive } = usePaneFocus();
   const active = useRetainedPanelActive();
   const model = useMemo(
     () =>
       new ChatFindModel({
-        search(query, cursor) {
-          const client = getHostRuntimeStore().getClient(serverId);
-          if (!client) return Promise.reject(new Error("Host disconnected"));
-          return client.searchAgentTimeline({ agentId, query, cursor });
-        },
-        load(targetEpoch, seq) {
-          return getHostRuntimeStore().fetchAgentTimeline(
-            serverId,
-            agentId,
-            planTimelinePromptJump({ epoch: targetEpoch, seq }),
-          );
-        },
+        ...createHostFindOperations(serverId, agentId),
         ...createFindViewport({
           getBindings: () => bindings.current,
           getRoot: () => root.current,
@@ -110,6 +94,7 @@ export function ChatFind({
   }, [model, epoch, items, rewindSeq]);
   useEffect(() => () => model.close(), [model]);
   const widget = useChatFindRequests({ model, serverId, agentId, active });
+  useChatFindShortcut({ model, widget, active });
   const fadeStyle = useRef<HTMLStyleElement>(null);
   useLandedMatch({
     model,
@@ -124,21 +109,6 @@ export function ChatFind({
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
-  useEffect(() => {
-    if (!active || !isInteractive) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || hasActiveOverlay() || isImeComposingKeyboardEvent(event))
-        return;
-      if (isFindShortcut(event, findShortcutPlatform())) {
-        event.preventDefault();
-        model.open();
-        widget.current?.focus();
-      }
-    };
-    // React Native TextInput stops bubbling key events, including from the composer.
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [active, isInteractive, model, widget]);
   const close = useCallback(() => {
     model.close();
     viewportRef.current?.focus?.();

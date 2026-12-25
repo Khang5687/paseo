@@ -610,6 +610,29 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Cmd+Shift+2",
     when: { mac: true, desktop: true, commandCenter: false },
   },
+  // --- Find in the open chat ---
+  // Terminals and browser panes have their own Find on this key. On a Mac Ctrl+F stays the text
+  // caret's.
+  {
+    id: "agent-find-cmd-f-mac",
+    actionId: "paseo/agent.find",
+    combo: "Cmd+F",
+    when: {
+      mac: true,
+      commandCenter: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
+  },
+  {
+    id: "agent-find-ctrl-f-non-mac",
+    actionId: "paseo/agent.find",
+    combo: "Ctrl+F",
+    when: {
+      mac: false,
+      commandCenter: false,
+      focusScope: ["message-input", "editable", "other"],
+    },
+  },
   // --- Message input ---
   {
     id: "message-input-focus-cmd-l-mac",

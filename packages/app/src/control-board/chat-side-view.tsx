@@ -13,6 +13,8 @@ import { useTranslation } from "react-i18next";
 import { SafeAreaInsetsContext, type EdgeInsets } from "react-native-safe-area-context";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { EmbeddedComposer } from "@/agent-embed";
+import { useEmbedSurfaceActive } from "@/agent-embed/focus";
+import { useChatFindShortcutOutsideShell } from "@/agent-stream/chat-find/shortcut-outside-shell";
 import { PictureStage, useAndroidBack } from "@/components/picture-stage";
 import { KeyboardStillRegion } from "@/keyboard/shift";
 import { MarkUpHost } from "@/markup/host";
@@ -150,6 +152,8 @@ export function BoardConversation({
   timelineOnly?: boolean;
 }): ReactElement {
   const { serverId, workspaceId, agentId } = target;
+  // A file opened over the chat has its own find.
+  useChatFindShortcutOutsideShell(useEmbedSurfaceActive() && details.detail === null);
   return (
     <View style={styles.conversation}>
       <SafeAreaInsetsContext.Provider value={NO_INSETS}>

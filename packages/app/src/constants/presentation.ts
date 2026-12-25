@@ -14,6 +14,8 @@ export interface PresentationCapabilities {
   opensSupportingViewsInWorkspace: boolean;
   /** Wide workspaces split panes and drag tabs between them. */
   supportsDesktopPaneSplits: boolean;
+  /** A tap on a header's title can run an action. Off on GPUI, where the title drags the window. */
+  supportsHeaderTitleAction: boolean;
   /** Initial UI font size (pt) when no user preference is saved. */
   initialUiBaseFontSize: number;
   /** Initial chat content font size (pt) when no user preference is saved. */
@@ -35,6 +37,7 @@ export function resolvePresentationCapabilities(input: {
     showsSidebarServiceStatus: !input.isNative,
     opensSupportingViewsInWorkspace: !input.isNative,
     supportsDesktopPaneSplits: input.isWeb,
+    supportsHeaderTitleAction: true,
     initialUiBaseFontSize: input.isNative ? 15 : FONT_SIZE.base,
     initialContentFontSize: input.isNative ? 16 : FONT_SIZE.content,
     usesMobileContentFontMigration: input.isNative,
@@ -50,6 +53,7 @@ export const usesDesktopPopoverSpacing = CAPABILITIES.usesDesktopPopoverSpacing;
 export const showsSidebarServiceStatus = CAPABILITIES.showsSidebarServiceStatus;
 export const opensSupportingViewsInWorkspace = CAPABILITIES.opensSupportingViewsInWorkspace;
 export const supportsDesktopPaneSplits = CAPABILITIES.supportsDesktopPaneSplits;
+export const supportsHeaderTitleAction = CAPABILITIES.supportsHeaderTitleAction;
 export const initialUiBaseFontSize = CAPABILITIES.initialUiBaseFontSize;
 export const initialContentFontSize = CAPABILITIES.initialContentFontSize;
 export const usesMobileContentFontMigration = CAPABILITIES.usesMobileContentFontMigration;
