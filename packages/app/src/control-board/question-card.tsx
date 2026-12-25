@@ -463,7 +463,11 @@ function FoldedCard({
         >
           {question.title}
         </Text>
-        <Text style={styles.foldedAnswer} numberOfLines={1}>
+        <Text
+          style={[styles.foldedAnswer, isCompact ? styles.foldedAnswerCompact : null]}
+          // One line on a phone holds only "Agent's pick:", not the pick.
+          numberOfLines={isCompact ? 3 : 1}
+        >
           {answerText}
         </Text>
       </View>
@@ -649,6 +653,10 @@ const styles = StyleSheet.create((theme) => ({
   foldedTitleCompact: {
     maxWidth: "100%",
     fontSize: 15,
+  },
+  foldedAnswerCompact: {
+    flexGrow: 0,
+    flexBasis: "auto",
   },
   foldedAnswer: {
     flex: 1,
