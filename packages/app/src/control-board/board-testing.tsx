@@ -10,7 +10,7 @@ import { makeMutable } from "react-native-reanimated";
 import { page } from "vitest/browser";
 import { constantFrom, oneof, string, type Arbitrary } from "fast-check";
 import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
-import { applyAppearance } from "@/appearance/apply";
+import { applyAppearance, resolveDotColorTokens } from "@/appearance/apply";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -28,6 +28,7 @@ import {
   type DaemonServerInfo,
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
+import type { DotColorName } from "@/styles/theme";
 import { createConnectedHostClient } from "@/test/connected-host";
 import { seedSessionHostClient, seedSessionWorkspaces } from "@/test/seed-session";
 import type { PendingPermission } from "@/types/shared";
@@ -198,8 +199,8 @@ export interface MountedBoard {
   resize: (window: { width: number; height: number }) => Promise<void>;
   /** Settings > Appearance > Interface size, 10 to 21; the board opens anew with it. */
   setTextSize: (size: number) => Promise<void>;
-  /** The colour of what asks him, one of the dot colours; the board opens anew with it. */
-  setAskingColor: (color: string) => Promise<void>;
+  /** The Asks you colour of Settings, as a light or a dark theme has it; the board opens anew. */
+  setAskingColor: (color: DotColorName, scheme: "light" | "dark") => Promise<void>;
   unmount: () => void;
 }
 
@@ -350,11 +351,16 @@ export async function mountBoard({
       applyLook({ uiBaseFontSize: size });
       await openAnew();
     },
-    setAskingColor: async (signature) => {
-      UnistylesRuntime.updateTheme("light", (theme) => ({
-        ...theme,
-        colors: { ...theme.colors, signature },
-      }));
+    setAskingColor: async (asksYou, scheme) => {
+      const dotColors = { ...DEFAULT_APP_SETTINGS.dotColors, asksYou };
+      UnistylesRuntime.updateTheme("light", (theme) =>
+        theme.colorScheme === "light"
+          ? {
+              ...theme,
+              colors: { ...theme.colors, ...resolveDotColorTokens(dotColors, scheme) },
+            }
+          : theme,
+      );
       await openAnew();
     },
     unmount: mounted.unmount,

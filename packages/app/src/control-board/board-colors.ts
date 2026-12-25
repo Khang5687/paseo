@@ -7,7 +7,6 @@ export const BOARD = {
   text: "#ececf1",
   muted: "#8d8d97",
   engraved: "#80818c",
-  askInk: "#170d33",
   green: "#34d399",
   greenText: "#a7f3d0",
   amber: "#fbbf24",

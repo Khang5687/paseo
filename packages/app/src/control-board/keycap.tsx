@@ -16,7 +16,6 @@ import * as Haptics from "expo-haptics";
 import Svg, { Circle, Defs, Line, Pattern, Rect } from "react-native-svg";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
-import { readableInk } from "@/utils/color";
 import { BOARD } from "./board-colors";
 import { boardKeyPress } from "./feedback";
 import { Lamp } from "./parts";
@@ -333,8 +332,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.keyInk,
   },
   legendLit: {
-    // Dark violet on his asking colour; darker still where that one is too deep for it.
-    color: readableInk(theme.colors.signature, BOARD.askInk, "#000000", 4.5),
+    color: theme.colors.signatureInk,
   },
   legendQuiet: {
     color: BOARD.keyInkQuiet,

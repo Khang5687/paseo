@@ -14,7 +14,7 @@ import {
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { saveQuestionAnswer } from "@/questions/answer-store";
-import { DOT_COLOR_SWATCHES } from "@/styles/theme";
+import { DOT_COLOR_NAMES, DOT_COLOR_SWATCHES, type DotColorName } from "@/styles/theme";
 import {
   agentOf,
   anyWords,
@@ -197,15 +197,18 @@ it(
   LIMIT,
 );
 
-const ASKING_COLORS = Object.values(DOT_COLOR_SWATCHES).flatMap(({ light, dark }) => [light, dark]);
-
-async function checkLitLetters(color: string, title: string): Promise<void> {
+async function checkLitLetters(
+  name: DotColorName,
+  scheme: "light" | "dark",
+  title: string,
+): Promise<void> {
   clearBoard();
   await board.resize({ width: 390, height: 844 });
-  await board.setAskingColor(color);
+  await board.setAskingColor(name, scheme);
   showChats([asking("asks-0", title)]);
   const words = wordsOf(await find("board-question-Q1-pick"));
   expect(words).not.toHaveLength(0);
+  const color = DOT_COLOR_SWATCHES[name][scheme];
   const lit = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)).join(", ");
   for (const part of words) {
     expect(backOf(part)).toBe(`rgb(${lit})`);
@@ -217,17 +220,22 @@ it(
   "rule: the letters on a lit key read on every colour he can give what asks him",
   async () => {
     await assertProperty(
-      asyncProperty(constantFrom(...ASKING_COLORS), anyWords(), checkLitLetters),
+      asyncProperty(
+        constantFrom(...DOT_COLOR_NAMES),
+        constantFrom<"light" | "dark">("light", "dark"),
+        anyWords(),
+        checkLitLetters,
+      ),
       RUNS,
     );
-    await board.setAskingColor(DOT_COLOR_SWATCHES.purple.light);
+    await board.setAskingColor("purple", "light");
   },
   LIMIT,
 );
 
 it("darkens the letters on a pink key", async () => {
-  await checkLitLetters(DOT_COLOR_SWATCHES.pink.light, "Lock screen");
-  await board.setAskingColor(DOT_COLOR_SWATCHES.purple.light);
+  await checkLitLetters("pink", "light", "Lock screen");
+  await board.setAskingColor("purple", "light");
 });
 
 async function checkNextChatStays(
