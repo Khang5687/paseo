@@ -7,7 +7,7 @@ import {
   installDaemonWebSocketGate,
   type DaemonWebSocketGate,
 } from "../support/helpers/daemon-websocket-gate";
-import { pressNewTabShortcut } from "../support/helpers/launcher";
+import { pressDirectNewTabShortcut } from "../support/helpers/launcher";
 import {
   openAgentChat,
   openAgentRoute,
@@ -59,8 +59,8 @@ test.describe("Reading an archived chat", () => {
       await test.step("keys find words and act on nothing", async () => {
         await page.keyboard.press("Enter");
         await page.keyboard.press("Escape");
-        // The new-tab key: what it opened would be there once the workspace is back.
-        await pressNewTabShortcut(page);
+        // The new-agent key: what it opened would be there once the workspace is back.
+        await pressDirectNewTabShortcut(page, "a");
         await page.keyboard.press("ControlOrMeta+f");
         const find = page.getByRole("textbox", { name: "Find in this chat", exact: true });
         await find.fill("libredesk");
@@ -99,7 +99,7 @@ test.describe("Reading an archived chat", () => {
         await expect(page.getByTestId("archived-chat")).toHaveCount(0);
         await expect(message(page, LAST)).toBeAttached();
         await waitForWorkspaceTabsVisible(page);
-        await expect(page.getByRole("tab", { name: "New tab" })).toHaveCount(0);
+        await expect(page.locator('[data-testid^="workspace-tab-draft"]')).toHaveCount(0);
       });
     } finally {
       await archived.cleanup();
