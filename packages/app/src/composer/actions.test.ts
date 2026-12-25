@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  nat,
+  record,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import {
@@ -58,6 +67,7 @@ import {
   type ComposerCancelClient,
   type ComposerSendClient,
 } from "./actions";
+import { findMessageDelivery, type DeliveryCheckClient } from "@/composer/submission/delivery";
 
 const imageMetadata: AttachmentMetadata = {
   id: "img-1",
@@ -334,6 +344,81 @@ const passthroughUploadImages = async (
     path: `/home/user/.paseo/uploads/upload_${image.id}/${image.fileName ?? `${image.id}.png`}`,
     role: "image",
   }));
+
+/** What a host does with a message, and how much of the chat follows it by the time it is asked. */
+const lostSends = record({
+  how: constantFrom("ran it", "queued it", "never got it"),
+  earlier: nat(12),
+  later: nat(12),
+  pageSize: integer({ min: 1, max: 6 }),
+  whileWorking: boolean(),
+});
+
+it("rule: a message whose answer was lost comes back to him only when the host never got it", async () => {
+  let runs = 0;
+  await assertProperty(
+    asyncProperty(lostSends, async ({ how, earlier, later, pageSize, whileWorking }) => {
+      runs += 1;
+      const agentId = `agent-${runs}`;
+      const history: string[] = Array.from({ length: earlier }, (_, index) => `before-${index}`);
+      const queued = new Set<string>();
+      const host: DeliveryCheckClient = {
+        queueHolds: async (_agentId, messageId) => queued.has(messageId),
+        fetchAgentTimeline: async (_agentId, options) => {
+          const from = options.cursor?.seq ?? 0;
+          const rows = history.slice(from, from + pageSize);
+          const end = from + rows.length;
+          return {
+            entries: rows.map((messageId, index) => ({
+              provider: "claude",
+              item: { type: "user_message", text: messageId, messageId },
+              timestamp: "2026-12-12T00:00:00.000Z",
+              seqStart: from + index + 1,
+              seqEnd: from + index + 1,
+              sourceSeqRanges: [],
+              collapsed: [],
+            })),
+            hasNewer: end < history.length,
+            endCursor: { epoch: "e1", seq: end },
+          };
+        },
+      };
+      const client = createFakeSendClient({
+        rejection: Object.assign(new Error("Transport closed"), { outcome: "unknown" as const }),
+        beforeRejection: ({ options }) => {
+          if (how === "ran it") history.push(options.messageId!);
+          if (how === "queued it") queued.add(options.messageId!);
+          for (let index = 0; index < later; index += 1) history.push(`after-${index}`);
+        },
+      });
+      const message = {
+        client,
+        agentId,
+        text: "Fix the login",
+        attachments: [],
+        checkDelivery: (clientMessageId: string) =>
+          findMessageDelivery(host, {
+            agentId,
+            clientMessageId,
+            since: { epoch: "e1", seq: earlier },
+          }),
+      };
+      const sent = whileWorking
+        ? enqueueComposerAgentMessage(message)
+        : dispatchComposerAgentMessage({
+            ...message,
+            uploadImages: passthroughUploadImages,
+            submission: createFakeStream(),
+          });
+      const outcome = await sent.then(
+        () => "sent",
+        () => "comes back",
+      );
+      expect(outcome).toBe(how === "never got it" ? "comes back" : "sent");
+      expect(client.calls).toHaveLength(1);
+    }),
+  );
+});
 
 describe("cancelComposerAgent", () => {
   function baseInput(): {

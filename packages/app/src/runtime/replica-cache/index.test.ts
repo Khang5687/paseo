@@ -5,13 +5,14 @@ import {
   boolean,
   constant,
   constantFrom,
+  integer,
   nat,
   oneof,
   option,
   record,
   string,
 } from "fast-check";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
 import {
   normalizeProjectDescriptor,
@@ -360,6 +361,49 @@ async function expectLegacyWorkspaceRefresh({
   expect(refreshed.workspaces.get("workspace-1")?.background).toBe(true);
   expect(refreshed.checkpoint).toEqual(baseline.checkpoint);
 }
+
+const CHATS = ["chat-a", "chat-b", "chat-c", "chat-d", "chat-e"];
+
+function longChat(agentId: string) {
+  return { ...timeline("x".repeat(1_000)), agentId };
+}
+
+it("rule: when the device's copy is full, the sidebar and the chats he opened last stay", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  onTestFinished(() => void vi.useRealTimers());
+  await assertProperty(
+    asyncProperty(
+      array(nat(CHATS.length - 1), { minLength: 1, maxLength: 9 }),
+      integer({ min: 1, max: 4 }),
+      async (opened, room) => {
+        const storage = new MemoryStorage();
+        const first = createCache(storage);
+        commitDirectory(first, SERVER_ID, directory());
+        await first.flush();
+        const sidebarBytes = storedBytes(storage);
+        first.commitTimeline(SERVER_ID, "chat-z", longChat("chat-z"));
+        await first.flush();
+        const chatBytes = storedBytes(storage) - sidebarBytes;
+
+        // Room for the sidebar and `room` chats, and not quite one more.
+        const cache = createCache(storage, sidebarBytes + room * chatBytes + 200);
+        for (const [day, pick] of opened.entries()) {
+          vi.setSystemTime(Date.UTC(2026, 10, day + 1));
+          cache.commitTimeline(SERVER_ID, CHATS[pick]!, longChat(CHATS[pick]!));
+          await cache.flush();
+        }
+
+        const lastFirst = [...new Set(opened.toReversed())].map((pick) => CHATS[pick]!);
+        const reopened = createCache(storage);
+        expect((await reopened.readDirectory(SERVER_ID)).agents.has("agent-1")).toBe(true);
+        for (const [place, chat] of lastFirst.entries()) {
+          const kept = await reopened.readTimeline(SERVER_ID, chat);
+          expect(kept !== undefined).toBe(place < room);
+        }
+      },
+    ),
+  );
+});
 
 describe("ReplicaCache", () => {
   function turnItems(turnId: string, fromSeq: number, count: number): StreamItem[] {
