@@ -674,12 +674,81 @@ it("asks a fast host two questions at a time, and only the newest one after that
   });
   model.updateHistory("epoch", [], null);
   model.open();
-  for (const query of ["t", "ta", "tar", "targ"]) model.setQuery(query);
+  for (const query of ["tar", "targ", "targe", "target"]) model.setQuery(query);
   await vi.advanceTimersByTimeAsync(0);
-  expect(asked).toEqual(["", "t"]);
+  expect(asked).toEqual(["", "tar"]);
   answers[0]!(response([]));
   await vi.advanceTimersByTimeAsync(0);
-  expect(asked).toEqual(["", "t", "targ"]);
+  expect(asked).toEqual(["", "tar", "target"]);
+});
+
+/** Row 5 is loaded. `asked` holds every question but the empty one. */
+function askedOf(anyAccent = true) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked: string[] = [];
+  const model = createModel({
+    anyAccent: () => anyAccent,
+    async search({ text }) {
+      if (text) asked.push(text);
+      return response(inReplies(1, 5));
+    },
+    async load() {
+      model.updateHistory("epoch", [message(1), message(5)], null);
+    },
+  });
+  model.updateHistory("epoch", [message(5)], null);
+  model.open();
+  return { model, asked };
+}
+
+it("shows a loaded match of two letters at once and asks the host after a short rest", async () => {
+  const { model, asked } = askedOf();
+  model.setQuery("ta");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: "row-5" });
+  await vi.advanceTimersByTimeAsync(149);
+  expect(asked).toEqual([]);
+  expect(model.getSnapshot()).toMatchObject({ count: 1, complete: false });
+  await vi.advanceTimersByTimeAsync(1);
+  expect(asked).toEqual(["ta"]);
+  expect(model.getSnapshot()).toMatchObject({ count: 2, complete: true });
+});
+
+it("asks only from the third letter on when they are typed quickly", async () => {
+  const { model, asked } = askedOf();
+  for (const query of ["t", "ta", "tar", "targ"]) {
+    model.setQuery(query);
+    await vi.advanceTimersByTimeAsync(80);
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual(["tar", "targ"]);
+});
+
+it.each([
+  ["next", true],
+  ["previous", true],
+  ["next", false],
+] as const)("asks at once on %s, and only once (fast host: %s)", async (press, isFast) => {
+  const { model, asked } = askedOf(isFast);
+  model.setQuery("ta");
+  await vi.advanceTimersByTimeAsync(20);
+  model[press]();
+  expect(asked).toEqual(["ta"]);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual(["ta"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: "row-1" });
+});
+
+it("does not ask for letters that were cleared or left during the rest", async () => {
+  const { model, asked } = askedOf();
+  model.setQuery("ta");
+  model.setQuery("");
+  model.next();
+  model.setQuery("ta");
+  model.close();
+  model.next();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual([]);
 });
 
 it("asks an older host one question at a time, and only the newest one after that", async () => {
