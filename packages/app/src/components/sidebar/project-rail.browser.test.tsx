@@ -52,7 +52,8 @@ function makeWorkspace(projectId: string): WorkspaceDescriptor {
 /** Where he picks a project: the rail beside the chats, or the row of chips on a phone. */
 const PICKER = {
   rail: {
-    size: [1180, 820],
+    width: 1180,
+    height: 820,
     testID: "sidebar-project-rail",
     show: () => (
       <SidebarProjectRailLayout>
@@ -61,7 +62,8 @@ const PICKER = {
     ),
   },
   chips: {
-    size: [390, 844],
+    width: 390,
+    height: 844,
     testID: "sidebar-project-chip",
     show: () => <SidebarProjectChipRow />,
   },
@@ -70,8 +72,8 @@ type Picker = keyof typeof PICKER;
 
 /** The buttons that carry the mark of where he is. */
 async function openPicker(picker: Picker, pathname: string) {
-  const { size, testID, show } = PICKER[picker];
-  await page.viewport(...size);
+  const { width, height, testID, show } = PICKER[picker];
+  await page.viewport(width, height);
   route.pathname = pathname;
   seedHosts([
     {
