@@ -1650,9 +1650,10 @@ const aboveChats = array(
     drafts: boolean(),
     queue: constantFrom(0, 0, 1, 3),
   }),
-  { minLength: 1, maxLength: 3 },
+  { minLength: 0, maxLength: 3 },
 );
 const NOTHING_ABOVE: Above = { question: false, tasks: false, drafts: false, queue: 0 };
+const ONLY_DRAFTS: Above = { ...NOTHING_ABOVE, drafts: true };
 
 test("rule: a chat he opens is painted once, with its end in its final place", async () => {
   const host = lateHost();
@@ -1666,7 +1667,7 @@ test("rule: a chat he opens is painted once, with its end in its final place", a
   await assertProperty(
     asyncProperty(
       aboveChats,
-      array(record({ index: nat({ max: 3 }), isHostKnown: boolean() }), {
+      array(record({ index: nat({ max: 4 }), isHostKnown: boolean() }), {
         minLength: 1,
         maxLength: 4,
       }),
@@ -1675,7 +1676,7 @@ test("rule: a chat he opens is painted once, with its end in its final place", a
         runs += 1;
         await page.viewport(width, 844);
         container.style.width = `${width}px`;
-        const opened = [NOTHING_ABOVE, ...chats].map((above, index) => {
+        const opened = [NOTHING_ABOVE, ONLY_DRAFTS, ...chats].map((above, index) => {
           const chat = testWorkspace(`still${runs}-${index}-${A.agentId}`);
           host.above.set(chat.agentId, above);
           seedChat(chat, above);
@@ -1716,7 +1717,7 @@ test.each([390, 1180])(
     await connect(host.answers, host.features);
     await page.viewport(width, 844);
     container.style.width = `${width}px`;
-    host.above.set(A.agentId, { ...NOTHING_ABOVE, drafts: true });
+    host.above.set(A.agentId, ONLY_DRAFTS);
     seedChat(A, NOTHING_ABOVE);
     const ends = await filmOpening(A, host.answer);
     expect(new Set(ends).size).toBe(1);
