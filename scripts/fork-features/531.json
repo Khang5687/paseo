@@ -1,5 +1,5 @@
 {
   "pr": 531,
   "title": "feat(scripts): check types and lint right after each edit",
-  "tests": ["scripts/fork-typecheck.test.mjs"]
+  "tests": ["scripts/fork-after-edit.test.mjs", "scripts/fork-typecheck.test.mjs"]
 }

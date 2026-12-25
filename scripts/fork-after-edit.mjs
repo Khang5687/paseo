@@ -5,14 +5,16 @@
 //
 //   node scripts/fork-after-edit.mjs   in the checkout; the extension does not wait for it
 //
-// One process per checkout runs the type check and the linter at the lowest priority. An edit while
-// they run starts them again; what a big type check already did is kept. The agent's own type check
-// stops this one and goes on where it is. It never starts a first check of a whole package.
+// One process on the whole machine runs the type check and the linter, at the lowest priority. An
+// edit in the same checkout starts them again; what a big type check already did is kept. An edit in
+// another checkout is left to the agent's own check. That check stops this one and goes on where it
+// is. This one never starts a first check of a whole package.
 //
 // `touch ~/.paseo-fork-build/after-edit-off` turns it off.
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
   statSync,
@@ -25,47 +27,100 @@ import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { isMainModule } from "./is-main-module.mjs";
 
-const OFF = path.join(os.homedir(), ".paseo-fork-build/after-edit-off");
+const HOME = path.join(os.homedir(), ".paseo-fork-build");
+const OFF = path.join(HOME, "after-edit-off");
+/** `<pid> <checkout>` of the process that checks. */
+const LOCK = path.join(HOME, "after-edit.lock");
 const LINTED = /\.(jsx?|tsx?)$/;
 // Agents send several edits at once.
 const QUIET_MS = 300;
-// A type that everything uses takes 1.6 GB.
-const FREE_GB = 4;
+// What `heavy`, the Omen's queue for big jobs, asks for. A type that everything uses takes 1.6 GB.
+const FREE_KB = 6 * 1024 ** 2;
 
-const lockIn = (root) => path.join(root, ".dev/after-edit.lock");
 /** Its time is the time of the last edit. */
 const editIn = (root) => path.join(root, ".dev/after-edit");
+const editedAt = (root) => statSync(editIn(root)).mtimeMs;
 
-/** The process that checks `root` now, or 0. */
-function runningIn(root) {
+/** The process that checks now and its checkout, or null. */
+function running() {
+  let holder;
   try {
-    const pid = Number(readFileSync(lockIn(root), "utf8"));
-    const { stdout } = spawnSync("ps", ["-p", String(pid), "-o", "args="], { encoding: "utf8" });
-    return stdout.includes("fork-after-edit") ? pid : 0;
+    holder = /^(\d+) (.+)$/s.exec(readFileSync(LOCK, "utf8"));
   } catch {
-    return 0;
+    return null;
+  }
+  if (!holder) return null;
+  const { stdout } = spawnSync("ps", ["-p", holder[1], "-o", "args="], { encoding: "utf8" });
+  if (!stdout.includes("fork-after-edit.mjs")) return null;
+  return { pid: Number(holder[1]), root: holder[2] };
+}
+
+/** `process.kill` for a process that may have ended by itself. */
+function end(pid) {
+  try {
+    process.kill(pid, "SIGTERM");
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
   }
 }
 
 /** Ends the type check in `root` that nobody waits for. */
 export function stopAfterEdit(root) {
-  const pid = existsSync(lockIn(root)) ? runningIn(root) : 0;
-  if (pid > 0) process.kill(pid, "SIGTERM");
+  const worker = running();
+  if (worker?.root === root) end(worker.pid);
 }
 
 /** False when another process has the lock. */
 function takeLock(root) {
-  const lock = lockIn(root);
+  const mine = `${LOCK}.${process.pid}`;
+  // Linked, so that nobody reads a lock without its holder.
+  writeFileSync(mine, `${process.pid} ${root}`);
   try {
-    writeFileSync(lock, String(process.pid), { flag: "wx" });
+    linkSync(mine, LOCK);
     return true;
+  } catch (error) {
+    if (error.code !== "EEXIST") throw error;
+  } finally {
+    unlinkSync(mine);
+  }
+  if (running()) return false;
+  // Its process is gone.
+  try {
+    unlinkSync(LOCK);
+  } catch {}
+  return takeLock(root);
+}
+
+/** The memory a new process can get, in KB. */
+function freeMemory() {
+  try {
+    const info = readFileSync(process.env.HEAVY_MEMINFO ?? "/proc/meminfo", "utf8");
+    return Number(/^MemAvailable:\s+(\d+) kB$/m.exec(info)[1]);
   } catch {
-    if (runningIn(root)) return false;
-    // Its process is gone. If two find that out at once, one of them gets the next one.
-    unlinkSync(lock);
-    return takeLock(root);
+    return os.freemem() / 1024;
   }
 }
+
+/** What all agents together may still take before they are slowed down, in KB. */
+function agentsRoom() {
+  let group = process.env.AGENT_ROOM_CG;
+  if (!group) {
+    const args = ["--user", "show", "-p", "ControlGroup", "--value", "agent.slice"];
+    const slice = spawnSync("systemctl", args, { encoding: "utf8" }).stdout?.trim();
+    if (!slice) return Infinity;
+    group = path.join("/sys/fs/cgroup", slice);
+  }
+  try {
+    const read = (name) => readFileSync(path.join(group, name), "utf8").trim();
+    const high = read("memory.high");
+    const limit = high === "max" ? read("memory.max") : high;
+    return limit === "max" ? Infinity : (Number(limit) - Number(read("memory.current"))) / 1024;
+  } catch {
+    return Infinity;
+  }
+}
+
+const hasRoom = () => freeMemory() >= FREE_KB && agentsRoom() >= FREE_KB;
 
 /** The files a commit would lint. */
 function changedFiles(root) {
@@ -93,53 +148,52 @@ function start(root, script, args) {
   const job = { isDone: false };
   job.ended = new Promise((resolve) => child.on("close", resolve)).then(() => (job.isDone = true));
   job.stop = () => {
-    if (!job.isDone) process.kill(-child.pid, "SIGTERM");
+    if (!job.isDone) end(-child.pid);
   };
   return job;
 }
 
 async function checkUntilQuiet(root) {
-  const editedAt = () => statSync(editIn(root)).mtimeMs;
   const unwanted = new AbortController();
   let typecheck;
-  let checked = 0;
   process.on("SIGTERM", () => {
     unwanted.abort();
     typecheck?.stop();
   });
-  while (checked !== editedAt() && !unwanted.signal.aborted) {
-    while (Date.now() - editedAt() < QUIET_MS) await sleep(50);
-    checked = editedAt();
-    const files = changedFiles(root);
-    const lint = files.length > 0 ? start(root, "fork-lint.mjs", files) : null;
-    typecheck = start(root, "fork-typecheck.mjs", ["--light"]);
-    const jobs = lint ? [typecheck, lint] : [typecheck];
-    const ended = Promise.all(jobs.map((job) => job.ended));
-    while (jobs.some((job) => !job.isDone) && checked === editedAt()) {
-      await Promise.race([ended, sleep(100)]);
+  const isQuiet = () => Date.now() - editedAt(root) >= QUIET_MS;
+  for (let checked = 0; checked !== editedAt(root); ) {
+    if (!takeLock(root)) return;
+    try {
+      while (!unwanted.signal.aborted && !isQuiet()) await sleep(50);
+      if (unwanted.signal.aborted || !hasRoom()) return;
+      checked = editedAt(root);
+      const files = changedFiles(root);
+      typecheck = start(root, "fork-typecheck.mjs", ["--light"]);
+      const jobs = [typecheck];
+      if (files.length > 0) jobs.push(start(root, "fork-lint.mjs", files));
+      const ended = Promise.all(jobs.map((job) => job.ended));
+      while (jobs.some((job) => !job.isDone) && checked === editedAt(root)) {
+        await Promise.race([ended, sleep(100)]);
+      }
+      for (const job of jobs) job.stop();
+      await ended;
+    } finally {
+      unlinkSync(LOCK);
     }
-    typecheck.stop();
-    if (!unwanted.signal.aborted) lint?.stop();
-    await ended;
   }
-  return checked;
 }
 
 async function main() {
   const root = process.cwd();
   if (existsSync(OFF) || !existsSync(path.join(root, "node_modules"))) return;
+  mkdirSync(HOME, { recursive: true });
   mkdirSync(path.join(root, ".dev"), { recursive: true });
   const now = new Date();
   if (existsSync(editIn(root))) utimesSync(editIn(root), now, now);
   else writeFileSync(editIn(root), "");
-  if (os.freemem() < FREE_GB * 1024 ** 3) return;
 
   os.setPriority(os.constants.priority.PRIORITY_LOW);
-  for (let checked = 0; checked !== statSync(editIn(root)).mtimeMs; ) {
-    if (!takeLock(root)) return;
-    checked = await checkUntilQuiet(root);
-    unlinkSync(lockIn(root));
-  }
+  await checkUntilQuiet(root);
 }
 
 if (isMainModule(import.meta.url)) await main();

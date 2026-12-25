@@ -755,7 +755,7 @@ It checks the files your change can reach and nothing else, so run it after ever
 - `npm run typecheck -- --light` fails instead of starting a big first check. Use it where memory is short.
 - `npm run lint -- <files>` remembers the files that passed until something in the checkout changes. Run typecheck and lint before you commit, and the hook has nothing left to do.
 
-In an Oh My Pi chat that works in this repo, both start by themselves after each edit, at the lowest priority (`.omp/extensions/after-edit.ts`), so your own run finds them done or goes on where they are. They stay quiet with less than 4 GB of free memory. `touch ~/.paseo-fork-build/after-edit-off` turns them off.
+In an Oh My Pi chat that works in this repo, both start by themselves after each edit, at the lowest priority (`.omp/extensions/after-edit.ts`), so your own run finds them done or goes on where they are. One checkout at a time on the whole machine, and only when 6 GB are free, on the machine and under `agent.slice`; otherwise your own run does the work. `touch ~/.paseo-fork-build/after-edit-off` turns them off.
 
 The saved state is in `packages/*/.dev/typecheck`. The first check in a worktree starts from a copy of the closest worktree's state. If you think an answer is wrong, compare it with `typecheck:full` and report the edit that showed it; `--force` hides the evidence.
 

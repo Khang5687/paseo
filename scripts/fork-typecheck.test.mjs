@@ -602,17 +602,25 @@ test("an edit during a check, undone after it, leaves no wrong answer", async (t
 test("after an edit everything is checked, so the check the agent runs has nothing to do", async (t) => {
   const { root, write, check, env } = createRepo(t);
   assert.equal(check().ok, true);
-  const lock = path.join(root, ".dev/after-edit.lock");
+  env.HOME = mkdtempSync(path.join(os.tmpdir(), "fork-typecheck-home-"));
+  t.after(() => rmSync(env.HOME, { recursive: true, force: true }));
+  // Enough memory, whatever this machine has.
+  env.HEAVY_MEMINFO = path.join(env.HOME, "meminfo");
+  env.AGENT_ROOM_CG = env.HOME;
+  writeFileSync(env.HEAVY_MEMINFO, "MemAvailable: 8000000 kB\n");
+  const lock = path.join(env.HOME, ".paseo-fork-build/after-edit.lock");
   const edited = () =>
     spawn(process.execPath, [path.join(scripts, "fork-after-edit.mjs")], {
       cwd: root,
-      env: { ...env, HOME: root },
+      env,
       stdio: "ignore",
     });
   write("packages/app/src/other.ts", "export const other = 2;\n");
   const worker = edited();
-  while (!existsSync(lock) && worker.exitCode === null) await sleep(20);
-  if (worker.exitCode !== null) return t.skip("not enough free memory");
+  while (!existsSync(lock)) {
+    assert.equal(worker.exitCode, null, "it ended without a check");
+    await sleep(20);
+  }
   write("packages/app/src/other.ts", "export const other = 3;\n");
   await once(edited(), "exit");
   await once(worker, "exit");
