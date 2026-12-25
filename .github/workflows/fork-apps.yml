@@ -57,18 +57,18 @@ jobs:
       WHOLE: ${{ matrix.app == 'modules' || matrix.app == 'apk' }}
       ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
 
       - name: Node, as the check has it
         if: env.WHOLE == 'false'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
       - name: Node, as the build host has it
         if: env.WHOLE == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .tool-versions
 
@@ -85,7 +85,7 @@ jobs:
       - name: Restore node_modules
         id: modules
         if: env.WHOLE == 'false'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules
@@ -93,7 +93,7 @@ jobs:
           key: fork-check-modules-${{ steps.keys.outputs.install }}
       - name: Restore built packages
         if: steps.modules.outputs.cache-hit == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: |
             node_modules/.fork-packages-stamp
@@ -108,7 +108,7 @@ jobs:
       # The first build of a day saves the next copy, and so does the first with other transformers.
       - name: Metro cache
         if: matrix.app != 'modules'
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ~/.cache/paseo-fork-metro
           key: ${{ steps.keys.outputs.metro }}-${{ steps.keys.outputs.day }}
@@ -151,14 +151,14 @@ jobs:
 
       # First the difference: who sees only the whole app knows there is no difference. Its name and
       # the whole's are the ones fork-artifacts.mjs waits for. Both are packed already.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.app }}-from-${{ fromJSON(inputs.bases)[matrix.app] }}
           path: ${{ runner.temp }}/out/delta
           if-no-files-found: ignore
           compression-level: 0
           retention-days: 3
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.app }}
           path: ${{ runner.temp }}/out/whole
@@ -174,7 +174,7 @@ jobs:
           # Not the build folders: with them Gradle runs 64 tasks instead of 1,080, and yet the app is
           # there no sooner. R8 and the checks run either way, and 4.5 GB take longer to fetch.
           node scripts/fork-kept.mjs pack apk-kept ~/.cache/ccache ~/.gradle/{caches,wrapper}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.app == 'apk'
         with:
           name: apk-kept

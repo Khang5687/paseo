@@ -5,6 +5,7 @@ import type { Page } from "@playwright/test";
 import { openSettingsSection } from "../support/helpers/settings";
 import { openFileExplorer } from "../support/helpers/file-explorer";
 import { gotoWorkspace } from "../support/helpers/launcher";
+import { answerSaves, installSaveProbe, readSaveProbe } from "../support/helpers/save-location";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 
 // Settings > Files > "Ask where to save" is on by default. A browser decides where downloads go,
@@ -28,19 +29,6 @@ test("Settings > Files shows Ask where to save on, and a browser says it does no
   await expect(section).toBeInViewport();
   await page.screenshot({ path: test.info().outputPath("save-location-setting.png") });
 });
-
-type SaveReply = { status: "cancelled" } | { status: "saved"; path: string; folderLabel: string };
-interface SaveProbe {
-  saves: Array<{ fileName: string; ask: boolean; bytes: number[] }>;
-  reveals: string[];
-}
-
-function readProbe(page: Page) {
-  return page.evaluate(() => ({
-    saves: JSON.parse(localStorage.getItem("probe:saves") ?? "[]") as SaveProbe["saves"],
-    reveals: JSON.parse(localStorage.getItem("probe:reveals") ?? "[]") as string[],
-  }));
-}
 
 function explorerEntry(page: Page, name: string) {
   return page.getByTestId("file-explorer-tree-scroll").getByText(name, { exact: true }).first();
@@ -68,32 +56,7 @@ test.describe("Download in the desktop app", () => {
   test("asks by default, saves straight to Downloads › Paseo when asking is off", async ({
     page,
   }) => {
-    // The probe lives in localStorage so it survives the reload that opens the workspace.
-    await page.addInitScript(() => {
-      const record = (key: string, entry: unknown) => {
-        const entries = JSON.parse(localStorage.getItem(key) ?? "[]") as unknown[];
-        localStorage.setItem(key, JSON.stringify([...entries, entry]));
-      };
-      (window as unknown as { paseoDesktop: unknown }).paseoDesktop = {
-        platform: "linux",
-        invoke: async () => null,
-        getPendingOpenProject: async () => null,
-        events: { on: async () => () => undefined },
-        files: {
-          save: async (input: { fileName: string; ask: boolean; bytes: Uint8Array }) => {
-            record("probe:saves", {
-              fileName: input.fileName,
-              ask: input.ask,
-              bytes: Array.from(input.bytes),
-            });
-            return JSON.parse(localStorage.getItem("probe:reply") ?? '{"status":"cancelled"}');
-          },
-          reveal: async (target: string) => {
-            record("probe:reveals", target);
-          },
-        },
-      };
-    });
+    await installSaveProbe(page);
     const fileName = "rapport données.bin";
     const source = Buffer.from([0, 1, 2, 127, 128, 255, 10]);
     await writeFile(join(workspace.workspaceDirectory, fileName), source);
@@ -103,7 +66,7 @@ test.describe("Download in the desktop app", () => {
 
     // Asking is on: the shell gets ask=true. The owner backs out of the dialog, so no note.
     await downloadFromExplorer(page, fileName);
-    await expect.poll(async () => (await readProbe(page)).saves.length).toBe(1);
+    await expect.poll(async () => (await readSaveProbe(page)).saves.length).toBe(1);
     await expect(page.getByTestId("download-bar-reveal")).toHaveCount(0);
 
     // Turn asking off in Settings > Files, then download again.
@@ -118,11 +81,11 @@ test.describe("Download in the desktop app", () => {
     ).toBeVisible();
 
     const savedPath = "/home/me/Downloads/Paseo/rapport données.bin";
-    await page.evaluate((reply) => localStorage.setItem("probe:reply", JSON.stringify(reply)), {
+    await answerSaves(page, {
       status: "saved",
       path: savedPath,
       folderLabel: "Downloads › Paseo",
-    } satisfies SaveReply);
+    });
     await gotoWorkspace(page, workspace.workspaceId);
     await openFileExplorer(page);
     await downloadFromExplorer(page, fileName);
@@ -130,8 +93,8 @@ test.describe("Download in the desktop app", () => {
     await expect(page.getByText(`${fileName} · Saved to Downloads › Paseo`)).toBeVisible();
     await page.screenshot({ path: test.info().outputPath("download-saved-note.png") });
     await page.getByTestId("download-bar-reveal").click();
-    await expect.poll(async () => (await readProbe(page)).reveals).toEqual([savedPath]);
-    const { saves } = await readProbe(page);
+    await expect.poll(async () => (await readSaveProbe(page)).reveals).toEqual([savedPath]);
+    const { saves } = await readSaveProbe(page);
     expect(saves.map(({ fileName: name, ask }) => ({ name, ask }))).toEqual([
       { name: fileName, ask: true },
       { name: fileName, ask: false },

@@ -63,14 +63,14 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
           # The diff and log since the published build's commit; trees only, no file contents.
           fetch-depth: 0
           filter: blob:none
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
@@ -101,7 +101,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
           sparse-checkout: scripts
@@ -121,7 +121,7 @@ jobs:
       contents: read
       actions: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
           sparse-checkout: scripts
@@ -142,13 +142,13 @@ jobs:
       contents: write
       actions: read
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
           filter: blob:none
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: "22"
 
@@ -328,7 +328,7 @@ jobs:
           node scripts/fork-kept.mjs pack ios-kept node_modules packages/*/node_modules \
             packages/react-native-enriched-markdown/{ios/vendor,cpp/highlight/vendor/{grammars,tree-sitter,generated-*}} \
             packages/app/ios ~/Library/Caches/{CocoaPods,fork-xcode,fork-derived}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ios-kept
           path: ${{ runner.temp }}/ios-kept.tar.zst
@@ -338,7 +338,7 @@ jobs:
       # Also on a cancel or a timeout, which is when the log matters most.
       - name: Upload the build log
         if: failure() || cancelled()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: xcodebuild-log
           path: ${{ runner.temp }}/xcodebuild.log
