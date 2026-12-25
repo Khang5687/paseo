@@ -308,6 +308,7 @@ export const es: TranslationResources = {
       moveUp: "Subir",
       moveDown: "Bajar",
       reorder: "Arrastra para reordenar",
+      show: "Ver",
       showMore: "Mostrar {{count}} más",
       showLess: "Mostrar menos",
       updateFailed: "No se pudo actualizar la cola",

@@ -307,6 +307,7 @@ export const ko: TranslationResources = {
       moveUp: "위로 이동",
       moveDown: "아래로 이동",
       reorder: "드래그하여 순서 변경",
+      show: "보기",
       showMore: "{{count}}개 더 보기",
       showLess: "간단히 보기",
       updateFailed: "대기열을 업데이트할 수 없습니다",

@@ -307,6 +307,7 @@ export const zhCN: TranslationResources = {
       moveUp: "上移",
       moveDown: "下移",
       reorder: "拖动以重新排序",
+      show: "显示",
       showMore: "再显示 {{count}} 条",
       showLess: "收起",
       updateFailed: "无法更新队列",

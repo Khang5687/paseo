@@ -309,6 +309,7 @@ export const fr: TranslationResources = {
       moveUp: "Monter",
       moveDown: "Descendre",
       reorder: "Faire glisser pour réorganiser",
+      show: "Voir",
       showMore: "Afficher {{count}} de plus",
       showLess: "Afficher moins",
       updateFailed: "Impossible de mettre à jour la file d’attente",

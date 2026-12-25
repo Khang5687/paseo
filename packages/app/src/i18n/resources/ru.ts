@@ -312,6 +312,7 @@ export const ru: TranslationResources = {
       moveUp: "Переместить вверх",
       moveDown: "Переместить вниз",
       reorder: "Перетащите, чтобы изменить порядок",
+      show: "Показать",
       showMore: "Показать ещё {{count}}",
       showLess: "Свернуть",
       updateFailed: "Не удалось обновить очередь",

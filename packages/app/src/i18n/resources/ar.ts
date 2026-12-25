@@ -315,6 +315,7 @@ export const ar: TranslationResources = {
       moveUp: "نقل لأعلى",
       moveDown: "نقل لأسفل",
       reorder: "اسحب لإعادة الترتيب",
+      show: "عرض",
       showMore: "عرض {{count}} أخرى",
       showLess: "عرض أقل",
       updateFailed: "تعذر تحديث قائمة الانتظار",

@@ -308,6 +308,7 @@ export const vi: TranslationResources = {
       moveUp: "Lên trên",
       moveDown: "Xuống dưới",
       reorder: "Kéo để sắp xếp lại",
+      show: "Xem",
       showMore: "Xem thêm {{count}}",
       showLess: "Thu gọn",
       updateFailed: "Không cập nhật được hàng đợi",

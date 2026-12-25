@@ -308,6 +308,7 @@ export const ptBR: TranslationResources = {
       moveUp: "Mover para cima",
       moveDown: "Mover para baixo",
       reorder: "Arraste para reordenar",
+      show: "Mostrar",
       showMore: "Mostrar mais {{count}}",
       showLess: "Mostrar menos",
       updateFailed: "Não foi possível atualizar a fila",

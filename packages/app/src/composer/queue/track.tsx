@@ -269,17 +269,21 @@ export function ComposerQueueTrack({
   const failedToLoad = queue.status === "error";
   if (rowCount === 0 && !failedToLoad) return null;
   const showsHeader = canControl && rowCount > 0;
+  const hiddenCount = rowCount - foldedCount;
+  // The header beside it already says how many there are, and a narrow phone has no room for both.
+  const expandLabel =
+    foldedCount === 0
+      ? t("composer.queue.show")
+      : t("composer.queue.showMore", { count: hiddenCount });
   const expandToggle =
-    foldedCount < rowCount ? (
+    hiddenCount > 0 ? (
       <Button
         variant="ghost"
         size="sm"
         onPress={handleToggleExpanded}
         testID="composer-queue-collapse-toggle"
       >
-        {isExpanded
-          ? t("composer.queue.showLess")
-          : t("composer.queue.showMore", { count: rowCount - foldedCount })}
+        {isExpanded ? t("composer.queue.showLess") : expandLabel}
       </Button>
     ) : null;
   // Folded to its header, the queue is one line, so the toggle sits in it.

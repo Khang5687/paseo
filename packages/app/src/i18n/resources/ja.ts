@@ -308,6 +308,7 @@ export const ja: TranslationResources = {
       moveUp: "上に移動",
       moveDown: "下に移動",
       reorder: "ドラッグして並べ替え",
+      show: "表示",
       showMore: "さらに{{count}}件表示",
       showLess: "表示を減らす",
       updateFailed: "キューを更新できません",

@@ -305,6 +305,7 @@ export const en = {
       moveUp: "Move up",
       moveDown: "Move down",
       reorder: "Drag to reorder",
+      show: "Show",
       showMore: "Show {{count}} more",
       showLess: "Show less",
       updateFailed: "Unable to update queue",
