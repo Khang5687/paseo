@@ -17,7 +17,8 @@ import {
   projectIconPlaceholderLabelFromDisplayName,
 } from "./project-display-name";
 
-const folderName = constantFrom("a", "b", "work", "repo1", "Ảnh cưới");
+// Few names, so folders inside each other and folders that end the same come up often.
+const folderName = constantFrom("a", "repo1", "Ảnh cưới");
 const anyProjects = uniqueArray(
   record({
     host: constantFrom("Omen", "Mac"),
