@@ -1,0 +1,24 @@
+{
+  "pr": 559,
+  "title": "feat(app): find in a chat shows the newest match at once, one tap from the title",
+  "tests": [
+    "packages/app/src/agent-stream/chat-find/model.property.test.ts",
+    "packages/app/src/agent-stream/chat-find/model.test.ts",
+    "packages/app/src/agent-stream/chat-find/native.test.tsx",
+    "packages/app/src/agent-stream/chat-find/ranges.browser.test.ts",
+    "packages/app/src/agent-stream/chat-find/reach.test.tsx",
+    "packages/app/src/agent-stream/chat-find/shortcut.test.tsx",
+    "packages/app/src/agent-stream/chat-find/viewport.browser.test.ts",
+    "packages/app/src/components/markdown/find-mark.browser.test.tsx",
+    "packages/app/src/constants/presentation.test.ts",
+    "packages/app/src/control-board/chat-side-view.browser.test.tsx",
+    "packages/app/src/core-actions/internal/core-bindings.test.ts",
+    "packages/app/src/keyboard/native-shortcuts.test.ts",
+    "packages/app/src/runtime/host-runtime.test.ts",
+    "packages/app/src/screens/workspace/header/workspace-compact-header.browser.test.tsx",
+    "packages/app/src/screens/workspace/header/workspace-header-bar.browser.test.tsx",
+    "packages/app/src/timeline/replica.test.ts",
+    "packages/app/src/utils/text-mark.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/chat-find.spec.ts"]
+}
