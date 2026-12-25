@@ -2637,20 +2637,21 @@ function ComposerContentImpl({
   // Fullscreen fills the dock slot: the chain down to the input stretches and drops
   // the inline padding, which the fullscreen presentation supplies itself.
   const inputAreaContainerStyle = useMemo(
-    () => [
-      styles.inputAreaContainer,
-      isComposerLocked && styles.inputAreaLocked,
-      isFullscreen && styles.inputAreaFullscreen,
-    ],
-    [isComposerLocked, isFullscreen],
+    () => [styles.inputAreaContainer, isFullscreen && styles.inputAreaFullscreen],
+    [isFullscreen],
   );
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],
     [isFullscreen],
   );
   const messageInputContainerStyle = useMemo(
-    () => [styles.messageInputContainer, isFullscreen && styles.fullscreenFill],
-    [isFullscreen],
+    () => [
+      styles.messageInputContainer,
+      // The lines above the box keep their full color: one may say why it is locked.
+      isComposerLocked && styles.inputLocked,
+      isFullscreen && styles.fullscreenFill,
+    ],
+    [isComposerLocked, isFullscreen],
   );
 
   const attachmentTray = useMemo(
@@ -3079,7 +3080,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
     overflow: "visible",
     paddingHorizontal: theme.spacing[4],
   },
-  inputAreaLocked: {
+  inputLocked: {
     opacity: 0.6,
   },
   inputAreaFullscreen: {
