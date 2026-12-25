@@ -1177,7 +1177,13 @@ async function session(variant, count) {
       for (let time = 0; time < 16; time += 1) {
         const look = time % 2 === 1;
         await leave(look);
-        await back(look ? "back-look" : "back-plain", look);
+        try {
+          await back(look ? "back-look" : "back-plain", look);
+        } catch (error) {
+          console.log(variant, "look failed", String(error).slice(0, 200));
+          writeFileSync(`${out}/${variant}-failed-${time}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+        }
+        console.log(variant, "look log", time, JSON.stringify(await ask("lookLog", {})).slice(0, 1500));
         await sleep(1500);
       }
       for (let time = 0; time < 10; time += 1) {

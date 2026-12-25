@@ -655,6 +655,7 @@ commands.keepLook = ({ testID, key }) => {
   commands.copy({ testID });
   globalThis.__looks.set(key, copied);
 };
+commands.lookLog = () => globalThis.__lookLog.splice(0);
 commands.dropLook = ({ key }) => globalThis.__looks.delete(key);
 let kept = [];
 commands.keepCopy = () => kept.push(copied);
