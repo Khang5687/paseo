@@ -112,8 +112,8 @@ export async function refreshForkUpdates(): Promise<void> {
   );
   let source = pickForkUpdateSource(answers.filter((answer) => answer !== null));
   if (!source && own.platform === "mac") source = await readGithubSource();
-  // Back from the background, the phone asks before its host connection is up again. No answer
-  // is no news: the last answer stands, and with it the card and Android's download.
+  // While the build host is away, another host (a Mac without builds) still answers "no feed".
+  // That is no news: the last answer stands, and with it the card and Android's download.
   if (!source && own.platform === "android") return;
   set({ source });
   if (own.platform === "android") await syncPhoneDownload({ asked: false });
