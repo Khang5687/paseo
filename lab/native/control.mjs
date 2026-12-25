@@ -1154,6 +1154,47 @@ async function session(variant, count) {
     }
   });
   // "copyfirst": the screen as it last was drawn first from its own views, the real one after it; against as it is.
+  // "under": back to a chat as he left it, drawn under the sidebar while that slides away; against as it is.
+  if (process.env.LABEL.includes("under")) {
+    await attempt(variant, "under", async () => {
+      const [other, chat] = [opened.at(-2), opened.at(-1)];
+      const key = `${serverId}:${chat}`;
+      const leave = async (look, scroll) => {
+        await ask("go", { serverId, workspaceId: chat });
+        await sleep(3000);
+        if (scroll) {
+          for (let swipe = 0; swipe < scroll; swipe += 1) shell("input swipe 270 400 270 800 200");
+          await sleep(1500);
+        }
+        if (look) await ask("keepLook", { testID: deck(chat).chat, key });
+        else await ask("dropLook", { key });
+        await ask("go", { serverId, workspaceId: other });
+        await sleep(3000);
+        await drawer();
+      };
+      const back = (part, look) =>
+        measure(part, { ...opening(chat), until: { ...deck(chat), look } });
+      for (let time = 0; time < 16; time += 1) {
+        const look = time % 2 === 1;
+        await leave(look);
+        await back(look ? "back-look" : "back-plain", look);
+        await sleep(1500);
+      }
+      for (let time = 0; time < 10; time += 1) {
+        const look = time % 2 === 1;
+        const scroll = time > 7 ? 2 : 0;
+        await leave(look, scroll);
+        const film = spawn("adb", ["shell", "screenrecord --time-limit 5 /sdcard/film.mp4"]);
+        const ended = new Promise((resolve) => film.on("exit", resolve));
+        await sleep(1500);
+        await back("filmed", look);
+        await ended;
+        const name = `${look ? "look" : "plain"}${scroll ? "scrolled" : ""}`;
+        adb("pull", "/sdcard/film.mp4", `${out}/${name}-film-${time}-${Date.now()}.mp4`);
+      }
+    });
+    return;
+  }
   // "stillmem": what a still of the last screen costs in memory: kept away, and on the screen over the real chat.
   if (process.env.LABEL.includes("stillmem")) {
     const look = async (what, part, time) => {

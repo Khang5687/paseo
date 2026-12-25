@@ -186,6 +186,11 @@ function isSwitchCoverUp() {
   return Boolean(inTree((fiber) => fiber.type === switchCover && fiber.memoizedProps.value));
 }
 function matches(root, until) {
+  // The chat as he left it, in the cover under the sidebar: when it is there, before the real one.
+  if (until.look && !until.lookAt && changed(root.current, (fiber) => testIdOf(fiber) === "lab-look")) {
+    until.lookAt = performance.now();
+    void twoFrames().then(() => (until.lookDrawnAt = performance.now()));
+  }
   if (until.boot) return bootArrived(root, until);
   if (until.diff) return diffArrived(root, until);
   if (until.chat) {
@@ -404,6 +409,8 @@ const commands = {
     traffic = null;
     return {
       copyDrawn,
+      look: until.lookAt && until.lookAt - start,
+      lookDrawn: until.lookDrawnAt && until.lookDrawnAt - start,
       handled,
       heaps,
       sent,
@@ -643,6 +650,12 @@ commands.heap = () => {
     ...Object.fromEntries(held.map(([name, bytes]) => [name, Math.round(bytes / 10485.76) / 100])),
   };
 };
+/** For a trial app that shows a chat as it was left (mobile-panels/last-look.tsx). */
+commands.keepLook = ({ testID, key }) => {
+  commands.copy({ testID });
+  globalThis.__looks.set(key, copied);
+};
+commands.dropLook = ({ key }) => globalThis.__looks.delete(key);
 let kept = [];
 commands.keepCopy = () => kept.push(copied);
 commands.dropCopies = () => {
