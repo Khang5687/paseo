@@ -1,3 +1,12 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  nat,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -12,6 +21,22 @@ import {
   findActiveSlashArgument,
   findActiveSlashCommand,
 } from "./agent-command-autocomplete";
+
+it("rule: the start of a command's name or of any alias finds it in the / menu", () => {
+  const word = constantFrom("compact", "goal", "c", "skill:đọc", "quit", "new-chat", "⚡", "x2");
+  const command = record({ name: word, aliases: array(word, { maxLength: 3 }) });
+  const commands = uniqueArray(command, { selector: ({ name }) => name, minLength: 1 });
+  assertProperty(
+    property(commands, nat(), nat(), nat(), (offered, whichCommand, whichWord, length) => {
+      const { name, aliases } = offered[whichCommand % offered.length];
+      const letters = [...[name, ...aliases][whichWord % (aliases.length + 1)]];
+      const typed = letters.slice(0, 1 + (length % letters.length)).join("");
+      const entries = offered.map((entry) => ({ source: "provider" as const, command: entry }));
+      const listed = filterAndRankCommandAutocompleteEntries(entries, typed);
+      expect(listed.map((entry) => entry.command.name)).toContain(name);
+    }),
+  );
+});
 
 describe("filterAndRankCommandAutocompleteEntries", () => {
   const entries = [

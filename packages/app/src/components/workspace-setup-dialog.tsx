@@ -479,6 +479,8 @@ export function WorkspaceSetupDialog() {
             blurOnSubmit={true}
             textSource={chatDraft.textSource}
             onChangeText={chatDraft.editText}
+            onReplaceText={chatDraft.replaceText}
+            onReturnDraft={chatDraft.returnDraft}
             textReplacement={chatDraft.textReplacement}
             attachments={chatDraft.attachments}
             onChangeAttachments={chatDraft.setAttachments}

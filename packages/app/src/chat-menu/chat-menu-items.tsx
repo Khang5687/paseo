@@ -260,7 +260,7 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
         leading={ICONS.rename}
         onSelect={props.onRenameChat}
       >
-        {t("workspace.tabs.menu.rename")}
+        {t("workspace.tabs.menu.renameChat")}
       </DropdownMenuItem>
     ),
     copyAgentId: () => (

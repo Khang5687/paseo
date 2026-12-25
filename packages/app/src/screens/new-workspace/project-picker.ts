@@ -42,6 +42,8 @@ interface NewWorkspaceProjectPickerInput {
   selectedServerId: string;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
+  /** The link named a folder or project that is not here, so no other one takes its place. */
+  routeProjectMissing: boolean;
   routeProjectContextViewKey: string | null;
   lastActiveProject: HostProjectListItem | null;
   allowAllProjects: boolean;
@@ -56,7 +58,8 @@ interface NewWorkspaceProjectPickerState {
   projectPickerOptions: ComboboxOptionType[];
   projectByOptionId: Map<string, HostProjectListItem>;
   selectedProjectOptionId: string;
-  handleSelectProjectOption: (id: string) => void;
+  /** Returns the project it picked, null for No project, or undefined when `id` cannot be picked. */
+  handleSelectProjectOption: (id: string) => HostProjectListItem | null | undefined;
 }
 
 function projectOptionId(projectId: string): string {
@@ -122,6 +125,7 @@ export function useNewWorkspaceProjectPicker({
   selectedServerId,
   projects,
   routeProject,
+  routeProjectMissing,
   routeProjectContextViewKey,
   lastActiveProject,
   allowAllProjects,
@@ -136,12 +140,20 @@ export function useNewWorkspaceProjectPicker({
     () =>
       resolveInitialWorkspaceProject({
         routeProject,
+        routeProjectMissing,
         lastActiveProject,
         projects: selectableProjects,
         serverId: selectedServerId,
         allowAllProjects,
       }),
-    [allowAllProjects, lastActiveProject, routeProject, selectableProjects, selectedServerId],
+    [
+      allowAllProjects,
+      lastActiveProject,
+      routeProject,
+      routeProjectMissing,
+      selectableProjects,
+      selectedServerId,
+    ],
   );
 
   const selectionContextKey = createProjectSelectionContextKey({
@@ -226,19 +238,19 @@ export function useNewWorkspaceProjectPicker({
   const handleSelectProjectOption = useCallback(
     (id: string) => {
       if (id === NO_PROJECT_OPTION_ID) {
-        if (!noProject.supported) return;
+        if (!noProject.supported) return undefined;
         setPickedNoProject(true);
         // A host without No project falls back to its default, not to an earlier pick.
         setProjectSelection(createProjectSelection(selectionContext));
-        return;
+        return null;
       }
       const project = projectByOptionId.get(id);
-      if (!project) return;
+      if (!project) return undefined;
       if (
         !allowAllProjects &&
         !project.hosts.some((host) => host.worktreeSupport !== "unsupported")
       )
-        return;
+        return undefined;
       setPickedNoProject(false);
       setProjectSelection({
         contextKey: manualSelectionContextKey,
@@ -246,6 +258,7 @@ export function useNewWorkspaceProjectPicker({
         originProject: project,
         source: "manual",
       });
+      return project;
     },
     [
       allowAllProjects,

@@ -1,0 +1,47 @@
+import { useCallback, useMemo, useState } from "react";
+import { isWeb } from "@/constants/platform";
+import { SendTapGuard } from "./send-tap-guard";
+
+export interface SendTapHandlers {
+  /** The Send button sent on a press. */
+  sent: () => void;
+  /** The Send button sent on a long press, with the finger still down. */
+  sentByLongPress: () => void;
+  /** `press`, for a button that takes the place of Send: it ignores a press that belongs to Send. */
+  guardPress: (press: () => void) => () => void;
+}
+
+/** One guard per composer; see `SendTapGuard`. */
+export function useSendTapGuard(): SendTapHandlers {
+  const [guard] = useState(() => new SendTapGuard());
+
+  const sent = useCallback(() => guard.sent(), [guard]);
+
+  const sentByLongPress = useCallback(() => {
+    if (!isWeb) {
+      // A native press belongs to the view it began on, so its release reaches nothing else.
+      guard.sent();
+      return;
+    }
+    guard.sentWhileHeld();
+    const release = () => {
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      guard.released();
+    };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+  }, [guard]);
+
+  const guardPress = useCallback(
+    (press: () => void) => () => {
+      if (guard.allowsPress()) press();
+    },
+    [guard],
+  );
+
+  return useMemo(
+    () => ({ sent, sentByLongPress, guardPress }),
+    [guardPress, sent, sentByLongPress],
+  );
+}

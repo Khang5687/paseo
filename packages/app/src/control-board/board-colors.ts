@@ -26,7 +26,9 @@ export const BOARD = {
   keyWall: "#0d0d10",
   keyWallOk: "#0b2a1e",
   keyInk: "#ececf1",
-  keyInkDark: "#6c6c76",
+  keyInkQuiet: "#a5a5b0",
+  /** Only on a key that cannot be pressed. */
+  keyInkDead: "#6c6c76",
   keyInkOk: "#e6fff4",
   collarLight: "#33343b",
   collarDark: "#1b1b20",
@@ -50,7 +52,6 @@ export const BOARD = {
   tagBorder: "#4a3d85",
   tagFace: "#1b1633",
   pickFace: "#17132a",
-  pickText: "#efeaff",
   pickLabel: "#a99be0",
   answeredFace: "#11201a",
   answeredBorder: "#1f6b4c",

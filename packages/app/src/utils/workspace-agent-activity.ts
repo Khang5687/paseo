@@ -26,7 +26,7 @@ export interface WorkspaceAgentActivity {
   hasUnseenAgent: boolean;
 }
 
-function workspaceAgentStatus(agent: Agent): Agent["status"] {
+export function workspaceAgentStatus(agent: Pick<Agent, "status" | "turn">): Agent["status"] {
   if (agent.turn.phase !== "idle") return "running";
   return agent.status === "running" ? "idle" : agent.status;
 }

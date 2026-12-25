@@ -2,6 +2,8 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
+import { stateNames } from "./state-names";
 
 export const ja: TranslationResources = {
   schedules: {
@@ -70,6 +72,10 @@ export const ja: TranslationResources = {
     noCadences: "実行間隔が見つかりません",
     retry: "再試行",
     hostLoadFailed: "スケジュールを読み込めませんでした",
+    failed: "失敗",
+    lastRunFailed: "前回の実行に失敗: {{reason}}",
+    lastRunFailedNoReason: "前回の実行に失敗しました",
+    openLastRun: "前回の実行を開く",
   },
   pluginCombobox: {
     searching: "検索中…",
@@ -308,6 +314,7 @@ export const ja: TranslationResources = {
       moveUp: "上に移動",
       moveDown: "下に移動",
       reorder: "ドラッグして並べ替え",
+      show: "表示",
       showMore: "さらに{{count}}件表示",
       showLess: "表示を減らす",
       updateFailed: "キューを更新できません",
@@ -383,6 +390,7 @@ export const ja: TranslationResources = {
     },
     sendingPhotos_one: "写真 {{count}} 枚を送信中…",
     sendingPhotos_other: "写真を送信中（{{current}}/{{count}}）…",
+    messageDeclinesRequest: "メッセージを送ると、上のリクエストは拒否されます。",
     sendInBackground: {
       notice_one: "写真 {{count}} 枚を {{chat}} に送信中",
       notice_other: "写真 {{count}} 枚を {{chat}} に送信中",
@@ -408,6 +416,8 @@ export const ja: TranslationResources = {
       fileTooLarge: "{{fileName}}が大きすぎます（最大{{size}}）",
       attachmentsTooLarge:
         "添付ファイルは{{size}} MBで、上限は{{limit}} MBです。いくつか削除してください。",
+      sendFailedInOtherChat:
+        "{{chat}} への送信に失敗しました。文章はそのチャットの入力欄に戻してあります。",
     },
     providerSwitch: {
       switchingNextMessage: "次のメッセージで {{provider}} に切り替えます",
@@ -468,7 +478,7 @@ export const ja: TranslationResources = {
     scrollToBottom: "下にスクロール",
     scrollToBottomNew: "下にスクロール、新着 {{count}} 件",
     historyLoadFailed: "エージェントの履歴を読み込めませんでした",
-    messageCapped: "このメッセージは上限で切り詰められました（{{bytes}}バイト）。",
+    messageCapped: "このメッセージは長すぎるため、全文を表示できません。",
     permission: {
       rejectedPlan: "却下されたプラン",
       approvedPlan: "承認されたプラン",
@@ -609,7 +619,7 @@ export const ja: TranslationResources = {
     loadFailed: "アーカイブ済みのエージェントを読み込めませんでした: {{message}}",
   },
   agentList: {
-    fallbackTitle: "新しいセッション",
+    fallbackTitle: "新しいチャット",
     badges: {
       archived: "アーカイブ済み",
     },
@@ -907,6 +917,18 @@ export const ja: TranslationResources = {
         unavailableTitle: "ワークスペースを利用できません",
         checkFailedTitle: "ワークスペースを確認できませんでした",
       },
+      deadLink: {
+        unknownHostTitle: "このリンクを開けません",
+        unknownHost:
+          "この端末に登録されていないコンピューターへのリンクです。先に設定でそのコンピューターを追加してください。",
+        agentNotFoundTitle: "チャットが見つかりません",
+        agentNotFound:
+          "リンクが古いか途中で切れています。サイドバーか検索でチャットを探してください。",
+        brokenWorkspace:
+          "リンクが途中で切れているか間違っています。サイドバーか検索でチャットを探してください。",
+        unknownPageTitle: "ページが見つかりません",
+        unknownPage: "Paseo にこのリンクのページはありません。",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "ワークスペーススクリプト",
@@ -1046,7 +1068,7 @@ export const ja: TranslationResources = {
     browser: {
       unavailable: {
         title: "ブラウザはデスクトップ専用です",
-        subtitle: "組み込みブラウザを使用するには、このワークスペースをElectronで開いてください。",
+        subtitle: "ブラウザは Paseo のデスクトップアプリでのみ使えます。",
       },
       session: "ブラウザセッション{{browserId}}",
       profiles: {
@@ -1162,6 +1184,7 @@ export const ja: TranslationResources = {
         close: "閉じる",
         renameTerminal: "ターミナルの名前を変更",
         renameAgent: "エージェントの名前を変更",
+        renameChat: "チャットの名前を変更",
       },
       actions: {
         newTab: "新しいタブ",
@@ -1214,7 +1237,6 @@ export const ja: TranslationResources = {
         unsavedMessage: "このタブには未保存の変更があります。閉じると下書きが破棄されます。",
         closeWithoutSaving: "保存せずに閉じる",
         closePaneTitle: "ペインを閉じますか？",
-        bulkUnsaved: "{{count}} 個のタブに未保存の変更があります。閉じると下書きが破棄されます。",
         close: "閉じる",
         cancel: "キャンセル",
         closeTerminalTitle: "ターミナルを閉じますか？",
@@ -1233,7 +1255,17 @@ export const ja: TranslationResources = {
             "{{terminals}}件のターミナルを閉じます。閉じたターミナルで実行中のプロセスはすぐに停止されます。",
           tabs: "{{tabs}}件のタブを閉じます。",
           agents: "{{agents}}件のエージェントをアーカイブします。",
+          agentOne: "{{count}}",
+          agentMany: "{{count}}",
+          terminalOne: "{{count}}",
+          terminalMany: "{{count}}",
+          tabOne: "{{count}}",
+          tabMany: "{{count}}",
         },
+        bulkUnsavedOne:
+          "{{count}} 個のタブに未保存の変更があります。閉じると下書きが破棄されます。",
+        bulkUnsavedMany:
+          "{{count}} 個のタブに未保存の変更があります。閉じると下書きが破棄されます。",
       },
     },
     header: {
@@ -1713,7 +1745,7 @@ export const ja: TranslationResources = {
     finishedSubagentsTitle: "完了したサブエージェントをアーカイブしますか？",
     finishedSubagentsCountOne: "完了したサブエージェント 1 件をアーカイブしますか？",
     finishedSubagentsCountMany: "完了したサブエージェント {{count}} 件をアーカイブしますか？",
-    message: "アーカイブ済みから復元できます。",
+    message: "アーカイブ済みの「アーカイブを解除」で元に戻せます。",
     confirm: "アーカイブ",
     cancel: "キャンセル",
   },
@@ -1722,10 +1754,10 @@ export const ja: TranslationResources = {
       label: "プロジェクト",
       all: "すべて",
       allProjects: "すべてのプロジェクト",
-      statusAsking: "質問中: {{count}}",
-      statusCommand: "コマンド待ち: {{count}}",
+      statusAsking: `${stateNames.ja.needsYou}: {{count}}`,
+      statusCommand: `${stateNames.ja.commandToRun}: {{count}}`,
       statusFailed: "失敗: {{count}}",
-      statusDone: "完了・未読: {{count}}",
+      statusDone: `${stateNames.ja.doneNotOpened}: {{count}}`,
       statusWorking: "作業中: {{count}}",
       statusWaiting: "待機中: {{count}}",
       moveTop: "一番上へ移動",
@@ -1738,12 +1770,12 @@ export const ja: TranslationResources = {
       reorderTitle: "プロジェクトを並べ替え",
       reorderHint: "プロジェクトを長押しして、目的の位置へドラッグします。",
       lastOpen: "前回開いた",
-      nextWaiting: "次の待機中 · {{count}}",
+      nextWaiting: "次の対応 · {{count}}",
       quietMore: "その他 · 静かな {{count}} 件",
-      chatAsking: "あなたに質問中",
-      chatCommand: "コマンド待ち",
+      chatAsking: stateNames.ja.needsYou,
+      chatCommand: stateNames.ja.commandToRun,
       chatFailed: "失敗",
-      chatDone: "完了",
+      chatDone: stateNames.ja.doneNotOpened,
       chatWorking: "作業中",
       chatWaiting: "待機中",
       chatHidden: "非表示",
@@ -1769,9 +1801,9 @@ export const ja: TranslationResources = {
     heartbeatCount_one: "ハートビート {{count}} 件",
     heartbeatCount_other: "ハートビート {{count}} 件",
     statusBucket: {
-      needsInput: "入力待ち",
+      needsInput: stateNames.ja.needsYou,
       failed: "失敗",
-      readyToReview: "レビュー待ち",
+      readyToReview: stateNames.ja.doneNotOpened,
       working: "実行中",
       waiting: "待機中",
       done: "完了",
@@ -2044,12 +2076,18 @@ export const ja: TranslationResources = {
       baseNotApplicable: "該当なし",
       host: "ホスト",
       noProject: "プロジェクトなし",
+      chooseProject: "プロジェクトを選択",
     },
     titlePlaceholder: "タイトル（任意）",
+    createNotice: {
+      waitsForHost: "{{host}} に接続できません。接続が戻るとチャットが始まります。",
+      providerGone: "{{provider}} は {{host}} で利用できません。別のモデルを選んでください。",
+      modelGone: "{{model}} は提供が終了しました。このチャットでは {{used}} を使います。",
+    },
     errors: {
       hostDisconnected: "ホストが接続されていません",
       createWorktreeFailed: "ワークツリーの作成に失敗しました",
-      composerStateRequired: "コンポーザーの状態が必要です",
+      composerStateRequired: "問題が発生しました。閉じてもう一度お試しください。",
       selectModel: "モデルを選択してください",
       branchInProjectDirectory:
         "{{branch}} はプロジェクトディレクトリでチェックアウト済みです。そこで作業するにはプロジェクトディレクトリを選ぶか、そこから新しいブランチを作成してください。",
@@ -2245,9 +2283,9 @@ export const ja: TranslationResources = {
         webOnly: "デスクトップ通知のステータスはWebランタイムでのみ利用できます。",
         supported: "デスクトップ通知はサポートされています。",
         unsupported: "デスクトップ通知はこのプラットフォームではサポートされていません。",
-        apiUnavailable: "この環境ではWeb Notification APIは利用できません。",
+        apiUnavailable: "このブラウザは通知を表示できません。",
         requestsWebOnly: "デスクトップ通知のリクエストはWebランタイムでのみ利用できます。",
-        requestUnavailable: "Web Notification API の requestPermission() は利用できません。",
+        requestUnavailable: "このブラウザは通知の許可を求められません。",
         requestFailed: "通知の権限リクエストに失敗しました: {{message}}",
         unexpectedState: "予期しない通知の権限状態: {{state}}",
       },
@@ -2372,7 +2410,7 @@ export const ja: TranslationResources = {
       selectModel: "モデルを選択してください",
       hostDisconnected: "ホストが接続されていません",
       pendingRequired: "保留中のワークスペースセットアップがありません",
-      composerStateRequired: "ワークスペースセットアップのコンポーザー状態が必要です",
+      composerStateRequired: "問題が発生しました。閉じてもう一度お試しください。",
     },
   },
   onboarding: {
@@ -2977,8 +3015,8 @@ export const ja: TranslationResources = {
         hostUnreachable:
           "ホストに到達できません。ネットワークとファイアウォールを確認してください。",
         tlsError: "TLSエラー。直接接続は、デーモンの前にTLS終端がある場合のみSSLを使用します。",
-        unableToConnect: "接続できません。ホスト/ポートとデーモンが到達可能かを確認してください。",
-        details: "詳細: {{detail}}",
+        unableToConnect:
+          "応答がありません。コンピューターの電源は入っていますか？Paseo は動いていますか？名前は正しいですか？",
       },
     },
     remoteSsh: {
@@ -3006,14 +3044,14 @@ export const ja: TranslationResources = {
     },
     link: {
       title: "ペアリングリンクを貼り付け",
-      helper: "サーバーからのペアリングリンクを貼り付けてください。",
+      helper:
+        "コンピューターで `paseo daemon pair` を実行するとリンクが表示されます。ここに貼り付けてください。",
       label: "ペアリングリンク",
       errors: {
         required: "ペアリングリンクを貼り付けてください（.../#offer=...）",
         missingOffer: "リンクには#offer=...が必要です",
-        emptyOffer: "オファーのペイロードが空です",
+        emptyOffer: "このペアリングリンクは壊れています。もう一度コピーしてください。",
         invalid: "無効なペアリングリンク",
-        unableToPair: "ホストをペアリングできません",
       },
       alert: {
         failedTitle: "ペアリングに失敗しました",
@@ -3130,7 +3168,7 @@ export const ja: TranslationResources = {
     hostUnavailable: "ダウンロードホストが利用できません。",
     cancelled: "ダウンロードがキャンセルされました。",
     failed: "ファイルのダウンロードに失敗しました。",
-    httpFailed: "ファイルのダウンロードに失敗しました (HTTP {{status}}).",
+    httpFailed: "ファイルをダウンロードできませんでした。ホストに拒否されました ({{status}})。",
     shareFile: "ファイルを共有",
     shareFileNamed: "{{fileName}}を共有",
     savedTo: "{{where}} に保存しました",
@@ -3141,6 +3179,7 @@ export const ja: TranslationResources = {
     open: "開く",
     install: "インストール",
     installFailed: "インストーラーを開けませんでした。",
+    fileGone: "ファイルをダウンロードできませんでした。ファイルはもうありません。",
   },
   offlineFiles: {
     title: "オフラインファイル",
@@ -3382,7 +3421,7 @@ export const ja: TranslationResources = {
     heldPanelTitle: "保留中の質問",
     heldHeading: "保留中、まだ回答は不要",
     jumpTo: "{{label}} へ移動",
-    notLoaded: "{{label}} は読み込まれたチャットにありません",
+    notLoaded: "{{label}} はもっと上にあります。上にスクロールすると読み込まれます。",
     copyAnswers: "回答をコピー",
     copiedAnswers: "コピーしました",
     draft: "書きかけのため、送信の対象外です。",
@@ -3410,7 +3449,7 @@ export const ja: TranslationResources = {
     allAnsweredNote: "すべてのチャットに回答しました。送信できます。",
     sendLabel_one: "{{answers}} 件の回答を {{count}} 件のチャットに送信",
     sendLabel_other: "{{answers}} 件の回答を {{count}} 件のチャットに送信",
-    needYou: "あなた待ち",
+    needYou: stateNames.ja.needsYou,
     working: "作業中",
     nextUp: "次",
     nothingElse: "ほかに待っているものはありません",
@@ -3499,7 +3538,7 @@ export const ja: TranslationResources = {
     movingCameraHint: "質問や完了があった人のところへ移動します",
     sceneWarm: "待機させておく",
     sceneWarmHint: "ボードの外で通りを読み込み、ボードを開くとすぐ表示します",
-    streetLabel: "プロジェクトの通り。対応待ち: {{asks}}。作業中: {{working}}。完了: {{ready}}",
+    streetLabel: `プロジェクトの通り。${stateNames.ja.needsYou}: {{asks}}。作業中: {{working}}。完了・失敗: {{ready}}`,
     streetTo: { small: "小さく", full: "全体" },
     wide: {
       runStep: "手順 {{step}}/{{total}} を実行: {{what}}",
@@ -3545,7 +3584,7 @@ export const ja: TranslationResources = {
       asksForOk: "エージェントが許可を求めています",
       okNotSent: "回答がエージェントに届きませんでした。もう一度試してください。",
       takeRest: "残り {{total}} 件はエージェントの推奨を採用",
-      finishedUnread: "完了・未読 {{total}} 件",
+      finishedUnread: `${stateNames.ja.doneNotOpened}: {{total}}`,
     },
     streetTest: "20 秒テスト",
     streetTesting: "20 秒テスト中。結果は設定に出ます",
@@ -3554,7 +3593,7 @@ export const ja: TranslationResources = {
     streetNow: "直近 {{fps}} fps · 画面 {{hz}} Hz",
     streetCopy: "コピー",
     streetCopied: "コピーしました",
-    ready: "完了",
+    ready: "完了・失敗",
     readyNone: "完了も失敗もありません",
     failed: "失敗",
     finished: "完了",
@@ -3596,7 +3635,6 @@ export const ja: TranslationResources = {
     missing: "このプロジェクトは接続中のホストにありません。",
     noManager: "マネージャーはまだいません",
     newestChat: "最新のチャット: {{title}}",
-    running: "実行中",
     idleSince: "待機 {{time}}",
     managerStatus: "{{status}} · サブエージェント: {{count}}",
     openChat: "チャットを開く",
@@ -3608,7 +3646,7 @@ export const ja: TranslationResources = {
     goal: "目標",
     left: "残り",
     nothingLeft: "なし",
-    waiting: "あなた待ち",
+    waiting: stateNames.ja.needsYou,
     nothingWaiting: "あなた待ちのものはありません。",
     waitingSince: "待機中 {{time}}",
     subagents: "実行中のサブエージェント",
@@ -3621,9 +3659,10 @@ export const ja: TranslationResources = {
     showAllFiles: "すべて表示 ({{count}})",
     tagBrief: "ブリーフ",
     tagDecisions: "決定",
+    waitingOnCount: "{{count}} 件を待機中",
   },
   needsYou: {
-    title: "あなた待ち",
+    title: stateNames.ja.needsYou,
     subtitle: "あなたの返事待ち · 古い順",
     empty: "あなた待ちのものはありません。",
     waited: "{{time}} 待機中",
@@ -3638,8 +3677,8 @@ export const ja: TranslationResources = {
     sent_one: "{{count}} 件のチャットに送信しました",
     sent_other: "{{count}} 件のチャットに送信しました",
     sendFailed: "{{title}} に送信できませんでした",
-    railLabel_one: "あなた待ち: {{count}} 件",
-    railLabel_other: "あなた待ち: {{count}} 件",
+    railLabel_one: `${stateNames.ja.needsYou}: {{count}}`,
+    railLabel_other: `${stateNames.ja.needsYou}: {{count}}`,
     todos: {
       title: "あなたのやること · {{count}}",
       done: "完了",
@@ -3647,7 +3686,7 @@ export const ja: TranslationResources = {
       gone: "そのやることはもうありません",
       doneFailed: "完了にできませんでした",
       runLabel: "{{command}} を実行",
-      ranFailed: "{{command}} を実行、終了コード {{code}}",
+      ranFailed: "{{command}} が失敗 (コード {{code}})",
       skip: "スキップ",
       skipLabel: "{{commands}} をスキップ",
       skipTitle: "{{commands}} をスキップしますか？",
@@ -3680,8 +3719,8 @@ export const ja: TranslationResources = {
     },
     peek: {
       sent: "✓ 「{{answer}}」を送信しました。作業を再開しています。",
-      more_one: "ほかに {{count}} 件待機中",
-      more_other: "ほかに {{count}} 件待機中",
+      more_one: "ほかに {{count}} 件があなた待ち",
+      more_other: "ほかに {{count}} 件があなた待ち",
       openChat: "チャットを開く ›",
       send: "送信",
       notConnected: "接続されていません。何も送信されていません。もう一度お試しください。",
@@ -3702,9 +3741,9 @@ export const ja: TranslationResources = {
     pillLabelWorking: "{{count}} 件実行中",
     pillLabelWaiting: "{{count}} 件待機中",
     pillLabelFailed: "{{count}} 件失敗",
-    pillLabelNeedsInputOne: "1 件が入力待ち",
-    pillLabelNeedsInputMany: "{{count}} 件が入力待ち",
-    pillLabelReadyToReview: "{{count}} 件レビュー待ち",
+    pillLabelNeedsInputOne: `${stateNames.ja.needsYou}: 1`,
+    pillLabelNeedsInputMany: `${stateNames.ja.needsYou}: {{count}}`,
+    pillLabelReadyToReview: `${stateNames.ja.doneNotOpened}: {{count}}`,
     detachAction: "{{label}}を切り離す",
     detachTooltip: "サブエージェントを切り離す",
     archiveAction: "{{label}}をアーカイブ",
@@ -3951,7 +3990,7 @@ export const ja: TranslationResources = {
     showInSidebarHint: "ピン留めした期間をサイドバーの下部に表示します",
     runToRefresh: "{{command}} を実行して更新してください。",
     signInAgain: "再度サインインしてください。",
-    loginRejected: "ログインが拒否されました (HTTP {{status}})。{{remedy}}",
+    loginRejected: "ログインが使えなくなりました。{{remedy}}",
     loginExpired: "ログインは{{relativeTime}}に期限切れになりました。{{remedy}}",
     title: "プラン使用量",
     refresh: "更新",
@@ -4313,11 +4352,14 @@ export const ja: TranslationResources = {
         welcome: "ようこそ",
       },
     },
-    noStore: "使用量ストアを持つ接続済みホストがありません。",
+    noStore: "表示できる使用量はまだありません。",
     hostFailed: "{{host}} から使用量を読み込めませんでした。",
     loading: "使用量を読み込み中…",
     updated: "{{time}} に更新 · {{host}} から",
     fromHost: "{{host}} から",
+    howToFill:
+      "このページを使うには、いずれかのコンピューターで “{{command}}” を実行してください。",
+    away: "未接続: {{hosts}}。再接続すると使用量が表示されます。",
   },
   chatMenu: {
     thisChat: "このチャット",
@@ -4411,7 +4453,6 @@ export const ja: TranslationResources = {
   },
   settings: {
     title: "設定",
-    loading: "設定を読み込み中...",
     loadFailed: "設定を読み込めませんでした",
     groups: {
       app: "このデバイス",
@@ -4877,7 +4918,6 @@ export const ja: TranslationResources = {
       },
       terminalScrollback: {
         label: "ターミナルスクロールバック",
-        description: "組み込みターミナルバッファに保持する行数",
         accessibilityLabel: "ターミナルスクロールバック行数",
       },
       autoExpandReasoning: {
@@ -5103,7 +5143,7 @@ export const ja: TranslationResources = {
           tooLargeBytes: "画像が 16 MiB を超えています",
           unsupportedFormat: "サポートされていない画像形式です。PNG、JPEG、WebP を使用してください",
           unreadableHeader: "画像ヘッダーを読み取れません",
-          readFailed: "画像を読み込めませんでした (HTTP {{status}})",
+          readFailed: "画像を読み込めませんでした",
           encodeFailed: "画像をエンコードできませんでした",
           notCached: "背景 {{id}} はこのデバイスにキャッシュされていません",
         },
@@ -5154,15 +5194,15 @@ export const ja: TranslationResources = {
         title: "ドットの色",
         reset: "既定に戻す",
         change: "{{kind}}の色を変更",
-        asksYou: "あなたへの質問",
+        asksYou: stateNames.ja.needsYou,
         asksYouHint: "質問または許可",
-        command: "コマンド待ち",
+        command: stateNames.ja.commandToRun,
         commandHint: "あなたが実行するコマンド",
         working: "作業中",
         workingHint: "エージェントが書いているか考えている",
         waiting: "サブエージェント待ち",
         waitingHint: "サブエージェントがまだ動いている",
-        done: "完了・未読",
+        done: stateNames.ja.doneNotOpened,
         doneHint: "まだ開いていない新しい返信",
         failed: "失敗",
         failedHint: "エージェントがエラーで停止",
@@ -5491,12 +5531,8 @@ export const ja: TranslationResources = {
           title: "システムプロンプト",
           hint: "すべてのエージェントにシステムプロンプトを追加します",
           sheetTitle: "システムプロンプトを追加",
-          accessibilityLabel: "システムプロンプトを追加",
           placeholder: "常に返答を簡潔にしてください。",
           edit: "編集",
-          reset: "リセット",
-          save: "保存",
-          saving: "保存中...",
         },
       },
       agents: {
@@ -6018,4 +6054,5 @@ export const ja: TranslationResources = {
   },
   mcpServer: mcpServer.ja,
   consequences: consequences.ja,
+  settingsHelp: settingsHelp.ja,
 } as const;

@@ -11,12 +11,8 @@ import { readFailureReason, sendEveryChat } from "@/needs-you/send-every-chat";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { holdSendingAnswers, listAnsweredKeys } from "./model";
-import {
-  setSendFailures,
-  takeOutBoardReply,
-  type BoardReply,
-  type SendFailure,
-} from "./place-store";
+import { setSendFailures, type SendFailure } from "./place-store";
+import { takeOutBoardReply, type BoardReply } from "./reply-store";
 
 // The board's one SEND (docs/control-board.md): the answers Needs you sends (`sendEveryChat`),
 // plus the replies typed on READY rows, each as a plain message to its chat. A chat that fails

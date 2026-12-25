@@ -169,10 +169,31 @@ function resolveStyles<T>(styles: T): T {
   ) as T;
 }
 
+/** Styles that read as the theme of the moment, so a view mounted after a change has the new one. */
+function followTheme<T>(factory: StyleFactory<T>): T {
+  let theme = activeTheme;
+  let styles = resolveStyles(factory(theme));
+  const current = () => {
+    if (theme !== activeTheme) {
+      theme = activeTheme;
+      styles = resolveStyles(factory(theme));
+    }
+    return styles;
+  };
+  const followed = {};
+  for (const name of Object.keys(styles as object)) {
+    Object.defineProperty(followed, name, {
+      enumerable: true,
+      get: () => current()[name as keyof T],
+    });
+  }
+  return followed as T;
+}
+
 export const StyleSheet = {
   absoluteFill: { position: "absolute", left: 0, right: 0, top: 0, bottom: 0 } as const,
   create: <T>(styles: T | StyleFactory<T>): T =>
-    resolveStyles(isStyleFactory(styles) ? styles(testTheme) : styles),
+    isStyleFactory(styles) ? followTheme(styles) : resolveStyles(styles),
 };
 
 type UniPropsMapping = (theme: typeof testTheme, runtime: object) => Record<string, unknown>;

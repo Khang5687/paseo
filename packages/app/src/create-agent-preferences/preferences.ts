@@ -17,7 +17,10 @@ export interface FormPreferences {
   provider?: string;
   providerPreferences?: Record<string, ProviderPreferences>;
   favoriteModels?: Array<{ provider: string; modelId: string }>;
+  /** The last pick in any project; what a new schedule starts with. */
   isolation?: "local" | "worktree";
+  /** The last pick per project and host, which is what New workspace starts with. */
+  isolationByProject?: Record<string, "local" | "worktree">;
   launchTarget?: LaunchTarget;
 }
 
@@ -80,6 +83,7 @@ export const FormPreferencesSchema = z.strictObject({
     )
     .optional(),
   isolation: z.enum(["local", "worktree"]).optional(),
+  isolationByProject: z.record(z.string(), z.enum(["local", "worktree"])).optional(),
   // What the New workspace composer submits to: the chat agent (default) or a
   // terminal profile. See `@/new-workspace-launch` for resolution/fallback.
   launchTarget: launchTargetSchema.optional(),

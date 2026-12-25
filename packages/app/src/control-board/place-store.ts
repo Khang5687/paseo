@@ -7,9 +7,9 @@ import type { WideTab } from "./wide/model";
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
 // renders nothing while another screen sits on top of it, so everything it must keep across a
 // chat, a log, the project page or New chat lives here instead of in component state: the chat in
-// focus, what the big area shows, the scroll places, what a SEND just sent and the replies waiting
-// for SEND. Half answers live in the shared answer store already. Kept in memory only: a fresh
-// start of the app opens the board on the oldest waiting chat.
+// focus, what the big area shows, the scroll places and what a SEND just sent. Kept in memory only:
+// a fresh start of the app opens the board on the oldest waiting chat. His words outlive that: half
+// answers live in the shared answer store, replies in reply-store.ts.
 
 /** What the big area shows. */
 export type BoardView =
@@ -32,18 +32,6 @@ export interface BoardPad {
 }
 
 export type ReadyFilter = "all" | "failed" | "finished";
-
-/** A reply typed on a READY row; it goes out with the next SEND. */
-export interface BoardReply {
-  /** The chat's key, `serverId:workspaceId`. */
-  key: string;
-  serverId: string;
-  workspaceId: string;
-  agentId: string;
-  projectName: string | null;
-  title: string;
-  text: string;
-}
 
 /** The last SEND did not reach a chat: what it would have sent, and why not. */
 export interface SendFailure {
@@ -85,10 +73,8 @@ interface BoardPlaceState {
   sent: SentQuestions;
   /** Scroll offsets by scroll area ("page", "ready", "project:<viewKey>", ...). */
   scroll: Record<string, number>;
-  /** READY rows opened to their whole last reply, and rows with the reply box open. */
+  /** READY rows opened to their whole last reply. */
   expanded: ReadonlySet<string>;
-  replying: ReadonlySet<string>;
-  replies: Record<string, BoardReply>;
   /** Chats the last SEND did not reach, by chat key; the next SEND starts clean. */
   sendFailures: Record<string, SendFailure>;
   typedIn: TypedIn | null;
@@ -116,8 +102,6 @@ function initialPlace(): BoardPlaceState {
     sent: new Map(),
     scroll: {},
     expanded: new Set(),
-    replying: new Set(),
-    replies: {},
     sendFailures: {},
     typedIn: null,
     closedQuestions: [],
@@ -272,37 +256,11 @@ export function rememberBoardScroll(area: string, y: number): void {
   useBoardPlace.setState({ scroll: { ...scroll, [area]: y } });
 }
 
-function toggled(set: ReadonlySet<string>, key: string, on: boolean): ReadonlySet<string> {
-  if (set.has(key) === on) return set;
-  const next = new Set(set);
-  if (on) next.add(key);
-  else next.delete(key);
-  return next;
-}
-
 export function setReadyExpanded(key: string, on: boolean): void {
-  useBoardPlace.setState((state) => ({ expanded: toggled(state.expanded, key, on) }));
-}
-
-export function setReplying(key: string, on: boolean): void {
-  useBoardPlace.setState((state) => ({ replying: toggled(state.replying, key, on) }));
-}
-
-/** Saves a reply's words; blank words take the reply out. */
-export function saveBoardReply(reply: BoardReply): void {
   useBoardPlace.setState((state) => {
-    const replies = { ...state.replies };
-    if (reply.text.trim().length > 0) replies[reply.key] = reply;
-    else delete replies[reply.key];
-    return { replies };
-  });
-}
-
-export function takeOutBoardReply(key: string): void {
-  useBoardPlace.setState((state) => {
-    if (!state.replies[key]) return state;
-    const replies = { ...state.replies };
-    delete replies[key];
-    return { replies };
+    const expanded = new Set(state.expanded);
+    if (on) expanded.add(key);
+    else expanded.delete(key);
+    return { expanded };
   });
 }

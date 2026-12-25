@@ -173,6 +173,8 @@ for (const screen of [
         await sendToWait(page, NEXT, touch);
         await expect(waitsForCompaction(page)).toBeVisible();
 
+        // A press this soon after Send may be the second half of a double tap, and Stop ignores it.
+        await page.waitForTimeout(700);
         await press(agentStopButton(page), touch);
         await expect(compactionLine(page, "stopped")).toHaveText("Compacting stopped");
         await expect(queuePausedNotice(page)).toBeVisible();

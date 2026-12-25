@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { isChatFullyAnswered, listBoardQuestions } from "./model";
@@ -51,7 +52,7 @@ export function describeQuestionBar({
   if (!open) return { waiting: true, barTitle: ask, barText: pullUp };
   return {
     waiting: true,
-    barTitle: open.question.title || ask,
+    barTitle: stripMarkdownToText(open.question.title) || ask,
     barText: `${ask}  ·  ${pullUp}`,
   };
 }

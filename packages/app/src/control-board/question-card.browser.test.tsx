@@ -1,8 +1,12 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import {
+  array,
   assert as assertProperty,
+  boolean,
   constantFrom,
+  integer,
   oneof,
   option,
   property,
@@ -10,6 +14,7 @@ import {
 } from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
+import { queryClient } from "@/data/query-client";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { buildAnswerMessage } from "@/questions/answer-message";
 import {
@@ -51,7 +56,13 @@ function mountCard() {
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
-  act(() => root?.render(<Card />));
+  act(() =>
+    root?.render(
+      <QueryClientProvider client={queryClient}>
+        <Card />
+      </QueryClientProvider>,
+    ),
+  );
 }
 
 /** What All picks does, and what a pick taken on another device amounts to. */
@@ -141,7 +152,138 @@ it("rule: Set and Enter finish the words he sees in the box, also ones left half
   );
 });
 
+/** Words he finished on Needs you, in the chat or on another device. */
+function finishWordsOutside(text: string) {
+  act(() =>
+    saveQuestionAnswer({
+      serverId: SERVER_ID,
+      agentId: AGENT_ID,
+      questionId: QUESTION.id,
+      answer: { pick: false, text, files: [] },
+    }),
+  );
+}
+
+it("rule: a card folds when its answer is finished elsewhere, and never while he types in it", () => {
+  const finishedWords = oneof(
+    constantFrom("dark blue", "Đổi màu nhé", "🙂", "why?", "one\ntwo", "x".repeat(300)),
+    string().map((words) => `${words}.`),
+  );
+  const finishedElsewhere = option(finishedWords, { nil: "pick" });
+  assertProperty(
+    property(
+      option(constantFrom("half a word", "🙂", "x".repeat(300))),
+      array(finishedElsewhere, { minLength: 1, maxLength: 3 }),
+      boolean(),
+      boolean(),
+      (halfTyped, finishes, opensAgain, cursorInBox) => {
+        unmountCard();
+        mountCard();
+        if (halfTyped !== null) leaveHalfTyped(halfTyped);
+        expect(find("board-question-Q1-answered")).toBeNull();
+        for (const [index, words] of finishes.entries()) {
+          // The same answer coming in again is no news.
+          if (index > 0 && words === finishes[index - 1]) continue;
+          if (cursorInBox) act(() => find("board-question-Q1-text")?.focus());
+          if (words === "pick") takePickFromOutside();
+          else finishWordsOutside(words);
+          expect(find("board-question-Q1-answered") !== null).toBe(!cursorInBox);
+          if (opensAgain && !cursorInBox) {
+            act(() => find("board-question-Q1-change")?.click());
+            expect(find("board-question-Q1-answered")).toBeNull();
+          }
+        }
+      },
+    ),
+    { numRuns: 25 },
+  );
+});
+
+it("rule: Set always does something: it finishes his words, or shows him where they go", () => {
+  assertProperty(
+    property(oneof(constantFrom("", " ", "\n", "ok", "Đổi màu nhé 🙂"), string()), (words) => {
+      unmountCard();
+      mountCard();
+      if (words) leaveHalfTyped(words);
+      finish("Set");
+      const box = find("board-question-Q1-text");
+      const wasFinished = find("board-question-Q1-answered") !== null;
+      expect(wasFinished).toBe(words.trim() !== "");
+      if (!wasFinished) expect(document.activeElement).toBe(box);
+    }),
+    { numRuns: 25 },
+  );
+});
+
+/** How high the words are in the box's font and width when nothing cuts them. */
+function heightOnPaper(box: HTMLElement, words: string): number {
+  const { font, lineHeight, letterSpacing, paddingLeft, paddingRight } = getComputedStyle(box);
+  const paper = document.createElement("div");
+  const width = box.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+  Object.assign(paper.style, { font, lineHeight, letterSpacing, width: `${width}px` });
+  Object.assign(paper.style, { whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  paper.textContent = words;
+  document.body.append(paper);
+  const height = paper.clientHeight;
+  paper.remove();
+  return height;
+}
+
+it("rule: the box grows with his words, so up to four lines of them show whole", () => {
+  const lines = oneof(
+    constantFrom(
+      "ok",
+      "Đổi màu nhé 🙂",
+      "a much longer answer that goes over the end of the line ",
+    ),
+    string({ maxLength: 40 }),
+  );
+  assertProperty(
+    property(
+      array(lines, { minLength: 1, maxLength: 12 }),
+      constantFrom(" ", "\n"),
+      integer({ min: 280, max: 900 }),
+      (parts, between, width) => {
+        unmountCard();
+        leaveHalfTyped(parts.join(between));
+        mountCard();
+        if (container) container.style.width = `${width}px`;
+        const box = find("board-question-Q1-text");
+        if (!box) throw new Error("No box");
+        const line = Number.parseFloat(getComputedStyle(box).lineHeight);
+        const whole = heightOnPaper(box, parts.join(between));
+        expect(box.clientHeight).toBeGreaterThanOrEqual(Math.min(whole, line * 4) - 1);
+      },
+    ),
+    { numRuns: 25 },
+  );
+});
+
 describe("BoardQuestionCard", () => {
+  it("folds when words finished on another device come in, and Change opens it again", () => {
+    mountCard();
+    finishWordsOutside("round, like the avatars");
+    expect(find("board-question-Q1-answered")?.textContent).toContain("round, like the avatars");
+
+    act(() => find("board-question-Q1-change")?.click());
+    expect(find("board-question-Q1-answered")).toBeNull();
+  });
+
+  it("shows an answer of three lines whole in its box", () => {
+    leaveHalfTyped("Two columns.\nThe list on the left.\nThe chat on the right.");
+    mountCard();
+    const box = find("board-question-Q1-text");
+    if (!box) throw new Error("No box");
+    expect(box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight - 1);
+    expect(box.clientHeight).toBeGreaterThan(60);
+  });
+
+  it("puts the cursor in the empty box when he presses Set", () => {
+    mountCard();
+    finish("Set");
+    expect(document.activeElement).toBe(find("board-question-Q1-text"));
+  });
+
   it("Set finishes words left half-typed on Needs you", () => {
     leaveHalfTyped("round, like the avatars");
     mountCard();

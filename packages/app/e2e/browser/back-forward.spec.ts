@@ -100,13 +100,13 @@ test("Back and Forward move through chats and the Board and skip an archived cha
   }
 });
 
-test("the docked sidebar's Next waiting button opens the waiting chat", async ({ page }) => {
+test("the docked sidebar's Next for you button opens the waiting chat", async ({ page }) => {
   const asking = await seedAskingChat("back-forward-waiting-");
   const other = await seedWorkspace({ repoPrefix: "back-forward-other-", title: "Other chat" });
   try {
     await gotoAppShell(page);
     await openRow(page, other.workspaceId);
-    await expect(page.getByTestId("sidebar-next-waiting")).toHaveText("Next waiting · 1", {
+    await expect(page.getByTestId("sidebar-next-waiting")).toHaveText("Next for you · 1", {
       timeout: 30_000,
     });
     await page.getByTestId("sidebar-next-waiting").tap();

@@ -596,8 +596,12 @@ interface AdaptiveModalSheetBaseProps {
   /**
    * False while the sheet must stay open, such as a request in flight whose answer the sheet shows:
    * the close button, backdrop, drag, Back and Escape all do nothing. Default true.
+   *
+   * `"ask"` while closing may be refused, such as an editor with unsaved text: every way of closing
+   * only calls `onClose`, and the sheet stays where it is until `visible` turns false. It cannot be
+   * dragged down meanwhile, since a drag has already moved it by the time the owner is asked.
    */
-  dismissible?: boolean;
+  dismissible?: SheetDismissible;
   onDismiss?: () => void;
   /**
    * False for a list that opens away from its top: a phone's sheet then moves by its handle alone.
@@ -632,6 +636,8 @@ interface AdaptiveModalSheetBaseProps {
    */
   initialFocus?: "first-control" | "container";
 }
+
+type SheetDismissible = boolean | "ask";
 
 type AdaptiveModalSheetScrollProps =
   | {
@@ -866,10 +872,13 @@ function resolveDismissal({
   onClose,
   showCloseButton = true,
 }: Pick<AdaptiveModalSheetProps, "dismissible" | "onClose" | "showCloseButton">) {
+  const canClose = dismissible !== false;
   return {
-    dismissible,
-    onClose: dismissible ? onClose : ignoreClose,
-    showCloseButton: showCloseButton && dismissible,
+    dismissible: canClose,
+    /** The compact sheet may leave by itself, and its owner hears about it after. */
+    slidesAway: dismissible === true,
+    onClose: canClose ? onClose : ignoreClose,
+    showCloseButton: showCloseButton && canClose,
   };
 }
 
@@ -903,7 +912,7 @@ function AdaptiveModalSheetPresentation({
   onSheetDismissed: () => void;
 }) {
   const { t } = useTranslation();
-  const { dismissible, onClose, showCloseButton } = resolveDismissal({
+  const { dismissible, slidesAway, onClose, showCloseButton } = resolveDismissal({
     dismissible: requestedDismissible,
     onClose: requestedClose,
     showCloseButton: requestedShowCloseButton,
@@ -933,12 +942,12 @@ function AdaptiveModalSheetPresentation({
       headerBack();
       return true;
     }
-    if (back === "close") {
+    if (back === "close" || !slidesAway) {
       onClose();
       return true;
     }
     return false;
-  }, [dismissible, headerBack, back, onClose]);
+  }, [dismissible, slidesAway, headerBack, back, onClose]);
   // A dialog stays on screen while it fades out and while it holds the dim for one above it.
   const { sheetRef, handleSheetChange, handleSheetDismiss } = useIsolatedBottomSheetVisibility({
     visible: surface === "dialog" ? dialog.present : visible,
@@ -1010,8 +1019,9 @@ function AdaptiveModalSheetPresentation({
         onDismiss={handleDismiss}
         backdropOpacity={0.45}
         enableContentPanningGesture={bodyMovesSheet}
-        enablePanDownToClose={dismissible}
-        backdropDismissible={dismissible}
+        enablePanDownToClose={slidesAway}
+        backdropDismissible={slidesAway}
+        onBackdropPress={onClose}
         backgroundComponent={SheetBackground}
         handleComponent={SheetHandle}
         keyboardBehavior={getCompactSheetKeyboardBehavior(resolvedSnapPoints)}

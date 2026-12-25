@@ -212,6 +212,7 @@ nav: 配置
 | `PASEO_HOSTNAMES`                    | 以逗号分隔的条目追加到 `daemon.hostnames`（`true` 允许任意主机）。替代已弃用的 `PASEO_ALLOWED_HOSTS`。 |
 | `PASEO_CORS_ORIGINS`                 | 以逗号分隔的来源追加到 `daemon.cors.allowedOrigins`。                                                  |
 | `PASEO_TRUSTED_PROXIES`              | 覆盖 `daemon.trustedProxies`（`true`、`false` 或逗号分隔的代理列表）。                                 |
+| `PASEO_PRIVATE_ENV`                  | 以逗号分隔、只供 daemon 读取的变量名。Agent、终端、脚本和插件启动时不会带上它们。                      |
 | `PASEO_APP_BASE_URL`                 | 覆盖 `app.baseUrl`。                                                                                   |
 | `PASEO_RELAY_ENABLED`                | 覆盖 `daemon.relay.enabled`（`true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`）。                          |
 | `PASEO_RELAY_ENDPOINT`               | 覆盖 `daemon.relay.endpoint`。                                                                         |
@@ -234,6 +235,8 @@ nav: 配置
 | `PASEO_LOG_LEVEL`、`PASEO_LOG`       | 旧版全局日志级别覆盖项（`PASEO_LOG_LEVEL` 优先于 `PASEO_LOG`）。                                       |
 | `PASEO_LOG_FORMAT`                   | 旧版控制台日志格式覆盖项。                                                                             |
 | `MCP_DEBUG`                          | 设为 `1` 以启用详细的内部 MCP 调试日志。                                                               |
+
+`PASEO_PRIVATE_ENV` 只用于密钥。如果把 `PASEO_HOME` 或代理设置等变量列进去，daemon 自己也会读不到它们。请在启动 daemon 的服务中设置该列表和密钥，并通过该服务重启：从 Agent 或终端启动的 daemon 两者都没有。
 
 ### 语音与听写 {#speech-and-voice}
 

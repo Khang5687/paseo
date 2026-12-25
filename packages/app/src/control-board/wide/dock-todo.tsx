@@ -13,6 +13,7 @@ import { SkipField, SkipReasons } from "../skip-panel";
 import { BoardRunCard, DoneKey, FailedLine, SkipKey, type TodoRunFocus } from "../todo-block";
 import type { BoardTodo } from "../todos";
 import { DockAsk, dockText } from "./dock-frame";
+import { boardText } from "../text-size";
 
 /** What the agent asks him to do himself: its commands as steps of one job, each with its Run. */
 export function TodoDock({
@@ -187,10 +188,10 @@ export function RunDock({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   old: {
     color: BOARD.muted,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     fontWeight: "600",
   },
   skip: {
@@ -215,14 +216,14 @@ const styles = StyleSheet.create({
   number: {
     alignSelf: "flex-start",
     color: BOARD.muted,
-    fontSize: 17,
-    lineHeight: 23,
+    fontSize: boardText(theme, 17),
+    lineHeight: boardText(theme, 23),
     paddingTop: 0,
   },
   title: {
     color: "#ffffff",
-    fontSize: 17.5,
-    lineHeight: 23,
+    fontSize: boardText(theme, 17.5),
+    lineHeight: boardText(theme, 23),
     fontWeight: "700",
   },
   titleRan: {
@@ -230,7 +231,7 @@ const styles = StyleSheet.create({
   },
   meta: {
     color: BOARD.muted,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
   },
   code: {
     backgroundColor: BOARD.window,
@@ -239,4 +240,4 @@ const styles = StyleSheet.create({
   run: {
     minWidth: 104,
   },
-});
+}));

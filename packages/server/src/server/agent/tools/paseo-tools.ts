@@ -104,6 +104,7 @@ import {
   ScheduleStateConflictError,
   type ScheduleService,
 } from "../../schedule/service.js";
+import { summarizeSchedule } from "../../schedule/summary.js";
 import {
   ScheduleRunSchema,
   ScheduleSummarySchema,
@@ -122,7 +123,6 @@ import {
   resolveRequiredProviderModel,
   sanitizePermissionRequest,
   serializeSnapshotWithMetadata,
-  toScheduleSummary,
 } from "../mcp-shared.js";
 import {
   resolveLocalSenderTitle,
@@ -4210,7 +4210,7 @@ function createToolCatalog(
 
       return {
         content: [],
-        structuredContent: ensureValidJson(toScheduleSummary(schedule)),
+        structuredContent: ensureValidJson(summarizeSchedule(schedule)),
       };
     },
   );
@@ -4322,7 +4322,7 @@ function createToolCatalog(
 
       return {
         content: [],
-        structuredContent: ensureValidJson(toScheduleSummary(schedule)),
+        structuredContent: ensureValidJson(summarizeSchedule(schedule)),
       };
     },
   );
@@ -4366,7 +4366,7 @@ function createToolCatalog(
 
       const schedules = (await scheduleService.list())
         .filter((schedule) => schedule.target.type === "new-agent")
-        .map((schedule) => toScheduleSummary(schedule));
+        .map((schedule) => summarizeSchedule(schedule));
       return {
         content: [],
         structuredContent: ensureValidJson({ schedules }),
