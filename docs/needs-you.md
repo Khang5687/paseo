@@ -39,6 +39,9 @@ still open keeps its red dot, and waits here all the same.
   ([Old asks](owner-todos.md#old-asks)). A to-do with a command counts in the number like a question;
   one without never does ([docs/owner-todos.md](owner-todos.md)).
 
+On a phone the page opens with the first three chats and builds the rest right after they are drawn
+(`useFirstPage`), so a long list opens as fast as a short one.
+
 `listNeedsYouChats` in `packages/app/src/needs-you/model.ts` builds the list; it is pure, and
 `model.test.ts` pins the order and the per-chat cards.
 
