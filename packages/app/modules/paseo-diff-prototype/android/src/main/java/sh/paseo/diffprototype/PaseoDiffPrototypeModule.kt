@@ -5,9 +5,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 
 // Experimental binding only. The layout engine has no JVM or platform dependency.
 class PaseoDiffPrototypeModule : Module() {
-  companion object {
-    init { System.loadLibrary("paseo_diff_prototype") }
-  }
+  // Every app start makes this module, and the library brings Skia in with it: load it on first use.
+  private val library = lazy { System.loadLibrary("paseo_diff_prototype") }
 
   private external fun createDocument(): Double
   private external fun prepareDocument(id: Double, texts: Array<String>, widths: DoubleArray, family: String, size: Double): DoubleArray
@@ -18,7 +17,10 @@ class PaseoDiffPrototypeModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("PaseoDiffPrototype")
 
-    Function("create") { createDocument() }
+    Function("create") {
+      library.value
+      createDocument()
+    }
     // Expo dispatches this non-suspending AsyncFunction on its background queue.
     AsyncFunction("prepare") { id: Double, texts: List<String>, widths: List<Double>, family: String, size: Double ->
       val stats = prepareDocument(id, texts.toTypedArray(), widths.toDoubleArray(), family, size)
@@ -29,6 +31,6 @@ class PaseoDiffPrototypeModule : Module() {
     }
     Function("read") { id: Double, start: Int, count: Int -> readDocument(id, start, count) }
     Function("release") { id: Double -> releaseDocument(id) }
-    OnDestroy { releaseAllDocuments() }
+    OnDestroy { if (library.isInitialized()) releaseAllDocuments() }
   }
 }
