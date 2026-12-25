@@ -12,7 +12,8 @@ import {
   property,
   string,
 } from "fast-check";
-import { afterEach, describe, expect, it } from "vitest";
+import { page } from "vitest/browser";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { queryClient } from "@/data/query-client";
 import { questionKey, type NeedsYouChat } from "@/needs-you/model";
@@ -373,6 +374,35 @@ describe("BoardQuestionCard", () => {
     act(() => find("board-question-Q1-change")?.click());
     expect(find("board-question-Q1-answered")).toBeNull();
     expect(find("board-question-Q1-text")).not.toBeNull();
+  });
+
+  it("shows the pick as the agent's own, before and after he takes it", async () => {
+    mountCard();
+    // The pick is Markdown, whose engine loads after the card.
+    await vi.waitFor(() => expect(container?.textContent).toContain("My pick:Blue"));
+    act(() => find("board-question-Q1-pick")?.click());
+    expect(find("board-question-Q1-answered")?.textContent).toContain("Agent's pick: Blue");
+    expect(sent()).toBe('Q1 (Button color) yes: the agent\'s pick "Blue"');
+  });
+
+  it("shows the pick's own words, not only whose they are, on a phone", async () => {
+    await page.viewport(390, 844);
+    mountCard();
+    takePickFromOutside();
+    const answer = [...(container?.querySelectorAll<HTMLElement>("*") ?? [])].find(
+      (element) =>
+        element.textContent === "Agent's pick: Blue" && element.firstChild?.nodeType === 3,
+    );
+    const words = answer?.firstChild;
+    if (!answer || !words) throw new Error("the folded card shows no answer");
+    // As narrow as the line is beside a long name for Change.
+    answer.style.width = "110px";
+    const pick = document.createRange();
+    pick.setStart(words, "Agent's pick: ".length);
+    pick.setEnd(words, "Agent's pick: Blue".length);
+    const [shown, box] = [pick.getBoundingClientRect(), answer.getBoundingClientRect()];
+    expect(shown.right).toBeLessThanOrEqual(box.right + 1);
+    expect(shown.bottom).toBeLessThanOrEqual(box.bottom + 1);
   });
 
   it("stays open while the cursor is in its answer box", () => {

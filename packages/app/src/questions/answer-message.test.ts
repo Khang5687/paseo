@@ -145,7 +145,7 @@ describe("buildAnswerMessage", () => {
     expect(message?.text).toBe(
       [
         "Q100 (Strip icons) round, like the avatars",
-        "Q104 (Sidebar order) yes: newest first [files: order.png]",
+        'Q104 (Sidebar order) yes: the agent\'s pick "newest first" [files: order.png]',
       ].join("\n"),
     );
     // The skipped card stays open: the message does not name it.
@@ -189,10 +189,10 @@ describe("buildCopyAnswersText", () => {
       [
         "Alpha chat",
         "Q100 (Strip icons) round, like the avatars",
-        "Q104 (Sidebar order) yes: newest first",
+        'Q104 (Sidebar order) yes: the agent\'s pick "newest first"',
         "",
         "Beta chat",
-        "Q200 (Beta layout) yes: grid",
+        'Q200 (Beta layout) yes: the agent\'s pick "grid"',
       ].join("\n"),
     );
   });

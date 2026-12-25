@@ -1,0 +1,21 @@
+{
+  "pr": 555,
+  "title": "fix(app): a tapped pick is sent and shown as the agent's words",
+  "tests": [
+    "packages/app/src/control-board/question-card.browser.test.tsx",
+    "packages/app/src/questions/answer-message.test.ts",
+    "packages/app/src/questions/answer-store.test.ts",
+    "packages/app/src/questions/answer-sync.test.ts",
+    "packages/app/src/questions/question-card.browser.test.tsx",
+    "packages/protocol/src/question-answer-line.test.ts",
+    "packages/server/src/server/agent/text-questions.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/control-board-wide.spec.ts",
+    "packages/app/e2e/browser/control-board.spec.ts",
+    "packages/app/e2e/browser/needs-you.spec.ts",
+    "packages/app/e2e/browser/open-questions-bar.spec.ts",
+    "packages/app/e2e/browser/project-peek.spec.ts",
+    "packages/app/e2e/browser/watch-column.spec.ts"
+  ]
+}

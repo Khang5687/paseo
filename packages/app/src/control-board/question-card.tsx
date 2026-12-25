@@ -420,7 +420,7 @@ export function PickNote({
   const { t } = useTranslation();
   return (
     <View style={[styles.pickNote, style]}>
-      <Text style={styles.pickLabel}>{t("board.agentPick")}</Text>
+      <Text style={styles.pickLabel}>{t("questions.myPick")}</Text>
       <DarkMarkdown text={pick} />
     </View>
   );
@@ -469,14 +469,15 @@ function ClosedKeys({
   );
 }
 
-/** What he answered, in words. */
+/** What he answered, in words; a pick he took stays the agent's words. */
 export function useAnswerText(
   question: AgentOpenQuestion,
   answer: AgentQuestionAnswer | undefined,
 ): string {
   const { t } = useTranslation();
   if (!answer?.pick) return answer?.text ?? "";
-  return question.pick ? stripMarkdownToText(question.pick) : t("questions.yes");
+  if (!question.pick) return t("questions.yes");
+  return t("questions.agentPick", { pick: stripMarkdownToText(question.pick) });
 }
 
 /** An answered card folded to one green line, with Change to open it again. */
@@ -507,7 +508,11 @@ function FoldedCard({
         >
           {stripMarkdownToText(question.title)}
         </Text>
-        <Text style={styles.foldedAnswer} numberOfLines={2}>
+        <Text
+          style={[styles.foldedAnswer, isCompact ? styles.foldedAnswerCompact : null]}
+          // One line on a phone holds only "Agent's pick:", not the pick.
+          numberOfLines={isCompact ? 3 : 2}
+        >
           {answerText}
         </Text>
       </View>
@@ -685,6 +690,10 @@ const styles = StyleSheet.create((theme) => ({
   foldedTitleCompact: {
     maxWidth: "100%",
     fontSize: boardText(theme, 15),
+  },
+  foldedAnswerCompact: {
+    flexGrow: 0,
+    flexBasis: "auto",
   },
   foldedAnswer: {
     flex: 1,

@@ -331,7 +331,7 @@ it("rule: a pick goes only to the question he read, also when its host is old or
       if (!host.online) host.setConnection(true);
       await vi.advanceTimersByTimeAsync(1_000);
       expect(messageForQ1(host)).toBe(
-        answered === host.asked ? `Q1 (Title Q1) yes: plan ${answered}` : null,
+        answered === host.asked ? `Q1 (Title Q1) yes: the agent's pick "plan ${answered}"` : null,
       );
     }),
   );
