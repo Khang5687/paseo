@@ -39,7 +39,6 @@ import { useIsMobilePanelActive } from "@/mobile-panels/provider";
 import { useCenterRegionLayout, type CenterRegionGeometry } from "@/shell-layout";
 import { useFlickKeyboardDismiss } from "@/keyboard/flick-dismiss";
 import { estimateRestingDockHeight } from "@/composer/dock/resting-height";
-import { FADE_OVERHANG } from "@/components/floating-header";
 import { useKeyboardLift } from "@/keyboard/shift";
 import { shouldAnimateNativeScrollToBottom } from "./native-scroll-animation";
 import { useRevisedHistoryRows } from "./history-row-revision";
@@ -714,8 +713,7 @@ function NativeStreamViewport(
       const state = list.getState();
       const { contentHeight, viewportHeight } = streamViewportMetricsRef.current;
       const { viewOffset, topRoom, inView } = placeMatch({
-        coveredTop:
-          topOverlayInset + keyboardLiftRef.current + (topOverlayInset > 0 ? FADE_OVERHANG : 0),
+        coveredTop: readingLine + keyboardLiftRef.current,
         coveredBottom: findBarRoom,
         viewportHeight,
         rowTop: topOverlayInset + HISTORY_START_SLOT_HEIGHT + (state.positionAtIndex(index) ?? 0),

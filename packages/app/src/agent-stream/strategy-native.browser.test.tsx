@@ -22,7 +22,7 @@ import { useIsNearBottom, useNearBottom } from "./near-bottom";
 import type { StreamRenderInput, StreamViewportHandle } from "./strategy";
 import { computeEstimatedNativeListSize, createNativeStreamStrategy } from "./strategy-native";
 import { FindBarRoomProvider } from "./match-placement";
-import { StreamTopOverlayProvider } from "./top-overlay";
+import { clearOfHeaderFade, StreamTopOverlayProvider } from "./top-overlay";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -720,6 +720,143 @@ function startDrag(list: Element) {
   drag({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } });
 }
 
+describe("jumps", () => {
+  const HEADER = 40;
+  const COUNT = 120;
+  const LANDING = clearOfHeaderFade(HEADER);
+  const settled = { timeout: 5000 };
+  // From 40 to 900 points: nothing like the height the list guesses.
+  const heightOf = (index: number) => 40 + ((index * 337) % 860);
+  const rowStyles = Array.from({ length: COUNT }, (_, index) => ({ height: heightOf(index) }));
+  const rest = (frames: number) =>
+    act(async () => {
+      for (let frame = 0; frame < frames; frame += 1) await nextFrame();
+    });
+  const scroller = () => host.querySelector('[data-testid="agent-chat-scroll"]')!;
+  /** Rows get their height over many frames, and until then the list is not where it will stay. */
+  async function waitForHeights() {
+    let height = -1;
+    while (height !== scroller().scrollHeight) {
+      height = scroller().scrollHeight;
+      await rest(60);
+    }
+  }
+
+  /** A chat of uneven rows under a floating header, read a little above its end. */
+  async function openChat() {
+    const strategy = createNativeStreamStrategy();
+    const viewportRef = createRef<StreamViewportHandle | null>();
+    const read: Array<string | null> = [];
+    const renderRow = (item: StreamItem) => (
+      <View
+        testID={`native-row-${item.id}`}
+        style={rowStyles[Number(item.id.slice("msg-".length))]}
+      />
+    );
+    await act(async () => {
+      root.render(
+        <Shell>
+          <StreamTopOverlayProvider value={HEADER}>
+            <View style={FILL}>
+              {strategy.render({
+                agentId: "agent",
+                ...mountedHistory(makeRows(COUNT)),
+                renderers: {
+                  renderHistoryVirtualizedRow: () => null,
+                  renderHistoryMountedRow: renderRow,
+                  renderLiveHeadRow: renderRow,
+                  renderLiveAuxiliary: () => null,
+                },
+                listEmptyComponent: null,
+                viewportRef,
+                routeBottomAnchorRequest: null,
+                isAuthoritativeHistoryReady: true,
+                revealInitialHistory: true,
+                suppressInitialHide: true,
+                onNearBottomChange: () => {},
+                onReadingPositionChange: (id) => read.push(id),
+                onNearHistoryStart: loadNoHistory,
+                isLoadingOlderHistory: false,
+                hasOlderHistory: false,
+                olderHistoryProgressKey: null,
+                scrollEnabled: true,
+                listStyle: FILL,
+                baseListContentContainerStyle: undefined,
+                forwardListContentContainerStyle: undefined,
+                contentMaxWidth: undefined,
+              })}
+            </View>
+          </StreamTopOverlayProvider>
+        </Shell>,
+      );
+    });
+    const row = (index: number) => host.querySelector(`[data-testid="native-row-msg-${index}"]`);
+    await expect.poll(() => row(COUNT - 1), settled).not.toBeNull();
+    await waitForHeights();
+    await act(async () => {
+      scroller().scrollTop -= 900;
+    });
+    await waitForHeights();
+    const top = (index: number) => {
+      const element = row(index);
+      if (!element) return null;
+      return Math.round(element.getBoundingClientRect().top - host.getBoundingClientRect().top);
+    };
+    /** How far a message is from where a jump puts it. */
+    const missedBy = (index: number) => Math.abs((top(index) ?? 9999) - LANDING);
+    const onScreen = () =>
+      Array.from({ length: COUNT }, (_, index) => ({ index, top: top(index) })).filter(
+        ({ index, top: at }) => at !== null && at < VIEWPORT_HEIGHT && at + heightOf(index) > 0,
+      );
+    return { viewport: () => viewportRef.current!, read, top, missedBy, onScreen };
+  }
+
+  it.each([70, 31, 5, 100])(
+    "lands message %i clear of the header's fade and reads it",
+    async (index) => {
+      const chat = await openChat();
+      await act(async () => chat.viewport().scrollToMessage?.(`msg-${index}`));
+      await rest(60);
+      await expect.poll(() => chat.missedBy(index), settled).toBeLessThanOrEqual(1);
+      await expect.poll(() => chat.read.at(-1), settled).toBe(`msg-${index}`);
+    },
+  );
+
+  it("goes back to the exact line after a far jump", async () => {
+    const chat = await openChat();
+    const before = chat.onScreen();
+    const goBack = chat.viewport().rememberPlace?.();
+    await act(async () => chat.viewport().scrollToMessage?.("msg-9"));
+    await rest(60);
+    expect(chat.top(9)).not.toBeNull();
+    await act(async () => expect(goBack?.()).toBe(true));
+    await rest(60);
+    await expect.poll(chat.onScreen, settled).toEqual(before);
+  });
+
+  it("gives way to the arrow to the end", async () => {
+    const chat = await openChat();
+    await act(async () => {
+      chat.viewport().scrollToMessage?.("msg-9");
+      chat.viewport().scrollToBottom("jump-to-bottom");
+    });
+    await rest(90);
+    // Where the end is depends on heights this list still guesses. The jump must not pull it back.
+    expect(chat.missedBy(9)).toBeGreaterThan(VIEWPORT_HEIGHT);
+    expect(Math.min(...chat.onScreen().map(({ index }) => index))).toBeGreaterThan(90);
+  });
+
+  it("gives way to a newer jump", async () => {
+    const chat = await openChat();
+    await act(async () => {
+      chat.viewport().scrollToMessage?.("msg-9");
+      chat.viewport().scrollToMessage?.("msg-60");
+    });
+    await rest(90);
+    await expect.poll(() => chat.missedBy(60), settled).toBeLessThanOrEqual(1);
+  });
+});
+
 const LIFTED: KeyboardTranslationScope = {
   translation: { enabled: true, bottomClearance: 0, keyboardGap: 0 },
   measureAtRest: async () => null,
@@ -734,6 +871,7 @@ describe("showMatch", () => {
   async function openFind(tallRow?: number, first?: number[]) {
     const strategy = createNativeStreamStrategy();
     const viewportRef = createRef<StreamViewportHandle | null>();
+    const read: Array<string | null> = [];
     let rows = makeRows(first?.length ?? SHORT_ROW_COUNT);
     const last = rows.length - 1;
     const styles = new Map(first?.map((height, index) => [`msg-${index}`, { height }]));
@@ -768,6 +906,7 @@ describe("showMatch", () => {
                         revealInitialHistory: true,
                         suppressInitialHide: true,
                         onNearBottomChange: () => {},
+                        onReadingPositionChange: (id) => read.push(id),
                         onNearHistoryStart: loadNoHistory,
                         isLoadingOlderHistory: false,
                         hasOlderHistory: false,
@@ -829,7 +968,7 @@ describe("showMatch", () => {
       rows = [...older, ...rows];
       return draw(keyboard);
     };
-    return { draw, show, top, offset, contentHeight, dragTo, grow, setHeight, loadOlder };
+    return { draw, show, top, read, offset, contentHeight, dragTo, grow, setHeight, loadOlder };
   }
 
   const settled = { timeout: 5000 };
@@ -838,6 +977,8 @@ describe("showMatch", () => {
     const chat = await openFind();
     await chat.show(20);
     await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    // "Your messages" marks the found message, not the one above it.
+    await expect.poll(() => chat.read.at(-1), settled).toBe("msg-20");
     await chat.draw(KEYBOARD);
     await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE + KEYBOARD);
     // The keyboard goes away under the reader's finger: the match stays where it is in the list.
