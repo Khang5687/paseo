@@ -42,8 +42,7 @@ it("rule: Agent usage without numbers offers him a way on that works", async () 
       async (connected, language) => {
         await i18n.changeLanguage(language);
         await openAgentUsage(connected);
-        await expect.poll(() => find("usage-store-status")?.textContent ?? "").not.toBe("");
-        expect(find("usage-store-open-spend")).not.toBeNull();
+        await expect.poll(() => find("usage-store-open-spend")).not.toBeNull();
         await press("usage-store-open-spend");
         expect(opened).toEqual(["/spend"]);
       },

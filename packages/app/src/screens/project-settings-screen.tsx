@@ -662,11 +662,11 @@ function ProjectConfigForm({
         queryClient.invalidateQueries({ queryKey: ["projects"] });
         toast.show(t("settings.project.actions.saved"), { variant: "success" });
       } else {
-        saveFailed();
+        saveFailed(t("settings.project.writeFailures.failedTitle"));
         setWriteError(result.error);
       }
     },
-    onError: saveFailed,
+    onError: () => saveFailed(t("settings.project.writeFailures.failedTitle")),
   });
 
   const handleSave = useCallback(() => {

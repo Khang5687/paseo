@@ -16,7 +16,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import SettingsScreen from "@/screens/settings-screen";
 import { dropSettingsEdit } from "@/settings-edits";
-import { find, mountInApp, press, typeInto, unmountFromApp } from "@/test/mount-in-app";
+import { closePage, find, mountInApp, press, typeInto, unmountFromApp } from "@/test/mount-in-app";
 import {
   clearProjectSession,
   createFakeClient,
@@ -260,18 +260,30 @@ it("rule: on a project page only the words the computer stored stop being unsave
           await MEANWHILE["opens another settings page"]();
           expect(router.opened).toHaveLength(1);
           expect(confirm).toHaveBeenCalledTimes(words === sent ? 0 : 1);
-          unmountFromApp();
+          closePage();
         }
         await finishSave();
 
         const failed = end !== "is stored";
-        if (leaves) await showProjectPage();
-        else await expect.poll(() => find("write-failed-callout") !== null).toBe(failed);
+        if (leaves) {
+          // The page and its red box are gone, so the app itself says it.
+          await expect
+            .poll(() => document.body.innerText.includes("Couldn't save paseo.json"))
+            .toBe(failed);
+          await showProjectPage();
+        } else {
+          await expect.poll(() => find("write-failed-callout") !== null).toBe(failed);
+        }
         const kept = leaves ? sent : words;
+        const isUnsaved = failed || kept !== sent;
         expect(readSetup()).toBe(kept);
         await expect
           .poll(() => find("project-settings-unsaved")?.textContent)
-          .toBe(failed || kept !== sent ? "Changes are not saved yet" : "");
+          .toBe(isUnsaved ? "Changes are not saved yet" : "");
+
+        confirm.mockClear();
+        await MEANWHILE["opens another settings page"]();
+        expect(confirm).toHaveBeenCalledTimes(isUnsaved ? 1 : 0);
       },
     ),
     { numRuns: 25 },
