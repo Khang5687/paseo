@@ -207,12 +207,12 @@ for (const [device, viewport] of [
         const box = await focusChat(page, boxed, false);
         await box.getByRole("textbox").first().fill("git@example.com:me/app.git");
         await expect(box.getByText("Send what I have")).toBeVisible();
-        await expectWordsRead(box);
+        await expectWordsRead(box.getByTestId("question-form-card"));
         await shoot(page, "light-box");
 
         const plan = await focusChat(page, planned, false);
         await shoot(page, "light-plan");
-        await expectWordsRead(plan);
+        await expectWordsRead(plan.getByTestId("permission-plan-card"));
       } finally {
         for (const chat of seeded) await chat.cleanup();
       }

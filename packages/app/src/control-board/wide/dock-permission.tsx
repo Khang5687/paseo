@@ -83,7 +83,12 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
       ) : null}
       {/* In the app's own theme, as in the chat: a dark one is lost where a part redraws alone. */}
       {answer.planMarkdown ? (
-        <PlanCard title={answer.title} text={answer.planMarkdown} disableOuterSpacing />
+        <PlanCard
+          title={answer.title}
+          text={answer.planMarkdown}
+          disableOuterSpacing
+          testID="permission-plan-card"
+        />
       ) : (
         <View style={styles.detail}>
           <ToolCallDetailsContent detail={answer.detail} maxHeight={DETAIL_HEIGHT} hideWhenEmpty />
