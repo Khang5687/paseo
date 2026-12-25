@@ -1,3 +1,4 @@
+import { isTyping, msToNextReplyStep } from "@/hooks/letters-first";
 import type { AgentTimelineItem } from "@getpaseo/protocol/agent-types";
 import type { AgentStreamEventPayload } from "@getpaseo/protocol/messages";
 import { selectAgentTimelineState, useSessionStore } from "@/stores/session-store";
@@ -2296,8 +2297,9 @@ function scheduleAgentStreamReducerFlush(callback: () => void): number {
     callback();
   };
 
-  const timerId = setTimeout(run, AGENT_STREAM_REDUCER_FLUSH_DELAY_MS);
-  const frameId = typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : null;
+  const waits = isTyping();
+  const timerId = setTimeout(run, waits ? msToNextReplyStep() : AGENT_STREAM_REDUCER_FLUSH_DELAY_MS);
+  const frameId = !waits && typeof requestAnimationFrame === "function" ? requestAnimationFrame(run) : null;
   scheduledReducerFlushes.set(id, { frameId, timerId });
   return id;
 }

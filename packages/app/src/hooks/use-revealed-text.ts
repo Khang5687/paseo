@@ -12,6 +12,8 @@ import {
   visibleRevealedText,
   withholdPartialClosingFence,
 } from "@/agent-stream/text-reveal";
+import { isTyping, replyStep } from "@/hooks/letters-first";
+
 export type MarkdownPhase = "streaming" | "complete";
 
 /**
@@ -27,6 +29,7 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
   const [, forceRender] = useState(0);
   const frameRef = useRef<number | null>(null);
   const lastFrameAtRef = useRef<number | null>(null);
+  const steppedRef = useRef(-1);
 
   stateRef.current = retargetTextReveal(stateRef.current, text);
 
@@ -55,12 +58,17 @@ export function useRevealedText(text: string, phase: MarkdownPhase): string {
 
     const tick = (timestamp: number) => {
       frameRef.current = null;
+      if (isTyping() && replyStep() === steppedRef.current) {
+        frameRef.current = requestAnimationFrame(tick);
+        return;
+      }
       const frame = nextTextRevealFrame(lastFrameAtRef.current, timestamp);
       if (!frame) {
         frameRef.current = requestAnimationFrame(tick);
         return;
       }
       lastFrameAtRef.current = frame.frameAtMs;
+      steppedRef.current = replyStep();
 
       const next = advanceTextReveal(stateRef.current, frame.elapsedMs);
       if (next !== stateRef.current) {
