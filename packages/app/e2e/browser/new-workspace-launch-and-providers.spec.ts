@@ -719,7 +719,7 @@ test.describe("New workspace provider defaults", () => {
     }
   });
 
-  test("Create pressed before the host answers starts the chat in its project once it does", async ({
+  test("rule: Create pressed before the host answers starts the chat in its project once it does", async ({
     page,
   }) => {
     const workspace = await seedWorkspace({ repoPrefix: "create-waits-" });
@@ -744,7 +744,7 @@ test.describe("New workspace provider defaults", () => {
     }
   });
 
-  test("with the last provider gone Create makes no chat, but still an empty workspace", async ({
+  test("rule: with the last provider gone Create makes no chat, but still an empty workspace", async ({
     page,
   }) => {
     const workspace = await seedWorkspace({ repoPrefix: "provider-gone-" });
@@ -775,7 +775,7 @@ test.describe("New workspace provider defaults", () => {
     }
   });
 
-  test("names the last model when it is gone, except on a fork, which keeps its own", async ({
+  test("rule: names the last model when it is gone, except on a fork, which keeps its own", async ({
     page,
   }) => {
     const session = await seedMockAgentWorkspace({
@@ -807,7 +807,9 @@ test.describe("New workspace provider defaults", () => {
     }
   });
 
-  test("each project keeps its own choice of worktree or project directory", async ({ page }) => {
+  test("rule: each project keeps its own choice of worktree or project directory", async ({
+    page,
+  }) => {
     const projectA = await seedWorkspace({ repoPrefix: "isolation-a-" });
     const projectB = await seedWorkspace({ repoPrefix: "isolation-b-" });
     try {
