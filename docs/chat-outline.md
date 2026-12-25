@@ -24,6 +24,8 @@ The setting "Chat outline" hides the lines and the handle. The menu row stays.
 - **The sheet moves by its handle alone** (`bodyMovesSheet={false}`). Otherwise the sheet library holds a list at its top until the sheet is at its tallest, and this one opens at the message you are at.
 - **No work per scroll frame.** The list reports the row under the header, and only a new row reaches the handle. It renders when the message changes.
 - **The handle must not take other touches.** Its drag starts only on a move up or down, so a sideways swipe still opens the panels. It stands away from the screen edge, where Android's Back swipe starts.
+- **No `Pressable` on the handle or the lines.** On Android it cancels the drag when the finger rests before it moves. The tap is a gesture beside the drag (`use-scrub.ts`).
+- **Being at the end forgets Back only after a moment.** A jump can touch the end while its rows get their height.
 - **The list grows under a drag.** A drag keeps the messages it began with (`ScrubPick`), so a late index does not change what the finger is on.
 
 ## Check route
