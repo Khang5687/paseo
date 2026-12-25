@@ -48,7 +48,7 @@ describe("native gesture worklets", () => {
   });
 
   it.each(files.map((file) => [path.relative(appDir, file), file]))(
-    "%s: no gesture callback captures a DOM global",
+    "rule: a drag or a tap on a phone never needs what only a browser has: %s",
     (_name, file) => {
       const captured = workletClosureNames(file).filter((name) => DOM_GLOBALS.has(name));
       expect(captured).toEqual([]);

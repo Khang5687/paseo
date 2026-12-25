@@ -1,7 +1,17 @@
 /**
  * @vitest-environment jsdom
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  nat,
+  oneof,
+  uint8Array,
+} from "fast-check";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import type { DesktopHostBridge } from "@/desktop/host";
 import { MAX_SKIN_BYTES } from "@/skins/image-limits";
 import { resolvePickedSkinOriginal } from "./picked-image";
@@ -53,6 +63,80 @@ function installDesktopHost(byteSize: number): DesktopFiles {
 function commandsNamed(files: DesktopFiles, name: string) {
   return files.commands.filter((entry) => entry.command === name);
 }
+
+const pickedPath = array(
+  constantFrom("Pictures", "Ảnh cưới", "50% off", "my harbor", "a#b", "what?", "x.y"),
+  { minLength: 1, maxLength: 4 },
+).chain((folders) =>
+  constantFrom(
+    "harbor.png",
+    "Biển đêm.JPG",
+    "photo.of.sea.webp",
+    "scan 100%.jpeg",
+    "no-ending",
+  ).map((name) => `/${folders.join("/")}/${name}`),
+);
+
+test("rule: a picture he picks on the computer comes in whole, and no copy of it is left behind", async () => {
+  // The computer reads only the files it copied into its own folder.
+  const stored = new Map<string, string>();
+  const run = { path: "", bytes: "", byteSize: 0, readFails: false };
+  const commands: Record<string, (args: Record<string, unknown>) => unknown> = {
+    copy_attachment_file: ({ sourcePath, attachmentId, extension }) => {
+      if (sourcePath !== run.path) throw new Error("ENOENT");
+      const path = `${MANAGED_DIR}/${String(attachmentId)}${String(extension ?? "")}`;
+      stored.set(path, run.bytes);
+      return { path, byteSize: run.byteSize };
+    },
+    read_file_base64: ({ path }) => {
+      const bytes = stored.get(String(path));
+      if (bytes === undefined || run.readFails) throw new Error("not readable");
+      return bytes;
+    },
+    delete_attachment_file: ({ path }) => stored.delete(String(path)),
+  };
+  window.paseoDesktop = { invoke: async (command, args) => commands[command](args ?? {}) };
+  vi.stubGlobal("fetch", async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  try {
+    await assertProperty(
+      asyncProperty(
+        pickedPath,
+        boolean(),
+        uint8Array({ minLength: 1, maxLength: 40 }),
+        oneof(nat(MAX_SKIN_BYTES), constantFrom(MAX_SKIN_BYTES, MAX_SKIN_BYTES + 1)),
+        boolean(),
+        async (path, asUri, bytes, byteSize, readFails) => {
+          Object.assign(run, {
+            path,
+            bytes: btoa(String.fromCharCode(...bytes)),
+            byteSize,
+            readFails,
+          });
+          const encoded = path.split("/").map(encodeURIComponent).join("/");
+          const result = await resolvePickedSkinOriginal({
+            source: { kind: "file_uri", uri: asUri ? `file://${encoded}` : path },
+            mimeType: "image/png",
+            fileName: "picture",
+          }).then(
+            ({ original }) => original,
+            () => "refused",
+          );
+
+          const comesIn = byteSize <= MAX_SKIN_BYTES && !readFails;
+          expect(result).toEqual(
+            comesIn ? { kind: "base64", base64: run.bytes, mimeType: "image/png" } : "refused",
+          );
+          expect([...stored.keys()]).toEqual([]);
+        },
+      ),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+    delete window.paseoDesktop;
+  }
+});
 
 describe("resolvePickedSkinOriginal on the desktop app", () => {
   const fetchSpy = vi.fn(async () => {

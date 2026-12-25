@@ -1,8 +1,24 @@
-import React, { act } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  nat,
+} from "fast-check";
+import React, { act, useCallback, useLayoutEffect, useMemo, type CSSProperties } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { View } from "react-native";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ModelBrowserRow } from "@/components/model-browser";
+import { I18nextProvider } from "react-i18next";
+// eslint-disable-next-line no-restricted-imports -- The search box of the test, with nothing on it.
+import { TextInput, View, type TextInputKeyPressEvent } from "react-native";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
+import { cdp, userEvent } from "vitest/browser";
+import { ModelBrowser, ModelBrowserRow, useModelBrowser } from "@/components/model-browser";
+import { createRegistriesRoot } from "@/core-actions/testing";
+import { i18n } from "@/i18n/i18next";
+import type { KeyboardInputEvent } from "@/keyboard";
+import type { ProviderSelectorProvider } from "@/provider-selection/provider-selection";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 
 const ROW_WIDTH = 240;
@@ -16,7 +32,10 @@ const NOOP = () => {};
 let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 
-beforeEach(() => vi.stubGlobal("React", React));
+beforeEach(() => {
+  vi.stubGlobal("React", React);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+});
 afterEach(() => {
   act(() => root?.unmount());
   container?.remove();
@@ -37,6 +56,168 @@ function mount(node: React.ReactNode) {
     );
   });
 }
+
+/** One provider's models with the search box over them, as the picker shows them. */
+function Picker({
+  count,
+  height,
+  onSelect,
+}: {
+  count: number;
+  height: number;
+  onSelect: (provider: string, modelId: string) => void;
+}) {
+  const providers = useMemo<ProviderSelectorProvider[]>(
+    () => [
+      {
+        id: "p",
+        label: "Provider",
+        modelSelection: {
+          kind: "models",
+          rows: Array.from({ length: count }, (_, index) => ({
+            favoriteKey: `p:m${index}`,
+            provider: "p",
+            providerLabel: "Provider",
+            modelId: `m${index}`,
+            modelLabel: `Model ${index}`,
+          })),
+        },
+      },
+    ],
+    [count],
+  );
+  const state = useModelBrowser({
+    providers,
+    selectedProvider: "p",
+    selectedModel: "m0",
+    isLoading: false,
+  });
+  const { drillDown } = state;
+  useLayoutEffect(() => drillDown("p", "Provider"), [drillDown]);
+  const style = useMemo<CSSProperties>(
+    () => ({ height, width: 320, display: "flex", flexDirection: "column" }),
+    [height],
+  );
+  return (
+    <div style={style}>
+      <SearchBox onKeyDown={state.keyboard.onKeyDown} />
+      <ModelBrowser state={state} onSelect={onSelect} />
+    </div>
+  );
+}
+
+function SearchBox({ onKeyDown }: { onKeyDown: (event: KeyboardInputEvent) => boolean }) {
+  const handleKeyPress = useCallback(
+    (event: TextInputKeyPressEvent) => {
+      if (onKeyDown(event.nativeEvent as unknown as KeyboardInputEvent)) event.preventDefault();
+    },
+    [onKeyDown],
+  );
+  return <TextInput testID="search" onKeyPress={handleKeyPress} />;
+}
+
+const PICKED = vi.fn<(provider: string, modelId: string) => void>();
+
+/** A new picker, drawn once: the list has not told yet which rows it shows. */
+function openPicker(count: number, height: number) {
+  act(() => root?.unmount());
+  container?.remove();
+  PICKED.mockClear();
+  container = document.createElement("div");
+  container.style.cssText = "position:fixed;left:0;top:0;";
+  document.body.appendChild(container);
+  root = createRegistriesRoot(container);
+  const queryClient = new QueryClient();
+  act(() =>
+    root?.render(
+      <QueryClientProvider client={queryClient}>
+        <I18nextProvider i18n={i18n}>
+          <ViewportProvider>
+            <Picker count={count} height={height} onSelect={PICKED} />
+          </ViewportProvider>
+        </I18nextProvider>
+      </QueryClientProvider>,
+    ),
+  );
+}
+
+const view = (testID: string) => document.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
+const frame = () => act(() => new Promise<void>((done) => requestAnimationFrame(() => done())));
+
+/** The rows that are whole in the list now, by their number. */
+function shownRows(): number[] {
+  const list = view("compact-model-list")!.getBoundingClientRect();
+  return [...document.querySelectorAll<HTMLElement>('[data-testid^="model-row-p-m"]')]
+    .filter((row) => {
+      const { top, bottom } = row.getBoundingClientRect();
+      return top >= list.top - 1 && bottom <= list.bottom + 1;
+    })
+    .map((row) => Number(row.dataset.testid!.slice("model-row-p-m".length)));
+}
+
+/** The mouse button goes down and up in the same place, like a hand's. */
+async function click(row: number) {
+  const { left, top, width, height } = view(`model-row-p-m${row}`)!.getBoundingClientRect();
+  const page = window.frameElement?.getBoundingClientRect();
+  const scale = page ? page.width / window.innerWidth : 1;
+  const at = {
+    x: (page?.left ?? 0) + (left + width / 2) * scale,
+    y: (page?.top ?? 0) + (top + height / 2) * scale,
+    button: "left" as const,
+    clickCount: 1,
+  };
+  const session = cdp();
+  await act(() => session.send("Input.dispatchMouseEvent", { type: "mousePressed", ...at }));
+  await frame();
+  await act(() => session.send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at }));
+  await frame();
+}
+
+test("rule: a click on a model takes that model, also right after the list came up", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 1, max: 80 }),
+      integer({ min: 160, max: 480 }),
+      nat(),
+      async (count, height, pick) => {
+        openPicker(count, height);
+        const rows = shownRows();
+        const row = rows[pick % rows.length];
+        await click(row);
+        expect(PICKED.mock.calls).toEqual([["p", `m${row}`]]);
+      },
+    ),
+    { numRuns: 20 },
+  );
+}, 30_000);
+
+test("rule: the arrow keys reach every model, show it, and Enter takes it", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 2, max: 150 }),
+      integer({ min: 160, max: 480 }),
+      array(constantFrom("ArrowUp", "ArrowDown"), { maxLength: 4 }),
+      async (count, height, more) => {
+        openPicker(count, height);
+        const search = view("search")!;
+        act(() => search.focus());
+        // Up from the first one goes round to the last.
+        const keys = ["ArrowUp", ...more];
+        let row = 0;
+        for (const key of keys) {
+          await act(() => userEvent.keyboard(`{${key}}`));
+          row = (row + (key === "ArrowDown" ? 1 : -1) + count) % count;
+        }
+        for (let tries = 0; tries < 120 && !shownRows().includes(row); tries += 1) await frame();
+        expect(shownRows()).toContain(row);
+        expect(document.activeElement).toBe(search);
+        await act(() => userEvent.keyboard("{Enter}"));
+        expect(PICKED.mock.calls).toEqual([["p", `m${row}`]]);
+      },
+    ),
+    { numRuns: 12 },
+  );
+}, 60_000);
 
 describe("ModelBrowserRow truncation", () => {
   it("shrinks and ellipsizes a long label beside a description without overflowing", () => {

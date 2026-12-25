@@ -1,9 +1,20 @@
-import { assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  record,
+} from "fast-check";
 import { act } from "react";
 import { Text } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
-import { SidebarModelProvider } from "@/components/sidebar/workspaces/model";
+import {
+  SidebarModelProvider,
+  useSidebarDisplayModel,
+} from "@/components/sidebar/workspaces/model";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
@@ -28,7 +39,10 @@ afterEach(() => {
   seedHosts([]);
 });
 
-function makeWorkspace(projectId: string): WorkspaceDescriptor {
+function makeWorkspace(
+  projectId: string,
+  patch: Partial<WorkspaceDescriptor> = {},
+): WorkspaceDescriptor {
   const name = projectId.replace("prj-", "");
   return {
     createdAt: null,
@@ -46,6 +60,7 @@ function makeWorkspace(projectId: string): WorkspaceDescriptor {
     archivingAt: null,
     diffStat: null,
     scripts: [],
+    ...patch,
   };
 }
 
@@ -69,9 +84,22 @@ const PICKER = {
   },
 } as const;
 type Picker = keyof typeof PICKER;
+/** The owner's word for the color of "asks you", as the browser writes it. */
+const PURPLE = "rgb(168, 85, 247)";
+
+let listQuietCount = 0;
+/** What the "More" of the chat list counts. */
+function ListQuietCount() {
+  listQuietCount = useSidebarDisplayModel().listQuietCount;
+  return null;
+}
 
 /** The buttons that carry the mark of where he is. */
-async function openPicker(picker: Picker, pathname: string) {
+async function openPicker(
+  picker: Picker,
+  pathname: string,
+  workspaces = PROJECT_IDS.map((id) => makeWorkspace(id)),
+) {
   const { width, height, testID, show } = PICKER[picker];
   await page.viewport(width, height);
   route.pathname = pathname;
@@ -90,7 +118,6 @@ async function openPicker(picker: Picker, pathname: string) {
     },
   ]);
   act(() => {
-    const workspaces = PROJECT_IDS.map(makeWorkspace);
     seedRuntimeWorkspaces(SERVER_ID, new Map(workspaces.map((entry) => [entry.id, entry])));
     useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
   });
@@ -98,6 +125,7 @@ async function openPicker(picker: Picker, pathname: string) {
     <WindowChromeProvider>
       <SidebarModelProvider active keyboardNavigationActive={false}>
         {show()}
+        <ListQuietCount />
       </SidebarModelProvider>
     </WindowChromeProvider>,
   );
@@ -134,6 +162,60 @@ it("rule: the rail and the phone's chips mark Needs you or All, whichever he is 
       },
     ),
     { numRuns: 40 },
+  );
+}, 60_000);
+
+it("rule: the number on Needs you is purple, like the mark of every chat that asks him something", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom<Picker>("rail", "chips"),
+      array(boolean(), { minLength: 1, maxLength: 12 }).filter((asks) => asks.includes(true)),
+      async (picker, asks) => {
+        const workspaces = asks.map((isAsking, index) =>
+          makeWorkspace(`prj-${index}`, { status: isAsking ? "needs_input" : "done" }),
+        );
+        // One more, because there is no strip with only one project.
+        await openPicker(picker, "/", [...workspaces, makeWorkspace("prj-paseo")]);
+        const count = find(
+          picker === "rail" ? "sidebar-needs-you-count" : "sidebar-needs-you-chip-count",
+        );
+        expect(count?.textContent).toBe(`${asks.filter(Boolean).length}`);
+        expect(getComputedStyle(count!).backgroundColor).toBe(PURPLE);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+const chatsOfProject = (chats: { daysAgo: number; background: boolean }[], project: number) =>
+  chats.map(({ daysAgo, background }, index) =>
+    makeWorkspace(`prj-${project}`, {
+      id: `ws-${project}-${index}`,
+      background,
+      lastUserMessageAt: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000 - 60_000),
+    }),
+  );
+
+it("rule: More counts the same quiet projects over the chips as under the chat list", async () => {
+  const chat = record({ daysAgo: integer({ min: 0, max: 9 }), background: boolean() });
+  await assertProperty(
+    asyncProperty(
+      array(array(chat, { minLength: 1, maxLength: 3 }), { minLength: 2, maxLength: 7 }),
+      boolean(),
+      async (projects, showBackground) => {
+        useSidebarViewStore.setState({ showBackground, groupMode: "project" });
+        const workspaces = projects.flatMap(chatsOfProject);
+        // Two busy ones, so there is a row of chips whatever the others are.
+        await openPicker("chips", "/", [
+          ...workspaces,
+          makeWorkspace("prj-paseo", { lastUserMessageAt: new Date() }),
+          makeWorkspace("prj-fretz", { lastUserMessageAt: new Date() }),
+        ]);
+        const more = find("sidebar-project-chip-more")?.textContent ?? "0";
+        expect(Number(/\d+/.exec(more)?.[0])).toBe(listQuietCount);
+      },
+    ),
+    { numRuns: 25 },
   );
 }, 60_000);
 

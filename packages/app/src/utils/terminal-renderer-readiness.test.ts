@@ -1,10 +1,44 @@
-import { describe, expect, it } from "vitest";
+import { array, assert as assertProperty, boolean, property, record } from "fast-check";
+import { describe, expect, it, test } from "vitest";
 
 import {
   applyTerminalRendererReadyChange,
   resolveTerminalStreamTarget,
   shouldShowTerminalLoadingOverlay,
 } from "./terminal-renderer-readiness";
+
+test("rule: a phone receives only the terminal that is on the screen", () => {
+  assertProperty(
+    property(
+      array(
+        record({ isWorkspaceFocused: boolean(), isPanelActive: boolean(), isReady: boolean() }),
+        { maxLength: 8 },
+      ),
+      boolean(),
+      (terminals, isAppVisible) => {
+        const received = terminals.flatMap(({ isReady, ...terminal }, index) => {
+          const terminalStreamKey = `scope:${index}`;
+          return (
+            resolveTerminalStreamTarget({
+              ...terminal,
+              terminalId: `${index}`,
+              terminalStreamKey,
+              rendererReadyStreamKey: isReady ? terminalStreamKey : null,
+              isAppVisible,
+              streamHiddenTabs: false,
+            }) ?? []
+          );
+        });
+        const onScreen = terminals.flatMap((terminal, index) =>
+          isAppVisible && terminal.isWorkspaceFocused && terminal.isPanelActive && terminal.isReady
+            ? [`${index}`]
+            : [],
+        );
+        expect(received).toEqual(onScreen);
+      },
+    ),
+  );
+});
 
 describe("terminal-renderer-readiness", () => {
   it("preserves the attach loader even after the renderer is ready", () => {

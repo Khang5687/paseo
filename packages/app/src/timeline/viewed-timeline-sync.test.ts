@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, boolean, constantFrom, property } from "fast-check";
 import { describe, expect, test, vi } from "vitest";
 import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
@@ -148,6 +149,22 @@ test("switching chats promotes the newly visible catch-up while another visible 
   (await world.nextFetch("a-hidden")).respond({ hasNewer: false });
   previous.respond({ hasNewer: false });
   world.sync.dispose();
+});
+
+test("rule: a phone keeps only the chats on its screen live, and none while it is put away", () => {
+  const chats = array(constantFrom("a", "b", "c", "d", "e"), { maxLength: 8 });
+  assertProperty(
+    property(chats, chats, boolean(), (openedAgentIds, visibleAgentIds, active) => {
+      const live = resolveLiveTimelineAgentIds({
+        scope: "visible",
+        active,
+        openedAgentIds,
+        visibleAgentIds,
+      });
+      expect(new Set(live)).toEqual(new Set(active ? visibleAgentIds : []));
+      expect(live).toHaveLength(new Set(live).size);
+    }),
+  );
 });
 
 test("live subscriptions follow the platform scope", () => {

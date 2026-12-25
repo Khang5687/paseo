@@ -1,10 +1,19 @@
 import { useGlobalOverlayLayer } from "./overlay-root";
 import { useOverlayRegistration } from "@/keyboard";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  record,
+} from "fast-check";
 import React, { useCallback, useEffect, useRef, type RefCallback } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { Modal } from "react-native";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test } from "vitest";
 import { cdp } from "vitest/browser";
 import { hasOpenDomPopover, keyBelongsToDomPopover } from "@/keyboard/internal/dom-popover";
 import { overlays } from "@/keyboard/internal/overlays";
@@ -182,6 +191,48 @@ function PassiveFocusOrderHarness({
     </div>
   );
 }
+
+test("rule: the cursor stays where he put it in an open window, however often the app draws it again", async () => {
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRegistriesRoot(container);
+  const draw = (revision: number) =>
+    flushSync(() => root.render(<InlineRefHarness revision={revision} />));
+  try {
+    draw(0);
+    await nextFrame();
+    let revision = 0;
+    await assertProperty(
+      asyncProperty(
+        array(
+          record({
+            // `null`: he took the cursor out of every box.
+            box: constantFrom("overlay-first", "overlay-second", null),
+            draws: integer({ min: 1, max: 4 }),
+            atOnce: boolean(),
+          }),
+          { minLength: 1, maxLength: 6 },
+        ),
+        async (steps) => {
+          for (const { box, draws, atOnce } of steps) {
+            if (box) document.querySelector<HTMLInputElement>(`[data-testid="${box}"]`)?.focus();
+            else (document.activeElement as HTMLElement | null)?.blur();
+            const cursor = document.activeElement;
+            for (let count = 0; count < draws; count += 1) {
+              draw((revision += 1));
+              if (!atOnce) await nextFrame();
+            }
+            await nextFrame();
+            expect(document.activeElement).toBe(cursor);
+          }
+        },
+      ),
+      { numRuns: 30 },
+    );
+  } finally {
+    root.unmount();
+    document.body.replaceChildren();
+  }
+});
 
 describe("useOverlayRegistration in the browser", () => {
   let root: Root;
