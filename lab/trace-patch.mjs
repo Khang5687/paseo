@@ -202,3 +202,13 @@ replace(
     }`,
 );
 writeFileSync(file, source);
+
+// A build with __readAhead stands for a mouse that was over the row for a moment before the tap.
+replace(
+  `  await measure(device, part, chatShown(chat), () => row.tap());`,
+  `  if (part === "open-short" && (await page.evaluate(([server, agent]) => {
+    if (!globalThis.__readAhead) return false;
+    return globalThis.__readAhead(server, agent).then(() => true);
+  }, [world.serverId, chat.agentId]))) await settle(page);
+  await measure(device, part, chatShown(chat), () => row.tap());`,
+);
