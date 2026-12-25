@@ -1,0 +1,10 @@
+{
+  "pr": 576,
+  "title": "perf(app): open Needs you with its first three chats on a phone",
+  "tests": ["packages/app/src/needs-you/use-first-page.test.tsx"],
+  "e2e": [
+    "packages/app/e2e/browser/held-questions.spec.ts",
+    "packages/app/e2e/browser/needs-you.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}
