@@ -1220,6 +1220,41 @@ describe("showMatch", () => {
     expect([...seen]).toEqual([HEADER + FADE]);
   });
 
+  it("keeps the message of a jump in place while rows above it get their height late", async () => {
+    const chat = await openFind();
+    await act(async () => chat.viewport().scrollToMessage?.("msg-20"));
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    await waitForCommitsToStop();
+    const seen = new Set<number | null>();
+    // Row 19 lies behind the header, and is the first row the list sees.
+    for (const [index, height] of [
+      [19, 230],
+      [18, 90],
+      [21, 300],
+      [19, 60],
+    ]) {
+      chat.setHeight(index, height);
+      for (let frame = 0; frame < 3; frame += 1) {
+        await nextFrame();
+        seen.add(chat.top(20));
+      }
+    }
+    await waitForCommitsToStop();
+    expect([...seen, chat.top(20)]).toEqual([HEADER + FADE, HEADER + FADE]);
+  });
+
+  it("lets a finger take the chat from a jump whose rows still get their height", async () => {
+    const chat = await openFind();
+    await act(async () => chat.viewport().scrollToMessage?.("msg-20"));
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    await waitForCommitsToStop();
+    await chat.dragTo(chat.offset() + 100);
+    await waitForCommitsToStop();
+    await chat.grow(21, 300);
+    await waitForCommitsToStop();
+    expect(chat.top(20)).toBe(HEADER + FADE - 100);
+  });
+
   it("glides the match along with a keyboard that comes up long after", async () => {
     const chat = await openFind();
     await chat.show(20);
