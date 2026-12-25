@@ -44,7 +44,8 @@ function writeExecutable(file, body) {
 /** A host whose daemon runs `old` while a chat works, with the build `waiting` as the next one. */
 function setup(t, { waiting = "new" } = {}) {
   const home = mkdtempSync(path.join(os.tmpdir(), "fork-remote-daemon-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  // A run cut off by the time limit may still write here.
+  t.after(() => rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
   const root = path.join(home, "paseo-fork");
   for (const name of ["old", "new"]) {
     const cli = path.join(root, "releases", name, "packages/cli");
@@ -129,11 +130,16 @@ test("the nightly switch replaces one that waits for a quiet moment", async (t) 
 function addStorageBack(host) {
   const scripts = path.join(host.root, "releases/new/scripts");
   mkdirSync(scripts, { recursive: true });
+  mkdirSync(path.join(host.home, ".paseo"));
+  writeFileSync(path.join(host.home, ".paseo/paseo.db"), "");
   writeFileSync(
     path.join(scripts, "fork-storage-back.mjs"),
-    `import { appendFileSync, readFileSync } from "node:fs";
+    `import { appendFileSync, existsSync, readFileSync, rmSync } from "node:fs";
 const home = process.env.HOME;
-appendFileSync(home + "/back.log", process.argv[2].replace(home, "~") + " pid " + readFileSync(home + "/pid", "utf8"));`,
+const pid = readFileSync(home + "/pid", "utf8");
+appendFileSync(home + "/back.log", process.argv[2].replace(home, "~") + " pid " + pid);
+if (pid.trim() !== "0" || existsSync(home + "/back-fails")) process.exit(1);
+rmSync(home + "/moved", { force: true });`,
   );
   return () => {
     const log = path.join(host.root, "../back.log");
@@ -266,10 +272,14 @@ const IN_SHELLS = { interruptAfterTimeLimit: 60_000 };
 
 /**
  * A daemon that goes down only some looks after `daemon stop` returned, as systemd sees it: a start
- * before that does nothing. `$HOME/going` counts the looks still to come. A restart that fails
- * leaves the unit on its way down.
+ * before that does nothing. `$HOME/going` counts the looks still to come. A stop of the unit that
+ * fails leaves it on its way down.
+ *
+ * The first start of `new` moves the chats (`$HOME/moved`), and any other build that starts on moved
+ * chats is noted in `$HOME/cannot-read`. With `$HOME/crashes`, `new` ends right after each start and
+ * systemd starts whatever the unit names by then. A build in `silent` runs and never answers.
  */
-function slowToStop(host, { looks, stopFails, restartFails }) {
+function slowToStop(host, { looks, stopFails, unitStopFails, silent = [] }) {
   writeExecutable(path.join(host.home, "bin/sleep"), "exit 0");
   const goesDown =
     looks > 0 ? `[[ -e $HOME/going ]] || echo ${looks} >"$HOME/going"` : 'echo 0 >"$HOME/pid"';
@@ -278,7 +288,7 @@ function slowToStop(host, { looks, stopFails, restartFails }) {
       path.join(host.root, "releases", name, "packages/cli/bin/paseo"),
       `case "$*" in
   "daemon stop"*) ${stopFails ? "exit 1" : goesDown} ;;
-  "daemon status"*) echo '{"localDaemon":"running","daemonVersion":"1.0.0"}' ;;
+  "daemon status"*) [[ " ${silent.join(" ")} " != *" $(<"$HOME/runs") "* ]] && echo '{"localDaemon":"running","daemonVersion":"1.0.0"}' ;;
   "ls "*) echo '[]' ;;
 esac`,
     );
@@ -291,8 +301,14 @@ esac`,
   writeExecutable(
     path.join(host.home, "bin/systemctl"),
     `read -r pid <"$HOME/pid"
-crashing() { [[ -e $HOME/crashes && $(readlink "$HOME/paseo-fork/current") == */new ]]; }
-start() { read -r last <"$HOME/last"; echo $((last + 100)) | tee "$HOME/last" >"$HOME/pid"; }
+named() { if [[ -e $HOME/.config/systemd/user/paseo.service.d/fork.conf ]]; then basename "$(readlink "$HOME/paseo-fork/current")"; else echo npm; fi; }
+crashing() { [[ -e $HOME/crashes && $pid != 0 && $(<"$HOME/runs") == new ]]; }
+start() {
+  read -r last <"$HOME/last"; echo $((last + 100)) | tee "$HOME/last" >"$HOME/pid"
+  named >"$HOME/runs"
+  if [[ $(<"$HOME/runs") == new ]]; then touch "$HOME/moved"; elif [[ -e $HOME/moved ]]; then cat "$HOME/runs" >>"$HOME/cannot-read"; fi
+}
+if crashing && [[ ! -e $HOME/going && $(named) != new ]]; then start; read -r pid <"$HOME/pid"; fi
 case "$*" in
   *ActiveState*)
     if [[ -e $HOME/going ]]; then
@@ -303,12 +319,12 @@ case "$*" in
     elif crashing; then printf 'activating\\nauto-restart\\n'
     else echo active; fi ;;
   *MainPID*) echo "$pid" ;;
-  "--user stop"*) rm -f "$HOME/going"; echo 0 >"$HOME/pid" ;;
+  "--user stop"*) ${unitStopFails ? '[[ -e $HOME/going ]] || echo 0 >"$HOME/pid"; exit 1' : 'rm -f "$HOME/going"; echo 0 >"$HOME/pid"'} ;;
   "--user start"*) if [[ $pid == 0 ]]; then start; fi ;;
-  "--user restart"*) ${restartFails ? '[[ -e $HOME/going ]] || echo 0 >"$HOME/pid"; exit 1' : 'rm -f "$HOME/going"; start'} ;;
 esac`,
   );
   writeFileSync(path.join(host.home, "last"), "100\n");
+  writeFileSync(path.join(host.home, "runs"), `${host.current()}\n`);
   /** Whether the daemon still runs once a stop under way has landed. */
   return () => !existsSync(path.join(host.home, "going")) && host.daemonPid() !== "0";
 }
@@ -319,17 +335,23 @@ function pointAt(host, name, build) {
   symlinkSync(path.join(host.root, "releases", build), file);
 }
 
-/** The looks a switch gives the old daemon to go down, before it restarts the unit. */
+/** The looks a switch gives the old daemon to go down, before it stops the unit. */
 const PATIENCE = 100;
 
 const anySwitch = record({
   action: constantFrom("now-restart", "nightly-check", "now-rollback", "now-npm"),
   running: boolean(),
   somethingToSwitch: boolean(),
-  looks: oneof(integer({ min: 0, max: 20 }), integer({ min: PATIENCE + 1, max: PATIENCE + 20 })),
+  looks: oneof(
+    integer({ min: 0, max: 20 }),
+    integer({ min: PATIENCE + 1, max: PATIENCE + 20 }),
+    integer({ min: 2 * PATIENCE + 1, max: 2 * PATIENCE + 20 }),
+  ),
   stopFails: boolean(),
-  restartFails: boolean(),
-  newBuildCrashes: boolean(),
+  unitStopFails: boolean(),
+  newBuild: constantFrom("works", "crashes", "never answers"),
+  olderNeverAnswers: boolean(),
+  backFails: boolean(),
 });
 
 const calmSwitch = {
@@ -338,31 +360,50 @@ const calmSwitch = {
   somethingToSwitch: true,
   looks: 0,
   stopFails: false,
-  restartFails: false,
-  newBuildCrashes: false,
+  unitStopFails: false,
+  newBuild: "works",
+  olderNeverAnswers: false,
+  backFails: false,
 };
 
 function leavesTheDaemonRunning(t, input) {
-  const { action, running, somethingToSwitch, newBuildCrashes } = input;
+  const { action, running, somethingToSwitch, newBuild, backFails } = input;
   // The nightly switch leaves a daemon alone when there is nothing to switch.
   const nightly = action === "nightly-check";
   const host = setup(t, { waiting: somethingToSwitch || nightly ? "new" : "old" });
-  const runs = slowToStop(host, input);
+  addStorageBack(host);
+  const goesBack = action === "now-rollback" || action === "now-npm";
+  if (goesBack) {
+    pointAt(host, "current", "new");
+    pointAt(host, "previous", "old");
+    writeFileSync(path.join(host.home, "moved"), "");
+  }
+  const silent = [
+    ...(newBuild === "never answers" ? ["new"] : []),
+    ...(input.olderNeverAnswers ? ["old", "npm"] : []),
+  ];
+  const runs = slowToStop(host, { ...input, silent });
   if (!running) writeFileSync(path.join(host.home, "pid"), "0\n");
-  const goesBack = action === "now-rollback";
-  if (goesBack) pointAt(host, "current", "new");
-  if (goesBack) pointAt(host, "previous", "old");
-  if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
+  if (newBuild === "crashes") writeFileSync(path.join(host.home, "crashes"), "");
+  if (backFails) writeFileSync(path.join(host.home, "back-fails"), "");
 
   const result = host.run(action);
 
-  assert.equal(runs(), true, `the daemon is down after:\n${result.stdout}${result.stderr}`);
-  if (newBuildCrashes && action !== "now-npm") assert.equal(host.current(), "old");
-  const restartNeeded = input.stopFails || input.looks > PATIENCE;
-  const nothingElseFailed = !newBuildCrashes && !(restartNeeded && input.restartFails);
-  if (running && nothingElseFailed && (somethingToSwitch || action !== "now-restart")) {
-    assert.notEqual(host.daemonPid(), "100", "the old daemon still runs");
-    if (action !== "now-npm") assert.equal(host.current(), goesBack ? "old" : "new");
+  const output = result.stdout + result.stderr;
+  assert.equal(runs(), true, `the daemon is down after:\n${output}`);
+  const cannotRead = existsSync(path.join(host.home, "cannot-read"));
+  assert.equal(cannotRead, false, `an older build started on chats it cannot read:\n${output}`);
+  const onFork = existsSync(path.join(host.home, ".config/systemd/user/paseo.service.d/fork.conf"));
+  const build = onFork ? host.current() : "npm";
+  const switches = goesBack || somethingToSwitch || nightly;
+  const stopFailed = (input.stopFails || input.looks > PATIENCE) && input.unitStopFails;
+  if (switches && !stopFailed) {
+    const older = action === "now-npm" ? "npm" : "old";
+    const staysNew = goesBack ? backFails : newBuild === "works" || backFails;
+    assert.equal(build, staysNew ? "new" : older, output);
+    if (running) assert.notEqual(host.daemonPid(), "100", "the old daemon still runs");
+    const worked = goesBack ? !backFails && !input.olderNeverAnswers : newBuild === "works";
+    assert.equal(result.status, worked ? 0 : 1, output);
   }
   rmSync(host.home, { recursive: true, force: true });
 }
@@ -374,17 +415,54 @@ test("rule: after a switch the daemon runs, however slowly it stopped and whatev
   );
 });
 
-test("a switch whose stop or restart fails still leaves a daemon running", (t) => {
-  const slow = { ...calmSwitch, looks: PATIENCE + 5, restartFails: true };
+test("a switch whose stop fails twice still leaves a daemon running", (t) => {
+  const slow = { ...calmSwitch, looks: PATIENCE + 5, unitStopFails: true };
   leavesTheDaemonRunning(t, { ...calmSwitch, stopFails: true });
   leavesTheDaemonRunning(t, slow);
   leavesTheDaemonRunning(t, { ...slow, action: "now-rollback" });
   leavesTheDaemonRunning(t, { ...slow, action: "now-npm" });
+  // Still going down after both waits: the exit guard starts it once it is down.
+  leavesTheDaemonRunning(t, { ...slow, action: "now-npm", looks: 2 * PATIENCE + 5 });
+});
+
+test("a new build that crashes and stops slowly still gives way to the old one", (t) => {
+  const slow = { ...calmSwitch, looks: PATIENCE + 5, unitStopFails: true, newBuild: "crashes" };
+  for (const running of [true, false]) {
+    leavesTheDaemonRunning(t, { ...slow, running });
+    leavesTheDaemonRunning(t, { ...slow, running, action: "nightly-check" });
+  }
+});
+
+test("a build whose chats cannot be handed back stays, also when it crashes or never answers", (t) => {
+  for (const newBuild of ["works", "crashes", "never answers"]) {
+    const input = { ...calmSwitch, backFails: true, newBuild };
+    leavesTheDaemonRunning(t, { ...input, action: "now-rollback" });
+    leavesTheDaemonRunning(t, { ...input, action: "now-npm" });
+    leavesTheDaemonRunning(t, { ...input, action: "nightly-check" });
+  }
+});
+
+test("two builds that never answer leave the older one running, on chats it can read", (t) => {
+  const input = { ...calmSwitch, newBuild: "never answers", olderNeverAnswers: true };
+  leavesTheDaemonRunning(t, { ...input, action: "nightly-check" });
+  leavesTheDaemonRunning(t, { ...input, action: "now-rollback" });
+});
+
+test("a rollback whose stop fails still hands the chats back", (t) => {
+  const host = setup(t);
+  const backLog = addStorageBack(host);
+  pointAt(host, "current", "new");
+  pointAt(host, "previous", "old");
+  const runs = slowToStop(host, { looks: PATIENCE + 5, stopFails: false, unitStopFails: true });
+  const result = host.run("now-rollback");
+  assert.equal(runs(), true);
+  assert.equal(host.current(), "old");
+  assert.match(backLog(), /pid 0/, result.stdout + result.stderr);
 });
 
 test("a start sent while the stopped daemon still goes down is not lost", (t) => {
   const host = setup(t);
-  const input = { looks: 3, stopFails: false, restartFails: false };
+  const input = { looks: 3, stopFails: false, unitStopFails: false };
   const runs = slowToStop(host, input);
   const result = host.run("now-restart");
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -394,7 +472,7 @@ test("a start sent while the stopped daemon still goes down is not lost", (t) =>
 
 test("a restart with nothing to switch starts a stopped daemon", (t) => {
   const host = setup(t, { waiting: "old" });
-  const runs = slowToStop(host, { looks: 0, stopFails: false, restartFails: false });
+  const runs = slowToStop(host, { looks: 0, stopFails: false, unitStopFails: false });
   writeFileSync(path.join(host.home, "pid"), "0\n");
   assert.equal(host.run("now-restart").status, 0);
   assert.equal(runs(), true);
@@ -518,7 +596,7 @@ test("rule: a switch of this machine's own daemon keeps no limit and no setting 
       boolean(),
       async (args, openFiles, newBuildCrashes) => {
         const host = setup(t);
-        slowToStop(host, { looks: 0, stopFails: false, restartFails: false });
+        slowToStop(host, { looks: 0, stopFails: false, unitStopFails: false });
         if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
         const { status, output, seen, services } = await switchThisMachine(host, args, openFiles);
         assert.deepEqual(seen, [`${hardLimit} none`], output);
