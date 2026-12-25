@@ -4,6 +4,7 @@ import {
   asyncProperty,
   constantFrom,
   integer,
+  pre,
   tuple,
 } from "fast-check";
 import React, { act, useEffect, useState, type ReactNode } from "react";
@@ -275,6 +276,10 @@ async function mountOpenSidebar(): Promise<void> {
   await expect
     .poll(() => document.querySelector('[data-testid="sidebar-project-chip-scroll"]'))
     .not.toBeNull();
+  await openSidebar();
+}
+
+async function openSidebar(): Promise<void> {
   // Outside act: wrapping this call in act left React's act queue open, and the next test's
   // render never flushed.
   usePanelStore.getState().showMobileAgentList();
@@ -333,11 +338,15 @@ test("rule: a finger that starts on the projects never moves the sidebar, wherev
       place,
       array(tuple(place, integer({ min: 0, max: 300 })), { minLength: 1, maxLength: 2 }),
       async (line, x, path) => {
+        await openSidebar();
         const { top, height, left, right } = rectOf(line);
         const y = top + height / 2;
+        // On a chip: past the last one there is only the sidebar.
+        const startX = Math.max(left + 5, Math.min(x, right - 5));
+        // A finger that stays where it is taps the chip, and a tap closes the sidebar.
+        pre(path.some(([toX, down]) => Math.hypot(toX - startX, down) >= 60));
         const positions = await swipe([
-          // On a chip: past the last one there is only the sidebar.
-          { x: Math.max(left + 5, Math.min(x, right - 5)), y },
+          { x: startX, y },
           ...path.map(([toX, down]) => ({ x: toX, y: y + down })),
         ]);
         expect(positions.filter((position) => position !== SIDEBAR_OPEN)).toEqual([]);
