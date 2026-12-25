@@ -233,7 +233,7 @@ test("rule: on a slow computer the arrow keys show the model too", async () => {
         array(ARROW, { minLength: 1, maxLength: 2 }),
         walkAndPick,
       ),
-      { numRuns: 4, endOnFailure: true },
+      { numRuns: 8, endOnFailure: true },
     );
   } finally {
     await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
