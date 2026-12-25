@@ -1234,6 +1234,38 @@ describe("showMatch", () => {
     }
   });
 
+  it("goes to a match at once, and from the end only after the chat has let go of it", async () => {
+    const chat = await openFind();
+    const goesAtOnce = async (index: number) => {
+      let moved = 0;
+      await act(async () => {
+        const from = chat.offset();
+        chat.viewport().showMatch?.({ messageId: `msg-${index}`, depth: 0 });
+        moved = chat.offset() - from;
+      });
+      await expect.poll(() => chat.top(index), settled).toBe(HEADER + FADE);
+      return moved !== 0;
+    };
+    expect(await goesAtOnce(25)).toBe(true);
+    await act(async () => chat.viewport().scrollToBottom());
+    await expect.poll(() => chat.top(SHORT_ROW_COUNT - 1), settled).not.toBeNull();
+    await waitForCommitsToStop();
+    expect(await goesAtOnce(10)).toBe(false);
+  });
+
+  it("leaves the chat and its room alone while a finger is on it", async () => {
+    const chat = await openFind();
+    await chat.draw(KEYBOARD);
+    await chat.show(0);
+    await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    await chat.dragTo(600);
+    const height = chat.contentHeight();
+    await chat.draw(0, 0);
+    await waitForCommitsToStop();
+    expect(chat.contentHeight()).toBe(height - BAR);
+    expect(chat.offset()).toBe(600);
+  });
+
   it("takes the room away without moving the text of a reader further down", async () => {
     const chat = await openFind();
     await chat.draw(KEYBOARD);
