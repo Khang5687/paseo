@@ -93,7 +93,7 @@ Remote daemons the owner reaches over SSH (Omen) run fork `main` too, or their a
 
 The reason it exists: on 2026-12-25 the Omen switched to a release with empty package folders in `packages/server/node_modules`. Node looks in the nearest folder with the package's name and stops there, also when the package itself lies further up. `paseo --version`, the only check then, loads none of them. The folders came from `applyModulesDelta` (`scripts/fork-modules.mjs`), which deleted the files of packages that had moved but not their folders, and every later release linked them on. Both now delete empty folders.
 
-A switch whose daemon ends anyway goes back as soon as systemd reports it, in seconds. The 180 s are only for one that runs and does not answer yet: the first start of a build can move every chat into the database.
+A switch whose daemon ends anyway goes back as soon as systemd reports it, in seconds. The 180 s are only for one that runs and does not answer yet: the first start of a build can move every chat into the database. A switch back whose older daemon ends at its start goes forward to the newer build again. `restart` refuses an older build when the daemon that runs has already moved the chats; use `rollback`.
 
 To check it by hand:
 
@@ -107,7 +107,7 @@ The first start of a build with upstream v0.22.4 moves every chat and workspace 
 
 `scripts/fork-storage-back.mjs` makes the home fit the old build again. It writes every chat and workspace back to the JSON files, chats made after the move included, and puts the accounts table in its old shape. Timelines, waiting messages and drafts are in place on both sides. It copies the database to `paseo.db.before-back` first, refuses while the daemon runs, and is safe to repeat.
 
-`rollback` runs it between the stop and the start when the build it goes back to is from before the move, and so do `npm` and the automatic fallback when a new build does not come up. On the owner's chats (2.2 GB) it took 11 s. When it fails, the daemon stays on the newer build and the switch ends with exit code 1; `~/paseo-fork/swap.log` has the reason.
+`rollback` runs it between the stop and the start when the build it goes back to is from before the move, and so do `npm` and the automatic fallback when a new build does not come up. On the owner's chats (2.2 GB) it took 11 s. When it fails, the daemon stays on the newer build and the switch ends with exit code 1; `~/paseo-fork/swap.log` has the reason. The one switch no script can save: the newer build does not run and the chats cannot be handed back. Then no build runs. Fix what the log names (a full disk, most likely), and go back by hand.
 
 To go back by hand, for example when a switch died halfway, use a terminal, not a chat: the chats stop with the daemon. The script needs Node 22.13 or newer. On a systemd host (Omen):
 
