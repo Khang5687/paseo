@@ -1,10 +1,7 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { useColorScheme, View } from "react-native";
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
+import { useEffect, useSyncExternalStore } from "react";
+import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import * as SplashScreen from "expo-splash-screen";
-import { PaseoLogo } from "@/components/icons/paseo-logo";
 
 // Android hands its splash to the app in a way the app cannot time: the system can show one app
 // frame before its copy of the splash draws, and a frame the app draws first can be empty. So the
@@ -46,59 +43,17 @@ export const launchSurface = {
   },
 };
 
-export function LaunchScreen() {
+/** Trial: a picture of the last screen covers the launch, from Android's side. This view says when it may leave. */
+function PictureEnd() {
   const leaving = useSyncExternalStore(subscribe, isLaunchDone);
-  const [gone, setGone] = useState(false);
-  const scheme = useColorScheme() === "light" ? "light" : "dark";
-  const opacity = useSharedValue(1);
-  const fadeStyle = useAnimatedStyle(() => ({ opacity: opacity.value }));
-
   useEffect(() => {
     SplashScreen.hide();
   }, []);
-
-  useEffect(() => {
-    if (!leaving) return;
-    opacity.value = withTiming(0, { duration: EXIT_MS }, (finished) => {
-      if (finished) scheduleOnRN(setGone, true);
-    });
-  }, [leaving, opacity]);
-
-  if (gone) return null;
-  return (
-    <Animated.View
-      pointerEvents={leaving ? "none" : "auto"}
-      style={[styles.screen, { backgroundColor: SPLASH_BACKGROUND[scheme] }, fadeStyle]}
-    >
-      <View style={styles.iconCircle}>
-        <View style={styles.logo}>
-          <PaseoLogo size={LOGO_SIZE} color="#ffffff" />
-        </View>
-      </View>
-    </Animated.View>
-  );
+  if (!leaving) return null;
+  return <View testID="launch-done" collapsable={false} pointerEvents="none" style={styles.end} />;
 }
+export { PictureEnd as LaunchScreen };
 
 const styles = StyleSheet.create({
-  screen: {
-    position: "absolute",
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  iconCircle: {
-    width: ICON_CIRCLE_SIZE,
-    height: ICON_CIRCLE_SIZE,
-    borderRadius: ICON_CIRCLE_SIZE / 2,
-    backgroundColor: "#000000",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  logo: {
-    // Optical: the glyph sits right of the SVG's centre. The splash centres the glyph.
-    transform: [{ translateX: -4 }],
-  },
+  end: { position: "absolute", width: 1, height: 1 },
 });
