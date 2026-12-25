@@ -364,9 +364,12 @@ async function checkTextSize(screen: Screen, textSize: number, waiting: TestChat
       continue;
     }
     for (const words of wordsOf(key)) {
-      expect(words.scrollWidth, `${key.dataset.testid}: ${words.textContent}`).toBeLessThanOrEqual(
-        words.clientWidth + 1,
-      );
+      const all = document.createRange();
+      all.selectNodeContents(words);
+      expect(
+        all.getBoundingClientRect().width,
+        `${key.dataset.testid}: ${words.textContent}`,
+      ).toBeLessThanOrEqual(words.getBoundingClientRect().width + 0.1);
     }
     // A finger goes through a key that is off, so what is over it cannot be asked.
     if (!isLive(key)) continue;

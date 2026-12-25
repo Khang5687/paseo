@@ -395,7 +395,7 @@ const styles = StyleSheet.create((theme) => ({
   // Its words decide whether it stands beside the window or, with big text, under it.
   send: {
     flexGrow: 20,
-    minWidth: 120,
-    maxWidth: "100%",
+    flexBasis: boardText(theme, 100),
+    minWidth: 0,
   },
 }));
