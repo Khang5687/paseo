@@ -1,5 +1,6 @@
 // Lab only, never shipped. Loaded first in the Android bundle. Presses things and says when the result was drawn.
 const PROFILE = false;
+const FLOOR = false;
 /** Every mark of the app itself, on the phone's clock. */
 const stamps = [];
 global.__stamp = (name) => {
@@ -570,6 +571,95 @@ commands.tapTrace = async ({ chat, go, testID, ms }) => {
   return { start, log };
 };
 commands.stamps = () => stamps;
+
+/** The least any code of ours could take: the same views as a screen has now, with none of our code around them. */
+let setFloor = null;
+if (FLOOR) {
+  const { createElement, Fragment, useState } = require("react");
+  const { AppRegistry, StyleSheet } = require("react-native");
+  const style = { ...StyleSheet.absoluteFillObject, backgroundColor: "#ffffff", zIndex: 1000 };
+  function FloorLayer({ children }) {
+    const [shown, set] = useState(null);
+    setFloor = set;
+    return createElement(
+      Fragment,
+      null,
+      children,
+      shown && createElement("RCTView", { style, testID: "lab-floor", collapsable: false }, shown),
+    );
+  }
+  AppRegistry.setWrapperComponentProvider(() => FloorLayer);
+}
+let copied = null;
+let copiedViews = 0;
+function copyOf(fiber) {
+  const { createElement } = require("react");
+  const parts = [];
+  for (let node = fiber; node; node = node.sibling) {
+    if (node.tag === 22 && node.memoizedState !== null) continue; // hidden
+    if (node.tag === 6) parts.push(String(node.memoizedProps));
+    else if (node.tag === 5) {
+      const props = { key: parts.length };
+      for (const [name, value] of Object.entries(node.memoizedProps))
+        if (!["children", "ref", "testID", "nativeID", "key"].includes(name) && typeof value !== "function")
+          props[name] = value;
+      copiedViews += 1;
+      // A screen of the navigator, a web page and a text box are more than a view: a plain one instead.
+      const type = /RNSScreen|WebView|TextInput/.test(String(node.type)) ? "RCTView" : node.type;
+      parts.push(createElement(type, props, ...copyOf(node.child)));
+    } else parts.push(...copyOf(node.child));
+  }
+  return parts;
+}
+commands.copy = ({ testID, screen }) => {
+  let from = inTree(
+    (node) =>
+      String(testIdOf(node) ?? "").startsWith(testID) &&
+      (!("active" in node.memoizedProps) || node.memoizedProps.active === true),
+  );
+  if (!from) throw new Error(`nothing to copy called ${testID}`);
+  // The whole screen it is on.
+  while (screen && from.return && !(from.tag === 5 && /RNSScreen$/.test(String(from.type)))) from = from.return;
+  copiedViews = 0;
+  copied = copyOf(from.child);
+  return copiedViews;
+};
+commands.clearFloor = async () => {
+  setFloor(null);
+  await quiet();
+};
+commands.floor = async ({ kind, uri }) => {
+  const { createElement } = require("react");
+  const { Image, StyleSheet, TextInput } = require("react-native");
+  let loadedAt = null;
+  const image = new Promise((resolve) => (loadedAt = resolve));
+  const kinds = {
+    copy: () => copied,
+    text: () => createElement("RCTText", { style: { marginTop: 200, fontSize: 20 } }, "Hello"),
+    picture: () =>
+      createElement(Image, {
+        source: { uri },
+        fadeDuration: 0,
+        onLoad: () => loadedAt(performance.now()),
+        style: StyleSheet.absoluteFillObject,
+      }),
+    // Letters into React Native's own text box, with nothing of the app around it.
+    input: () =>
+      createElement(TextInput, {
+        multiline: true,
+        style: { ...StyleSheet.absoluteFillObject, fontSize: 16, padding: 40 },
+      }),
+  };
+  const start = performance.now();
+  const seen = watch({ testID: "lab-floor" });
+  setFloor(kinds[kind]());
+  const { committed, drawn } = await seen;
+  const loadedIn = kind === "picture" ? (await image) - start : null;
+  if (kind === "picture") await twoFrames();
+  const pictureDrawn = performance.now() - start;
+  await quiet();
+  return { committed: committed - start, drawn: drawn - start, loaded: loadedIn, pictureDrawn };
+};
 commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
 const loaded = performance.now();

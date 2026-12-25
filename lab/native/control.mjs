@@ -545,6 +545,7 @@ async function session(variant, count) {
         await ask("go", { serverId, workspaceId });
         const isSoon = process.env.LABEL.includes("soon");
         await sleep(isSoon ? 700 : 5000);
+        if (part.includes("plain")) await ask("floor", { kind: "input" });
         // By place on the screen: a kept chat behind this one has a view with the same name.
         shell("input tap 280 1070");
         await sleep(isSoon ? 700 : 2500);
@@ -610,7 +611,14 @@ async function session(variant, count) {
         await sleep(1000);
         shell("input keyevent BACK");
         await sleep(1000);
+        if (part.includes("plain")) await ask("clearFloor");
       });
+    if (process.env.LABEL.includes("floor")) {
+      await type("type-plain-paced", big.workspaceId, 150);
+      await type("type-long-paced", big.workspaceId, 150);
+      await type("type-plain-paced", big.workspaceId, 150);
+      await type("type-long-paced", big.workspaceId, 150);
+    }
     // Two chats of the project with the many changes, in turn, so that each opening loads its first screen again.
     if (process.env.LABEL.includes("soon")) {
       for (let time = 0; time < 3; time += 1) {
@@ -1137,6 +1145,52 @@ async function session(variant, count) {
       });
     }
   });
+  // "floor": beside the real screens, the same views with none of our code, one picture, and one line of text.
+  if (process.env.LABEL.includes("floor")) {
+    const shots = { n: 0 };
+    const floors = async (part, target) => {
+      const views = await ask("copy", target);
+      const shot = `${FILES}/shot-${part}-${(shots.n += 1)}.png`;
+      shell(`screencap -p ${shot}; chmod 644 ${shot}`);
+      const seen = (kind) =>
+        writeFileSync(
+          `${out}/${variant}-${part}-${kind}-${shots.n}.png`,
+          execFileSync("adb", ["exec-out", "screencap", "-p"]),
+        );
+      seen("real");
+      for (const kind of ["copy", "text", "picture"])
+        for (let time = 0; time < 5; time += 1) {
+          await sleep(400);
+          const before = threads();
+          const sample = await ask("floor", { kind, uri: `file://${shot}` });
+          record(variant, `floor-${part}-${kind}`, { ...sample, views, time, cpu: usedSince(before, threads()) });
+          if (time === 0) seen(kind);
+          await ask("clearFloor");
+        }
+    };
+    await attempt(variant, "floor-chat", async () => {
+      await sleep(3000);
+      await floors("chat", { testID: deck(opened.at(-2)).chat });
+      await ask("go", { serverId, workspaceId: big.workspaceId });
+      await sleep(5000);
+      await floors("long", { testID: deck(big.workspaceId).chat });
+    });
+    for (const [part, testID, until] of [
+      ["board", "sidebar-board", "board-screen"],
+      ["needs-you", "sidebar-project-chip-needs-you", "needs-you-chat-"],
+    ])
+      await attempt(variant, `floor-${part}`, async () => {
+        for (let time = 1; time < 4; time += 1) {
+          await drawer();
+          await measure(`${part}-${time}`, { testID, until: { testID: until } });
+          await sleep(2000);
+          if (time === 3) await floors(part, { testID: until, screen: true });
+          shell("input keyevent BACK");
+          await sleep(2500);
+        }
+      });
+    return;
+  }
   // "every": each kind of opening a chat, many times: the long chat, back from it, and the long chat again.
   if (process.env.LABEL.includes("every")) {
     await attempt(variant, "open-long", async () => {
