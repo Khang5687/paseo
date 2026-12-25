@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { ThemedStack } from "./themed-stack";
 
 /** What the app's own stack paints under every screen. */
-const painted = vi.hoisted(() => ({ backgrounds: [] as string[] }));
+const painted = vi.hoisted(() => ({ backgrounds: [] as unknown[] }));
 vi.mock("expo-router", async (importActual) => {
   const actual = await importActual<typeof import("expo-router")>();
   // The real stack needs the whole router. This one reads its colors where the real one does.
