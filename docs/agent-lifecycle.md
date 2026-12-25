@@ -579,7 +579,8 @@ workspace itself was opened.
 - Unarchive names the chat being read as the target of the live workspace, so it comes back on the
   same chat. The screen keeps its chat until then, although the host lists it as archived no more.
 - A folder that cannot come back leaves the chat readable, with no Unarchive. The host reads history
-  it already holds without the provider; when it cannot, the chat says so and offers Retry.
+  it already holds without the provider; when it cannot, the chat says so and offers Retry. The
+  archived line stands under that too, so a workspace whose chat is gone can still come back.
 - Files the chat links to open over it, since there is no tab to open them in.
 - Back shows the search or Archived list the chat was picked from, on its tab and with its words
   (`list-behind.ts`). It works once: the list then lies over the chat, and closing it closes the list.
