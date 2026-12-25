@@ -1,0 +1,8 @@
+{
+  "pr": 549,
+  "title": "fix(server): a queued message still knows which file [File #1] is after a restart",
+  "tests": [
+    "packages/server/src/server/agent/agent-messages/durability.test.ts",
+    "packages/server/src/server/agent/agent-messages/internal/store-contract.test.ts"
+  ]
+}
