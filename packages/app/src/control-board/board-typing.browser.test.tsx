@@ -26,14 +26,28 @@ import { setBoardView } from "./place-store";
 import { setReplying } from "./reply-store";
 
 // Typing on the board with the keyboard up. A browser has no soft keyboard, so the test tells the
-// board how much of the window it takes, as the keyboard does on a device.
+// board how much of the window it takes, as the keyboard does on a device: it comes up from the foot
+// of the window, over the safe area that the board keeps free there.
+
+const INSETS = { top: 47, right: 0, bottom: 34, left: 0 };
 
 let board: MountedBoard;
 
 beforeAll(async () => {
-  board = await mountBoard({ window: { width: 390, height: 844 } });
+  board = await mountBoard({ window: { width: 390, height: 844 }, insets: INSETS });
 });
 afterAll(() => board.unmount());
+
+/** Brings the keyboard up under the cursor; the browser would scroll by itself, a phone does not. */
+function typeIn(box: HTMLElement, keyboard: number): void {
+  box.focus({ preventScroll: true });
+  board.setKeyboard(keyboard - INSETS.bottom);
+}
+
+async function expectOverKeyboard(box: HTMLElement, keyboard: number): Promise<void> {
+  expect((await settledRect(box)).bottom).toBeLessThanOrEqual(window.innerHeight - keyboard);
+  expect(isBare(box)).toBe(true);
+}
 
 /** A phone upright and on its side, and an iPad. */
 const SCREENS = oneof(
@@ -42,22 +56,22 @@ const SCREENS = oneof(
   record({ width: integer({ min: 744, max: 1366 }), height: integer({ min: 744, max: 1366 }) }),
 );
 
-const FORM = {
+const ask = (question: string) => ({
+  question,
+  header: question.slice(0, 10),
+  options: [],
+  multiSelect: false,
+});
+
+const form = (...questions: string[]) => ({
   id: "form",
   provider: "claude",
   name: "AskUserQuestion",
   kind: "question" as const,
-  input: {
-    questions: [
-      {
-        question: "Which icon?",
-        header: "Icon",
-        options: [],
-        multiSelect: false,
-      },
-    ],
-  },
-};
+  input: { questions: questions.map(ask) },
+});
+
+const FORM = form("Which icon?");
 
 const ASKS = record({
   id: constantFrom("asks"),
@@ -78,24 +92,30 @@ const FINISHED = array(record({ title: anyWords(), said: anyWords() }), {
 );
 
 /** A chat that waits on a command, which he can skip with a reason of his own. */
-const RUNS: TestChat = {
+const runs = (text: string): TestChat => ({
   id: "runs",
   title: "Runs",
   state: "waiting",
   todos: [
     {
       id: "t1",
-      text: "run C1",
+      text,
       listedAt: "2026-12-01T09:00:00Z",
       commands: [{ label: "C1", code: "npm test", info: "bash", title: "runs the tests" }],
     },
   ],
-};
+});
 
 const boxes = () =>
   [
     ...document.querySelectorAll<HTMLElement>("[data-testid='board-screen'] :is(input, textarea)"),
   ].filter((box) => box.checkVisibility());
+
+function boardScreen(): HTMLElement {
+  const screen = document.querySelector<HTMLElement>("[data-testid='board-screen']");
+  if (!screen) throw new Error("The board is not up");
+  return screen;
+}
 
 function skipKey(): HTMLElement {
   const key = document.querySelector<HTMLElement>("[data-testid^='board-'][data-testid*='-skip']");
@@ -120,7 +140,7 @@ it("rule: the box he types in shows whole over the keyboard, on any screen and w
       async (screen, share, asks, finished, answers, picks) => {
         clearBoard();
         board.setKeyboard(0);
-        showChats([answers === "command" ? RUNS : asks, ...finished]);
+        showChats([answers === "command" ? runs("run C1") : asks, ...finished]);
         await board.resize(screen);
         if (answers === "reply") {
           for (const { id } of finished) setReplying(`${BOARD_HOST}:${id}`, true);
@@ -135,12 +155,8 @@ it("rule: the box he types in shows whole over the keyboard, on any screen and w
         for (const pick of picks) {
           const box = boxes()[pick % boxes().length];
           await settledRect(box);
-          // The browser would scroll by itself; a phone does not.
-          box.focus({ preventScroll: true });
-          board.setKeyboard(keyboard);
-          const shown = await settledRect(box);
-          expect(shown.bottom).toBeLessThanOrEqual(screen.height - keyboard);
-          expect(isBare(box)).toBe(true);
+          typeIn(box, keyboard);
+          await expectOverKeyboard(box, keyboard);
         }
       },
     ),
@@ -149,15 +165,93 @@ it("rule: the box he types in shows whole over the keyboard, on any screen and w
   );
 }, 60_000);
 
+const LONG = "Some words about it. ".repeat(40);
+const asking = (chat: Partial<TestChat>): TestChat => ({
+  id: "asks",
+  title: "Asks",
+  state: "waiting",
+  ...chat,
+});
+const QUESTION = asking({ questions: [{ title: "First?", body: LONG, pick: LONG }] });
+const FORMS = asking({ permissions: [form(LONG, "Which colour?")] });
+const BOTH = asking({ ...QUESTION, permissions: [form("Icon?", "Colour?", "Size?")] });
+const LONG_RUN = runs(LONG);
+
+const KINDS: Record<string, { chats: TestChat[]; open?: () => void }> = {
+  "a question": { chats: [QUESTION] },
+  "a question beside its chat": { chats: [QUESTION], open: () => openBeside(QUESTION) },
+  "a form": { chats: [FORMS] },
+  "a form beside its chat": { chats: [FORMS], open: () => openBeside(FORMS) },
+  "a form and a question": { chats: [BOTH] },
+  "a form and a question beside their chat": { chats: [BOTH], open: () => openBeside(BOTH) },
+  "a reason to skip a command": { chats: [LONG_RUN] },
+  "a reason to skip a command beside its chat": {
+    chats: [LONG_RUN],
+    open: () => openBeside(LONG_RUN),
+  },
+  "a reply": {
+    chats: ["one", "two", "three"].map((id) => ({ id, title: id, state: "ready", said: LONG })),
+    open: () => {
+      for (const id of ["one", "two", "three"]) setReplying(`${BOARD_HOST}:${id}`, true);
+      setBoardView({ kind: "ready", filter: "all" });
+    },
+  },
+};
+const WINDOWS = [
+  { width: 390, height: 844 },
+  { width: 844, height: 390 },
+  { width: 820, height: 1180 },
+  { width: 1180, height: 820 },
+];
+
+function typeLines(box: HTMLTextAreaElement): void {
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+  setValue?.call(box, "one\ntwo\nthree\nfour");
+  box.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+/** Goes from box to box and back with the keyboard up, and types four lines where they fit. */
+it.each(
+  WINDOWS.flatMap((window) =>
+    Object.keys(KINDS).map((kind) => ({ kind, window, name: `${window.width}x${window.height}` })),
+  ),
+)(
+  "shows every box of $kind over the keyboard at $name",
+  async ({ kind, window }) => {
+    const { chats, open } = KINDS[kind];
+    clearBoard();
+    board.setKeyboard(0);
+    showChats(chats);
+    await board.resize(window);
+    open?.();
+    // The chat beside its question is another layout, with a Skip key of its own.
+    await settledRect(await vi.waitFor(boardScreen));
+    if (chats[0].todos) (await vi.waitFor(skipKey)).click();
+    await vi.waitFor(() => expect(boxes().length).toBeGreaterThan(0));
+    const keyboard = Math.round(window.height * 0.42);
+    const there = boxes().map((_, index) => index);
+    for (const index of [...there, ...there.toReversed()]) {
+      const box = boxes()[index];
+      typeIn(box, keyboard);
+      await expectOverKeyboard(box, keyboard);
+      if (!(box instanceof HTMLTextAreaElement)) continue;
+      typeLines(box);
+      await expectOverKeyboard(box, keyboard);
+    }
+  },
+  20_000,
+);
+
 /** The reply box of a finished chat, on his iPhone with the keyboard up. */
 it("shows the reply box over the keyboard on a phone", async () => {
   clearBoard();
   board.setKeyboard(0);
   await board.resize({ width: 390, height: 844 });
-  showChats([
-    { id: "first", title: "First", state: "ready", said: "Done. ".repeat(60) },
-    { id: "last", title: "Last", state: "ready", said: "Done. ".repeat(60) },
-  ]);
+  const finished = (said: string): TestChat[] => [
+    { id: "first", title: "First", state: "ready", said },
+    { id: "last", title: "Last", state: "ready", said },
+  ];
+  showChats(finished("Yes."));
   setBoardView({ kind: "ready", filter: "all" });
   const replyKey = await vi.waitFor(() => {
     const key = document.querySelector<HTMLElement>("[data-testid='board-ready-reply-key-last']");
@@ -171,8 +265,15 @@ it("shows the reply box over the keyboard on a phone", async () => {
     if (!found) throw new Error("No reply box");
     return found;
   });
-  if (document.activeElement !== box) box.focus({ preventScroll: true });
-  board.setKeyboard(336);
-  expect((await settledRect(box)).bottom).toBeLessThanOrEqual(844 - 336);
-  expect(isBare(box)).toBe(true);
+  typeIn(box, 336);
+  await expectOverKeyboard(box, 336);
+  // There is room for the whole row, so he also sees which chat he replies to.
+  const row = document.querySelector("[data-testid='board-ready-last']");
+  if (!row) throw new Error("No row");
+  expect(row.getBoundingClientRect().top).toBeGreaterThanOrEqual(INSETS.top);
+
+  // The words over the box come in, and push it down.
+  showChats(finished("Done. ".repeat(60)));
+  await vi.waitFor(() => expect(row.textContent).toContain("Done. Done."));
+  await expectOverKeyboard(box, 336);
 });

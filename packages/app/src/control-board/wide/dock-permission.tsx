@@ -10,7 +10,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type { PendingPermission } from "@/types/shared";
-import { CardWithBoxes } from "../answer-typing";
+import { CardWithBoxes, useTypingInLittleRoom } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { Key } from "../keycap";
 import { DockAsk, dockText } from "./dock-frame";
@@ -29,14 +29,19 @@ export function PermissionDock(props: PermissionDockProps): ReactElement {
   );
 }
 
-/** A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view. */
+/**
+ * A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view.
+ * With the keyboard up there is no room for that: the dock scrolls the whole card to the box he
+ * types in.
+ */
 function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactElement {
   const client = useHostRuntimeClient(serverId);
+  const typing = useTypingInLittleRoom();
   return (
     <DockAsk keys={null}>
       <CardWithBoxes>
         <ScopedTheme name="dark">
-          <PermissionRequestCard permission={permission} client={client} />
+          <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
         </ScopedTheme>
       </CardWithBoxes>
     </DockAsk>

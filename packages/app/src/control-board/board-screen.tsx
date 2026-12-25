@@ -1300,7 +1300,7 @@ function RoundBody({
           <Engraved>{t("board.permission")}</Engraved>
           {/* The shared permission card, in the dark theme so it sits on the board. */}
           <ScopedTheme name="dark">
-            <PermissionRequestCard permission={permission} client={client} />
+            <PermissionRequestCard permission={permission} client={client} isUncapped />
           </ScopedTheme>
         </CardWithBoxes>
       ))}

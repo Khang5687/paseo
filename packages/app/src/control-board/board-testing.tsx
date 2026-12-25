@@ -335,9 +335,10 @@ const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve))
 export async function settledRect(part: Element): Promise<DOMRect> {
   let last = "";
   let still = 0;
-  while (still < 5) {
+  for (let frame = 0; still < 5; frame += 1) {
     await nextFrame();
     const now = JSON.stringify(part.getBoundingClientRect());
+    if (frame > 600) throw new Error(`It never stops moving: ${last}, then ${now}`);
     still = now === last ? still + 1 : 0;
     last = now;
   }
