@@ -410,6 +410,8 @@ export const ko: TranslationResources = {
       fileTooLarge: "{{fileName}}이(가) 너무 큽니다 (최대 {{size}})",
       attachmentsTooLarge:
         "첨부 파일이 {{size}}MB이고 한도는 {{limit}}MB입니다. 일부를 삭제하세요.",
+      sendFailedInOtherChat:
+        "{{chat}}(으)로 보내지 못했습니다. 작성한 내용은 그 채팅의 입력창에 다시 들어 있습니다.",
     },
     providerSwitch: {
       switchingNextMessage: "다음 메시지에서 {{provider}}(으)로 전환합니다",

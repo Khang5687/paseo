@@ -623,6 +623,8 @@ export function WorkspaceDraftComposer({
         blurOnSubmit={true}
         textSource={draftInput.textSource}
         onChangeText={draftInput.editText}
+        onReplaceText={draftInput.replaceText}
+        onReturnDraft={draftInput.returnDraft}
         textReplacement={draftInput.textReplacement}
         attachments={draftInput.attachments}
         attachmentScopeKeys={attachmentScopeKeys}

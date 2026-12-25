@@ -412,6 +412,8 @@ export const ptBR: TranslationResources = {
       pasteImageFailed: "Falha ao colar a imagem",
       fileTooLarge: "{{fileName}} é grande demais (máximo {{size}})",
       attachmentsTooLarge: "Os anexos têm {{size}} MB e o limite é {{limit}} MB; remova alguns.",
+      sendFailedInOtherChat:
+        "Falha ao enviar para {{chat}}. Suas palavras voltaram para a caixa de mensagem dele.",
     },
     providerSwitch: {
       switchingNextMessage: "Trocando para {{provider}} na próxima mensagem",
