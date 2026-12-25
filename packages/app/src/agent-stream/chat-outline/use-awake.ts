@@ -4,6 +4,8 @@ import type { ActivePromptSource } from "./model";
 
 const REST_MS = 1800;
 const LEAVE_MS = 200;
+/** A chat that opens where it was left moves by itself first. That is not the reader. */
+const OPENING_MS = 1500;
 
 export type AwakePhase = "asleep" | "awake" | "leaving";
 
@@ -27,6 +29,7 @@ export function useAwake(input: {
       setPhase("asleep");
       return;
     }
+    const enabledAt = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const leave = () => {
       setPhase((current) => (current === "asleep" ? current : "leaving"));
@@ -48,8 +51,10 @@ export function useAwake(input: {
         leave();
         return;
       }
-      const isResting = Date.now() - lastMoveRef.current >= REST_MS;
-      lastMoveRef.current = Date.now();
+      const now = Date.now();
+      if (now - enabledAt < OPENING_MS) return;
+      const isResting = now - lastMoveRef.current >= REST_MS;
+      lastMoveRef.current = now;
       if (timer !== undefined && !isResting) return;
       clearTimeout(timer);
       timer = setTimeout(rest, REST_MS);

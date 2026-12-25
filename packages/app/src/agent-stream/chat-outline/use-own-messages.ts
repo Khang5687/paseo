@@ -75,7 +75,7 @@ export function useOwnMessages(input: OwnMessagesInput): OwnMessages {
       return;
     }
     // A failed ask waits for the reader: lines never retry by themselves.
-    if (index.getState().status !== "idle") return;
+    if (index.getState().status === "failed") return;
     const timer = setTimeout(ask, QUIET_DELAY_MS);
     return () => clearTimeout(timer);
   }, [ask, index, isWanted, wanted]);
