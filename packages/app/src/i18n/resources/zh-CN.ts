@@ -409,6 +409,7 @@ export const zhCN: TranslationResources = {
       pasteImageFailed: "无法粘贴图片",
       fileTooLarge: "{{fileName}} 太大（最大 {{size}}）",
       attachmentsTooLarge: "附件共 {{size}} MB，上限为 {{limit}} MB；请移除一些。",
+      sendFailedInOtherChat: "发送到 {{chat}} 失败。你写的内容已回到该聊天的输入框。",
     },
     providerSwitch: {
       switchingNextMessage: "下一条消息将切换到 {{provider}}",

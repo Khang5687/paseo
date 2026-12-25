@@ -429,6 +429,7 @@ export const ar: TranslationResources = {
       pasteImageFailed: "تعذر لصق الصورة",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       attachmentsTooLarge: "حجم المرفقات {{size}} ميغابايت، والحد {{limit}} ميغابايت؛ أزل بعضها.",
+      sendFailedInOtherChat: "فشل الإرسال إلى {{chat}}. عادت كلماتك إلى مربع الرسالة هناك.",
     },
     providerSwitch: {
       switchingNextMessage: "التبديل إلى {{provider}} في الرسالة التالية",

@@ -1,0 +1,16 @@
+{
+  "pr": 541,
+  "title": "fix(app): keep your words when a send fails, a message comes back or you pick a project",
+  "tests": [
+    "packages/app/src/composer/draft/join-drafts.test.ts",
+    "packages/app/src/composer/input/send-tap-guard.test.ts",
+    "packages/app/src/composer/submit.test.ts",
+    "packages/app/src/screens/new-workspace/picked-project.test.ts",
+    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/add-project-flow.spec.ts",
+    "packages/app/e2e/browser/new-workspace-form.spec.ts",
+    "packages/app/e2e/browser/agent-message-submission.spec.ts"
+  ]
+}
