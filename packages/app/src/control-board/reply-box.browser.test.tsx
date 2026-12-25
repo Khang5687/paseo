@@ -146,6 +146,12 @@ const KEPT = array(
   { minLength: 1, maxLength: 4 },
 );
 
+/** The agent of a chat he wrote to, after /exit or /clear. */
+function agentNow(id: string, chat: string): string | null {
+  if (chat === "exited") return null;
+  return chat === "cleared" ? `new-${id}` : agentOf(id);
+}
+
 it("rule: SEND takes every reply but the ones whose chat is archived, and those stay on the board", async () => {
   const screens = constantFrom(PHONE, { width: 844, height: 390 }, { width: 1180, height: 820 });
   await assertProperty(
@@ -166,7 +172,7 @@ it("rule: SEND takes every reply but the ones whose chat is archived, and those 
               state: "ready",
               said: "Done.",
               archiving: chat === "archiving",
-              agent: { exited: null, cleared: `new-${id}` }[chat as string],
+              agent: agentNow(id, chat),
             }),
           ),
       ]);
@@ -209,7 +215,7 @@ it("gives a chat's new agent an empty box and only the words he types there", as
   });
   await userEvent.type(await replyBox("one"), "old words");
 
-  showChats([{ ...CHATS[0], agent: "new-agent" }, CHATS[1]]);
+  showChats(CHATS.map((chat) => (chat.id === "one" ? { ...chat, agent: "new-agent" } : chat)));
 
   await find("board-left-reply-one");
   await vi.waitFor(async () => expect((await replyBox("one")).value).toBe(""));
