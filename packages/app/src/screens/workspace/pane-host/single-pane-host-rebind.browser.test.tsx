@@ -1648,13 +1648,13 @@ const aboveChats = array(
     question: boolean(),
     tasks: boolean(),
     drafts: boolean(),
-    queue: nat({ max: 3 }),
+    queue: constantFrom(0, 0, 1, 3),
   }),
   { minLength: 1, maxLength: 3 },
 );
 const NOTHING_ABOVE: Above = { question: false, tasks: false, drafts: false, queue: 0 };
 
-test("rule: a chat he comes back to is painted once, with its end in its final place", async () => {
+test("rule: a chat he opens is painted once, with its end in its final place", async () => {
   const host = lateHost();
   await connect(host.answers, host.features);
   // The queue's store asks the app's own runtime for its host.
@@ -1683,15 +1683,19 @@ test("rule: a chat he comes back to is painted once, with its end in its final p
         });
         for (const { chat, above } of opened) {
           const ends = await filmOpening(chat, host.answer);
-          // What only the host knows may still move a chat he opens for the first time.
-          const isKnown = !above.drafts && above.queue === 0;
+          // A queue he has never seen on this device may still move the chat, once.
+          const isKnown = above.queue === 0;
           if (isKnown) expect({ above, ends: new Set(ends).size }).toEqual({ above, ends: 1 });
+          expect(onScreen("draft-history-trigger")).toBe(above.drafts);
         }
         for (const visit of visits) {
           const { chat, above } = opened[visit.index % opened.length]!;
           // Right after a start the app knows its saved chats, and not yet what the host can do.
           if (!visit.isHostKnown) setHostInfo(null);
           const ends = await filmOpening(chat, () => {
+            // The rows of his last visit are there before the host says a word.
+            expect(onScreen("draft-history-trigger")).toBe(above.drafts);
+            expect(onScreen("composer-queue-list")).toBe(above.queue > 0);
             setHostInfo(known);
             host.answer();
           });
@@ -1704,6 +1708,30 @@ test("rule: a chat he comes back to is painted once, with its end in its final p
     { numRuns: 16 },
   );
 }, 120_000);
+
+test.each([390, 1180])(
+  "stands a late old drafts button under the last words, where he can press it, at %i wide",
+  async (width) => {
+    const host = lateHost();
+    await connect(host.answers, host.features);
+    await page.viewport(width, 844);
+    container.style.width = `${width}px`;
+    host.above.set(A.agentId, { ...NOTHING_ABOVE, drafts: true });
+    seedChat(A, NOTHING_ABOVE);
+    const ends = await filmOpening(A, host.answer);
+    expect(new Set(ends).size).toBe(1);
+    const button = visible("draft-history-trigger");
+    const { left, top, width: wide, height } = button.getBoundingClientRect();
+    expect(top).toBeGreaterThanOrEqual(ends[0]!);
+    expect(top + height).toBeLessThanOrEqual(
+      visible("message-input-root").getBoundingClientRect().top,
+    );
+    const sentAt = page.getByText("Dec 1, 2026").elements().at(-1)!.getBoundingClientRect();
+    expect(left + wide <= sentAt.left || top >= sentAt.bottom).toBe(true);
+    const pressed = document.elementFromPoint(left + wide / 2, top + height / 2);
+    expect(button.contains(pressed)).toBe(true);
+  },
+);
 
 test("keeps the line's room on the phone while the host has not sent what stood in it", async () => {
   await connect();

@@ -55,6 +55,7 @@ import {
 import {
   resolveComposerTrackControlClearance,
   resolveComposerTrackTailClearance,
+  COMPOSER_PILL_CLEARANCE,
 } from "@/composer/pill-styles";
 import { getActiveMessageSubmissions } from "@/composer/submission/model";
 import {
@@ -1282,17 +1283,21 @@ function useDraftHistoryControl({
     enabled: composerActive && isPaneFocused && draft.isHydrated,
     showRemoteText: draft.showRemoteText,
   });
-  return useMemo(
+  const hasHistory = draftSync.history.length > 0;
+  // The chat is drawn by now, so a button that comes later may not push its last lines up.
+  const [wasThereAtOpening] = useKeyedState(draftKey, hasHistory);
+  const control = useMemo(
     () =>
-      draftSync.history.length > 0 ? (
+      hasHistory ? (
         <DraftHistoryControl
           key={draftKey}
           history={draftSync.history}
           onRestore={draftSync.restore}
         />
       ) : null,
-    [draftKey, draftSync.history, draftSync.restore],
+    [draftKey, draftSync.history, draftSync.restore, hasHistory],
   );
+  return { control, isLate: hasHistory && !wasThereAtOpening };
 }
 
 // oxlint-disable-next-line complexity
@@ -1397,7 +1402,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const parentPillAgentId = showsComposer ? parentAgentId : null;
   const agentDraftKey = buildDraftStoreKey({ serverId, agentId });
   const rawAgentInputDraft = useAgentInputDraft({ draftKey: agentDraftKey });
-  const draftHistoryControl = useDraftHistoryControl({
+  const { control: draftHistoryControl, isLate: isDraftHistoryLate } = useDraftHistoryControl({
     serverId,
     agentId,
     draftKey: agentDraftKey,
@@ -1409,17 +1414,33 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   // On the phone the tracks and the draft history share one line on the composer's top edge
   // instead of floating over the transcript in two rows.
   const tracksInStatusLine = useIsCompactFormFactor() && hasAgentComposer && showsTrack;
-  const composerTopAccessory = useMemo(
-    () =>
-      tracksInStatusLine ? (
-        <AgentStatusLine serverId={serverId} agentId={agentId} trailing={draftHistoryControl}>
+  const composerTopAccessory = useMemo(() => {
+    if (tracksInStatusLine) {
+      return (
+        <AgentStatusLine
+          serverId={serverId}
+          agentId={agentId}
+          trailing={draftHistoryControl}
+          isTrailingLate={isDraftHistoryLate}
+        >
           <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
         </AgentStatusLine>
-      ) : (
-        draftHistoryControl
-      ),
-    [agentId, draftHistoryControl, parentPillAgentId, serverId, tracksInStatusLine],
-  );
+      );
+    }
+    if (!isDraftHistoryLate) return draftHistoryControl;
+    return (
+      <View style={styles.lateDraftHistory}>
+        <View style={styles.lateDraftHistoryPill}>{draftHistoryControl}</View>
+      </View>
+    );
+  }, [
+    agentId,
+    draftHistoryControl,
+    isDraftHistoryLate,
+    parentPillAgentId,
+    serverId,
+    tracksInStatusLine,
+  ]);
   // Stabilize the agentInputDraft object identity so that memo(AgentComposerSection) can bail out
   // when only toast state changes (which does not affect any draft field).
   const {
@@ -2601,6 +2622,17 @@ const animatedStaticStyles = RNStyleSheet.create({
 });
 
 const styles = StyleSheet.create((theme) => ({
+  // Takes no room: the negative margin gives the composer's gap back, and the pill stands above
+  // it, at the far end of the row the tracks float in.
+  lateDraftHistory: {
+    height: 0,
+    marginBottom: -theme.spacing[3],
+    alignItems: "flex-end",
+    justifyContent: "flex-end",
+  },
+  lateDraftHistoryPill: {
+    marginBottom: COMPOSER_PILL_CLEARANCE.wide,
+  },
   root: {
     flex: 1,
     backgroundColor: theme.colors.canvas,

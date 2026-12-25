@@ -15,7 +15,7 @@ export function AgentStatusLine({
   serverId,
   agentId,
   ...line
-}: Pick<ComponentProps<typeof ComposerStatusLine>, "children" | "trailing"> & {
+}: Pick<ComponentProps<typeof ComposerStatusLine>, "children" | "trailing" | "isTrailingLate"> & {
   serverId: string;
   agentId: string;
 }): ReactElement {

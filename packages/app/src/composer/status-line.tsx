@@ -43,12 +43,15 @@ export function useComposerStatusLine(): ComposerStatusLineValue | null {
 export function ComposerStatusLine({
   children,
   trailing,
+  isTrailingLate = false,
   keepsRoom = false,
   onShownChange,
 }: {
   /** The pane's tracks. */
   children: ReactNode;
   trailing: ReactNode;
+  /** The trailing pill came after the chat was drawn: alone, it stands over the chat's margin. */
+  isTrailingLate?: boolean;
   /** Holds the line's room while it is not known yet whether it has something to show. */
   keepsRoom?: boolean;
   /** Told whether the line has something to show, once drawn and at every change. */
@@ -59,17 +62,21 @@ export function ComposerStatusLine({
   const isShown = hasPills || trailing != null;
   useEffect(() => onShownChange?.(isShown), [isShown, onShownChange]);
   const visible = isShown || keepsRoom;
+  const isOverChat = isShown && !hasPills && !keepsRoom && isTrailingLate;
+  const placement = !visible ? styles.hidden : isOverChat && styles.overChat;
   return (
     <ComposerStatusLineContext.Provider value={value}>
       <View
-        style={visible ? styles.line : [styles.line, styles.hidden]}
+        style={[styles.line, placement]}
         pointerEvents={visible ? "box-none" : "none"}
         accessibilityElementsHidden={!visible}
         importantForAccessibility={visible ? "auto" : "no-hide-descendants"}
         testID="composer-status-line"
       >
         <View style={styles.status}>{children}</View>
-        {trailing != null ? <View style={styles.trailing}>{trailing}</View> : null}
+        {trailing != null ? (
+          <View style={[styles.trailing, isOverChat && styles.trailingOverChat]}>{trailing}</View>
+        ) : null}
       </View>
     </ComposerStatusLineContext.Provider>
   );
@@ -96,6 +103,12 @@ const styles = StyleSheet.create((theme) => ({
     right: 0,
     opacity: 0,
   },
+  // Up by the room the line would take, into the empty margin under the last message. At the start:
+  // the far end holds the time and the buttons of a message he sent last.
+  overChat: {
+    flexDirection: "row-reverse",
+    marginTop: -(COMPOSER_STATUS_LINE_HEIGHT - theme.spacing[2] + theme.spacing[3]),
+  },
   status: {
     flex: 1,
     minWidth: 0,
@@ -103,5 +116,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   trailing: {
     flexShrink: 0,
+  },
+  trailingOverChat: {
+    borderRadius: theme.borderRadius.full,
+    backgroundColor: theme.colors.surface0,
   },
 }));
