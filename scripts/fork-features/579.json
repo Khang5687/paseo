@@ -1,0 +1,9 @@
+{
+  "pr": 579,
+  "title": "test: cover four rules of the first screen of Changes",
+  "tests": [
+    "packages/app/src/screens/workspace/explorer-sidebar/frame-ahead.browser.test.tsx",
+    "packages/app/src/screens/workspace/explorer-sidebar/workspace-explorer.browser.test.tsx",
+    "packages/server/src/server/diff/subscriptions.test.ts"
+  ]
+}

@@ -14,12 +14,18 @@ import { ShellLayoutProvider } from "@/shell-layout/provider";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { usePanelStore } from "@/stores/panel-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
-import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/context";
+import {
+  useWorkspaceRef,
+  useWorkspaceScreenModel,
+  WorkspaceProvider,
+  WorkspaceScreenModelProvider,
+} from "@/workspace/context";
 import { workspaceRef } from "@/workspace/ref";
 import { createTestWorkspaceScreenModel } from "@/workspace/screen-model/testing";
 import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
 import { NewTabLauncherProvider, type NewTabLauncher } from "@/workspace-tabs/launcher";
 import { useWorkspaceLayoutTabs } from "../workspace-selectors";
+import { DrawerThroughSwitch } from "./drawer-through-switch";
 import { useWorkspaceExplorerControls, WorkspaceExplorer } from "./index";
 import { makeShellIntent } from "./testing";
 
@@ -251,4 +257,50 @@ it("keeps the Explorer he left when he goes straight back", async () => {
   await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
   expect(left?.isConnected).toBe(true);
   expect(dock()).toBe(left);
+});
+
+it("leaves the closed drawer of the workspace he left on that workspace and its model", async () => {
+  const next = workspaceRef("srv-explorer", "ws-next");
+  const models = new Map([
+    [createTestWorkspaceScreenModel(WORKSPACE), WORKSPACE.key],
+    [createTestWorkspaceScreenModel(next), next.key],
+  ]);
+  const modelOf = (key: string) => [...models].find(([, owner]) => owner === key)![0];
+  function Owner() {
+    const { key } = useWorkspaceRef();
+    const model = useWorkspaceScreenModel();
+    return <span data-testid="owner">{`${key} on ${models.get(model)}`}</span>;
+  }
+  const owners = () =>
+    [...document.querySelectorAll('[data-testid="owner"]')].map((element) => element.textContent);
+  const driver = createSwitchDriver(next);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const show = (workspace: typeof WORKSPACE) =>
+    act(async () => {
+      root?.render(
+        <driver.Provider>
+          <WorkspaceProvider workspace={workspace}>
+            <WorkspaceScreenModelProvider model={modelOf(workspace.key)}>
+              <DrawerThroughSwitch workspace={workspace} needed={false}>
+                <Owner />
+              </DrawerThroughSwitch>
+            </WorkspaceScreenModelProvider>
+          </WorkspaceProvider>
+        </driver.Provider>,
+      );
+    });
+  const left = `${WORKSPACE.key} on ${WORKSPACE.key}`;
+  const opened = `${next.key} on ${next.key}`;
+  await show(WORKSPACE);
+  expect(owners()).toEqual([left]);
+
+  await driver.begin();
+  await show(next);
+  expect(owners()).toEqual([left]);
+
+  await driver.reveal();
+  expect(owners()).toEqual([left, opened]);
+  await expect.poll(owners).toEqual([opened]);
 });

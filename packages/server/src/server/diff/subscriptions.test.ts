@@ -1668,3 +1668,59 @@ test("a full reader gets every file while another reads only the first screen", 
     await fixture.close();
   }
 }, 30_000);
+
+test("nothing behind a file too long to send ahead goes to a first-screen reader", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-long-in-front-");
+  const listed: string[] = [];
+  const sent: string[] = [];
+  const long = Array.from({ length: 501 }, (_, line) => `export const line${line} = ${line};\n`);
+  await mkdir(join(fixture.cwd, "aaa"));
+  await writeFile(join(fixture.cwd, "aaa", "0.ts"), long.join(""));
+  try {
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, firstScreenOnly: true },
+      async (frame) => {
+        if (frame.opcode === DiffOpcode.Begin) listed.push(...frame.entries.map((it) => it.path));
+        if (frame.opcode === DiffOpcode.Bodies) sent.push(...frame.files.map((it) => it.path));
+      },
+    );
+    await subscription.start();
+    expect(listed).toHaveLength(11);
+    expect(sent).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
+
+test("a second first-screen reader is told of lines for the files it gets, and no others", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-second-reader-");
+  const long = Array.from({ length: 60 }, (_, line) => `export const line${line} = ${line};\n`);
+  await writeFile(join(fixture.cwd, "src", "2.ts"), long.join(""));
+  const read = async () => {
+    const got = { listed: 0, announced: [] as string[], sent: [] as string[], ended: false };
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, firstScreenOnly: true },
+      async (frame) => {
+        if (frame.opcode === DiffOpcode.Begin) {
+          got.listed = frame.entries.length;
+          got.announced = frame.entries.filter((it) => it.body).map((it) => it.path);
+        }
+        if (frame.opcode === DiffOpcode.Bodies) got.sent.push(...frame.files.map((it) => it.path));
+        if (frame.opcode === DiffOpcode.End) got.ended = true;
+      },
+    );
+    await subscription.start();
+    return got;
+  };
+  try {
+    const first = await read();
+    const second = await read();
+    const onScreen = ["src/0.ts", "src/1.ts", "src/2.ts"];
+    expect(first).toEqual({ listed: 10, announced: onScreen, sent: onScreen, ended: true });
+    expect(second).toEqual(first);
+    // The second one was answered from what the first one read.
+    expect(fixture.subscriptions.getMetrics().computations).toBe(1);
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
