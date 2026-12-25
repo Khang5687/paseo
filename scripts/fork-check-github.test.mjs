@@ -11,6 +11,13 @@ import {
   planNextBuild,
   practiceMerge,
 } from "./fork-check-github.mjs";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+} from "./property-tests.mjs";
 
 const stamp = "2026-12-20T162858Z";
 const dispatchedAt = Date.parse("2026-12-20T16:29:53Z");
@@ -210,5 +217,33 @@ test("the next build takes upstream first, skips what conflicts and what main ha
       [1, 3],
       ["upstream", "#2"],
     ],
+  );
+});
+
+test("rule: a check GitHub did start is found, however often GitHub fails to answer before that", async () => {
+  const answer = constantFrom("no answer", "nothing yet", "the run");
+  const looks = array(answer, { minLength: 3, maxLength: 3 });
+  const oneMoreLook = constantFrom("nothing yet", "the run");
+  // GitHub's clock against the one of the machine that asks.
+  const clockOffMs = integer({ min: -600_000, max: 600_000 });
+  await assertProperty(
+    asyncProperty(looks, oneMoreLook, clockOffMs, async (first, last, offMs) => {
+      const run = { ...ourRun, createdAt: new Date(dispatchedAt + offMs).toISOString() };
+      const answers = [...first, last];
+      const { runGh } = fakeGh(
+        answers.map((what) => {
+          if (what === "no answer") return new Error("HTTP 502");
+          return what === "the run" ? [olderRun, run] : [olderRun];
+        }),
+      );
+      const logs = [];
+      const found = await find(runGh, logs);
+      if (last === "the run") assert.deepEqual(found, run);
+      // Another check's run is never taken for this one.
+      assert.notEqual(found?.databaseId, olderRun.databaseId);
+      const failed = logs.filter((line) => line.startsWith("gh run list failed: HTTP 502"));
+      if (found === null)
+        assert.equal(failed.length, first.filter((a) => a === "no answer").length);
+    }),
   );
 });

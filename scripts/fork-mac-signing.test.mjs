@@ -10,9 +10,18 @@ import {
   bundleString,
   certificateHashes,
   compileRequirement,
+  macBundleArgs,
   signArgs,
   signingIdentity,
 } from "./fork-mac-signing.mjs";
+import {
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  option,
+  property,
+  record,
+} from "./property-tests.mjs";
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), "fork-mac-signing.mjs");
 
@@ -128,4 +137,31 @@ test("init makes a private 20-year code-signing certificate once and never repla
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
+});
+
+test("rule: the Mac app made on Linux needs no Mac tool, whatever its settings file asks for", () => {
+  const desktop = path.join(path.dirname(script), "../packages/desktop");
+  const settingsFile = record({
+    icon: constantFrom("assets/icon.icon", "assets/icon.png", "assets/new.icon"),
+    identity: option(constantFrom("Developer ID Application: Someone", "-")),
+    hardenedRuntime: boolean(),
+    notarize: boolean(),
+  });
+  const literals = { null: null, true: true, false: false };
+  assertProperty(
+    property(settingsFile, (mac) => {
+      // electron-builder puts each `-c.<key>=<value>` over what its file says.
+      const settings = { ...mac };
+      for (const arg of macBundleArgs("electron-builder.yml")) {
+        const [, key, value] = /^-c\.mac\.(\w+)=(.*)$/.exec(arg) ?? [];
+        if (key) settings[key] = value in literals ? literals[value] : value;
+      }
+      // Only Xcode compiles an .icon document; an .icns starts with these four letters.
+      assert.match(settings.icon, /\.icns$/);
+      const icon = readFileSync(path.join(desktop, settings.icon));
+      assert.equal(icon.subarray(0, 4).toString("latin1"), "icns");
+      assert.equal(settings.identity, null);
+      assert.equal(settings.hardenedRuntime || settings.notarize, false);
+    }),
+  );
 });
