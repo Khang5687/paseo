@@ -3,13 +3,16 @@ import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { runCommandCenterItem } from "../support/helpers/command-center";
 import {
   composerLocator,
+  dropFileOnComposer,
   enterComposerFullscreen,
   exitComposerFullscreen,
+  expectAttachmentPill,
   expectComposerText,
   resizeComposerViewport,
   typeInComposerAndClickBeforeRender,
 } from "../support/helpers/composer";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { holdFileUploadResponse } from "../support/helpers/file-upload-gate";
 import { addConnectedHostsAndReload } from "../support/helpers/hosts";
 import {
   type IsolatedHostDaemon,
@@ -508,6 +511,39 @@ test.describe("New workspace form", () => {
     } finally {
       await plainDirectory.cleanup();
       await projectC.cleanup();
+      await projectB.cleanup();
+      await projectA.cleanup();
+    }
+  });
+
+  test("a file still uploading goes with the words to the project picked meanwhile", async ({
+    page,
+  }) => {
+    const upload = await holdFileUploadResponse(page);
+    const projectA = await seedWorkspace({ repoPrefix: "form-upload-a-" });
+    const projectB = await seedWorkspace({ repoPrefix: "form-upload-b-" });
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, projectA);
+      await fillNewWorkspaceDraft(page, DRAFT);
+      await dropFileOnComposer(page, {
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Read these first"),
+      });
+      await upload.waitUntilHeld();
+      await selectNewWorkspaceProject(page, projectB);
+      upload.release();
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+
+      await openNewWorkspaceComposer(page, projectA);
+      await expectNewWorkspaceDraft(page, "");
+      await expect(page.getByTestId("composer-file-attachment-pill")).toHaveCount(0);
+      await openNewWorkspaceComposer(page, projectB);
+      await expectNewWorkspaceDraft(page, DRAFT);
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+    } finally {
       await projectB.cleanup();
       await projectA.cleanup();
     }

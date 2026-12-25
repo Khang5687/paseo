@@ -618,7 +618,7 @@ export interface ComposerError {
   dismiss: () => void;
 }
 
-interface ComposerProps {
+interface ComposerBaseProps {
   agentId: string;
   serverId: string;
   workspaceId?: string | null;
@@ -641,15 +641,12 @@ interface ComposerProps {
   isSubmitBlocked?: boolean;
   /** When true, waits for pasted forge links to resolve before enabling submit. */
   waitForForgeAutoAttachOnSubmit?: boolean;
-  submitBehavior?: "clear" | "preserve-and-lock";
   /** When true, blurs the input immediately when submitting. */
   blurOnSubmit?: boolean;
   textSource: ComposerTextSource;
   onChangeText: (text: string) => void;
   /** Sets the text for something other than typing; an input that is off screen shows it later. */
   onReplaceText: (text: string) => void;
-  /** Joins words with what the box holds, above it unless told. A box whose sends keep the draft needs none. */
-  onReturnDraft?: (draft: DraftInput, place?: "above" | "below") => void;
   textReplacement: TextReplacement;
   attachments: UserComposerAttachment[];
   attachmentScopeKeys?: readonly string[];
@@ -709,6 +706,17 @@ interface ComposerProps {
   /** Dims that disc, for a host with voice turned off. */
   isStartVoiceChatDisabled?: boolean;
 }
+
+/** What happens to the words on Send. A box that clears them must take them back when it fails. */
+type ComposerSubmitProps =
+  | {
+      submitBehavior?: "clear";
+      /** Joins words with what the box holds, above it unless told. */
+      onReturnDraft: (draft: DraftInput, place?: "above" | "below") => void;
+    }
+  | { submitBehavior: "preserve-and-lock"; onReturnDraft?: undefined };
+
+type ComposerProps = ComposerBaseProps & ComposerSubmitProps;
 
 const StableMessageInput = memo(MessageInput);
 

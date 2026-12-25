@@ -148,7 +148,8 @@ export async function verifyDelayedWorkspaceCreation(
           },
           attachments: [
             expect.objectContaining({
-              fileName: CONTEXT.name,
+              // The host numbers a name an earlier run already used.
+              fileName: expect.stringMatching(/^context(-\d+)?\.json$/),
               mimeType: CONTEXT.mimeType,
               size: CONTEXT.buffer.length,
             }),

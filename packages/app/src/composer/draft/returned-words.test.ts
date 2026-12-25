@@ -50,6 +50,15 @@ test("edits he makes himself stand as typed", () => {
   expect(returned.apart("clean up the logsX")).toBeNull();
 });
 
+test("the words that came back can be deleted at once", () => {
+  const returned = new ReturnedWords(() => 0);
+  returned.cameBack({ words: "fix it", held: "", shown: "fix it" });
+
+  for (const left of ["fix i", "fix ", "fix", "fi", "f", ""]) {
+    expect(returned.apart(left)).toBeNull();
+  }
+});
+
 test("the next message starts in an empty box again", () => {
   const returned = new ReturnedWords(() => 0);
   returned.cameBack({ words: "clean up the logs", held: "", shown: "clean up the logs" });

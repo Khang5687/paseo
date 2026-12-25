@@ -11,6 +11,8 @@ const GOES_ON = /^[\s.,;:!?)]/u;
  */
 export class ReturnedWords {
   private last: { words: string; held: string; shown: string } | null = null;
+  /** The editor has reported an edit of the words that came back, so it shows them. */
+  private inEditor = false;
   private at = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly now: () => number = () => performance.now()) {}
@@ -18,6 +20,7 @@ export class ReturnedWords {
   /** `words` came back above `held`, and the box shows `shown`. */
   cameBack(last: { words: string; held: string; shown: string }): void {
     this.last = last.words === "" ? null : last;
+    this.inEditor = false;
     this.at = this.now();
   }
 
@@ -30,21 +33,22 @@ export class ReturnedWords {
   apart(next: string): string | null {
     if (!this.last || this.now() - this.at >= NOT_SEEN_YET_MS) return null;
     const { words, held, shown } = this.last;
-    let typed: string | null = null;
-    if (next.startsWith(words)) {
-      const added = next.slice(words.length);
-      if (added !== "" && !GOES_ON.test(added)) typed = added;
-    } else if (this.isTypedIntoOldText(next, held, shown)) {
+    let typed: string;
+    if (!this.inEditor && isTypedIntoOldText(next, held, shown)) {
       typed = next;
+    } else {
+      this.inEditor = true;
+      if (!next.startsWith(words)) return null;
+      typed = next.slice(words.length);
+      if (typed === "" || GOES_ON.test(typed)) return null;
     }
-    if (typed === null) return null;
     this.at = this.now();
     return `${words}\n\n${typed}`;
   }
+}
 
-  /** The editor can still report a key pressed before it showed the words that came back. */
-  private isTypedIntoOldText(next: string, held: string, shown: string): boolean {
-    const added = next.length - held.length;
-    return next.startsWith(held) && added > 0 && added < shown.length - next.length;
-  }
+/** The editor can still report a key pressed before it showed the words that came back. */
+function isTypedIntoOldText(next: string, held: string, shown: string): boolean {
+  const added = next.length - held.length;
+  return next.startsWith(held) && added > 0 && added < shown.length - next.length;
 }
