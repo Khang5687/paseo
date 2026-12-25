@@ -300,6 +300,17 @@ it("leaves the field when it closes, so the phone puts its keyboard away", async
   phone.leave();
 });
 
+it("covers the chat under its bar while it is open, and no longer", async () => {
+  const phone = new Phone(["the desk ticket"], 1);
+  const cover = () => document.querySelector('[data-testid="chat-find-cover"]');
+  expect(cover()).toBeNull();
+  await phone.chooseFindInTheMenu();
+  expect(cover()).not.toBeNull();
+  await phone.press("Close Find");
+  expect(cover()).toBeNull();
+  phone.leave();
+});
+
 it("points the up arrow at older messages", async () => {
   const phone = new Phone(["the desk ticket", "the desk again"], 2);
   await phone.chooseFindInTheMenu();
