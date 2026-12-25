@@ -12,9 +12,10 @@
 //                          it); such a run never counts as proof for a build
 //
 // A tree that already passed is not checked again, and a check of it that is still going is joined.
-// A fork build's own check goes first: it stops these, which start again by themselves after it.
+// When whoever started that one stops it, this starts its own. A fork build's own check goes first:
+// it stops these, which start again by themselves after it.
 // fork-check-ahead.mjs keeps the merge the next build will make checked before anyone asks. Exit
-// codes: 0 passed, 1 failed, 2 the PRs conflict, 3 GitHub could not run it.
+// codes: 0 passed, 1 a test of this tree failed, 2 the PRs conflict, 3 GitHub did not check it.
 //
 // Anything that stops the check from running at all (Actions off, workflow not on main yet, GitHub
 // unreachable, run never appearing, wait too long) returns `fallback` with a reason, and fork-build
@@ -56,6 +57,25 @@ export function gh(args) {
   };
 }
 
+/**
+ * `gh` that waits while the account's hourly request limit is used up. Its reset time is a guess
+ * (GitHub counts more than one limit and reports one), so it asks again until it gets an answer.
+ */
+export function patientGh({ log, runGh = gh, pause = sleep, now = Date.now }) {
+  return async (args) => {
+    for (;;) {
+      const result = await runGh(args);
+      if (result.ok || !/rate limit/i.test(result.err)) return result;
+      const limit = await runGh(["api", "rate_limit", "--jq", ".resources.core"]);
+      const { remaining = 1, reset = 0 } = limit.ok ? JSON.parse(limit.out) : {};
+      const untilReset = remaining === 0 ? reset * 1000 - now() : 0;
+      const waitMs = Math.max(60_000, untilReset + 5_000);
+      log(`GitHub's request limit is used up; asking again in ${Math.ceil(waitMs / 60_000)} min`);
+      await pause(waitMs);
+    }
+  };
+}
+
 function readTimes() {
   try {
     return JSON.parse(readFileSync(TIMES_FILE, "utf8"));
@@ -65,8 +85,8 @@ function readTimes() {
 }
 
 /** The newest runs of the check, or null when GitHub does not answer. */
-function listRuns({ repo, limit, filters = [], runGh = gh, log }) {
-  const result = runGh([
+async function listRuns({ repo, limit, filters = [], runGh = gh, log }) {
+  const result = await runGh([
     "run",
     "list",
     "--repo",
@@ -88,7 +108,7 @@ function listRuns({ repo, limit, filters = [], runGh = gh, log }) {
  * The runs that checked this exact tree (see runsOfTree); none when GitHub does not answer, since
  * running the check is always right.
  */
-export function findTreeRuns({
+export async function findTreeRuns({
   repo,
   tree,
   log,
@@ -97,28 +117,35 @@ export function findTreeRuns({
   now = Date.now(),
 }) {
   const filters = ["--branch", workflowRef, "--event", "workflow_dispatch"];
-  const runs = listRuns({ repo, limit: 200, filters, runGh, log });
+  const runs = await listRuns({ repo, limit: 200, filters, runGh, log });
   return runsOfTree(runs ?? [], tree, now, workflowRef);
 }
 
 /** Stops the checks that can wait, all but `keep`, so a build's check gets the 20 machines. */
-export function makeWay({ repo, keep, log, runGh = gh }) {
-  for (const run of checksByTurn(listRuns({ repo, limit: 40, runGh, log }) ?? []).canWait) {
+export async function makeWay({ repo, keep, log, runGh = gh }) {
+  const runs = await listRuns({ repo, limit: 40, runGh, log });
+  for (const run of checksByTurn(runs ?? []).canWait) {
     if (run.databaseId === keep) continue;
     log(`stopping ${run.displayTitle.split(" tree ")[0]}, so the build's check goes first`);
-    runGh(["run", "cancel", String(run.databaseId), "--repo", repo]);
+    await runGh(["run", "cancel", String(run.databaseId), "--repo", repo]);
   }
 }
 
-/** Waits until no fork build's check is going. Returns whether there was one. */
-async function letBuildPass({ repo, log }) {
+/** Waits until no fork build's check is going. Returns whether one started after `sinceMs`. */
+async function letBuildPass({ repo, log, runGh, pause, sinceMs = 0 }) {
   let waited = false;
+  let refusals = 0;
   for (;;) {
-    const { build } = checksByTurn(listRuns({ repo, limit: 40, log }) ?? []);
-    if (build === null) return waited;
+    const runs = await listRuns({ repo, limit: 40, log, runGh });
+    if (runs === null && (refusals += 1) < 10) {
+      await pause(30_000);
+      continue;
+    }
+    const { build, builds } = checksByTurn(runs ?? []);
+    if (build === null) return builds.some((run) => Date.parse(run.createdAt) >= sinceMs);
     if (!waited) log(`a fork build's check goes first: ${build.url}`);
     waited = true;
-    await sleep(20_000);
+    await pause(60_000);
   }
 }
 
@@ -141,20 +168,20 @@ export async function startGithubCheck({
   force = false,
   first = false,
   workflowRef = "main",
+  runGh = gh,
+  runGit = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }),
+  pause = sleep,
 }) {
-  const tree = spawnSync("git", ["rev-parse", `${sha}^{tree}`], {
-    cwd: root,
-    encoding: "utf8",
-  }).stdout.trim();
+  const tree = runGit(["rev-parse", `${sha}^{tree}`]).stdout.trim();
   if (!force) {
-    const { passed, going } = findTreeRuns({ repo, tree, log, workflowRef });
+    const { passed, going } = await findTreeRuns({ repo, tree, log, workflowRef, runGh });
     if (passed) return { kind: "proven", runUrl: passed.url };
-    if (first) makeWay({ repo, keep: going?.databaseId, log });
+    if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh });
     if (going) {
       log(`these exact files are being checked already: ${going.url}`);
       const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
       // Whoever started it owns its branch and may still want its result.
-      return { kind: "started", handle: { ...joined, cleanup: () => {} } };
+      return { kind: "started", joined: true, handle: { ...joined, cleanup: () => {} } };
     }
   }
 
@@ -167,17 +194,11 @@ export async function startGithubCheck({
     if (handle.runId !== null && !handle.finished) {
       gh(["run", "cancel", String(handle.runId), "--repo", repo]);
     }
-    const git = spawnSync("git", ["push", "--quiet", "origin", "--delete", branch], {
-      cwd: root,
-      encoding: "utf8",
-    });
+    const git = runGit(["push", "--quiet", "origin", "--delete", branch]);
     if (git.status !== 0) log(`could not delete ${branch}: ${git.stderr.trim()}`);
   };
 
-  const push = spawnSync("git", ["push", "--quiet", "origin", `${sha}:refs/heads/${branch}`], {
-    cwd: root,
-    encoding: "utf8",
-  });
+  const push = runGit(["push", "--quiet", "origin", `${sha}:refs/heads/${branch}`]);
   if (push.status !== 0) {
     cleaned = true;
     return {
@@ -188,7 +209,7 @@ export async function startGithubCheck({
   const dispatchedAt = Date.now();
   // The workflow file comes from main (as fork-release-windows.yml does) and checks out `sha`, so a
   // change to the workflow takes effect once it is on main, not on the build that merges it.
-  const dispatch = gh([
+  const dispatch = await runGh([
     "workflow",
     "run",
     GITHUB_CHECK_WORKFLOW,
@@ -211,7 +232,15 @@ export async function startGithubCheck({
   }
   log(`dispatched ${GITHUB_CHECK_WORKFLOW} for ${stamp} on ${branch}`);
 
-  const found = await findCheckRun({ repo, stamp, dispatchedAt, attempts: findAttempts, log });
+  const found = await findCheckRun({
+    repo,
+    stamp,
+    dispatchedAt,
+    attempts: findAttempts,
+    log,
+    runGh,
+    pause,
+  });
   if (found) {
     handle.runId = found.databaseId;
     handle.runUrl = found.url;
@@ -237,10 +266,11 @@ export async function findCheckRun({
   attempts,
   log,
   runGh = gh,
-  waitMs = 2_000,
+  waitMs = 5_000,
+  pause = sleep,
 }) {
-  const list = (extraArgs, limit) => {
-    const result = runGh([
+  const list = async (extraArgs, limit) => {
+    const result = await runGh([
       "run",
       "list",
       "--repo",
@@ -260,13 +290,13 @@ export async function findCheckRun({
   const hasStamp = (run) => run.displayTitle.includes(stamp);
 
   for (let attempt = 0; attempt < attempts; attempt += 1) {
-    await sleep(waitMs);
-    const found = list(["--event", "workflow_dispatch"], 10).find(
+    await pause(waitMs);
+    const found = (await list(["--event", "workflow_dispatch"], 10)).find(
       (run) => hasStamp(run) && Date.parse(run.createdAt) >= dispatchedAt - 60_000,
     );
     if (found) return found;
   }
-  const late = list([], 30).find(hasStamp);
+  const late = (await list([], 30)).find(hasStamp);
   if (late) log(`found the run for ${stamp} only on the last lookup by title`);
   return late ?? null;
 }
@@ -289,8 +319,10 @@ function readResults(dir) {
  * says as much about the machine a file landed on as about the file.
  */
 function saveTimes(results) {
+  const measured = results.flatMap((result) => Object.entries(result.seconds ?? {}));
+  if (measured.length === 0) return;
   const times = readTimes();
-  for (const [file, spent] of results.flatMap((result) => Object.entries(result.seconds ?? {}))) {
+  for (const [file, spent] of measured) {
     times[file] = Math.round(((times[file] ?? spent) + spent) * 5) / 10;
   }
   mkdirSync(path.dirname(TIMES_FILE), { recursive: true });
@@ -298,62 +330,78 @@ function saveTimes(results) {
 }
 
 /**
- * Waits for the run, then reads it. Returns `{ kind: "done", ok, cancelled, report, runUrl }` or
- * `{ kind: "fallback", reason }` when GitHub stopped answering or the run outlived `timeoutMin`
- * (it is cancelled). Always cleans up the branch.
+ * Waits for the run, then reads it. Returns `{ kind: "done", ok, failedTest, cancelled, report,
+ * runUrl }` or `{ kind: "fallback", reason }` when GitHub stopped answering or the run outlived
+ * `timeoutMin` (it is cancelled). Always cleans up the branch.
+ *
+ * One look is one request: the account has 5,000 an hour, and six agents may wait at once.
  */
 export async function waitGithubCheck(
   handle,
-  { features, logDir, head, pollMs = 10_000, timeoutMin = 60, maxPollFailures = 30 },
+  {
+    features,
+    logDir,
+    head,
+    pollMs = 30_000,
+    timeoutMin = 60,
+    maxPollFailures = 10,
+    pause = sleep,
+    runGh = patientGh({ log: handle.log, pause }),
+  },
 ) {
   try {
-    const deadline = Date.now() + timeoutMin * 60_000;
     let failures = 0;
-    let view = null;
-    while (Date.now() < deadline) {
-      const result = gh([
-        "run",
-        "view",
-        String(handle.runId),
-        "--repo",
-        handle.repo,
-        "--json",
-        "status,conclusion,url,jobs",
-      ]);
-      if (result.ok) {
-        failures = 0;
-        view = JSON.parse(result.out);
-        if (view.status === "completed") break;
-        view = null;
-      } else if ((failures += 1) >= maxPollFailures) {
-        return {
-          kind: "fallback",
-          reason: `GitHub stopped answering while the run was going (${result.err.trim().split("\n")[0]})`,
-        };
+    /** Asks until GitHub answers; null after `maxPollFailures` refusals in a row. */
+    const ask = async (args) => {
+      for (;;) {
+        const result = await runGh(args);
+        if (result.ok) {
+          failures = 0;
+          return result.out;
+        }
+        if ((failures += 1) >= maxPollFailures) {
+          handle.log(`GitHub stopped answering: ${result.err.trim().split("\n")[0]}`);
+          return null;
+        }
+        await pause(pollMs);
       }
-      await sleep(pollMs);
+    };
+    const run = String(handle.runId);
+    const status = ["api", `repos/${handle.repo}/actions/runs/${run}`, "--jq", ".status"];
+    let answer = null;
+    // Only the waits between two looks count, not a pause for the request limit.
+    for (let waited = 0; waited <= timeoutMin * 60_000; waited += pollMs) {
+      answer = await ask(status);
+      if (answer === null || answer.trim() === "completed") break;
+      await pause(pollMs);
     }
-    if (view === null) {
+    if (answer !== null && answer.trim() !== "completed") {
       return {
         kind: "fallback",
         reason: `the run did not finish within ${timeoutMin} minutes; it was cancelled`,
       };
     }
+    const fields = ["--json", "status,conclusion,url,jobs"];
+    const read =
+      answer === null ? null : await ask(["run", "view", run, "--repo", handle.repo, ...fields]);
+    if (read === null) {
+      return { kind: "fallback", reason: "GitHub stopped answering while the run was going" };
+    }
+    const view = JSON.parse(read);
     handle.finished = true;
-    const downloadDir = path.join(logDir, "github-check");
-    mkdirSync(downloadDir, { recursive: true });
-    const download = gh([
-      "run",
-      "download",
-      String(handle.runId),
-      "--repo",
-      handle.repo,
-      "--dir",
-      downloadDir,
-      "--pattern",
-      "results-*",
-    ]);
-    if (!download.ok) handle.log(`could not download the results: ${download.err.trim()}`);
+    const cancelled = view.conclusion === "cancelled";
+    let downloadDir;
+    // A stopped run may have no results at all, and nobody reads them.
+    for (let attempt = 1; attempt <= (cancelled ? 1 : 5); attempt += 1) {
+      if (attempt > 1) await pause(pollMs);
+      // Its own folder each time: gh stops at a file it already has.
+      downloadDir = path.join(logDir, "github-check", String(attempt));
+      mkdirSync(downloadDir, { recursive: true });
+      const target = ["--dir", downloadDir, "--pattern", "results-*"];
+      const download = await runGh(["run", "download", run, "--repo", handle.repo, ...target]);
+      if (download.ok) break;
+      handle.log(`could not download the results: ${download.err.trim()}`);
+    }
     const jobs = view.jobs.map((job) => ({
       name: job.name,
       conclusion: job.conclusion,
@@ -368,7 +416,6 @@ export async function waitGithubCheck(
       results,
       features,
     });
-    const cancelled = view.conclusion === "cancelled";
     return { kind: "done", ...outcome, cancelled, runUrl: view.url ?? handle.runUrl };
   } finally {
     handle.cleanup();
@@ -435,6 +482,79 @@ export function planNextBuild({ root, base, upstream, prs }) {
   return { sha, included, left };
 }
 
+/**
+ * Checks one commit on GitHub until there is an answer about its own files. Returns `{ code, output
+ * }`: 0 passed, 1 a test failed, 3 not checked. A run that was stopped, or that broke before its
+ * tests ended, says nothing about the files, so it is never a failure.
+ */
+export async function checkCommit({
+  repo,
+  prs,
+  features,
+  head,
+  log,
+  newLogDir,
+  onStart = () => {},
+  runGh = gh,
+  pause = sleep,
+  now = Date.now,
+  ...start
+}) {
+  const github = patientGh({ log, runGh, pause, now });
+  const turn = { repo, log, runGh: github, pause };
+  await letBuildPass(turn);
+  for (;;) {
+    const startedMs = now();
+    const time = new Date(startedMs)
+      .toISOString()
+      .replace(/[:.]/g, "")
+      .replace(/\d{3}Z$/, "Z");
+    const started = await startGithubCheck({
+      ...start,
+      ...turn,
+      stamp: `yield-pr-${prs.join("-")}-${time}`,
+    });
+    if (started.kind === "proven") {
+      return { code: 0, output: `PASS: these exact files already passed in ${started.runUrl}\n` };
+    }
+    if (started.kind === "fallback") {
+      return { code: 3, output: `Not checked: ${started.reason}\n` };
+    }
+    onStart(started.handle);
+    const result = await waitGithubCheck(started.handle, {
+      features,
+      logDir: newLogDir(),
+      head,
+      runGh: github,
+      pause,
+    });
+    if (result.kind === "fallback") return { code: 3, output: `Not checked: ${result.reason}\n` };
+    if (!result.cancelled) {
+      if (result.ok) return { code: 0, output: result.report };
+      if (result.failedTest) return { code: 1, output: result.report };
+      return {
+        code: 3,
+        output: `Not checked: the run broke, no test failed.\n${result.report}`,
+      };
+    }
+    if (started.joined) {
+      log(`${result.runUrl} was stopped by whoever started it; starting our own`);
+      await letBuildPass(turn);
+      continue;
+    }
+    // The build that stopped this check starts its own a few seconds later. It can be over by now,
+    // when this one had to wait for the request limit.
+    await pause(30_000);
+    if (!(await letBuildPass({ ...turn, sinceMs: startedMs }))) {
+      return {
+        code: 3,
+        output: `Not checked: the run was stopped, by somebody or by its time limit.\n${result.report}`,
+      };
+    }
+    log("starting again");
+  }
+}
+
 async function main() {
   const { values: args } = parseArgs({
     options: {
@@ -453,12 +573,14 @@ async function main() {
     return result.stdout.trim();
   };
 
-  const prs = args.pr.map((pr) => {
-    const view = gh(["pr", "view", pr, "--repo", repo, "--json", "title,headRefOid"]);
+  const askGh = patientGh({ log });
+  const prs = [];
+  for (const pr of args.pr) {
+    const view = await askGh(["pr", "view", pr, "--repo", repo, "--json", "title,headRefOid"]);
     if (!view.ok) throw new Error(`gh pr view ${pr}: ${view.err.trim()}`);
     const { title, headRefOid } = JSON.parse(view.out);
-    return { pr, title, head: headRefOid };
-  });
+    prs.push({ pr, title, head: headRefOid });
+  }
   git("fetch", "--quiet", "origin", "main", ...prs.map(({ pr }) => `refs/pull/${pr}/head`));
   const merged = practiceMerge({ root, base: git("rev-parse", "origin/main"), prs });
   if (merged.conflict !== undefined) {
@@ -466,49 +588,26 @@ async function main() {
     return 2;
   }
 
-  const tempDir = () => mkdtempSync(path.join(os.tmpdir(), "fork-check-github-"));
-  const features = featuresOf({ root, sha: merged.sha, dir: tempDir() });
-  const head = git("log", "-1", "--format=%h %s", merged.sha);
+  const newLogDir = () => mkdtempSync(path.join(os.tmpdir(), "fork-check-github-"));
   let cleanup = () => {};
   process.on("exit", () => cleanup());
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
 
-  let result;
-  await letBuildPass({ repo, log });
-  for (;;) {
-    const time = new Date()
-      .toISOString()
-      .replace(/[:.]/g, "")
-      .replace(/\d{3}Z$/, "Z");
-    const started = await startGithubCheck({
-      root,
-      repo,
-      sha: merged.sha,
-      stamp: `yield-pr-${args.pr.join("-")}-${time}`,
-      log,
-      force: args.force,
-      workflowRef: args["workflow-ref"],
-    });
-    if (started.kind === "proven") {
-      process.stdout.write(`PASS: these exact files already passed in ${started.runUrl}\n`);
-      return 0;
-    }
-    result = started;
-    if (started.kind !== "started") break;
-    cleanup = started.handle.cleanup;
-    result = await waitGithubCheck(started.handle, { features, logDir: tempDir(), head });
-    if (!result.cancelled) break;
-    // The build that stopped this check starts its own a few seconds later.
-    await sleep(30_000);
-    if (!(await letBuildPass({ repo, log }))) break;
-    log("starting again");
-  }
-  if (result.kind === "fallback") {
-    process.stdout.write(`Not checked: ${result.reason}\n`);
-    return 3;
-  }
-  process.stdout.write(result.report);
-  return result.ok ? 0 : 1;
+  const { code, output } = await checkCommit({
+    root,
+    repo,
+    sha: merged.sha,
+    prs: args.pr,
+    features: featuresOf({ root, sha: merged.sha, dir: newLogDir() }),
+    head: git("log", "-1", "--format=%h %s", merged.sha),
+    log,
+    newLogDir,
+    onStart: (handle) => (cleanup = handle.cleanup),
+    force: args.force,
+    workflowRef: args["workflow-ref"],
+  });
+  process.stdout.write(output);
+  return code;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
