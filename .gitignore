@@ -91,6 +91,9 @@ packages/protocol/codegen/generated/
 packages/highlight/src/generated/
 
 /artifacts
+
+# Scratch folder of scripts/postinstall-patches.mjs; a cut-off install leaves one.
+.tmp/
 packages/desktop/.cache/
 packages/desktop/src-tauri/resources/managed-runtime/
 app.json
