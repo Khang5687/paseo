@@ -4,13 +4,20 @@ import type { TFunction } from "i18next";
  * sides, and the band of the fullscreen button. */
 const BESIDE_HINT = 2 * (16 + 1 + 16) + 36;
 
-/** A Chinese, Japanese or Korean letter is as wide as the text is high, any other about half. */
-const WIDE_LETTER = /[\u1100-\u11ff\u2e80-\ud7af\uff00-\uffef]/;
+/** An @, and a Chinese, Japanese or Korean letter, is as wide as the text is high. */
+const WIDE_LETTER = /[@\u1100-\u11ff\u2e80-\ud7af\uff00-\uffef]/;
+const CYRILLIC_LETTER = /[\u0400-\u04ff]/;
+
+/** The usual width of a letter, as a part of the text's height. */
+function letterWidth(letter: string): number {
+  if (WIDE_LETTER.test(letter)) return 1;
+  return CYRILLIC_LETTER.test(letter) ? 0.58 : 0.51;
+}
 
 function estimateWidth(text: string, fontSize: number): number {
-  let letters = 0;
-  for (const letter of text) letters += WIDE_LETTER.test(letter) ? 1 : 0.55;
-  return letters * fontSize;
+  let width = 0;
+  for (const letter of text) width += letterWidth(letter) * fontSize;
+  return width;
 }
 
 /**

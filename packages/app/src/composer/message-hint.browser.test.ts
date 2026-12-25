@@ -1,5 +1,5 @@
 import { assert as assertProperty, constantFrom, double, integer, property } from "fast-check";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { LANGUAGE_OPTIONS } from "@/i18n/locales";
 import { phoneMessageHint } from "./message-hint";
@@ -10,7 +10,10 @@ const LANGUAGES = LANGUAGE_OPTIONS.map(({ value }) => value).filter((value) => v
 const ROOM_AT_360 = 258;
 
 const line = document.createElement("span");
-line.style.cssText = "position: absolute; white-space: nowrap; font-family: sans-serif";
+// Arial's letters are about as wide as those of a phone's own font, and a phone does not round
+// their width to whole pixels.
+line.style.cssText =
+  "position: absolute; white-space: nowrap; font-family: Arial, sans-serif; text-rendering: geometricPrecision";
 
 function drawnWidth(text: string, fontSize: number): number {
   document.body.append(line);
@@ -18,6 +21,11 @@ function drawnWidth(text: string, fontSize: number): number {
   line.textContent = text;
   return line.getBoundingClientRect().width;
 }
+
+// Fixed translators do not select a language, so request their resources first.
+beforeAll(async () => {
+  await i18n.loadLanguages(LANGUAGES);
+});
 
 afterEach(() => line.remove());
 
@@ -36,9 +44,12 @@ it("rule: the hint of the empty message box is never cut, on any phone, text siz
   );
 });
 
+// What an Android phone showed whole, and what it cut.
 it("keeps the whole hint where it fits, and shortens it on a small phone with large text", () => {
   const t = i18n.getFixedT("en");
   expect(phoneMessageHint(t, 360, 16)).toBe("Message, @files, /commands");
   expect(phoneMessageHint(t, 412, 16 * 1.3)).toBe("Message, @files, /commands");
   expect(phoneMessageHint(t, 360, 16 * 1.3)).toBe("Message, @ or /");
+  expect(phoneMessageHint(i18n.getFixedT("fr"), 360, 16)).toBe("Message, @fichiers, /commandes");
+  expect(phoneMessageHint(i18n.getFixedT("ja"), 360, 16)).toBe("メッセージ、@、/");
 });
