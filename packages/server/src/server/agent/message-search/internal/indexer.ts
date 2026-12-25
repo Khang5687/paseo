@@ -102,10 +102,10 @@ export class MessageIndexer {
   }
 
   /**
-   * The rendered blocks of one of an agent's replies, from the timeline. The index joins them, so
-   * it cannot tell a line break inside a block from the end of one.
+   * Where the indexed text of one of an agent's replies joins two blocks, in order. The index does
+   * not say which of its line breaks those are, so the reply is read and parsed again.
    */
-  readBlocks(agentId: string, seqStart: number): string[] {
+  readBlockBreaks(agentId: string, seqStart: number): number[] {
     const message = this.timeline.read((sql) => {
       const head = readTimelineMessageHead(sql, agentId);
       return head
@@ -117,7 +117,11 @@ export class MessageIndexer {
           })[0]
         : undefined;
     });
-    return message?.seqStart === seqStart ? searchableBlocks(message.text.replace(/\r/g, "")) : [];
+    if (message?.seqStart !== seqStart) return [];
+    let end = -1;
+    return searchableBlocks(message.text.replace(/\r/g, ""))
+      .slice(0, -1)
+      .map((block) => (end += block.length + 1));
   }
 
   /** True when the head was indexed up to date before the deadline. */

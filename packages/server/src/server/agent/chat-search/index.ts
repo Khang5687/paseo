@@ -30,7 +30,7 @@ export function searchableBlocks(text: string): string[] {
   return renderedTextBlocks(markdown.parse(text, {}));
 }
 
-export function countBlockMatches(blocks: readonly string[], pattern: RegExp): number {
+function countBlockMatches(blocks: readonly string[], pattern: RegExp): number {
   return blocks.reduce((sum, block) => sum + countFindMatches(block, pattern), 0);
 }
 
