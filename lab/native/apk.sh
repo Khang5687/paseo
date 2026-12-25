@@ -5,7 +5,6 @@ sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/share/swift
 df -h / | tail -1
 [[ $LABEL == *own* || $LABEL == *boot* ]] && pairs=$VARIANTS || pairs=${VARIANTS##* }
 mkdir -p /tmp/apk
-[[ $LABEL != *floor* ]] || touch /tmp/apk/floor
 for pair in $pairs; do
 # now-empty has the native code of now.
 [[ ${pair%%=*} != *-* ]] || continue

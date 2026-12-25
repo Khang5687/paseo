@@ -9,7 +9,7 @@ for pair in $VARIANTS; do
   git switch --quiet --detach --force "${pair#*=}"
   NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
   cp /tmp/lab/native/driver.js packages/app/src/speed-driver.js
-  [ ! -f /tmp/apk/floor ] || sed -i 's/const FLOOR = false/const FLOOR = true/' packages/app/src/speed-driver.js
+  [[ $LABEL != *floor* ]] || sed -i 's/const FLOOR = false/const FLOOR = true/' packages/app/src/speed-driver.js
   [[ $name == mark* ]] && node /tmp/lab/native/marks.mjs
   # A build called prof... has React's own timings in it: for finding causes, not for timing the app.
   export PASEO_WATCHDOG_BUILD=0
