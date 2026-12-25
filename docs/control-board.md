@@ -169,6 +169,10 @@ Rules:
   its side Take pick too, so the box has the row), and the card scrolls until the
   whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under the keyboard. On the
   one-page board nothing steps aside: the page ends at the keyboard and scrolls to the card.
+  Every box of the board tells its scroll view that it is typed in (`useAnswerField`, or
+  `CardWithBoxes` around a card of the app's own). Only one part may scroll: a card that scrolls
+  inside itself is squeezed to a strip under a phone on its side, so a box of questions gets
+  `isUncapped`. A page never glides to its top, as the glide wins from the scroll to the box.
   The boxes set `disableFullscreenUI`: Android else covers a phone on its side with a white typing
   page of its own.
 - **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
@@ -606,7 +610,8 @@ on the page record as `screen_board`.
   clicks: `board-keys.browser.test.tsx` (each rule under [Keys and words](#keys-and-words), Next chat
   in its place, the rows and lamps) and `board-typing.browser.test.tsx` (the box typed in is over the
   keyboard). `board-testing.tsx` mounts it; use it for the next rule. `question-card.browser.test.tsx`
-  has the card, `reply-store.test.ts` the kept replies.
+  has the card, `reply-box.browser.test.tsx` the reply box up to SEND, `reply-store.test.ts` the kept
+  replies.
 - The wide board, e2e: `packages/app/e2e/browser/control-board-wide.spec.ts`. At 1180×820 and 820×1180
   six long questions, three commands, a long command that asks for an OK and a reply of 60 lines: each
   key that answers is whole in the window and takes the tap at its middle, with the street off, on and
