@@ -32,6 +32,8 @@ build() {
 build || { sleep 60; build; }
 cp app/build/outputs/apk/release/app-release.apk /tmp/apk/base.apk
 cp /tmp/apk/base.apk "/tmp/apk/base-${pair%%=*}.apk"
+# The short names R8 gave the app's classes, and the real ones.
+cp app/build/outputs/mapping/release/mapping.txt "/tmp/apk/mapping-${pair%%=*}.txt" || true
 # The native libraries with their names still in them, for the native profile.
 mkdir -p /tmp/apk/symbols
 find app/build/intermediates/merged_native_libs -name '*.so' -path '*x86_64*' -exec cp -n {} /tmp/apk/symbols/ \;

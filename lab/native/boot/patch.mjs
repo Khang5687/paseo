@@ -25,7 +25,7 @@ const create = "    super.onCreate()\n";
 const load = "    loadReactNative(this)\n";
 const expo = "    ApplicationLifecycleDispatcher.onApplicationCreate(this)\n";
 edit(app, [
-  [create, mark("app-create") + (isPicture ? "    LastPicture.load(filesDir)\n" : "") + create],
+  [create, mark("app-create") + (isPicture ? "    LastPicture.load(this)\n" : "") + create],
   [
     load,
     load +

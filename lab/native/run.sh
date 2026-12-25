@@ -46,3 +46,4 @@ names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/native/control.mjs packages/app/scripts/lab-control.mjs
 timeout 10000 node packages/app/scripts/lab-control.mjs "$out" "$ROUNDS" $names 2>&1 | tee "$out/control.log"
 adb logcat -d -t 3000 > "$out/logcat.txt"
+for file in /tmp/apk/mapping-*.txt; do gzip -c "$file" > "$out/$(basename "$file").gz"; done

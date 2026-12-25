@@ -79,7 +79,7 @@ const results = [];
 const archivable = chats.slice(100, 180);
 function record(variant, part, sample) {
   results.push({ variant, part, ...sample });
-  const { react, sent, marks, uiFrames, ...rest } = sample;
+  const { react, sent, marks, uiFrames, modtimes, ...rest } = sample;
   console.log(
     variant,
     part,
@@ -476,11 +476,22 @@ async function session(variant, count) {
   if (/warm|claim/.test(process.env.LABEL) && variant.endsWith("-empty")) {
     shell(`pm uninstall ${APP} || true`);
     adb("install", "-g", `/tmp/apk/${variant}.apk`);
+    if (process.env.LABEL.includes("methods")) {
+      await methodTraces(variant, APP);
+      shell(`pm uninstall ${APP} || true`);
+      adb("install", "/tmp/apk/expo.apk");
+      await methodTraces("expo", "lab.expo");
+      shell("pm uninstall lab.expo || true");
+      return;
+    }
     return plainStarts(variant, APP);
   }
   // Off first: a lower version number does not install over a higher one, and two apps must not share saved data.
   shell(`pm uninstall ${APP} || true`);
+  const installStart = performance.now();
   adb("install", "-g", `/tmp/apk/${variant}.apk`);
+  if (process.env.LABEL.includes("ahead"))
+    compiledState(variant, APP, performance.now() - installStart);
   shell(`pm clear ${APP}`);
   shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS || true`);
   await launch();
@@ -492,6 +503,13 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
 
+  if (process.env.LABEL.includes("methods")) {
+    for (let time = 0; time < 4; time += 1)
+      await attempt(variant, "boot", async () => record(variant, "boot", await bootOnce(null)));
+    if (!variant.includes("-")) await methodTraces(variant, APP);
+    return;
+  }
+  if (process.env.LABEL.includes("ahead")) return aheadSession(variant);
   if (process.env.LABEL.includes("warm")) return warmSession(variant);
   if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.LABEL))
     return bootSession(variant);
@@ -1604,6 +1622,8 @@ async function bootOnce(film, onChat = () => {}) {
   }
   return {
     steps,
+    modtimes: seen.modtimes,
+    native: seen.native,
     cpu: Object.fromEntries(Object.entries(threads()).filter(([, ms]) => ms >= 30)),
     load: before,
   };
@@ -1638,6 +1658,7 @@ async function pushed(variant, mode, film) {
   await sleep(2000);
   adb("reverse", "tcp:6900", "tcp:6900");
   adb("reverse", "tcp:6812", "tcp:6812");
+  const cold = new Promise((resolve) => (onCold = (_, detail) => resolve(detail)));
   shell(`logcat -c; am broadcast -f 0x20 -n ${APP}/.LabWake --es mode ${mode}`);
   await sleep(14_000);
   const spent = threads();
@@ -1655,7 +1676,19 @@ async function pushed(variant, mode, film) {
   }
   shell(`am start -n ${APP}/.MainActivity`);
   await sleep(9000);
+  const seen = await Promise.race([cold, sleep(1000)]);
   const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+  // Our own marks, from the tap: below 0 it was done before there was a window.
+  if (seen) {
+    const js = seen.loadedAtEpoch - zero;
+    Object.assign(steps, {
+      js,
+      firstCommit: js + seen.firstCommit,
+      message: js + seen.message,
+      uncovered: js + seen.committed,
+      drawn: js + seen.sinceLoad,
+    });
+  }
   if (film) {
     await ended;
     adb("pull", "/sdcard/push.mp4", film);
@@ -1671,7 +1704,55 @@ async function pushed(variant, mode, film) {
     cpu: Object.fromEntries(Object.entries(spent).filter(([, ms]) => ms >= 30)),
   });
 }
+/** Where the time of a start goes in Android's own words: what every thread of the app is in, once a millisecond. */
+async function methodTraces(variant, app) {
+  shell(`cmd package compile -m verify -f ${app}`);
+  for (let time = 0; time < 4; time += 1) {
+    const file = `/data/local/tmp/${variant}-${time}.trace`;
+    shell(`input keyevent HOME; am force-stop ${app}`);
+    await sleep(2000);
+    shell(`logcat -c; am start --start-profiler ${file} --sampling 1000 -n ${app}/.MainActivity`);
+    await sleep(7000);
+    shell(`am profile stop ${app}`);
+    await sleep(3000);
+    adb("pull", file, `${out}/${variant}-${time}.trace`);
+    record(variant, "methods", { steps: startSteps(`${app}/.MainActivity`).steps });
+  }
+}
+/** What Android compiled at the install, how long the install took and how big the result is. */
+function compiledState(variant, app, ms) {
+  const info = shell(`dumpsys package dexopt | grep -A 12 "\\[${app}\\]"`);
+  const size = shell(`du -ak $(dirname $(pm path ${app} | head -1 | cut -d: -f2)) | tail -40`);
+  console.log(variant, "installed in", Math.round(ms), info, size);
+  writeFileSync(`${out}/${variant}-dexopt.txt`, `${Math.round(ms)} ms\n${info}\n${size}`);
+}
+/** One phase of starts after a fresh install, the same after Android's own work of one night. */
+async function aheadSession(variant) {
+  const starts = async (part) => {
+    for (let time = 0; time < 5; time += 1)
+      await attempt(variant, part, async () => record(variant, part, await bootOnce(null)));
+  };
+  await starts("boot");
+  await attempt(variant, "night", async () => {
+    console.log(shell("cmd package bg-dexopt-job 2>&1 || true").slice(-300));
+    compiledState(`${variant}-night`, APP, 0);
+  });
+  await starts("boot-night");
+}
 async function warmSession(variant) {
+  if (process.env.LABEL.includes("push")) {
+    for (let time = 0; time < 4; time += 1)
+      await attempt(variant, "boot", async () => record(variant, "boot", await bootOnce(null)));
+    for (const mode of ["load", "build"]) {
+      for (let time = 0; time < 4; time += 1)
+        await attempt(variant, `push-${mode}`, () => pushed(variant, mode, null));
+      for (let time = 0; time < 2; time += 1)
+        await attempt(variant, `push-${mode}`, () =>
+          pushed(variant, mode, `${out}/${variant}-push-${mode}-${Date.now()}.mp4`),
+        );
+    }
+    return;
+  }
   const starts = async (part, count) => {
     for (let time = 0; time < count; time += 1)
       await attempt(variant, part, async () => {
@@ -1902,6 +1983,10 @@ async function bootSession(variant) {
   if (!variant.startsWith("pic") && !(process.env.LABEL.includes("final") && variant === "now"))
     return;
   if (variant.startsWith("pic")) {
+    // Other colours than on the picture: then it must not show.
+    shell("cmd uimode night yes");
+    await run("boot-other-colours", 1);
+    shell("cmd uimode night no");
     shell(`cp ${FILES}/last.jpg /data/local/tmp/last.jpg; chmod 644 /data/local/tmp/last.jpg`);
     adb("pull", "/data/local/tmp/last.jpg", `${out}/last.jpg`);
   }

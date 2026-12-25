@@ -1,6 +1,7 @@
 
 
 import android.app.Activity
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.os.Handler
@@ -18,9 +19,20 @@ import java.util.concurrent.FutureTask
 object LastPicture {
   private var loaded: FutureTask<Bitmap?>? = null
 
+  /** What the picture depends on besides the chat: another value, and it is not shown. */
+  private fun look(context: Context): String {
+    val now = context.resources.configuration
+    return "${now.screenWidthDp} ${now.screenHeightDp} ${now.densityDpi} ${now.fontScale} ${now.uiMode} ${now.locales}"
+  }
+
   /** Reads the picture on its own thread while the rest of the app loads. */
-  fun load(filesDir: File) {
-    loaded = FutureTask(Callable { BitmapFactory.decodeFile(File(filesDir, "last.jpg").path) })
+  fun load(context: Context) {
+    val filesDir = context.filesDir
+    loaded = FutureTask(Callable {
+      val saved = File(filesDir, "last.look")
+      if (!saved.exists() || saved.readText() != look(context)) null
+      else BitmapFactory.decodeFile(File(filesDir, "last.jpg").path)
+    })
     Thread(loaded).start()
   }
 
@@ -38,27 +50,30 @@ object LastPicture {
     cover.isClickable = true
     decor.addView(cover, ViewGroup.LayoutParams(-1, -1))
     cover.viewTreeObserver.registerFrameCommitCallback { Log.i("SPEEDMARK", "picture-drawn") }
-    // The lab says when the chat is ready, by making this file.
-    val off = File(activity.filesDir, "picture-off")
-    off.delete()
     val main = Handler(Looper.getMainLooper())
     val look = object : Runnable {
       override fun run() {
-        if (off.exists()) {
+        if (isLaunchDone(page)) {
           Log.i("SPEEDMARK", "picture-off")
           page.visibility = View.VISIBLE
           page.viewTreeObserver.registerFrameCommitCallback {
             Log.i("SPEEDMARK", "chat-drawn")
-            main.post {
-              cover.animate().alpha(0f).setDuration(120).withEndAction { decor.removeView(cover) }.start()
-            }
+            main.post { decor.removeView(cover) }
           }
         } else {
-          main.postDelayed(this, 50)
+          main.postDelayed(this, 8)
         }
       }
     }
-    main.postDelayed(look, 50)
+    main.postDelayed(look, 8)
+  }
+
+  /** The app puts this view on its first screen once nothing covers the chat any more. */
+  private fun isLaunchDone(view: View): Boolean {
+    if (view.getTag(com.facebook.react.R.id.react_test_id) == "launch-done") return true
+    if (view !is ViewGroup) return false
+    for (index in view.childCount - 1 downTo 0) if (isLaunchDone(view.getChildAt(index))) return true
+    return false
   }
 
   fun save(activity: Activity) {
@@ -75,6 +90,7 @@ object LastPicture {
             val temp = File(activity.filesDir, "last.tmp")
             temp.outputStream().use { picture.compress(Bitmap.CompressFormat.JPEG, 90, it) }
             temp.renameTo(File(activity.filesDir, "last.jpg"))
+            File(activity.filesDir, "last.look").writeText(look(activity))
             Log.i("SPEEDMARK", "picture-saved")
           }.start()
         }

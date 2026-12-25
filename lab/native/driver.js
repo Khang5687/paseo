@@ -737,6 +737,8 @@ function connect() {
             moduleDone: moduleDone - loaded,
             firstCommit: firstCommitAt - loaded,
             loadedAtEpoch,
+            modtimes: global.__modtimes,
+            native: [loaded, global.nativePerformanceNow?.()],
           },
         }),
       );
