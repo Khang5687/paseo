@@ -377,13 +377,14 @@ function BoardContent(): ReactElement {
 
   const scrollRef = useRef<ScrollView>(null);
   // A new view in the big area starts at its top, and so does another chat he picked: on the phone
-  // the big area is the page's top, out of sight from the Next up row he tapped.
+  // the big area is the page's top, out of sight from the Next up row he tapped. It jumps there: a
+  // glide that is still on its way takes the page from the box he types in.
   const focusKey = useBoardPlace((state) => state.focusKey);
   const shown = useRef({ view, focusKey });
   useEffect(() => {
     if (shown.current.view === view && shown.current.focusKey === focusKey) return;
     shown.current = { view, focusKey };
-    scrollRef.current?.scrollTo({ y: 0, animated: true });
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [focusKey, view]);
 
   const [headBottom, setHeadBottom] = useState<number | null>(null);

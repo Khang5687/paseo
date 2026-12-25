@@ -329,7 +329,7 @@ export function openBeside(chat: TestChat): void {
   setQuestionUp(true);
 }
 
-const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+export const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /** Waits until a part of the board has not moved for a few frames, and says where it is. */
 export async function settledRect(part: Element): Promise<DOMRect> {

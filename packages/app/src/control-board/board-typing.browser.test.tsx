@@ -16,6 +16,7 @@ import {
   clearBoard,
   isBare,
   mountBoard,
+  nextFrame,
   openBeside,
   settledRect,
   showChats,
@@ -275,5 +276,38 @@ it("shows the reply box over the keyboard on a phone", async () => {
   // The words over the box come in, and push it down.
   showChats(finished("Done. ".repeat(60)));
   await vi.waitFor(() => expect(row.textContent).toContain("Done. Done."));
+  await expectOverKeyboard(box, 336);
+});
+
+it("shows the reply box over the keyboard when he opens READY far down the page and types at once", async () => {
+  clearBoard();
+  board.setKeyboard(0);
+  await board.resize({ width: 390, height: 844 });
+  const finished = ["one", "two", "three", "four"].map(
+    (id): TestChat => ({ id, title: id, state: "ready", said: LONG }),
+  );
+  showChats([QUESTION, ...finished]);
+  const readyKey = await vi.waitFor(() => {
+    const key = document.querySelector<HTMLElement>("[data-testid='board-count-ready']");
+    if (!key) throw new Error("No READY key");
+    return key;
+  });
+  await settledRect(readyKey);
+  readyKey.scrollIntoView({ block: "end" });
+  await settledRect(readyKey);
+  for (const { id } of finished) setReplying(`${BOARD_HOST}:${id}`, true);
+
+  readyKey.click();
+  const box = await vi.waitFor(() => {
+    const found = document.querySelector<HTMLElement>("[data-testid='board-ready-reply-text-one']");
+    if (!found) throw new Error("No reply box");
+    return found;
+  });
+  // The page is at its top at once: a glide still on its way would take it from the box.
+  for (let frame = 0; frame < 4; frame += 1) await nextFrame();
+  const { top } = box.getBoundingClientRect();
+  expect((await settledRect(box)).top).toBe(top);
+
+  typeIn(box, 336);
   await expectOverKeyboard(box, 336);
 });
