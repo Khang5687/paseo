@@ -1656,6 +1656,8 @@ export interface WaitForFinishResult {
 }
 
 interface Waiter<T> {
+  /** Starts the deadline of a request with pictures again. */
+  pieceArrived?: () => void;
   predicate: (msg: SessionOutboundMessage) => T | null;
   resolve(value: T): void;
   reject(error: Error): void;
@@ -1671,6 +1673,8 @@ interface WaitHandle<T> {
 
 interface WaitOptions {
   skipQueue?: boolean;
+  /** Time left at least after each piece of the request that arrives. */
+  msAfterPiece?: number;
   requestId?: string;
   signal?: AbortSignal;
   requestType?: SessionInboundMessage["type"];
@@ -1862,17 +1866,17 @@ const FOREGROUND_STALE_CONNECT_MS = 3_000;
 const DEFAULT_SESSION_RPC_TIMEOUT_MS = 60_000;
 // Allow the daemon's 120-second run-start wait to finish and return its result.
 const SEND_AGENT_MESSAGE_TIMEOUT_MS = 150_000;
-// The answer to a message with pictures cannot arrive before its last byte does, which takes
-// minutes on a slow link. Such sends get their base deadline plus the time their bytes need at
-// 1 Mbit/s (125 bytes per ms); a dead link is still caught by the liveness check.
+// The answer to a request with pictures cannot arrive before its last byte does, which takes
+// minutes on a slow link. Its deadline starts again with every piece that arrives, and allows for
+// 1 Mbit/s (125 bytes per ms) where nothing reports the pieces: a phone's socket on an old daemon.
+// A dead link is still caught by the liveness check.
 const SLOW_LINK_BYTES_PER_MS = 125;
 
-function sendDeadlineMs(
-  images: ReadonlyArray<{ data: string }> | undefined,
-  baseMs = DEFAULT_SESSION_RPC_TIMEOUT_MS,
-): number {
-  const bytes = images?.reduce((sum, image) => sum + image.data.length, 0) ?? 0;
-  return baseMs + Math.ceil(bytes / SLOW_LINK_BYTES_PER_MS);
+function pictureBytes(message: SessionInboundMessage): number {
+  let images: ReadonlyArray<{ data: string }> | undefined;
+  if (message.type === "workspace.create.request") images = message.agent?.images;
+  else if ("images" in message) images = message.images;
+  return images?.reduce((sum, image) => sum + image.data.length, 0) ?? 0;
 }
 
 // The daemon allows 90s per provider; retain its result through the delivery margin.
@@ -2540,6 +2544,7 @@ export class DaemonClientCore {
         onProtocolError: () => transport.close(4003, "Invalid frame transport"),
         deliver: (frame) => this.handleTransportMessage(frame),
         onActivity: () => this.recordTransportActivity(),
+        onPieceArrived: () => this.extendPictureDeadlines(),
       });
       this.armHandshakeTimeout(attempt);
       this.transportCleanup = [
@@ -2795,8 +2800,21 @@ export class DaemonClientCore {
   private subscribeSendProgress(transport: DaemonTransport): () => void {
     if (!transport.onSendProgress) return () => {};
     return transport.onSendProgress(() => {
-      if (this.transport === transport) this.recordTransportActivity();
+      if (this.transport !== transport) return;
+      this.recordTransportActivity();
+      this.extendPictureDeadlines();
     });
+  }
+
+  private extendPictureDeadlines(): void {
+    for (const waiter of this.waiters) waiter.pieceArrived?.();
+  }
+
+  private uploads = 0;
+
+  /** A file or pictures are on their way. Closing this connection now would lose them. */
+  get isUploading(): boolean {
+    return this.uploads > 0;
   }
 
   requireConnectedHosts(): void {
@@ -3329,7 +3347,10 @@ export class DaemonClientCore {
       throw this.toRequestAbortError(params.signal);
     }
     const wire = this.owned.prepareRequest(params.message);
-    const timeout = params.timeout ?? DEFAULT_SESSION_RPC_TIMEOUT_MS;
+    const baseTimeout = params.timeout ?? DEFAULT_SESSION_RPC_TIMEOUT_MS;
+    const pictures = pictureBytes(params.message);
+    const timeout =
+      baseTimeout > 0 ? baseTimeout + Math.ceil(pictures / SLOW_LINK_BYTES_PER_MS) : baseTimeout;
     const { promise, cancel } = this.waitForWithCancel<RpcWaitResult<T>>(
       (msg) => {
         if (msg.type === "rpc_error" && msg.payload.requestId === params.requestId) {
@@ -3351,7 +3372,12 @@ export class DaemonClientCore {
         return { kind: "ok", value };
       },
       timeout,
-      { ...params.options, requestId: params.requestId, requestType: params.message.type },
+      {
+        ...params.options,
+        requestId: params.requestId,
+        requestType: params.message.type,
+        ...(pictures > 0 && baseTimeout > 0 ? { msAfterPiece: baseTimeout } : {}),
+      },
     );
 
     const onAbort = () => {
@@ -3361,6 +3387,7 @@ export class DaemonClientCore {
 
     // The response deadline still applies while the transport waits for drain.
     void promise.catch(() => undefined);
+    if (pictures > 0) this.uploads += 1;
     try {
       const sent = params.transmit
         ? params.transmit()
@@ -3373,6 +3400,7 @@ export class DaemonClientCore {
       cancel(err);
       throw err;
     } finally {
+      if (pictures > 0) this.uploads -= 1;
       params.signal?.removeEventListener("abort", onAbort);
       await wire.finish();
     }
@@ -5449,7 +5477,6 @@ export class DaemonClientCore {
       requestId,
       message,
       options: { skipQueue: true },
-      timeout: sendDeadlineMs(options.images),
       select: (msg) => {
         if (msg.type !== "status") {
           return null;
@@ -6712,7 +6739,7 @@ export class DaemonClientCore {
       requestId,
       message,
       options: { skipQueue: true },
-      timeout: sendDeadlineMs(options.images, SEND_AGENT_MESSAGE_TIMEOUT_MS),
+      timeout: SEND_AGENT_MESSAGE_TIMEOUT_MS,
       select: (msg) => {
         if (msg.type !== "send_agent_message_response") {
           return null;
@@ -8646,6 +8673,15 @@ export class DaemonClientCore {
   }
 
   async uploadFile(input: FileUploadInput): Promise<FileUploadResult> {
+    this.uploads += 1;
+    try {
+      return await this.sendFile(input);
+    } finally {
+      this.uploads -= 1;
+    }
+  }
+
+  private async sendFile(input: FileUploadInput): Promise<FileUploadResult> {
     const chunkSize = input.chunkSize ?? 128 * 1024;
     if (!Number.isInteger(chunkSize) || chunkSize <= 0) {
       throw new Error("Invalid chunkSize: expected a positive integer.");
@@ -12336,35 +12372,43 @@ export class DaemonClientCore {
       };
       rejectFn = wrappedReject;
 
-      const timeoutHandle =
-        timeout > 0
-          ? setTimeout(() => {
-              if (!waiter) {
-                wrappedReject(timeoutError);
-                return;
-              }
-              this.waiters.delete(waiter);
-              // A request already on the socket may have run on the host: its outcome is
-              // unknown, as when the connection drops after it was sent.
-              wrappedReject(
-                waiter.submitted
-                  ? new DaemonConnectionError(timeoutError.message, timeoutError.code, {
-                      serverId: this.destinationServerId,
-                      outcome: "unknown",
-                    })
-                  : timeoutError,
-              );
-            }, timeout)
-          : null;
-
-      waiter = {
+      const expire = () => {
+        if (!waiter) {
+          wrappedReject(timeoutError);
+          return;
+        }
+        this.waiters.delete(waiter);
+        // A request already on the socket may have run on the host: its outcome is
+        // unknown, as when the connection drops after it was sent.
+        wrappedReject(
+          waiter.submitted
+            ? new DaemonConnectionError(timeoutError.message, timeoutError.code, {
+                serverId: this.destinationServerId,
+                outcome: "unknown",
+              })
+            : timeoutError,
+        );
+      };
+      const added: Waiter<T> = {
         predicate,
         resolve: wrappedResolve,
         reject: wrappedReject,
-        timeoutHandle,
+        timeoutHandle: timeout > 0 ? setTimeout(expire, timeout) : null,
         requestId: options?.requestId,
         submitted: false,
       };
+      waiter = added;
+      const msAfterPiece = options?.msAfterPiece;
+      if (msAfterPiece !== undefined) {
+        let endsAt = performance.now() + timeout;
+        added.pieceArrived = () => {
+          const end = performance.now() + msAfterPiece;
+          if (end <= endsAt || !added.timeoutHandle) return;
+          endsAt = end;
+          clearTimeout(added.timeoutHandle);
+          added.timeoutHandle = setTimeout(expire, msAfterPiece);
+        };
+      }
       this.waiters.add(waiter);
       if (options?.signal) {
         abortHandler = () => {

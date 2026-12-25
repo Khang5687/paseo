@@ -117,6 +117,8 @@ export class FrameTransport {
       send: (frame: TransportFrame, waitForDrain: boolean) => void | Promise<void>;
       deliver: (frame: TransportFrame) => void;
       onActivity?: () => void;
+      /** The peer has another piece of a message that is not whole yet. */
+      onPieceArrived?: () => void;
       onFailure?: (error: unknown) => void;
       onProtocolError?: (error: FrameTransportProtocolError) => void;
     },
@@ -597,7 +599,10 @@ export class FrameTransport {
 
   /** Whether the peer sends this kind of note. That it came is all a progress note says. */
   private acceptNote(kind: number): boolean {
-    if (kind === KIND_PROGRESS) return this.enabled;
+    if (kind === KIND_PROGRESS) {
+      if (this.enabled) this.io.onPieceArrived?.();
+      return this.enabled;
+    }
     if (kind !== KIND_RECEIPT || !this.background) return false;
     if (!this.backgroundWindow.confirm()) throw new Error("Unexpected receipt");
     this.resumeBackground();
