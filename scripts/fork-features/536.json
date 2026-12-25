@@ -17,7 +17,9 @@
     "packages/app/src/settings-edits/text-sheet.browser.test.tsx",
     "packages/app/src/spend/model.test.ts",
     "packages/app/src/spend/spend-screen.browser.test.tsx",
-    "packages/app/src/usage-store/usage-store-screen.browser.test.tsx"
+    "packages/app/src/usage-store/usage-store-screen.browser.test.tsx",
+    "packages/app/src/components/settings/saved-text-input.browser.test.tsx",
+    "packages/app/src/spend/spend-warning-settings.browser.test.tsx"
   ],
   "e2e": ["packages/app/e2e/browser/projects-settings.spec.ts"]
 }

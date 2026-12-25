@@ -19,7 +19,7 @@ export function AlertsBlockedNotice() {
   useEffect(() => {
     let current = true;
     const read = async () => {
-      const next = await readAlertPermission();
+      const next = await readAlertPermission().catch((): AlertPermission => "unknown");
       if (current) setPermission(next);
     };
     void read();

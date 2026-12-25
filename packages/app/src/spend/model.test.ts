@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
 import {
   buildSpendView,
+  describeSpendAnswer,
   parseSpendAmount,
   parseSpendWindow,
   spendPeriodStarts,
@@ -98,6 +99,21 @@ describe("buildSpendView", () => {
       ["omen:paseo", 37.1],
     ]);
     expect(week.projects[0]?.chats[0]).toMatchObject({ agentId: "c", archived: true });
+  });
+});
+
+describe("describeSpendAnswer", () => {
+  it("waits while computers still answer, and never calls that not known", () => {
+    const asked = {
+      reports: [],
+      loading: true,
+      awayHosts: [],
+      failedHosts: [],
+      unsupportedHosts: [],
+    };
+    const nothing = buildSpendView([], "today");
+    expect(describeSpendAnswer(asked, nothing)).toBe("loading");
+    expect(describeSpendAnswer({ ...asked, loading: false }, nothing)).toBe("unknown");
   });
 });
 
