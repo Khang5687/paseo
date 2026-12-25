@@ -1,0 +1,1 @@
+[{"name":"types","args":["tsgo","--noEmit"]},{"name":"wide","args":["playwright","test","--project=browser","e2e/browser/control-board-wide.spec.ts"]}]
