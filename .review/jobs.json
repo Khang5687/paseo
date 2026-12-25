@@ -1,0 +1,1 @@
+[{"name":"probe-light","args":["playwright","test","--project=browser","--retries=0","e2e/browser/zz-probe.spec.ts","-g","probe light "]},{"name":"probe-dark","args":["playwright","test","--project=browser","--retries=0","e2e/browser/zz-probe.spec.ts","-g","probe dark "]}]
