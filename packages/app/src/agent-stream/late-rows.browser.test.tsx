@@ -7,28 +7,34 @@ import type { StreamRenderInput, StreamViewportHandle } from "./strategy";
 import { createWebStreamStrategy } from "./strategy-web";
 
 const VIEWPORT_HEIGHT = 400;
-const ROW_HEIGHT = 150;
+let rowHeight = 150;
+/** Long enough that the background draw takes more than a frame. */
+const ROW_COST_MS = 1;
 
-function row(index: number): StreamItem {
+function row(index: number, name = "message"): StreamItem {
   return {
     kind: "user_message",
-    id: `message-${index}`,
+    id: `${name}-${index}`,
     text: `message ${index}`,
     timestamp: new Date(0),
   };
 }
-const rowStyle = { height: ROW_HEIGHT };
-function renderRow(item: StreamItem) {
+function Row({ id }: { id: string }) {
+  const until = performance.now() + ROW_COST_MS;
+  while (performance.now() < until);
+  const style = React.useMemo(() => ({ height: rowHeight }), []);
   return (
-    <div data-drawn="true" style={rowStyle}>
-      {item.id}
+    <div data-drawn="true" style={style}>
+      {id}
     </div>
   );
 }
+const renderRow = (item: StreamItem) => <Row id={item.id} />;
 
 let root: Root;
 let host: HTMLDivElement;
 beforeEach(() => {
+  rowHeight = 150;
   // The background render has to stay in the background, so nothing here runs in act().
   Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", false);
   host = document.createElement("div");
@@ -44,6 +50,11 @@ afterEach(() => {
 
 const viewportRef = React.createRef<StreamViewportHandle>();
 const strategy = createWebStreamStrategy({ isMobileBreakpoint: true });
+// Stable as in the app: with new ones in each render the list goes to its end.
+const handlers = {
+  onNearBottomChange: () => {},
+  onNearHistoryStart: async () => true,
+};
 function render(historyMounted: StreamItem[], revealedHistory: RevealedHistory | null) {
   const input: StreamRenderInput = {
     agentId: "agent",
@@ -60,8 +71,7 @@ function render(historyMounted: StreamItem[], revealedHistory: RevealedHistory |
     viewportRef,
     routeBottomAnchorRequest: null,
     isAuthoritativeHistoryReady: true,
-    onNearBottomChange: () => {},
-    onNearHistoryStart: async () => true,
+    ...handlers,
     isLoadingOlderHistory: false,
     hasOlderHistory: false,
     olderHistoryProgressKey: null,
@@ -138,6 +148,103 @@ it("draws the rows a quick reader scrolls to before they are painted, the rest l
   expect(drawn).toEqual(expect.arrayContaining([20, 21, 22]));
   expect(drawn.length).toBeLessThan(40);
   await vi.waitFor(() => expect(drawnRows()).toHaveLength(60));
+});
+
+/** Points of the screen that late rows hold empty, for each frame as it is painted. */
+function filmHoles(): () => number[] {
+  const holes: number[] = [];
+  const screen = host.getBoundingClientRect();
+  const { port1, port2 } = new MessageChannel();
+  port1.addEventListener("message", () => {
+    const busy = [...host.querySelectorAll('[aria-busy="true"]')];
+    holes.push(
+      busy.reduce((sum, node) => {
+        const box = node.getBoundingClientRect();
+        return (
+          sum + Math.max(0, Math.min(box.bottom, screen.bottom) - Math.max(box.top, screen.top))
+        );
+      }, 0),
+    );
+  });
+  port1.start();
+  let frame = 0;
+  const tick = () => {
+    // A message sent in the frame arrives after its paint.
+    port2.postMessage(null);
+    frame = requestAnimationFrame(tick);
+  };
+  frame = requestAnimationFrame(tick);
+  return () => {
+    cancelAnimationFrame(frame);
+    port1.close();
+    return holes;
+  };
+}
+const long = Array.from({ length: 200 }, (_, index) => row(index));
+const jump: RevealedHistory = { messageId: "message-2", endId: "message-180" };
+/** As find does: the rows are asked for before a frame, and scrolled to in it. */
+async function jumpFarUp() {
+  render(long.slice(180), null);
+  await vi.waitFor(() => expect(drawnRows()).toHaveLength(20));
+  await frames(3);
+  render(long, jump);
+  while (!host.querySelector('[data-history-row-id="message-2"]')) await frames(1);
+  viewportRef.current!.scrollToMessage!("message-2");
+}
+
+it.each([150, 60, 20])("lands on a full screen when the rows are %i high", async (height) => {
+  rowHeight = height;
+  const stop = filmHoles();
+  await jumpFarUp();
+  await frames(10);
+  const holes = stop();
+  expect(holes.length).toBeGreaterThan(5);
+  expect(holes.filter((hole) => hole > 0)).toEqual([]);
+  await vi.waitFor(() => expect(drawnRows()).toHaveLength(200));
+});
+
+it("keeps the screen full when the match is further down than the message's top", async () => {
+  const stop = filmHoles();
+  await jumpFarUp();
+  viewportRef.current!.scrollToMessage!("message-2", {
+    signal: new AbortController().signal,
+    targetTop: () =>
+      host.querySelector('[data-history-row-id="message-12"]')!.getBoundingClientRect().top,
+  });
+  await frames(10);
+  expect(rowTop("message-12")).toBeCloseTo(8, 0);
+  expect(stop().filter((hole) => hole > 0)).toEqual([]);
+});
+
+it("goes to the end and stays there when asked right after the jump", async () => {
+  rowHeight = 60;
+  await jumpFarUp();
+  viewportRef.current!.scrollToBottom("jump-to-bottom");
+  const scroller = host.querySelector<HTMLElement>('[data-testid="agent-chat-scroll"]')!;
+  const gaps: number[] = [];
+  for (let frame = 0; frame < 40; frame += 1) {
+    await frames(1);
+    // Read after the paint, so the frame's own corrections count.
+    await new Promise((resolve) => setTimeout(resolve));
+    gaps.push(Math.round(scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop));
+  }
+  expect(drawnRows()).toHaveLength(200);
+  expect(gaps.filter((gap) => gap > 1)).toEqual([]);
+});
+
+it("draws the rows of a turn that is opened after the jump at once", async () => {
+  await jumpFarUp();
+  await vi.waitFor(() => expect(drawnRows()).toHaveLength(200));
+  await frames(3);
+  const scroller = host.querySelector<HTMLElement>('[data-testid="agent-chat-scroll"]')!;
+  scroller.scrollTop += rowTop("message-20") - 100;
+  await frames(3);
+
+  const first = firstCommitWith("opened-0");
+  const opened = Array.from({ length: 6 }, (_, index) => row(index, "opened"));
+  render([...long.slice(0, 21), ...opened, ...long.slice(21)], jump);
+  expect(await first).toHaveLength(206);
+  expect(rowTop("message-20")).toBeCloseTo(100, 0);
 });
 
 it("draws every row at once when history is paged in", async () => {

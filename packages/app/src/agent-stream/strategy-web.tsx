@@ -26,7 +26,7 @@ import type { Theme } from "@/styles/theme";
 import { WEB_SCROLLBAR_SIZE_PX } from "@/styles/web-scrollbar";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import { estimateStreamItemHeight } from "./web-virtualization";
-import { findLateRows, useLateDraw } from "./late-rows";
+import { drawLateRowsOnScreen, findLateRows, useLateDraw } from "./late-rows";
 import { createReadingAnchor } from "./reading-anchor";
 import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./strategy";
 import { useRevisedHistoryRows } from "./history-row-revision";
@@ -446,7 +446,7 @@ const StreamRowContent = React.memo(function StreamRowContent({
   render,
   lateHeight,
 }: {
-  /** The height a late row holds until it is drawn. */
+  /** Set when the row mounts late: the height it holds until it is drawn. */
   lateHeight?: number;
   revision?: StreamRenderInput["liveHeadRowRevision"];
   item: StreamItem;
@@ -454,8 +454,8 @@ const StreamRowContent = React.memo(function StreamRowContent({
   items: StreamItem[];
   render: StreamRenderInput["renderers"]["renderHistoryVirtualizedRow"];
 }) {
-  const { isDrawn, placeholderRef } = useLateDraw(lateHeight !== undefined);
-  const placeholderStyle = useMemo(() => ({ height: lateHeight }), [lateHeight]);
+  const { isDrawn, height, placeholderRef } = useLateDraw(lateHeight);
+  const placeholderStyle = useMemo(() => ({ height }), [height]);
   // Busy, so chat find waits before it counts here.
   if (!isDrawn) return <div ref={placeholderRef} aria-busy="true" style={placeholderStyle} />;
   return render(item, index, items);
@@ -689,11 +689,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   // The scroll viewport keeps its width when the reading column changes.
   // Track the effective column width for cached measurements and estimates.
   const contentWidth = readContentWidth();
+  // Only the commit that opens the window has late rows, not a turn opened between them later.
+  const committedRevealRef = useRef(revealedHistory);
+  useLayoutEffect(() => {
+    committedRevealRef.current = revealedHistory;
+  }, [revealedHistory]);
   const lateRows = useMemo(
     () =>
       findLateRows({
         rows: segments.historyMounted,
-        revealed: revealedHistory,
+        revealed: committedRevealRef.current === revealedHistory ? null : revealedHistory,
         viewportHeight: scrollContainerRef.current?.clientHeight ?? 0,
         estimateHeight: (item) =>
           estimateStreamItemHeight({ item, contentMaxWidth: readContentWidth() ?? 0 }),
@@ -1001,7 +1006,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition();
   }, [onNearBottomChange, reportReadingPosition]);
 
-  const { isJumpSettling, scrollToMessage } = useScrollToMessage({
+  const { isJumpSettling, stopJumpSettling, scrollToMessage } = useScrollToMessage({
     active: isActive,
     scrollContainerRef,
     rowVirtualizer,
@@ -1223,6 +1228,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [finishInitialFill, revealInitialHistory]);
 
   const handleDomScroll = useCallback(() => {
+    drawLateRowsOnScreen();
     const scrollContainer = scrollContainerRef.current;
     if (!isActiveRef.current || !scrollContainer || !isScrollContainerMeasurable(scrollContainer)) {
       return;
@@ -1631,6 +1637,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     const handle: StreamViewportHandle = {
       focus: () => scrollContainerRef.current?.focus({ preventScroll: true }),
       scrollToBottom: () => {
+        stopJumpSettling();
         setFollowOutput(true);
         cancelPendingStickToBottom();
         forceStickToBottom();
@@ -1670,6 +1677,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     scheduleStickToBottom,
     scrollToMessage,
     setFollowOutput,
+    stopJumpSettling,
     viewportRef,
   ]);
 
