@@ -1,22 +1,28 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  checkCommit,
   findCheckRun,
   findTreeRuns,
   makeWay,
   planNextBuild,
   practiceMerge,
 } from "./fork-check-github.mjs";
+import { runUrl } from "./fork-ready-lib.mjs";
 import {
   array,
   assert as assertProperty,
   asyncProperty,
+  boolean,
+  constant,
   constantFrom,
   integer,
+  option,
+  record,
 } from "./property-tests.mjs";
 
 const stamp = "2026-12-20T162858Z";
@@ -95,19 +101,16 @@ test("no run with the stamp means null, never another build's run", async () => 
   assert.equal(await find(runGh, []), null);
 });
 
-test("when GitHub does not answer, no earlier pass is assumed", () => {
+test("when GitHub does not answer, no earlier pass is assumed", async () => {
   const { runGh } = fakeGh([new Error("HTTP 502: Bad Gateway")]);
   const logs = [];
   const tree = "a".repeat(40);
-  assert.deepEqual(findTreeRuns({ repo: "o/r", tree, log: (line) => logs.push(line), runGh }), {
-    passed: null,
-    going: null,
-    failed: null,
-  });
+  const known = await findTreeRuns({ repo: "o/r", tree, log: (line) => logs.push(line), runGh });
+  assert.deepEqual(known, { passed: null, going: null, failed: null });
   assert.deepEqual(logs, ["could not look for an earlier check: HTTP 502: Bad Gateway"]);
 });
 
-test("a build's check stops only the checks that can wait, and never the one it joins", () => {
+test("a build's check stops only the checks that can wait, and never the one it joins", async (t) => {
   const run = (databaseId, displayTitle, status = "in_progress") => ({
     databaseId,
     displayTitle: `Fork check ${displayTitle}`,
@@ -125,9 +128,13 @@ test("a build's check stops only the checks that can wait, and never the one it 
       { ...run(7, ""), displayTitle: "Lab yield-1" },
     ],
   ]);
-  makeWay({ repo: "o/r", keep: 4, log: () => {}, runGh });
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wayFile = path.join(dir, "way.json");
+  await makeWay({ repo: "o/r", keep: 4, log: () => {}, runGh, wayFile });
   const cancelled = calls.filter((args) => args[1] === "cancel").map((args) => args[2]);
   assert.deepEqual(cancelled, ["1", "2"]);
+  assert.deepEqual(JSON.parse(readFileSync(wayFile, "utf8")), { build: 4, stopped: [1, 2] });
 });
 
 /** A repo with main and one branch per entry of `branches`, each changing files off main. */
@@ -217,6 +224,300 @@ test("the next build takes upstream first, skips what conflicts and what main ha
       [1, 3],
       ["upstream", "#2"],
     ],
+  );
+});
+
+const minute = 60_000;
+const treeUnderTest = "a".repeat(40);
+
+/**
+ * GitHub as a check sees it, on a clock of its own. `fates` says how each run of our files ends, in
+ * the order they start; `ahead` is one the build host started before we came. A `stopped` run of ours
+ * is stopped by a build, unless `byHand`. A build starts a check of its own or, when `joins`, waits
+ * for one that was started ahead; `building` is whether one is going when we come. `refusals` are the minutes at which the
+ * request limit is used up, for `limitMin` minutes; `resetKnown` is whether GitHub says until when.
+ * `hiccups` are the first answers that are a 502, `badDownloads` how many downloads are.
+ */
+function fakeGithub(
+  t,
+  { ahead, fates, byHand, joins, building, refusals, limitMin, resetKnown, hiccups, badDownloads },
+) {
+  const github = { nowMs: Date.now(), requests: 0, runs: [], logs: [] };
+  const startMs = github.nowMs;
+  const left = [...fates];
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wayFile = path.join(dir, "way.json");
+  let buildsAt = Infinity;
+  const add = (title, { fate, minutes, seconds = 0 }, startsInMs = 0) => {
+    const id = github.runs.length + 1;
+    const startedMs = github.nowMs + startsInMs;
+    const url = `https://github.com/o/r/actions/runs/${id}`;
+    const run = {
+      id,
+      title,
+      fate,
+      url,
+      startedMs,
+      endMs: startedMs + minutes * minute + seconds * 1000,
+    };
+    github.runs.push(run);
+    if (fate === "stopped" && title.includes("yield-") && !byHand) {
+      buildsAt = run.endMs;
+      run.endMs = Infinity;
+    }
+    return run;
+  };
+  if (ahead) add(`Fork check ahead-1 tree ${treeUnderTest}`, ahead);
+  /** "Build it": the checks that can wait are stopped, then the build waits for its own. */
+  const build = async () => {
+    const files = `tree ${"b".repeat(40)}`;
+    const half = { fate: "passed", minutes: 30 };
+    const joined = joins ? add(`Fork check ahead-2 ${files}`, half) : null;
+    const runGh = (args) => {
+      if (args[1] === "cancel") github.runs[Number(args[2]) - 1].endMs = github.nowMs;
+      return { ok: true, out: JSON.stringify(listed()), err: "" };
+    };
+    await makeWay({ repo: "o/r", keep: joined?.id, log: () => {}, runGh, wayFile });
+    if (!joined) add(`Fork check 2026-12-25T000000Z ${files}`, half, 20_000);
+  };
+  const pass = async (ms) => {
+    const untilMs = github.nowMs + ms;
+    if (buildsAt <= untilMs) {
+      github.nowMs = Math.max(github.nowMs, buildsAt);
+      buildsAt = Infinity;
+      await build();
+    }
+    github.nowMs = untilMs;
+  };
+  const ended = (run) => github.nowMs >= run.endMs;
+  const status = (run) => (ended(run) ? "completed" : "in_progress");
+  const conclusionOf = { passed: "success", failed: "failure", broke: "failure" };
+  const conclusion = (run) => (ended(run) ? (conclusionOf[run.fate] ?? "cancelled") : "");
+  const listed = () =>
+    github.runs
+      .filter((run) => run.startedMs <= github.nowMs)
+      .map((run) => ({
+        databaseId: run.id,
+        displayTitle: run.title,
+        createdAt: new Date(run.startedMs).toISOString(),
+        event: "workflow_dispatch",
+        headBranch: "main",
+        status: status(run),
+        conclusion: conclusion(run),
+        url: run.url,
+      }))
+      .reverse();
+  const limitEnd = () => {
+    const from = refusals
+      .map((at) => startMs + at * minute)
+      .findLast((atMs) => atMs <= github.nowMs);
+    return from !== undefined && github.nowMs < from + limitMin * minute
+      ? from + limitMin * minute
+      : null;
+  };
+  const answers = {
+    // What each command asks of the API, counted with GH_DEBUG=api on gh 2.45.
+    "run list": [2, () => listed()],
+    "workflow run": [
+      2,
+      (args) => {
+        const value = (name) =>
+          args.find((arg) => arg.startsWith(`${name}=`))?.slice(name.length + 1);
+        const title = `Fork check ${value("build")} tree ${value("tree")}`;
+        add(title, left.shift() ?? { fate: "passed", minutes: 10 });
+        return null;
+      },
+    ],
+    "run view": [
+      3,
+      (_args, run) => ({
+        status: status(run),
+        conclusion: conclusion(run),
+        url: run.url,
+        jobs: [
+          {
+            name: "unit 1/1",
+            conclusion: conclusion(run),
+            url: `${run.url}/job/1`,
+            steps: [
+              { name: "Check out", conclusion: "success" },
+              { name: "Build packages", conclusion: run.fate === "broke" ? "failure" : "success" },
+            ],
+          },
+        ],
+      }),
+    ],
+    "run download": [
+      22,
+      (args, run) => {
+        const unit = path.join(args[args.indexOf("--dir") + 1], "results-unit");
+        if (run.fate === "broke" || run.fate === "stopped") return null;
+        mkdirSync(unit);
+        const good = run.fate === "passed";
+        // A test, the typecheck or the list of features: each is an answer about the files.
+        const results = [
+          { files: { "a.test.ts": good } },
+          { files: { "a.test.ts": true }, static: [{ name: "typecheck", ok: good }] },
+          { files: { "a.test.ts": true }, listErrors: good ? [] : ["#7 has no feature file"] },
+        ];
+        writeFileSync(path.join(unit, "results.json"), JSON.stringify(results[run.id % 3]));
+        return null;
+      },
+    ],
+    "run cancel": [2, () => null],
+  };
+  const waiting = [...hiccups];
+  let downloadsToFail = badDownloads;
+  github.runGh = (args) => {
+    const failed = (err) => ({ ok: false, out: "", err });
+    const answer = (out) => ({ ok: true, out, err: "" });
+    const until = limitEnd();
+    if (args[1] === "rate_limit") {
+      const reset = Math.ceil((until ?? github.nowMs) / 1000);
+      return answer(JSON.stringify({ remaining: resetKnown && until ? 0 : 4661, reset }));
+    }
+    const isApi = args[0] === "api";
+    const [cost, say] = isApi ? [1] : answers[args.slice(0, 2).join(" ")];
+    github.requests += cost;
+    if (until !== null) {
+      return failed("HTTP 403: API rate limit exceeded for user ID 1.");
+    }
+    const lost = args[1] === "download" ? downloadsToFail-- > 0 : waiting.shift();
+    if (args[0] !== "workflow" && lost) {
+      return failed("HTTP 502: Bad Gateway");
+    }
+    if (isApi) {
+      const run = github.runs[Number(args[1].split("/").at(-1)) - 1];
+      return answer(`${status(run)}\n`);
+    }
+    const said = say(args, github.runs[Number(args[2]) - 1]);
+    return answer(said === null ? "" : JSON.stringify(said));
+  };
+  github.check = async () => {
+    if (building) {
+      await build();
+      await pass(30_000);
+    }
+    return checkCommit({
+      root: "/",
+      repo: "o/r",
+      sha: "c".repeat(40),
+      prs: ["7"],
+      features: [{ pr: 7, title: "seven", tests: ["a.test.ts"] }],
+      head: "c main with #7",
+      log: (line) => github.logs.push(line),
+      newLogDir: () => mkdtempSync(path.join(dir, "check-")),
+      runGh: github.runGh,
+      runGit: (args) => ({
+        status: 0,
+        stdout: args[0] === "rev-parse" ? `${treeUnderTest}\n` : "",
+        stderr: "",
+      }),
+      pause: pass,
+      now: () => github.nowMs,
+      wayFile,
+    });
+  };
+  github.minutes = () => (github.nowMs - startMs) / minute;
+  return github;
+}
+
+const runThat = (...fates) =>
+  record({
+    fate: constantFrom(...fates),
+    minutes: integer({ min: 1, max: 40 }),
+    seconds: integer({ min: 0, max: 59 }),
+  });
+const calmGithub = {
+  ahead: null,
+  fates: [],
+  byHand: false,
+  joins: false,
+  building: false,
+  refusals: [],
+  limitMin: 1,
+  resetKnown: true,
+  hiccups: [],
+  badDownloads: 0,
+};
+const anyGithub = (...fates) =>
+  record({
+    ahead: option(runThat("stopped", ...fates)),
+    fates: array(runThat("stopped", ...fates), { maxLength: 4 }),
+    byHand: constant(false),
+    joins: boolean(),
+    building: boolean(),
+    refusals: array(integer({ min: 0, max: 90 }), { maxLength: 2 }).map((at) =>
+      at.toSorted((a, b) => a - b),
+    ),
+    limitMin: integer({ min: 1, max: 59 }),
+    resetKnown: boolean(),
+    hiccups: array(boolean(), { maxLength: 8 }),
+    badDownloads: integer({ min: 0, max: 4 }),
+  });
+
+test("rule: whatever stops or refuses a check, it ends with what the tests of these files said", async (t) => {
+  await assertProperty(
+    asyncProperty(anyGithub("passed", "failed"), async (world) => {
+      const github = fakeGithub(t, world);
+      const { code, output } = await github.check();
+      const ours = github.runs.filter((run) => run.title.endsWith(treeUnderTest));
+      const answered = ours.findLast((run) => run.fate !== "stopped");
+      assert.equal(code, answered.fate === "passed" ? 0 : 1, output);
+      // The run the PR's comment and its handoff entry link to.
+      assert.equal(runUrl([...github.logs, output].join("\n")), answered.url);
+      const builds = github.runs.filter((run) => !run.title.endsWith(treeUnderTest));
+      for (const run of ours.filter((one) => one.title.includes("yield-"))) {
+        const beside = builds.find((b) => b.startedMs < run.endMs && run.startedMs < b.endMs);
+        assert.equal(beside, undefined, "a check that can wait ran beside a build's");
+      }
+    }),
+  );
+});
+
+test("rule: a pull request is called failed only when a test of its own files failed", async (t) => {
+  const world = anyGithub("passed", "failed", "broke");
+  await assertProperty(
+    asyncProperty(world, boolean(), async (what, byHand) => {
+      const github = fakeGithub(t, { ...what, byHand });
+      const { code, output } = await github.check();
+      const own = github.runs.filter((run) => run.title.includes("yield-"));
+      if (byHand)
+        assert.ok(
+          own.slice(0, -1).every((run) => run.fate !== "stopped"),
+          "again",
+        );
+      if (code === 3) {
+        assert.match(output, /^Not checked: /);
+        // The step says whether the change itself keeps the tests from starting.
+        const last = github.runs.findLast((run) => run.title.endsWith(treeUnderTest));
+        if (last.fate === "broke") assert.match(output, /at "Build packages"/);
+        return;
+      }
+      const named = github.runs[Number(/runs\/(\d+)/.exec(output)[1]) - 1];
+      assert.ok(named.title.endsWith(treeUnderTest));
+      assert.equal(named.fate, code === 0 ? "passed" : "failed", output);
+    }),
+  );
+});
+
+test("rule: six agents that wait for a check use under half of the 5,000 requests an hour", async (t) => {
+  const waits = record({
+    ahead: option(runThat("stopped", "passed", "failed")),
+    fates: array(runThat("stopped", "passed", "failed"), { maxLength: 3 }),
+    joins: boolean(),
+    building: boolean(),
+  });
+  await assertProperty(
+    asyncProperty(waits, async (world) => {
+      const github = fakeGithub(t, { ...calmGithub, ...world });
+      await github.check();
+      // What every check asks once, at its start and its end, is not a matter of how long it waits.
+      const once = 40 * github.runs.filter((run) => run.title.endsWith(treeUnderTest)).length;
+      const perHour = (github.requests - once) / (github.minutes() / 60);
+      assert.ok(6 * perHour <= 2_500, `${github.requests} in ${github.minutes()} min`);
+    }),
   );
 });
 

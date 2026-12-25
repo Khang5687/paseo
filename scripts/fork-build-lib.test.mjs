@@ -582,6 +582,9 @@ test("only a fork build's own check that still runs holds the others back", () =
   assert.equal(checksByTurn([...others, build]).build, build);
   const ended = run("2026-12-22T201942Z tree abc", "completed");
   assert.equal(checksByTurn([...others, ended]).build, null);
+  const joined = { ...others[0], databaseId: 7 };
+  assert.equal(checksByTurn([joined], 7).build, joined);
+  assert.equal(checksByTurn([joined], 8).build, null);
 });
 
 test("the times input keeps the longest files and stays under GitHub's limit", () => {
