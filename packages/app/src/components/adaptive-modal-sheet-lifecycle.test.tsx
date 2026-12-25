@@ -367,6 +367,8 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
   });
 });
 
+const SHEET_HEADER = { title: "System prompt" };
+
 it("rule: a phone sheet with unsaved words stays up and only asks, however often the page redraws under it", () => {
   vi.stubGlobal("React", React);
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -393,6 +395,7 @@ it("rule: a phone sheet with unsaved words stays up and only asks, however often
                       visible
                       onClose={onClose}
                       dismissible="ask"
+                      header={SHEET_HEADER}
                       contextBridge={null}
                     >
                       <Text>Body</Text>
@@ -410,6 +413,7 @@ it("rule: a phone sheet with unsaved words stays up and only asks, however often
           act(() => sheetHarness.emitChange(0));
           const backdrop = labelled("common.bottomSheetBackdrop");
           expect(backdrop).not.toBeNull();
+          expect(labelled("common.actions.close")).not.toBeNull();
 
           for (const step of steps) {
             if (step === "taps beside it") act(() => backdrop?.click());

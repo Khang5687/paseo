@@ -38,6 +38,8 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
     for (const serverId of Object.keys(useSessionStore.getState().sessions)) {
       useSessionStore.getState().clearSession(serverId);
     }
+    // A computer that stays in the list keeps its old connection work, which ends after ours.
+    runtime.setHostsAndSync([]);
     runtime.setHostsAndSync(hosts.map(({ serverId, label }) => makeHost(serverId, label)));
     for (const { serverId, online } of hosts) {
       if (!online) continue;
