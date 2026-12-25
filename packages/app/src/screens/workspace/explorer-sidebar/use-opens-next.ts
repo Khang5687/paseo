@@ -1,5 +1,9 @@
 import { useEffect, useState } from "react";
 import { useScheduleAfterCalm } from "@/mobile-panels/after-calm";
+import { useSubscribeToWorkspaceSwitchActivity } from "@/mobile-panels/switch-cover";
+import { usePanelStore } from "@/stores/panel-store";
+
+let hasOpenedChat = false;
 
 export const OPENS_NEXT_DELAY_MS = 1000;
 
@@ -11,9 +15,26 @@ export const OPENS_NEXT_DELAY_MS = 1000;
 export function useOpensNext(canOpen: boolean): boolean {
   const [opensNext, setOpensNext] = useState(false);
   const scheduleAfterCalm = useScheduleAfterCalm();
+  const [isFirst, setIsFirst] = useState(!hasOpenedChat);
+  const subscribeSwitch = useSubscribeToWorkspaceSwitchActivity();
+  useEffect(
+    () =>
+      subscribeSwitch(() => {
+        hasOpenedChat = true;
+        setIsFirst(false);
+      }),
+    [subscribeSwitch],
+  );
+  useEffect(
+    () =>
+      usePanelStore.subscribe((state) => {
+        if (state.mobilePanel.target === "agent-list") setOpensNext(false);
+      }),
+    [],
+  );
   useEffect(() => {
-    if (opensNext === canOpen) return;
+    if (opensNext === canOpen || isFirst) return;
     return scheduleAfterCalm(OPENS_NEXT_DELAY_MS, () => setOpensNext(canOpen));
-  }, [canOpen, opensNext, scheduleAfterCalm]);
+  }, [canOpen, isFirst, opensNext, scheduleAfterCalm]);
   return opensNext;
 }
