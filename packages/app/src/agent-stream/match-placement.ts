@@ -9,22 +9,6 @@ export function useFindBarRoom(): number {
   return useContext(FindBarRoomContext);
 }
 
-/** The first and last row that show once row `index` is in its place, `above` and `below` its top. */
-export function rowsInViewWith(input: {
-  index: number;
-  rowCount: number;
-  heightAt: (index: number) => number;
-  above: number;
-  below: number;
-}): { first: number; last: number } {
-  let first = input.index;
-  for (let left = input.above; left > 0 && first > 0; left -= input.heightAt(first)) first -= 1;
-  let last = input.index;
-  let left = input.below - input.heightAt(last);
-  for (; left > 0 && last < input.rowCount - 1; left -= input.heightAt(last)) last += 1;
-  return { first, last };
-}
-
 /** The copy and time row under a message's text. */
 const ACTIONS_HEIGHT = 48;
 /** The depth is an estimate, and one that is too deep brings the words too near the header. */

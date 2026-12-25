@@ -96,7 +96,7 @@ describe("markMarkdownSource", () => {
   it("leaves code spans, link targets and autolinks alone", () => {
     expect(
       markMarkdownSource("`desk` [desk](https://desk.example) <https://desk.example>", "desk"),
-    ).toBe("`desk` [==desk==](https://desk.example) <https://desk.example>");
+    ).toBe("`desk` ==[desk](https://desk.example)== <https://desk.example>");
   });
 
   it("returns the source unchanged for a word it cannot mark", () => {

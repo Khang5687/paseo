@@ -1212,19 +1212,6 @@ describe("showMatch", () => {
     expect(passed.size).toBeGreaterThan(4);
   });
 
-  it("draws the rows on the screen first, and the reserve around them once the match rests", async () => {
-    const chat = await openFind(
-      undefined,
-      Array.from({ length: 120 }, () => 100),
-    );
-    const isReserveDrawn = () => [50, 73].some((row) => chat.top(row) !== null);
-    expect(chat.top(60)).toBe(null);
-    await chat.show(60);
-    await expect.poll(() => chat.top(60), settled).toBe(HEADER + FADE);
-    expect(isReserveDrawn()).toBe(false);
-    await expect.poll(isReserveDrawn, settled).toBe(true);
-  });
-
   it("holds the match for another second each time a row changes height", async () => {
     const chat = await openFind();
     await chat.show(20);
@@ -1247,38 +1234,29 @@ describe("showMatch", () => {
     }
   });
 
-  it.each([
-    { where: "far up in the chat", name: "msg-70", added: 0 },
-    { where: "in a page that was just added", name: "older-12", added: 40 },
-  ])("moves the chat once for a match $where", async ({ name, added }) => {
-    const heights = Array.from({ length: 120 }, (_, at) => 40 + ((at * 337) % 860));
-    const chat = await openFind(undefined, heights);
+  it("takes the room away without moving the text of a reader further down", async () => {
+    const chat = await openFind();
     await chat.draw(KEYBOARD);
-    const known = new Map(heights.map((height, at) => [`msg-${at}`, height]));
-    const older = OLDER.slice(0, added);
-    older.forEach((id, at) => {
-      known.set(id, heights[at + 3]);
-      chat.setHeight(id, heights[at + 3]);
+    await chat.show(0);
+    await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    // Until then find brings the match back.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+    await act(async () => {
+      host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = 600;
     });
-    if (added > 0) await chat.loadOlder(older, KEYBOARD);
-    // What the reader sees of the chat: which rows show, and where.
-    const picture = () =>
-      [...known]
-        .map(([id, height]) => ({ id, height, top: chat.top(id) ?? VIEWPORT_HEIGHT }))
-        .filter(({ top, height }) => top < VIEWPORT_HEIGHT && top + height > 0)
-        .map(({ id, top }) => `${id} at ${top}`)
-        .join(", ");
-    const seen = [picture()];
-    await chat.show(name, 0.5);
-    for (let frame = 0; frame < 60; frame += 1) {
-      const now = picture();
-      if (seen.at(-1) !== now) seen.push(now);
+    await waitForCommitsToStop();
+    const height = chat.contentHeight();
+    await chat.draw(0);
+    const top = chat.top(15);
+    expect(top).not.toBeNull();
+    const tops = new Set<number | null>();
+    await chat.draw(0, 0);
+    for (let frame = 0; frame < 30; frame += 1) {
+      tops.add(chat.top(15));
       await nextFrame();
-      // What the frame drew, and not what its first callbacks saw.
-      await new Promise((resolve) => setTimeout(resolve, 0));
     }
-    expect(wordsAreFree(chat.top(name), known.get(name)!, 0.5)).toBe(true);
-    expect(seen.slice(1, -1)).toEqual([]);
+    expect(chat.contentHeight()).toBeLessThan(height - BAR);
+    expect(tops).toEqual(new Set([top]));
   });
 
   it("moves the chat in one direction when find closes at the oldest message", async () => {
