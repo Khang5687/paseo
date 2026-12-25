@@ -3046,8 +3046,7 @@ export const ru: TranslationResources = {
         tlsError:
           "Ошибка TLS. Прямые соединения используют SSL только тогда, когда перед демоном находится терминатор TLS.",
         unableToConnect:
-          "Не удалось подключиться. Проверьте адрес хоста и порт, а также доступность демона.",
-        details: "Подробности: {{detail}}",
+          "Никто не ответил. Включён ли компьютер, запущен ли на нём Paseo и верно ли имя?",
       },
     },
     remoteSsh: {
@@ -3075,14 +3074,14 @@ export const ru: TranslationResources = {
     },
     link: {
       title: "Вставить ссылку для сопряжения",
-      helper: "Вставьте ссылку на сопряжение с вашего сервера.",
+      helper:
+        "На компьютере запустите `paseo daemon pair`, чтобы получить ссылку. Вставьте её сюда.",
       label: "Ссылка на сопряжение",
       errors: {
         required: "Вставьте ссылку для сопряжения (.../#offer=...)",
         missingOffer: "Ссылка должна содержать #offer=...",
         emptyOffer: "Эта ссылка для сопряжения повреждена. Скопируйте её ещё раз.",
         invalid: "Неверная ссылка для сопряжения",
-        unableToPair: "Не удалось выполнить сопряжение с хостом",
       },
       alert: {
         failedTitle: "Сопряжение не удалось",
@@ -4544,7 +4543,6 @@ export const ru: TranslationResources = {
   },
   settings: {
     title: "Настройки",
-    loading: "Загрузка настроек...",
     loadFailed: "Не удалось загрузить настройки",
     groups: {
       app: "Это устройство",
@@ -5058,7 +5056,6 @@ export const ru: TranslationResources = {
       },
       terminalScrollback: {
         label: "Буфер прокрутки терминала",
-        description: "Количество строк, сохраняемых во встроенном буфере терминала",
         accessibilityLabel: "Количество строк в буфере прокрутки терминала",
       },
       autoExpandReasoning: {

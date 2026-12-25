@@ -3021,8 +3021,7 @@ export const ptBR: TranslationResources = {
         tlsError:
           "Erro de TLS. Conexões diretas usam SSL apenas quando há um terminador TLS na frente do daemon.",
         unableToConnect:
-          "Não foi possível conectar. Verifique o host/porta e se o daemon está acessível.",
-        details: "Detalhes: {{detail}}",
+          "Nada respondeu lá. O computador está ligado, o Paseo está rodando nele e o nome está certo?",
       },
     },
     remoteSsh: {
@@ -3050,14 +3049,13 @@ export const ptBR: TranslationResources = {
     },
     link: {
       title: "Colar link de pareamento",
-      helper: "Cole o link de pareamento do seu servidor.",
+      helper: "No seu computador, rode `paseo daemon pair` para obter um link. Cole-o aqui.",
       label: "Link de pareamento",
       errors: {
         required: "Cole um link de pareamento (.../#offer=...)",
         missingOffer: "O link deve incluir #offer=...",
         emptyOffer: "Este link de pareamento está quebrado. Copie de novo.",
         invalid: "Link de pareamento inválido",
-        unableToPair: "Não foi possível parear host",
       },
       alert: {
         failedTitle: "Falha no pareamento",
@@ -4440,7 +4438,6 @@ export const ptBR: TranslationResources = {
   },
   settings: {
     title: "Configurações",
-    loading: "Carregando configurações...",
     loadFailed: "Não foi possível carregar as configurações",
     groups: {
       app: "Este dispositivo",
@@ -4912,7 +4909,6 @@ export const ptBR: TranslationResources = {
       },
       terminalScrollback: {
         label: "Scrollback do terminal",
-        description: "Linhas mantidas no buffer do terminal integrado",
         accessibilityLabel: "Linhas do scrollback do terminal",
       },
       autoExpandReasoning: {

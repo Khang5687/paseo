@@ -21,6 +21,8 @@ import {
 const LABELS = {
   hostRequired: "Host is required",
   invalidPort: "Port is invalid",
+  hostHasSpaces: "no spaces in a host",
+  invalidConnection: "invalid connection",
   emptyInvite: "The invite link has no invite in it",
 };
 const RELAY_LINK = "relay://relay.paseo.test:443/srv_abc?key=daemon-key&ssl=true";
