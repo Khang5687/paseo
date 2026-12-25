@@ -45,6 +45,26 @@ it("the test configuration typechecks with Expo's generated environment declarat
   }
 }, 40_000);
 
+it("tsgo ends with an error when a type is wrong", () => {
+  const fixtureDir = mkdtempSync(path.join(appDir, ".vitest-tsgo-"));
+  try {
+    writeFileSync(path.join(fixtureDir, "wrong.ts"), "export const wrong: string = 1;\n");
+    writeFileSync(
+      path.join(fixtureDir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { types: [] }, files: ["wrong.ts"] }),
+    );
+    const result = spawnSync(process.execPath, [tsgoEntry, "--noEmit", "--project", fixtureDir], {
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+
+    expect(result.stdout).toContain("error TS2322");
+    expect(result.status).toBeGreaterThan(0);
+  } finally {
+    rmSync(fixtureDir, { recursive: true, force: true });
+  }
+}, 40_000);
+
 it.each([
   {
     name: "root",

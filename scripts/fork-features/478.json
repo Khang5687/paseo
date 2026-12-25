@@ -4,6 +4,7 @@
   "tests": [
     "packages/app/vitest-environment.test.ts",
     "scripts/fork-typecheck.test.mjs",
-    "scripts/fork-worktree.test.mjs"
+    "scripts/fork-worktree.test.mjs",
+    "scripts/release-version-utils.test.mjs"
   ]
 }
