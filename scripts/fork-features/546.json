@@ -1,0 +1,5 @@
+{
+  "pr": 546,
+  "title": "fix(scripts): tests keep working while a new worktree builds its packages",
+  "tests": ["scripts/fork-worktree.test.mjs"]
+}
