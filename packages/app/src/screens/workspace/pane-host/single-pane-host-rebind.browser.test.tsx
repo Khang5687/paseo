@@ -1107,6 +1107,23 @@ test("rule: words that were not sent are back in their chat, with the ones typed
   );
 });
 
+test("the next message, begun just as the last one comes back, gets a line of its own", async () => {
+  const sends = heldSends();
+  await connect({ sendAgentMessage: sends.sendAgentMessage });
+  await switchTo(A);
+  await typeInComposer("clean up the logs");
+  await userEvent.keyboard("{Enter}");
+  await sends.lose();
+  await userEvent.keyboard("and then ship");
+
+  expect(composerTextbox().innerText.split("\n").filter(Boolean)).toEqual([
+    "clean up the logs",
+    "and then ship",
+  ]);
+  await userEvent.keyboard("{Enter}");
+  expect(await sends.lose()).toBe("clean up the logs\n\nand then ship");
+});
+
 test("says which chat a failed message was for when another chat is on screen", async () => {
   const sends = heldSends();
   await connect({ sendAgentMessage: sends.sendAgentMessage });

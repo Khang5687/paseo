@@ -179,6 +179,7 @@ import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
 import { ComposerRecall } from "@/composer/recall";
+import { ReturnedWords } from "@/composer/draft/returned-words";
 import {
   createMessageDeliveryCheck,
   getResendClient,
@@ -428,6 +429,7 @@ function renderLeftContent(args: RenderLeftContentArgs): ReactElement | null {
 
 const createCursorStore = () => createStore<number>(() => 0);
 const createRecall = () => new ComposerRecall();
+const createReturnedWords = () => new ReturnedWords();
 
 /** `items` without the first occurrence of `item`. */
 function withoutOne(items: readonly string[], item: string): string[] {
@@ -1180,6 +1182,7 @@ function ComposerContentImpl({
   useEffect(() => () => cursorPublication.cancel(), [cursorPublication]);
   const autocompleteRef = useRef<ComposerAutocompleteHandle>(null);
   const recall = useKeyedObject(targetKey, createRecall);
+  const returnedWords = useKeyedObject(targetKey, createReturnedWords);
   // Sends, uploads and pastes outlive a switch, so each is tracked under the target that began it.
   const [processingTargets, setProcessingTargets] = useState<ReadonlySet<string>>(() => new Set());
   const isProcessing = processingTargets.has(targetKey);
@@ -1273,6 +1276,7 @@ function ComposerContentImpl({
   );
   const replaceUserInput = useCallback(
     (text: string, selection?: PromptSelection, options?: PromptReplaceOptions) => {
+      returnedWords.forget();
       const input = boundInput();
       if (input) {
         input.replaceText(text, selection, options);
@@ -1280,7 +1284,7 @@ function ComposerContentImpl({
       }
       onReplaceText(text);
     },
-    [boundInput, onReplaceText],
+    [boundInput, onReplaceText, returnedWords],
   );
 
   const returnToDraft = useCallback(
@@ -1553,6 +1557,10 @@ function ComposerContentImpl({
 
   const reconcileTextEdit = useCallback(
     (previous: string, next: string) => {
+      const apart = returnedWords.apart(next);
+      if (apart !== null) {
+        return { text: apart, selection: { start: apart.length, end: apart.length } };
+      }
       if (!inlineRefsEnabled) return null;
       const reconciled = reconcileInlineRefEdit({
         previous,
@@ -1579,7 +1587,7 @@ function ComposerContentImpl({
       }
       return { text: reconciled.text, selection: reconciled.selection };
     },
-    [inlineRefsEnabled, setSelectedAttachments],
+    [inlineRefsEnabled, returnedWords, setSelectedAttachments],
   );
 
   const focusInput = useCallback(() => {
@@ -1873,12 +1881,21 @@ function ComposerContentImpl({
           setSelectedAttachments([]);
         },
         // Sending the words again still says they were spoken.
-        returnToInput: (returned) =>
+        returnToInput: (returned) => {
+          const input = boundInput();
+          const held = input?.getText().trim() ?? "";
           returnToDraft({
             text: returned.message,
             attachments: composerWorkspaceAttachment.userAttachmentsOnly(returned.attachments),
             spoken,
-          }),
+          });
+          if (!input) return;
+          returnedWords.cameBack({
+            words: returned.message,
+            held,
+            shown: textSource.getSnapshot(),
+          });
+        },
         setSendError: (message) => {
           retryableSendErrorRef.current = message;
           setSendError(message);
@@ -1919,6 +1936,9 @@ function ComposerContentImpl({
       replaceUserInput,
       returnToDraft,
       reportFailureOffScreen,
+      returnedWords,
+      boundInput,
+      textSource,
       setIsProcessing,
       serverId,
       setSendError,
