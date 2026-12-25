@@ -6,6 +6,8 @@ import {
   asyncProperty,
   boolean,
   integer,
+  noShrink,
+  oneof,
   record as recordOf,
 } from "fast-check";
 import { afterEach, describe, expect, expectTypeOf, test, vi } from "vitest";
@@ -4233,15 +4235,20 @@ async function startUploadOverSlowLink(bytes = 6 * 1024 * 1024): Promise<{
 
 test("rule: a big message goes out whole over a slow link, however long it takes to leave", async () => {
   useHeartbeatClock();
-  // Below 64 KiB/s the last MiB, which the socket no longer reports on, outlasts two pings.
+  // Two pings missed in a row, 40 s without a byte, end the connection. The socket does not report
+  // on its last MiB, so that one has to leave in 11 s, within one stretch. A run moves megabytes, so
+  // a failure drops stretches and leaves their numbers as they are.
   const stretch = recordOf({
-    seconds: integer({ min: 1, max: 30 }),
-    kibPerSecond: integer({ min: 64, max: 128 }),
-    // A phone that loses its signal for a moment sends nothing.
-    pauseSeconds: integer({ min: 0, max: 8 }),
+    seconds: noShrink(integer({ min: 11, max: 18 })),
+    kibPerSecond: noShrink(integer({ min: 96, max: 128 })),
+    // A phone that loses its signal sends nothing. From 15 s on a whole ping window can be missed;
+    // the next bytes have to make up for it.
+    pauseSeconds: noShrink(
+      oneof(integer({ min: 0, max: 8 }), { arbitrary: integer({ min: 20, max: 25 }), weight: 3 }),
+    ),
   });
   await assertProperty(
-    asyncProperty(array(stretch, { minLength: 1, maxLength: 3 }), async (stretches) => {
+    asyncProperty(array(stretch, { minLength: 2, maxLength: 4 }), async (stretches) => {
       const kib = stretches.reduce((sum, part) => sum + part.seconds * part.kibPerSecond, 0);
       const { client, socket } = await startUploadOverSlowLink(kib * 1024);
       for (const { seconds, kibPerSecond, pauseSeconds } of stretches) {

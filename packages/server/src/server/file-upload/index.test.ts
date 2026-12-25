@@ -22,6 +22,7 @@ import {
   constantFrom,
   oneof,
   string,
+  tuple,
 } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -50,8 +51,12 @@ it("rule: every file I send lands in today's folder under its own name, and none
     ),
     string({ unit: "grapheme", minLength: 1, maxLength: 12 }).map((name) => `${name}.txt`),
   );
+  // Two names for up to eight files, so one name comes back three times and more.
+  const twoNames = tuple(fileName, fileName).chain((two) =>
+    array(constantFrom(...two), { minLength: 1, maxLength: 8 }),
+  );
   await assertProperty(
-    asyncProperty(array(fileName, { minLength: 1, maxLength: 5 }), async (names) => {
+    asyncProperty(twoNames, async (names) => {
       const paseoHome = makePaseoHome();
       const uploads = new FileUploadStore({ paseoHome });
       const paths: string[] = [];
@@ -67,7 +72,7 @@ it("rule: every file I send lands in today's folder under its own name, and none
           const numbered = saved.replace(/-\d+(?=(\.[^.]*)?$)/, "");
           expect([saved, numbered]).toContain(name);
         }
-        expect(extname(saved)).toBe(extname(name));
+        expect(extname(saved)).toBe(extname(name.trim()));
       }
       expect(new Set(paths).size).toBe(names.length);
       for (const path of paths) expect(readFileSync(path, "utf8")).toBe("hello world");

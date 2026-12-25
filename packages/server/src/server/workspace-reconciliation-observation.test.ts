@@ -237,6 +237,9 @@ class ObservedPlacements {
       clock: this.clock,
       debounceMs: DEBOUNCE_MS,
       rescanIntervalMs: RESCAN_INTERVAL_MS,
+      projectIconStore: {
+        invalidate: (projectId) => void this.lifecycleEvents.push(`icon dropped:${projectId}`),
+      },
       onProjectUpdate: (update) => {
         this.projectEvents.push(update);
         this.lifecycleEvents.push(
@@ -559,6 +562,7 @@ test("rule: a new or changed icon file shows on every project of that folder, an
   await assertProperty(
     asyncProperty(array(change, { maxLength: 8 }), async (changes) => {
       const before = observed.projectUpdates.length;
+      const eventsBefore = observed.lifecycle.length;
       for (const { folder, file } of changes) observed.change(folder, file.name);
       await observed.advanceBy(DEBOUNCE_MS);
       const shown = observed.projectUpdates
@@ -566,6 +570,10 @@ test("rule: a new or changed icon file shows on every project of that folder, an
         .map((update) => (update.kind === "upsert" ? update.project.projectId : update));
       const folders = new Set(
         changes.filter(({ file }) => file.isIcon).map(({ folder }) => folder),
+      );
+      // The host drops the picture it kept before it tells the app, or the app reads the old one.
+      expect(observed.lifecycle.slice(eventsBefore)).toEqual(
+        shown.flatMap((id) => [`icon dropped:${id}`, `project published:upsert:${id}`]),
       );
       expect(shown.sort()).toEqual([...folders].flatMap((folder) => projectsOf[folder]).sort());
     }),
