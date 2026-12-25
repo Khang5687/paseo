@@ -73,3 +73,27 @@ it("leaves the menu out when it is drawn elsewhere", () => {
   expect(find("slot-menu")).toBeNull();
   expect(find("slot-trailing")).not.toBeNull();
 });
+
+it("runs the title action from anywhere on the title and project, at a touch target's height", () => {
+  let runs = 0;
+  const render = mount();
+  const titleAction = {
+    icon: <span data-testid="find-icon" />,
+    label: "Find in this chat",
+    onPress: () => runs++,
+    testID: "title-action",
+  };
+  render({ titleAction });
+  const button = find("title-action") as HTMLElement;
+  const area = button.getBoundingClientRect();
+  expect(area.height).toBeGreaterThanOrEqual(44);
+  for (const id of ["workspace-header-title", "find-icon", "slot-subtitle"]) {
+    const { left, right, top, bottom } = find(id)!.getBoundingClientRect();
+    expect(document.elementFromPoint((left + right) / 2, (top + bottom) / 2)).toBe(button);
+  }
+  act(() => button.click());
+  expect(runs).toBe(1);
+
+  render({ titleAction, isLoading: true });
+  expect(find("title-action")).toBeNull();
+});

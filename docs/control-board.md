@@ -506,8 +506,8 @@ the host already holds comes back from it.
   is nothing to clear. SEND is at the bottom on every layout.
 - **New chat** opens `/new`.
 - **No app chrome.** `/board` is left out of `shouldShowAppChrome` in `app/_layout.tsx`: no
-  sidebar, no keyboard shortcuts. Back leaves: it goes back, or to the host's root when the app
-  opened straight onto the board.
+  sidebar, no keyboard shortcuts but Cmd+F / Ctrl+F for Find in the chat. Back leaves: it goes
+  back, or to the host's root when the app opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
   lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
   text field) sit inside `ScopedTheme name="dark"`. That does not work on

@@ -10,6 +10,12 @@ import { DownloadStrip } from "@/components/download-bar";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import {
+  TitleActionButton,
+  TitleActionLine,
+  type TitleAction,
+} from "@/components/headers/title-action";
+import { TOUCH_TARGET } from "@/components/ui/control-geometry";
+import {
   IconButtonChromeProvider,
   iconButtonChromeGlyphSize,
   mutedIconColorMapping,
@@ -38,6 +44,8 @@ interface CompactHeaderProps {
   titleTestID?: string;
   /** A line under the title. */
   subtitle?: ReactNode;
+  /** Runs from anywhere on the title and subtitle. */
+  titleAction?: TitleAction | null;
   /** Show a placeholder instead of the title while it loads. */
   loading?: boolean;
   /** Icon actions inherit the island chrome through the shared button primitives. */
@@ -61,6 +69,7 @@ export function CompactHeader({
   title,
   titleTestID,
   subtitle,
+  titleAction = null,
   loading = false,
   actions,
   testID,
@@ -97,12 +106,13 @@ export function CompactHeader({
               <View style={styles.island}>
                 {navigation === "menu" ? <SidebarMenuToggle /> : <BackButton onBack={onBack} />}
               </View>
-              <View style={styles.titleGroup}>
+              <View style={[styles.titleGroup, titleAction && styles.titleGroupTarget]}>
                 <CompactHeaderTitle
                   loading={loading}
                   title={title}
                   titleTestID={titleTestID}
                   subtitle={subtitle}
+                  titleAction={titleAction}
                 />
               </View>
               {actions ? <View style={styles.actionsIsland}>{actions}</View> : null}
@@ -127,24 +137,29 @@ function CompactHeaderTitle({
   title,
   titleTestID,
   subtitle,
+  titleAction,
 }: Pick<CompactHeaderProps, "title" | "titleTestID" | "subtitle"> & {
   loading: boolean;
+  titleAction: TitleAction | null;
 }) {
   if (loading) {
     return <View style={styles.titleSkeleton} />;
   }
   return (
     <>
-      {title ? (
-        <Text
-          style={subtitle ? styles.title : styles.singleLineTitle}
-          numberOfLines={1}
-          testID={titleTestID}
-        >
-          {title}
-        </Text>
-      ) : null}
+      <TitleActionLine action={titleAction}>
+        {title ? (
+          <Text
+            style={subtitle ? styles.title : styles.singleLineTitle}
+            numberOfLines={1}
+            testID={titleTestID}
+          >
+            {title}
+          </Text>
+        ) : null}
+      </TitleActionLine>
       {subtitle}
+      {titleAction ? <TitleActionButton action={titleAction} /> : null}
     </>
   );
 }
@@ -200,6 +215,10 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     // Both title lines receive the remaining width; text alignment does not size the slot.
     alignItems: "stretch",
+  },
+  titleGroupTarget: {
+    minHeight: TOUCH_TARGET,
+    justifyContent: "center",
   },
   island: {
     flexDirection: "row",

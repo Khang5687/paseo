@@ -13,6 +13,14 @@ describe("findTextMarks", () => {
     expect(findTextMarks("desk", "  ")).toEqual([]);
   });
 
+  it("reads white space and accents as the search does", () => {
+    const ranges = (needle: string, anyAccent: boolean) =>
+      findTextMarks("sửa  được\nlỗi", needle, { anyAccent });
+    expect(ranges("sửa được lỗi", false)).toEqual([{ start: 0, end: 13 }]);
+    expect(ranges("duoc loi", true)).toEqual([{ start: 5, end: 13 }]);
+    expect(ranges("duoc loi", false)).toEqual([]);
+  });
+
   it("treats the word as text, not a pattern", () => {
     expect(findTextMarks("a+b and ab", "a+b")).toEqual([{ start: 0, end: 3 }]);
   });
@@ -23,6 +31,17 @@ describe("markMarkdownSource", () => {
     expect(markMarkdownSource("Close the libredesk ticket", "desk")).toBe(
       "Close the libre==desk== ticket",
     );
+  });
+
+  it("marks words that continue on the next line, but not in the next paragraph", () => {
+    expect(markMarkdownSource("close the desk\nticket now", "desk ticket")).toBe(
+      "close the ==desk==\n==ticket== now",
+    );
+    expect(markMarkdownSource("the desk\n\nticket", "desk ticket")).toBe("the desk\n\nticket");
+  });
+
+  it("marks accented words for a query typed without accents", () => {
+    expect(markMarkdownSource("sửa được", "duoc", { anyAccent: true })).toBe("sửa ==được==");
   });
 
   it("leaves code blocks alone", () => {

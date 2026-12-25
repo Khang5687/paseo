@@ -84,7 +84,15 @@ The find bar searches one chat's whole history. The host answers `agent.timeline
 - With `anyAccent` (gate: `server_info.features.timelineSearchAnyAccent`), words typed without accents also find accented ones: "duoc" finds "được". Words typed with an accent match as typed. The client must mark with the same setting.
 - Without an index (`messages.db` did not open), `searchTimeline` reads every row and parses every reply. It takes over a second on a long chat. The property in `message-search.test.ts` holds the two to the same answer.
 
-Cmd+F or Ctrl+F opens it on web and the Mac app; **Find in this chat** in the chat menu opens it everywhere, and is the only way on a phone or iPad (`agent-stream/chat-find/request.ts`).
+The app (`packages/app/src/agent-stream/chat-find/model.ts`) does not wait for that answer:
+
+- It searches the loaded messages itself, on every letter, and shows the newest match. The host's list adds the messages that are not loaded. A loaded message is always counted from its own text, so the host's answer changes the position and the total, never the match on screen.
+- Match 1 is the newest. Enter, the Search key and the up arrow go to the next older one; Shift+Enter and the down arrow go back. The newest part of a chat is loaded, so the first match needs no wait.
+- "1 of 3+" means part of the chat is still unsearched. "No matches" waits for the whole list. When the host cannot be reached, the loaded matches still work under the error line.
+- After it lands on a match, the app reads the pages of the next older and newer match ahead (`chat-find/look-ahead.ts`). A page joins the chat only when the reader steps to its match, never by itself: it would move the text being read and can leave a gap in the loaded history. A page the chat has outgrown since is loaded again.
+- Each find bar has at most two questions open at the host, and of those that wait it sends only the newest. A host without `timelineSearchAnyAccent` reads the whole chat for each question, which takes seconds: it gets one at a time and never the empty one.
+
+Cmd+F (Ctrl+F off Apple) opens the bar, also from a keyboard on an iPad. On touch, so does the magnifier after the chat's title. **Find in this chat** in the chat menu opens it everywhere (`agent-stream/chat-find/request.ts`).
 
 - Web puts the bar at the top right. Native puts it at the bottom, above the message box: the chat moves up with the keyboard, so a bar at the top would leave the screen while you type in it.
 - On native a match is scrolled to the top of the chat, which the open keyboard pushes off the screen. While the keyboard is up, the arrows and the Search key put it away and show the match it hid; the next press steps on.

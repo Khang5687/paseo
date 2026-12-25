@@ -28,6 +28,7 @@ import {
 } from "@/types/host-connection";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
+import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { queryClient } from "@/data/query-client";
 import { checkoutStatusQueryKey } from "@/git/query-keys";
@@ -3421,6 +3422,18 @@ const storedWithUnreadableEntries = [
   { serverId: "srv_future", label: "future host", connections: [futureConnection] },
 ];
 
+function timelineEntry(seq: number, text: string) {
+  return {
+    seqStart: seq,
+    seqEnd: seq,
+    sourceSeqRanges: [{ startSeq: seq, endSeq: seq }],
+    collapsed: [],
+    provider: "codex",
+    item: { type: "assistant_message" as const, text },
+    timestamp: `2026-08-26T10:00:0${seq}.000Z`,
+  };
+}
+
 async function bootWithRegistry(registry: string): Promise<{
   store: HostRuntimeStore;
   storage: HostRuntimeStorage;
@@ -3452,6 +3465,100 @@ async function readRegistry(storage: HostRuntimeStorage): Promise<unknown> {
 }
 
 describe("HostRuntimeStore", () => {
+  it("keeps a page read ahead out of the chat until it is asked for", async () => {
+    const host = makeHost();
+    const { serverId } = host;
+    const requests: string[] = [];
+    const client = Object.assign(makeConnectedProbeClient(5), {
+      async fetchAgentTimeline(agentId: string) {
+        requests.push(agentId);
+        return {
+          requestId: "page",
+          agentId,
+          agent: null,
+          direction: "before",
+          projection: "projected",
+          reset: false,
+          epoch: "epoch-1",
+          error: null,
+          hasNewer: false,
+          hasOlder: false,
+          staleCursor: false,
+          gap: false,
+          window: { minSeq: 1, maxSeq: 2, nextSeq: 3 },
+          startCursor: { epoch: "epoch-1", seq: 1 },
+          endCursor: { epoch: "epoch-1", seq: 1 },
+          entries: [timelineEntry(1, "older")],
+        };
+      },
+    });
+    const store = new HostRuntimeStore({
+      storage: createMemoryHostRuntimeStorage({
+        "@paseo:e2e": "1",
+        "@paseo:daemon-registry": JSON.stringify([host]),
+      }),
+      deps: {
+        getClientId: async () => "read-ahead",
+        createClient: () => client as unknown as DaemonClient,
+        connectToDaemon: async () => ({
+          client: client as unknown as DaemonClient,
+          serverId,
+          hostname: null,
+        }),
+      },
+    });
+    const loaded = () =>
+      (useSessionStore.getState().sessions[serverId]?.agentStreamTail.get("agent") ?? []).flatMap(
+        (item) => (item.kind === "assistant_message" ? [item.text] : []),
+      );
+    try {
+      await store.boot();
+      await expect.poll(() => store.getSnapshot(serverId)?.connectionStatus).toBe("online");
+      useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
+      const owner = store.createViewedTimelineOwner(serverId, {
+        afterPaint: afterPaintScheduler,
+        canCheckFreshness: () => false,
+        observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
+        readCursor: () => undefined,
+        fetchPage: async () => ({ hasNewer: false, endCursor: null, outcome: "applied" }),
+        fetchLatestTail: async () => undefined,
+        reportError: () => undefined,
+      });
+      useSessionStore.getState().setViewedTimelineSync(serverId, owner);
+      owner.applyTimelineResponse({
+        requestId: "tail",
+        agentId: "agent",
+        agent: null,
+        direction: "tail",
+        projection: "projected",
+        reset: false,
+        epoch: "epoch-1",
+        error: null,
+        hasNewer: false,
+        hasOlder: true,
+        staleCursor: false,
+        gap: false,
+        window: { minSeq: 1, maxSeq: 2, nextSeq: 3 },
+        startCursor: { epoch: "epoch-1", seq: 2 },
+        endCursor: { epoch: "epoch-1", seq: 2 },
+        entries: [timelineEntry(2, "newest")],
+      });
+
+      const showPage = await store.readAgentTimelineAhead(serverId, "agent", {
+        direction: "before",
+        cursor: { epoch: "epoch-1", seq: 2 },
+      });
+      expect(loaded()).toEqual(["newest"]);
+      await showPage();
+      expect(loaded().join(" ")).toContain("older");
+      expect(requests).toEqual(["agent"]);
+      owner.dispose();
+    } finally {
+      store.syncHosts([]);
+      useSessionStore.getState().clearSession(serverId);
+    }
+  });
+
   function gatewayRecoveryFixture() {
     const parent = new FakeDaemonClient();
     parent.connectedHosts = true;

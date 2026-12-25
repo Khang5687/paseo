@@ -7,12 +7,15 @@ import {
   array,
   assert as assertProperty,
   asyncProperty,
+  boolean,
   constantFrom,
   nat,
   record as shape,
 } from "fast-check";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
+import type * as HostFeatures from "@/runtime/host-features";
 import type { StreamItem } from "@/types/stream";
 import type { StreamViewportHandle } from "../strategy";
 // The phone's and iPad's chat find; the bare folder resolves to the web one here.
@@ -21,6 +24,7 @@ import { ChatFind, ChatFindExpansion } from "./index.tsx";
 import { openChatFind } from "./request";
 
 const host = vi.hoisted(() => ({
+  anyAccent: false,
   search: null as ((query: string) => unknown) | null,
   load: null as (() => void) | null,
 }));
@@ -30,7 +34,12 @@ vi.mock("@/runtime/host-runtime", () => ({
       searchAgentTimeline: async ({ query }: { query: string }) => host.search?.(query),
     }),
     fetchAgentTimeline: async () => host.load?.(),
+    readAgentTimelineAhead: async () => async () => host.load?.(),
   }),
+}));
+vi.mock("@/runtime/host-features", async (original) => ({
+  ...(await original<typeof HostFeatures>()),
+  selectHostFeature: () => host.anyAccent,
 }));
 // Bare imports resolve to the web files here; these are the phone's.
 // @ts-expect-error TS5097: the extension picks the native file
@@ -56,9 +65,11 @@ class Phone {
   constructor(
     private readonly texts: string[],
     loaded: number,
+    anyAccent = true,
   ) {
+    host.anyAccent = anyAccent;
     this.items = texts.map((text, seq) => ({
-      kind: "assistant_message",
+      kind: "user_message",
       id: `m${seq}`,
       text,
       timestamp: new Date(0),
@@ -72,7 +83,8 @@ class Phone {
       ...CHAT,
       requestId: "request",
       epoch: "epoch",
-      locations: this.holding(query).map((seq) => ({ seq, role: "assistant", count: 1 })),
+      // The host counts words; on a phone a message is one stop.
+      locations: this.holding(query).map((seq) => ({ seq, role: "user", count: 3 })),
       nextCursor: null,
       error: null,
     });
@@ -84,7 +96,11 @@ class Phone {
     act(() => this.render());
   }
 
-  holding(query: string): number[] {
+  /** The messages that hold the words, newest first. */
+  steps(query: string): number[] {
+    return this.holding(query).toReversed();
+  }
+  private holding(query: string): number[] {
     return this.texts.flatMap((text, seq) => (text.includes(query) ? [seq] : []));
   }
 
@@ -125,29 +141,32 @@ class Phone {
   private async settle(run: () => void) {
     await act(async () => {
       run();
-      await vi.advanceTimersByTimeAsync(130);
+      // Longer than the wait before an older host is asked.
+      await vi.advanceTimersByTimeAsync(260);
     });
   }
 
   private render() {
     const items = this.items.slice(this.firstLoaded);
     this.root.render(
-      <ChatFind
-        {...CHAT}
-        epoch="epoch"
-        rewindSeq={null}
-        items={items}
-        viewportRef={this.viewport}
-        revealLoadedMessage={alwaysLoaded}
-        visibleMessageIds={new Set(items.map((item) => item.id))}
-        bottomInset={16}
-      >
-        {items.map((item) => (
-          <ChatFindExpansion key={item.id} messageId={item.id}>
-            {(_full, mark) => <p id={item.id} data-mark={mark?.text} />}
-          </ChatFindExpansion>
-        ))}
-      </ChatFind>,
+      <CoreRegistriesProvider>
+        <ChatFind
+          {...CHAT}
+          epoch="epoch"
+          rewindSeq={null}
+          items={items}
+          viewportRef={this.viewport}
+          revealLoadedMessage={alwaysLoaded}
+          visibleMessageIds={new Set(items.map((item) => item.id))}
+          bottomInset={16}
+        >
+          {items.map((item) => (
+            <ChatFindExpansion key={item.id} messageId={item.id}>
+              {(_full, mark) => <p id={item.id} data-mark={mark?.text} />}
+            </ChatFindExpansion>
+          ))}
+        </ChatFind>
+      </CoreRegistriesProvider>,
     );
   }
 }
@@ -165,29 +184,31 @@ const word = constantFrom("lỗi", "deploy", "a.b", "🚨", "[x]", "\\");
 const chats = shape({
   messages: array(array(word, { maxLength: 3 }), { minLength: 1, maxLength: 4 }),
   loaded: nat({ max: 4 }),
+  anyAccent: boolean(),
   query: word,
 });
 
-it("rule: on a phone, Find in this chat steps through every message that holds the words", async () => {
+it("rule: on a phone, Find in this chat steps up through every message that holds the words", async () => {
   await assertProperty(
-    asyncProperty(chats, async ({ messages, loaded, query }) => {
+    asyncProperty(chats, async ({ messages, loaded, anyAccent, query }) => {
       const phone = new Phone(
         messages.map((words) => `Text ${words.join(" ")}.`),
         loaded,
+        anyAccent,
       );
       try {
         await phone.chooseFindInTheMenu();
         expect(phone.input()).not.toBeNull();
         await phone.type(query);
-        const holding = phone.holding(query);
-        if (holding.length === 0) {
+        const steps = phone.steps(query);
+        if (steps.length === 0) {
           expect(phone.position()).toBe("No matches");
           return;
         }
         // One lap, and one step more, which starts over.
-        for (const [step, seq] of [...holding, holding[0]!].entries()) {
+        for (const [step, seq] of [...steps, steps[0]!].entries()) {
           if (step > 0) await phone.press("Next match");
-          expect(phone.position()).toBe(`${(step % holding.length) + 1} of ${holding.length}`);
+          expect(phone.position()).toBe(`${(step % steps.length) + 1} of ${steps.length}`);
           expect(phone.landedOn.at(-1)).toBe(`m${seq}`);
           expect(phone.marked()).toBe(`m${seq}`);
         }
@@ -203,14 +224,41 @@ it("rule: on a phone, Find in this chat steps through every message that holds t
   );
 });
 
-it("finds a word in a message that is not loaded yet, and steps back to the newest one", async () => {
+it("starts at the newest message and goes up to one that is not loaded yet, and back", async () => {
   const phone = new Phone(["the desk ticket", "nothing here", "the desk again"], 1);
   await phone.chooseFindInTheMenu();
   await phone.type("desk");
   expect(phone.position()).toBe("1 of 2");
-  expect(phone.landedOn).toEqual(["m0"]);
-  await phone.press("Previous match");
+  expect(phone.landedOn).toEqual(["m2"]);
+  await phone.press("Next match");
   expect(phone.position()).toBe("2 of 2");
-  expect(phone.landedOn).toEqual(["m0", "m2"]);
+  expect(phone.landedOn).toEqual(["m2", "m0"]);
+  await phone.press("Previous match");
+  expect(phone.position()).toBe("1 of 2");
+  expect(phone.landedOn).toEqual(["m2", "m0", "m2"]);
+  phone.leave();
+});
+
+it("points the up arrow at older messages", async () => {
+  const phone = new Phone(["the desk ticket", "the desk again"], 2);
+  await phone.chooseFindInTheMenu();
+  await phone.type("desk");
+  const arrows = Array.from(
+    document.querySelectorAll('[aria-label="Next match"], [aria-label="Previous match"]'),
+    (arrow) => arrow.querySelector("[data-icon]")?.getAttribute("data-icon"),
+  );
+  expect(arrows).toEqual(["ArrowUp", "ArrowDown"]);
+  await phone.press("Next match");
+  expect(phone.landedOn).toEqual(["m1", "m0"]);
+  phone.leave();
+});
+
+it("says that a count may grow while an older host is still reading the chat", async () => {
+  const phone = new Phone(["the desk ticket", "the desk again"], 1, false);
+  host.search = () => new Promise(() => {});
+  await phone.chooseFindInTheMenu();
+  await phone.type("desk");
+  expect(phone.position()).toBe("1 of 1+");
+  expect(phone.marked()).toBe("m1");
   phone.leave();
 });

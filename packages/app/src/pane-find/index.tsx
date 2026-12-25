@@ -61,6 +61,8 @@ export interface PaneFindProps {
   query: string;
   status: string;
   canNavigate: boolean;
+  /** The next match is further up, as in a chat searched from its newest message. */
+  nextIsUp?: boolean;
   onQueryChange(query: string): void;
   onNext(): void;
   onPrevious(): void;
@@ -140,7 +142,17 @@ const FindField = forwardRef<
 
 /** Pane-local chrome. The content owner supplies search state and commands. */
 export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneFind(
-  { query, status, canNavigate, onQueryChange, onNext, onPrevious, onClose, replace },
+  {
+    query,
+    status,
+    canNavigate,
+    nextIsUp = false,
+    onQueryChange,
+    onNext,
+    onPrevious,
+    onClose,
+    replace,
+  },
   ref,
 ) {
   const { t } = useTranslation();
@@ -266,18 +278,18 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
             onKeyPress={onKeyPress}
           />
           <ToolbarButton
-            label={t("paneFind.previous")}
+            label={t(nextIsUp ? "paneFind.next" : "paneFind.previous")}
             compact={isCompact}
             disabled={!canNavigate}
-            onPress={onPrevious}
+            onPress={nextIsUp ? onNext : onPrevious}
           >
             <ArrowUpIcon size={glyphSize} />
           </ToolbarButton>
           <ToolbarButton
-            label={t("paneFind.next")}
+            label={t(nextIsUp ? "paneFind.previous" : "paneFind.next")}
             compact={isCompact}
             disabled={!canNavigate}
-            onPress={onNext}
+            onPress={nextIsUp ? onPrevious : onNext}
           >
             <ArrowDownIcon size={glyphSize} />
           </ToolbarButton>

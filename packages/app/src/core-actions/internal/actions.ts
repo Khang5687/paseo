@@ -106,6 +106,7 @@ export const CORE_ACTIONS: readonly CoreActionDefinition[] = [
 
   // Composer
   { id: "paseo/agent.interrupt", title: "Interrupt agent", context: "agent" },
+  { id: "paseo/agent.find", title: "Find in this chat", context: "agent" },
   { id: "paseo/message-input.focus", title: "Focus message input", context: "agent" },
   { id: "paseo/message-input.model-toggle", title: "Toggle model picker", context: "agent" },
   { id: "paseo/message-input.effort-cycle", title: "Cycle effort", context: "agent" },

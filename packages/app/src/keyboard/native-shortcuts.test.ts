@@ -159,6 +159,8 @@ describe("hardware source adapter", () => {
       for (const listener of events) listener({ ...down, phase: "up" });
       expect(ranIds()).toEqual(["paseo/command-center.toggle"]);
       expect(releases).toEqual(["k"]);
+      for (const listener of events) listener({ ...down, key: "f", code: "KeyF" });
+      expect(ranIds()).toEqual(["paseo/command-center.toggle", "paseo/agent.find"]);
       detach();
       releaseFocus();
       pipeline.dispose();

@@ -4054,6 +4054,26 @@ export class HostRuntimeStore {
     return page;
   }
 
+  /**
+   * Reads a page and leaves the chat as it is. The returned function puts the page into the chat,
+   * or a new one when the chat has changed since.
+   */
+  async readAgentTimelineAhead(
+    serverId: string,
+    agentId: string,
+    request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
+  ): Promise<() => Promise<void>> {
+    const directory = this.directorySyncByServer.get(serverId);
+    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
+    const page = await directory.fetchTimeline(agentId, request);
+    return async () => {
+      const owner = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+      owner?.flushStreamAgent(agentId);
+      if (owner?.applyTimelineResponse(page, { readAhead: true }) === "applied") return;
+      await this.fetchAgentTimelinePage(serverId, agentId, request);
+    };
+  }
+
   createViewedTimelineOwner(
     serverId: string,
     ports: ViewedTimelineOwnerPorts,

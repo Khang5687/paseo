@@ -3,6 +3,12 @@ import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
+import {
+  TitleActionButton,
+  TitleActionLine,
+  type TitleAction,
+} from "@/components/headers/title-action";
+import { TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
 
 export interface WorkspaceHeaderBarProps {
@@ -10,6 +16,8 @@ export interface WorkspaceHeaderBarProps {
   title: string;
   /** Sits beside the title, or under it on compact. Hidden while loading. */
   subtitle: ReactNode;
+  /** Runs from anywhere on the title and subtitle. */
+  titleAction?: TitleAction | null;
   /** Before the title. */
   leading: ReactNode;
   /** The overflow menu, right after the title. `null` when it is drawn elsewhere. */
@@ -23,6 +31,7 @@ export function WorkspaceHeaderBar({
   isLoading,
   title,
   subtitle,
+  titleAction = null,
   leading,
   menu,
   trailing,
@@ -47,9 +56,12 @@ export function WorkspaceHeaderBar({
               <View style={styles.titleSkeleton} />
             </View>
           ) : (
-            <View style={textGroupStyle}>
-              <ScreenTitle testID="workspace-header-title">{title}</ScreenTitle>
+            <View style={[textGroupStyle, titleAction && styles.titleTextGroupTarget]}>
+              <TitleActionLine action={titleAction}>
+                <ScreenTitle testID="workspace-header-title">{title}</ScreenTitle>
+              </TitleActionLine>
               {subtitle}
+              {titleAction ? <TitleActionButton action={titleAction} /> : null}
             </View>
           )}
           {menu ? (
@@ -65,7 +77,7 @@ export function WorkspaceHeaderBar({
         </View>
       </>
     );
-  }, [isCompact, leading, isLoading, title, subtitle, menu]);
+  }, [isCompact, leading, isLoading, title, subtitle, titleAction, menu]);
   const right = useMemo(
     () => (
       <View style={[styles.trailing, isCompact ? styles.trailingCompact : styles.trailingWide]}>
@@ -109,6 +121,10 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  titleTextGroupTarget: {
+    minHeight: TOUCH_TARGET,
+    justifyContent: "center",
   },
   titleSkeleton: {
     width: 220,

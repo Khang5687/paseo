@@ -13,10 +13,11 @@ const REVEAL_DEADLINE_MS = 5000;
  */
 export function createNativeFindViewport(
   getBindings: () => Bindings,
-): Pick<ChatFindOperations, "reveal" | "clear"> {
+): Pick<ChatFindOperations, "reveal" | "clear" | "oneStopPerMessage"> {
   return {
+    oneStopPerMessage: true,
     clear() {},
-    reveal(messageId, _query, _occurrence, signal) {
+    reveal(messageId, _terms, _occurrence, signal) {
       return new Promise((resolve, reject) => {
         let frame = 0;
         const deadline = Date.now() + REVEAL_DEADLINE_MS;
