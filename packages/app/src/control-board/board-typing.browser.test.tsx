@@ -174,7 +174,7 @@ const asking = (chat: Partial<TestChat>): TestChat => ({
   ...chat,
 });
 const QUESTION = asking({ questions: [{ title: "First?", body: LONG, pick: LONG }] });
-const FORMS = asking({ permissions: [form(LONG, "Which colour?")] });
+const FORMS = asking({ permissions: [form(LONG.repeat(3), "Which colour?")] });
 const BOTH = asking({ ...QUESTION, permissions: [form("Icon?", "Colour?", "Size?")] });
 const LONG_RUN = runs(LONG);
 
