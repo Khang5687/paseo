@@ -1,6 +1,8 @@
 import { array, assert as assertProperty, asyncProperty, constantFrom, record } from "fast-check";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
+import * as Clipboard from "expo-clipboard";
+import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import {
@@ -139,7 +141,7 @@ const PHONE = { width: 390, height: 844 };
 const KEPT = array(
   record({
     text: constantFrom("ok", "Đổi màu nhé 🙂", "one\ntwo", "long ".repeat(200)),
-    chat: constantFrom("here", "archiving", "archived"),
+    chat: constantFrom("here", "archiving", "archived", "exited", "cleared"),
   }),
   { minLength: 1, maxLength: 4 },
 );
@@ -164,6 +166,7 @@ it("rule: SEND takes every reply but the ones whose chat is archived, and those 
               state: "ready",
               said: "Done.",
               archiving: chat === "archiving",
+              agent: { exited: null, cleared: `new-${id}` }[chat as string],
             }),
           ),
       ]);
@@ -197,6 +200,45 @@ it("rule: SEND takes every reply but the ones whose chat is archived, and those 
   await board.resize(PHONE);
 }, 60_000);
 
+it("gives a chat's new agent an empty box and only the words he types there", async () => {
+  const client = getHostRuntimeStore().getClient(BOARD_HOST);
+  if (!client) throw new Error("The host is not online");
+  const sent: string[][] = [];
+  vi.spyOn(client, "sendAgentMessage").mockImplementation(async (agent, text) => {
+    sent.push([agent, text]);
+  });
+  await userEvent.type(await replyBox("one"), "old words");
+
+  showChats([{ ...CHATS[0], agent: "new-agent" }, CHATS[1]]);
+
+  await find("board-left-reply-one");
+  await vi.waitFor(async () => expect((await replyBox("one")).value).toBe(""));
+  await userEvent.type(await replyBox("one"), "n");
+  await userEvent.clear(await replyBox("one"));
+  expect(waitingWords()).toEqual(["old words"]);
+  await userEvent.type(await replyBox("one"), "new words");
+  (await find("board-send")).click();
+  await vi.waitFor(() => expect(waitingWords()).toEqual(["old words"]));
+
+  expect(sent).toEqual([["new-agent", "new words"]]);
+  expect(query("board-left-reply-one")?.textContent).toContain("old words");
+});
+
+it("says why a reply stays behind, and copies all its words", async () => {
+  const words = `  ${"every word ".repeat(60)}end\n`;
+  leaveReply("one", words);
+  showChats([]);
+  const card = await find("board-left-reply-one");
+  expect(card.textContent).toContain(i18n.t("board.replyChatArchived"));
+  await Clipboard.setStringAsync("");
+
+  const copy = await find("board-left-reply-one-copy");
+  copy.click();
+
+  await vi.waitFor(() => expect(copy.textContent).toBe(i18n.t("questions.copiedAnswers")));
+  expect(await Clipboard.getStringAsync()).toBe(words);
+});
+
 it("drops the reply to an archived chat when he takes it out, and counts it again when the chat is back", async () => {
   leaveReply("one", "ok");
   leaveReply("two", "go");
@@ -211,12 +253,30 @@ it("drops the reply to an archived chat when he takes it out, and counts it agai
   expect((await find("board-send-review")).textContent).toContain("1 answer");
 });
 
-it("keeps a reply in SEND while the host's list of chats is not here", async () => {
+it("keeps a reply in SEND while its host has no session yet", async () => {
+  saveBoardReply({
+    key: "other-host:one",
+    serverId: "other-host",
+    workspaceId: "one",
+    agentId: agentOf("one"),
+    projectName: null,
+    title: "one",
+    text: "ok",
+  });
+
+  await vi.waitFor(async () =>
+    expect((await find("board-send-review")).textContent).toContain("1 answer"),
+  );
+  expect(query("board-left-reply-one")).toBeNull();
+});
+
+it("keeps a reply in SEND while the host's lists of chats and agents are not here", async () => {
   leaveReply("one", "ok");
   showChats([]);
   await find("board-left-reply-one");
 
   useSessionStore.getState().setHasHydratedWorkspaces(BOARD_HOST, false);
+  useSessionStore.getState().setHasHydratedAgents(BOARD_HOST, false);
 
   await vi.waitFor(() => expect(query("board-left-reply-one")).toBeNull());
   expect((await find("board-send-review")).textContent).toContain("1 answer");

@@ -54,6 +54,8 @@ export interface TestChat {
   said?: string;
   /** Its host is archiving it. */
   archiving?: boolean;
+  /** Its agent now, when that is not the first one (/clear); null when it has none (/exit). */
+  agent?: string | null;
 }
 
 const LONG_WORDS =
@@ -133,7 +135,7 @@ function toAgent(chat: TestChat): Agent {
   const unread = chat.state === "ready" || chat.state === "failed";
   return {
     serverId: BOARD_HOST,
-    id: agentOf(chat.id),
+    id: chat.agent ?? agentOf(chat.id),
     provider: "claude",
     status: AGENT_STATUS[chat.state],
     turn: { phase: "idle", cancellationRequestId: null },
@@ -172,7 +174,9 @@ function toAgent(chat: TestChat): Agent {
 export function showChats(chats: readonly TestChat[]): void {
   const store = useSessionStore.getState();
   seedSessionWorkspaces(BOARD_HOST, new Map(chats.map((chat) => [chat.id, toWorkspace(chat)])));
-  store.setAgents(BOARD_HOST, new Map(chats.map((chat) => [agentOf(chat.id), toAgent(chat)])));
+  const agents = chats.filter((chat) => chat.agent !== null).map(toAgent);
+  store.setAgents(BOARD_HOST, new Map(agents.map((agent) => [agent.id, agent])));
+  store.setHasHydratedAgents(BOARD_HOST, true);
   store.setPendingPermissions(
     BOARD_HOST,
     new Map(
@@ -187,7 +191,8 @@ export function showChats(chats: readonly TestChat[]): void {
   );
   for (const chat of chats) {
     if (chat.state !== "ready") continue;
-    queryClient.setQueryData(["board-last-reply", BOARD_HOST, agentOf(chat.id), SINCE], chat.said);
+    const agentId = chat.agent ?? agentOf(chat.id);
+    queryClient.setQueryData(["board-last-reply", BOARD_HOST, agentId, SINCE], chat.said);
   }
 }
 

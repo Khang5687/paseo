@@ -220,7 +220,9 @@ and Android a picture key (see [Mark-up pad](#mark-up-pad)).
   counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent as a plain
   message (`board-send.ts`). Needs you does not see these replies.
 - **A reply whose chat was archived before SEND stays behind.** A message to an archived chat brings
-  the chat back, so SEND leaves the reply out and does not count it. A red card over the phone's page,
+  the chat back, so SEND leaves the reply out and does not count it. The same goes when only the agent
+  was archived, by `/clear` or `/exit`: the reply was for that agent, so a new agent in the workspace
+  gets an empty box and never the old words. A red card over the phone's page,
   or over the wide board's list, shows your words with Copy my words and Take out
   (`left-replies.tsx`). Unarchive the chat and the reply is in SEND again. While a host is offline
   nobody knows what was archived there, so its replies stay in SEND.

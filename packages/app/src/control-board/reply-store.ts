@@ -8,7 +8,7 @@ import { createValidatedPersistStorage } from "@/storage/validated-persist-stora
 // the app was closed, so they live on the device until they are sent or taken out.
 
 const BoardReplySchema = z.strictObject({
-  /** The chat's key, `serverId:workspaceId`. */
+  /** The chat's key, `serverId:workspaceId`; with the agent after it once the chat has a newer one. */
   key: z.string(),
   serverId: z.string(),
   workspaceId: z.string(),
@@ -59,13 +59,33 @@ useBoardReplies.persist.onFinishHydration(({ gone, replies }) => {
   if (gone.size > 0 || Object.keys(replies).length > 0) useBoardReplies.setState({});
 });
 
-/** Saves a reply's words; blank words take the reply out. */
+/**
+ * Saves a reply's words; blank words take the reply out. A reply he left for the chat's agent before
+ * this one keeps its words and its agent, under a key of its own.
+ */
 export function saveBoardReply(reply: BoardReply): void {
+  const kept = useBoardReplies.getState().replies[reply.key];
+  const older = kept && kept.agentId !== reply.agentId ? kept : null;
   if (reply.text.trim().length === 0) {
-    takeOutBoardReply(reply.key);
+    if (!older) takeOutBoardReply(reply.key);
     return;
   }
-  useBoardReplies.setState(({ replies }) => ({ replies: { ...replies, [reply.key]: reply } }));
+  const olderKey = older && `${older.key}:${older.agentId}`;
+  useBoardReplies.setState(({ replies }) => ({
+    replies: {
+      ...replies,
+      ...(older && olderKey ? { [olderKey]: { ...older, key: olderKey } } : null),
+      [reply.key]: reply,
+    },
+  }));
+}
+
+/** The words waiting for this agent; "" when they wait for an agent the chat had before. */
+export function useReplyText(chatKey: string, agentId: string | null): string {
+  return useBoardReplies(({ replies }) => {
+    const reply = replies[chatKey];
+    return reply && reply.agentId === agentId ? reply.text : "";
+  });
 }
 
 export function takeOutBoardReply(key: string): void {
