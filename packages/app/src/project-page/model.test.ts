@@ -110,8 +110,17 @@ interface Situation {
   says: string;
   fields: Partial<ProjectPageAgentInput>;
 }
+const HELD_QUESTION = {
+  ...QUESTION,
+  hold: { reason: "the drawing", heldAt: "2026-12-24T09:00:00.000Z" },
+} as typeof QUESTION;
+const PERMISSION = { id: "p1" } as ProjectPageAgentInput["pendingPermissions"][number];
+
 const SITUATIONS: Situation[] = [
   { says: "Needs you", fields: { openQuestions: [QUESTION] } },
+  { says: "Needs you", fields: { pendingPermissions: [PERMISSION] } },
+  { says: "idle 4m", fields: { openQuestions: [HELD_QUESTION] } },
+  { says: "On hold", fields: { pausedBy: "manager", openQuestions: [QUESTION] } },
   { says: "Needs you", fields: { ownerTodos: [COMMAND_TODO] } },
   {
     says: "Needs you",
@@ -127,11 +136,14 @@ const SITUATIONS: Situation[] = [
   { says: "idle 4m", fields: {} },
 ];
 const situations: Arbitrary<Situation> = oneof(
-  constantFrom(...SITUATIONS),
-  integer({ min: 1, max: 9 }).map((waitingOn) => ({
-    says: `Waiting on ${waitingOn}`,
-    fields: { waitingOn },
-  })),
+  { arbitrary: constantFrom(...SITUATIONS), weight: 5 },
+  {
+    arbitrary: integer({ min: 1, max: 9 }).map((waitingOn) => ({
+      says: `Waiting on ${waitingOn}`,
+      fields: { waitingOn },
+    })),
+    weight: 1,
+  },
 );
 
 it("rule: the project page says what each chat is really doing, as its sidebar row does", () => {
@@ -140,7 +152,7 @@ it("rule: the project page says what each chat is really doing, as its sidebar r
       const labels = isSubagent ? { role: "helper" } : MAIN;
       const state = chatState({ ...agent("a", { labels }), ...fields }, SERVER_INFO);
       expect(describeChatState(state, "4m", i18n.t)).toBe(says);
-      expect(state.kind === null).toBe(says === "Paused" || says === "idle 4m");
+      expect(state.kind === null).toBe(["Paused", "On hold", "idle 4m"].includes(says));
     }),
   );
 });
