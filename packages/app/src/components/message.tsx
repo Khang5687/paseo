@@ -465,7 +465,7 @@ function InlineImageRef({
 
 function renderFindMarks(text: string, mark: ChatFindMark | null, keyAt: number): ReactNode {
   if (!mark) return text;
-  const ranges = findTextMarks(text, mark.text);
+  const ranges = findTextMarks(text, mark.text, mark);
   if (ranges.length === 0) return text;
   const parts: ReactNode[] = [];
   let at = 0;

@@ -24,7 +24,7 @@ export function useFloatingHeaderOverlayClearance(): number {
 }
 
 /** How far the fade runs past the header's bottom edge, so content dissolves instead of clipping. */
-const FADE_OVERHANG = 48;
+export const FADE_OVERHANG = 48;
 
 interface FloatingHeaderLayoutProps {
   header: ReactNode;

@@ -1,18 +1,20 @@
+import { findPattern, type FindOptions } from "@getpaseo/protocol/search/find-text";
+
 export interface TextMarkRange {
   start: number;
   end: number;
 }
 
-function escapeRegExp(text: string): string {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-/** Where `needle` appears in `text`, ignoring case: in order and never overlapping. */
-export function findTextMarks(text: string, needle: string): TextMarkRange[] {
-  const word = needle.trim();
-  if (!word) return [];
+/** Where Find finds `needle` in `text`: in order and never overlapping. */
+export function findTextMarks(
+  text: string,
+  needle: string,
+  options?: FindOptions,
+): TextMarkRange[] {
+  const pattern = findPattern(needle, options);
+  if (!pattern) return [];
   const ranges: TextMarkRange[] = [];
-  for (const match of text.matchAll(new RegExp(escapeRegExp(word), "giu"))) {
+  for (const match of text.matchAll(pattern)) {
     ranges.push({ start: match.index, end: match.index + match[0].length });
   }
   return ranges;
@@ -36,41 +38,56 @@ function overlaps(range: TextMarkRange, spans: readonly TextMarkRange[]): boolea
   return spans.some((span) => range.start < span.end && span.start < range.end);
 }
 
+/** Marks lines of prose with no blank line between them. */
+function markProse(prose: string, needle: string, options?: FindOptions): string {
+  const ranges = findTextMarks(prose, needle, options);
+  if (ranges.length === 0) return prose;
+  const spans = Array.from(prose.matchAll(PROTECTED_INLINE), (match) => ({
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+  let marked = "";
+  let at = 0;
+  for (const range of ranges) {
+    if (overlaps(range, spans)) continue;
+    // Words may continue on the next line of the paragraph; each line gets its own mark.
+    const words = prose.slice(range.start, range.end).replace(/\s*\n\s*/g, "==$&==");
+    marked += `${prose.slice(at, range.start)}==${words}==`;
+    at = range.end;
+  }
+  return marked + prose.slice(at);
+}
+
 /**
  * Wraps every occurrence of `needle` in `==` so the Markdown engine draws it as a highlight.
  * Code blocks, code spans, link targets and autolinks are left alone: a mark there would show
  * its `==` or break the link. Render the result with the highlight flag on.
  */
-export function markMarkdownSource(markdown: string, needle: string): string {
-  const word = needle.trim();
-  if (!word || word.includes("==") || word.includes("\n")) return markdown;
+export function markMarkdownSource(
+  markdown: string,
+  needle: string,
+  options?: FindOptions,
+): string {
+  if (!needle.trim() || needle.includes("==")) return markdown;
   let fence: string | null = null;
-  return markdown
-    .split("\n")
-    .map((line) => {
-      const opener = FENCE_OPEN.exec(line)?.[1];
-      if (fence) {
-        if (opener && opener[0] === fence[0] && opener.length >= fence.length) fence = null;
-        return line;
-      }
-      if (opener) {
-        fence = opener;
-        return line;
-      }
-      const ranges = findTextMarks(line, word);
-      if (ranges.length === 0) return line;
-      const spans = Array.from(line.matchAll(PROTECTED_INLINE), (match) => ({
-        start: match.index,
-        end: match.index + match[0].length,
-      }));
-      let marked = "";
-      let at = 0;
-      for (const range of ranges) {
-        if (overlaps(range, spans)) continue;
-        marked += `${line.slice(at, range.start)}==${line.slice(range.start, range.end)}==`;
-        at = range.end;
-      }
-      return marked + line.slice(at);
-    })
-    .join("\n");
+  const marked: string[] = [];
+  let prose: string[] = [];
+  const endProse = () => {
+    if (prose.length > 0) marked.push(markProse(prose.join("\n"), needle, options));
+    prose = [];
+  };
+  for (const line of markdown.split("\n")) {
+    const opener = FENCE_OPEN.exec(line)?.[1];
+    if (!fence && !opener && line.trim()) {
+      prose.push(line);
+      continue;
+    }
+    endProse();
+    marked.push(line);
+    if (!opener) continue;
+    if (!fence) fence = opener;
+    else if (opener[0] === fence[0] && opener.length >= fence.length) fence = null;
+  }
+  endProse();
+  return marked.join("\n");
 }

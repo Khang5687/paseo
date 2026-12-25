@@ -1,5 +1,6 @@
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import {
   array,
   assert as assertProperty,
@@ -12,7 +13,7 @@ import {
   constant,
   uniqueArray,
 } from "fast-check";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { DaemonDatabase } from "../../database/index.js";
@@ -312,6 +313,7 @@ describe("MessageSearch find in one chat", () => {
     "İSTANBUL ſ K ß",
     "😀target",
     "\0",
+    "\0target",
     "<b>one</b>",
   ] as const;
   const QUERIES = [
@@ -362,7 +364,7 @@ describe("MessageSearch find in one chat", () => {
           const f = fixture();
           await f.timeline.create(scope);
           const search = await f.open();
-          let prompts: string[] = [];
+          let sent: string[] = [];
           let serial = 0;
 
           const compare = async () => {
@@ -379,7 +381,7 @@ describe("MessageSearch find in one chat", () => {
           for (const step of history) {
             serial += 1;
             if (step.kind === "prompt") {
-              prompts.push(`m${serial}`);
+              sent.push(`m${serial}`);
               await f.timeline.append(scope, [
                 {
                   item: { type: "user_message", text: step.text, messageId: `m${serial}` },
@@ -397,20 +399,18 @@ describe("MessageSearch find in one chat", () => {
                 }
               }
             } else if (step.kind === "rewind") {
-              if (prompts.length === 0) continue;
-              const target = step.to % prompts.length;
-              const intent = await f.timeline.beginRewind(scope, prompts[target]);
-              await f.timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
-              await f.timeline.completeRewind(scope, intent.id);
-              prompts = prompts.slice(0, target);
+              if (sent.length === 0) continue;
+              const target = step.to % sent.length;
+              await rewind(f, sent[target]);
+              sent = sent.slice(0, target);
             } else if (step.kind === "switchProvider") {
               await switchProvider(f, `s${serial}`);
-              prompts = [];
+              sent = [];
             } else if (step.kind === "replaceHistory") {
               const entries: TimelineEntry[] = [];
               for (const { item } of await f.timeline.readRows(scope)) entries.push(entry(item));
               await f.timeline.create(scope, { entries: entries.slice(1) });
-              prompts = [];
+              sent = [];
             } else {
               await compare();
             }
@@ -422,7 +422,7 @@ describe("MessageSearch find in one chat", () => {
       ),
       { numRuns: 60 },
     );
-  });
+  }, 60_000);
 
   it("indexes a chat it does not hold yet before it answers, for every search that waits", async () => {
     const f = fixture();
@@ -443,10 +443,189 @@ describe("MessageSearch find in one chat", () => {
     expect(found[2]!.page.locations).toHaveLength(1200);
   });
 
+  it("does not find messages a rewind took out after the last search", async () => {
+    const f = fixture();
+    await chat(f, "a1", prompts(2, "one target"));
+    const search = await f.open();
+    const before = (await search.findInChat({ ...scope, query: "target" }))!;
+    expect(before.page.locations).toHaveLength(2);
+    await rewind(f, "m2");
+    const after = (await search.findInChat({ ...scope, query: "target" }))!;
+    expect(after.page.locations).toEqual(before.page.locations.slice(0, 1));
+    expect(after.head).not.toEqual(before.head);
+  });
+
+  it("goes on in a second page when more than 5,000 messages match", async () => {
+    const f = fixture();
+    await chat(f, "a1", prompts(5002, "target"));
+    const search = await f.open();
+    const first = (await search.findInChat({ ...scope, query: "target" }))!.page;
+    expect(first.locations).toHaveLength(5000);
+    expect(first.nextCursor).toBe(5000);
+    const second = await search.findInChat({ ...scope, query: "target", cursor: 5000 });
+    expect(second!.page).toEqual({
+      locations: [
+        { seq: 5001, role: "user", count: 1 },
+        { seq: 5002, role: "user", count: 1 },
+      ],
+      nextCursor: null,
+    });
+  });
+
+  it("tells a line break inside a block from the end of a block, also once the reply grew", async () => {
+    const f = fixture();
+    await chat(f, "a1", [entry({ type: "assistant_message", text: "one\ntarget" })]);
+    const search = await f.open();
+    const count = async () =>
+      (await search.findInChat({ ...scope, query: "one target" }))!.page.locations[0].count;
+    expect(await count()).toBe(1);
+    await f.timeline.append(scope, [
+      entry({ type: "assistant_message", text: "\n\n- one\n- target one\n  target" }),
+    ]);
+    expect(await count()).toBe(2);
+  });
+
+  it("finds words at the very start of a block, and after a NUL", async () => {
+    const f = fixture();
+    await chat(f, "a1", [
+      entry({ type: "user_message", text: "\0target", messageId: "m1" }),
+      entry({ type: "assistant_message", text: "target\n\ntarget target" }),
+    ]);
+    const search = await f.open();
+    const counts = async (query: string) =>
+      (await search.findInChat({ ...scope, query }))!.page.locations.map(({ count }) => count);
+    expect(await counts("target")).toEqual([1, 3]);
+    expect(await counts("target target")).toEqual([1]);
+  });
+
+  it("parses a reply once for words that cross a line, not for every letter", async () => {
+    const f = fixture();
+    await chat(f, "a1", replies(50));
+    const search = await f.open();
+    await search.findInChat({ ...scope, query: "" });
+    clock(0);
+    const reads = vi.spyOn(f.database, "read");
+    await search.findInChat({ ...scope, query: "one t" });
+    expect(reads.mock.calls.length).toBeGreaterThanOrEqual(50);
+    reads.mockClear();
+    await search.findInChat({ ...scope, query: "one ta" });
+    expect(reads.mock.calls.length).toBeLessThan(5);
+  });
+
+  it("lets the event loop run every few milliseconds, however many searches wait", async () => {
+    const f = fixture();
+    await chat(f, "a1", replies(200));
+    const search = await f.open();
+    await search.findInChat({ ...scope, query: "" });
+    const now = clock(1);
+    const finding = ["one t", "one ta", "one tar"].map((query) =>
+      search.findInChat({ ...scope, query }),
+    );
+    const settled = watch(Promise.all(finding));
+    await nextTurn();
+    let longest = 0;
+    while (!settled()) {
+      const start = now();
+      await nextTurn();
+      longest = Math.max(longest, now() - start);
+    }
+    expect(longest).toBeGreaterThan(0);
+    expect(longest).toBeLessThan(20);
+    for (const found of await Promise.all(finding)) {
+      expect(found!.page.locations).toHaveLength(200);
+    }
+  });
+
+  it("answers from one state of the history when a rewind lands while it counts", async () => {
+    const f = fixture();
+    await chat(f, "a1", [...replies(100), ...prompts(100, "one\ntarget")]);
+    const search = await f.open();
+    await search.findInChat({ ...scope, query: "" });
+    clock(1);
+    const finding = search.findInChat({ ...scope, query: "one target" });
+    const settled = watch(finding);
+    // Far enough that some of the messages the rewind takes out are counted.
+    for (let turn = 0; turn < 15; turn += 1) await nextTurn();
+    await rewind(f, "m11");
+    expect(settled()).toBe(false);
+    const head = (await f.timeline.describe(scope))!;
+    expect(await finding).toEqual({
+      head: { epoch: head.epoch, retirementCount: head.retirementCount },
+      page: await wholeTimeline(f, "one target", false),
+    });
+  });
+
+  it("finishes in a chat that is written to all the time", async () => {
+    const f = fixture();
+    await chat(f, "a1", replies(100));
+    const search = await f.open();
+    await search.findInChat({ ...scope, query: "" });
+    clock(1);
+    const finding = search.findInChat({ ...scope, query: "one target" });
+    const settled = watch(finding);
+    let written = 0;
+    for (; !settled() && written < 200; written += 1) {
+      await f.timeline.append(scope, [entry({ type: "assistant_message", text: " more" })]);
+      await nextTurn();
+    }
+    expect(written).toBeGreaterThan(5);
+    expect(written).toBeLessThan(200);
+    expect((await finding)!.page.locations).toHaveLength(100);
+  });
+
+  it("finishes in two chats searched at the same time", async () => {
+    const f = fixture();
+    await chat(f, "a1", replies(100));
+    await chat(f, "a2", replies(60));
+    const search = await f.open();
+    const find = (agentId: string, query: string) => search.findInChat({ agentId, query });
+    await Promise.all([find("a1", ""), find("a2", "")]);
+    clock(1);
+    const [first, second] = await Promise.all([find("a1", "one target"), find("a2", "one target")]);
+    expect(first!.page.locations).toHaveLength(100);
+    expect(second!.page.locations).toHaveLength(60);
+  });
+
   it("says so when the timeline has no history of the chat", async () => {
     const search = await fixture().open();
     expect(await search.findInChat({ agentId: "unknown", query: "x" })).toBeNull();
   });
+
+  function prompts(count: number, text: string): TimelineEntry[] {
+    return Array.from({ length: count }, (_, index) =>
+      entry({ type: "user_message", text, messageId: `m${index + 1}` }),
+    );
+  }
+
+  /** Replies with "one target" over a line break, in one block. */
+  function replies(count: number): TimelineEntry[] {
+    return Array.from({ length: count }, (_, index) =>
+      entry({ type: "assistant_message", text: "one\ntarget\n\nend", messageId: `r${index + 1}` }),
+    );
+  }
+
+  /** Time that passes only when it is read, `step` ms each time, so slices do not depend on speed. */
+  function clock(step: number): () => number {
+    let time = 0;
+    const now = vi.spyOn(performance, "now").mockImplementation(() => (time += step));
+    onTestFinished(() => now.mockRestore());
+    return () => time;
+  }
+
+  function watch(promise: Promise<unknown>): () => boolean {
+    let settled = false;
+    const settle = () => {
+      settled = true;
+    };
+    promise.then(settle, settle);
+    return () => settled;
+  }
+
+  async function rewind(f: Fixture, messageId: string): Promise<void> {
+    const intent = await f.timeline.beginRewind(scope, messageId);
+    await f.timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
+    await f.timeline.completeRewind(scope, intent.id);
+  }
 
   function interruption(kind: string, serial: number): AgentTimelineItem {
     if (kind === "reasoning") return { type: "reasoning", text: "one target" };

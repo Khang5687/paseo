@@ -39,6 +39,8 @@ import { useIsMobilePanelActive } from "@/mobile-panels/provider";
 import { useCenterRegionLayout, type CenterRegionGeometry } from "@/shell-layout";
 import { useFlickKeyboardDismiss } from "@/keyboard/flick-dismiss";
 import { estimateRestingDockHeight } from "@/composer/dock/resting-height";
+import { FADE_OVERHANG } from "@/components/floating-header";
+import { useKeyboardLift } from "@/keyboard/shift";
 import { shouldAnimateNativeScrollToBottom } from "./native-scroll-animation";
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { useBottomAnchorController } from "./bottom-anchor-controller";
@@ -57,6 +59,7 @@ import type {
   StreamRenderInput,
   StreamStrategy,
   StreamViewportHandle,
+  FoundMatch,
 } from "./strategy";
 import { createStreamStrategy, isNearBottomForStreamRenderStrategy } from "./strategy";
 import {
@@ -69,6 +72,7 @@ import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
 import { clearOfHeaderFade, useStreamTopOverlayInset } from "./top-overlay";
+import { placeMatch, useFindBarRoom } from "./match-placement";
 import {
   createHistoryStartSettleScheduler,
   type HistoryStartSettleScheduler,
@@ -78,12 +82,15 @@ const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
+const HISTORY_START_SLOT_HEIGHT = 32;
 const historyStartSlotStyle: ViewStyle = {
   alignItems: "center",
   justifyContent: "center",
-  height: 32,
+  height: HISTORY_START_SLOT_HEIGHT,
   flexShrink: 0,
 };
+// A found message may lift its render cap once find selects it, and its row then grows.
+const MATCH_GROWS_MS = 1000;
 const HISTORY_START_SETTLE_FRAMES = 2;
 // Start with a viewport-only buffer so LegendList mounts fewer Markdown rows before first paint,
 // then expand to the full scroll reserve once onReady fires.
@@ -139,6 +146,13 @@ function FirstCommitRows({ registry }: { registry: RowLayoutSyncRegistry }) {
   useLayoutEffect(() => {
     destination?.measure?.({ rows: registry.size });
   }, [destination, registry]);
+  return null;
+}
+
+// A component of its own, so a keyboard that starts to move does not render the list.
+function KeyboardLiftReport({ onChange }: { onChange: (lift: number) => void }) {
+  const lift = useKeyboardLift();
+  useLayoutEffect(() => onChange(lift), [lift, onChange]);
   return null;
 }
 
@@ -496,6 +510,13 @@ function NativeStreamViewport(
       }
       newRowEstimates.noteMeasured(info.itemData, info.size);
       disclosureHold.noteItemSizeChanged();
+      const match = matchRef.current;
+      if (
+        match?.messageId === getStreamItemMessageId(info.itemData) &&
+        Date.now() - match.at < MATCH_GROWS_MS
+      ) {
+        placeCurrentMatch();
+      }
     },
   );
   const shouldRestorePosition = useStableEvent((item: StreamItem) => {
@@ -555,14 +576,20 @@ function NativeStreamViewport(
     [endPinMode],
   );
   const topOverlayInset = useStreamTopOverlayInset();
+  const findBarRoom = useFindBarRoom();
+  // Only a found message too near the start to reach its place adds room, until find closes.
+  const [matchTopRoom, setMatchTopRoom] = useState(0);
   // No keyboard inset: one committed after the keyboard settles moves every row when the end pin is
   // not holding the offset (docs/agent-stream-disclosure.md).
   const listContentContainerStyle = useMemo(
     () => [
       baseListContentContainerStyle,
-      { paddingTop: topOverlayInset, paddingBottom: bottomOverlayInset },
+      {
+        paddingTop: topOverlayInset + matchTopRoom,
+        paddingBottom: Math.max(bottomOverlayInset, findBarRoom),
+      },
     ],
-    [baseListContentContainerStyle, bottomOverlayInset, topOverlayInset],
+    [baseListContentContainerStyle, bottomOverlayInset, findBarRoom, matchTopRoom, topOverlayInset],
   );
 
   useEffect(() => {
@@ -582,8 +609,11 @@ function NativeStreamViewport(
   // Where the message being read starts: a jump lands here, and the row here is the one being read.
   const readingLine = clearOfHeaderFade(topOverlayInset);
   const jumpIdRef = useRef(0);
+  // Only one thing aims the list. A jump lets go of find's match, and a match ends a jump.
+  const matchRef = useRef<(FoundMatch & { at: number }) | null>(null);
   // Following output stops first, so the end pin lets go before the list moves.
   const land = (aim: (isFirst: boolean) => Promise<void> | null) => {
+    matchRef.current = null;
     bottomAnchorController.detachByUser();
     jumpIdRef.current += 1;
     const jumpId = jumpIdRef.current;
@@ -644,10 +674,65 @@ function NativeStreamViewport(
     return rows[index]?.id ?? null;
   };
 
+  const keyboardLiftRef = useRef(0);
+  const placeCurrentMatch = useStableEvent(() => {
+    requestAnimationFrame(() => {
+      const match = matchRef.current;
+      const list = listRef.current;
+      if (!match || !list) return;
+      const index = rows.findIndex((item) => getStreamItemMessageId(item) === match.messageId);
+      if (index < 0) return;
+      const state = list.getState();
+      const { contentHeight, viewportHeight } = streamViewportMetricsRef.current;
+      const { viewOffset, topRoom } = placeMatch({
+        coveredTop:
+          topOverlayInset + keyboardLiftRef.current + (topOverlayInset > 0 ? FADE_OVERHANG : 0),
+        coveredBottom: findBarRoom,
+        viewportHeight,
+        rowTop: topOverlayInset + HISTORY_START_SLOT_HEIGHT + (state.positionAtIndex(index) ?? 0),
+        rowHeight: state.sizeAtIndex(index) ?? 0,
+        depth: match.depth,
+        topRoom: matchTopRoom,
+        contentHeight,
+      });
+      if (topRoom > matchTopRoom) {
+        // The commit that adds the room places the match again.
+        setMatchTopRoom(topRoom);
+        return;
+      }
+      void list.scrollToIndex({ index, animated: true, viewPosition: 0, viewOffset });
+    });
+  });
+  const showMatch = useStableEvent((match: FoundMatch | null) => {
+    if (!match) {
+      matchRef.current = null;
+      if (findBarRoom === 0) setMatchTopRoom(0);
+      return;
+    }
+    if (!rows.some((item) => getStreamItemMessageId(item) === match.messageId)) return;
+    jumpIdRef.current += 1;
+    matchRef.current = { ...match, at: Date.now() };
+    bottomAnchorController.detachByUser();
+    placeCurrentMatch();
+  });
+  useLayoutEffect(() => {
+    if (matchTopRoom > 0) placeCurrentMatch();
+  }, [matchTopRoom, placeCurrentMatch]);
+  useEffect(() => {
+    if (findBarRoom === 0) setMatchTopRoom(0);
+  }, [findBarRoom]);
+  // A closing keyboard lets the match down with the chat, still clear of the header.
+  const handleKeyboardLift = useStableEvent((lift: number) => {
+    const rises = lift > keyboardLiftRef.current;
+    keyboardLiftRef.current = lift;
+    if (rises && findBarRoom > 0) placeCurrentMatch();
+  });
+
   useEffect(() => {
     const handle: StreamViewportHandle = {
       scrollToBottom: (reason = "jump-to-bottom") => {
         jumpIdRef.current += 1;
+        matchRef.current = null;
         bottomAnchorController.requestLocalAnchor({
           agentId,
           reason,
@@ -659,6 +744,7 @@ function NativeStreamViewport(
       holdRow,
       scrollToMessage,
       rememberPlace,
+      showMatch,
     };
     viewportRef.current = handle;
     return () => {
@@ -666,7 +752,15 @@ function NativeStreamViewport(
         viewportRef.current = null;
       }
     };
-  }, [agentId, bottomAnchorController, holdRow, rememberPlace, scrollToMessage, viewportRef]);
+  }, [
+    agentId,
+    bottomAnchorController,
+    holdRow,
+    rememberPlace,
+    scrollToMessage,
+    showMatch,
+    viewportRef,
+  ]);
 
   // The scroll-to-bottom button shows whenever following would not resume on its own. A detached
   // list resumes only from the end, so the button shows anywhere short of it. While following, the
@@ -799,6 +893,7 @@ function NativeStreamViewport(
     clearPendingUserScrollEnd();
     isUserScrollActiveRef.current = true;
     jumpIdRef.current += 1;
+    matchRef.current = null;
     scrollKeyboardDismiss.onScrollBeginDrag(event);
     // The gesture takes the viewport from a disclosure hold. Size changes from a streaming row can
     // keep the hold's quiet frames from ever passing, and a held row that scrolls away would leave
@@ -1052,6 +1147,7 @@ function NativeStreamViewport(
         scrollEnabled={scrollEnabled}
         showsVerticalScrollIndicator
       />
+      <KeyboardLiftReport onChange={handleKeyboardLift} />
       {watchdog ? <FirstCommitRows registry={rowLayoutSyncRegistry} /> : null}
       {canExpandDrawDistance ? (
         <InitialDrawDistanceExpansion schedule={drawDistanceExpansion.schedule} />

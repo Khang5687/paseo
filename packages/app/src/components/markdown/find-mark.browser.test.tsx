@@ -13,7 +13,7 @@ let container: HTMLDivElement;
 
 const toast = { show: () => () => {}, copied: () => {}, error: () => {} };
 const queryClient = new QueryClient();
-const DESK_MARK = { text: "desk", opacity: 1 };
+const DESK_MARK = { text: "desk", anyAccent: false, opacity: 1 };
 const TEXT = "Close the libredesk ticket, run `desk --sync`, and see == notes ==.";
 
 function render(node: React.ReactNode) {

@@ -53,6 +53,12 @@ export interface ScrollToMessageOccurrence {
  */
 export type DisclosureTriggerEdge = "top" | "bottom";
 
+export interface FoundMatch {
+  messageId: string;
+  /** How far down the message the words are, 0 to 1. */
+  depth: number;
+}
+
 export interface StreamViewportHandle {
   /** Give keyboard navigation back to the scrolling surface on web. */
   focus?: () => void;
@@ -66,6 +72,11 @@ export interface StreamViewportHandle {
   scrollToMessage?: (messageId: string, occurrence?: ScrollToMessageOccurrence) => void;
   /** Keeps the exact place on screen. The result goes back there, or says false when it is gone. */
   rememberPlace?: () => (() => boolean) | null;
+  /**
+   * Native: scrolls to a message find landed on, clear of the header's fade, the keyboard and the
+   * find bar, and keeps it clear when the keyboard comes up. Null lets go of it.
+   */
+  showMatch?: (match: FoundMatch | null) => void;
 }
 
 export interface StreamSegmentRenderers {

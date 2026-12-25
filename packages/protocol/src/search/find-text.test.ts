@@ -27,7 +27,9 @@ describe("findPattern", () => {
   });
 
   it("matches a word typed with accents as typed", () => {
-    expect(found("được duoc dược", "được", true)).toEqual(["được"]);
+    const text = "được duoc dược duợc đuợc";
+    expect(found(text, "được", true)).toEqual(["được"]);
+    expect(found(text, "duợc", true)).toEqual(["duợc"]);
   });
 
   // The oracle strips accents from the text; both sides use letters that keep their length.

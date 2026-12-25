@@ -5,16 +5,18 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
-import { Keyboard, View } from "react-native";
+import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
+import { FindBarRoomProvider } from "../match-placement";
 import { ChatFindBar, useChatFindRequests } from "./bar";
+import { createHostFindOperations } from "./host-operations";
 import { useLandedMark } from "./landing";
 import { ChatFindModel } from "./model";
+import { useChatFindShortcut } from "./shortcut";
 import type { ChatFindExpansionProps, ChatFindMark, ChatFindProps } from "./types";
 import { createNativeFindViewport } from "./viewport";
 
@@ -24,6 +26,11 @@ interface Landed {
 }
 const NOTHING_LANDED: Landed = { messageId: null, mark: null };
 const LandedMessage = createContext<Landed>(NOTHING_LANDED);
+
+/** The bar's height until it is measured; it grows with the text size and its error line. */
+const BAR_HEIGHT = 60;
+/** Between a message and the bar under it. */
+const BAR_GAP = 8;
 
 /**
  * Native text has no ranges, so each matched message is one stop: find loads and scrolls to it,
@@ -44,24 +51,13 @@ export function ChatFind({
   bottomInset,
   children,
 }: ChatFindProps) {
-  const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
-  bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
+  const bindings = useRef({ items, viewportRef, revealLoadedMessage, visibleMessageIds });
+  bindings.current = { items, viewportRef, revealLoadedMessage, visibleMessageIds };
   const active = useRetainedPanelActive();
   const model = useMemo(
     () =>
       new ChatFindModel({
-        search(query, cursor) {
-          const client = getHostRuntimeStore().getClient(serverId);
-          if (!client) return Promise.reject(new Error("Host disconnected"));
-          return client.searchAgentTimeline({ agentId, query, cursor });
-        },
-        load(targetEpoch, seq) {
-          return getHostRuntimeStore().fetchAgentTimeline(
-            serverId,
-            agentId,
-            planTimelinePromptJump({ epoch: targetEpoch, seq }),
-          );
-        },
+        ...createHostFindOperations(serverId, agentId),
         ...createNativeFindViewport(() => bindings.current),
       }),
     [agentId, serverId],
@@ -75,39 +71,42 @@ export function ChatFind({
     if (!active) model.close();
   }, [active, model]);
   const widget = useChatFindRequests({ model, serverId, agentId, active });
-  // The open keyboard pushes the top of the chat, where a match lands, off the screen. The first
-  // step puts it away and shows the match it hid.
-  const next = useCallback(() => {
-    if (Keyboard.isVisible()) Keyboard.dismiss();
-    else model.next();
-  }, [model]);
-  const previous = useCallback(() => {
-    if (Keyboard.isVisible()) Keyboard.dismiss();
-    else model.previous();
-  }, [model]);
+  useChatFindShortcut({ model, widget, active });
+  const [barHeight, setBarHeight] = useState(BAR_HEIGHT);
+  const measureBar = useCallback(
+    (event: LayoutChangeEvent) => setBarHeight(event.nativeEvent.layout.height),
+    [],
+  );
+  // Android would hand the focus of a removed field, and its keyboard, to the message box.
+  const close = useCallback(() => {
+    widget.current?.blur();
+    model.close();
+  }, [model, widget]);
   const barStyle = useMemo(() => [styles.bar, { bottom: bottomInset }], [bottomInset]);
   const opacity = useLandedMark({ model, state, serverId, agentId, active });
   const messageId = state.selectedItemId;
-  const query = state.query;
+  const { query, anyAccent } = state;
   const landed = useMemo<Landed>(
     () => ({
       messageId,
-      mark: messageId && opacity > 0 ? { text: query, opacity } : null,
+      mark: messageId && opacity > 0 ? { text: query, anyAccent, opacity } : null,
     }),
-    [messageId, opacity, query],
+    [messageId, opacity, query, anyAccent],
   );
   return (
     <>
-      <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
+      <FindBarRoomProvider value={state.open ? bottomInset + barHeight + BAR_GAP : 0}>
+        <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
+      </FindBarRoomProvider>
       {state.open ? (
-        <View style={barStyle} testID="chat-find-bar">
+        <View style={barStyle} onLayout={measureBar} testID="chat-find-bar">
           <ChatFindBar
             model={model}
             state={state}
             widget={widget}
-            onNext={next}
-            onPrevious={previous}
-            onClose={model.close}
+            onNext={model.next}
+            onPrevious={model.previous}
+            onClose={close}
           />
         </View>
       ) : null}
