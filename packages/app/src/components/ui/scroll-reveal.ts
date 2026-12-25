@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from "react";
 import type {
   FlatList,
   LayoutChangeEvent,
@@ -123,6 +123,9 @@ export function useRevealActiveItem(options: {
 }
 
 export const FULLY_VISIBLE_VIEWABILITY = { itemVisiblePercentThreshold: 100 };
+
+/** Frames a reveal waits for a row the list has not measured yet. */
+const MAX_REVEAL_RETRIES = 60;
 
 export interface RevealActiveFlatListHandlers<T> {
   viewabilityConfig: typeof FULLY_VISIBLE_VIEWABILITY;
@@ -257,6 +260,8 @@ export function useRevealActiveFlatListRow<T>({
   const prevListKey = useRef(listKey);
   const pendingReveal = useRef<number | null>(null);
   const isPendingRowMeasured = useRef(true);
+  const retryFrame = useRef<number | null>(null);
+  const retriesLeft = useRef(0);
   const itemCountRef = useRef(itemCount);
   itemCountRef.current = itemCount;
   const hasHeaderRef = useRef(hasHeader);
@@ -290,7 +295,17 @@ export function useRevealActiveFlatListRow<T>({
     }
     isPendingRowMeasured.current = true;
     list.scrollToIndex({ index: row, viewPosition, animated: false });
-    if (!isPendingRowMeasured.current) return;
+    if (!isPendingRowMeasured.current) {
+      // The list can measure the row after its last content and viewability event, so ask again.
+      if (retryFrame.current === null && retriesLeft.current > 0) {
+        retriesLeft.current -= 1;
+        retryFrame.current = requestAnimationFrame(() => {
+          retryFrame.current = null;
+          revealPendingRow();
+        });
+      }
+      return;
+    }
     pendingReveal.current = null;
     fullyVisibleRows.current = nextVisibleRangeAfterReveal(visible, row, isNearer);
   }, [listRef]);
@@ -331,12 +346,22 @@ export function useRevealActiveFlatListRow<T>({
       return;
     }
     pendingReveal.current = activeIndex !== null && activeIndex >= 0 ? activeIndex : null;
+    retriesLeft.current = MAX_REVEAL_RETRIES;
     revealPendingRow();
   }, [activeIndex, listKey, listRef, revealPendingRow]);
+
+  useEffect(
+    () => () => {
+      if (retryFrame.current !== null) cancelAnimationFrame(retryFrame.current);
+      retryFrame.current = null;
+    },
+    [],
+  );
 
   // A viewport that got shorter can leave the selected row outside it.
   const handleLayout = useCallback(() => {
     listRef.current?.recordInteraction();
+    retriesLeft.current = MAX_REVEAL_RETRIES;
     pendingReveal.current =
       typeof activeIndex === "number" && activeIndex >= 0 ? activeIndex : null;
     revealPendingRow();

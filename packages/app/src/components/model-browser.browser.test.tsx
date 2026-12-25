@@ -191,32 +191,53 @@ test("rule: a click on a model takes that model, also right after the list came 
   );
 }, 30_000);
 
+/** Up from the first model goes round to the last. Then more keys, and Enter. */
+async function walkAndPick(count: number, height: number, more: ("ArrowUp" | "ArrowDown")[]) {
+  openPicker(count, height);
+  const search = view("search")!;
+  act(() => search.focus());
+  let row = 0;
+  for (const key of ["ArrowUp", ...more]) {
+    await act(() => userEvent.keyboard(`{${key}}`));
+    row = (row + (key === "ArrowDown" ? 1 : -1) + count) % count;
+  }
+  for (let tries = 0; tries < 120 && !shownRows().includes(row); tries += 1) await frame();
+  expect(shownRows()).toContain(row);
+  expect(document.activeElement).toBe(search);
+  await act(() => userEvent.keyboard("{Enter}"));
+  expect(PICKED.mock.calls).toEqual([["p", `m${row}`]]);
+}
+
+const ARROW = constantFrom<"ArrowUp" | "ArrowDown">("ArrowUp", "ArrowDown");
+
 test("rule: the arrow keys reach every model, show it, and Enter takes it", async () => {
   await assertProperty(
     asyncProperty(
       integer({ min: 2, max: 150 }),
       integer({ min: 160, max: 480 }),
-      array(constantFrom("ArrowUp", "ArrowDown"), { maxLength: 4 }),
-      async (count, height, more) => {
-        openPicker(count, height);
-        const search = view("search")!;
-        act(() => search.focus());
-        // Up from the first one goes round to the last.
-        const keys = ["ArrowUp", ...more];
-        let row = 0;
-        for (const key of keys) {
-          await act(() => userEvent.keyboard(`{${key}}`));
-          row = (row + (key === "ArrowDown" ? 1 : -1) + count) % count;
-        }
-        for (let tries = 0; tries < 120 && !shownRows().includes(row); tries += 1) await frame();
-        expect(shownRows()).toContain(row);
-        expect(document.activeElement).toBe(search);
-        await act(() => userEvent.keyboard("{Enter}"));
-        expect(PICKED.mock.calls).toEqual([["p", `m${row}`]]);
-      },
+      array(ARROW, { maxLength: 4 }),
+      walkAndPick,
     ),
     { numRuns: 12 },
   );
+}, 60_000);
+
+test("rule: on a slow computer the arrow keys show the model too", async () => {
+  const session = cdp();
+  await session.send("Emulation.setCPUThrottlingRate", { rate: 6 });
+  try {
+    await assertProperty(
+      asyncProperty(
+        integer({ min: 30, max: 50 }),
+        integer({ min: 300, max: 480 }),
+        array(ARROW, { minLength: 1, maxLength: 2 }),
+        walkAndPick,
+      ),
+      { numRuns: 4, endOnFailure: true },
+    );
+  } finally {
+    await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  }
 }, 60_000);
 
 describe("ModelBrowserRow truncation", () => {
