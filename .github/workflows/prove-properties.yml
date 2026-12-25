@@ -1,0 +1,60 @@
+# Throwaway: proofs for the property tests. Never merged.
+name: Prove properties
+on:
+  push:
+    branches: ["scratch/prove-**"]
+permissions:
+  contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  prove:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name":"app-new","args":"0","browser":true,"spec":true},{"name":"app-old","args":"1","browser":true,"spec":true},{"name":"board-2-agent-archived","args":"2","browser":true,"spec":true},{"name":"board-2-archived-after-NEW","args":"3","browser":true,"spec":true},{"name":"x-copy-does-nothing","args":"4","browser":true,"spec":true},{"name":"x-copy-says-nothing","args":"5","browser":true,"spec":true},{"name":"x-card-no-why","args":"6","browser":true,"spec":true},{"name":"x-unknown-host","args":"7","browser":true,"spec":true},{"name":"x-agents-not-here","args":"8","browser":true,"spec":true},{"name":"x-old-lost","args":"9","browser":true,"spec":true},{"name":"x-blank-takes-old","args":"10","browser":true,"spec":true},{"name":"x-old-in-box","args":"11","browser":true,"spec":true},{"name":"clean-seeds","args":"12","browser":true,"spec":true}]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - id: modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+      - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      - if: matrix.browser
+        run: cd packages/app && npx playwright install chromium
+      - if: matrix.spec
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0
+      - run: |
+          unset CI GITHUB_ACTIONS
+          # A browser test that fails leaves its screenshot there, and prove.mjs wants a clean tree.
+          echo .vitest-attachments/ >> .git/info/exclude
+          node .review/prove.mjs ${{ matrix.args }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: .review/results/
+          include-hidden-files: true
+          retention-days: 7
