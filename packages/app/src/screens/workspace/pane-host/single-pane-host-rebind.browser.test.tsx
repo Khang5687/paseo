@@ -1741,7 +1741,12 @@ test("leaves the Copy button of the last answer its press room beside a late old
   container.style.width = "390px";
   host.above.set(A.agentId, ONLY_DRAFTS);
   seedChat(A, NOTHING_ABOVE);
-  seedHistory(A.agentId, 30, { ...userMessage(A.agentId), kind: "assistant_message" });
+  seedHistory(A.agentId, 30, {
+    kind: "assistant_message",
+    id: "answer",
+    text: `history of ${A.agentId}`,
+    timestamp: new Date("2026-12-01T00:00:00.000Z"),
+  });
   await filmOpening(A, host.answer);
   expect(onScreen("draft-history-trigger")).toBe(true);
   const copy = page.getByRole("button", { name: "Copy turn" }).elements().at(-1)!;
