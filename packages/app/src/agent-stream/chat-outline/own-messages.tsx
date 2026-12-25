@@ -15,7 +15,7 @@ import { useHostFeature } from "@/runtime/host-features";
 import { SPACING, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import type { StreamItem } from "@/types/stream";
-import { useIsChatFindOpen } from "../chat-find";
+import { useIsChatFindOpen } from "../chat-find/open";
 import { openChatFind } from "../chat-find/request";
 import { useIsNearBottom, type NearBottom } from "../near-bottom";
 import type { ScrollMoves } from "../scroll-moves";

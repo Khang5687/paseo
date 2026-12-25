@@ -14,13 +14,13 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
 import { ChatFindModel } from "./model";
+import { ChatFindOpenProvider } from "./open.web";
 import { useChatFindShortcut } from "./shortcut";
 import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps, ChatFindExpansionProps } from "./types";
 import { useLandedMatch } from "./landing.web";
 
 const SelectedMessage = createContext<string | null>(null);
-const IsOpen = createContext(false);
 const Search = createContext<((query: string) => void) | null>(null);
 const WIDGET_DATASET = { chatFindWidget: "true" };
 const ROOT_STYLE = {
@@ -39,11 +39,6 @@ let nextHighlightId = 0;
  */
 export function useChatFindSelectedMessageId(): string | null {
   return useContext(SelectedMessage);
-}
-
-/** Whether the bar is open, for a control that would lie over a found message. */
-export function useIsChatFindOpen(): boolean {
-  return useContext(IsOpen);
 }
 
 /**
@@ -126,7 +121,7 @@ export function ChatFind({
       <style ref={fadeStyle} />
       <Search.Provider value={search}>
         <SelectedMessage.Provider value={state.selectedItemId}>
-          <IsOpen.Provider value={state.open}>{children}</IsOpen.Provider>
+          <ChatFindOpenProvider value={state.open}>{children}</ChatFindOpenProvider>
         </SelectedMessage.Provider>
       </Search.Provider>
       {state.open && (
