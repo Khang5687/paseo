@@ -486,11 +486,12 @@ test.describe("your messages on a phone", () => {
       await page.getByTestId("chat-outline-search").click();
       await expect(page.getByRole("button", { name: "Close Find", exact: true })).toBeVisible();
 
-      // The chat opens again at the fifth message, with the middle of the chat not loaded.
+      // Opened again, the chat holds its newest messages and what was kept of the jump far back.
       await page.reload();
-      await expectTimelinePromptVisible(page, agent.prompts[4]);
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
       await openList();
       await expect(page.getByText(`Messages: ${TURNS}`, { exact: true })).toBeVisible();
+      await expect(newest).toBeInViewport();
     } finally {
       await agent.cleanup();
     }
