@@ -388,6 +388,7 @@ export const zhCN: TranslationResources = {
     },
     sendingPhotos_one: "正在发送 {{count}} 张照片…",
     sendingPhotos_other: "正在发送第 {{current}} 张，共 {{count}} 张照片…",
+    messageDeclinesRequest: "发送消息会拒绝上面的请求。",
     sendInBackground: {
       notice_one: "正在向 {{chat}} 发送 {{count}} 张照片",
       notice_other: "正在向 {{chat}} 发送 {{count}} 张照片",
@@ -2044,6 +2045,11 @@ export const zhCN: TranslationResources = {
       chooseProject: "选择项目",
     },
     titlePlaceholder: "标题（可选）",
+    createNotice: {
+      waitsForHost: "无法连接 {{host}}。恢复连接后聊天就会开始。",
+      providerGone: "{{provider}} 在 {{host}} 上不可用。请选择其他模型。",
+      modelGone: "{{model}} 已不再提供。此聊天使用 {{used}}。",
+    },
     errors: {
       hostDisconnected: "主机未连接",
       createWorktreeFailed: "创建 worktree 失败",

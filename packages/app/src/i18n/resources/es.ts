@@ -389,6 +389,7 @@ export const es: TranslationResources = {
     },
     sendingPhotos_one: "Enviando {{count}} foto…",
     sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    messageDeclinesRequest: "Enviar un mensaje rechaza la solicitud de arriba.",
     sendInBackground: {
       notice_one: "Enviando {{count}} foto a {{chat}}",
       notice_other: "Enviando {{count}} fotos a {{chat}}",
@@ -2102,6 +2103,11 @@ export const es: TranslationResources = {
       chooseProject: "Elegir proyecto",
     },
     titlePlaceholder: "Título (opcional)",
+    createNotice: {
+      waitsForHost: "Sin conexión con {{host}}. El chat empieza cuando vuelva.",
+      providerGone: "{{provider}} no está disponible en {{host}}. Elige otro modelo.",
+      modelGone: "{{model}} ya no se ofrece. Este chat usa {{used}}.",
+    },
     errors: {
       hostDisconnected: "Hostno está conectado",
       createWorktreeFailed: "No se pudo crear el árbol de trabajo",

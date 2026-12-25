@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
-import { Text, View } from "react-native";
+import { Text, useWindowDimensions, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useShallow } from "zustand/shallow";
@@ -41,6 +41,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
 import type { SendBehavior } from "@/composer/input/state";
 import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
+import { useKeyboardIsOver } from "@/keyboard/shift";
 import { useHostFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
@@ -51,7 +52,8 @@ import {
   sendQueuedMessageNow,
   type RestoredQueuedMessage,
 } from "./actions";
-import { presentQueue, type QueueRowView } from "./view";
+import { useQueueTapGuard } from "./tap-guard";
+import { foldedRowCount, presentQueue, type QueueRowView } from "./view";
 
 const ThemedArrowDown = withUnistyles(ArrowDown);
 const ThemedArrowRightLeft = withUnistyles(ArrowRightLeft);
@@ -86,9 +88,8 @@ const DRAG_HANDLE_SLOT = {
   alignItems: "center",
   justifyContent: "center",
 } as const;
-/** Past this many rows the track shows only the first `COLLAPSED_ROWS` until expanded. */
-const COLLAPSE_PAST_ROWS = 3;
-const COLLAPSED_ROWS = 2;
+/** Under this window height a phone's keyboard has taken the room, or the phone lies on its side. */
+const CROWDED_WINDOW_HEIGHT = 560;
 
 interface ComposerQueueTrackProps {
   serverId: string;
@@ -100,6 +101,28 @@ interface ComposerQueueTrackProps {
   onRestore: (message: RestoredQueuedMessage) => void;
   onAlreadySending: () => void;
   onError: (error: unknown) => void;
+}
+
+/** How much of the queue shows: all of it once opened, else what the room allows. */
+function useQueueFold(rows: QueueRowView[], isCompact: boolean) {
+  const isKeyboardOver = useKeyboardIsOver(0);
+  const isShortWindow = useWindowDimensions().height < CROWDED_WINDOW_HEIGHT;
+  const isCrowded = isCompact && (isKeyboardOver || isShortWindow);
+  // Opening the keyboard folds a queue he had expanded before it.
+  const [expandedIn, setExpandedIn] = useState<"crowded" | "roomy" | null>(null);
+  const room = isCrowded ? "crowded" : "roomy";
+  const isExpanded = expandedIn === room;
+  const foldedCount = foldedRowCount(rows.length, isCrowded);
+  // The shown rows are a prefix, so their indexes are queue indexes.
+  const shownRows = useMemo(
+    () => (isExpanded ? rows : rows.slice(0, foldedCount)),
+    [foldedCount, isExpanded, rows],
+  );
+  const toggleExpanded = useCallback(
+    () => setExpandedIn((current) => (current === room ? null : room)),
+    [room],
+  );
+  return { isCrowded, isExpanded, foldedCount, shownRows, toggleExpanded };
 }
 
 /** The messages the host holds for this agent, in the order it will send them. */
@@ -140,8 +163,17 @@ export function ComposerQueueTrack({
     [deliveredIds, providerLabel, queue, t, titles, waitsForCompaction],
   );
 
+  const rowCount = view.rows.length;
+  const { isCrowded, isExpanded, foldedCount, shownRows, toggleExpanded } = useQueueFold(
+    view.rows,
+    isCompact,
+  );
+  const shownCount = shownRows.length;
+  const allowsPress = useQueueTapGuard(view.rows);
+
   const handleEdit = useCallback(
     (messageId: string) => {
+      if (!allowsPress()) return;
       editQueuedMessage({
         model,
         messageId,
@@ -149,16 +181,18 @@ export function ComposerQueueTrack({
         alreadySending: onAlreadySending,
       }).catch(onError);
     },
-    [model, onRestore, onAlreadySending, onError],
+    [allowsPress, model, onRestore, onAlreadySending, onError],
   );
   const handleCancel = useCallback(
     (messageId: string) => {
+      if (!allowsPress()) return;
       cancelQueuedMessage({ model, messageId, alreadySending: onAlreadySending }).catch(onError);
     },
-    [model, onAlreadySending, onError],
+    [allowsPress, model, onAlreadySending, onError],
   );
   const handleSendNow = useCallback(
     (messageId: string) => {
+      if (!allowsPress()) return;
       const subscribeDelivered = (onDelivered: () => void) => {
         const before = useSessionStore
           .getState()
@@ -178,7 +212,7 @@ export function ComposerQueueTrack({
         onMessageSent,
       }).catch(onError);
     },
-    [agentId, model, onError, onMessageSent, sendBehavior, serverId],
+    [agentId, allowsPress, model, onError, onMessageSent, sendBehavior, serverId],
   );
   const handleMove = useCallback(
     (messageId: string, toIndex: number) => {
@@ -194,9 +228,11 @@ export function ComposerQueueTrack({
     [handleMove],
   );
   const handleTogglePaused = useCallback(() => {
+    if (!allowsPress()) return;
     model.setPaused(!queue.held).catch(onError);
-  }, [model, onError, queue.held]);
+  }, [allowsPress, model, onError, queue.held]);
   const handleClear = useCallback(() => {
+    if (!allowsPress()) return;
     void (async () => {
       const confirmed = await confirmDialog({
         title: t("composer.queue.clearTitle"),
@@ -206,18 +242,10 @@ export function ComposerQueueTrack({
       });
       if (confirmed) await model.clear();
     })().catch(onError);
-  }, [model, onError, t]);
-
-  const [expanded, setExpanded] = useState(false);
-  const handleToggleExpanded = useCallback(() => setExpanded((current) => !current), []);
-  const rowCount = view.rows.length;
-  const collapsible = rowCount > COLLAPSE_PAST_ROWS;
-  // The shown rows are a prefix, so their indexes are queue indexes.
-  const shownRows = useMemo(
-    () => (collapsible && !expanded ? view.rows.slice(0, COLLAPSED_ROWS) : view.rows),
-    [collapsible, expanded, view.rows],
-  );
-  const shownCount = shownRows.length;
+  }, [allowsPress, model, onError, t]);
+  const handleToggleExpanded = useCallback(() => {
+    if (allowsPress()) toggleExpanded();
+  }, [allowsPress, toggleExpanded]);
   const renderDraggableRow = useCallback(
     ({ item, index, isActive }: DraggableRenderItemInfo<QueueRowView>) => (
       // Cells stay contiguous (the gap lives inside them) so native drag offsets match the
@@ -240,6 +268,22 @@ export function ComposerQueueTrack({
 
   const failedToLoad = queue.status === "error";
   if (rowCount === 0 && !failedToLoad) return null;
+  const showsHeader = canControl && rowCount > 0;
+  const expandToggle =
+    foldedCount < rowCount ? (
+      <Button
+        variant="ghost"
+        size="sm"
+        onPress={handleToggleExpanded}
+        testID="composer-queue-collapse-toggle"
+      >
+        {isExpanded
+          ? t("composer.queue.showLess")
+          : t("composer.queue.showMore", { count: rowCount - foldedCount })}
+      </Button>
+    ) : null;
+  // Folded to its header, the queue is one line, so the toggle sits in it.
+  const togglesInHeader = showsHeader && isCrowded;
 
   return (
     <View style={styles.track}>
@@ -251,11 +295,12 @@ export function ComposerQueueTrack({
           </Button>
         </View>
       ) : null}
-      {canControl && rowCount > 0 ? (
+      {showsHeader ? (
         <View style={styles.status}>
           <Text style={[styles.muted, styles.header]} numberOfLines={1}>
             {t("composer.queue.header", { count: rowCount })}
           </Text>
+          {togglesInHeader ? expandToggle : null}
           <ToolbarButton
             label={queue.held ? t("composer.queue.resume") : t("composer.queue.pause")}
             tooltipSide="top"
@@ -293,7 +338,13 @@ export function ComposerQueueTrack({
         </View>
       ) : null}
       {/* The frame sizes the list: a style on this ScrollView is dropped on web. */}
-      <View style={[styles.rowsFrame, isCompact && styles.rowsFrameCompact]}>
+      <View
+        style={[
+          styles.rowsFrame,
+          isCompact && styles.rowsFrameCompact,
+          shownCount === 0 && styles.rowsFrameFolded,
+        ]}
+      >
         <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled>
           {canControl ? (
             <View role="list" aria-label={t("composer.queue.title")}>
@@ -327,20 +378,7 @@ export function ComposerQueueTrack({
           )}
         </ScrollView>
       </View>
-      {collapsible ? (
-        <View style={styles.status}>
-          <Button
-            variant="ghost"
-            size="sm"
-            onPress={handleToggleExpanded}
-            testID="composer-queue-collapse-toggle"
-          >
-            {expanded
-              ? t("composer.queue.showLess")
-              : t("composer.queue.showMore", { count: rowCount - COLLAPSED_ROWS })}
-          </Button>
-        </View>
-      ) : null}
+      {expandToggle && !togglesInHeader ? <View style={styles.status}>{expandToggle}</View> : null}
     </View>
   );
 }
@@ -591,6 +629,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   rowsFrameCompact: {
     maxHeight: QUEUE_MAX_HEIGHT_COMPACT,
+  },
+  // The list stays mounted, so the rows come back at once; it takes no gap of the track.
+  rowsFrameFolded: {
+    display: "none",
   },
   rows: {
     gap: theme.spacing[2],
