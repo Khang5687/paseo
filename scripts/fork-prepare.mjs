@@ -30,7 +30,15 @@
 // to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs). The install and the
 // builds stop when this script is stopped, or the process FORK_OWNER_PID names is gone.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -86,15 +94,12 @@ function currentPatches() {
 }
 
 /**
- * Brings node_modules up to date without taking it down. False when that is not possible: the
- * caller then installs everything.
+ * Brings node_modules up to date from the finished install that `last` describes, without taking it
+ * down. False when that is not possible: the caller then installs everything.
  */
-async function updateInstall() {
-  if (!existsSync(installedWith)) return false;
-  const last = JSON.parse(readFileSync(installedWith, "utf8"));
+async function updateInstall(last) {
   const now = currentPatches();
   if (last.by !== now.by) return false;
-  rmSync(installStamp, { force: true });
   // A package cannot lose its old patch: with another one it has to come fresh.
   const { workspaces = [] } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   for (const file of new Set([...Object.keys(last.patches), ...Object.keys(now.patches)])) {
@@ -127,10 +132,11 @@ function removeOldOutputs(startedAt) {
   }
 }
 
-/** A new file: the old one can be read-only, or shared with the worktree store. */
+/** In one step, as a new file: the old one can be read-only, or shared with the worktree store. */
 function writeStamp(stamp, key) {
-  rmSync(stamp, { force: true });
-  writeFileSync(stamp, key);
+  rmSync(`${stamp}.new`, { force: true });
+  writeFileSync(`${stamp}.new`, key);
+  renameSync(`${stamp}.new`, stamp);
 }
 
 const npmVersion = spawnSync("npm", ["--version"], { cwd: root, encoding: "utf8" }).stdout.trim();
@@ -181,7 +187,12 @@ if (installFresh) {
 } else if (args["dry-run"]) {
   timer.record("npm ci", 0, "would run");
 } else {
-  const isUpdated = args.update && (await timer.run("npm install", updateInstall));
+  const last = existsSync(installedWith) && JSON.parse(readFileSync(installedWith, "utf8"));
+  // Both go before the first package changes. npm takes a package that it wrote half of for a whole
+  // one, so after an install that was stopped only `npm ci` is safe.
+  for (const file of [installStamp, installedWith]) rmSync(file, { force: true });
+  const isUpdated =
+    args.update && last && (await timer.run("npm install", () => updateInstall(last)));
   if (!isUpdated) {
     await timer.run("npm ci", () =>
       run("node", ["scripts/npm-retry.mjs", "ci", "--no-audit", "--no-fund"]),
