@@ -497,7 +497,7 @@ function daemonWithProfile(): Partial<DaemonClient> {
 
 async function connect(
   answers?: Partial<DaemonClient>,
-  features?: { agentProfiles: boolean; agentConfigApply: boolean },
+  features?: Partial<Record<"agentProfiles" | "agentConfigApply" | "agentMessageQueue", boolean>>,
 ) {
   const client = createConnectedHostClient({
     serverId: SERVER_ID,
@@ -1128,7 +1128,10 @@ test("rule: a second tap where Send was does not stop the chat, and a later tap 
       stops += 1;
     }) as unknown as DaemonClient["cancelAgent"],
   });
-  seedAgent(A, { status: "running" });
+  seedAgent(A, {
+    status: "running",
+    turn: { phase: "open", turnId: "turn-1", startedAt: new Date(), cancellationRequestId: null },
+  });
   await switchTo(A);
   let now = performance.now();
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
@@ -1157,7 +1160,7 @@ test("rule: a second tap where Send was does not stop the chat, and a later tap 
 });
 
 test("rule: taking a queued message back to edit keeps the words he was typing", async () => {
-  await connect();
+  await connect({}, { agentMessageQueue: true });
   let queued = "";
   heldQueue.current = {
     getSnapshot: () => ({
