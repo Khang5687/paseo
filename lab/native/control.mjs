@@ -1087,14 +1087,17 @@ async function session(variant, count) {
     if (targets.length < 3) throw new Error(`only ${targets.length} rows to open`);
     for (const [index, workspaceId] of targets.entries()) {
       if (index > 0) await drawer();
-      await measure("open-short", {
-        ...opening(workspaceId),
-        until: deck(workspaceId),
-      });
+      const open = () =>
+        measure("open-short", { ...opening(workspaceId), until: deck(workspaceId) });
+      // "opens": which code an opening spends its time in, one profile per opening.
+      if (count && process.env.LABEL.includes("opens"))
+        await sampled(variant, `open${index + 1}-${Date.now()}`, open);
+      else await open();
       opened.push(workspaceId);
       record(variant, "memory", memoryParts());
     }
   });
+  if (process.env.LABEL.includes("opens")) return;
   if (process.env.LABEL.includes("film")) {
     // What he sees while a chat opens: one film per chat, no timing.
     await attempt(variant, "film", async () => {
@@ -1706,12 +1709,14 @@ for (let round = 0; round < Number(rounds); round += 1) {
   save();
 }
 const timed = [...results];
-for (const variant of variants.filter((name) => rounds === "0" || name.startsWith("prof"))) {
-  await session(variant, true).catch((error) =>
-    console.log(variant, "SESSION FAILED", error.stack),
-  );
-  save();
-}
+const profiled = variants.filter((name) => rounds === "0" || name.startsWith("prof"));
+for (let time = 0; time < (process.env.LABEL.includes("opens") ? 5 : 1); time += 1)
+  for (const variant of profiled) {
+    await session(variant, true).catch((error) =>
+      console.log(variant, "SESSION FAILED", error.stack),
+    );
+    save();
+  }
 
 const median = (list) => {
   const sorted = list.filter(Number.isFinite).sort((a, b) => a - b);
