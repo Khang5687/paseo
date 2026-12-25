@@ -1205,9 +1205,9 @@ async function session(variant, count) {
         shell(`cmd uimode night ${night}`);
         await launch();
         await sleep(6000);
-        await ask("go", { serverId, workspaceId: big.workspaceId });
-        await sleep(4000);
         await ask("go", { serverId, workspaceId: opened.at(-1) });
+        await sleep(4000);
+        await ask("go", { serverId, workspaceId: big.workspaceId });
         await sleep(4000);
         await ask("press", { testID: "workspace-explorer-toggle" });
         await sleep(5000);
