@@ -10,6 +10,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { SPACING } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { formatMessageTimestamp } from "@/utils/time";
+import { clearOfHeaderFade } from "../top-overlay";
 import { scrubOffset, type ScrubTrack } from "./scrub";
 import type { ScrubPick } from "./use-scrub";
 
@@ -46,12 +47,13 @@ export function ScrubBubble({
     },
     [height],
   );
+  const highest = clearOfHeaderFade(topInset);
   const place = useAnimatedStyle(() => ({
     opacity: height.value > 0 ? 1 : 0,
     transform: [
       {
         translateY: Math.max(
-          topInset,
+          highest,
           trackTop + scrubOffset(position.value, track.value) - RISE - height.value,
         ),
       },

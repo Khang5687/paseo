@@ -68,7 +68,7 @@ import {
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
-import { useStreamTopOverlayInset } from "./top-overlay";
+import { clearOfHeaderFade, useStreamTopOverlayInset } from "./top-overlay";
 import {
   createHistoryStartSettleScheduler,
   type HistoryStartSettleScheduler,
@@ -99,9 +99,6 @@ const AT_END_OFFSET_PX = 1;
 // target. A far jump goes there at once, and every jump is aimed again once its rows have a height.
 const ANIMATED_JUMP_SCREENS = 3;
 const JUMP_CORRECTIONS = 2;
-// A header that lies over the list fades out below its edge. The message a jump goes to stands
-// clear of the fade.
-const HEADER_FADE_CLEARANCE = 32;
 // "handled" lets links, tool calls, and copy buttons act on the first tap while the keyboard is
 // open. A tap that no child claims still closes it.
 const HISTORY_KEYBOARD_PERSIST_TAPS = "handled";
@@ -583,7 +580,7 @@ function NativeStreamViewport(
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
   // Where the message being read starts: a jump lands here, and the row here is the one being read.
-  const readingLine = topOverlayInset > 0 ? topOverlayInset + HEADER_FADE_CLEARANCE : 0;
+  const readingLine = clearOfHeaderFade(topOverlayInset);
   const jumpIdRef = useRef(0);
   // Following output stops first, so the end pin lets go before the list moves.
   const land = (aim: (isFirst: boolean) => Promise<void> | null) => {

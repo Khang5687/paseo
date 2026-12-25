@@ -35,6 +35,8 @@ import { useOwnMessages, type OwnMessages as Messages } from "./use-own-messages
 const MIN_MESSAGES_FOR_HANDLE = 5;
 /** The arrow to the end, and the space over it. */
 const ARROW_CLEARANCE = FLOATING_CONTROL_SIZE + SPACING[2];
+/** A jump can touch the end for a moment while its rows get their height. */
+const AT_END_MS = 600;
 
 const ThemedUndo = withUnistyles(Undo);
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -265,9 +267,15 @@ function useWayBack(input: {
   }, []);
   useEffect(() => {
     if (!hasBack) return;
-    return nearBottom.subscribe(() => {
-      if (nearBottom.get()) forget();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const unsubscribe = nearBottom.subscribe(() => {
+      clearTimeout(timer);
+      if (nearBottom.get()) timer = setTimeout(forget, AT_END_MS);
     });
+    return () => {
+      unsubscribe();
+      clearTimeout(timer);
+    };
   }, [forget, hasBack, nearBottom]);
 
   const remember = useStableEvent(() => {

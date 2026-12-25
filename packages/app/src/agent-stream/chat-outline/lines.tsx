@@ -253,7 +253,7 @@ const styles = StyleSheet.create((theme) => ({
     width: 14,
     height: 2,
     borderRadius: theme.borderRadius.full,
-    backgroundColor: theme.colors.borderAccent,
+    backgroundColor: theme.colors.foregroundExtraMuted,
   },
   markedTick: {
     width: 24,

@@ -431,6 +431,8 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[4],
+    borderBottomWidth: theme.borderWidth[1],
+    borderBottomColor: theme.colors.border,
   },
   statusText: {
     flexShrink: 1,
@@ -451,7 +453,8 @@ const styles = StyleSheet.create((theme) => ({
   row: {
     flexDirection: "row",
     alignItems: "center",
-    gap: theme.spacing[3],
+    // With the 3 pt line, the words start where the search row does.
+    gap: theme.spacing[4] - 3,
     paddingRight: theme.spacing[4],
     overflow: "hidden",
   },

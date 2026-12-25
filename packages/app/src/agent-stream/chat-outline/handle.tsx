@@ -127,8 +127,10 @@ const styles = StyleSheet.create((theme) => ({
     overflow: "hidden",
     ...theme.shadow.sm,
   },
+  // The border keeps it apart from a message bubble, which can have the same fill.
   handleHeld: {
     backgroundColor: theme.colors.surface3,
+    borderColor: theme.colors.foregroundMuted,
   },
   shortLine: {
     width: 10,
