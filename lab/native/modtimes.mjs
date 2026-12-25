@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 const { TraceMap, originalPositionFor } = createRequire(`${process.cwd()}/package.json`)("@jridgewell/trace-mapping");
 const [bundle, map, names] = process.argv.slice(2);
 let text = readFileSync(bundle, "utf8");
-const call = /\n(\s*)(factory\(\n[\s\S]*?dependencyMap,?\s*\);)/;
+const call = /\n(\s*)([^\n]*\bfactory\(\s*global,[\s\S]*?\);)/;
 const found = call.exec(text);
 if (!found) throw new Error("the way Metro runs a module looks different");
 const trace = new TraceMap(readFileSync(map, "utf8"));
