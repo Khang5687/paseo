@@ -1,0 +1,21 @@
+{
+  "pr": 544,
+  "title": "fix(app): say what the message box and New chat are about to do",
+  "tests": [
+    "packages/app/src/components/ui/autocomplete-file-names.browser.test.tsx",
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/chat-choices.test.ts",
+    "packages/app/src/composer/queue/actions.test.ts",
+    "packages/app/src/composer/queue/track.browser.test.tsx",
+    "packages/app/src/screens/new-workspace/create-notice.test.ts",
+    "packages/app/src/screens/new-workspace/setup-model.test.ts",
+    "packages/app/src/screens/new-workspace/use-submit-when-ready.test.ts",
+    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/app/e2e/browser/new-workspace-form.spec.ts",
+    "packages/app/e2e/browser/queue-controls.spec.ts"
+  ]
+}
