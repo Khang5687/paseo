@@ -1,0 +1,55 @@
+diff --git a/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraph.h b/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraph.h
+index 3194109..916e147 100644
+--- a/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraph.h
++++ b/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraph.h
+@@ -171,7 +171,7 @@ public:
+                        JSI_EXPORT_FUNC(JsiSkParagraph, getLineMetrics),
+                        JSI_EXPORT_FUNC(JsiSkParagraph, dispose))
+ 
+-  size_t getMemoryPressure() const override { return 1024 * 1024; }
++  size_t getMemoryPressure() const override { return 32 * 1024; }
+ 
+   std::string getObjectType() const override { return "JsiSkParagraph"; }
+ 
+diff --git a/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraphBuilder.h b/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraphBuilder.h
+index d7e0956..e524e47 100644
+--- a/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraphBuilder.h
++++ b/node_modules/@shopify/react-native-skia/cpp/api/JsiSkParagraphBuilder.h
+@@ -116,7 +116,7 @@ public:
+                        JSI_EXPORT_FUNC(JsiSkParagraphBuilder, pushStyle),
+                        JSI_EXPORT_FUNC(JsiSkParagraphBuilder, pop))
+ 
+-  size_t getMemoryPressure() const override { return 1024 * 1024; }
++  size_t getMemoryPressure() const override { return 16 * 1024; }
+ 
+   std::string getObjectType() const override { return "JsiSkParagraphBuilder"; }
+ 
+diff --git a/node_modules/@shopify/react-native-skia/cpp/api/JsiSkPictureRecorder.h b/node_modules/@shopify/react-native-skia/cpp/api/JsiSkPictureRecorder.h
+index c950a99..411f034 100644
+--- a/node_modules/@shopify/react-native-skia/cpp/api/JsiSkPictureRecorder.h
++++ b/node_modules/@shopify/react-native-skia/cpp/api/JsiSkPictureRecorder.h
+@@ -57,7 +57,7 @@ public:
+                                        finishRecordingAsPicture),
+                        JSI_EXPORT_FUNC(JsiSkPictureRecorder, dispose))
+ 
+-  size_t getMemoryPressure() const override { return 1024 * 1024; }
++  size_t getMemoryPressure() const override { return 16 * 1024; }
+ 
+   std::string getObjectType() const override { return "JsiSkPictureRecorder"; }
+ 
+diff --git a/node_modules/@shopify/react-native-skia/cpp/api/recorder/JsiRecorder.h b/node_modules/@shopify/react-native-skia/cpp/api/recorder/JsiRecorder.h
+index 46ca09e..2ace455 100644
+--- a/node_modules/@shopify/react-native-skia/cpp/api/recorder/JsiRecorder.h
++++ b/node_modules/@shopify/react-native-skia/cpp/api/recorder/JsiRecorder.h
+@@ -348,9 +348,8 @@ public:
+                        JSI_EXPORT_FUNC(JsiRecorder, applyUpdates),
+                        JSI_EXPORT_FUNC(JsiRecorder, reset))
+ 
+-  // This has no basis in reality but since since these are private long-lived
+-  // objects, we think it is more than fine.
+-  size_t getMemoryPressure() const override { return 5 * 1024 * 1024; }
++  // A list of drawing commands, made again for every redraw of a canvas.
++  size_t getMemoryPressure() const override { return 16 * 1024; }
+ 
+   std::string getObjectType() const override { return "JsiRecorder"; }
+ 

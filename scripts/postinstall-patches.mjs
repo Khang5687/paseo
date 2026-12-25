@@ -152,6 +152,15 @@ const patchedPackages = [
     patchPrefix: "react-native-screens+",
     cwd: "packages/app",
   },
+  // Skia tells the JavaScript engine that small helper objects hold 1 to 5 MB each (its own comment:
+  // "no basis in reality"). One changed file made about 30 MB of such numbers, so the engine cleaned
+  // its memory far too often, also in the middle of opening a chat. Remove when upstream reports
+  // sizes near the real ones.
+  {
+    nodeModulesPath: "packages/app/node_modules/@shopify/react-native-skia",
+    patchPrefix: "@shopify+react-native-skia+",
+    cwd: "packages/app",
+  },
   // Exports the package's context module as lucide-react-native/context so the app imports
   // LucideProvider without loading the barrel that evaluates every icon. Remove when an installed
   // release exports ./context.
