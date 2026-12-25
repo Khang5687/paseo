@@ -1388,6 +1388,7 @@ test("advertises client capabilities in hello", async () => {
       owned_subscriptions: true,
       binary_chunking_v1: true,
       background_output: true,
+      message_progress: true,
       compact_provider_snapshots: true,
       custom_mode_icons: true,
       project_updates: true,
@@ -5558,9 +5559,13 @@ test("uploadFile reads a file source one 1 MiB block at a time and stops on a sh
   client
     .uploadFile({ fileName: "big.bin", mimeType: "application/octet-stream", source })
     .catch(() => undefined);
+  const sentFileFrames = () =>
+    mock.sent
+      .filter((frame) => typeof frame !== "string")
+      .map(assertUint8Array)
+      .map(decodeFileTransferFrame);
   await vi.waitFor(() => {
-    const frames = mock.sent.slice(1).map(assertUint8Array).map(decodeFileTransferFrame);
-    expect(frames.at(-1)?.opcode).toBe(FileTransferOpcode.FileEnd);
+    expect(sentFileFrames().at(-1)?.opcode).toBe(FileTransferOpcode.FileEnd);
   });
 
   expect(reads).toEqual([
@@ -5568,10 +5573,7 @@ test("uploadFile reads a file source one 1 MiB block at a time and stops on a sh
     [MIB, MIB],
     [2 * MIB, 0.5 * MIB + 3],
   ]);
-  const chunks = mock.sent
-    .slice(1)
-    .map(assertUint8Array)
-    .map(decodeFileTransferFrame)
+  const chunks = sentFileFrames()
     .filter((frame) => frame.opcode === FileTransferOpcode.FileChunk)
     .map((frame) => frame.payload);
   expect(Math.max(...chunks.map((chunk) => chunk.byteLength))).toBe(128 * 1024);
@@ -10496,7 +10498,7 @@ test("uploadFile times out 60s after FileEnd if the daemon never responds", asyn
   }
 });
 
-test("uploadFile flushes unpaced transports (supportsDrain=false) via session ping/pong every 1 MiB", async () => {
+test("uploadFile keeps at most 1 MiB unconfirmed on unpaced transports (supportsDrain=false)", async () => {
   const mock = createMockTransport();
   mock.transport.supportsDrain = false;
 
@@ -10513,7 +10515,8 @@ test("uploadFile flushes unpaced transports (supportsDrain=false) via session pi
   mock.triggerOpen();
   await connection;
 
-  const totalBytes = 2 * 1024 * 1024 + 256 * 1024; // 2.25 MiB -> 2 flush barriers at 1 MiB and 2 MiB
+  vi.useFakeTimers();
+  const totalBytes = 2 * 1024 * 1024 + 256 * 1024;
   const upload = client.uploadFile({
     fileName: "photo.png",
     mimeType: "image/png",
@@ -10536,48 +10539,39 @@ test("uploadFile flushes unpaced transports (supportsDrain=false) via session pi
       .filter((env) => env.type === "session" && env.message?.type === "ping")
       .map((env) => env.message.requestId as string);
 
-  // First 1 MiB window must pause and emit a session ping before queuing more chunks.
-  await vi.waitFor(() => {
-    expect(findPingRequests()).toHaveLength(1);
-  });
+  const answerPing = (index: number) =>
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "pong",
+        payload: {
+          requestId: findPingRequests()[index],
+          serverReceivedAt: Date.now(),
+          serverSentAt: Date.now(),
+        },
+      }),
+    );
+
+  // One ping per 128 KiB; the upload pauses with eight of them open.
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(findPingRequests()).toHaveLength(8);
   expect(sentChunkBytes()).toBe(1024 * 1024);
 
-  // Answer first flush ping -> second 1 MiB window streams and pauses at 2 MiB.
-  mock.triggerMessage(
-    wrapSessionMessage({
-      type: "pong",
-      payload: {
-        requestId: findPingRequests()[0],
-        serverReceivedAt: Date.now(),
-        serverSentAt: Date.now(),
-      },
-    }),
+  // Each answer lets the next piece go.
+  answerPing(0);
+  await vi.advanceTimersByTimeAsync(1_000);
+  expect(findPingRequests()).toHaveLength(9);
+  expect(sentChunkBytes()).toBe(1024 * 1024 + 128 * 1024);
+
+  // Seventeen pings in all: the answer to the upload confirms the eighteenth piece.
+  for (let index = 1; index < 17; index += 1) {
+    answerPing(index);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  expect(findPingRequests()).toHaveLength(17);
+  const lastFrame = mock.sent.findLast((frame) => typeof frame !== "string");
+  expect(decodeFileTransferFrame(assertUint8Array(lastFrame))?.opcode).toBe(
+    FileTransferOpcode.FileEnd,
   );
-
-  await vi.waitFor(() => {
-    expect(findPingRequests()).toHaveLength(2);
-  });
-  expect(sentChunkBytes()).toBe(2 * 1024 * 1024);
-
-  // Answer second flush ping -> final 256 KiB and FileEnd are sent.
-  mock.triggerMessage(
-    wrapSessionMessage({
-      type: "pong",
-      payload: {
-        requestId: findPingRequests()[1],
-        serverReceivedAt: Date.now(),
-        serverSentAt: Date.now(),
-      },
-    }),
-  );
-
-  await vi.waitFor(() => {
-    const frames = mock.sent
-      .filter((frame) => typeof frame !== "string")
-      .map(assertUint8Array)
-      .map(decodeFileTransferFrame);
-    expect(frames.at(-1)?.opcode).toBe(FileTransferOpcode.FileEnd);
-  });
   expect(sentChunkBytes()).toBe(totalBytes);
 
   const file = {

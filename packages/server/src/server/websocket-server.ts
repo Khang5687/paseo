@@ -2309,6 +2309,8 @@ export class VoiceAssistantWebSocketServer {
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
     transport.background =
       transport.enabled && hello.capabilities?.[CLIENT_CAPS.backgroundOutput] === true;
+    transport.reportsProgress =
+      transport.enabled && hello.capabilities?.[CLIENT_CAPS.messageProgress] === true;
     // COMPAT(frameCodecs): added in v0.20.0; older clients omit frame_codecs and stay uncompressed.
     const clientCodecs = hello.capabilities?.[CLIENT_CAPS.frameCodecs];
     transport.codec = Array.isArray(clientCodecs)
@@ -2348,6 +2350,8 @@ export class VoiceAssistantWebSocketServer {
           if (!sendBoundedPhysicalFrame(params)) throw new Error("Source is closed");
           return undefined;
         },
+        // A big message arrives in pieces for minutes on a slow link before there is one to handle.
+        onActivity: () => this.applicationSocketLease.renew(ws),
         deliver: (frame) =>
           this.handleRawMessage(ws, typeof frame === "string" ? frame : Buffer.from(frame)),
       });
@@ -5595,8 +5599,6 @@ export class VoiceAssistantWebSocketServer {
     ) {
       return;
     }
-
-    this.applicationSocketLease.renew(ws);
 
     const activeConnection = this.sessions.get(ws);
     const pendingConnection = this.pendingConnections.get(ws);
