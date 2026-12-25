@@ -5,6 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
+import {
+  KeyboardTargetShiftContext,
+  KeyboardTranslationContext,
+  type KeyboardTranslationScope,
+} from "@/keyboard/shift/internal/context";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { ShellLayoutProvider, solveShellLayout, type ShellIntent } from "@/shell-layout";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
@@ -15,6 +20,8 @@ import { EndPinnedScrollView, type EndPinMode } from "./native-end-pin";
 import { useIsNearBottom, useNearBottom } from "./near-bottom";
 import type { StreamRenderInput, StreamViewportHandle } from "./strategy";
 import { computeEstimatedNativeListSize, createNativeStreamStrategy } from "./strategy-native";
+import { FindBarRoomProvider } from "./match-placement";
+import { StreamTopOverlayProvider } from "./top-overlay";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -690,6 +697,134 @@ describe("NativeStreamViewport", () => {
       pinObserver.disconnect();
       (Platform as { OS: string }).OS = originalOS;
     }
+  });
+});
+
+const LIFTED: KeyboardTranslationScope = {
+  translation: { enabled: true, bottomClearance: 0, keyboardGap: 0 },
+  measureAtRest: async () => null,
+};
+
+describe("showMatch", () => {
+  const HEADER = 40;
+  const FADE = 48;
+  const KEYBOARD = 150;
+  const BAR = 60;
+  const TALL_ROW_STYLE = { height: 1000 };
+  /** Forty rows of a chat under a floating header, with the find bar open. */
+  async function openFind(tallRow?: number) {
+    const strategy = createNativeStreamStrategy();
+    const viewportRef = createRef<StreamViewportHandle | null>();
+    const rows = makeRows(SHORT_ROW_COUNT);
+    const renderRow = (item: StreamItem) => (
+      <View
+        testID={`native-row-${item.id}`}
+        style={item.id === `msg-${tallRow}` ? TALL_ROW_STYLE : SHORT_ROW_STYLE}
+      />
+    );
+    const renderers: StreamRenderInput["renderers"] = {
+      renderHistoryVirtualizedRow: () => null,
+      renderHistoryMountedRow: renderRow,
+      renderLiveHeadRow: renderRow,
+      renderLiveAuxiliary: () => null,
+    };
+    const draw = (keyboard: number, findBarRoom = BAR) =>
+      act(async () => {
+        root.render(
+          <Shell>
+            <KeyboardTargetShiftContext.Provider value={keyboard}>
+              <KeyboardTranslationContext.Provider value={LIFTED}>
+                <StreamTopOverlayProvider value={HEADER}>
+                  <FindBarRoomProvider value={findBarRoom}>
+                    <View style={FILL}>
+                      {strategy.render({
+                        agentId: "agent",
+                        ...mountedHistory(rows),
+                        renderers,
+                        listEmptyComponent: null,
+                        viewportRef,
+                        routeBottomAnchorRequest: null,
+                        isAuthoritativeHistoryReady: true,
+                        revealInitialHistory: true,
+                        suppressInitialHide: true,
+                        onNearBottomChange: () => {},
+                        onNearHistoryStart: loadNoHistory,
+                        isLoadingOlderHistory: false,
+                        hasOlderHistory: false,
+                        olderHistoryProgressKey: null,
+                        scrollEnabled: true,
+                        listStyle: FILL,
+                        baseListContentContainerStyle: undefined,
+                        forwardListContentContainerStyle: undefined,
+                        contentMaxWidth: undefined,
+                      })}
+                    </View>
+                  </FindBarRoomProvider>
+                </StreamTopOverlayProvider>
+              </KeyboardTranslationContext.Provider>
+            </KeyboardTargetShiftContext.Provider>
+          </Shell>,
+        );
+      });
+    await draw(0);
+    const row = (index: number) => host.querySelector(`[data-testid="native-row-msg-${index}"]`);
+    await expect.poll(() => row(SHORT_ROW_COUNT - 1)).not.toBeNull();
+    await waitForCommitsToStop();
+    // The reader is up in the chat: a browser drops an animated scroll that starts while the list
+    // still lets go of its end.
+    await act(async () => {
+      host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = 500;
+    });
+    await waitForCommitsToStop();
+    const show = (index: number, depth = 0) =>
+      act(async () => viewportRef.current?.showMatch?.({ messageId: `msg-${index}`, depth }));
+    /** The row's top in the list, which the keyboard lifts as a whole. */
+    const top = (index: number) => {
+      const element = row(index);
+      if (!element) return null;
+      return Math.round(element.getBoundingClientRect().top - host.getBoundingClientRect().top);
+    };
+    return { draw, show, top };
+  }
+
+  const settled = { timeout: 5000 };
+
+  it("lands clear of the header's fade, and moves clear of a keyboard that comes up later", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    await chat.draw(KEYBOARD);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE + KEYBOARD);
+    // The keyboard goes away under the reader's finger: the match stays where it is in the list.
+    await chat.draw(0);
+    await nextFrame();
+    expect(chat.top(20)).toBe(HEADER + FADE + KEYBOARD);
+  });
+
+  it("gives the oldest message room above it, and takes it back when find closes", async () => {
+    const chat = await openFind();
+    await chat.draw(KEYBOARD);
+    await chat.show(0);
+    await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    await chat.draw(0, 0);
+    await expect.poll(() => chat.top(0), settled).toBeLessThan(HEADER + FADE);
+  });
+
+  it("keeps the newest message above the find bar", async () => {
+    const chat = await openFind();
+    await chat.draw(KEYBOARD);
+    await chat.show(SHORT_ROW_COUNT - 1);
+    await expect
+      .poll(() => (chat.top(SHORT_ROW_COUNT - 1) ?? 0) + SHORT_ROW_STYLE.height, settled)
+      .toBe(VIEWPORT_HEIGHT - BAR);
+  });
+
+  it("shows the words far down a long message", async () => {
+    const chat = await openFind(20);
+    await chat.draw(KEYBOARD);
+    await chat.show(20, 0.8);
+    const middle = (HEADER + FADE + KEYBOARD + VIEWPORT_HEIGHT - BAR) / 2;
+    await expect.poll(() => (chat.top(20) ?? 0) + 800, settled).toBe(middle);
   });
 });
 

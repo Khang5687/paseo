@@ -5,11 +5,13 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
 } from "react";
-import { Keyboard, View } from "react-native";
+import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { FindBarRoomProvider } from "../match-placement";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
 import { useLandedMark } from "./landing";
@@ -24,6 +26,11 @@ interface Landed {
 }
 const NOTHING_LANDED: Landed = { messageId: null, mark: null };
 const LandedMessage = createContext<Landed>(NOTHING_LANDED);
+
+/** The bar's height until it is measured; it grows with the text size and its error line. */
+const BAR_HEIGHT = 60;
+/** Between a message and the bar under it. */
+const BAR_GAP = 8;
 
 /**
  * Native text has no ranges, so each matched message is one stop: find loads and scrolls to it,
@@ -44,8 +51,8 @@ export function ChatFind({
   bottomInset,
   children,
 }: ChatFindProps) {
-  const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
-  bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
+  const bindings = useRef({ items, viewportRef, revealLoadedMessage, visibleMessageIds });
+  bindings.current = { items, viewportRef, revealLoadedMessage, visibleMessageIds };
   const active = useRetainedPanelActive();
   const model = useMemo(
     () =>
@@ -65,16 +72,11 @@ export function ChatFind({
   }, [active, model]);
   const widget = useChatFindRequests({ model, serverId, agentId, active });
   useChatFindShortcut({ model, widget, active });
-  // The open keyboard pushes the top of the chat, where a match lands, off the screen. The first
-  // step puts it away and shows the match it hid.
-  const next = useCallback(() => {
-    if (Keyboard.isVisible()) Keyboard.dismiss();
-    else model.next();
-  }, [model]);
-  const previous = useCallback(() => {
-    if (Keyboard.isVisible()) Keyboard.dismiss();
-    else model.previous();
-  }, [model]);
+  const [barHeight, setBarHeight] = useState(BAR_HEIGHT);
+  const measureBar = useCallback(
+    (event: LayoutChangeEvent) => setBarHeight(event.nativeEvent.layout.height),
+    [],
+  );
   const barStyle = useMemo(() => [styles.bar, { bottom: bottomInset }], [bottomInset]);
   const opacity = useLandedMark({ model, state, serverId, agentId, active });
   const messageId = state.selectedItemId;
@@ -88,15 +90,17 @@ export function ChatFind({
   );
   return (
     <>
-      <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
+      <FindBarRoomProvider value={state.open ? bottomInset + barHeight + BAR_GAP : 0}>
+        <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
+      </FindBarRoomProvider>
       {state.open ? (
-        <View style={barStyle} testID="chat-find-bar">
+        <View style={barStyle} onLayout={measureBar} testID="chat-find-bar">
           <ChatFindBar
             model={model}
             state={state}
             widget={widget}
-            onNext={next}
-            onPrevious={previous}
+            onNext={model.next}
+            onPrevious={model.previous}
             onClose={model.close}
           />
         </View>

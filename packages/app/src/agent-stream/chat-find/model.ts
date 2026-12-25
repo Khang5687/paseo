@@ -156,8 +156,6 @@ export class ChatFindModel {
   private scanned = false;
   /** How long the last turn that counted a message took. */
   private scanMs = 0;
-  /** Resumes the step that waits for more messages to be counted. */
-  private onScanTurn: (() => void) | null = null;
   /** Newest first. */
   private matches: Match[] = [];
   private current: Current | null = null;
@@ -165,6 +163,10 @@ export class ChatFindModel {
   private started = false;
   /** The first match reached the screen. */
   private shown = false;
+  /** A match is on its way to the screen. */
+  private stepping = false;
+  /** A step whose match is not known yet: more messages are being counted, here or by the host. */
+  private waiting: Direction | null = null;
 
   private searching = new AbortController();
   private step = new AbortController();
@@ -260,6 +262,8 @@ export class ChatFindModel {
     this.current = null;
     this.started = false;
     this.shown = false;
+    this.stepping = false;
+    this.waiting = null;
   }
   private fail(error: unknown, signal: AbortSignal) {
     if (signal.aborted) return;
@@ -397,7 +401,6 @@ export class ChatFindModel {
     }
     if (more) this.scanTimer = setTimeout(this.scan, 0);
     this.update();
-    this.onScanTurn?.();
   };
 
   /** Lists the loaded messages that match, and the host's locations of messages not loaded. */
@@ -459,7 +462,10 @@ export class ChatFindModel {
   private update() {
     this.listMatches();
     this.publish(this.progress());
-    if (this.started) return;
+    if (this.started) {
+      this.resume();
+      return;
+    }
     const searched = this.scanned && this.host !== "asking";
     // A loaded match needs no wait, even when the host knows a newer one.
     const left = this.matches.filter(({ id }) => id === null || !this.undisplayed.has(id));
@@ -495,6 +501,7 @@ export class ChatFindModel {
     }
     // Enter right after typing asks for the first match, which is on its way.
     if (!this.shown) return;
+    this.waiting = null;
     const { index, listed } = this.currentPlace(current);
     if (listed) {
       const match = this.matches[index]!;
@@ -505,59 +512,75 @@ export class ChatFindModel {
         return;
       }
     }
-    void this.show(null, direction === "older" ? LAST : 0, direction);
+    this.goOn(direction);
   }
-  /** The match after the current one, starting over at the other end of the chat. */
+  /**
+   * The match after the current one, starting over at the other end of the chat. Undefined while
+   * one in between may still turn up.
+   */
   private neighbor(direction: Direction): Match | undefined {
     const { index, listed } = this.currentPlace(this.current!);
-    if (direction === "newer") return this.matches[index - 1] ?? this.matches.at(-1);
-    const older = this.matches[listed ? index + 1 : index];
-    // An older one may still turn up while messages are being counted.
-    return older ?? (this.scanned ? this.matches[0] : undefined);
-  }
-  /** Waits for the scan, which takes turns with the rest of the app, to get to a match. */
-  private async scannedNeighbor(direction: Direction, signal: AbortSignal) {
-    while (!this.scanned) {
-      await new Promise<void>((resolve) => (this.onScanTurn = resolve));
-      if (signal.aborted) return undefined;
-      const match = this.neighbor(direction);
-      if (match) return match;
+    const known = this.scanned && this.host !== "asking";
+    if (direction === "newer") {
+      return this.matches[index - 1] ?? (known ? this.matches.at(-1) : undefined);
     }
-    return undefined;
+    const older = this.matches[listed ? index + 1 : index];
+    if (!older) return known ? this.matches[0] : undefined;
+    // The host names the oldest ones first, so its later pages can hold a nearer one.
+    const nearer = this.host === "asking" && this.locations.at(-1);
+    return !older.id && nearer && nearer.seq < this.current!.anchorSeq ? undefined : older;
+  }
+  /** Goes to the match after the current one, as soon as it is known. */
+  private goOn(direction: Direction) {
+    this.waiting = direction;
+    this.resume();
+  }
+  private resume() {
+    const { waiting } = this;
+    if (!waiting) return;
+    const match = this.neighbor(waiting);
+    if (match) {
+      this.waiting = null;
+      void this.show(match, waiting === "older" ? LAST : 0, waiting);
+    } else if (this.stepping) {
+      // The match before it reaches the screen first, and stays there during the wait.
+    } else if (this.scanned && this.matches.length === 0) {
+      // Nothing left is displayed; the host may still name more.
+      this.waiting = null;
+      this.operations.clear();
+      this.current = null;
+      this.started = false;
+      this.publish({ phase: "searching", selectedItemId: null });
+      this.update();
+    } else {
+      this.publish({ phase: "searching" });
+    }
   }
 
-  /** Shows a match (the one after the current when null), or the next one that is displayed. */
-  private async show(match: Match | null, occurrence: number, direction: Direction) {
+  /** Shows a match, or the next one that turns out to be displayed. */
+  private async show(match: Match, occurrence: number, direction: Direction) {
     this.step.abort();
     this.step = new AbortController();
     const { signal } = this.step;
     clearTimeout(this.lookAheadTimer);
     this.operations.clear();
     this.started = true;
+    this.stepping = true;
+    this.current = { ...match, occurrence };
     // The result set has begun: a history replaced from here on is a change under it.
     this.resultEpoch ??= this.epoch;
     try {
-      let next = match;
-      for (;;) {
-        next ??=
-          this.neighbor(direction) ?? (await this.scannedNeighbor(direction, signal)) ?? null;
-        if (signal.aborted) return;
-        if (!next) break;
-        this.current = { ...next, occurrence };
-        const message = this.loadedMessage(next) ?? (await this.load(next, signal));
-        if (signal.aborted) return;
-        if (await this.reveal(message, signal)) {
-          this.lookAheadSoon();
-          return;
-        }
-        if (signal.aborted) return;
-        next = null;
+      const message = this.loadedMessage(match) ?? (await this.load(match, signal));
+      if (signal.aborted) return;
+      const displayed = await this.reveal(message, signal);
+      if (signal.aborted) return;
+      this.stepping = false;
+      if (displayed) {
+        this.lookAheadSoon();
+        this.resume();
+      } else {
+        this.goOn(this.waiting ?? direction);
       }
-      // Nothing left is displayed; the host may still name more.
-      this.current = null;
-      this.started = false;
-      this.publish({ phase: "searching", selectedItemId: null });
-      this.update();
     } catch (error) {
       this.fail(error, signal);
     }

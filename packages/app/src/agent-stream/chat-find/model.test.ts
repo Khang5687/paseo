@@ -80,9 +80,182 @@ it("shows the newest loaded match before the host answers, and steps between loa
   model.next();
   await expect.poll(() => model.getSnapshot().phase).toBe("ready");
   expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", occurrence: 1 });
-  model.next();
+  model.previous();
   await expect.poll(() => model.getSnapshot().phase).toBe("ready");
   expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-3", occurrence: 0 });
+});
+
+/** Rows 8 and 9 are loaded, row 8 is on screen, and the host has not answered. */
+async function atTheOldestLoaded(anyAccent = true) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const shown: string[] = [];
+  let answer!: (value: AgentTimelineSearchPayload) => void;
+  let refuse!: (error: Error) => void;
+  const model = createModel({
+    anyAccent: () => anyAccent,
+    search: ({ text }) =>
+      text
+        ? new Promise((resolve, reject) => {
+            answer = resolve;
+            refuse = reject;
+          })
+        : Promise.resolve(response([])),
+    async load() {
+      model.updateHistory(
+        "epoch",
+        [2, 5, 8, 9].map((seq) => message(seq)),
+        null,
+      );
+    },
+    async reveal(id) {
+      shown.push(id);
+      return { count: 1, occurrence: 0 };
+    },
+    clear: () => void shown.push("clear"),
+  });
+  model.updateHistory("epoch", [message(8), message(9)], null);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(300);
+  model.next();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(shown.at(-1)).toBe("row-8");
+  shown.length = 0;
+  return {
+    model,
+    shown,
+    async answer(page: AgentTimelineSearchPayload) {
+      answer(page);
+      await vi.advanceTimersByTimeAsync(0);
+    },
+    async refuse() {
+      refuse(new Error("Host disconnected"));
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  };
+}
+
+it.each([
+  ["new", true],
+  ["old", false],
+])(
+  "waits at the oldest loaded match for a %s host that is still reading",
+  async (_label, accent) => {
+    const { model, shown, answer } = await atTheOldestLoaded(accent);
+    model.next();
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(shown).toEqual([]);
+    expect(model.getSnapshot()).toMatchObject({ phase: "searching", selectedItemId: "row-8" });
+    // The oldest come first; a later page holds the one that is next.
+    await answer(response(inReplies(2), 2));
+    expect(shown).toEqual([]);
+    await answer(response(inReplies(5, 8, 9)));
+    expect(shown).toEqual(["clear", "row-5"]);
+    expect(model.getSnapshot()).toMatchObject({ phase: "ready", occurrence: 2, count: 4 });
+  },
+);
+
+it("waits at the newest match too, and then goes to the oldest", async () => {
+  const { model, shown, answer } = await atTheOldestLoaded();
+  model.previous();
+  await vi.advanceTimersByTimeAsync(0);
+  model.previous();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "searching", selectedItemId: "row-9" });
+  await answer(response(inReplies(2, 8, 9)));
+  expect(shown).toEqual(["clear", "row-9", "clear", "row-2"]);
+});
+
+it("ends the wait when the host fails, and starts over among the loaded matches", async () => {
+  const { model, shown, refuse } = await atTheOldestLoaded();
+  model.next();
+  await refuse();
+  expect(shown).toEqual(["clear", "row-9"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", failure: "connection" });
+});
+
+it.each([
+  ["a press the other way", (model: ChatFindModel) => model.previous(), "row-9"],
+  ["a new query", (model: ChatFindModel) => model.setQuery("none"), null],
+  ["closing", (model: ChatFindModel) => model.close(), null],
+])("gives up the wait on %s", async (_label, change, selectedItemId) => {
+  const { model, shown, answer } = await atTheOldestLoaded();
+  model.next();
+  change(model);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(response(selectedItemId ? inReplies(2, 8, 9) : []));
+  expect(shown).not.toContain("row-2");
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId });
+});
+
+it("shows the match before the one a quick second press waits for", async () => {
+  const { model, shown, answer } = await atTheOldestLoaded();
+  model.previous();
+  await vi.advanceTimersByTimeAsync(0);
+  shown.length = 0;
+  model.next();
+  model.next();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(shown).toEqual(["clear", "row-8"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "searching", selectedItemId: "row-8" });
+  await answer(response(inReplies(2, 8, 9)));
+  expect(shown.at(-1)).toBe("row-2");
+});
+
+it("counts with the host's number until a loaded message is counted here", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  // Every message uses up a turn of the scan.
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const model = createModel({
+    async search() {
+      return response([{ seq: 1, role: "assistant", count: 4 }, ...inReplies(3)]);
+    },
+  });
+  model.updateHistory("epoch", [message(1), message(2, "none"), message(3)], null);
+  model.open();
+  model.setQuery("target");
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(model.getSnapshot()).toMatchObject({ count: 5, complete: false });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(model.getSnapshot()).toMatchObject({ count: 2, complete: true });
+});
+
+it("fails when the page of a match never brings its message", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const model = createModel({
+    async search() {
+      return response(inReplies(1));
+    },
+    async load() {},
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(4900);
+  expect(model.getSnapshot().phase).toBe("loading");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(model.getSnapshot()).toMatchObject({ phase: "error", failure: "reveal" });
+});
+
+it("asks an older host once for letters typed fast", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked: string[] = [];
+  const model = createModel({
+    anyAccent: () => false,
+    async search({ text }) {
+      asked.push(text);
+      return response([]);
+    },
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  for (const query of ["t", "ta", "tar"]) {
+    model.setQuery(query);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual(["tar"]);
 });
 
 it("keeps the match on screen when the host's list arrives, and only moves its position", async () => {
@@ -165,6 +338,14 @@ it("reads the page of the next older match ahead, and shows it only on the press
 it.each([
   ["a minute has passed", () => vi.advanceTimersByTimeAsync(60_000)],
   ["a rewind arrived", (model: ChatFindModel) => model.updateHistory("epoch", [message(5)], 3)],
+  [
+    "find was closed",
+    async (model: ChatFindModel) => {
+      model.close();
+      model.open();
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  ],
 ])("loads the page anew when %s since it was read ahead", async (_label, change) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const calls: string[] = [];
@@ -221,6 +402,12 @@ it("never holds the app for long, not even when a press needs a far match", asyn
         return text;
       },
     });
+  let longest = 0;
+  const timed = async (work: () => unknown) => {
+    const start = clock;
+    await work();
+    longest = Math.max(longest, clock - start);
+  };
   const revealed: string[] = [];
   const model = createModel({
     search: () => never,
@@ -235,17 +422,9 @@ it("never holds the app for long, not even when a press needs a far match", asyn
   );
   model.updateHistory("epoch", items, null);
   model.open();
-  model.setQuery("target");
-  await Promise.resolve();
+  await timed(() => model.setQuery("target"));
   await vi.advanceTimersByTimeAsync(0);
   expect(revealed).toEqual(["row-200"]);
-
-  let longest = 0;
-  const timed = async (work: () => unknown) => {
-    const start = clock;
-    await work();
-    longest = Math.max(longest, clock - start);
-  };
   await timed(() => model.next());
   while (revealed.length < 3) await timed(() => vi.advanceTimersToNextTimerAsync());
   expect(revealed).toEqual(["row-200", "row-100", "row-1"]);

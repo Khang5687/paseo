@@ -6,6 +6,7 @@ import { useChatFindShortcut } from "@/agent-stream/chat-find/shortcut";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import type { PaneFindHandle } from "@/pane-find";
 import { getShortcutOs } from "@/utils/shortcut-platform";
+import type { BoardChatTarget } from "./chat-side";
 import { BoardConversation, type ChatDetails } from "./chat-side-view";
 
 const openFind = vi.hoisted(() => vi.fn());
@@ -21,7 +22,15 @@ vi.mock("@/agent-embed", () => ({
 }));
 vi.mock("@/panels/file-panel", () => ({ filePanelRegistration: { component: () => null } }));
 
-const TARGET = { serverId: "host", workspaceId: "workspace", agentId: "agent" };
+const TARGET: BoardChatTarget = {
+  key: "host:workspace",
+  serverId: "host",
+  workspaceId: "workspace",
+  agentId: "agent",
+  projectId: null,
+  projectName: null,
+  title: "Chat",
+};
 const noop = () => {};
 const DETAILS: ChatDetails = {
   detail: null,

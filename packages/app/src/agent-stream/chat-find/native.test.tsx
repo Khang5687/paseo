@@ -22,6 +22,8 @@ import type { StreamViewportHandle } from "../strategy";
 // @ts-expect-error TS5097: the extension picks the native file
 import { ChatFind, ChatFindExpansion } from "./index.tsx";
 import { openChatFind } from "./request";
+// @ts-expect-error TS5097: the extension picks the native file
+import { matchDepth } from "./viewport.ts";
 
 const host = vi.hoisted(() => ({
   anyAccent: false,
@@ -77,8 +79,8 @@ class Phone {
     }));
     this.firstLoaded = Math.max(0, texts.length - loaded);
     this.viewport.current = {
-      scrollToMessage: (id: string) => this.landedOn.push(id),
-    } as unknown as StreamViewportHandle;
+      showMatch: (match) => match && this.landedOn.push(match.messageId),
+    } satisfies Partial<StreamViewportHandle> as unknown as StreamViewportHandle;
     host.search = (query) => ({
       ...CHAT,
       requestId: "request",
@@ -237,6 +239,19 @@ it("starts at the newest message and goes up to one that is not loaded yet, and 
   expect(phone.position()).toBe("1 of 2");
   expect(phone.landedOn).toEqual(["m2", "m0", "m2"]);
   phone.leave();
+});
+
+it("tells the chat how far down a long message the words are", () => {
+  const lines = Array.from({ length: 100 }, (_, index) => `line ${index}`);
+  const text = lines.join("\n");
+  const terms = { text: "line 80", anyAccent: true };
+  expect(matchDepth(text, terms)).toBeCloseTo(0.8, 1);
+  expect(matchDepth(text, { ...terms, text: "line 0" })).toBeLessThan(0.01);
+  expect(matchDepth(text, { ...terms, text: "nowhere" })).toBe(0);
+  // One paragraph wraps over many lines.
+  expect(
+    matchDepth(`${"word ".repeat(900)}desk ${"word ".repeat(100)}`, { ...terms, text: "desk" }),
+  ).toBeCloseTo(0.9, 1);
 });
 
 it("points the up arrow at older messages", async () => {

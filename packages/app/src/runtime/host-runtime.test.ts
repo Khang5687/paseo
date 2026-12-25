@@ -51,6 +51,7 @@ import { inMemoryDeviceKeyStorage } from "@/test-utils/device-key-storage";
 import { replicaPayloadBytes } from "./replica-cache/payload-bytes";
 import type { ReplicaRow, ReplicaRowSize, ReplicaRowStore } from "./replica-cache/row-store";
 
+import type { ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
 import { subscriptionFixture } from "./subscription-fixture";
 import type { HostConfirmationRequest } from "./host-confirmation";
 
@@ -3465,31 +3466,39 @@ async function readRegistry(storage: HostRuntimeStorage): Promise<unknown> {
 }
 
 describe("HostRuntimeStore", () => {
-  it("keeps a page read ahead out of the chat until it is asked for", async () => {
-    const host = makeHost();
+  /** A chat of which only row 2 is loaded; the host's page around it holds row 1. */
+  async function readAheadFixture() {
+    const host = makeHost({ connections: [directA] });
     const { serverId } = host;
-    const requests: string[] = [];
+    const served = { epoch: "epoch-1", maxSeq: 2, reads: 0 };
+    const page = (
+      direction: "tail" | "before",
+      entry: ReturnType<typeof timelineEntry>,
+    ): Parameters<ViewedTimelineOwner["applyTimelineResponse"]>[0] => {
+      const cursor = { epoch: served.epoch, seq: entry.seqStart };
+      return {
+        requestId: "page",
+        agentId: "agent",
+        agent: null,
+        direction,
+        projection: "projected",
+        reset: false,
+        epoch: served.epoch,
+        error: null,
+        hasNewer: false,
+        hasOlder: direction === "tail",
+        staleCursor: false,
+        gap: false,
+        window: { minSeq: 1, maxSeq: served.maxSeq, nextSeq: served.maxSeq + 1 },
+        startCursor: cursor,
+        endCursor: cursor,
+        entries: [entry],
+      };
+    };
     const client = Object.assign(makeConnectedProbeClient(5), {
-      async fetchAgentTimeline(agentId: string) {
-        requests.push(agentId);
-        return {
-          requestId: "page",
-          agentId,
-          agent: null,
-          direction: "before",
-          projection: "projected",
-          reset: false,
-          epoch: "epoch-1",
-          error: null,
-          hasNewer: false,
-          hasOlder: false,
-          staleCursor: false,
-          gap: false,
-          window: { minSeq: 1, maxSeq: 2, nextSeq: 3 },
-          startCursor: { epoch: "epoch-1", seq: 1 },
-          endCursor: { epoch: "epoch-1", seq: 1 },
-          entries: [timelineEntry(1, "older")],
-        };
+      async fetchAgentTimeline() {
+        served.reads += 1;
+        return page("before", timelineEntry(1, `read ${served.reads}`));
       },
     });
     const store = new HostRuntimeStore({
@@ -3507,55 +3516,97 @@ describe("HostRuntimeStore", () => {
         }),
       },
     });
-    const loaded = () =>
-      (useSessionStore.getState().sessions[serverId]?.agentStreamTail.get("agent") ?? []).flatMap(
-        (item) => (item.kind === "assistant_message" ? [item.text] : []),
-      );
-    try {
-      await store.boot();
-      await expect.poll(() => store.getSnapshot(serverId)?.connectionStatus).toBe("online");
-      useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
-      const owner = store.createViewedTimelineOwner(serverId, {
-        afterPaint: afterPaintScheduler,
-        canCheckFreshness: () => false,
-        observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
-        readCursor: () => undefined,
-        fetchPage: async () => ({ hasNewer: false, endCursor: null, outcome: "applied" }),
-        fetchLatestTail: async () => undefined,
-        reportError: () => undefined,
-      });
-      useSessionStore.getState().setViewedTimelineSync(serverId, owner);
-      owner.applyTimelineResponse({
-        requestId: "tail",
-        agentId: "agent",
-        agent: null,
-        direction: "tail",
-        projection: "projected",
-        reset: false,
-        epoch: "epoch-1",
-        error: null,
-        hasNewer: false,
-        hasOlder: true,
-        staleCursor: false,
-        gap: false,
-        window: { minSeq: 1, maxSeq: 2, nextSeq: 3 },
-        startCursor: { epoch: "epoch-1", seq: 2 },
-        endCursor: { epoch: "epoch-1", seq: 2 },
-        entries: [timelineEntry(2, "newest")],
-      });
+    const loaded = () => {
+      const session = useSessionStore.getState().sessions[serverId];
+      return [
+        ...(session?.agentStreamTail.get("agent") ?? []),
+        ...(session?.agentStreamHead.get("agent") ?? []),
+      ]
+        .flatMap((item) => (item.kind === "assistant_message" ? [item.text] : []))
+        .join(" ");
+    };
+    await store.boot();
+    await expect.poll(() => store.getSnapshot(serverId)?.connectionStatus).toBe("online");
+    useSessionStore.getState().initializeSession(serverId, client as unknown as DaemonClient);
+    const owner = store.createViewedTimelineOwner(serverId, {
+      afterPaint: afterPaintScheduler,
+      canCheckFreshness: () => false,
+      observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
+      readCursor: () => undefined,
+      fetchPage: async () => ({ hasNewer: false, endCursor: null, outcome: "applied" }),
+      fetchLatestTail: async () => undefined,
+      reportError: () => undefined,
+    });
+    useSessionStore.getState().setViewedTimelineSync(serverId, owner);
+    owner.applyTimelineResponse(page("tail", timelineEntry(2, "newest")));
+    return {
+      served,
+      page,
+      owner,
+      loaded,
+      readAhead: () =>
+        store.readAgentTimelineAhead(serverId, "agent", {
+          direction: "before",
+          cursor: { epoch: "epoch-1", seq: 2 },
+        }),
+      dispose() {
+        owner.dispose();
+        store.syncHosts([]);
+        useSessionStore.getState().clearSession(serverId);
+      },
+    };
+  }
 
-      const showPage = await store.readAgentTimelineAhead(serverId, "agent", {
-        direction: "before",
-        cursor: { epoch: "epoch-1", seq: 2 },
-      });
-      expect(loaded()).toEqual(["newest"]);
+  it("keeps a page read ahead out of the chat until it is asked for", async () => {
+    const { served, loaded, readAhead, dispose } = await readAheadFixture();
+    try {
+      const showPage = await readAhead();
+      expect(loaded()).toBe("newest");
       await showPage();
-      expect(loaded().join(" ")).toContain("older");
-      expect(requests).toEqual(["agent"]);
-      owner.dispose();
+      expect(loaded()).toContain("read 1");
+      expect(served.reads).toBe(1);
     } finally {
-      store.syncHosts([]);
-      useSessionStore.getState().clearSession(serverId);
+      dispose();
+    }
+  });
+
+  it("reads a page read ahead again when the chat has grown since", async () => {
+    const { served, owner, loaded, readAhead, dispose } = await readAheadFixture();
+    try {
+      const showPage = await readAhead();
+      served.maxSeq = 3;
+      // Still in the queue when the reader presses.
+      owner.applyStreamEvent("agent", {
+        event: {
+          type: "timeline",
+          provider: "codex",
+          item: { type: "assistant_message", text: "go on", messageId: "go-on" },
+        },
+        seq: 3,
+        epoch: "epoch-1",
+        timestamp: new Date("2026-08-26T10:00:03.000Z"),
+      });
+      await showPage();
+      expect(served.reads).toBe(2);
+      expect(loaded()).toContain("read 2");
+      expect(loaded()).not.toContain("read 1");
+    } finally {
+      dispose();
+    }
+  });
+
+  it("reads a page read ahead again when the history was replaced since", async () => {
+    const { served, page, owner, readAhead, loaded, dispose } = await readAheadFixture();
+    try {
+      const showPage = await readAhead();
+      served.epoch = "epoch-2";
+      owner.applyTimelineResponse({ ...page("tail", timelineEntry(2, "replaced")), reset: true });
+      await showPage();
+      expect(served.reads).toBe(2);
+      expect(loaded()).toContain("read 2");
+      expect(loaded()).not.toContain("read 1");
+    } finally {
+      dispose();
     }
   });
 

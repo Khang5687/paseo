@@ -65,17 +65,34 @@ interface Pending {
   finish(): void;
 }
 
+interface Landing {
+  seq: number;
+  occurrence: number;
+}
+
 /** One chat: the host knows all of it, the app has some messages loaded. */
 class Chat {
   readonly messages: Placed[] = [];
   readonly pending: Pending[] = [];
   readonly reveals: string[] = [];
   loads = 0;
-  /** Pages put into the chat while the reader was reading. */
+  /**
+   * Pages loaded, or shown after they were read ahead, while the reader was reading. A load they
+   * asked for may still arrive after they typed on.
+   */
   uninvited = 0;
   query = "";
   /** The reader typed or pressed, and the match they asked for is not on screen yet. */
   private waiting = false;
+  /** The match on screen, and the presses since it got there. */
+  private landed: Landing | null = null;
+  private presses: boolean[] = [];
+  private lastReveal: Landing | null = null;
+  /** The host has named every match of the query. */
+  private named = false;
+  private typed = 0;
+  /** Steps that started over at the other end while the host was still reading. */
+  earlyWraps = 0;
   private readonly loaded = new Set<string>();
   /** The loaded messages the model has been told about. */
   private rendered = new Set<string>();
@@ -106,21 +123,34 @@ class Chat {
             : [];
         });
         const locations = found.slice(0, options.pageSize);
-        return this.answer("search", () => ({
-          agentId: "agent",
-          requestId: "request",
-          epoch: "epoch",
-          locations,
-          nextCursor: found.length > locations.length ? locations.at(-1)!.seq : null,
-          error: null,
-        }));
+        const nextCursor = found.length > locations.length ? locations.at(-1)!.seq : null;
+        const { typed } = this;
+        return this.answer("search", () => {
+          if (typed === this.typed) this.named = nextCursor === null;
+          return {
+            agentId: "agent",
+            requestId: "request",
+            epoch: "epoch",
+            locations,
+            nextCursor,
+            error: null,
+          };
+        });
       },
       load: async (_epoch, seq) => {
         this.loads += 1;
+        if (!this.waiting) this.uninvited += 1;
         const showPage = await this.answer("load", () => this.page(seq));
         await showPage();
       },
-      readAhead: (_epoch, seq) => this.answer("ahead", () => this.page(seq)),
+      readAhead: (_epoch, seq) =>
+        this.answer("ahead", () => {
+          const showPage = this.page(seq);
+          return () => {
+            if (!this.waiting) this.uninvited += 1;
+            return showPage();
+          };
+        }),
       reveal: (id, terms, occurrence, signal) => {
         const message = this.messages.find((candidate) => candidate.id === id)!;
         // Nothing of an older query is ever shown.
@@ -132,7 +162,9 @@ class Chat {
           if (signal.aborted) throw new Error("Search cancelled");
           const count = occurrences(message, terms);
           const last = count - 1;
-          return { count, occurrence: occurrence < 0 ? last : Math.min(occurrence, last) };
+          const at = occurrence < 0 ? last : Math.min(occurrence, last);
+          this.lastReveal = { seq: message.anchorSeq, occurrence: at };
+          return { count, occurrence: at };
         });
       },
       clear() {},
@@ -141,6 +173,9 @@ class Chat {
     this.model.subscribe(() => {
       const { selectedItemId, query, phase: now } = this.model.getSnapshot();
       if (now === "ready" && phase !== "ready") this.waiting = false;
+      if (now === "ready" && phase === "revealing") this.land();
+      // The press waits for the host, with the last match on screen.
+      if (now === "searching" && phase === "ready") this.waiting = true;
       phase = now;
       if (selectedItemId === null || query !== this.query) return;
       expect(occurrences(this.message(selectedItemId), this.terms())).toBeGreaterThan(0);
@@ -152,6 +187,18 @@ class Chat {
   terms(): ChatFindTerms {
     return { text: this.query, anyAccent: this.options.anyAccent };
   }
+  private land() {
+    const to = this.lastReveal!;
+    const from = this.landed;
+    if (from && this.presses.length === 1) {
+      const [older] = this.presses;
+      const distance = to.seq - from.seq || to.occurrence - from.occurrence;
+      if (!this.named && (older ? distance >= 0 : distance <= 0)) this.earlyWraps += 1;
+    }
+    this.landed = to;
+    // A press on the way to this match may still wait for the one after it.
+    this.presses = this.presses.slice(1);
+  }
   private page(seq: number): ShowPage {
     const at = this.messages.findIndex((message) => message.seq >= seq);
     const { reach } = this.options;
@@ -160,7 +207,6 @@ class Chat {
       this.messages[at]!,
     ];
     return async () => {
-      if (!this.waiting) this.uninvited += 1;
       for (const message of window) this.loaded.add(message.id);
       // The page reaches the model with the next render.
       setTimeout(() => this.render(), 5);
@@ -223,6 +269,7 @@ class Chat {
   }
   step(older: boolean) {
     this.waiting = true;
+    if (this.landed) this.presses.push(older);
     if (older) this.model.next();
     else this.model.previous();
   }
@@ -230,6 +277,10 @@ class Chat {
     this.waiting = true;
     const loads = this.loads;
     const reveals = this.reveals.length;
+    this.landed = null;
+    this.presses = [];
+    this.named = false;
+    this.typed += 1;
     this.query = query;
     this.model.setQuery(query);
     const matching = this.messages.filter((message) => occurrences(message, this.terms()));
@@ -244,12 +295,21 @@ class Chat {
   }
   async finish(index: number) {
     const [done] = this.pending.splice(index % this.pending.length, 1);
-    const before = this.model.getSnapshot().selectedItemId;
+    const { selectedItemId: before, phase } = this.model.getSnapshot();
     done?.finish();
     await vi.advanceTimersByTimeAsync(0);
-    // The host's answer never moves the reader.
-    if (done?.kind === "search" && before !== null) {
+    // The host's answer never moves the reader, unless they pressed and wait for it.
+    if (done?.kind === "search" && before !== null && phase !== "searching") {
       expect(this.model.getSnapshot().selectedItemId).toBe(before);
+    }
+  }
+  /** Everything gets done but the host's search. */
+  async settleWithoutHost() {
+    for (let round = 0; round < 3; round += 1) {
+      for (let at = this.pending.length - 1; at >= 0; at -= 1) {
+        if (this.pending[at] && this.pending[at].kind !== "search") await this.finish(at);
+      }
+      await vi.advanceTimersByTimeAsync(400);
     }
   }
   async settle() {
@@ -308,6 +368,8 @@ const searches = shape({
   messages: array(shape({ ...content, loaded: boolean() }), { maxLength: 8 }),
   events: array(event, { maxLength: 14 }),
   last: constantFrom("a", "ab", "abc", "ấb", "ab xy", "zz"),
+  /** Steps, older or newer, before the host answers the last query. */
+  early: array(boolean(), { maxLength: 4 }),
 });
 
 let clock = 0;
@@ -323,7 +385,7 @@ afterEach(() => {
 
 it("rule: stepping visits every match once, newest first, whatever is loaded and whenever the host answers", async () => {
   await assertProperty(
-    asyncProperty(searches, async ({ host, messages, events, last }) => {
+    asyncProperty(searches, async ({ host, messages, events, last, early }) => {
       const chat = new Chat(host, messages);
       try {
         for (const step of events) {
@@ -335,6 +397,11 @@ it("rule: stepping visits every match once, newest first, whatever is loaded and
           else chat.step(step.older);
         }
         await chat.type(last);
+        await chat.settleWithoutHost();
+        for (const older of early) {
+          chat.step(older);
+          await chat.settleWithoutHost();
+        }
         await chat.settle();
 
         const all = chat.all();
@@ -363,6 +430,7 @@ it("rule: stepping visits every match once, newest first, whatever is loaded and
         await chat.settle();
         expect(chat.at()).toBe(all.at(at - 1));
         expect(chat.uninvited).toBe(0);
+        expect(chat.earlyWraps).toBe(0);
       } finally {
         chat.model.close();
         vi.clearAllTimers();
