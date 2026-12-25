@@ -1,3 +1,11 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record,
+} from "fast-check";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import type { AnswerFor, NeedsYouChat } from "./model";
@@ -43,6 +51,52 @@ async function send() {
   });
   return { failed, count: result.sentChats };
 }
+
+const sends = array(
+  record({
+    isAnswered: boolean(),
+    host: constantFrom("takes it", "is away", "refuses"),
+    reason: constantFrom("The disk is full", "Agent not found", "?"),
+  }),
+  { maxLength: 6 },
+);
+
+test("rule: SEND names every chat its answer did not reach, and no other", async () => {
+  await assertProperty(
+    asyncProperty(sends, async (boards) => {
+      const chats = boards.map((_, index) =>
+        Object.assign(chat(`chat${index}`), { serverId: `host${index}` }),
+      );
+      const at = (serverId: string) => boards[Number(serverId.slice("host".length))]!;
+      getClient.mockImplementation((serverId: string) => {
+        const { host, reason } = at(serverId);
+        if (host === "is away") return null;
+        return {
+          sendAgentMessage: async () => {
+            if (host === "refuses") throw new Error(reason);
+          },
+        };
+      });
+      const failed = new Map<string, string | null>();
+      const { sentChats } = await sendEveryChat({
+        chats,
+        answerFor: (serverId) =>
+          at(serverId).isAnswered ? { pick: true, text: "", files: [], updatedAt: 1 } : undefined,
+        activeTurnBehavior: "steer",
+        onFailed: ({ serverId }, reason) => failed.set(serverId, reason),
+      });
+
+      const expected = boards.flatMap(({ isAnswered, host, reason }, index) =>
+        isAnswered && host !== "takes it"
+          ? [[`host${index}`, host === "refuses" ? reason : null] as const]
+          : [],
+      );
+      expect([...failed].toSorted()).toEqual(expected);
+      const answered = boards.filter(({ isAnswered }) => isAnswered).length;
+      expect(sentChats).toBe(answered - expected.length);
+    }),
+  );
+});
 
 describe("a SEND that does not reach a chat", () => {
   afterEach(() => getClient.mockReset());
