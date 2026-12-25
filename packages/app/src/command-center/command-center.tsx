@@ -121,7 +121,11 @@ import {
   type CommandCenterListMetrics,
 } from "./list-metrics";
 import { COMMAND_CENTER_SCOPE, useCommandCenterContributions } from "./provider";
-import { createWorkspaceRanker, type WorkspaceVisitOrder } from "./workspace-search";
+import {
+  createWorkspaceRanker,
+  projectLabelsForSearch,
+  type WorkspaceVisitOrder,
+} from "./workspace-search";
 import { workspaceMruStore } from "@/workspace-switcher/mru";
 import {
   joinSubtitleParts,
@@ -246,6 +250,7 @@ function archivedWorkspaceResult(input: {
   hit: ArchivedWorkspaceHit;
   hostLabels: ReadonlyMap<string, string>;
   projects: ReturnType<typeof useProjects>["projects"];
+  projectLabels: ReadonlyMap<string, string>;
   iconDataByProjectViewKey: ReadonlyMap<string, string | null>;
   showHost: boolean;
 }): CommandCenterWorkspaceResult {
@@ -269,7 +274,7 @@ function archivedWorkspaceResult(input: {
     title: workspace.name,
     subtitle: joinSubtitleParts([
       input.showHost ? (input.hostLabels.get(workspace.serverId) ?? workspace.serverId) : null,
-      projectName,
+      (project && input.projectLabels.get(project.viewKey)) ?? projectName,
       workspace.branch,
     ]),
     serverId: workspace.serverId,
@@ -347,6 +352,7 @@ function useWorkspaceRows(open: boolean): WorkspaceRows {
       return stable;
     };
     const agentsByWorkspace = groupWorkspaceAgents(agents);
+    const projectLabels = projectLabelsForSearch(projects);
     const rows: CommandCenterWorkspaceResult[] = [];
     for (const project of projects) {
       const workspaceProject = {
@@ -365,7 +371,7 @@ function useWorkspaceRows(open: boolean): WorkspaceRows {
               title: workspace.title ?? workspace.name,
               subtitle: joinSubtitleParts([
                 showHost ? host.serverName : null,
-                project.projectName,
+                projectLabels.get(project.viewKey) ?? project.projectName,
                 workspace.currentBranch,
               ]),
               serverId: host.serverId,
@@ -413,6 +419,7 @@ function useWorkspaceRows(open: boolean): WorkspaceRows {
 
   const archivedResult = useMemo(() => {
     const hostLabels = new Map(hosts.map((host) => [host.serverId, host.label]));
+    const projectLabels = projectLabelsForSearch(projects);
     const rows = new WeakMap<ArchivedWorkspaceHit, CommandCenterWorkspaceResult>();
     return (hit: ArchivedWorkspaceHit) => {
       let row = rows.get(hit);
@@ -421,6 +428,7 @@ function useWorkspaceRows(open: boolean): WorkspaceRows {
           hit,
           hostLabels,
           projects,
+          projectLabels,
           iconDataByProjectViewKey,
           showHost,
         });
@@ -986,6 +994,17 @@ function useCommandCenterState(
     query: deferredQuery,
     workspaceResult: workspaceRows.archivedResult,
   });
+  const status = resolveSearchStatus({
+    archive,
+    shownArchive,
+    shownQuery: deferredQuery,
+    isArchivedTab,
+    files: { searching: isFileSublist, loading: fileSearchLoading, error: fileSearchError },
+    workspacesLoading: listsWorkspaces && workspaceRows.loading,
+    messagesPending: messages.pending,
+  });
+  const searchPending = status.loading || isDeferred;
+  const noMatchesText = searchPending ? null : t("shell.commandCenter.noMatches");
   const sections = useMemo(
     () =>
       open
@@ -1005,6 +1024,7 @@ function useCommandCenterState(
             contributions: snapshot.contributions,
             files,
             messages: messages.matches,
+            noMatchesText,
             titles: {
               recentWorkspaces: t("shell.commandCenter.recentWorkspaces"),
               workspaces: t("shell.commandCenter.workspaces"),
@@ -1027,6 +1047,7 @@ function useCommandCenterState(
       currentWorkspaceId,
       deferredQuery,
       files,
+      noMatchesText,
       open,
       rankWorkspaces,
       visitOrder,
@@ -1055,15 +1076,6 @@ function useCommandCenterState(
     setOpen,
     setTab,
     setSublist,
-  });
-  const status = resolveSearchStatus({
-    archive,
-    shownArchive,
-    shownQuery: deferredQuery,
-    isArchivedTab,
-    files: { searching: isFileSublist, loading: fileSearchLoading, error: fileSearchError },
-    workspacesLoading: listsWorkspaces && workspaceRows.loading,
-    messagesPending: messages.pending,
   });
   const { loading, filesLoading, archivePending, showArchivedSkeleton } = status;
   const searchingArchivedLabel = t("shell.commandCenter.searchingArchived");
@@ -1127,7 +1139,7 @@ function useCommandCenterState(
       : searchingArchivedLabel,
     remoteSearchFooterText: archivePending && query.trim() ? searchingArchivedLabel : null,
     searchError: status.error,
-    searchPending: loading || isDeferred,
+    searchPending,
     showArchivedSkeleton,
     emptyText,
     loadMore,

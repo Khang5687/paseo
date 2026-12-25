@@ -1,5 +1,5 @@
 import { AppearanceText as Text } from "@/appearance/text";
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { View } from "react-native";
@@ -10,7 +10,7 @@ import {
   type SpendWarningConfig,
 } from "@getpaseo/protocol/spend/schemas";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
-import { FormTextInput } from "@/components/ui/form-field";
+import { SavedTextInput } from "@/components/settings/saved-text-input";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
@@ -58,15 +58,16 @@ function SpendWarningHostCard({
     async (patch: SpendWarningConfig) => {
       setError(null);
       try {
-        const result = await patchConfig({ spendWarning: patch });
-        if (!result) setError(t("workspace.terminal.hostDisconnected"));
+        if (await patchConfig({ spendWarning: patch })) return true;
+        setError(t("workspace.terminal.hostDisconnected"));
       } catch (cause) {
         setError(cause instanceof Error ? cause.message : String(cause));
       }
+      return false;
     },
     [patchConfig, t],
   );
-  const handleEnabled = useCallback((enabled: boolean) => save({ enabled }), [save]);
+  const handleEnabled = useCallback((enabled: boolean) => void save({ enabled }), [save]);
 
   if (!isConnected || !config) return null;
 
@@ -90,64 +91,50 @@ function SpendWarningHostCard({
             testID="spend-warning-enabled-switch"
           />
         </SettingsRow>
-        <SpendAmountRow value={resolved.amountUsd} disabled={!resolved.enabled} onCommit={save} />
+        <SpendAmountRow value={resolved.amountUsd} disabled={!resolved.enabled} onSave={save} />
         <SpendWindowRow
           minutes={resolved.windowMinutes}
           disabled={!resolved.enabled}
-          onCommit={save}
+          onSave={save}
         />
       </SettingsCard>
     </View>
   );
 }
 
-/**
- * The text of an uncontrolled number field: follows the saved value, and `show` puts a value back
- * in the field (the input only re-reads `initialValue` when `resetKey` changes).
- */
-function useNumberFieldText(saved: string) {
-  const [text, setText] = useState(saved);
-  const [resetKey, setResetKey] = useState(0);
-  const lastSaved = useRef(saved);
-  const show = useCallback((next: string) => {
-    setText(next);
-    setResetKey((key) => key + 1);
-  }, []);
-  // Only a changed saved value rewrites the field; a rewrite on mount would race the first keystroke.
-  useEffect(() => {
-    if (lastSaved.current === saved) return;
-    lastSaved.current = saved;
-    show(saved);
-  }, [saved, show]);
-  return { text, setText, resetKey, show };
+type SaveSpendWarning = (patch: SpendWarningConfig) => Promise<boolean>;
+
+function acceptAmount(typed: string): string | null {
+  const amount = parseSpendAmount(typed);
+  return amount === null ? null : String(amount);
+}
+
+function acceptWindow(typed: string): string | null {
+  const count = parseSpendWindow(typed);
+  return count === null ? null : String(count);
 }
 
 function SpendAmountRow({
   value,
   disabled,
-  onCommit,
+  onSave,
 }: {
   value: number;
   disabled: boolean;
-  onCommit: (patch: SpendWarningConfig) => void;
+  onSave: SaveSpendWarning;
 }): ReactElement {
   const { t } = useTranslation();
-  const field = useNumberFieldText(String(value));
-  const { text, show } = field;
-  const commit = useCallback(() => {
-    const next = parseSpendAmount(text) ?? value;
-    show(String(next));
-    if (next !== value) onCommit({ amountUsd: next });
-  }, [onCommit, show, text, value]);
+  const handleSave = useCallback(
+    (amount: string) => onSave({ amountUsd: Number(amount) }),
+    [onSave],
+  );
   return (
     <SettingsRow label={t("spend.settings.amount")} hint={t("spend.settings.amountHint")}>
-      <FormTextInput
+      <SavedTextInput
         size="sm"
-        initialValue={field.text}
-        resetKey={field.resetKey}
-        onChangeText={field.setText}
-        onBlur={commit}
-        onSubmitEditing={commit}
+        saved={String(value)}
+        accept={acceptAmount}
+        onSave={handleSave}
         editable={!disabled}
         keyboardType="decimal-pad"
         inputMode="decimal"
@@ -164,34 +151,29 @@ function SpendAmountRow({
 function SpendWindowRow({
   minutes,
   disabled,
-  onCommit,
+  onSave,
 }: {
   minutes: number;
   disabled: boolean;
-  onCommit: (patch: SpendWarningConfig) => void;
+  onSave: SaveSpendWarning;
 }): ReactElement {
   const { t } = useTranslation();
   const [unit, setUnit] = useState<WindowUnit>(minutes % 60 === 0 ? "hours" : "minutes");
   const count = unit === "hours" ? Math.max(1, Math.round(minutes / 60)) : minutes;
-  const field = useNumberFieldText(String(count));
-  const { text, show } = field;
-
-  const commit = useCallback(() => {
-    const next = parseSpendWindow(text) ?? count;
-    show(String(next));
-    const nextMinutes = unit === "hours" ? next * 60 : next;
-    if (nextMinutes !== minutes) onCommit({ windowMinutes: nextMinutes });
-  }, [count, minutes, onCommit, show, text, unit]);
+  const handleSave = useCallback(
+    (next: string) => onSave({ windowMinutes: Number(next) * (unit === "hours" ? 60 : 1) }),
+    [onSave, unit],
+  );
 
   // The unit keeps the length of the window: 60 minutes reads as 1 hour, 90 minutes as 2 hours.
   const handleUnit = useCallback(
     (next: WindowUnit) => {
       setUnit(next);
       if (next === "hours" && minutes % 60 !== 0) {
-        onCommit({ windowMinutes: Math.max(1, Math.round(minutes / 60)) * 60 });
+        void onSave({ windowMinutes: Math.max(1, Math.round(minutes / 60)) * 60 });
       }
     },
-    [minutes, onCommit],
+    [minutes, onSave],
   );
   const options = useMemo<SegmentedControlOption<WindowUnit>[]>(
     () => [
@@ -214,13 +196,11 @@ function SpendWindowRow({
   return (
     <SettingsRow label={t("spend.settings.window")} hint={t("spend.settings.windowHint")}>
       <View style={styles.windowControls}>
-        <FormTextInput
+        <SavedTextInput
           size="sm"
-          initialValue={field.text}
-          resetKey={field.resetKey}
-          onChangeText={field.setText}
-          onBlur={commit}
-          onSubmitEditing={commit}
+          saved={String(count)}
+          accept={acceptWindow}
+          onSave={handleSave}
           editable={!disabled}
           keyboardType="number-pad"
           inputMode="numeric"

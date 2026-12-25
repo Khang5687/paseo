@@ -775,7 +775,7 @@ describe("closing an agent tab", () => {
       {
         title: "Archive “Fix login”?",
         message:
-          "3 running agents will be stopped (Undo cannot resume a stopped turn)\nYou can restore it from Archived.",
+          "3 running agents will be stopped (Undo cannot resume a stopped turn)\nYou can bring it back from Archived with Unarchive.",
       },
     ]);
   });

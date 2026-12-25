@@ -2,6 +2,8 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
+import { stateNames } from "./state-names";
 
 export const es: TranslationResources = {
   schedules: {
@@ -70,6 +72,10 @@ export const es: TranslationResources = {
     noCadences: "No se encontraron frecuencias",
     retry: "Reintentar",
     hostLoadFailed: "No se pudieron cargar las programaciones",
+    failed: "Con error",
+    lastRunFailed: "La última ejecución falló: {{reason}}",
+    lastRunFailedNoReason: "La última ejecución falló",
+    openLastRun: "Abrir la última ejecución",
   },
   pluginCombobox: {
     searching: "Buscando…",
@@ -468,7 +474,7 @@ export const es: TranslationResources = {
     scrollToBottom: "Desplazarse hacia abajo",
     scrollToBottomNew: "Desplazarse hacia abajo, {{count}} nuevos",
     historyLoadFailed: "No se pudo cargar el historial del agente",
-    messageCapped: "Este mensaje fue truncado ({{bytes}} bytes).",
+    messageCapped: "Este mensaje es demasiado largo para mostrarlo entero.",
     permission: {
       rejectedPlan: "Plan rechazado",
       approvedPlan: "Plan aprobado",
@@ -609,7 +615,7 @@ export const es: TranslationResources = {
     loadFailed: "No se pudieron cargar los agentes archivados: {{message}}",
   },
   agentList: {
-    fallbackTitle: "Nueva sesión",
+    fallbackTitle: "Nuevo chat",
     badges: {
       archived: "Archivado",
     },
@@ -907,6 +913,18 @@ export const es: TranslationResources = {
         unavailableTitle: "Espacio de trabajo no disponible",
         checkFailedTitle: "No se pudo comprobar el espacio de trabajo",
       },
+      deadLink: {
+        unknownHostTitle: "No se puede abrir este enlace",
+        unknownHost:
+          "Lleva a un ordenador que este dispositivo no tiene. Añade primero ese ordenador en Ajustes.",
+        agentNotFoundTitle: "Chat no encontrado",
+        agentNotFound:
+          "El enlace es antiguo o está cortado. Busca el chat en la barra lateral o en la búsqueda.",
+        brokenWorkspace:
+          "El enlace está cortado o es incorrecto. Busca el chat en la barra lateral o en la búsqueda.",
+        unknownPageTitle: "Página no encontrada",
+        unknownPage: "Paseo no tiene ninguna página en este enlace.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "GuionesWorkspace",
@@ -1046,7 +1064,7 @@ export const es: TranslationResources = {
     browser: {
       unavailable: {
         title: "El navegador es solo para escritorio",
-        subtitle: "Abra este espacio de trabajo en Electron para usar el navegador integrado.",
+        subtitle: "El navegador solo funciona en la app de escritorio de Paseo.",
       },
       session: "Sesión de navegador{{browserId}}",
       profiles: {
@@ -1162,6 +1180,7 @@ export const es: TranslationResources = {
         close: "Cerrar",
         renameTerminal: "Cambiar nombre de terminal",
         renameAgent: "Cambiar nombre del agente",
+        renameChat: "Cambiar nombre del chat",
       },
       actions: {
         newTab: "Nueva pestaña",
@@ -1215,8 +1234,6 @@ export const es: TranslationResources = {
           "Esta pestaña tiene cambios sin guardar. Al cerrarla se descartará el borrador.",
         closeWithoutSaving: "Cerrar sin guardar",
         closePaneTitle: "¿Cerrar panel?",
-        bulkUnsaved:
-          "{{count}} pestaña(s) tienen cambios sin guardar. Al cerrar se descartarán esos borradores.",
         close: "Cerrar",
         cancel: "Cancelar",
         closeTerminalTitle: "¿Cerrar terminal?",
@@ -1226,17 +1243,27 @@ export const es: TranslationResources = {
         closeTabsRightTitle: "¿Cerrar pestañas a la derecha?",
         closeOtherTabsTitle: "¿Cerrar otras pestañas?",
         bulk: {
-          all: "Esto archivará los agentes{{agents}}, cerrará los terminales{{terminals}}y cerrará las pestañas{{tabs}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
+          all: "Esto archivará {{agents}}, cerrará {{terminals}} y cerrará {{tabs}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
           agentsAndTerminals:
-            "Esto archivará los agentes{{agents}}y cerrará los terminales{{terminals}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
+            "Esto archivará {{agents}} y cerrará {{terminals}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
           terminalsAndTabs:
-            "Esto cerrará los terminales{{terminals}}y cerrará las pestañas{{tabs}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
-          agentsAndTabs: "Esto archivará los agentes{{agents}}y cerrará las pestañas{{tabs}}.",
+            "Esto cerrará {{terminals}} y {{tabs}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
+          agentsAndTabs: "Esto archivará {{agents}} y cerrará {{tabs}}.",
           terminals:
-            "Esto cerrará los terminales{{terminals}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
-          tabs: "Esto cerrará las pestañas{{tabs}}.",
-          agents: "Esto archivará los agentes{{agents}}.",
+            "Esto cerrará {{terminals}}. Cualquier proceso en ejecución en una terminal cerrada se detendrá inmediatamente.",
+          tabs: "Esto cerrará {{tabs}}.",
+          agents: "Esto archivará {{agents}}.",
+          agentOne: "{{count}} agente",
+          agentMany: "{{count}} agentes",
+          terminalOne: "{{count}} terminal",
+          terminalMany: "{{count}} terminales",
+          tabOne: "{{count}} pestaña",
+          tabMany: "{{count}} pestañas",
         },
+        bulkUnsavedOne:
+          "{{count}} pestaña tiene cambios sin guardar. Al cerrar se descartará ese borrador.",
+        bulkUnsavedMany:
+          "{{count}} pestañas tienen cambios sin guardar. Al cerrar se descartarán esos borradores.",
       },
     },
     header: {
@@ -1739,7 +1766,7 @@ export const es: TranslationResources = {
     finishedSubagentsTitle: "¿Archivar los subagentes terminados?",
     finishedSubagentsCountOne: "¿Archivar 1 subagente terminado?",
     finishedSubagentsCountMany: "¿Archivar {{count}} subagentes terminados?",
-    message: "Puedes restaurarlo desde Archivados.",
+    message: "Puedes recuperarlo en Archivados con Desarchivar.",
     confirm: "Archivar",
     cancel: "Cancelar",
   },
@@ -1748,10 +1775,10 @@ export const es: TranslationResources = {
       label: "Proyectos",
       all: "Todos",
       allProjects: "Todos los proyectos",
-      statusAsking: "Te pregunta: {{count}}",
-      statusCommand: "Comando en espera: {{count}}",
+      statusAsking: `${stateNames.es.needsYou}: {{count}}`,
+      statusCommand: `${stateNames.es.commandToRun}: {{count}}`,
       statusFailed: "Con error: {{count}}",
-      statusDone: "Terminado, sin abrir: {{count}}",
+      statusDone: `${stateNames.es.doneNotOpened}: {{count}}`,
       statusWorking: "Trabajando: {{count}}",
       statusWaiting: "Esperando: {{count}}",
       moveTop: "Mover arriba del todo",
@@ -1764,12 +1791,12 @@ export const es: TranslationResources = {
       reorderTitle: "Reordenar proyectos",
       reorderHint: "Mantén pulsado un proyecto y arrástralo a su sitio.",
       lastOpen: "último abierto",
-      nextWaiting: "Siguiente en espera · {{count}}",
+      nextWaiting: "Siguiente para ti · {{count}}",
       quietMore: "Más · {{count}} en calma",
-      chatAsking: "Te pregunta",
-      chatCommand: "Comando en espera",
+      chatAsking: stateNames.es.needsYou,
+      chatCommand: stateNames.es.commandToRun,
       chatFailed: "Falló",
-      chatDone: "Terminado",
+      chatDone: stateNames.es.doneNotOpened,
       chatWorking: "Trabajando",
       chatWaiting: "Esperando",
       chatHidden: "oculto",
@@ -1795,9 +1822,9 @@ export const es: TranslationResources = {
     heartbeatCount_one: "{{count}} latido",
     heartbeatCount_other: "{{count}} latidos",
     statusBucket: {
-      needsInput: "Necesita datos",
+      needsInput: stateNames.es.needsYou,
       failed: "Con error",
-      readyToReview: "Para revisar",
+      readyToReview: stateNames.es.doneNotOpened,
       working: "En ejecución",
       waiting: "En espera",
       done: "Terminado",
@@ -2070,12 +2097,13 @@ export const es: TranslationResources = {
       baseNotApplicable: "No aplicable",
       host: "Host",
       noProject: "Sin proyecto",
+      chooseProject: "Elegir proyecto",
     },
     titlePlaceholder: "Título (opcional)",
     errors: {
       hostDisconnected: "Hostno está conectado",
       createWorktreeFailed: "No se pudo crear el árbol de trabajo",
-      composerStateRequired: "Se requiere el estado del compositor",
+      composerStateRequired: "Algo salió mal. Cierra esto e inténtalo de nuevo.",
       selectModel: "Selecciona un modelo",
       branchInProjectDirectory:
         "{{branch}} está activa en el directorio del proyecto. Elige Directorio del proyecto para trabajar en ella, o crea una rama a partir de ella.",
@@ -2274,10 +2302,10 @@ export const es: TranslationResources = {
           "El estado de notificación de escritorio solo está disponible en tiempo de ejecución web.",
         supported: "Se admiten notificaciones de escritorio.",
         unsupported: "Las notificaciones de escritorio no son compatibles con esta plataforma.",
-        apiUnavailable: "La API de notificación web no está disponible en este entorno.",
+        apiUnavailable: "Este navegador no puede mostrar notificaciones.",
         requestsWebOnly:
           "Las solicitudes de notificación de escritorio solo están disponibles en tiempo de ejecución web.",
-        requestUnavailable: "RequestPermission() de la API de notificación web no está disponible.",
+        requestUnavailable: "Este navegador no puede pedir permiso para notificaciones.",
         requestFailed: "No se pudo solicitar permiso de notificación:{{message}}",
         unexpectedState: "Estado de permiso de notificación inesperado:{{state}}",
       },
@@ -2405,7 +2433,7 @@ export const es: TranslationResources = {
       selectModel: "Selecciona un modelo",
       hostDisconnected: "Hostno está conectado",
       pendingRequired: "No hay ninguna configuración de espacio de trabajo pendiente",
-      composerStateRequired: "Se requiere el estado del compositor de configuraciónWorkspace",
+      composerStateRequired: "Algo salió mal. Cierra esto e inténtalo de nuevo.",
     },
   },
   onboarding: {
@@ -3014,8 +3042,7 @@ export const es: TranslationResources = {
         tlsError:
           "Error de TLS. Las conexiones directas utilizan SSL solo cuando hay un terminador TLS delante del demonio.",
         unableToConnect:
-          "No se puede conectar. Verifique el host/porty que se pueda acceder al demonio.",
-        details: "Detalles:{{detail}}",
+          "Nada respondió allí. ¿Está encendido el ordenador, funciona Paseo en él y es correcto el nombre?",
       },
     },
     remoteSsh: {
@@ -3043,14 +3070,13 @@ export const es: TranslationResources = {
     },
     link: {
       title: "Pegar enlace de emparejamiento",
-      helper: "Pegue el enlace de emparejamiento de su servidor.",
+      helper: "En tu ordenador, ejecuta `paseo daemon pair` para obtener un enlace. Pégalo aquí.",
       label: "Enlace de emparejamiento",
       errors: {
         required: "Pegue un enlace de emparejamiento (.../#offer=...)",
         missingOffer: "El enlace debe incluir#offer=...",
-        emptyOffer: "La carga útil de la oferta está vacía",
+        emptyOffer: "Este enlace de emparejamiento está roto. Cópialo de nuevo.",
         invalid: "Enlace de emparejamiento no válido",
-        unableToPair: "No se puede emparejar el host",
       },
       alert: {
         failedTitle: "El emparejamiento falló",
@@ -3166,7 +3192,7 @@ export const es: TranslationResources = {
     hostUnavailable: "El host de descarga no está disponible.",
     cancelled: "La descarga fue cancelada.",
     failed: "No se pudo descargar el archivo.",
-    httpFailed: "No se pudo descargar el archivo (HTTP {{status}}).",
+    httpFailed: "No se pudo descargar el archivo: el host lo rechazó ({{status}}).",
     shareFile: "compartir archivo",
     shareFileNamed: "Compartir{{fileName}}",
     savedTo: "Guardado en {{where}}",
@@ -3177,6 +3203,7 @@ export const es: TranslationResources = {
     open: "Abrir",
     install: "Instalar",
     installFailed: "No se pudo abrir el instalador.",
+    fileGone: "No se pudo descargar el archivo: ya no está ahí.",
   },
   offlineFiles: {
     title: "Archivos sin conexión",
@@ -3419,7 +3446,7 @@ export const es: TranslationResources = {
     heldPanelTitle: "Preguntas en espera",
     heldHeading: "En espera, nada que responder aún",
     jumpTo: "Ir a {{label}}",
-    notLoaded: "{{label}} no está en el chat cargado",
+    notLoaded: "{{label}} está más arriba. Desplázate hacia arriba para cargarlo.",
     copyAnswers: "Copiar respuestas",
     copiedAnswers: "Copiado",
     draft: "Sin terminar, así que Enviar la omite.",
@@ -3447,7 +3474,7 @@ export const es: TranslationResources = {
     allAnsweredNote: "Todos los chats tienen respuesta. ENVIAR está listo.",
     sendLabel_one: "Enviar {{answers}} respuestas a {{count}} chat",
     sendLabel_other: "Enviar {{answers}} respuestas a {{count}} chats",
-    needYou: "Te necesitan",
+    needYou: stateNames.es.needsYou,
     working: "Trabajando",
     nextUp: "Siguientes",
     nothingElse: "Nada más en espera",
@@ -3536,8 +3563,7 @@ export const es: TranslationResources = {
     movingCameraHint: "Se desliza hacia quien acaba de preguntar o terminar",
     sceneWarm: "Mantenerla lista",
     sceneWarmHint: "Carga la calle fuera del panel, para que el panel se abra con ella al instante",
-    streetLabel:
-      "Calle de tus proyectos. Te necesitan: {{asks}}. Trabajando: {{working}}. Listos: {{ready}}",
+    streetLabel: `Calle de tus proyectos. ${stateNames.es.needsYou}: {{asks}}. Trabajando: {{working}}. Terminados o con error: {{ready}}`,
     streetTo: { small: "Calle pequeña", full: "Calle completa" },
     wide: {
       runStep: "Ejecuta el paso {{step}} de {{total}}: {{what}}",
@@ -3583,7 +3609,7 @@ export const es: TranslationResources = {
       asksForOk: "El agente pide tu permiso",
       okNotSent: "Tu respuesta no llegó al agente. Inténtalo de nuevo.",
       takeRest: "Usar la sugerencia del agente en las otras {{total}}",
-      finishedUnread: "{{total}} terminados sin leer",
+      finishedUnread: `${stateNames.es.doneNotOpened}: {{total}}`,
     },
     streetTest: "Prueba 20 s",
     streetTesting: "Probando 20 s. El resultado queda en Ajustes",
@@ -3592,7 +3618,7 @@ export const es: TranslationResources = {
     streetNow: "Último {{fps}} fps · pantalla {{hz}} Hz",
     streetCopy: "Copiar",
     streetCopied: "Copiado",
-    ready: "Listos",
+    ready: "Terminados o con error",
     readyNone: "Nada terminado ni fallido",
     failed: "Falló",
     finished: "Terminado",
@@ -3634,7 +3660,6 @@ export const es: TranslationResources = {
     missing: "Este proyecto no está en ningún host conectado.",
     noManager: "Aún no hay gestor",
     newestChat: "Chat más reciente: {{title}}",
-    running: "en marcha",
     idleSince: "inactivo {{time}}",
     managerStatus: "{{status}} · subagentes: {{count}}",
     openChat: "Abrir chat",
@@ -3646,7 +3671,7 @@ export const es: TranslationResources = {
     goal: "Objetivo",
     left: "Pendiente",
     nothingLeft: "nada",
-    waiting: "Te esperan",
+    waiting: stateNames.es.needsYou,
     nothingWaiting: "Nada te espera.",
     waitingSince: "esperando {{time}}",
     subagents: "Subagentes en marcha",
@@ -3659,9 +3684,10 @@ export const es: TranslationResources = {
     showAllFiles: "Ver todo ({{count}})",
     tagBrief: "resumen",
     tagDecisions: "decisiones",
+    waitingOnCount: "Esperando a {{count}}",
   },
   needsYou: {
-    title: "Te necesita",
+    title: stateNames.es.needsYou,
     subtitle: "Esperándote · lo más antiguo primero",
     empty: "Nada te está esperando.",
     waited: "esperando {{time}}",
@@ -3676,8 +3702,8 @@ export const es: TranslationResources = {
     sent_one: "Enviado a {{count}} chat",
     sent_other: "Enviado a {{count}} chats",
     sendFailed: "No se pudo enviar a {{title}}",
-    railLabel_one: "Te necesita: {{count}} esperando",
-    railLabel_other: "Te necesita: {{count}} esperando",
+    railLabel_one: `${stateNames.es.needsYou}: {{count}}`,
+    railLabel_other: `${stateNames.es.needsYou}: {{count}}`,
     todos: {
       title: "Tus pendientes · {{count}}",
       done: "Hecho",
@@ -3685,7 +3711,7 @@ export const es: TranslationResources = {
       gone: "Ese pendiente ya no está",
       doneFailed: "No se pudo marcar como hecho",
       runLabel: "Ejecutar {{command}}",
-      ranFailed: "{{command}} se ejecutó, salida {{code}}",
+      ranFailed: "{{command}} falló (código {{code}})",
       skip: "Omitir",
       skipLabel: "Omitir {{commands}}",
       skipTitle: "¿Omitir {{commands}}?",
@@ -3718,8 +3744,8 @@ export const es: TranslationResources = {
     },
     peek: {
       sent: "✓ Enviado “{{answer}}”. Vuelve a trabajar.",
-      more_one: "{{count}} más esperando",
-      more_other: "{{count}} más esperando",
+      more_one: "{{count}} más para ti",
+      more_other: "{{count}} más para ti",
       openChat: "Abrir chat ›",
       send: "Enviar",
       notConnected: "Sin conexión. No se envió nada, inténtalo de nuevo.",
@@ -3740,9 +3766,9 @@ export const es: TranslationResources = {
     pillLabelWorking: "{{count}} en ejecución",
     pillLabelWaiting: "{{count}} en espera",
     pillLabelFailed: "{{count}} con error",
-    pillLabelNeedsInputOne: "1 necesita datos",
-    pillLabelNeedsInputMany: "{{count}} necesitan datos",
-    pillLabelReadyToReview: "{{count}} para revisar",
+    pillLabelNeedsInputOne: `${stateNames.es.needsYou}: 1`,
+    pillLabelNeedsInputMany: `${stateNames.es.needsYou}: {{count}}`,
+    pillLabelReadyToReview: `${stateNames.es.doneNotOpened}: {{count}}`,
     detachAction: "Separar {{label}}",
     detachTooltip: "Separar subagente",
     archiveAction: "Archivo{{label}}",
@@ -3987,7 +4013,7 @@ export const es: TranslationResources = {
     showInSidebarHint: "Los períodos fijados aparecen al pie de la barra lateral",
     runToRefresh: "Ejecuta {{command}} para actualizar.",
     signInAgain: "Vuelve a iniciar sesión.",
-    loginRejected: "Inicio de sesión rechazado (HTTP {{status}}). {{remedy}}",
+    loginRejected: "Tu inicio de sesión ya no funciona. {{remedy}}",
     loginExpired: "La sesión caducó {{relativeTime}}. {{remedy}}",
     title: "Uso del plan",
     refresh: "Actualizar",
@@ -4349,11 +4375,13 @@ export const es: TranslationResources = {
         welcome: "Bienvenida",
       },
     },
-    noStore: "Ningún host conectado tiene el registro de uso.",
+    noStore: "Aún no hay uso que mostrar.",
     hostFailed: "No se pudo cargar el uso desde {{host}}.",
     loading: "Cargando uso…",
     updated: "Actualizado {{time}} · desde {{host}}",
     fromHost: "Desde {{host}}",
+    howToFill: "Para llenar esta página, ejecuta “{{command}}” en uno de tus equipos.",
+    away: "Sin conexión: {{hosts}}. El uso aparece cuando vuelva.",
   },
   chatMenu: {
     thisChat: "Este chat",
@@ -4435,7 +4463,6 @@ export const es: TranslationResources = {
   },
   settings: {
     title: "Ajustes",
-    loading: "Cargando configuración...",
     loadFailed: "No se pueden cargar los ajustes",
     groups: {
       app: "Este dispositivo",
@@ -4908,7 +4935,6 @@ export const es: TranslationResources = {
       },
       terminalScrollback: {
         label: "Historial de terminal",
-        description: "Líneas mantenidas en el búfer de terminal incorporado",
         accessibilityLabel: "Líneas del historial de terminal",
       },
       autoExpandReasoning: {
@@ -5137,7 +5163,7 @@ export const es: TranslationResources = {
           tooLargeBytes: "La imagen supera los 16 MiB",
           unsupportedFormat: "Formato de imagen no compatible. Usa PNG, JPEG o WebP",
           unreadableHeader: "No se puede leer el encabezado de la imagen",
-          readFailed: "No se pudo leer la imagen (HTTP {{status}})",
+          readFailed: "No se pudo leer la imagen",
           encodeFailed: "No se pudo codificar la imagen",
           notCached: "El fondo {{id}} no está guardado en este dispositivo",
         },
@@ -5188,15 +5214,15 @@ export const es: TranslationResources = {
         title: "Colores de los puntos",
         reset: "Restablecer",
         change: "Cambiar el color de {{kind}}",
-        asksYou: "Te pregunta",
+        asksYou: stateNames.es.needsYou,
         asksYouHint: "Una pregunta o un permiso",
-        command: "Comando en espera",
+        command: stateNames.es.commandToRun,
         commandHint: "Un comando que debes ejecutar",
         working: "Trabajando",
         workingHint: "El agente escribe o piensa",
         waiting: "Esperando subagentes",
         waitingHint: "Sus subagentes siguen en marcha",
-        done: "Listo, sin leer",
+        done: stateNames.es.doneNotOpened,
         doneHint: "Una respuesta nueva que no has abierto",
         failed: "Falló",
         failedHint: "El agente se detuvo con un error",
@@ -5523,12 +5549,8 @@ export const es: TranslationResources = {
           title: "Aviso del sistema",
           hint: "Agrega un mensaje del sistema a todos los agentes.",
           sheetTitle: "Agregar mensaje del sistema",
-          accessibilityLabel: "Agregar mensaje del sistema",
           placeholder: "Mantenga siempre respuestas concisas.",
           edit: "Editar",
-          reset: "Restablecer",
-          save: "Guardar",
-          saving: "Guardando...",
         },
       },
       agents: {
@@ -6053,4 +6075,5 @@ export const es: TranslationResources = {
   },
   mcpServer: mcpServer.es,
   consequences: consequences.es,
+  settingsHelp: settingsHelp.es,
 };

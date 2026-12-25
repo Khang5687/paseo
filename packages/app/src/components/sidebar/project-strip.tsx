@@ -13,6 +13,7 @@ import {
   type ReactNode,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -35,6 +36,7 @@ import {
 } from "@/components/project-change-icon-sheet";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { resolveProjectLastChat } from "@/components/sidebar/project-last-chat";
+import { useRevealInScroll } from "@/components/sidebar/use-reveal-in-scroll";
 import { useSidebarDisplayModel } from "@/components/sidebar/workspaces/model";
 import { SidebarWorkspaceShortcutBadge } from "@/components/sidebar/sidebar-workspace-row-content";
 import {
@@ -51,6 +53,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { ProjectPeek } from "@/needs-you/project-peek";
 import { useShortcutKeys } from "@/keyboard";
+import { useChatListOpened } from "@/hooks/use-chat-list-opened";
 import { useShowProjectShortcutBadges } from "@/hooks/use-show-shortcut-badges";
 import {
   type SidebarProjectEntry,
@@ -63,6 +66,7 @@ import {
   useProjectStatusLabel,
 } from "./project-status-dots";
 import { useNeedsYouCount } from "@/needs-you/use-needs-you";
+import { badgeCountText } from "./badge-count";
 import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "./sidebar-badge";
 import {
   PluginProjectRailItems,
@@ -229,6 +233,7 @@ function SidebarProjectRail() {
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
   const open = useSidebarRailOpenStore((state) => state.open) && unfoldChatList === null;
   const hasPluginItems = useHasPluginProjectRailItems();
+  const { selected: needsYouOpen } = useOpenNeedsYou();
   const handleShowAll = useCallback(() => {
     clearProjectFilters();
     unfoldChatList?.();
@@ -304,7 +309,12 @@ function SidebarProjectRail() {
       >
         <RailOpenToggle open={open} />
         <RailNeedsYouButton open={open} />
-        <RailAllButton selected={model.allSelected} onPress={handleShowAll} open={open} />
+        {/* The ring says where he is, so it leaves All while the Needs you page is open. */}
+        <RailAllButton
+          selected={model.allSelected && !needsYouOpen}
+          onPress={handleShowAll}
+          open={open}
+        />
         <View style={styles.railDivider} />
         <View style={styles.railListArea}>
           <DraggableList
@@ -608,11 +618,6 @@ function RailAllButton({
   );
 }
 
-/** The count on Needs you: "9+" past nine. */
-function needsYouBadgeText(count: number): string {
-  return count > 9 ? "9+" : String(count);
-}
-
 function useOpenNeedsYou(beforeOpen?: () => void) {
   const pathname = usePathname();
   const selected = pathname === buildNeedsYouRoute();
@@ -672,7 +677,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
               pointerEvents="none"
               testID="sidebar-needs-you-count"
             >
-              <Text style={styles.needsYouCountText}>{needsYouBadgeText(count)}</Text>
+              <Text style={styles.needsYouCountText}>{badgeCountText(count)}</Text>
             </View>
           ) : null}
         </PressHighlight>
@@ -753,7 +758,7 @@ function NeedsYouChip() {
       <Text style={styles.chipText}>{t("needsYou.title")}</Text>
       {count > 0 ? (
         <View style={styles.needsYouCount} testID="sidebar-needs-you-chip-count">
-          <Text style={styles.needsYouCountText}>{needsYouBadgeText(count)}</Text>
+          <Text style={styles.needsYouCountText}>{badgeCountText(count)}</Text>
         </View>
       ) : null}
     </PressHighlight>
@@ -947,6 +952,7 @@ function dealIntoTwoRows<T>(items: readonly T[]): [T[], T[]] {
 }
 
 export function SidebarProjectChipRow() {
+  const { selected: needsYouOpen } = useOpenNeedsYou();
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
@@ -967,6 +973,35 @@ export function SidebarProjectChipRow() {
   const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
     rowWidthRef.current = event.nativeEvent.layout.width;
   }, []);
+  // The chosen project's chip shows when the list opens. Off the screen, the list below looks as if
+  // the other projects are gone.
+  const chipViewportRef = useRef<View>(null);
+  const topLineRef = useRef<View>(null);
+  const contentWidthRef = useRef(0);
+  const readContentWidth = useCallback(() => contentWidthRef.current, []);
+  const scrollToChip = useCallback(
+    (x: number) => chipScrollRef.current?.scrollTo({ x, animated: false }),
+    [],
+  );
+  const {
+    show: showChip,
+    contentChanged,
+    onTouchStart,
+  } = useRevealInScroll({
+    horizontal: true,
+    viewportRef: chipViewportRef,
+    contentRef: topLineRef,
+    contentInset: CHIP_ROW_INSET,
+    readContentSize: readContentWidth,
+    scrollTo: scrollToChip,
+  });
+  const handleContentSize = useCallback(
+    (width: number) => {
+      contentWidthRef.current = width;
+      contentChanged();
+    },
+    [contentChanged],
+  );
   const revealRef = useRef(false);
   const handleMoreLayout = useCallback((event: LayoutChangeEvent) => {
     moreXRef.current = event.nativeEvent.layout.x;
@@ -988,15 +1023,16 @@ export function SidebarProjectChipRow() {
 
   if (!model) return null;
 
+  const allSelected = model.allSelected && !needsYouOpen;
   const chips: ReactElement[] = [
     <NeedsYouChip key="needs-you" />,
     <PressHighlight
       key="all"
       accessibilityRole="tab"
-      aria-selected={model.allSelected}
+      aria-selected={allSelected}
       highlightStyle={styles.chipPressed}
       onPress={clearProjectFilters}
-      style={[styles.chip, model.allSelected ? styles.chipSelected : null]}
+      style={[styles.chip, allSelected ? styles.chipSelected : null]}
       testID="sidebar-project-chip-all"
     >
       <Text style={styles.chipText}>{t("sidebar.projectStrip.all")}</Text>
@@ -1012,6 +1048,11 @@ export function SidebarProjectChipRow() {
       iconDataUri={model.iconByViewKey.get(project.viewKey) ?? null}
       selected={model.selectedKeys.has(project.viewKey)}
       showNumber={showNumbers}
+      onShown={
+        model.selectedKeys.size === 1 && model.selectedKeys.has(project.viewKey)
+          ? showChip
+          : undefined
+      }
     />
   );
   model.projects.forEach((project, index) => chips.push(projectChip(project, index)));
@@ -1045,6 +1086,9 @@ export function SidebarProjectChipRow() {
   return (
     <>
       <View
+        ref={chipViewportRef}
+        collapsable={false}
+        onTouchStart={onTouchStart}
         style={styles.chipRowContainer}
         accessibilityRole="tablist"
         accessibilityLabel={t("sidebar.projectStrip.label")}
@@ -1056,9 +1100,15 @@ export function SidebarProjectChipRow() {
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.chipRowContent}
           onLayout={handleRowLayout}
+          onContentSizeChange={handleContentSize}
           testID="sidebar-project-chip-scroll"
         >
-          <View style={styles.chipLine} testID="sidebar-project-chip-line-top">
+          <View
+            ref={topLineRef}
+            collapsable={false}
+            style={styles.chipLine}
+            testID="sidebar-project-chip-line-top"
+          >
             {topRow}
           </View>
           {bottomRow.length > 0 ? (
@@ -1120,6 +1170,16 @@ const MOVE_LABEL_KEYS: Record<ProjectStripMove, string> = {
   bottom: "sidebar.projectStrip.moveBottom",
 };
 
+function ChosenChipAnchor({ onShown }: { onShown: (chip: View) => void }) {
+  const ref = useRef<View>(null);
+  const show = useCallback(() => {
+    if (ref.current) onShown(ref.current);
+  }, [onShown]);
+  useChatListOpened(show);
+  useEffect(show, [show]);
+  return <View ref={ref} style={styles.chipAnchor} pointerEvents="none" collapsable={false} />;
+}
+
 const ProjectChip = memo(function ProjectChip({
   project,
   nameHint,
@@ -1128,6 +1188,7 @@ const ProjectChip = memo(function ProjectChip({
   iconDataUri,
   selected,
   showNumber,
+  onShown,
 }: {
   project: SidebarProjectEntry;
   nameHint: string | null;
@@ -1136,6 +1197,8 @@ const ProjectChip = memo(function ProjectChip({
   iconDataUri: string | null;
   selected: boolean;
   showNumber: boolean;
+  /** Set on the one chosen chip: called with the chip as it is chosen and as the list opens. */
+  onShown?: (chip: View) => void;
 }) {
   const label = formatProjectNameWithHint(project.projectName, nameHint);
   const { t } = useTranslation();
@@ -1169,6 +1232,7 @@ const ProjectChip = memo(function ProjectChip({
         style={[styles.chip, selected ? styles.chipSelected : null]}
         testID={`sidebar-project-chip-item-${project.viewKey}`}
       >
+        {onShown ? <ChosenChipAnchor onShown={onShown} /> : null}
         {showNumber && shortcutNumber !== null ? (
           <SidebarWorkspaceShortcutBadge number={shortcutNumber} />
         ) : null}
@@ -1476,6 +1540,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
     paddingHorizontal: CHIP_ROW_INSET,
     paddingVertical: theme.spacing[2],
+  },
+  chipAnchor: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   chipLine: {
     flexDirection: "row",

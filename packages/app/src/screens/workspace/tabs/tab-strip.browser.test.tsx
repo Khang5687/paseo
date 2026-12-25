@@ -13,6 +13,7 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { array, assert as assertProperty, asyncProperty, constantFrom, integer } from "fast-check";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -86,6 +87,56 @@ function isCloseShown(id: string): boolean {
   );
 }
 
+const NAME_WORDS = ["Food", "scan:", "wrong", "weights", "of", "Vietnamese", "dishes"];
+/** The widest a tab gets for a long name. */
+const LONG_NAME_WIDTH = 280;
+/** The room the row keeps round its tabs and the New tab button. */
+const ROW_SPARE = 24;
+
+/** How the tabs stand in a pane of this width when every one carries this name. */
+async function readTabs(name: string, count: number, availableWidth: number) {
+  const ids = Array.from({ length: count }, (_, index) => `t${index}`);
+  await renderStrip(ids, {
+    resolvePresentation: createTestTabPresentationResolver(
+      Object.fromEntries(ids.map((id) => [id, name])),
+    ),
+    availableWidth,
+  });
+  const tab = chip(ids[0]).element();
+  const label = [...tab.querySelectorAll<HTMLElement>("*")].find(
+    (element) => element.children.length === 0 && element.textContent === name,
+  );
+  if (!label) throw new Error("The tab has no name");
+  return {
+    isCut: label.scrollWidth > label.clientWidth,
+    width: tab.getBoundingClientRect().width,
+    room:
+      page.getByTestId("workspace-tabs-row").element().getBoundingClientRect().right -
+      page.getByTestId("workspace-new-tab-button").element().getBoundingClientRect().right,
+  };
+}
+
+it("rule: a tab's name is cut only when the bar has no room left or the name is very long", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(constantFrom(...NAME_WORDS), { minLength: 1, maxLength: 9 }),
+      integer({ min: 1, max: 6 }),
+      integer({ min: 320, max: 1400 }),
+      async (words, count, availableWidth) => {
+        const { isCut, width, room } = await readTabs(words.join(" "), count, availableWidth);
+        if (isCut && width < LONG_NAME_WIDTH - 1) {
+          expect(room).toBeLessThan(ROW_SPARE + count);
+        }
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("shows the whole name of one tab in an empty bar", async () => {
+  expect((await readTabs("Food scan: wrong weights", 1, 700)).isCut).toBe(false);
+});
+
 describe("TabStrip", () => {
   it("draws the tabs it is given and reports selection and close by tab id", async () => {
     const onSelect = vi.fn();
@@ -138,7 +189,7 @@ describe("TabStrip", () => {
     expect(rendered.sort()).toEqual(["b", "c"]);
   });
 
-  it("caps long titles at 160px, shrinks mixed titles within a fitting pane, and scrolls below the minimum fit boundary", async () => {
+  it("caps long titles at their share of the row, shrinks mixed titles within a fitting pane, and scrolls below the minimum fit boundary", async () => {
     const resolvePresentation = createTestTabPresentationResolver({
       short: "Hi",
       longA: "Performance Lead workspace switching blank frame investigation",
@@ -149,7 +200,7 @@ describe("TabStrip", () => {
     const scroll = () => page.getByTestId("workspace-tabs-scroll").element();
     const addButton = () => page.getByTestId("workspace-new-tab-button").element();
 
-    // 1. Wide pane: short chip stays near its natural width (>= 64, < 160), long chips cap at 160,
+    // 1. Wide pane: short chip stays near its natural width (>= 64, < 160), long chips cap at 280,
     // and the inline add button fits inside the row with zero horizontal overflow.
     await renderStrip(ids, { resolvePresentation, availableWidth: 600 });
     const wideShort = chip("short").element().getBoundingClientRect().width;
@@ -157,9 +208,9 @@ describe("TabStrip", () => {
     const wideLongB = chip("longB").element().getBoundingClientRect().width;
     expect(wideShort).toBeGreaterThanOrEqual(63.5);
     expect(wideShort).toBeLessThan(120);
-    expect(wideLongA).toBeLessThanOrEqual(160.5);
+    expect(wideLongA).toBeLessThanOrEqual(280.5);
     expect(wideLongA).toBeGreaterThanOrEqual(155);
-    expect(wideLongB).toBeLessThanOrEqual(160.5);
+    expect(wideLongB).toBeLessThanOrEqual(280.5);
     expect(addButton().getBoundingClientRect().right).toBeLessThanOrEqual(
       row().getBoundingClientRect().right + 1,
     );

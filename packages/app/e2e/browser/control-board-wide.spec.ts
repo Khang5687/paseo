@@ -237,7 +237,7 @@ test.describe("many chats on the wide board", () => {
       const broken = await seed(seedFailed("board-many-broken-"), "Broken build");
 
       await openBoard(page, long);
-      await expect(page.getByTestId("board-count-need-you")).toHaveAccessibleName("Need you: 19");
+      await expect(page.getByTestId("board-count-need-you")).toHaveAccessibleName("Needs you: 19");
       await pickGraphics(page, "low", false);
       await expectStreetLive(page);
 
@@ -323,7 +323,7 @@ test.describe("the owner's round on the wide board", () => {
       const finished = page.getByTestId("board-count-ready");
       const nextChat = page.getByTestId("board-next-chat");
       const legend = page.getByTestId("board-send-review");
-      await expect(needYou).toHaveAccessibleName("Need you: 4", { timeout: 30_000 });
+      await expect(needYou).toHaveAccessibleName("Needs you: 4", { timeout: 30_000 });
       await expect(finished).toHaveAccessibleName("Finished: 3", { timeout: 30_000 });
       await expect(legend).toContainText("No answers yet");
 
@@ -341,7 +341,7 @@ test.describe("the owner's round on the wide board", () => {
       const answers = page.getByTestId("board-dock-answers");
       await expect(answers).toContainText("All 4 answered. Nothing is sent yet.");
       await expect(rowOf(page, one)).toContainText("Answered. Press Send");
-      await expect(needYou).toHaveAccessibleName("Need you: 3");
+      await expect(needYou).toHaveAccessibleName("Needs you: 3");
       await shoot(page, "round-answers");
 
       await nextChat.click();
@@ -366,12 +366,12 @@ test.describe("the owner's round on the wide board", () => {
       await shoot(page, "round-run");
       await run.getByTestId("code-run-confirm").click();
       // The clean run ticks the to-do off, and its output stays until he closes it.
-      await expect(needYou).toHaveAccessibleName("Need you: 0", { timeout: 30_000 });
+      await expect(needYou).toHaveAccessibleName("Needs you: 0", { timeout: 30_000 });
       await expect(run).toContainText("exit 0");
       await page.getByTestId("board-todo-run-close").click();
       await expect(run).toHaveCount(0);
       await expect(demo).toBeVisible();
-      await expect(needYou).toHaveAccessibleName("Need you: 0");
+      await expect(needYou).toHaveAccessibleName("Needs you: 0");
       await expect(nextChat).toHaveCount(0);
       // What it still asks of him has no command: the chat waits on nothing, and the row stays.
       await expect(rowOf(page, command)).toContainText("install the phone app by hand once");
