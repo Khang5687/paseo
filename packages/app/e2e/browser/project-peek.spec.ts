@@ -72,10 +72,13 @@ test("hovering a waiting project's rail icon answers its question with one click
     await page.screenshot({ path: test.info().outputPath("peek-desktop.png") });
 
     const pick = peek.locator('[data-testid$="-pick"]');
+    await expect(pick).toContainText("My pick: Fretz Co.");
     await pick.hover();
     await pick.click();
     // Sending stops the chat waiting; the card stays up to show "Sent".
-    await expect(peek.locator('[data-testid$="-sent"]')).toBeVisible({ timeout: 30_000 });
+    await expect(peek.locator('[data-testid$="-sent"]')).toContainText("Agent's pick: Fretz Co.", {
+      timeout: 30_000,
+    });
     await page.screenshot({ path: test.info().outputPath("peek-desktop-sent.png") });
     await page.mouse.move(700, 400);
     await expect(page.locator('[data-testid^="sidebar-project-rail-peek-"]')).toHaveCount(0);

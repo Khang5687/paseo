@@ -77,7 +77,8 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, shot: string) 
   await expect(legend).toContainText("2 projects");
   await page.screenshot({ path: test.info().outputPath(`${shot}-ready.png`) });
   await legend.tap();
-  await expect(page.getByTestId("board-review")).toBeVisible();
+  // The pick he took stays the agent's words.
+  await expect(page.getByTestId("board-review")).toContainText("Agent's pick: blue");
   await page.screenshot({ path: test.info().outputPath(`${shot}-review.png`) });
   await page.getByTestId("board-view-close").tap();
   await sendFromReview(page, true);

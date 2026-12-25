@@ -13,7 +13,7 @@ import {
   string,
 } from "fast-check";
 import { page } from "vitest/browser";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { queryClient } from "@/data/query-client";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
@@ -307,9 +307,10 @@ describe("BoardQuestionCard", () => {
     expect(find("board-question-Q1-text")).not.toBeNull();
   });
 
-  it("shows the pick as the agent's own, before and after he takes it", () => {
+  it("shows the pick as the agent's own, before and after he takes it", async () => {
     mountCard();
-    expect(container?.textContent).toContain("My pick:Blue");
+    // The pick is Markdown, whose engine loads after the card.
+    await vi.waitFor(() => expect(container?.textContent).toContain("My pick:Blue"));
     act(() => find("board-question-Q1-pick")?.click());
     expect(find("board-question-Q1-answered")?.textContent).toContain("Agent's pick: Blue");
     expect(sent()).toBe('Q1 (Button color) yes: the agent\'s pick "Blue"');
