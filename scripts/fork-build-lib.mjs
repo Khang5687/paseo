@@ -650,14 +650,14 @@ export function runsOfTree(runs, tree, now, workflowRef = "main") {
  * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
  * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
  * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
- * `builds` are the build checks that ended too.
+ * `joined` is the id of the run a build waits for instead of starting its own.
  */
-export function checksByTurn(runs) {
+export function checksByTurn(runs, joined = null) {
   const going = runs.filter((run) => run.status !== "completed");
-  const builds = runs.filter((run) => /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle));
+  const isBuild = (run) =>
+    run.databaseId === joined || /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle);
   return {
-    builds,
-    build: builds.find((run) => run.status !== "completed") ?? null,
+    build: going.find(isBuild) ?? null,
     canWait: going.filter((run) => /^Fork check (ahead|yield)-/.test(run.displayTitle)),
   };
 }
@@ -764,7 +764,7 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
       .map((job) =>
         job.conclusion === "success"
           ? `${job.name} passed`
-          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()} (${job.url})`,
+          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()}${job.failedStep ? ` at "${job.failedStep}"` : ""} (${job.url})`,
       )
       .join(", ")}`,
   ];

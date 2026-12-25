@@ -149,7 +149,7 @@ export function readyMessage({ verdict, pr, included, output, moved, rerun, logP
     pass: `#${pr} is READY: the GitHub check passed on main with it merged in${beside}. The PR is marked ready and its handoff entry says so. Nothing left to do for the PR.`,
     fail: `#${pr} is NOT ready: the GitHub check FAILED on main with it merged in${beside}. Fix it on the branch, commit, and rerun: ${rerun}\nA failed file that belongs to another PR usually means the two clash: fix it on your branch when yours is the later one. Why a test failed: \`gh run view <run id> -R Khang5687/paseo --log-failed\`.`,
     conflict: `#${pr} is NOT ready: it no longer merges. In its worktree run \`git fetch origin && git merge origin/main\`, resolve, commit, and rerun: ${rerun}`,
-    "not-checked": `#${pr} is NOT ready: GitHub did not check it to the end, so nothing is known about its tests. Rerun: ${rerun}`,
+    "not-checked": `#${pr} is NOT ready: GitHub did not check it to the end, so nothing is known about its tests. When a step is named below, read why it failed before you rerun: \`gh run view --job <job id> -R Khang5687/paseo --log-failed\`. The same step failing twice is likely your change (a package that no longer builds stops every job before its tests). Rerun: ${rerun}`,
   };
   const head =
     verdict === "pass" && moved

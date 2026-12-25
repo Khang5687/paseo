@@ -48,6 +48,10 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // What each test file took in the last check, so the next one can split the files evenly.
 const TIMES_FILE = path.join(os.homedir(), ".paseo-fork-build", "check-times.json");
 
+// The check the last fork build waits for (null while it has not joined one) and the checks that
+// builds stopped: `{ build, stopped }`, run ids. Every one of them runs on this machine.
+const WAY_FILE = path.join(os.homedir(), ".paseo-fork-build", "check-way.json");
+
 export function gh(args) {
   const result = spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return {
@@ -76,12 +80,20 @@ export function patientGh({ log, runGh = gh, pause = sleep, now = Date.now }) {
   };
 }
 
-function readTimes() {
+function readJson(file) {
   try {
-    return JSON.parse(readFileSync(TIMES_FILE, "utf8"));
+    return JSON.parse(readFileSync(file, "utf8"));
   } catch {
     return {};
   }
+}
+
+const readTimes = () => readJson(TIMES_FILE);
+
+/** What the last build left for the checks that wait: see WAY_FILE. */
+function readWay(wayFile) {
+  const { build = null, stopped = [] } = readJson(wayFile);
+  return { build, stopped };
 }
 
 /** The newest runs of the check, or null when GitHub does not answer. */
@@ -121,18 +133,27 @@ export async function findTreeRuns({
   return runsOfTree(runs ?? [], tree, now, workflowRef);
 }
 
-/** Stops the checks that can wait, all but `keep`, so a build's check gets the 20 machines. */
-export async function makeWay({ repo, keep, log, runGh = gh }) {
+/**
+ * Stops the checks that can wait, all but `keep`, so a build's check gets the 20 machines. `keep` is
+ * the run the build joins: from here on it goes first too, though its title is that of a check that
+ * can wait.
+ */
+export async function makeWay({ repo, keep = null, log, runGh = gh, wayFile = WAY_FILE }) {
   const runs = await listRuns({ repo, limit: 40, runGh, log });
-  for (const run of checksByTurn(runs ?? []).canWait) {
-    if (run.databaseId === keep) continue;
+  const inTheWay = checksByTurn(runs ?? []).canWait.filter((run) => run.databaseId !== keep);
+  // Written first: a check that sees itself stopped reads here who did it.
+  const ids = inTheWay.map((run) => run.databaseId);
+  const stopped = [...readWay(wayFile).stopped, ...ids].slice(-200);
+  mkdirSync(path.dirname(wayFile), { recursive: true });
+  writeFileSync(wayFile, `${JSON.stringify({ build: keep, stopped })}\n`);
+  for (const run of inTheWay) {
     log(`stopping ${run.displayTitle.split(" tree ")[0]}, so the build's check goes first`);
     await runGh(["run", "cancel", String(run.databaseId), "--repo", repo]);
   }
 }
 
-/** Waits until no fork build's check is going. Returns whether one started after `sinceMs`. */
-async function letBuildPass({ repo, log, runGh, pause, sinceMs = 0 }) {
+/** Waits until no fork build waits for a check, its own or one it joined. */
+async function letBuildPass({ repo, log, runGh, pause, wayFile }) {
   let waited = false;
   let refusals = 0;
   for (;;) {
@@ -141,8 +162,8 @@ async function letBuildPass({ repo, log, runGh, pause, sinceMs = 0 }) {
       await pause(30_000);
       continue;
     }
-    const { build, builds } = checksByTurn(runs ?? []);
-    if (build === null) return builds.some((run) => Date.parse(run.createdAt) >= sinceMs);
+    const { build } = checksByTurn(runs ?? [], readWay(wayFile).build);
+    if (build === null) return;
     if (!waited) log(`a fork build's check goes first: ${build.url}`);
     waited = true;
     await pause(60_000);
@@ -167,6 +188,7 @@ export async function startGithubCheck({
   findAttempts = 60,
   force = false,
   first = false,
+  wayFile = WAY_FILE,
   workflowRef = "main",
   runGh = gh,
   runGit = (args) => spawnSync("git", args, { cwd: root, encoding: "utf8" }),
@@ -176,7 +198,7 @@ export async function startGithubCheck({
   if (!force) {
     const { passed, going } = await findTreeRuns({ repo, tree, log, workflowRef, runGh });
     if (passed) return { kind: "proven", runUrl: passed.url };
-    if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh });
+    if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh, wayFile });
     if (going) {
       log(`these exact files are being checked already: ${going.url}`);
       const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
@@ -406,6 +428,7 @@ export async function waitGithubCheck(
       name: job.name,
       conclusion: job.conclusion,
       url: job.url,
+      failedStep: job.steps?.find((step) => step.conclusion === "failure")?.name,
     }));
     const results = readResults(downloadDir);
     saveTimes(results);
@@ -498,14 +521,14 @@ export async function checkCommit({
   runGh = gh,
   pause = sleep,
   now = Date.now,
+  wayFile = WAY_FILE,
   ...start
 }) {
   const github = patientGh({ log, runGh, pause, now });
-  const turn = { repo, log, runGh: github, pause };
+  const turn = { repo, log, runGh: github, pause, wayFile };
   await letBuildPass(turn);
   for (;;) {
-    const startedMs = now();
-    const time = new Date(startedMs)
+    const time = new Date(now())
       .toISOString()
       .replace(/[:.]/g, "")
       .replace(/\d{3}Z$/, "Z");
@@ -537,21 +560,16 @@ export async function checkCommit({
         output: `Not checked: the run broke, no test failed.\n${result.report}`,
       };
     }
-    if (started.joined) {
-      log(`${result.runUrl} was stopped by whoever started it; starting our own`);
-      await letBuildPass(turn);
-      continue;
-    }
-    // The build that stopped this check starts its own a few seconds later. It can be over by now,
-    // when this one had to wait for the request limit.
-    await pause(30_000);
-    if (!(await letBuildPass({ ...turn, sinceMs: startedMs }))) {
+    if (!started.joined && !readWay(wayFile).stopped.includes(started.handle.runId)) {
       return {
         code: 3,
         output: `Not checked: the run was stopped, by somebody or by its time limit.\n${result.report}`,
       };
     }
-    log("starting again");
+    log(`${result.runUrl} was stopped; starting our own`);
+    // A build that stopped it starts its own a few seconds later, unless it joined one.
+    await pause(30_000);
+    await letBuildPass(turn);
   }
 }
 
