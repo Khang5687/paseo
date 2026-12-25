@@ -9,7 +9,7 @@ const replace = (from, to) => {
     throw new Error(`not exactly once: ${from} (${source.split(from).length - 1})`);
   source = source.replace(from, () => to);
 };
-replace(`    json: { type: "string" },`, `    json: { type: "string" },\n    trace: { type: "string" },\n    why: { type: "boolean", default: false },`);
+replace(`    json: { type: "string" },`, `    json: { type: "string" },\n    trace: { type: "string" },\n    why: { type: "boolean", default: false },\n    without: { type: "string" },`);
 replace(
   `addEventListener(type, () => (meter.start ??= performance.now()), true);`,
   `addEventListener(type, () => {
@@ -34,6 +34,28 @@ replace(
       };
     }
   }
+  const wrap = (owner, name, say) => {
+    const real = owner?.[name];
+    if (typeof real !== "function") return;
+    owner[name] = function (...rest) {
+      note(name, say ? say(rest, this) : rest[0]);
+      return real.apply(this, rest);
+    };
+  };
+  wrap(FontFaceSet.prototype, "add", ([face]) => face.family);
+  wrap(FontFaceSet.prototype, "delete", ([face]) => face.family);
+  wrap(CSSKeyframesRule.prototype, "appendRule");
+  wrap(CSSStyleSheet.prototype, "replaceSync");
+  wrap(CSSStyleSheet.prototype, "addRule");
+  const text = Object.getOwnPropertyDescriptor(CSSStyleDeclaration.prototype, "cssText");
+  Object.defineProperty(CSSStyleDeclaration.prototype, "cssText", {
+    ...text,
+    set(value) {
+      if (this.parentRule) note("rule text", this.parentRule.selectorText + " " + this.cssText + " => " + value);
+      text.set.call(this, value);
+    },
+  });
+  if (globalThis.__without === "deletes") CSSGroupingRule.prototype.deleteRule = function () {};
   const outer = (element) => element === document.documentElement || element === document.body || element?.id === "root" || element?.tagName === "STYLE";
   new MutationObserver((records) => {
     for (const record of records) {
@@ -95,6 +117,11 @@ replace(
         walk(document.body, 0);
         return "all " + count(document) + " " + most.join(", ");
       }));`,
+);
+replace(
+  `  await context.addInitScript(installMeter);`,
+  `  await context.addInitScript(\`globalThis.__without = \${JSON.stringify(args.without ?? null)}\`);
+  await context.addInitScript(installMeter);`,
 );
 replace(
   `const measureScroll = async (device) => {`,
