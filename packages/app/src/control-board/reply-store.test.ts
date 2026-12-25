@@ -53,12 +53,15 @@ async function readDisk({ useBoardReplies }: Store): Promise<void> {
   await vi.waitFor(() => expect(useBoardReplies.persist.hasHydrated()).toBe(true));
 }
 
-function replyTo(chat: string, text: string) {
+/** An agent's name starts with its chat's: `a2` is the second agent of chat `a`, after a /clear. */
+const chatOf = (agent: string) => agent.slice(0, 1);
+
+function replyTo(agent: string, text: string) {
+  const chat = chatOf(agent);
   return {
-    key: `omen:${chat}`,
     serverId: "omen",
     workspaceId: chat,
-    agentId: `agent-${chat}`,
+    agentId: agent,
     projectName: chat === "a" ? null : "paseo",
     title: chat,
     text,
@@ -67,10 +70,7 @@ function replyTo(chat: string, text: string) {
 
 const waitingWords = ({ useBoardReplies }: Store) =>
   Object.fromEntries(
-    Object.values(useBoardReplies.getState().replies).map((reply) => [
-      reply.workspaceId,
-      reply.text,
-    ]),
+    Object.values(useBoardReplies.getState().replies).map((reply) => [reply.agentId, reply.text]),
   );
 
 const openBoxes = ({ useBoardReplies }: Store) =>
@@ -78,7 +78,7 @@ const openBoxes = ({ useBoardReplies }: Store) =>
 
 beforeEach(() => device.disk.clear());
 
-/** The words he last left for each chat, and the chats whose words the app still has to read. */
+/** The words he last left for each agent, and the agents whose words the app still has to read. */
 interface Wanted {
   words: Record<string, string>;
   unread: Set<string> | null;
@@ -89,31 +89,31 @@ interface App {
 
 class Type implements AsyncCommand<Wanted, App> {
   constructor(
-    readonly chat: string,
+    readonly agent: string,
     readonly text: string,
   ) {}
   check = () => true;
   async run(wanted: Wanted, app: App): Promise<void> {
-    app.store.saveBoardReply(replyTo(this.chat, this.text));
-    if (this.text.trim()) wanted.words[this.chat] = this.text;
-    else delete wanted.words[this.chat];
-    wanted.unread?.delete(this.chat);
+    app.store.saveBoardReply(replyTo(this.agent, this.text));
+    if (this.text.trim()) wanted.words[this.agent] = this.text;
+    else delete wanted.words[this.agent];
+    wanted.unread?.delete(this.agent);
     expectWaiting(wanted, app);
   }
-  toString = () => `types ${JSON.stringify(this.text)} to ${this.chat}`;
+  toString = () => `types ${JSON.stringify(this.text)} to ${this.agent}`;
 }
 
 /** What SEND does with a reply that went out, and the review's Take out. */
 class TakeOut implements AsyncCommand<Wanted, App> {
-  constructor(readonly chat: string) {}
+  constructor(readonly agent: string) {}
   check = () => true;
   async run(wanted: Wanted, app: App): Promise<void> {
-    app.store.takeOutBoardReply(`omen:${this.chat}`);
-    delete wanted.words[this.chat];
-    wanted.unread?.delete(this.chat);
+    app.store.takeOutBoardReply(app.store.boardReplyKey(replyTo(this.agent, "")));
+    delete wanted.words[this.agent];
+    wanted.unread?.delete(this.agent);
     expectWaiting(wanted, app);
   }
-  toString = () => `sends or takes out the reply to ${this.chat}`;
+  toString = () => `sends or takes out the reply to ${this.agent}`;
 }
 
 class Restart implements AsyncCommand<Wanted, App> {
@@ -125,7 +125,7 @@ class Restart implements AsyncCommand<Wanted, App> {
     if (this.slowDisk) {
       wanted.unread = new Set(Object.keys(wanted.words));
     } else {
-      expect(openBoxes(app.store)).toEqual(new Set(Object.keys(wanted.words)));
+      expect(openBoxes(app.store)).toEqual(new Set(Object.keys(wanted.words).map(chatOf)));
     }
     expectWaiting(wanted, app);
   }
@@ -136,7 +136,9 @@ class DiskRead implements AsyncCommand<Wanted, App> {
   check = (wanted: Readonly<Wanted>) => wanted.unread !== null;
   async run(wanted: Wanted, app: App): Promise<void> {
     await readDisk(app.store);
-    for (const chat of wanted.unread ?? []) expect(openBoxes(app.store)).toContain(chat);
+    for (const agent of wanted.unread ?? []) {
+      expect(openBoxes(app.store)).toContain(chatOf(agent));
+    }
     wanted.unread = null;
     expectWaiting(wanted, app);
   }
@@ -144,11 +146,11 @@ class DiskRead implements AsyncCommand<Wanted, App> {
 }
 
 function expectWaiting(wanted: Wanted, app: App): void {
-  const shown = Object.entries(wanted.words).filter(([chat]) => !wanted.unread?.has(chat));
+  const shown = Object.entries(wanted.words).filter(([agent]) => !wanted.unread?.has(agent));
   expect(waitingWords(app.store)).toEqual(Object.fromEntries(shown));
 }
 
-const chats = constantFrom("a", "b", "c");
+const agents = constantFrom("a1", "a2", "a3", "b1", "c1");
 const words = oneof(
   constantFrom("", "   ", "ok", "Q2 b", "có, làm đi 👍", "one\n\ntwo", "long ".repeat(400)),
   string(),
@@ -159,8 +161,8 @@ test("rule: a typed reply waits for SEND until it is sent or taken out, also aft
     asyncProperty(
       commands(
         [
-          tuple(chats, words).map(([chat, text]) => new Type(chat, text)),
-          chats.map((chat) => new TakeOut(chat)),
+          tuple(agents, words).map(([agent, text]) => new Type(agent, text)),
+          agents.map((agent) => new TakeOut(agent)),
           boolean().map((slowDisk) => new Restart(slowDisk)),
           constant(new DiskRead()),
         ],
@@ -177,19 +179,31 @@ test("rule: a typed reply waits for SEND until it is sent or taken out, also aft
 
 test("a reply typed while a slow disk is still read is there after a restart", async () => {
   const before = await openApp(true);
-  before.saveBoardReply(replyTo("a", "Ship it"));
+  before.saveBoardReply(replyTo("a1", "Ship it"));
   await readDisk(before);
 
-  expect(waitingWords(await openApp())).toEqual({ a: "Ship it" });
+  expect(waitingWords(await openApp())).toEqual({ a1: "Ship it" });
 });
 
 test("a reply typed before a reload is still there, with its box open", async () => {
   const before = await openApp();
   before.setReplying("omen:a", true);
-  before.saveBoardReply(replyTo("a", "Ship it"));
+  before.saveBoardReply(replyTo("a1", "Ship it"));
 
   const after = await openApp();
 
-  expect(waitingWords(after)).toEqual({ a: "Ship it" });
+  expect(waitingWords(after)).toEqual({ a1: "Ship it" });
   expect(openBoxes(after)).toEqual(new Set(["a"]));
+});
+
+test("a reply an older app saved under its chat alone is there, and stays its agent's", async () => {
+  const saved = { ...replyTo("a1", "Ship it"), key: "omen:a" };
+  const disk = { state: { replies: { [saved.key]: saved } }, version: 1 };
+  device.disk.set("control-board-replies", JSON.stringify(disk));
+
+  const store = await openApp();
+  store.saveBoardReply(replyTo("a2", "Go on"));
+
+  expect(waitingWords(store)).toEqual({ a1: "Ship it", a2: "Go on" });
+  expect(waitingWords(await openApp())).toEqual({ a1: "Ship it", a2: "Go on" });
 });

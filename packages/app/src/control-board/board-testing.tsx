@@ -56,6 +56,15 @@ export interface TestChat {
   archiving?: boolean;
   /** Its agent now, when that is not the first one (/clear); null when it has none (/exit). */
   agent?: string | null;
+  /** The agents it had before that one, which the app still holds. */
+  before?: readonly EarlierAgent[];
+}
+
+interface EarlierAgent {
+  id: string;
+  archived: boolean;
+  /** `opened`: the app holds it because its chat was opened, not from the host's list. */
+  from: "list" | "opened";
 }
 
 const LONG_WORDS =
@@ -175,7 +184,20 @@ export function showChats(chats: readonly TestChat[]): void {
   const store = useSessionStore.getState();
   seedSessionWorkspaces(BOARD_HOST, new Map(chats.map((chat) => [chat.id, toWorkspace(chat)])));
   const agents = chats.filter((chat) => chat.agent !== null).map(toAgent);
-  store.setAgents(BOARD_HOST, new Map(agents.map((agent) => [agent.id, agent])));
+  const before = chats.flatMap((chat) =>
+    (chat.before ?? []).map(({ id, archived, from }) => ({
+      from,
+      agent: {
+        ...toAgent({ ...chat, agent: id, state: "working" }),
+        archivedAt: archived ? new Date(SINCE) : null,
+      },
+    })),
+  );
+  const held = (from: EarlierAgent["from"]) =>
+    before.filter((entry) => entry.from === from).map(({ agent }) => agent);
+  const byId = (list: readonly Agent[]) => new Map(list.map((agent) => [agent.id, agent]));
+  store.setAgents(BOARD_HOST, byId([...agents, ...held("list")]));
+  store.setAgentDetails(BOARD_HOST, byId(held("opened")));
   store.setHasHydratedAgents(BOARD_HOST, true);
   store.setPendingPermissions(
     BOARD_HOST,

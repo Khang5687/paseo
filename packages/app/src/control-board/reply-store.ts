@@ -8,7 +8,7 @@ import { createValidatedPersistStorage } from "@/storage/validated-persist-stora
 // the app was closed, so they live on the device until they are sent or taken out.
 
 const BoardReplySchema = z.strictObject({
-  /** The chat's key, `serverId:workspaceId`; with the agent after it once the chat has a newer one. */
+  /** `boardReplyKey`. */
   key: z.string(),
   serverId: z.string(),
   workspaceId: z.string(),
@@ -21,13 +21,25 @@ const BoardReplySchema = z.strictObject({
 /** A reply typed on a READY row; it goes out with the next SEND. */
 export type BoardReply = z.infer<typeof BoardReplySchema>;
 
+/**
+ * One reply per agent: after /clear a chat goes on with a new agent, and what he wrote to the old
+ * one stays its own.
+ */
+export function boardReplyKey(to: Pick<BoardReply, "serverId" | "workspaceId" | "agentId">) {
+  return `${chatKeyOf(to)}:${to.agentId}`;
+}
+
+function chatKeyOf({ serverId, workspaceId }: Pick<BoardReply, "serverId" | "workspaceId">) {
+  return `${serverId}:${workspaceId}`;
+}
+
 const SavedRepliesSchema = z.strictObject({ replies: z.record(z.string(), BoardReplySchema) });
 
 interface BoardReplyState {
   replies: Record<string, BoardReply>;
-  /** Replies emptied, sent or taken out since the app opened: an older copy read late stays out. */
+  /** Keys of replies emptied, sent or taken out since the app opened: an older copy read late stays out. */
   gone: ReadonlySet<string>;
-  /** READY rows with the reply box open. A reply left from before opens its own. */
+  /** Chats (`serverId:workspaceId`) with the reply box open. A reply left from before opens it. */
   replying: ReadonlySet<string>;
 }
 
@@ -41,13 +53,15 @@ export const useBoardReplies = create<BoardReplyState>()(
       const { replies } = (saved as z.infer<typeof SavedRepliesSchema> | undefined) ?? {
         replies: {},
       };
-      const left = Object.values(replies).filter(
-        ({ key }) => !current.gone.has(key) && !current.replies[key],
-      );
+      // COMPAT(boardReplyKey): added in v0.23.0, remove after 2027-06-25. Older apps saved a reply
+      // under its chat alone.
+      const left = Object.values(replies)
+        .map((reply) => Object.assign(reply, { key: boardReplyKey(reply) }))
+        .filter(({ key }) => !current.gone.has(key) && !current.replies[key]);
       return {
         ...current,
         replies: { ...Object.fromEntries(left.map((r) => [r.key, r])), ...current.replies },
-        replying: new Set([...left.map(({ key }) => key), ...current.replying]),
+        replying: new Set([...left.map(chatKeyOf), ...current.replying]),
       };
     },
   }),
@@ -59,33 +73,16 @@ useBoardReplies.persist.onFinishHydration(({ gone, replies }) => {
   if (gone.size > 0 || Object.keys(replies).length > 0) useBoardReplies.setState({});
 });
 
-/**
- * Saves a reply's words; blank words take the reply out. A reply he left for the chat's agent before
- * this one keeps its words and its agent, under a key of its own.
- */
-export function saveBoardReply(reply: BoardReply): void {
-  const kept = useBoardReplies.getState().replies[reply.key];
-  const older = kept && kept.agentId !== reply.agentId ? kept : null;
+/** Saves a reply's words; blank words take the reply out. */
+export function saveBoardReply(reply: Omit<BoardReply, "key">): void {
+  const key = boardReplyKey(reply);
   if (reply.text.trim().length === 0) {
-    if (!older) takeOutBoardReply(reply.key);
+    takeOutBoardReply(key);
     return;
   }
-  const olderKey = older && `${older.key}:${older.agentId}`;
   useBoardReplies.setState(({ replies }) => ({
-    replies: {
-      ...replies,
-      ...(older && olderKey ? { [olderKey]: { ...older, key: olderKey } } : null),
-      [reply.key]: reply,
-    },
+    replies: { ...replies, [key]: { ...reply, key } },
   }));
-}
-
-/** The words waiting for this agent; "" when they wait for an agent the chat had before. */
-export function useReplyText(chatKey: string, agentId: string | null): string {
-  return useBoardReplies(({ replies }) => {
-    const reply = replies[chatKey];
-    return reply && reply.agentId === agentId ? reply.text : "";
-  });
 }
 
 export function takeOutBoardReply(key: string): void {
@@ -95,11 +92,11 @@ export function takeOutBoardReply(key: string): void {
   });
 }
 
-export function setReplying(key: string, on: boolean): void {
+export function setReplying(chatKey: string, on: boolean): void {
   useBoardReplies.setState(({ replying }) => {
     const next = new Set(replying);
-    if (on) next.add(key);
-    else next.delete(key);
+    if (on) next.add(chatKey);
+    else next.delete(chatKey);
     return { replying: next };
   });
 }

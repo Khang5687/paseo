@@ -218,7 +218,12 @@ and Android a picture key (see [Mark-up pad](#mark-up-pad)).
 - **A phone's Reply goes with SEND.** Reply opens a field under the row. What you type is kept on this
   device until you SEND it or take it out, also across a reload or a restart (`reply-store.ts`). It
   counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent as a plain
-  message (`board-send.ts`). Needs you does not see these replies.
+  message (`board-send.ts`). Needs you does not see these replies. Each agent has a reply of its own,
+  so words for the agent before a `/clear` and words for the new one never mix.
+- **Change on a reply opens its own box.** In the review, Change opens the reply's row in this list.
+  The agent he wrote to can have no row: the workspace went on with a new agent, or he read the chat
+  meanwhile. Its reply then gets a row over the list, with that agent's last words, the reply box and
+  Open for that agent's chat.
 - **A reply whose chat was archived before SEND stays behind.** A message to an archived chat brings
   the chat back, so SEND leaves the reply out and does not count it. The same goes when only the agent
   was archived, by `/clear` or `/exit`: the reply was for that agent, so a new agent in the workspace

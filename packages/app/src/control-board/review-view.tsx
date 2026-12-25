@@ -3,11 +3,13 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
+import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
 import { focusBoardChat, setBoardView, setDock } from "./place-store";
-import { setReplying, takeOutBoardReply } from "./reply-store";
+import { listReadyChats } from "./ready";
+import { setReplying, takeOutBoardReply, type BoardReply } from "./reply-store";
 import { takeOutAnswer, type ReviewAnswer, type ReviewGroup } from "./review";
 import { BigViewHead, KeptScrollView } from "./view-parts";
 import { boardText } from "./text-size";
@@ -78,22 +80,17 @@ function AnswerLine({
   );
 }
 
-function ReplyLine({
-  group,
-  tone,
-}: {
-  group: ReviewGroup;
-  tone: LineKeyTone;
-}): ReactElement | null {
+function ReplyLine({ reply, tone }: { reply: BoardReply; tone: LineKeyTone }): ReactElement {
   const { t } = useTranslation();
-  const reply = group.reply;
   const handleChange = useCallback(() => {
-    setReplying(group.key, true);
-    setBoardView({ kind: "ready", filter: "all" });
-  }, [group.key]);
-  const handleTakeOut = useCallback(() => takeOutBoardReply(group.key), [group.key]);
-  if (!reply) return null;
-  const testId = `board-review-reply-${group.workspaceId}`;
+    const row = listReadyChats(useSessionStore.getState().sessions).find(
+      ({ serverId, replyAgentId }) => serverId === reply.serverId && replyAgentId === reply.agentId,
+    );
+    if (row) setReplying(row.key, true);
+    setBoardView({ kind: "ready", filter: "all", reply: row ? undefined : reply });
+  }, [reply]);
+  const handleTakeOut = useCallback(() => takeOutBoardReply(reply.key), [reply.key]);
+  const testId = `board-review-reply-${reply.workspaceId}`;
   return (
     <View style={styles.line} testID={testId}>
       <Lamp on tone="green" small />
@@ -133,7 +130,9 @@ function GroupBlock({ group, tone }: { group: ReviewGroup; tone: LineKeyTone }):
       {group.answers.map((entry) => (
         <AnswerLine key={entry.key} group={group} entry={entry} tone={tone} />
       ))}
-      <ReplyLine group={group} tone={tone} />
+      {group.replies.map((reply) => (
+        <ReplyLine key={reply.key} reply={reply} tone={tone} />
+      ))}
     </View>
   );
 }
@@ -148,10 +147,7 @@ export function ReviewView({
   onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
-  const count = groups.reduce(
-    (sum, group) => sum + group.answers.length + (group.reply ? 1 : 0),
-    0,
-  );
+  const count = groups.reduce((sum, group) => sum + group.answers.length + group.replies.length, 0);
   const body =
     groups.length > 0 ? (
       groups.map((group) => (
