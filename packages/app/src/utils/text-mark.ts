@@ -54,7 +54,7 @@ const PROTECTED_INLINE = new RegExp(
     // A file pattern such as `*.ts` is text.
     /\*{2,}|\*(?!\.\w)/,
     /~~+/,
-    /(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/,
+    /(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/u,
     /\|/,
     /(?<=^|\n)\s*(?:(?:[-*+>]|#{1,6}|\d{1,9}[.)])\s+)+(?:\[[ xX]\]\s)?/,
   ]
