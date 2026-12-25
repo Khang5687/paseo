@@ -83,7 +83,6 @@ test.describe("Finding a chat", () => {
         shown.indexOf(idOf(project)) > shown.indexOf(idOf(far)) ? project : far,
       );
       const chip = page.getByTestId(idOf(chosen));
-      await chip.scrollIntoViewIfNeeded();
       await chip.click();
       await expect(row(page, chosen)).toBeVisible();
 
