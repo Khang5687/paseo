@@ -197,23 +197,37 @@ it(
   LIMIT,
 );
 
-it("rule: the letters on a lit key read on every colour he can give what asks him", async () => {
+const ASKING_COLORS = Object.values(DOT_COLOR_SWATCHES).flatMap(({ light, dark }) => [light, dark]);
+
+async function checkLitLetters(color: string, title: string): Promise<void> {
   clearBoard();
   await board.resize({ width: 390, height: 844 });
-  const looks = new Set<string>();
-  const colors = new Set(
-    Object.values(DOT_COLOR_SWATCHES).flatMap(({ light, dark }) => [light, dark]),
-  );
-  for (const color of colors) {
-    await board.setAskingColor(color);
-    showChats([asking("asks-0", "Lock screen")]);
-    for (const words of wordsOf(await find("board-question-Q1-pick"))) {
-      looks.add(backOf(words));
-      expect(contrast(words), color).toBeGreaterThanOrEqual(4.5);
-    }
+  await board.setAskingColor(color);
+  showChats([asking("asks-0", title)]);
+  const words = wordsOf(await find("board-question-Q1-pick"));
+  expect(words).not.toHaveLength(0);
+  const lit = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)).join(", ");
+  for (const part of words) {
+    expect(backOf(part)).toBe(`rgb(${lit})`);
+    expect(contrast(part)).toBeGreaterThanOrEqual(4.5);
   }
+}
+
+it(
+  "rule: the letters on a lit key read on every colour he can give what asks him",
+  async () => {
+    await assertProperty(
+      asyncProperty(constantFrom(...ASKING_COLORS), anyWords(), checkLitLetters),
+      RUNS,
+    );
+    await board.setAskingColor(DOT_COLOR_SWATCHES.purple.light);
+  },
+  LIMIT,
+);
+
+it("darkens the letters on a pink key", async () => {
+  await checkLitLetters(DOT_COLOR_SWATCHES.pink.light, "Lock screen");
   await board.setAskingColor(DOT_COLOR_SWATCHES.purple.light);
-  expect(looks.size).toBe(colors.size);
 });
 
 async function checkNextChatStays(
