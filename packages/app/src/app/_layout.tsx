@@ -493,17 +493,26 @@ function AppShellLayoutProvider({
   );
 }
 
-/** False until the first screen is there and settled, or touched. A closed drawer waits for it. */
+/**
+ * False until the first screen is there and settled, or touched, or the drawer is asked open: a
+ * screen reader and Back do that with no touch. A closed drawer waits for it.
+ */
 function useIsFirstScreenDone(): boolean {
   const [isDone, setIsDone] = useState(isWeb);
   useEffect(() => {
     if (isDone) return;
     const done = () => setIsDone(true);
     const callOff = onHiddenScreensDue(done);
-    const unsubscribe = subscribeNativeUserActivity(done);
+    const unsubscribeActivity = subscribeNativeUserActivity(done);
+    const checkDrawer = () => {
+      if (usePanelStore.getState().mobilePanel.target === "agent-list") done();
+    };
+    checkDrawer();
+    const unsubscribePanels = usePanelStore.subscribe(checkDrawer);
     return () => {
       callOff();
-      unsubscribe();
+      unsubscribeActivity();
+      unsubscribePanels();
     };
   }, [isDone]);
   return isDone;

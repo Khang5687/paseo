@@ -11243,12 +11243,19 @@ export class DaemonClientCore {
     // In one go, so the app draws once for all of them. A timer per frame waits for the phone's next
     // picture each time, which made this data seconds late.
     const handleHeld = () => {
-      // The loop ends early when the connection these came from is gone, also by one of them.
+      const errors: unknown[] = [];
       for (const data of held) {
-        if (this.heldFrames !== held) return;
-        this.receiveTransportMessage(data);
+        // The connection these came from is gone, maybe closed by one of them.
+        if (this.heldFrames !== held) break;
+        // A listener's throw costs its own message, as it does without a wait.
+        try {
+          this.receiveTransportMessage(data);
+        } catch (error) {
+          errors.push(error);
+        }
       }
       if (this.heldFrames === held) this.heldFrames = null;
+      if (errors.length > 0) throw errors[0];
     };
     void until.then(handleHeld);
   }

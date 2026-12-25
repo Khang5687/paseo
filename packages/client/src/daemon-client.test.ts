@@ -268,6 +268,113 @@ test("keeps what comes after the sign-in until told, then handles it in order", 
   expect(answered).toEqual(["first", "second", "third"]);
 });
 
+test("one message that a listener chokes on does not stop the ones kept after it", async () => {
+  const mock = createMockTransport();
+  const wait = Promise.withResolvers<void>();
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "hold_throw",
+    transportFactory: () => mock.transport,
+    reconnect: { enabled: false },
+    holdDataUntil: () => wait.promise,
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mock.triggerOpen({ preserveSent: true });
+  await connected;
+  let isFirst = true;
+  client.subscribe(() => {
+    if (!isFirst) return;
+    isFirst = false;
+    throw new Error("listener failed");
+  });
+  const unhandled = vi.fn();
+  process.on("unhandledRejection", unhandled);
+  const answered: string[] = [];
+  const answer = (requestId: string) =>
+    mock.triggerMessage(
+      wrapSessionMessage({
+        type: "fetch_agents_response",
+        payload: {
+          requestId,
+          entries: [],
+          pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+        },
+      }),
+    );
+  for (const id of ["one", "two", "three"])
+    void client.fetchAgents({ requestId: id, scope: "active" }).then(
+      () => answered.push(id),
+      () => {},
+    );
+  mock.triggerMessage(
+    wrapSessionMessage({
+      type: "status",
+      payload: {
+        status: "server_info",
+        serverId: "srv_test_1",
+        hostname: "x",
+        version: null,
+        features: { ownedSubscriptions: true },
+      },
+    }),
+  );
+  answer("one");
+  answer("two");
+  wait.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  answer("three");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  process.off("unhandledRejection", unhandled);
+  expect(answered).toEqual(["one", "two", "three"]);
+  expect(unhandled).toHaveBeenCalledOnce();
+  expect(unhandled.mock.calls[0]?.[0]).toEqual(new Error("listener failed"));
+});
+
+test("a line that comes back while the first one still kept data answers", async () => {
+  const mocks: ReturnType<typeof createMockTransport>[] = [];
+  const wait = Promise.withResolvers<void>();
+  let isOn = true;
+  const client = new DaemonClient({
+    url: "ws://test",
+    clientId: "hold_again",
+    transportFactory: () => {
+      const mock = createMockTransport();
+      mocks.push(mock);
+      return mock.transport;
+    },
+    reconnect: { enabled: true, baseDelayMs: 1, maxDelayMs: 1 },
+    holdDataUntil: () => (isOn ? wait.promise : null),
+  });
+  clients.push(client);
+  const connected = client.connect();
+  mocks[0].triggerOpen({ preserveSent: true });
+  await connected;
+  const page = (requestId: string) =>
+    wrapSessionMessage({
+      type: "fetch_agents_response",
+      payload: {
+        requestId,
+        entries: [],
+        pageInfo: { nextCursor: null, prevCursor: null, hasMore: false },
+      },
+    });
+  mocks[0].triggerMessage(page("old"));
+  isOn = false;
+  mocks[0].triggerClose({ code: 1006, reason: "gone" });
+  await expect.poll(() => mocks.length).toBe(2);
+  mocks[1].triggerOpen({ preserveSent: true });
+  await expect.poll(() => client.getConnectionState().status).toBe("connected");
+  const seen: string[] = [];
+  client.on("fetch_agents_response", (message) => seen.push(message.payload.requestId));
+  mocks[1].triggerMessage(page("new"));
+  expect(seen).toEqual(["new"]);
+  wait.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  mocks[1].triggerMessage(page("newer"));
+  expect(seen).toEqual(["new", "newer"]);
+});
+
 test("traces WebSocket frames, message types, and JSON parse duration", async () => {
   const mock = createMockTransport();
   const recorder = createTraceRecorder();
