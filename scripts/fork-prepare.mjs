@@ -7,8 +7,9 @@
 //   node scripts/fork-prepare.mjs            install and build what changed (in the cwd's checkout)
 //   node scripts/fork-prepare.mjs --install-only   leave the packages unbuilt (fork-ios-ipa.yml)
 //   node scripts/fork-prepare.mjs --update   install only the packages that differ from what is
-//                                            here (fork-worktree.mjs; the builds that are installed
-//                                            somewhere always get a whole `npm ci`)
+//                                            here, and build over the old build (fork-worktree.mjs;
+//                                            the builds that are installed somewhere always get a
+//                                            whole `npm ci` and a build from nothing)
 //   node scripts/fork-prepare.mjs --dry-run  say what would run; change nothing
 //   node scripts/fork-prepare.mjs --keys     print install=<hash> and packages=<hash>, the inputs of
 //                                            the two parts below; fork-check.yml keys its caches by
@@ -21,14 +22,15 @@
 // packages  build:server:clean (highlight, protocol, client, relay, plugin, server, cli) plus
 //           expo-two-way-audio, which covers build:server, build:plugin and build:app-deps. Runs
 //           when the install, the root build config or any package source (tracked or untracked,
-//           not ignored) differs from the last build, or an output directory is missing.
+//           not ignored) differs from the last build, or an output directory is missing. With
+//           --update `build:server`: tests may run in that worktree, and they read these builds.
 //           Stamp: node_modules/.fork-packages-stamp.
 //
 // A per-checkout lock makes a second caller wait instead of reinstalling under the first. With work
 // to do, the whole script first waits for its turn in `heavy` (fork-heavy.mjs). The install and the
 // builds stop when this script is stopped, or the process FORK_OWNER_PID names is gone.
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import {
@@ -114,6 +116,17 @@ async function updateInstall() {
   return false;
 }
 
+/** Removes what a build over an older one left as it was: its source is gone. */
+function removeOldOutputs(startedAt) {
+  for (const [name, out] of Object.entries(BUILT_PACKAGES)) {
+    const dir = path.join(root, "packages", name, out);
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && statSync(file).mtimeMs < startedAt) rmSync(file);
+    }
+  }
+}
+
 /** A new file: the old one can be read-only, or shared with the worktree store. */
 function writeStamp(stamp, key) {
   rmSync(stamp, { force: true });
@@ -191,8 +204,12 @@ if (args["install-only"]) {
   );
 } else {
   await timer.run("build packages", async () => {
-    await run("npm", ["run", "build:server:clean"]);
+    // Not built while it builds. The file's time is the start, on the clock of the files.
+    writeStamp(packagesStamp, "");
+    const startedAt = statSync(packagesStamp).mtimeMs;
+    await run("npm", ["run", args.update ? "build:server" : "build:server:clean"]);
     await run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
+    if (args.update) removeOldOutputs(startedAt);
   });
   writeStamp(packagesStamp, packagesKey);
 }
