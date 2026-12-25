@@ -125,14 +125,29 @@ afterEach(() => {
   seedHosts([]);
 });
 
+/** Back closes a sidebar he opened himself and nothing more; one that Back opened goes with it. */
+function expectBackToFollow(sidebar: "opened by Back" | "opened by him" | "closed"): void {
+  const from = screen;
+  pressBack();
+  if (sidebar === "opened by him") expect([screen, isSidebarOpen()]).toEqual([from, false]);
+  if (sidebar === "opened by Back") expect([screen, isSidebarOpen()]).toEqual(["chat", false]);
+}
+
 it("rule: wherever he is, a few presses of Back leave Settings and then the app", async () => {
   await assertProperty(
     asyncProperty(
       array(constantFrom(...(Object.keys(DO) as (keyof typeof DO)[])), { maxLength: 10 }),
       async (steps) => {
         await openPhone();
+        let sidebar: "opened by Back" | "opened by him" | "closed" = "closed";
         for (const step of steps) {
-          if (screen !== "left the app") DO[step]();
+          if (screen === "left the app") break;
+          const wasClosed = sidebar === "closed";
+          if (step === "presses Back") expectBackToFollow(sidebar);
+          else DO[step]();
+          if (!isSidebarOpen()) sidebar = "closed";
+          else if (wasClosed)
+            sidebar = step === "presses Back" ? "opened by Back" : "opened by him";
         }
         for (const press of Array(4).fill(pressBack)) if (screen !== "left the app") press();
         expect(screen).toBe("left the app");
