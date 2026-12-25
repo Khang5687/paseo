@@ -52,9 +52,14 @@ export interface ComposerPillRow {
 /** The row of pills above the message box; null for a pill that stands anywhere else. */
 export const ComposerPillRowContext = createContext<ComposerPillRow | null>(null);
 
-/** The pill body for where the pill draws: the bordered pill, or its status-line form. */
-export function useComposerPillBody() {
+/** Counts the calling pill in the row it stands in. A row with none takes no room on the phone. */
+export function useCountedComposerPill(): void {
   const addPill = useContext(ComposerPillRowContext)?.addPill;
   useLayoutEffect(() => addPill?.(), [addPill]);
+}
+
+/** The pill body for where the pill draws: the bordered pill, or its status-line form. */
+export function useComposerPillBody() {
+  useCountedComposerPill();
   return useComposerStatusLine() ? statusLineStyles.bodyLine : pillStyles.body;
 }

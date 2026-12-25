@@ -239,6 +239,8 @@ State surfaces at the smallest scope it affects. Field error stays under the fie
 
 Changing state must not move the layout. A row that grows when its badge arrives, a card that reflows when a count resolves, a list that jumps as data streams in — all wrong. Reserve the space the loaded state will need, so the skeleton, the spinner, and the content occupy the same box. A surface that shifts under the user stops feeling calm.
 
+A row above the message box moves the end of the chat. One that only the host knows (the queue, the draft history, heartbeats) stands as it did on the last visit until the host answers: `packages/app/src/composer/last-seen/`. One that turns up late in an open chat stands over the margin under the last message and takes its room at the next visit, as the draft history does. A new row there needs the same.
+
 ---
 
 ## 12. List rows

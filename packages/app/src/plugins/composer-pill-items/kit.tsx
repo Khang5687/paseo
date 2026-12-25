@@ -5,6 +5,7 @@ import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Pill, PILL_ICON_SIZE } from "@/components/ui/pill";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { useCountedComposerPill } from "@/composer/pill-styles";
 import { useToast } from "@/contexts/toast-api-context";
 import type { Theme } from "@/styles/theme";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -31,6 +32,7 @@ function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
 export function ComposerPill({ icon, label, title, disabled = false, onPress }: ComposerPillProps) {
   const frame = useComposerPillItemFrame();
   const toast = useToast();
+  useCountedComposerPill();
   const pillRef = useRef<View | null>(null);
   const mountedRef = useRef(true);
   const pendingRef = useRef(false);

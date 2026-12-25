@@ -30,6 +30,7 @@ import type { AgentQueueModel } from "@/agent-queue";
 import type { UserComposerAttachment } from "@/attachments/types";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { agentComposer } from "@/composer/agent-composer";
+import { lastSeenKey, useLastSeenStore } from "@/composer/last-seen/store";
 import type { OutboxEntry } from "@/composer/outbox/model";
 import { useOutboxStore } from "@/composer/outbox/store";
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
@@ -38,7 +39,11 @@ import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
-import { HostRuntimeStoreProvider, type HostRuntimeStore } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  HostRuntimeStoreProvider,
+  type HostRuntimeStore,
+} from "@/runtime/host-runtime";
 import {
   ComposerEditingSessionsProvider,
   WorkspaceComposerEditingSessionsProvider,
@@ -47,7 +52,7 @@ import { SheetPaneHostProvider } from "@/screens/workspace/sheet-pane/host";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
-import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useSessionStore, type Agent, type DaemonServerInfo } from "@/stores/session-store";
 import { createDeferred, type Deferred } from "@/test-utils/deferred";
 import { createTestIdleAgent } from "@/test/agent";
 import {
@@ -249,32 +254,38 @@ function paneStateFor(tabs: WorkspaceTabDescriptor[], activeTabId: string) {
   };
 }
 
-async function show({ in: from, tabs, activeTabId }: Shown) {
+function renderShown({ in: from, tabs, activeTabId }: Shown) {
   const tabIds = tabs.map((descriptor) => descriptor.tabId);
-  await act(async () => {
-    root.render(
-      <AppServices>
-        <OverlayHosts>
-          <ShellEnvironment>
-            <ShownWorkspace workspace={from.workspace} tabIds={tabIds}>
-              <SinglePaneHost
-                paneState={paneStateFor(tabs, activeTabId)}
-                isWorkspaceFocused
-                paneFocusSuspended={false}
-                switchDestination={null}
-              />
-              <CommitProbe />
-            </ShownWorkspace>
-          </ShellEnvironment>
-        </OverlayHosts>
-      </AppServices>,
-    );
-  });
+  root.render(
+    <AppServices>
+      <OverlayHosts>
+        <ShellEnvironment>
+          <ShownWorkspace workspace={from.workspace} tabIds={tabIds}>
+            <SinglePaneHost
+              paneState={paneStateFor(tabs, activeTabId)}
+              isWorkspaceFocused
+              paneFocusSuspended={false}
+              switchDestination={null}
+            />
+            <CommitProbe />
+          </ShownWorkspace>
+        </ShellEnvironment>
+      </OverlayHosts>
+    </AppServices>,
+  );
+}
+
+async function show(shown: Shown) {
+  await act(async () => renderShown(shown));
+}
+
+function onlyTabOf(from: TestWorkspace): Shown {
+  const only = agentTab(from);
+  return { in: from, tabs: [only], activeTabId: only.tabId };
 }
 
 function showAgent(from: TestWorkspace) {
-  const only = agentTab(from);
-  return show({ in: from, tabs: [only], activeTabId: only.tabId });
+  return show(onlyTabOf(from));
 }
 
 function userMessage(agentId: string): StreamItem {
@@ -337,7 +348,7 @@ const REWINDABLE: Agent["capabilities"] = {
 };
 
 /** A history long enough to scroll, ending in the agent's usual message. */
-function seedHistory(agentId: string, earlier: number) {
+function seedHistory(agentId: string, earlier: number, last = userMessage(agentId)) {
   const items = Array.from({ length: earlier }, (_, index) => ({
     ...userMessage(agentId),
     id: `earlier-${index}-${agentId}`,
@@ -345,7 +356,7 @@ function seedHistory(agentId: string, earlier: number) {
     text: `earlier message ${index}`,
   }));
   useSessionStore.getState().applyAgentTimelineResponseState(SERVER_ID, agentId, {
-    items: [...items, userMessage(agentId)],
+    items: [...items, last],
     head: [],
     range: null,
     older: "none",
@@ -540,6 +551,7 @@ async function connect(
       | "agentConfigApply"
       | "agentMessageQueue"
       | "agentQueueControls"
+      | "agentDraftSync"
       | "inlineAttachmentRefs",
       boolean
     >
@@ -1560,4 +1572,333 @@ test("rule: before a message turns down a waiting request, the message box says 
     }),
     { numRuns: 25 },
   );
+});
+
+/** What can stand above a message box. The first two are known when the chat opens. */
+interface Above {
+  question: boolean;
+  tasks: boolean;
+  /** Only the host knows these two, and it answers after the chat is drawn. */
+  drafts: boolean;
+  queue: number;
+  /** The host sends the queue only when he says so. */
+  held?: boolean;
+}
+
+/** Lines above the message box as the host knows them, sent when the test lets it answer. */
+function lateHost() {
+  const above = new Map<string, Above>();
+  let waiting: Array<() => void> = [];
+  const queueOf = (agentId: string) =>
+    Array.from({ length: above.get(agentId)?.queue ?? 0 }, (_, index) =>
+      queuedMessage(`job ${index + 1}`, index + 1),
+    );
+  const draftsOf = (agentId: string) =>
+    above.get(agentId)?.drafts
+      ? [{ id: "earlier", createdAt: 1, preview: "an earlier thought", attachmentCount: 0 }]
+      : [];
+  const observeAgentDraft = (agentId: string) => ({
+    subscribe: (handlers: { snapshot: (response: unknown) => void }) => {
+      let isOpen = true;
+      waiting.push(() => {
+        if (isOpen) handlers.snapshot({ state: { draft: null, history: draftsOf(agentId) } });
+      });
+      return () => {
+        isOpen = false;
+      };
+    },
+    release: async () => {},
+  });
+  const nothing = { status: "loading", data: null, hasOlder: false, loadingOlder: false };
+  const sync = (resource: unknown, { agentId }: { agentId: string }) => {
+    let snapshot: object = { ...nothing, error: null, pending: new Set() };
+    return {
+      getSnapshot: () => snapshot,
+      subscribe: (listener: () => void) => {
+        waiting.push(() => {
+          const items = resource === AgentQueueCollection ? queueOf(agentId) : [];
+          const held = above.get(agentId)?.held ?? false;
+          const data = { items, byId: new Map(), meta: { held } };
+          snapshot = { ...snapshot, status: "ready", data };
+          listener();
+        });
+        return () => {};
+      },
+    };
+  };
+  const features = {
+    agentMessageQueue: true,
+    agentQueueControls: true,
+    agentDraftSync: true,
+    providersSnapshot: true,
+  };
+  const info = { status: "server_info", serverId: SERVER_ID, version: "0.23.0", features };
+  const answers = { observeAgentDraft, sync, getLastServerInfoMessage: () => info };
+  return {
+    above,
+    features,
+    // Only the calls a chat makes for what stands above its message box.
+    answers: answers as unknown as Partial<DaemonClient>,
+    answer() {
+      const answersNow = waiting;
+      waiting = [];
+      for (const send of answersNow) send();
+    },
+  };
+}
+
+const OPEN_QUESTION = {
+  id: "question",
+  label: "Q7",
+  title: "Which one?",
+  body: "",
+  pick: null,
+  askedAt: "2026-12-01T00:00:00.000Z",
+};
+
+function seedChat(chat: TestWorkspace, { question, tasks, queue }: Above) {
+  seedAgent(chat, {
+    ...(question ? { openQuestions: [OPEN_QUESTION] } : {}),
+    ...(queue > 0 ? { status: "running" as const } : {}),
+  });
+  seedHistory(chat.agentId, 30);
+  const list = [
+    { text: "one", completed: false },
+    { text: "two", completed: true },
+  ];
+  useSessionStore.setState((state) => {
+    const session = state.sessions[SERVER_ID]!;
+    const agentTasks = new Map(session.agentTasks).set(chat.agentId, tasks ? list : []);
+    return { sessions: { ...state.sessions, [SERVER_ID]: { ...session, agentTasks } } };
+  });
+}
+
+function setHostInfo(serverInfo: DaemonServerInfo | null) {
+  useSessionStore.setState((state) => {
+    const session = state.sessions[SERVER_ID]!;
+    return { sessions: { ...state.sessions, [SERVER_ID]: { ...session, serverInfo } } };
+  });
+}
+
+/** Lets `count` frames reach the screen and says after each paint where the chat ends. */
+async function paintedEnds(agentId: string, count: number): Promise<number[]> {
+  const ends: number[] = [];
+  const painted = new MessageChannel();
+  painted.port1.start();
+  for (let frame = 0; frame < count; frame += 1) {
+    await new Promise<void>((done) => {
+      painted.port1.addEventListener("message", () => done(), { once: true });
+      requestAnimationFrame(() => painted.port2.postMessage(0));
+    });
+    const last = page.getByText(`history of ${agentId}`, { exact: true }).query();
+    if (last?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) {
+      ends.push(Math.round(last.getBoundingClientRect().bottom));
+    }
+  }
+  painted.port1.close();
+  return ends;
+}
+
+/** Opens a chat as the app does, so frames get painted between its steps. */
+async function filmOpening(chat: TestWorkspace, answer: () => void): Promise<number[]> {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+  try {
+    renderShown(onlyTabOf(chat));
+    const before = await paintedEnds(chat.agentId, 5);
+    answer();
+    return [...before, ...(await paintedEnds(chat.agentId, 4))];
+  } finally {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  }
+}
+
+const aboveChats = array(
+  record({
+    question: boolean(),
+    tasks: boolean(),
+    drafts: boolean(),
+    queue: constantFrom(0, 0, 1, 3),
+  }),
+  { minLength: 0, maxLength: 3 },
+);
+const NOTHING_ABOVE: Above = { question: false, tasks: false, drafts: false, queue: 0 };
+const ONLY_DRAFTS: Above = { ...NOTHING_ABOVE, drafts: true };
+
+test("rule: a chat he opens is painted once, with its end in its final place", async () => {
+  const host = lateHost();
+  await connect(host.answers, host.features);
+  // The queue's store asks the app's own runtime for its host.
+  const { client } = useSessionStore.getState().sessions[SERVER_ID]!;
+  const asked = vi.spyOn(getHostRuntimeStore(), "getClient").mockReturnValue(client);
+  onTestFinished(() => asked.mockRestore());
+  const known = useSessionStore.getState().sessions[SERVER_ID]!.serverInfo;
+  let runs = 0;
+  await assertProperty(
+    asyncProperty(
+      aboveChats,
+      array(record({ index: nat({ max: 4 }), isHostKnown: boolean() }), {
+        minLength: 1,
+        maxLength: 4,
+      }),
+      constantFrom(390, 1180),
+      async (chats, visits, width) => {
+        runs += 1;
+        await page.viewport(width, 844);
+        container.style.width = `${width}px`;
+        const opened = [NOTHING_ABOVE, ONLY_DRAFTS, ...chats].map((above, index) => {
+          const chat = testWorkspace(`still${runs}-${index}-${A.agentId}`);
+          host.above.set(chat.agentId, above);
+          seedChat(chat, above);
+          return { chat, above };
+        });
+        for (const { chat, above } of opened) {
+          const ends = await filmOpening(chat, host.answer);
+          // A queue he has never seen on this device may still move the chat, once.
+          const isKnown = above.queue === 0;
+          if (isKnown) expect({ above, ends: new Set(ends).size }).toEqual({ above, ends: 1 });
+          expect(onScreen("draft-history-trigger")).toBe(above.drafts);
+        }
+        for (const visit of visits) {
+          const { chat, above } = opened[visit.index % opened.length]!;
+          // Right after a start the app knows its saved chats, and not yet what the host can do.
+          if (!visit.isHostKnown) setHostInfo(null);
+          const ends = await filmOpening(chat, () => {
+            // The rows of his last visit are there before the host says a word.
+            expect(onScreen("draft-history-trigger")).toBe(above.drafts);
+            expect(onScreen("composer-queue-list")).toBe(above.queue > 0);
+            setHostInfo(known);
+            host.answer();
+          });
+          expect({ above, ends: new Set(ends).size }).toEqual({ above, ends: 1 });
+          expect(onScreen("draft-history-trigger")).toBe(above.drafts);
+          expect(onScreen("composer-queue-list")).toBe(above.queue > 0);
+        }
+      },
+    ),
+    { numRuns: 16 },
+  );
+}, 120_000);
+
+test.each([390, 1180])(
+  "stands a late old drafts button under the last words, where he can press it, at %i wide",
+  async (width) => {
+    const host = lateHost();
+    await connect(host.answers, host.features);
+    await page.viewport(width, 844);
+    container.style.width = `${width}px`;
+    host.above.set(A.agentId, ONLY_DRAFTS);
+    seedChat(A, NOTHING_ABOVE);
+    const ends = await filmOpening(A, host.answer);
+    expect(new Set(ends).size).toBe(1);
+    const button = visible("draft-history-trigger");
+    const { left, top, width: wide, height } = button.getBoundingClientRect();
+    expect(top).toBeGreaterThanOrEqual(ends[0]!);
+    expect(top + height).toBeLessThanOrEqual(
+      visible("message-input-root").getBoundingClientRect().top,
+    );
+    const sentAt = page.getByText("Dec 1, 2026").elements().at(-1)!.getBoundingClientRect();
+    expect(left + wide <= sentAt.left || top >= sentAt.bottom).toBe(true);
+    const pressed = document.elementFromPoint(left + wide / 2, top + height / 2);
+    expect(button.contains(pressed)).toBe(true);
+
+    await filmOpening(B, host.answer);
+    const [atNextVisit] = await filmOpening(A, host.answer);
+    // From then on it has a row of its own.
+    expect(ends[0]! - atNextVisit!).toBeGreaterThanOrEqual(32);
+  },
+);
+
+/** Opens a chat with two queued messages, then another chat. */
+async function leaveQueue(status: "idle" | "running", held: boolean) {
+  const host = lateHost();
+  await connect(host.answers, host.features);
+  const { client } = useSessionStore.getState().sessions[SERVER_ID]!;
+  const asked = vi.spyOn(getHostRuntimeStore(), "getClient").mockReturnValue(client);
+  onTestFinished(() => asked.mockRestore());
+  host.above.set(A.agentId, { ...NOTHING_ABOVE, queue: 2, held });
+  seedAgent(A, { status });
+  await filmOpening(A, host.answer);
+  expect(onScreen("composer-queue-list")).toBe(true);
+  await filmOpening(B, host.answer);
+  return host;
+}
+
+test("shows a queue on hold again at once, still on hold", async () => {
+  const host = await leaveQueue("idle", true);
+  await filmOpening(A, () => {
+    expect(onScreen("composer-queue-list")).toBe(true);
+    expect(page.getByRole("button", { name: "Resume queue" }).elements()).toHaveLength(1);
+    host.answer();
+  });
+});
+
+test("does not bring back the rows an agent has sent and finished since", async () => {
+  const host = await leaveQueue("running", false);
+  host.above.set(A.agentId, NOTHING_ABOVE);
+  seedAgent(A, { status: "idle" });
+  await filmOpening(A, () => {
+    expect(onScreen("composer-queue-list")).toBe(false);
+    host.answer();
+  });
+});
+
+test("takes the rows of his last visit away when the host has sent them since", async () => {
+  const host = await leaveQueue("running", false);
+  host.above.set(A.agentId, NOTHING_ABOVE);
+  await filmOpening(A, () => {
+    expect(onScreen("composer-queue-list")).toBe(true);
+    host.answer();
+  });
+  expect(onScreen("composer-queue-list")).toBe(false);
+});
+
+test("leaves the Copy button of the last answer its press room beside a late old drafts button", async () => {
+  const host = lateHost();
+  await connect(host.answers, host.features);
+  await page.viewport(390, 844);
+  container.style.width = "390px";
+  host.above.set(A.agentId, ONLY_DRAFTS);
+  seedChat(A, NOTHING_ABOVE);
+  seedHistory(A.agentId, 30, {
+    kind: "assistant_message",
+    id: "answer",
+    text: `history of ${A.agentId}`,
+    timestamp: new Date("2026-12-01T00:00:00.000Z"),
+  });
+  await filmOpening(A, host.answer);
+  expect(onScreen("draft-history-trigger")).toBe(true);
+  const copy = page.getByRole("button", { name: "Copy turn" }).elements().at(-1)!;
+  const { left, bottom, width } = copy.getBoundingClientRect();
+  // Its room reaches 13 down. The old drafts button may reach up into none of it.
+  const underCopy = document.elementFromPoint(left + width / 2, bottom + 12.5);
+  expect(copy.contains(underCopy)).toBe(true);
+  const button = visible("draft-history-trigger");
+  const { top, left: start, width: wide } = button.getBoundingClientRect();
+  expect(button.contains(document.elementFromPoint(start + wide / 2, top - 2))).toBe(false);
+});
+
+test("says why an old draft does not come back while the host is away", async () => {
+  await page.viewport(1180, 844);
+  await connect();
+  setHostInfo(null);
+  const drafts = [{ id: "earlier", createdAt: 1, preview: "a thought", attachmentCount: 0 }];
+  useLastSeenStore.getState().save(lastSeenKey(SERVER_ID, A.agentId), { drafts });
+  await show(onlyTabOf(A));
+  await userEvent.click(visible("draft-history-trigger"));
+  await expect.poll(() => onScreen("draft-history-item-0")).toBe(true);
+  await userEvent.click(visible("draft-history-item-0"));
+  await expect.poll(() => onScreen("app-toast-message")).toBe(true);
+  expect(visible("app-toast-message").textContent).toBe("Host is not connected");
+});
+
+test("keeps the line's room on the phone while the host has not sent what stood in it", async () => {
+  await connect();
+  seedHistory(A.agentId, 30);
+  seedHistory(B.agentId, 30);
+  const { save } = useLastSeenStore.getState();
+  save(lastSeenKey(SERVER_ID, A.agentId), { line: true });
+  const lineTakesRoom = () =>
+    getComputedStyle(visible("composer-status-line")).position !== "absolute";
+  await expect(firstFrameOfSwitch(A, lineTakesRoom)).resolves.toBe(true);
+  await expect(firstFrameOfSwitch(B, lineTakesRoom)).resolves.toBe(false);
 });

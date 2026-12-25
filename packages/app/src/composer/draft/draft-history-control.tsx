@@ -22,6 +22,8 @@ export interface DraftHistoryControlProps {
   history: AgentDraftSnapshotSummary[];
   onRestore: (snapshotId: string) => void;
   disabled?: boolean;
+  /** May stand over the chat's margin, right under the buttons of the last message. */
+  isOverChat?: boolean;
 }
 
 /**
@@ -29,6 +31,8 @@ export interface DraftHistoryControlProps {
  * composer starts 4 pt below the line and would take a press there first.
  */
 const ICON_ONLY_SLOP: TouchSlop = { top: 12, bottom: 4, left: 7, right: 7 };
+/** Over the chat the room above it belongs to the last message's buttons. */
+const OVER_CHAT_SLOP: TouchSlop = { ...ICON_ONLY_SLOP, top: 0 };
 
 const ThemedHistory = withUnistyles(History);
 const iconMutedMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -37,13 +41,15 @@ export function DraftHistoryControl({
   history,
   onRestore,
   disabled = false,
+  isOverChat = false,
 }: DraftHistoryControlProps): ReactElement | null {
   const { t } = useTranslation();
   const entries = useMemo(() => [...history].sort((a, b) => b.createdAt - a.createdAt), [history]);
   const pillBody = useComposerPillBody();
   // On the phone the line belongs to what the chat waits on, so the word goes and the icon stays.
   const isCompact = useIsCompactFormFactor();
-  const touchSlop = useTouchSlop(isCompact ? ICON_ONLY_SLOP : null);
+  const compactSlop = isOverChat ? OVER_CHAT_SLOP : ICON_ONLY_SLOP;
+  const touchSlop = useTouchSlop(isCompact ? compactSlop : null);
   const triggerStyle = useCallback(
     ({ hovered, pressed, open }: MenuTriggerState) => [
       pillBody,

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import type { AgentDraftSnapshotSummary } from "@getpaseo/protocol/messages";
 import { base64ToUint8Array } from "@/attachments/selected-file";
 import { encodeAttachmentsForSend, persistAttachmentFromBytes } from "@/attachments/service";
 import { useAppVisible } from "@/hooks/use-app-visible";
-import { useKeyedState } from "@/hooks/use-keyed-state";
-import { useHostFeature } from "@/runtime/host-features";
+import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useDraftStore } from "@/stores/draft-store";
 import {
@@ -12,6 +12,7 @@ import {
   type AgentDraftSyncLocal,
   type AgentDraftSyncMedia,
 } from "@/composer/draft/agent-draft-sync";
+import { lastSeenKey, useLastSeenStore } from "@/composer/last-seen/store";
 
 const EMPTY_HISTORY: AgentDraftSnapshotSummary[] = [];
 
@@ -73,9 +74,13 @@ export function createDraftStoreLocal(
 }
 
 export interface AgentDraftSync {
-  /** Earlier drafts this agent's composer lost, newest first. */
+  /**
+   * Earlier drafts this agent's composer lost, newest first. The ones last seen on this device
+   * until the host answers, so its button is there when the chat is drawn.
+   */
   history: AgentDraftSnapshotSummary[];
-  restore: (snapshotId: string) => void;
+  /** Rejects while the host is away, since the words of a draft are only there. */
+  restore: (snapshotId: string) => Promise<void>;
 }
 
 /**
@@ -90,11 +95,14 @@ export function useAgentDraftSync(input: {
   showRemoteText: (text: string) => void;
 }): AgentDraftSync {
   const { serverId, agentId, draftKey, enabled, showRemoteText } = input;
+  const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
-  const isSupported = useHostFeature(serverId, "agentDraftSync");
+  // Null until the host says what it can.
+  const isSupported = useHostFeatureAvailability(serverId, "agentDraftSync");
   const isAppVisible = useAppVisible();
-  const isActive = enabled && isSupported && isAppVisible && client !== null;
-  const [history, setHistory] = useKeyedState<AgentDraftSnapshotSummary[]>(draftKey, EMPTY_HISTORY);
+  const isActive = enabled && isSupported === true && isAppVisible && client !== null;
+  const chatKey = lastSeenKey(serverId, agentId);
+  const history = useLastSeenStore((state) => state.chats[chatKey]?.drafts) ?? EMPTY_HISTORY;
   const controllerRef = useRef<AgentDraftSyncController | null>(null);
 
   useEffect(() => {
@@ -104,7 +112,7 @@ export function useAgentDraftSync(input: {
       client,
       local: createDraftStoreLocal(draftKey, showRemoteText),
       media: draftSyncMedia,
-      onHistory: setHistory,
+      onHistory: (drafts) => useLastSeenStore.getState().save(chatKey, { drafts }),
     });
     controllerRef.current = controller;
     controller.start();
@@ -112,13 +120,16 @@ export function useAgentDraftSync(input: {
       controller.stop();
       if (controllerRef.current === controller) controllerRef.current = null;
     };
-  }, [agentId, client, draftKey, isActive, setHistory, showRemoteText]);
+  }, [agentId, chatKey, client, draftKey, isActive, showRemoteText]);
 
-  const restore = useCallback((snapshotId: string) => {
-    void controllerRef.current
-      ?.restore(snapshotId)
-      .catch((error) => console.warn("[DraftSync] Failed to restore draft", error));
-  }, []);
+  const restore = useCallback(
+    async (snapshotId: string) => {
+      const controller = controllerRef.current;
+      if (!controller) throw new Error(t("workspace.terminal.hostDisconnected"));
+      await controller.restore(snapshotId);
+    },
+    [t],
+  );
 
-  return { history: isSupported ? history : EMPTY_HISTORY, restore };
+  return { history: isSupported === false ? EMPTY_HISTORY : history, restore };
 }
