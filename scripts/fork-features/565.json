@@ -1,6 +1,6 @@
 {
   "pr": 565,
-  "title": "test(app): add property tests for 23 shipped fixes on the app's screens, and fix the model list they caught",
+  "title": "test(app): add property tests for 23 shipped fixes on the app's screens, and fix two faults they caught",
   "tests": [
     "packages/app/src/background-work/presentation.test.ts",
     "packages/app/src/background-work/track.browser.test.tsx",
@@ -19,6 +19,7 @@
     "packages/app/src/native-gesture-worklets.test.ts",
     "packages/app/src/navigation/themed-stack.browser.test.tsx",
     "packages/app/src/provider-settings/internal/provider-models.browser.test.tsx",
+    "packages/app/src/runtime/directory-sync/index.test.ts",
     "packages/app/src/screens/settings/appearance/background/picked-image.test.ts",
     "packages/app/src/skins/contrast.test.ts",
     "packages/app/src/terminal-drawer/model.test.ts",
