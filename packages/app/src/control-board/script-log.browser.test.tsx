@@ -112,7 +112,8 @@ function seedScripts(chats: readonly ChatWithScripts[]) {
         running: item.job?.status === "running",
       }));
       const backgroundWork = { count: running.length, scriptJobs };
-      agents.set(id, { ...createTestIdleAgent({ serverId, id }), backgroundWork });
+      const chat = createTestIdleAgent({ serverId, id, workspaceId: `ws-${index}`, title: id });
+      agents.set(id, { ...chat, backgroundWork });
     });
     store.setAgents(serverId, agents);
   }
