@@ -21,7 +21,8 @@ const FIELD_ROOM = SPACING[3];
  * after it in the panel stays on the screen.
  *
  * The keyboard makes this part shorter after the cursor is in a field, so the field is brought
- * back into view then, and again when its words make it taller.
+ * back into view then, and again when its words make it taller. He may scroll away from it: on a
+ * phone the cursor stays in the field while he answers another card, and the list stays with him.
  */
 export function ComposerTrackScroll({
   contentStyle,
@@ -35,33 +36,50 @@ export function ComposerTrackScroll({
   const scrollRef = useRef<NativeScrollView>(null);
   const contentRef = useRef<View>(null);
   const fieldRef = useRef<View | null>(null);
+  const fieldHeight = useRef(0);
+  const contentHeight = useRef(0);
   const viewHeight = useRef(0);
   const offset = useRef(0);
 
-  const showField = useCallback(() => {
+  const showField = useCallback((isWanted: (top: number, height: number) => boolean) => {
     const content = contentRef.current;
     if (!content || !fieldRef.current) return;
     fieldRef.current.measureLayout(content, (_left, top, _width, height) => {
-      const next = getScrollOffsetToRevealItem({
+      if (!isWanted(top, height)) return;
+      fieldHeight.current = height;
+      const wanted = getScrollOffsetToRevealItem({
         currentOffset: offset.current,
         viewportHeight: viewHeight.current,
         itemTop: top - FIELD_ROOM,
         itemHeight: height + 2 * FIELD_ROOM,
       });
-      if (next !== offset.current) scrollRef.current?.scrollTo({ y: next, animated: false });
+      const next = Math.min(wanted, Math.max(contentHeight.current - viewHeight.current, 0));
+      if (next === offset.current) return;
+      // The scroll event comes later than the next layout may.
+      offset.current = next;
+      scrollRef.current?.scrollTo({ y: next, animated: false });
     });
   }, []);
   const handleFocus = useCallback(() => {
     fieldRef.current = focusedTextInput();
-    showField();
+    showField(() => true);
   }, [showField]);
   const handleBlur = useCallback(() => {
     fieldRef.current = null;
   }, []);
   const handleLayout = useCallback(
     (event: LayoutChangeEvent) => {
+      const start = offset.current;
+      const end = start + viewHeight.current;
       viewHeight.current = event.nativeEvent.layout.height;
-      showField();
+      showField((top, height) => top < end && top + height > start);
+    },
+    [showField],
+  );
+  const handleContentLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      contentHeight.current = event.nativeEvent.layout.height;
+      showField((_top, height) => height !== fieldHeight.current);
     },
     [showField],
   );
@@ -81,7 +99,7 @@ export function ComposerTrackScroll({
     >
       <View
         ref={contentRef}
-        onLayout={showField}
+        onLayout={handleContentLayout}
         onFocus={handleFocus}
         onBlur={handleBlur}
         collapsable={false}

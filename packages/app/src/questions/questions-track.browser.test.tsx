@@ -18,7 +18,7 @@ import {
   record,
 } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
@@ -154,7 +154,10 @@ async function settle() {
   let still = 0;
   for (let count = 0; count < 240 && still < 8; count += 1) {
     await act(frame);
-    const row = find("open-questions-send")?.getBoundingClientRect();
+    // A panel with only held questions has no Send.
+    const row = (
+      find("open-questions-send") ?? find("open-questions-panel")
+    )?.getBoundingClientRect();
     const now = row && row.top > 0 ? `${row.top}:${row.left}` : "";
     still = now !== "" && now === last ? still + 1 : 0;
     last = now;
@@ -202,7 +205,7 @@ async function openPanel(asked: readonly Asked[], room: Room) {
 
 /** The keyboard comes up: the composer with the pill rides it, and the sheet hears of it. */
 async function raiseKeyboard(height: number) {
-  if (height === 0) return;
+  if (height === keyboard.height()) return;
   composerRef.current?.style.setProperty("bottom", `${COMPOSER_HEIGHT + height}px`);
   act(() => {
     keyboard.move(height);
@@ -228,6 +231,27 @@ function expectWhole(testID: string, room: Room) {
 }
 
 const scroller = () => element("open-questions-panel-scroll");
+
+/** The whole field with its ring is in the part of the panel that scrolls. */
+function expectInList(field: HTMLElement) {
+  const box = field.getBoundingClientRect();
+  const list = scroller().getBoundingClientRect();
+  expect(box.top - FOCUS_RING).toBeGreaterThanOrEqual(list.top);
+  expect(box.bottom + FOCUS_RING).toBeLessThanOrEqual(list.bottom);
+}
+
+const cards = (count: number, held = false): Asked[] =>
+  Array.from({ length: count }, () => ({
+    body: "Which one do you want? ".repeat(8),
+    pick: "the first one",
+    answered: false,
+    held,
+  }));
+
+const TWO_ROOMS: [string, Room][] = [
+  ["a phone", { width: 390, height: 844, keyboard: 336 }],
+  ["a tablet on its side", { width: 1180, height: 820, keyboard: 400 }],
+];
 
 function scrollTo(top: number) {
   act(() => {
@@ -300,30 +324,106 @@ describe("the row with Send in the panel of the questions bar", () => {
     120_000,
   );
 
-  it.each([
-    ["a phone", { width: 390, height: 844, keyboard: 336 }],
-    ["a tablet on its side", { width: 1180, height: 820, keyboard: 400 }],
-  ])(
+  it.each(TWO_ROOMS)(
     "keeps the field he types in on the screen with it on %s",
     async (_name, room) => {
-      const asked = Array.from({ length: 5 }, () => ({
-        body: "Which one do you want?",
-        pick: "the first one",
-        answered: false,
-        held: false,
-      }));
-      await openPanel(asked, room);
+      await openPanel(cards(5), room);
       for (const index of [4, 0, 2]) {
         const field = element(`open-question-Q${index}-text`);
         act(() => field.focus());
         await raiseKeyboard(room.keyboard);
-        const box = field.getBoundingClientRect();
-        const list = scroller().getBoundingClientRect();
-        expect(box.top - FOCUS_RING).toBeGreaterThanOrEqual(list.top);
-        expect(box.bottom + FOCUS_RING).toBeLessThanOrEqual(list.bottom);
+        expectInList(field);
         for (const part of SEND_ROW) expectWhole(part, room);
       }
     },
     60_000,
   );
+
+  it.each(TWO_ROOMS)(
+    "keeps the field on the screen while his words make it taller on %s",
+    async (_name, room) => {
+      await openPanel(cards(5), room);
+      const field = element("open-question-Q1-text") as HTMLTextAreaElement;
+      act(() => field.focus());
+      await raiseKeyboard(room.keyboard);
+      const short = field.getBoundingClientRect().height;
+      const grow = async () => {
+        for (const words of ["no", "no,\nthe\nother", "no,\nthe\nother\none\nplease"]) {
+          await userEvent.fill(field, words);
+          await settle();
+          expectInList(field);
+        }
+        expect(field.getBoundingClientRect().height).toBeGreaterThan(short);
+      };
+      // He scrolled it to the top himself: there is room under it, so the list stays.
+      const above = field.getBoundingClientRect().top - FOCUS_RING;
+      scrollTo(scroller().scrollTop + above - scroller().getBoundingClientRect().top);
+      await settle();
+      const place = scroller().scrollTop;
+      await grow();
+      expect(scroller().scrollTop).toBeCloseTo(place, -1);
+
+      // And down to the row, where every new line would go under it.
+      await userEvent.fill(field, "no");
+      await settle();
+      const under = field.getBoundingClientRect().bottom + FOCUS_RING;
+      scrollTo(scroller().scrollTop + under - scroller().getBoundingClientRect().bottom);
+      await settle();
+      await grow();
+    },
+    60_000,
+  );
+
+  it.each(
+    TWO_ROOMS.flatMap(([name, room]) => [
+      // A press takes the cursor out of the field in a browser, and not on iOS and Android.
+      { name, room, cursor: "still in another card" },
+      { name, room, cursor: "gone" },
+    ]),
+  )(
+    "leaves the list where he scrolled it when he takes a pick on $name, the cursor $cursor",
+    async ({ room, cursor }) => {
+      await openPanel(cards(6), room);
+      const field = element("open-question-Q0-text");
+      act(() => field.focus());
+      await raiseKeyboard(room.keyboard);
+      scrollTo(scroller().scrollHeight);
+      await settle();
+      const before = scroller().scrollTop;
+      if (cursor === "gone") act(() => field.blur());
+      act(() => element("open-question-Q5-pick").click());
+      await settle();
+      const end = () => scroller().scrollHeight - scroller().clientHeight;
+      expect(scroller().scrollTop).toBeCloseTo(Math.min(before, end()), -1);
+
+      // The keyboard goes, and he is still where he was.
+      const place = scroller().scrollTop;
+      await raiseKeyboard(0);
+      expect(scroller().scrollTop).toBeCloseTo(Math.min(place, end()), -1);
+    },
+    60_000,
+  );
+
+  it("scrolls to the last of many held questions, with nothing to send", async () => {
+    const room = { width: 390, height: 844, keyboard: 0 };
+    await openPanel(cards(12, true), room);
+    expect(find("open-questions-send")).toBeNull();
+    const list = scroller().getBoundingClientRect();
+    expect(list.bottom).toBeLessThanOrEqual(room.height);
+    scrollTo(scroller().scrollHeight);
+    await settle();
+    const last = element("held-question-Q11").getBoundingClientRect();
+    expect(last.top).toBeGreaterThanOrEqual(list.top);
+    expect(last.bottom).toBeLessThanOrEqual(list.bottom + 1);
+  });
+
+  it("stands over the pill again after the keyboard came up on a tablet", async () => {
+    const room = { width: 820, height: 1180, keyboard: 400 };
+    await openPanel(cards(1), room);
+    await raiseKeyboard(room.keyboard);
+    const panel = element("open-questions-pill-panel").getBoundingClientRect();
+    const pill = element("open-questions-pill").getBoundingClientRect();
+    expect(panel.bottom).toBeLessThanOrEqual(pill.top);
+    expect(pill.top - panel.bottom).toBeLessThan(24);
+  });
 });
