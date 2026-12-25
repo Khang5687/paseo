@@ -72,8 +72,8 @@ function WorkspaceProviders({ children }: { children: ReactNode }) {
 }
 
 /** The Explorer on the inputs the shell gives it. */
-function ShellExplorer() {
-  const layoutTabs = useWorkspaceLayoutTabs(WORKSPACE.key);
+function ShellExplorer({ workspace = WORKSPACE }: { workspace?: typeof WORKSPACE }) {
+  const layoutTabs = useWorkspaceLayoutTabs(workspace.key);
   const { dockAction } = useWorkspaceExplorerControls();
   return (
     <WorkspaceExplorer
@@ -184,4 +184,71 @@ it("waits for the chat to appear before mounting the destination's closed Explor
   expect(dock()).toBeNull();
   await driver.reveal();
   await expect.poll(filesTab).not.toBeNull();
+});
+
+/** He taps another chat. It is on screen, and the closed Explorer he left is still there. */
+async function leaveWorkspace() {
+  await resize(390);
+  const next = workspaceRef("srv-explorer", "ws-next");
+  openExplorerSidebarView({ isCompact: true, workspaceKey: WORKSPACE.key, view: "files" });
+  openExplorerSidebarView({ isCompact: true, workspaceKey: next.key, view: "files" });
+  usePanelStore.getState().showMobileAgent();
+  const driver = createSwitchDriver(next);
+  container = document.createElement("div");
+  document.body.append(container);
+  root = createRoot(container);
+  const show = (workspace: typeof WORKSPACE) =>
+    act(async () => {
+      root?.render(
+        <AppProviders>
+          <driver.Provider>
+            <WorkspaceProvider workspace={workspace}>
+              <WorkspaceScreenModelProvider model={createTestWorkspaceScreenModel(workspace)}>
+                <NewTabLauncherProvider value={LAUNCHER}>
+                  <ShellExplorer workspace={workspace} />
+                </NewTabLauncherProvider>
+              </WorkspaceScreenModelProvider>
+            </WorkspaceProvider>
+          </driver.Provider>
+        </AppProviders>,
+      );
+    });
+  await show(WORKSPACE);
+  await expect.poll(filesTab).not.toBeNull();
+  const left = dock();
+
+  await driver.begin();
+  await show(next);
+  expect(dock()).toBe(left);
+
+  await driver.reveal();
+  expect(left?.isConnected).toBe(true);
+  return { left, show, driver, next };
+}
+
+it("lets the closed Explorer of the workspace he leaves go a moment after the next one is on screen", async () => {
+  const { left } = await leaveWorkspace();
+  await expect.poll(() => left?.isConnected).toBe(false);
+  await expect.poll(filesTab).not.toBeNull();
+  expect(document.querySelectorAll('[data-testid="workspace-explorer-sidebar"]')).toHaveLength(1);
+});
+
+it("lets the Explorer he left go at once when he opens the new one", async () => {
+  const { left, next } = await leaveWorkspace();
+  await act(async () => {
+    openExplorerSidebarView({ isCompact: true, workspaceKey: next.key, view: "files" });
+  });
+  expect(left?.isConnected).toBe(false);
+  expect(filesTab()).not.toBeNull();
+});
+
+it("keeps the Explorer he left when he goes straight back", async () => {
+  const { left, show, driver } = await leaveWorkspace();
+  await driver.begin(WORKSPACE);
+  await show(WORKSPACE);
+  await driver.reveal();
+  // Longer than the wait after which it would have gone.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+  expect(left?.isConnected).toBe(true);
+  expect(dock()).toBe(left);
 });

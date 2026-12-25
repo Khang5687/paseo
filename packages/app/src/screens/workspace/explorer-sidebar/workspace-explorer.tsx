@@ -3,7 +3,6 @@ import { ChangedFileReader } from "@/changed-file-reader/panel";
 import { useChangedFileBeside } from "@/changed-file-reader/store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePanelStore } from "@/stores/panel-store";
-import { AfterWorkspaceSwitch } from "@/mobile-panels/switch-cover";
 import type { WorkspaceLayoutTabs } from "@/screens/workspace/workspace-selectors";
 import {
   findPaneById,
@@ -12,6 +11,7 @@ import {
 } from "@/stores/workspace-layout-store";
 import { useWorkspaceRef } from "@/workspace/context";
 import { ExplorerSidebarDock } from "./dock";
+import { DrawerThroughSwitch } from "./drawer-through-switch";
 import { ExplorerFrame } from "./frame";
 
 export interface WorkspaceExplorerProps {
@@ -59,7 +59,12 @@ export const WorkspaceExplorer = memo(function WorkspaceExplorer({
   );
   const content =
     pane || reader ? (
-      <ExplorerFrame isWorkspaceActive={isFocused} persistenceKey={workspaceKey} reader={reader}>
+      <ExplorerFrame
+        serverId={workspace.serverId}
+        isWorkspaceActive={isFocused}
+        persistenceKey={workspaceKey}
+        reader={reader}
+      >
         {pane ? (
           <ExplorerSidebarDock
             key={workspaceKey}
@@ -72,10 +77,9 @@ export const WorkspaceExplorer = memo(function WorkspaceExplorer({
         ) : null}
       </ExplorerFrame>
     ) : null;
-  // Old elements still read the new workspace context. Give each drawer its own mount gate.
   return (
-    <AfterWorkspaceSwitch key={workspaceKey} needed={!isCompact || requested}>
+    <DrawerThroughSwitch workspace={workspace} needed={!isCompact || requested}>
       {content}
-    </AfterWorkspaceSwitch>
+    </DrawerThroughSwitch>
   );
 });
