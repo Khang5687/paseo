@@ -1818,6 +1818,7 @@ function useHistoryPresentation({
     });
   const onInitialHistoryVisibilityChange = useStableEvent((visible: boolean) => {
     if (visible) switchDestination?.measure?.("listReady");
+    (globalThis as { __mark?: (name: string) => void }).__mark?.(`history-visible-${visible}`);
     onInitialHistoryOverlayVisibilityChange(visible);
     if (!switchDestination) return;
     const nextPresentation = resolveHistoryPresentation({

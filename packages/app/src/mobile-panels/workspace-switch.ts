@@ -152,10 +152,15 @@ export function createWorkspaceSwitch(deps: {
   /** Uncover the destination now, and wake deferred work only once that frame is on screen. */
   function finishIfReady(attempt: ActiveSwitch): void {
     if (active !== attempt || !attempt.laidOut || attempt.content.kind !== "fallthrough") return;
+    (globalThis as { __mark?: (name: string) => void }).__mark?.("uncover");
     endAttempt();
     applyPresentation(IDLE_PRESENTATION);
     // Scheduled before listeners run, so a switch begun by one of them cancels it.
-    cancelPendingIdle = deps.afterPaint.schedule(() => setActivity(false));
+    cancelPendingIdle = deps.afterPaint.schedule(() => {
+      (globalThis as { __mark?: (name: string) => void }).__mark?.("switch-idle");
+      setActivity(false);
+      (globalThis as { __mark?: (name: string) => void }).__mark?.("switch-idle-end");
+    });
     emit();
   }
 
@@ -174,6 +179,7 @@ export function createWorkspaceSwitch(deps: {
           }
         : undefined,
       laidOut() {
+        (globalThis as { __mark?: (name: string) => void }).__mark?.("laid-out");
         if (!active || active.id !== id || active.laidOut) return;
         active.laidOut = true;
         deps.diagnostics?.laidOut();
@@ -181,6 +187,7 @@ export function createWorkspaceSwitch(deps: {
         finishIfReady(active);
       },
       present(content: FirstContent) {
+        (globalThis as { __mark?: (name: string) => void }).__mark?.(`present-${content.kind}-${"view" in content ? content.view : ""}`);
         if (!active || active.id !== id) return;
         active.content = content;
         finishIfReady(active);

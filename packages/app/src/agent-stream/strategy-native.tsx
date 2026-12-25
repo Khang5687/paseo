@@ -1054,6 +1054,7 @@ function NativeStreamViewport(
   });
 
   const handleContentSizeChange = useStableEvent((_width: number, height: number) => {
+    (globalThis as { __mark?: (name: string) => void }).__mark?.(`content-size-${Math.round(height)}`);
     const nextContentHeight = Math.max(0, height);
     streamViewportMetricsRef.current = {
       ...streamViewportMetricsRef.current,
@@ -1077,6 +1078,7 @@ function NativeStreamViewport(
   });
 
   const handleListPlaced = useStableEvent(() => {
+    (globalThis as { __mark?: (name: string) => void }).__mark?.("list-placed");
     isListPlacedRef.current = true;
     cancelPlacedCommitRef.current?.();
     cancelPlacedCommitRef.current = afterPaint.schedule(() => setIsListPlaced(true));
