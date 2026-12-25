@@ -11,6 +11,10 @@ import {
 import { getScrollOffsetToRevealItem } from "@/components/ui/scroll-reveal";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { focusedTextInput } from "@/components/ui/text-input/focused-input";
+import { SPACING } from "@/styles/theme";
+
+/** Shown over and under the text field: its frame and focus ring are drawn around the text. */
+const FIELD_ROOM = SPACING[3];
 
 /**
  * The part of a track panel that scrolls, for a `ComposerTrackPill` with `ownScroll`. What stands
@@ -41,8 +45,8 @@ export function ComposerTrackScroll({
       const next = getScrollOffsetToRevealItem({
         currentOffset: offset.current,
         viewportHeight: viewHeight.current,
-        itemTop: top,
-        itemHeight: height,
+        itemTop: top - FIELD_ROOM,
+        itemHeight: height + 2 * FIELD_ROOM,
       });
       if (next !== offset.current) scrollRef.current?.scrollTo({ y: next, animated: false });
     });

@@ -86,6 +86,8 @@ const SEND_ROW = ["open-questions-summary", "open-questions-copy", "open-questio
 /** What the composer under the pill takes from the window's foot. */
 const COMPOSER_HEIGHT = 130;
 
+/** How far a field's frame and ring reach around its text. */
+const FOCUS_RING = 8;
 /** Where the pill sits: over the composer, which rides the keyboard. */
 const COMPOSER = {
   position: "absolute",
@@ -317,8 +319,8 @@ describe("the row with Send in the panel of the questions bar", () => {
         await raiseKeyboard(room.keyboard);
         const box = field.getBoundingClientRect();
         const list = scroller().getBoundingClientRect();
-        expect(box.top).toBeGreaterThanOrEqual(list.top - 1);
-        expect(box.bottom).toBeLessThanOrEqual(list.bottom + 1);
+        expect(box.top - FOCUS_RING).toBeGreaterThanOrEqual(list.top);
+        expect(box.bottom + FOCUS_RING).toBeLessThanOrEqual(list.bottom);
         for (const part of SEND_ROW) expectWhole(part, room);
       }
     },
