@@ -1632,9 +1632,10 @@ async function bootSession(variant) {
   shell("settings put global always_finish_activities 1");
   await back("warm");
   shell("settings put global always_finish_activities 0");
-  await attempt(variant, "boot-film", async () =>
-    record(variant, "boot-film", await bootOnce(`${out}/${variant}-boot-${Date.now()}.mp4`)),
-  );
+  for (let time = 0; time < (process.env.LABEL.includes("final") ? 3 : 1); time += 1)
+    await attempt(variant, "boot-film", async () =>
+      record(variant, "boot-film", await bootOnce(`${out}/${variant}-boot-${Date.now()}.mp4`)),
+    );
   if (process.env.LABEL.includes("menu")) {
     for (let time = 0; time < 3; time += 1)
       await attempt(variant, "boot-menu", async () =>
@@ -1658,9 +1659,13 @@ async function bootSession(variant) {
   // What Android does by itself at night after some days of use: machine code for the whole app.
   shell(`cmd package compile -m speed -f ${APP}`);
   await run("boot-compiled", 5);
-  if (!variant.startsWith("pic")) return;
-  shell(`cp ${FILES}/last.jpg /data/local/tmp/last.jpg; chmod 644 /data/local/tmp/last.jpg`);
-  adb("pull", "/data/local/tmp/last.jpg", `${out}/last.jpg`);
+  // "final": the empty Android app beside the app of today.
+  if (!variant.startsWith("pic") && !(process.env.LABEL.includes("final") && variant === "now"))
+    return;
+  if (variant.startsWith("pic")) {
+    shell(`cp ${FILES}/last.jpg /data/local/tmp/last.jpg; chmod 644 /data/local/tmp/last.jpg`);
+    adb("pull", "/data/local/tmp/last.jpg", `${out}/last.jpg`);
+  }
   shell("pm uninstall lab.blank || true");
   adb("install", "/tmp/apk/blank.apk");
   for (const part of ["boot", "boot-compiled"]) {
