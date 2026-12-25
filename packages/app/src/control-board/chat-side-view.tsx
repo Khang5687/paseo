@@ -33,6 +33,7 @@ import { Key } from "./keycap";
 import { openFullChat } from "./open";
 import { Engraved } from "./parts";
 import { closeBoardChat } from "./place-store";
+import { boardText } from "./text-size";
 
 // The chat side (docs/control-board.md, "Chat beside the question"): the app's own conversation
 // and composer, with everything it opens (pictures, files, code changes) kept inside this half.
@@ -253,7 +254,7 @@ export function BoardChatSide({
           label={t("board.close")}
           accessibilityLabel={t("board.closeChat")}
           small
-          tone="dark"
+          tone="quiet"
           onPress={closeBoardChat}
           testID="board-chat-close"
         />
@@ -333,7 +334,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
   },
   body: {

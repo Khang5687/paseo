@@ -18,9 +18,11 @@ import {
 } from "@/background-work/script-job";
 import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
-import { Lamp, MinutesText } from "./parts";
+import { formatElapsedMinutes } from "./model";
+import { Lamp } from "./parts";
 import { useNow } from "./use-now";
 import { BigViewHead, KeptScrollView } from "./view-parts";
+import { boardText } from "./text-size";
 
 // The running long script on the strip (docs/control-board.md, docs/script-jobs.md): any running
 // script job on any host, as a lit readout with its title, elapsed time and bar. It is a key that
@@ -175,7 +177,9 @@ export function ScriptJobReadout({
         </View>
       </View>
       <View style={styles.window}>
-        <MinutesText since={Date.parse(first.item.startedAt)} style={styles.elapsed} />
+        <Text style={styles.elapsed}>
+          {formatElapsedMinutes(now - Date.parse(first.item.startedAt))}
+        </Text>
       </View>
       <Text style={styles.chevron}>›</Text>
     </PressHighlight>
@@ -229,7 +233,7 @@ export function ScriptLogView({
           )}
           <Text style={[styles.label, styles.labelLarge]}>{progress.label}</Text>
           <View style={styles.window}>
-            <MinutesText since={startedAt.getTime()} style={styles.elapsed} />
+            <Text style={styles.elapsed}>{formatElapsedMinutes(now - startedAt.getTime())}</Text>
           </View>
         </View>
         <Text style={styles.label}>
@@ -271,7 +275,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   chevron: {
     color: BOARD.muted,
-    fontSize: 20,
+    fontSize: boardText(theme, 20),
     fontWeight: "500",
   },
   logView: {
@@ -288,12 +292,12 @@ const styles = StyleSheet.create((theme) => ({
   },
   summary: {
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   logPath: {
     color: BOARD.muted,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   logWindow: {
     padding: 12,
@@ -308,8 +312,8 @@ const styles = StyleSheet.create((theme) => ({
   logText: {
     color: BOARD.lcdGreen,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 12.5,
-    lineHeight: 18,
+    fontSize: boardText(theme, 12.5),
+    lineHeight: boardText(theme, 18),
   },
   text: {
     flexShrink: 1,
@@ -325,15 +329,15 @@ const styles = StyleSheet.create((theme) => ({
   title: {
     flexShrink: 1,
     color: BOARD.text,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
     fontWeight: "600",
   },
   titleLarge: {
-    fontSize: 20,
+    fontSize: boardText(theme, 20),
   },
   more: {
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   barRow: {
     flexDirection: "row",
@@ -365,10 +369,10 @@ const styles = StyleSheet.create((theme) => ({
   label: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   labelLarge: {
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   window: {
     paddingHorizontal: 7,
@@ -381,7 +385,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.lcdGreen,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     textShadowColor: BOARD.lcdGreenGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,

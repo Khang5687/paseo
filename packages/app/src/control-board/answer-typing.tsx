@@ -17,7 +17,10 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+// eslint-disable-next-line no-restricted-imports -- Reads which box is typed in; it does not render one.
+import { TextInput } from "react-native";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
+import { isWeb } from "@/constants/platform";
 import { useKeyboardIsOver } from "@/keyboard/shift";
 import { typingScrollTop } from "./chat-side";
 import { createTypingGate, type TypedBox } from "./typing-gate";
@@ -25,7 +28,7 @@ import { createTypingGate, type TypedBox } from "./typing-gate";
 // Typing an answer in the little room the keyboard leaves the question beside or over its chat:
 // the keys around it step aside, and the card scrolls so its words and the whole answer box show.
 
-/** The card typed in, and the row in it that holds the answer box. */
+/** The row that holds the answer box, and the card around it when it has one. */
 interface AnswerField {
   card: RefObject<View | null>;
   row: RefObject<View | null>;
@@ -116,6 +119,33 @@ export function useAnswerField(hasBox: boolean): AnswerField & {
   );
 }
 
+/** React Native Web has the box itself under the name of React Native's old id. */
+function focusedTextInput(): View | null {
+  const { State } = TextInput;
+  const input: unknown = isWeb ? State.currentlyFocusedField() : State.currentlyFocusedInput();
+  return (input as View | undefined) ?? null;
+}
+
+/** A card of the app's own with answer boxes in it, as the chat draws a box of questions. */
+export function CardWithBoxes({
+  style,
+  children,
+}: {
+  style?: StyleProp<ViewStyle>;
+  children: ReactNode;
+}): ReactElement {
+  const { row, onFocus, onBlur } = useAnswerField(true);
+  const handleFocus = useCallback(() => {
+    row.current = focusedTextInput();
+    if (row.current) onFocus();
+  }, [onFocus, row]);
+  return (
+    <View style={style} onFocus={handleFocus} onBlur={onBlur} collapsable={false}>
+      {children}
+    </View>
+  );
+}
+
 /**
  * Scrolls the card typed in into what the keyboard leaves. `contentRef` and `onContentLayout` go on
  * the one view inside the scroll view. `covered` is how much of the scroll view's foot stays under
@@ -136,8 +166,9 @@ export function useTypedCardInView(
   const viewHeight = useRef(0);
   const showField = useCallback(() => {
     const content = contentRef.current;
-    const { card, row } = { card: field?.card.current, row: field?.row.current };
-    if (!content || !card || !row) return;
+    const row = field?.row.current;
+    if (!content || !row) return;
+    const card = field.card.current ?? row;
     card.measureLayout(content, (_cardX, cardTop) =>
       row.measureLayout(content, (_rowX, rowTop, _rowWidth, rowHeight) =>
         scrollRef.current?.scrollTo({
@@ -160,9 +191,14 @@ export function useTypedCardInView(
     },
     [showField],
   );
-  const onContentLayout = useCallback((event: LayoutChangeEvent) => {
-    contentTop.current = event.nativeEvent.layout.y;
-  }, []);
+  // A box grows with its words, and the words over it can still be loading.
+  const onContentLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      contentTop.current = event.nativeEvent.layout.y;
+      showField();
+    },
+    [showField],
+  );
   return { contentRef, onLayout, onContentLayout };
 }
 

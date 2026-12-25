@@ -10,9 +10,11 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type { PendingPermission } from "@/types/shared";
+import { CardWithBoxes, useTypingInLittleRoom } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { Key } from "../keycap";
 import { DockAsk, dockText } from "./dock-frame";
+import { boardText } from "../text-size";
 
 interface PermissionDockProps {
   serverId: string;
@@ -28,14 +30,21 @@ export function PermissionDock(props: PermissionDockProps): ReactElement {
   );
 }
 
-/** A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view. */
+/**
+ * A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view.
+ * With the keyboard up there is no room for that: the dock scrolls the whole card to the box he
+ * types in.
+ */
 function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactElement {
   const client = useHostRuntimeClient(serverId);
+  const typing = useTypingInLittleRoom();
   return (
     <DockAsk keys={null}>
-      <ScopedTheme name="dark">
-        <PermissionRequestCard permission={permission} client={client} />
-      </ScopedTheme>
+      <CardWithBoxes>
+        <ScopedTheme name="dark">
+          <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
+        </ScopedTheme>
+      </CardWithBoxes>
     </DockAsk>
   );
 }
@@ -136,7 +145,7 @@ function ActionKey({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   detail: {
     overflow: "hidden",
     borderRadius: 10,
@@ -144,7 +153,7 @@ const styles = StyleSheet.create({
   },
   failed: {
     color: BOARD.red,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
   },
   key: {
@@ -163,8 +172,8 @@ const styles = StyleSheet.create({
   },
   choiceText: {
     color: BOARD.keyInk,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: boardText(theme, 16),
+    lineHeight: boardText(theme, 22),
     fontWeight: "600",
   },
-});
+}));

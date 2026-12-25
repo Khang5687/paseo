@@ -3,7 +3,7 @@ import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
 import { listBoardQuestions } from "./model";
-import type { BoardReply } from "./place-store";
+import type { BoardReply } from "./reply-store";
 
 // The review behind SEND's count (docs/control-board.md): everything the next SEND sends, by chat,
 // so the owner reads each answer once more before it goes.

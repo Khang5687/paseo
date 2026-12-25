@@ -2,25 +2,22 @@ import { useCallback, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
 import { useAnswerText } from "./question-card";
-import {
-  focusBoardChat,
-  setBoardView,
-  setDock,
-  setReplying,
-  takeOutBoardReply,
-} from "./place-store";
+import { focusBoardChat, setBoardView, setDock } from "./place-store";
+import { setReplying, takeOutBoardReply } from "./reply-store";
 import { takeOutAnswer, type ReviewAnswer, type ReviewGroup } from "./review";
 import { BigViewHead, KeptScrollView } from "./view-parts";
+import { boardText } from "./text-size";
 
 // The review behind SEND's count (docs/control-board.md): every answer and reply the next SEND
 // sends, grouped by chat. Change goes to the card; Take out takes the answer back out of the send.
 
 /** Quiet in the big area; on the wide board a page has no other keys to be quieter than. */
-type LineKeyTone = "dark" | "plain";
+type LineKeyTone = "quiet" | "plain";
 
 function AnswerLine({
   group,
@@ -54,7 +51,7 @@ function AnswerLine({
       <View style={styles.lineText}>
         <Text style={styles.lineTitle} numberOfLines={2}>
           {label ? <Text style={styles.label}>{`${label}  `}</Text> : null}
-          {entry.question.title}
+          {stripMarkdownToText(entry.question.title)}
         </Text>
         <Text style={styles.answer} numberOfLines={3}>
           {words}
@@ -157,7 +154,7 @@ export function ReviewView({
   const body =
     groups.length > 0 ? (
       groups.map((group) => (
-        <GroupBlock key={group.key} group={group} tone={onClose ? "dark" : "plain"} />
+        <GroupBlock key={group.key} group={group} tone={onClose ? "quiet" : "plain"} />
       ))
     ) : (
       <Text style={styles.none}>{t("board.reviewNone")}</Text>
@@ -168,7 +165,7 @@ export function ReviewView({
       {phone ? (
         <View style={styles.groups}>{body}</View>
       ) : (
-        <KeptScrollView area="review" style={styles.scroll} contentContainerStyle={styles.groups}>
+        <KeptScrollView area="review" style={styles.scroll} contentStyle={styles.groups}>
           {body}
         </KeptScrollView>
       )}
@@ -176,7 +173,7 @@ export function ReviewView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   view: {
     flex: 1,
     minHeight: 0,
@@ -195,7 +192,7 @@ const styles = StyleSheet.create({
   },
   none: {
     color: BOARD.muted,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     paddingHorizontal: 6,
   },
   group: {
@@ -210,7 +207,7 @@ const styles = StyleSheet.create({
   },
   groupTitle: {
     color: "#cfcfd7",
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   groupChat: {
     color: "#ffffff",
@@ -235,7 +232,7 @@ const styles = StyleSheet.create({
   },
   lineTitle: {
     color: BOARD.answeredTitle,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "600",
   },
   label: {
@@ -244,10 +241,10 @@ const styles = StyleSheet.create({
   },
   answer: {
     color: BOARD.cardBody,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   lineKeys: {
     flexDirection: "row",
     gap: 8,
   },
-});
+}));

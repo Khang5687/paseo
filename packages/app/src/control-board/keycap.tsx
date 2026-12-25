@@ -19,17 +19,27 @@ import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { BOARD } from "./board-colors";
 import { boardKeyPress } from "./feedback";
 import { Lamp } from "./parts";
+import { boardText } from "./text-size";
 
 // Keycaps (docs/control-board.md): a raised cap with a printed legend and a lamp. The cap sits on
 // a dark wall drawn with a hard shadow, and sinks 3 px while pressed. Tap is the only gesture,
 // except the guarded key, which needs a 1 s hold.
 
-type KeyTone = "plain" | "lit" | "dark" | "ok";
+/** `quiet`: a live key beside more important ones. Only `disabled` makes a key look dead. */
+type KeyTone = "plain" | "lit" | "quiet" | "ok";
 
 /** `words`: legends as they are written, larger, for the wide board; else small engraved capitals. */
 export const KeyLegendContext = createContext<"capitals" | "words">("capitals");
 
 const tick = boardKeyPress;
+
+const LEGEND_INK = {
+  plain: "legendPlain",
+  lit: "legendLit",
+  quiet: "legendQuiet",
+  ok: "legendOk",
+  dead: "legendDead",
+} as const satisfies Record<KeyTone | "dead", string>;
 
 export function Key({
   label,
@@ -38,7 +48,7 @@ export function Key({
   small = false,
   lamp,
   icon,
-  trailing,
+  arrow = false,
   disabled = false,
   style,
   testID,
@@ -52,7 +62,8 @@ export function Key({
   lamp?: "off" | "on";
   /** Shows in place of the label, which screen readers still get. */
   icon?: ReactNode;
-  trailing?: ReactNode;
+  /** After the legend of a key that goes to another chat. */
+  arrow?: boolean;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   testID?: string;
@@ -60,7 +71,8 @@ export function Key({
 }): ReactElement {
   const isCompact = useIsCompactFormFactor();
   const words = useContext(KeyLegendContext) === "words";
-  const lit = tone === "lit";
+  const shown = disabled ? "dead" : tone;
+  const lit = shown === "lit";
   const accessibilityState = useMemo(() => ({ disabled }), [disabled]);
   const pressedStyle = lit ? styles.keyLitPressed : styles.keyPressed;
   const keyStyle = useCallback(
@@ -69,13 +81,13 @@ export function Key({
       isCompact ? styles.keyCompact : null,
       small ? styles.keySmall : null,
       icon ? styles.keyIcon : null,
-      tone === "lit" ? styles.keyLit : null,
-      tone === "dark" ? styles.keyDark : null,
-      tone === "ok" ? styles.keyOk : null,
+      lit ? styles.keyLit : null,
+      shown === "dead" || shown === "quiet" ? styles.keyDark : null,
+      shown === "ok" ? styles.keyOk : null,
       pressed && !disabled ? pressedStyle : null,
       style,
     ],
-    [disabled, icon, isCompact, pressedStyle, small, style, tone],
+    [disabled, icon, isCompact, lit, pressedStyle, shown, small, style],
   );
   return (
     <Pressable
@@ -96,25 +108,16 @@ export function Key({
             isCompact ? styles.legendCompact : null,
             small ? styles.legendSmall : null,
             words ? styles.legendWords : null,
-            lit ? styles.legendLit : null,
-            tone === "dark" ? styles.legendDark : null,
-            tone === "ok" ? styles.legendOk : null,
+            styles[LEGEND_INK[shown]],
           ]}
           numberOfLines={1}
         >
           {label}
         </Text>
       )}
-      {trailing}
+      {arrow ? <Text style={[styles.arrow, styles[LEGEND_INK[shown]]]}>›</Text> : null}
     </Pressable>
   );
-}
-
-/** After a legend that goes to another chat. */
-export const KEY_ARROW = <KeyArrow />;
-
-function KeyArrow(): ReactElement {
-  return <Text style={styles.arrow}>›</Text>;
 }
 
 const HOLD_MS = 1000;
@@ -241,7 +244,7 @@ export function HoldKey({
               styles.legend,
               isCompact ? styles.legendCompact : null,
               words ? styles.legendWords : null,
-              disabled ? styles.legendDark : null,
+              disabled ? styles.legendDead : null,
             ]}
             numberOfLines={2}
           >
@@ -302,35 +305,40 @@ const styles = StyleSheet.create((theme) => ({
   },
   legend: {
     color: BOARD.keyInk,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     fontWeight: "800",
     letterSpacing: 1.3,
     textTransform: "uppercase",
   },
   legendCompact: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   legendSmall: {
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   legendWords: {
-    fontSize: 15.5,
+    fontSize: boardText(theme, 15.5),
     fontWeight: "700",
     letterSpacing: 0,
     textTransform: "none",
   },
   arrow: {
-    color: BOARD.keyInk,
-    fontSize: 22,
-    lineHeight: 22,
+    fontSize: boardText(theme, 22),
+    lineHeight: boardText(theme, 22),
     fontWeight: "500",
     marginTop: -3,
+  },
+  legendPlain: {
+    color: BOARD.keyInk,
   },
   legendLit: {
     color: BOARD.askInk,
   },
-  legendDark: {
-    color: BOARD.keyInkDark,
+  legendQuiet: {
+    color: BOARD.keyInkQuiet,
+  },
+  legendDead: {
+    color: BOARD.keyInkDead,
   },
   legendOk: {
     color: BOARD.keyInkOk,
@@ -364,8 +372,8 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "flex-start",
   },
   holdHint: {
-    color: "#9a9aa6",
-    fontSize: 9.5,
+    color: BOARD.keyInkQuiet,
+    fontSize: boardText(theme, 9.5),
     fontWeight: "700",
     letterSpacing: 1.3,
   },

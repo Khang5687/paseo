@@ -5,13 +5,14 @@ import { useTranslation } from "react-i18next";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { BOARD } from "./board-colors";
 import type { BoardChatTarget } from "./chat-side";
-import { Key, KEY_ARROW } from "./keycap";
+import { Key } from "./keycap";
 import { nextChatKey, type WorkingChat } from "./model";
 import { HostChip, Lamp, type LampTone } from "./parts";
 import { focusBoardChat } from "./place-store";
 import type { ReadyChat } from "./ready";
 import { useReadyActions } from "./ready-view";
 import { ProjectLink } from "./view-parts";
+import { boardText } from "./text-size";
 
 type HeldState = "working" | "finished" | "failed" | "quiet";
 
@@ -120,7 +121,7 @@ export function HeldView({
           lamp={nextKey ? "on" : "off"}
           disabled={!nextKey}
           onPress={handleNext}
-          trailing={KEY_ARROW}
+          arrow
           style={phone ? styles.keyPhone : null}
           testID="board-next-chat"
         />
@@ -129,7 +130,7 @@ export function HeldView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   view: {
     flex: 1,
     minHeight: 0,
@@ -147,12 +148,12 @@ const styles = StyleSheet.create({
   },
   project: {
     color: "#cfcfd7",
-    fontSize: 17,
+    fontSize: boardText(theme, 17),
   },
   title: {
     flexShrink: 1,
     color: "#ffffff",
-    fontSize: 17,
+    fontSize: boardText(theme, 17),
     fontWeight: "600",
   },
   line: {
@@ -164,13 +165,13 @@ const styles = StyleSheet.create({
   lineText: {
     flex: 1,
     color: "#c9c9d2",
-    fontSize: 17,
-    lineHeight: 25,
+    fontSize: boardText(theme, 17),
+    lineHeight: boardText(theme, 25),
   },
   error: {
     color: BOARD.red,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 21),
     paddingLeft: 6,
   },
   space: {
@@ -185,4 +186,4 @@ const styles = StyleSheet.create({
   keyPhone: {
     flexGrow: 1,
   },
-});
+}));

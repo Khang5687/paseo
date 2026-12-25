@@ -79,7 +79,7 @@ async function runJobFlow(page: Page, width: "phone" | "desktop", press: Press):
       pid: first.pid,
     });
     expect(started.estimateMs).toBeNull();
-    const running = jobPill(page, `${name} · running 1 min`);
+    const running = jobPill(page, `${name} · running <1 min`);
     await expect(running).toBeVisible({ timeout: 30_000 });
 
     // The sidebar row waits on the job by name, under the hourglass.
@@ -125,7 +125,7 @@ async function runJobFlow(page: Page, width: "phone" | "desktop", press: Press):
     expect(
       await workspace.client.endScriptJob({ jobId: started.jobId, status: "ok", summary: "OK" }),
     ).toBe(true);
-    await expect(jobPill(page, `${name} · done · 1 min`)).toBeVisible({ timeout: 30_000 });
+    await expect(jobPill(page, `${name} · done · <1 min`)).toBeVisible({ timeout: 30_000 });
     if (width === "phone") {
       // The closed sidebar is not kept current; it catches up when it opens.
       await page.getByRole("button", { name: "Open menu", exact: true }).tap();
@@ -147,7 +147,7 @@ async function runJobFlow(page: Page, width: "phone" | "desktop", press: Press):
       pid: second.pid,
     });
     expect(again.estimateMs).toBeGreaterThan(2_000);
-    const slow = jobPill(page, `${name} · longer than usual · 1 min`);
+    const slow = jobPill(page, `${name} · longer than usual · <1 min`);
     await expect(slow).toBeVisible({ timeout: 40_000 });
     await expect(slow.locator('[data-striped="true"]')).toHaveCount(1);
     await shot(page, `script-job-slow-${width}.png`);
@@ -164,7 +164,7 @@ async function runJobFlow(page: Page, width: "phone" | "desktop", press: Press):
 
     // A script that dies without `job end` fails its job.
     second.kill("SIGKILL");
-    await expect(jobPill(page, /failed · 1 min/)).toBeVisible({ timeout: 30_000 });
+    await expect(jobPill(page, /failed · <1 min/)).toBeVisible({ timeout: 30_000 });
     await shot(page, `script-job-failed-${width}.png`);
   } finally {
     for (const owner of owners) owner.kill("SIGKILL");
