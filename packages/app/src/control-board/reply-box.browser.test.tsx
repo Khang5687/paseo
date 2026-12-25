@@ -213,9 +213,11 @@ it("gives a chat's new agent an empty box and only the words he types there", as
 
   await find("board-left-reply-one");
   await vi.waitFor(async () => expect((await replyBox("one")).value).toBe(""));
-  await userEvent.type(await replyBox("one"), "n");
-  await userEvent.clear(await replyBox("one"));
-  expect(waitingWords()).toEqual(["old words"]);
+  for (const typed of [" ", "n"]) {
+    await userEvent.type(await replyBox("one"), typed);
+    await userEvent.clear(await replyBox("one"));
+    expect(waitingWords()).toEqual(["old words"]);
+  }
   await userEvent.type(await replyBox("one"), "new words");
   (await find("board-send")).click();
   await vi.waitFor(() => expect(waitingWords()).toEqual(["old words"]));
