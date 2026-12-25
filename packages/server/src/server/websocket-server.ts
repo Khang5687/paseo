@@ -254,6 +254,7 @@ import {
   type WebSocketRuntimeDiagnosticSnapshot,
 } from "./websocket/runtime-metrics.js";
 import { getProcessMemoryDiagnostics, getProcessUptimeSeconds } from "./process-diagnostics.js";
+import { readDaemonEnv } from "./private-env.js";
 import {
   CLIENT_SHUTDOWN_RPC_REASON,
   normalizeClientRestartRpcReason,
@@ -1511,7 +1512,7 @@ export class VoiceAssistantWebSocketServer {
           model: DEFAULT_VOICE_CLEANUP_MODEL,
           timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
         },
-      apiKey: () => process.env[MISTRAL_API_KEY_ENV],
+      apiKey: () => readDaemonEnv(MISTRAL_API_KEY_ENV),
       // The words speech-to-text is told to expect are the names cleanup must spell right.
       keyterms: () => {
         const stt = daemonConfigStore.get().features?.voiceMode.stt;

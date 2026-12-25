@@ -212,6 +212,7 @@ nav: 配置
 | `PASEO_HOSTNAMES`                    | 以逗号分隔的条目追加到 `daemon.hostnames`（`true` 允许任意主机）。替代已弃用的 `PASEO_ALLOWED_HOSTS`。 |
 | `PASEO_CORS_ORIGINS`                 | 以逗号分隔的来源追加到 `daemon.cors.allowedOrigins`。                                                  |
 | `PASEO_TRUSTED_PROXIES`              | 覆盖 `daemon.trustedProxies`（`true`、`false` 或逗号分隔的代理列表）。                                 |
+| `PASEO_PRIVATE_ENV`                  | 以逗号分隔、只供 daemon 读取的变量名。Agent、终端、脚本和插件启动时不会带上它们。                      |
 | `PASEO_APP_BASE_URL`                 | 覆盖 `app.baseUrl`。                                                                                   |
 | `PASEO_RELAY_ENABLED`                | 覆盖 `daemon.relay.enabled`（`true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`）。                          |
 | `PASEO_RELAY_ENDPOINT`               | 覆盖 `daemon.relay.endpoint`。                                                                         |
