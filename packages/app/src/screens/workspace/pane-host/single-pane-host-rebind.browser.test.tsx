@@ -27,6 +27,7 @@ import { page, userEvent } from "vitest/browser";
 import type { AgentQueueModel } from "@/agent-queue";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { agentComposer } from "@/composer/agent-composer";
+import { lastSeenKey, useLastSeenStore } from "@/composer/last-seen/store";
 import type { OutboxEntry } from "@/composer/outbox/model";
 import { useOutboxStore } from "@/composer/outbox/store";
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
@@ -48,7 +49,7 @@ import { SheetPaneHostProvider } from "@/screens/workspace/sheet-pane/host";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
-import { useSessionStore, type Agent } from "@/stores/session-store";
+import { useSessionStore, type Agent, type DaemonServerInfo } from "@/stores/session-store";
 import { createDeferred, type Deferred } from "@/test-utils/deferred";
 import { createTestIdleAgent } from "@/test/agent";
 import {
@@ -1582,6 +1583,7 @@ const OPEN_QUESTION = {
   label: "Q7",
   title: "Which one?",
   body: "",
+  pick: null,
   askedAt: "2026-12-01T00:00:00.000Z",
 };
 
@@ -1599,6 +1601,13 @@ function seedChat(chat: TestWorkspace, { question, tasks, queue }: Above) {
     const session = state.sessions[SERVER_ID]!;
     const agentTasks = new Map(session.agentTasks).set(chat.agentId, tasks ? list : []);
     return { sessions: { ...state.sessions, [SERVER_ID]: { ...session, agentTasks } } };
+  });
+}
+
+function setHostInfo(serverInfo: DaemonServerInfo | null) {
+  useSessionStore.setState((state) => {
+    const session = state.sessions[SERVER_ID]!;
+    return { sessions: { ...state.sessions, [SERVER_ID]: { ...session, serverInfo } } };
   });
 }
 
@@ -1626,9 +1635,9 @@ async function filmOpening(chat: TestWorkspace, answer: () => void): Promise<num
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
   try {
     renderShown(onlyTabOf(chat));
-    const before = await paintedEnds(chat.agentId, 6);
+    const before = await paintedEnds(chat.agentId, 5);
     answer();
-    return [...before, ...(await paintedEnds(chat.agentId, 6))];
+    return [...before, ...(await paintedEnds(chat.agentId, 4))];
   } finally {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   }
@@ -1652,11 +1661,15 @@ test("rule: a chat he comes back to is painted once, with its end in its final p
   const { client } = useSessionStore.getState().sessions[SERVER_ID]!;
   const asked = vi.spyOn(getHostRuntimeStore(), "getClient").mockReturnValue(client);
   onTestFinished(() => asked.mockRestore());
+  const known = useSessionStore.getState().sessions[SERVER_ID]!.serverInfo;
   let runs = 0;
   await assertProperty(
     asyncProperty(
       aboveChats,
-      array(nat({ max: 3 }), { minLength: 1, maxLength: 4 }),
+      array(record({ index: nat({ max: 3 }), isHostKnown: boolean() }), {
+        minLength: 1,
+        maxLength: 4,
+      }),
       constantFrom(390, 1180),
       async (chats, visits, width) => {
         runs += 1;
@@ -1675,14 +1688,31 @@ test("rule: a chat he comes back to is painted once, with its end in its final p
           if (isKnown) expect({ above, ends: new Set(ends).size }).toEqual({ above, ends: 1 });
         }
         for (const visit of visits) {
-          const { chat, above } = opened[visit % opened.length]!;
-          const ends = await filmOpening(chat, host.answer);
+          const { chat, above } = opened[visit.index % opened.length]!;
+          // Right after a start the app knows its saved chats, and not yet what the host can do.
+          if (!visit.isHostKnown) setHostInfo(null);
+          const ends = await filmOpening(chat, () => {
+            setHostInfo(known);
+            host.answer();
+          });
           expect({ above, ends: new Set(ends).size }).toEqual({ above, ends: 1 });
           expect(onScreen("draft-history-trigger")).toBe(above.drafts);
           expect(onScreen("composer-queue-list")).toBe(above.queue > 0);
         }
       },
     ),
-    { numRuns: 10 },
+    { numRuns: 16 },
   );
 }, 120_000);
+
+test("keeps the line's room on the phone while the host has not sent what stood in it", async () => {
+  await connect();
+  seedHistory(A.agentId, 30);
+  seedHistory(B.agentId, 30);
+  const { save } = useLastSeenStore.getState();
+  save(lastSeenKey(SERVER_ID, A.agentId), { line: true });
+  const lineTakesRoom = () =>
+    getComputedStyle(visible("composer-status-line")).position !== "absolute";
+  await expect(firstFrameOfSwitch(A, lineTakesRoom)).resolves.toBe(true);
+  await expect(firstFrameOfSwitch(B, lineTakesRoom)).resolves.toBe(false);
+});
