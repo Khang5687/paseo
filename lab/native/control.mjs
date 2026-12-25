@@ -1145,6 +1145,53 @@ async function session(variant, count) {
       });
     }
   });
+  // "copyfirst": the screen as it last was drawn first from its own views, the real one after it; against as it is.
+  if (process.env.LABEL.includes("copyfirst")) {
+    await attempt(variant, "copyfirst-chat", async () => {
+      const [other, chat] = [opened.at(-2), opened.at(-1)];
+      for (let time = 0; time < 12; time += 1) {
+        const copy = time % 2 === 1;
+        await ask("go", { serverId, workspaceId: chat });
+        await sleep(3000);
+        const views = await ask("copy", { testID: deck(chat).chat });
+        if (time === 0) console.log(variant, "views copied", views);
+        await ask("go", { serverId, workspaceId: other });
+        await sleep(3000);
+        await drawer();
+        await measure(copy ? "back-copy" : "back-plain", {
+          ...opening(chat),
+          until: deck(chat),
+          copy,
+        });
+        await sleep(1500);
+      }
+      writeFileSync(
+        `${out}/${variant}-copyfirst-end.png`,
+        execFileSync("adb", ["exec-out", "screencap", "-p"]),
+      );
+    });
+    for (const [part, testID, until] of [
+      ["board", "sidebar-board", "board-screen"],
+      ["needs-you", "sidebar-project-chip-needs-you", "needs-you-chat-"],
+    ])
+      await attempt(variant, `copyfirst-${part}`, async () => {
+        for (let time = 0; time < 11; time += 1) {
+          const copy = time > 0 && time % 2 === 0;
+          await drawer();
+          const how = copy ? "copy" : "plain";
+          await measure(time === 0 ? `${part}-first` : `${part}-${how}`, {
+            testID,
+            until: { testID: until },
+            copy,
+          });
+          await sleep(2000);
+          await ask("copy", { testID: until, screen: true });
+          shell("input keyevent BACK");
+          await sleep(2500);
+        }
+      });
+    return;
+  }
   // "floor": beside the real screens, the same views with none of our code, one picture, and one line of text.
   if (process.env.LABEL.includes("floor")) {
     const shots = { n: 0 };

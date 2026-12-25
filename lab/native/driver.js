@@ -367,11 +367,18 @@ const commands = {
       if (!view) return reject(new Error(`no view called ${testID}`));
       view.measureInWindow((x, y, width, height) => resolve({ x, y, width, height }));
     }),
-  measure: async ({ testID, go, until, count: counts }) => {
+  measure: async ({ testID, go, until, count: counts, copy }) => {
     counting = counts ? newCounts() : null;
     const firstCommit = commits;
     const heaps = [heap()];
     const start = performance.now();
+    let copyDrawn;
+    if (copy) {
+      // The screen as it last was, first; the real one only after that picture is on the screen.
+      const up = watch({ testID: "lab-floor" });
+      setFloor(copied);
+      copyDrawn = (await up).drawn - start;
+    }
     const marks = [];
     global.__mark = (name) => marks.push([Math.round(performance.now() - start), name]);
     const seen = watch(until);
@@ -388,6 +395,7 @@ const commands = {
     const { committed, drawn } = result;
     heaps.push(heap());
     global.__mark = undefined;
+    if (copy) setFloor(null);
     await quiet();
     heaps.push(heap());
     const react = counting && summary(counting);
@@ -395,6 +403,7 @@ const commands = {
     const sent = traffic;
     traffic = null;
     return {
+      copyDrawn,
       handled,
       heaps,
       sent,
