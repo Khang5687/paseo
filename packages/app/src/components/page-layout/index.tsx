@@ -1,7 +1,13 @@
 import { AppearanceText as Text } from "@/appearance/text";
 import ChevronRight from "lucide-react-native/icons/chevron-right";
-import { useMemo, type ReactNode } from "react";
-import { Platform, ScrollView, View, type PressableStateCallbackType } from "react-native";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
+import {
+  Platform,
+  ScrollView,
+  View,
+  type LayoutChangeEvent,
+  type PressableStateCallbackType,
+} from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
@@ -10,6 +16,7 @@ import { MenuHeader } from "@/components/headers/menu-header";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { withContentDrag } from "@/components/ui/content-drag";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { KeyboardReservation, KeyboardTranslateView } from "@/keyboard/shift";
 import { ICON_SIZE, SPACING, type Theme } from "@/styles/theme";
 
 export const PAGE_LAYOUT_WIDE_MAX_WIDTH = 1080;
@@ -33,7 +40,7 @@ interface PageLayoutProps {
   actions?: ReactNode;
   /** `wide` for pages that lay content out in a grid, such as a gallery. Defaults to a reading column. */
   width?: "default" | "wide";
-  /** Controls that stay in view under the scrolling content, such as Save. */
+  /** Controls that stay in view under the scrolling content and above the keyboard, such as Save. */
   footer?: ReactNode;
   children: ReactNode;
 }
@@ -60,6 +67,10 @@ export function PageLayout({
   const scrollInset = footer ? 0 : insets.bottom;
   const scrollContentStyle = useMemo(() => ({ paddingBottom: scrollInset }), [scrollInset]);
   const footerInsetStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
+  const [footerHeight, setFooterHeight] = useState(0);
+  const handleFooterLayout = useCallback((event: LayoutChangeEvent) => {
+    setFooterHeight(event.nativeEvent.layout.height);
+  }, []);
   const showTitle = !isCompact && title !== undefined;
   let pageHeader: ReactNode = null;
   if (showTitle) {
@@ -88,8 +99,11 @@ export function PageLayout({
         <MenuHeader borderless showsVisitHistory={false} />
       )}
       <PageScrollView
-        // Leave room for field borders and padding around the focused native input.
-        {...(Platform.OS === "android" ? { bottomOffset: SPACING[4] } : {})}
+        // Leave room for field borders and padding around the focused native input, and for the
+        // footer, which the keyboard lifts over the page.
+        {...(Platform.OS === "android"
+          ? { bottomOffset: SPACING[4] + (footer ? footerHeight : 0) }
+          : {})}
         style={styles.scroll}
         contentContainerStyle={scrollContentStyle}
         testID={testID}
@@ -99,10 +113,15 @@ export function PageLayout({
           {children}
         </View>
       </PageScrollView>
+      {/* Android's scroll view makes its own room for the keyboard. */}
+      {footer && Platform.OS === "ios" ? <KeyboardReservation /> : null}
       {footer ? (
-        <View style={[styles.footer, footerInsetStyle]}>
+        <KeyboardTranslateView
+          style={[styles.footer, footerInsetStyle]}
+          onLayout={handleFooterLayout}
+        >
           <View style={styles.footerContent}>{footer}</View>
-        </View>
+        </KeyboardTranslateView>
       ) : null}
     </View>
   );
@@ -209,6 +228,8 @@ const styles = StyleSheet.create((theme) => ({
   footer: {
     borderTopWidth: theme.borderWidth[1],
     borderTopColor: theme.colors.border,
+    // The page scrolls on behind it while the keyboard holds it up.
+    backgroundColor: theme.colors.canvas,
   },
   footerContent: {
     paddingHorizontal: theme.spacing[4],
