@@ -320,6 +320,11 @@ function messageWithFiles(
   return { text, attachments, attachmentRefs };
 }
 
+/** A restart ends the old daemon's database; a property would else hold one open per run. */
+function closeDatabases(): void {
+  for (const database of openDatabases.splice(0)) database.close();
+}
+
 test("rule: a queued message still says which file [File #1] means, however often the daemon restarts", async () => {
   // He names some of the files, in any order.
   const message = record({
@@ -348,6 +353,7 @@ test("rule: a queued message still says which file [File #1] means, however ofte
         }
         for (const build of restarts) {
           await daemon.delivery.close();
+          closeDatabases();
           if (build === "an older build") olderBuild();
           daemon = openDaemon(home, { running: true });
           await daemon.delivery.start();
@@ -366,6 +372,7 @@ test("rule: a queued message still says which file [File #1] means, however ofte
           }
         }
         await daemon.delivery.close();
+        closeDatabases();
       },
     ),
   );
