@@ -35,3 +35,4 @@ Docs about what only the fork has. Open one before you touch its feature. The do
 | [docs/voice-attach-media.md](voice-attach-media.md)       | Voice attach media: "attach a photo" opens the picker, picks wait for the next spoken message, video path, mic while open      |
 | [docs/sidebar-project-strip.md](sidebar-project-strip.md) | Project strip — desktop rail and compact chips, shared filter and order state, the waiting badge, where later features plug in |
 | [docs/terminal-drawer.md](terminal-drawer.md)             | Chat terminal drawer — host-owned terminal ownership, focus rule, phone sheet snaps and swipes, check route                    |
+| [docs/chat-outline.md](chat-outline.md)                   | Chat outline and Your messages: lines, the phone's handle, the list, when the index is asked for, check route                  |

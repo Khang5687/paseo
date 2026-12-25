@@ -102,8 +102,9 @@ import { getInitialEndPinMode } from "./native-end-pin";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { type NearBottom, useIsNearBottom, useNearBottom } from "./near-bottom";
+import { createScrollMoves } from "./scroll-moves";
 import { useNewMessageCount } from "./new-messages";
-import { ChatOutlineRail } from "@/agent-stream/chat-outline/rail";
+import { ChatOutline } from "@/agent-stream/chat-outline/outline";
 import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
 import { CHAT_COLUMN_RAIL_DATASET, useChatOutlineRail } from "@/chat-rail";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -855,13 +856,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     }, [baseRenderModel.segments.liveHead, mountedHistoryMessageIds]);
     const outlineRail = useChatOutlineRail();
     const outlineInset = outlineRail.inset;
+    const [scrollMoves] = useState(createScrollMoves);
     const chatOutline = useChatOutline({
       agentId,
       serverId: resolvedServerId,
       timelineEpoch,
       tail: effectiveStreamItems,
       head: effectiveStreamHead,
-      enabled: outlineRail.enabled,
+      enabled: outlineInset > 0,
       viewportRef,
       onJumpError: handleTimelineHistoryLoadError,
       mountedHistoryMessageIds,
@@ -881,7 +883,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [],
     );
 
+    const getOutlineHead = useStableEvent(() => effectiveStreamHead ?? EMPTY_STREAM_HEAD);
+    const cancelOutlineJump = chatOutline.cancelJump;
+
     const scrollToBottom = useCallback(() => {
+      cancelOutlineJump();
       if (!isTimelineDetached) {
         viewportRef.current?.scrollToBottom("jump-to-bottom");
         return;
@@ -894,7 +900,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         scrollToBottom: () => viewportRef.current?.scrollToBottom("jump-to-bottom"),
         onError: handleTimelineHistoryLoadError,
       });
-    }, [agentId, handleTimelineHistoryLoadError, isTimelineDetached, resolvedServerId]);
+    }, [
+      agentId,
+      cancelOutlineJump,
+      handleTimelineHistoryLoadError,
+      isTimelineDetached,
+      resolvedServerId,
+    ]);
 
     const setInlineDetailsExpanded = useCallback(
       (itemId: string, expanded: boolean) => {
@@ -1597,6 +1609,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       onNearBottomChange: nearBottom.set,
                       onFollowingEndChange: turnCollapse.followingEnd.set,
                       onReadingPositionChange: handleReadingPositionChange,
+                      onScrollOffset: scrollMoves.report,
                       onNearHistoryStart: loadOlder,
                       isLoadingOlderHistory: isLoadingOlder,
                       hasOlderHistory: hasOlder,
@@ -1614,13 +1627,26 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   </UserMessageExpansionContext.Provider>
                 </ToolCallExpansionContext.Provider>
               </MessageOuterSpacingProvider>
-              {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
-                <ChatOutlineRail
-                  prompts={chatOutline.prompts}
-                  activePrompt={chatOutline.activePrompt}
-                  onJumpToPrompt={chatOutline.jumpToPrompt}
-                />
-              ) : null}
+              <ChatOutline
+                inset={outlineInset}
+                prompts={chatOutline.prompts}
+                activePrompt={chatOutline.activePrompt}
+                serverId={resolvedServerId}
+                agentId={agentId}
+                epoch={timelineEpoch}
+                rewindSeq={timelineRewindSeq}
+                tail={effectiveStreamItems}
+                getHead={getOutlineHead}
+                hasOlder={remoteHasOlder}
+                hasNewer={isTimelineDetached}
+                reading={chatOutline.readingRow}
+                moves={scrollMoves}
+                nearBottom={nearBottom}
+                viewportRef={viewportRef}
+                bottomOffset={scrollToBottomOffset}
+                onJump={chatOutline.jumpToPrompt}
+                onCancelJump={chatOutline.cancelJump}
+              />
               <ScrollToBottomButton
                 nearBottom={nearBottom}
                 isTimelineDetached={isTimelineDetached}

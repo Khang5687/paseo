@@ -603,6 +603,12 @@ interface AdaptiveModalSheetBaseProps {
    */
   dismissible?: SheetDismissible;
   onDismiss?: () => void;
+  /**
+   * False for a list that opens away from its top: a phone's sheet then moves by its handle alone.
+   * By default a drag on the body moves the sheet too, and until the sheet is at its tallest the
+   * list under it is held at its top.
+   */
+  bodyMovesSheet?: boolean;
   children: ReactNode;
   /** Sticky footer rendered below the scrollable content. */
   footer?: ReactNode;
@@ -899,6 +905,7 @@ function AdaptiveModalSheetPresentation({
   contextBridge = null,
   keyboard,
   initialFocus,
+  bodyMovesSheet,
 }: AdaptiveModalSheetProps & {
   layout: DialogPresentation;
   dialog: DialogLifetime;
@@ -1011,6 +1018,7 @@ function AdaptiveModalSheetPresentation({
         onChange={handleSheetChange}
         onDismiss={handleDismiss}
         backdropOpacity={0.45}
+        enableContentPanningGesture={bodyMovesSheet}
         enablePanDownToClose={slidesAway}
         backdropDismissible={slidesAway}
         onBackdropPress={onClose}

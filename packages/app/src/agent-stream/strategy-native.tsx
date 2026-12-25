@@ -71,7 +71,7 @@ import {
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
-import { useStreamTopOverlayInset } from "./top-overlay";
+import { clearOfHeaderFade, useStreamTopOverlayInset } from "./top-overlay";
 import { placeMatch, useFindBarRoom } from "./match-placement";
 import {
   createHistoryStartSettleScheduler,
@@ -102,6 +102,10 @@ const ESTIMATED_NATIVE_STREAM_ITEM_SIZE = 220;
 // Following resumes after a disclosure or a user scroll only from the end, so resuming never moves
 // the rows the user is looking at. Web resumes within the same distance (strategy-web.tsx).
 const AT_END_OFFSET_PX = 1;
+// Rows that were never drawn have a guessed height, so a scroll over many of them ends beside its
+// target. A far jump goes there at once, and every jump is aimed again once its rows have a height.
+const ANIMATED_JUMP_SCREENS = 3;
+const JUMP_CORRECTIONS = 2;
 // "handled" lets links, tool calls, and copy buttons act on the first tap while the keyboard is
 // open. A tap that no child claims still closes it.
 const HISTORY_KEYBOARD_PERSIST_TAPS = "handled";
@@ -224,6 +228,7 @@ function NativeStreamViewport(
     onNearBottomChange,
     onFollowingEndChange,
     onReadingPositionChange,
+    onScrollOffset,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -602,24 +607,74 @@ function NativeStreamViewport(
     };
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
-  // A jump to one message, such as the question a withdrawn question's line names. Following output
-  // stops first, so the end pin lets go before the list moves.
-  const scrollToMessage = useStableEvent((messageId: string) => {
+  // Where the message being read starts: a jump lands here, and the row here is the one being read.
+  const readingLine = clearOfHeaderFade(topOverlayInset);
+  const jumpIdRef = useRef(0);
+  // Only one thing aims the list. A jump lets go of find's match, and a match ends a jump.
+  const matchRef = useRef<(FoundMatch & { at: number }) | null>(null);
+  // Following output stops first, so the end pin lets go before the list moves.
+  const land = (aim: (isFirst: boolean) => Promise<void> | null) => {
     matchRef.current = null;
-    if (!rows.some((item) => getStreamItemMessageId(item) === messageId)) return;
     bottomAnchorController.detachByUser();
-    requestAnimationFrame(() => {
-      const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
-      if (index < 0) return;
-      void listRef.current?.scrollToIndex({
-        index,
-        animated: true,
-        viewPosition: 0,
-        viewOffset: topOverlayInset,
-      });
+    jumpIdRef.current += 1;
+    const jumpId = jumpIdRef.current;
+    const aimUntilRight = async () => {
+      for (let tries = 0; tries <= JUMP_CORRECTIONS; tries += 1) {
+        // A finger on the list, the arrow to the end or another jump ends this one.
+        if (jumpIdRef.current !== jumpId) return;
+        await aim(tries === 0);
+      }
+    };
+    requestAnimationFrame(() => void aimUntilRight());
+  };
+
+  // A jump to one message, such as the question a withdrawn question's line names.
+  const aimAtMessage = useStableEvent((messageId: string, isFirst: boolean) => {
+    const list = listRef.current;
+    const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
+    if (!list || index < 0) return null;
+    const { positionAtIndex, scroll, scrollLength } = list.getState();
+    const distance = Math.abs(positionAtIndex(index) - scroll);
+    return list.scrollToIndex({
+      index,
+      animated: isFirst && distance < ANIMATED_JUMP_SCREENS * scrollLength,
+      viewPosition: 0,
+      viewOffset: readingLine,
     });
   });
-  const matchRef = useRef<(FoundMatch & { at: number }) | null>(null);
+  const scrollToMessage = useStableEvent((messageId: string) => {
+    if (!rows.some((item) => getStreamItemMessageId(item) === messageId)) return;
+    land((isFirst) => aimAtMessage(messageId, isFirst));
+  });
+
+  const returnToPlace = useStableEvent((place: { key: string; offset: number }) => {
+    if (!rowIndexById.has(place.key)) return false;
+    land(
+      () =>
+        listRef.current?.scrollToKey({
+          key: place.key,
+          animated: false,
+          viewPosition: 0,
+          viewOffset: -place.offset,
+        }) ?? null,
+    );
+    return true;
+  });
+  const rememberPlace = useStableEvent(() => {
+    const place = listRef.current?.anchorVisibleContent({ hold: false });
+    return place ? () => returnToPlace(place) : null;
+  });
+
+  const readingRowId = (anchor: { key: string; offset: number } | null) => {
+    const list = listRef.current;
+    let index = anchor ? rowIndexById.get(anchor.key) : undefined;
+    if (!anchor || index === undefined || !list) return anchor?.key ?? null;
+    const { positionAtIndex } = list.getState();
+    const line = positionAtIndex(index) + anchor.offset + readingLine + 1;
+    while (index + 1 < rows.length && positionAtIndex(index + 1) <= line) index += 1;
+    return rows[index]?.id ?? null;
+  };
+
   const keyboardLiftRef = useRef(0);
   const placeCurrentMatch = useStableEvent(() => {
     requestAnimationFrame(() => {
@@ -656,6 +711,7 @@ function NativeStreamViewport(
       return;
     }
     if (!rows.some((item) => getStreamItemMessageId(item) === match.messageId)) return;
+    jumpIdRef.current += 1;
     matchRef.current = { ...match, at: Date.now() };
     bottomAnchorController.detachByUser();
     placeCurrentMatch();
@@ -676,6 +732,7 @@ function NativeStreamViewport(
   useEffect(() => {
     const handle: StreamViewportHandle = {
       scrollToBottom: (reason = "jump-to-bottom") => {
+        jumpIdRef.current += 1;
         matchRef.current = null;
         bottomAnchorController.requestLocalAnchor({
           agentId,
@@ -687,6 +744,7 @@ function NativeStreamViewport(
       },
       holdRow,
       scrollToMessage,
+      rememberPlace,
       showMatch,
     };
     viewportRef.current = handle;
@@ -695,7 +753,15 @@ function NativeStreamViewport(
         viewportRef.current = null;
       }
     };
-  }, [agentId, bottomAnchorController, holdRow, scrollToMessage, showMatch, viewportRef]);
+  }, [
+    agentId,
+    bottomAnchorController,
+    holdRow,
+    rememberPlace,
+    scrollToMessage,
+    showMatch,
+    viewportRef,
+  ]);
 
   // The scroll-to-bottom button shows whenever following would not resume on its own. A detached
   // list resumes only from the end, so the button shows anywhere short of it. While following, the
@@ -792,7 +858,8 @@ function NativeStreamViewport(
     publishNearBottom();
     if (!isEndPinnedRef.current && isListPlacedRef.current) {
       lastReadingAnchorRef.current = listRef.current?.anchorVisibleContent({ hold: false }) ?? null;
-      onReadingPositionChange?.(lastReadingAnchorRef.current?.key ?? null);
+      onReadingPositionChange?.(readingRowId(lastReadingAnchorRef.current));
+      onScrollOffset?.(contentOffset.y);
     }
 
     evaluateHistoryStart();
@@ -827,6 +894,7 @@ function NativeStreamViewport(
     finishInitialFill();
     clearPendingUserScrollEnd();
     isUserScrollActiveRef.current = true;
+    jumpIdRef.current += 1;
     matchRef.current = null;
     scrollKeyboardDismiss.onScrollBeginDrag(event);
     // The gesture takes the viewport from a disclosure hold. Size changes from a streaming row can
