@@ -141,6 +141,13 @@ function buttons(label: string): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)];
 }
 
+async function screenOf(width: number, height: number) {
+  await page.viewport(width, height);
+  await expect.poll(() => window.innerHeight).toBe(height);
+  // The app hears of the new size in the frame that follows.
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+}
+
 /** What a finger at the middle of `spot` presses now. */
 async function pressAt(spot: DOMRect) {
   const target = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
@@ -158,7 +165,7 @@ function fakeClock() {
 }
 
 test("rule: tapping a queue button more than once in a hurry takes back one message", async () => {
-  await page.viewport(390, 844);
+  await screenOf(390, 844);
   const pass = fakeClock();
   await assertProperty(
     asyncProperty(
@@ -190,7 +197,7 @@ test("rule: tapping a queue button more than once in a hurry takes back one mess
 });
 
 test("a message queued right after the last one left is a tap away", async () => {
-  await page.viewport(390, 844);
+  await screenOf(390, 844);
   fakeClock();
   await showQueue(1);
   await act(async () => buttons("Edit queued message")[0]!.click());
@@ -202,7 +209,7 @@ test("a message queued right after the last one left is a tap away", async () =>
 
 test("rule: with the keyboard up a long queue is one line until he opens it", async () => {
   // The room a phone's keyboard leaves of 844 px.
-  await page.viewport(390, 500);
+  await screenOf(390, 500);
   const pass = fakeClock();
   await assertProperty(
     asyncProperty(integer({ min: 2, max: 9 }), async (count) => {
