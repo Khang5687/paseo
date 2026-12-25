@@ -13,9 +13,13 @@ import { chatLabel, type HeldQuestionsChat } from "./model";
 import { OwnerTodosSection } from "./owner-todos";
 import { countAnswers, useAnswerFor } from "./send-every-chat";
 import { useAnswerableChats, useHeldQuestionChats, useOwnerTodos } from "./use-needs-you";
+import { useFirstPage } from "./use-first-page";
 import { WatchColumnShowButton } from "./watch-column";
 
 const watchColumnShowButton = <WatchColumnShowButton />;
+
+/** The chats that cover a phone's screen. */
+const PHONE_FIRST_PAGE = 3;
 
 /**
  * Needs you (owner decisions Q91, Q98, Q107): every chat waiting on the owner, the longest
@@ -33,6 +37,8 @@ function NeedsYouScreenContent(): ReactElement {
   const todos = useOwnerTodos();
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
+  const isCompact = useIsCompactFormFactor();
+  const shown = useFirstPage(chats.length, isCompact ? PHONE_FIRST_PAGE : chats.length);
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
   // Only old to-dos: nothing waits, and their folded line stays under the notice.
   const empty = chats.length === 0 && todos.every((row) => row.todo.old) && pluginCount === 0;
@@ -49,12 +55,17 @@ function NeedsYouScreenContent(): ReactElement {
         <View style={empty ? styles.emptyNotice : null}>
           <ChatListNotice empty={empty} />
         </View>
-        {chats.map((chat) => (
+        {chats.slice(0, shown).map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} />
         ))}
-        {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}
-        <PluginNeedsYouItems />
-        <HeldQuestionLines />
+        {/* What comes after the chats waits for the last of them, or it would jump down. */}
+        {shown === chats.length ? (
+          <>
+            {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}
+            <PluginNeedsYouItems />
+            <HeldQuestionLines />
+          </>
+        ) : null}
       </ScrollView>
       {total > 0 ? (
         <NeedsYouFooter chats={chats} answerFor={answerFor} total={total} answered={answered} />
