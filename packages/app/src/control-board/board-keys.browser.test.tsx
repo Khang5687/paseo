@@ -8,6 +8,7 @@ import {
   integer,
   oneof,
   record,
+  shuffledSubarray,
   tuple,
   type Arbitrary,
 } from "fast-check";
@@ -92,7 +93,7 @@ function find(testId: string): Promise<HTMLElement> {
 const keys = () =>
   [
     ...document.querySelectorAll<HTMLElement>("[data-testid='board-screen'] [role='button']"),
-  ].filter((key) => key.checkVisibility());
+  ].filter((key) => key.checkVisibility({ opacityProperty: true }));
 
 const isLive = (key: HTMLElement) => key.getAttribute("aria-disabled") !== "true";
 
@@ -197,44 +198,46 @@ it(
   LIMIT,
 );
 
-async function checkLitLetters(
-  name: DotColorName,
-  scheme: "light" | "dark",
-  title: string,
-): Promise<void> {
+type AskingColor = readonly [name: DotColorName, scheme: "light" | "dark"];
+
+const ASKING_COLORS = DOT_COLOR_NAMES.flatMap((name): AskingColor[] => [
+  [name, "light"],
+  [name, "dark"],
+]);
+
+async function checkLitLetters(colors: AskingColor[], title: string): Promise<void> {
   clearBoard();
   await board.resize({ width: 390, height: 844 });
-  await board.setAskingColor(name, scheme);
-  showChats([asking("asks-0", title)]);
-  const words = wordsOf(await find("board-question-Q1-pick"));
-  expect(words).not.toHaveLength(0);
-  const color = DOT_COLOR_SWATCHES[name][scheme];
-  const lit = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)).join(", ");
-  for (const part of words) {
-    expect(backOf(part)).toBe(`rgb(${lit})`);
-    expect(contrast(part)).toBeGreaterThanOrEqual(4.5);
+  for (const [name, scheme] of colors) {
+    await board.setAskingColor(name, scheme);
+    showChats([asking("asks-0", title)]);
+    const words = wordsOf(await find("board-question-Q1-pick"));
+    expect(words).not.toHaveLength(0);
+    const color = DOT_COLOR_SWATCHES[name][scheme];
+    const lit = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)).join(", ");
+    for (const part of words) {
+      expect(backOf(part)).toBe(`rgb(${lit})`);
+      expect(contrast(part), `${name}, ${scheme}`).toBeGreaterThanOrEqual(4.5);
+    }
   }
 }
 
 it(
   "rule: the letters on a lit key read on every colour he can give what asks him",
   async () => {
-    await assertProperty(
-      asyncProperty(
-        constantFrom(...DOT_COLOR_NAMES),
-        constantFrom<"light" | "dark">("light", "dark"),
-        anyWords(),
-        checkLitLetters,
-      ),
-      RUNS,
-    );
+    // Several colours a run, so any seed comes by all of them.
+    const colors = shuffledSubarray(ASKING_COLORS, { minLength: 4, maxLength: 6 });
+    await assertProperty(asyncProperty(colors, anyWords(), checkLitLetters), {
+      ...RUNS,
+      numRuns: 12,
+    });
     await board.setAskingColor("purple", "light");
   },
   LIMIT,
 );
 
 it("darkens the letters on a pink key", async () => {
-  await checkLitLetters("pink", "light", "Lock screen");
+  await checkLitLetters([["pink", "light"]], "Lock screen");
   await board.setAskingColor("purple", "light");
 });
 

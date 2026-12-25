@@ -245,9 +245,13 @@ it("rule: Set always does something: it finishes his words, or shows him where t
 
 /** How high the words are in the box's font and width when nothing cuts them. */
 function heightOnPaper(box: HTMLElement, words: string): number {
-  const { font, lineHeight, letterSpacing, paddingLeft, paddingRight } = getComputedStyle(box);
+  const look = getComputedStyle(box);
+  const { font, lineHeight, letterSpacing } = look;
   const paper = document.createElement("div");
-  const width = box.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+  // To the fraction of a pixel: rounded, a line that just fits breaks on one of the two only.
+  const width = [look.paddingLeft, look.paddingRight, look.borderLeftWidth, look.borderRightWidth]
+    .map(Number.parseFloat)
+    .reduce((left, side) => left - side, box.getBoundingClientRect().width);
   Object.assign(paper.style, { font, lineHeight, letterSpacing, width: `${width}px` });
   Object.assign(paper.style, { whiteSpace: "pre-wrap", overflowWrap: "break-word" });
   paper.textContent = words;
