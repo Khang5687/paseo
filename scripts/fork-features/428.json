@@ -1,0 +1,22 @@
+{
+  "pr": 428,
+  "title": "test: old provider bugs as rules that random input cannot break",
+  "tests": [
+    "packages/app/src/components/question-form-card-core.test.ts",
+    "packages/app/src/components/tree-rail-toggle.browser.test.tsx",
+    "packages/app/src/hooks/use-agent-autocomplete.test.tsx",
+    "packages/app/src/utils/agent-command-autocomplete.test.ts",
+    "packages/server/src/server/agent/agent-loading.test.ts",
+    "packages/server/src/server/agent/agent-manager.test.ts",
+    "packages/server/src/server/agent/providers/claude/agent.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.history-purpose.test.ts",
+    "packages/server/src/server/agent/providers/omp/agent.rules.test.ts",
+    "packages/server/src/server/agent/providers/omp/ask.test.ts",
+    "packages/server/src/server/agent/providers/omp/cli-runtime.test.ts",
+    "packages/server/src/server/agent/providers/omp/commands.test.ts",
+    "packages/server/src/server/agent/providers/omp/event-mapper.test.ts",
+    "packages/server/src/server/agent/providers/omp/history-mapper.test.ts",
+    "packages/server/src/server/agent/providers/omp/protocol-session.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/offline-files-settings.spec.ts"]
+}
