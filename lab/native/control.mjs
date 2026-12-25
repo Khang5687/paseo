@@ -490,8 +490,16 @@ async function session(variant, count) {
   shell(`pm uninstall ${APP} || true`);
   const installStart = performance.now();
   adb("install", "-g", `/tmp/apk/${variant}.apk`);
-  if (process.env.LABEL.includes("ahead"))
-    compiledState(variant, APP, performance.now() - installStart);
+  if (process.env.LABEL.includes("ahead")) {
+    const installed = performance.now() - installStart;
+    console.log(shell(`getprop | grep -i -E "dexopt|dex2oat|usejit"; dumpsys package ${APP} | grep -i -E "flags=|debuggable" || true`));
+    // This emulator compiles nothing at an install. A phone does, for this reason and with this answer.
+    const start = performance.now();
+    console.log(shell(`cmd package compile -r install -f ${APP} 2>&1 || true`));
+    console.log(variant, "the phone's own work at an install took", Math.round(performance.now() - start));
+    compiledState(variant, APP, installed);
+    console.log(shell("du -ak /data/dalvik-cache/x86_64 2>/dev/null | grep -i paseo || true"));
+  }
   shell(`pm clear ${APP}`);
   shell(`pm grant ${APP} android.permission.POST_NOTIFICATIONS || true`);
   await launch();
