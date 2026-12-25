@@ -2,6 +2,8 @@
   "pr": 559,
   "title": "feat(app): find in a chat shows the newest match at once, one tap from the title",
   "tests": [
+    "packages/app/src/agent-stream/chat-find/host-operations.test.ts",
+    "packages/app/src/agent-stream/chat-find/look-ahead.test.ts",
     "packages/app/src/agent-stream/chat-find/model.property.test.ts",
     "packages/app/src/agent-stream/chat-find/model.test.ts",
     "packages/app/src/agent-stream/chat-find/native.test.tsx",
@@ -9,6 +11,8 @@
     "packages/app/src/agent-stream/chat-find/reach.test.tsx",
     "packages/app/src/agent-stream/chat-find/shortcut.test.tsx",
     "packages/app/src/agent-stream/chat-find/viewport.browser.test.ts",
+    "packages/app/src/agent-stream/match-placement.test.ts",
+    "packages/app/src/agent-stream/strategy-native.browser.test.tsx",
     "packages/app/src/components/markdown/find-mark.browser.test.tsx",
     "packages/app/src/constants/presentation.test.ts",
     "packages/app/src/control-board/chat-side-view.browser.test.tsx",
