@@ -270,6 +270,11 @@ it("lands on the words far down a long message", async () => {
   phone.leave();
 });
 
+it("never looks for words below their message, also in a link's long address", () => {
+  const text = `${"short\n\n".repeat(30)}[here](https://example.com/${"a".repeat(600)}/desk)`;
+  expect(matchDepth(text, { text: "desk", anyAccent: true })).toBe(1);
+});
+
 it("counts what the styles draw higher or lower than a line of text", () => {
   // On a phone: 22 points a line, 39 a table row, 12 between blocks, 12 above and below code.
   const table = ["| a | b |", "|---|---|", ...Array.from({ length: 9 }, () => "| 1 | 2 |")];

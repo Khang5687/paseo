@@ -52,7 +52,9 @@ export function matchDepth(text: string, terms: ChatFindTerms): number {
   const pattern = findPattern(terms.text, terms);
   const at = pattern ? text.search(pattern) : -1;
   if (at < 0) return 0;
-  return Math.max(0, countLines(text.slice(0, at)) - 0.5) / Math.max(1, countLines(text));
+  // A link cut in half by the match counts its address, which the whole text leaves out.
+  const above = Math.max(0, countLines(text.slice(0, at)) - 0.5);
+  return Math.min(1, above / Math.max(1, countLines(text)));
 }
 
 /**
