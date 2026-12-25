@@ -171,7 +171,9 @@ import {
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
+import type { DraftInput } from "@/stores/draft-store";
 import { useIsInputLive } from "./input/use-input-live";
+import { useSendTapGuard } from "./input/use-send-tap-guard";
 import type { MessageInputKeyboardActionKind } from "./input/state";
 import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
@@ -640,6 +642,10 @@ interface ComposerProps {
   blurOnSubmit?: boolean;
   textSource: ComposerTextSource;
   onChangeText: (text: string) => void;
+  /** Sets the text for something other than typing; an input that is off screen shows it later. */
+  onReplaceText: (text: string) => void;
+  /** Puts words back in the box above what it holds. A box whose sends keep the draft needs none. */
+  onReturnDraft?: (draft: DraftInput) => void;
   textReplacement: TextReplacement;
   attachments: UserComposerAttachment[];
   attachmentScopeKeys?: readonly string[];
@@ -978,6 +984,8 @@ function ComposerContentImpl({
   blurOnSubmit = false,
   textSource,
   onChangeText,
+  onReplaceText,
+  onReturnDraft,
   textReplacement,
   attachments,
   attachmentScopeKeys = EMPTY_ATTACHMENT_SCOPE_KEYS,
@@ -1270,22 +1278,30 @@ function ComposerContentImpl({
         input.replaceText(text, selection, options);
         return;
       }
-      onChangeText(text);
+      onReplaceText(text);
     },
-    [boundInput, onChangeText],
+    [boundInput, onReplaceText],
+  );
+
+  const returnToDraft = useCallback(
+    (returned: DraftInput & { spoken?: boolean }) => {
+      onReturnDraft?.({ text: returned.text, attachments: returned.attachments });
+      if (returned.spoken && returned.text) boundInput()?.markSpoken();
+    },
+    [boundInput, onReturnDraft],
   );
 
   const insertUserInput = useCallback(
     (text: string) => {
       const input = boundInput();
       if (!input) {
-        onChangeText(textSource.getSnapshot() + text);
+        onReplaceText(textSource.getSnapshot() + text);
         return;
       }
       const inserted = insertAtSelection(input.getInputSnapshot(), text);
       input.replaceText(inserted.text, inserted.selection);
     },
-    [boundInput, onChangeText, textSource],
+    [boundInput, onReplaceText, textSource],
   );
   const isInputLive = useIsInputLive(messageInputRef);
   const isPanelActive = useRetainedPanelActive();
@@ -1799,6 +1815,15 @@ function ComposerContentImpl({
     [client, sendPhotosInBackground, serverId, supportsForgeSearch, t],
   );
 
+  // The error line shows only in the chat it belongs to, and he may be reading another one by now.
+  const reportFailureOffScreen = useCallback(() => {
+    if (!isAgentChat || (boundInput() !== null && isInputLive())) return;
+    const chat =
+      useSessionStore.getState().sessions[serverId]?.agents?.get(agentId)?.title ??
+      t("composer.sendInBackground.untitledChat");
+    toastErrorRef.current(t("composer.errors.sendFailedInOtherChat", { chat }));
+  }, [agentId, boundInput, isAgentChat, isInputLive, serverId, t]);
+
   const sendMessageWithContent = useCallback(
     async (
       outgoingMessage: string,
@@ -1843,17 +1868,21 @@ function ComposerContentImpl({
         },
         clearDraft,
         getDraftRevision,
-        setUserInput: (text) => {
-          replaceUserInput(text);
-          // A failed send hands the words back; sending them again still says they were spoken.
-          if (spoken && text) boundInput()?.markSpoken();
+        clearInput: () => {
+          replaceUserInput("");
+          setSelectedAttachments([]);
         },
-        setAttachments: (nextAttachments) => {
-          setSelectedAttachments(composerWorkspaceAttachment.userAttachmentsOnly(nextAttachments));
-        },
+        // Sending the words again still says they were spoken.
+        returnToInput: (returned) =>
+          returnToDraft({
+            text: returned.message,
+            attachments: composerWorkspaceAttachment.userAttachmentsOnly(returned.attachments),
+            spoken,
+          }),
         setSendError: (message) => {
           retryableSendErrorRef.current = message;
           setSendError(message);
+          if (message !== null) reportFailureOffScreen();
         },
         setIsProcessing,
         onSubmitError: (error) => {
@@ -1888,7 +1917,8 @@ function ComposerContentImpl({
       supportsQueue,
       setSelectedAttachments,
       replaceUserInput,
-      boundInput,
+      returnToDraft,
+      reportFailureOffScreen,
       setIsProcessing,
       serverId,
       setSendError,
@@ -2180,24 +2210,15 @@ function ComposerContentImpl({
 
   const handleRestoreQueuedMessage = useCallback(
     (message: RestoredQueuedMessage) => {
-      replaceUserInput(message.text);
-      if (message.spoken) boundInput()?.markSpoken();
-      setSelectedAttachments(message.attachments);
+      // He may have words of his own in the box. They stay, under the ones he edits.
+      returnToDraft(message);
       if (message.providerSwitch) {
         useStagedProviderSwitchStore.getState().stage(serverId, agentId, message.providerSwitch);
       }
       setIsEditingQueuedMessage(true);
       focusInput();
     },
-    [
-      agentId,
-      boundInput,
-      focusInput,
-      replaceUserInput,
-      serverId,
-      setIsEditingQueuedMessage,
-      setSelectedAttachments,
-    ],
+    [agentId, focusInput, returnToDraft, serverId, setIsEditingQueuedMessage],
   );
   const handleQueuedMessageAlreadySending = useCallback(() => {
     toastErrorRef.current(t("composer.queue.alreadySending"));
@@ -2261,12 +2282,23 @@ function ComposerContentImpl({
     [voiceButtonDisabled],
   );
 
+  const sendTapGuard = useSendTapGuard();
+  // The buttons only: Escape and the other keys stop at once.
+  const handleStopPress = useMemo(
+    () => sendTapGuard.guardPress(handleCancelAgent),
+    [handleCancelAgent, sendTapGuard],
+  );
+  const handleVoiceModePress = useMemo(
+    () => sendTapGuard.guardPress(handleToggleRealtimeVoice),
+    [handleToggleRealtimeVoice, sendTapGuard],
+  );
+
   const activeActionContent = useMemo(
     () => (
       <ComposerCancelButton
         discGlyphSize={discGlyphSize}
         cancelButtonStyle={cancelButtonStyle}
-        handleCancelAgent={handleCancelAgent}
+        handleCancelAgent={handleStopPress}
         isConnected={isConnected}
         isCancellingAgent={isCancellingAgent}
         agentInterruptKeys={agentInterruptKeys}
@@ -2277,7 +2309,7 @@ function ComposerContentImpl({
       agentInterruptKeys,
       discGlyphSize,
       cancelButtonStyle,
-      handleCancelAgent,
+      handleStopPress,
       isCancellingAgent,
       isConnected,
       t,
@@ -2295,7 +2327,7 @@ function ComposerContentImpl({
         <View style={styles.rightControls}>
           <ComposerVoiceModeButton
             glyph={toolbarGlyph}
-            handleToggleRealtimeVoice={handleToggleRealtimeVoice}
+            handleToggleRealtimeVoice={handleVoiceModePress}
             disabled={voiceButtonDisabled}
             isVoiceSwitching={isVoiceSwitching}
             realtimeVoiceButtonStyle={realtimeVoiceButtonStyle}
@@ -2306,7 +2338,7 @@ function ComposerContentImpl({
       ) : null,
     [
       toolbarGlyph,
-      handleToggleRealtimeVoice,
+      handleVoiceModePress,
       hasAgent,
       isVoiceModeForAgent,
       isVoiceSwitching,
@@ -2689,31 +2721,26 @@ function ComposerContentImpl({
 
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
-  const submitLoadingPressHandler = isAgentRunning ? handleCancelAgent : undefined;
+  const submitLoadingPressHandler = isAgentRunning ? handleStopPress : undefined;
   const restoreFailedOutboxEntry = useCallback(
     (entry: OutboxEntry) => {
-      replaceUserInput(entry.text);
-      if (entry.spoken) boundInput()?.markSpoken();
-      setSelectedAttachments(entry.attachments);
+      returnToDraft(entry);
       retryableSendErrorRef.current = entry.failure;
       setSendError(entry.failure);
     },
-    [boundInput, replaceUserInput, setSelectedAttachments, setSendError],
+    [returnToDraft, setSendError],
   );
   const sendingPhotos = useChatOutbox({
     serverId,
     agentId,
-    canRestore:
-      isAgentChat && !isProcessing && attachments.length === 0 && !textSource.getSnapshot().trim(),
+    canRestore: isAgentChat && !isProcessing,
     restore: restoreFailedOutboxEntry,
   });
   const sendingPhotosText = sendingPhotos
     ? t("composer.sendingPhotos", { count: sendingPhotos.total, current: sendingPhotos.current })
     : null;
-  const handleRetrySend = useCallback(() => {
-    setSendError(null);
-    messageInputRef.current?.runKeyboardAction("send");
-  }, [setSendError]);
+  // The error stays until the send starts, which clears it.
+  const handleRetrySend = useCallback(() => messageInputRef.current?.submit(), []);
   // The message and its buttons come from one source. A command error is shown first; dismissing
   // it reveals any failed startup settings with their Retry and Dismiss.
   const commandError = useMemo<ComposerError | null>(
@@ -2877,6 +2904,7 @@ function ComposerContentImpl({
         sendShortcut={appSettings.sendShortcut}
         onQueue={supportsQueue ? handleQueue : undefined}
         onSubmitLoadingPress={submitLoadingPressHandler}
+        sendTapGuard={sendTapGuard}
         onKeyPress={handleCommandKeyPress}
         onSelectionChange={handleSelectionChange}
         onFocusChange={handleFocusChange}

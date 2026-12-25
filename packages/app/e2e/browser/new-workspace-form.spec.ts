@@ -399,6 +399,23 @@ test.describe("New workspace form", () => {
         await expectNewWorkspaceDraft(page, DRAFT);
       });
 
+      await test.step("the words wait under the project picked for them, over a reload too", async () => {
+        await openNewWorkspaceComposer(page, projectB);
+        await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
+        await expectNewWorkspaceDraft(page, DRAFT);
+        await selectNewWorkspaceProject(page, projectC);
+        await page.reload();
+        await expectNewWorkspaceProjectSelected(page, projectC.projectDisplayName);
+        await expectNewWorkspaceDraft(page, DRAFT);
+        // B's own button opens B's form again, although the form on screen was opened for B.
+        await openNewWorkspaceComposer(page, projectB);
+        await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
+        await expectNewWorkspaceDraft(page, "");
+        await openNewWorkspaceComposer(page, projectC);
+        await expectNewWorkspaceDraft(page, DRAFT);
+        await selectNewWorkspaceProject(page, projectA);
+      });
+
       await test.step("each project's own button keeps a separate draft", async () => {
         await openNewWorkspaceComposer(page, projectA);
         await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);

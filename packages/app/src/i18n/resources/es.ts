@@ -408,6 +408,8 @@ export const es: TranslationResources = {
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       attachmentsTooLarge:
         "Los adjuntos ocupan {{size}} MB y el límite es {{limit}} MB; quita algunos.",
+      sendFailedInOtherChat:
+        "No se pudo enviar a {{chat}}. Tus palabras vuelven a estar en su cuadro de mensaje.",
     },
     providerSwitch: {
       switchingNextMessage: "Cambiando a {{provider}} en el próximo mensaje",

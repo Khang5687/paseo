@@ -401,6 +401,7 @@ export const en = {
       pasteImageFailed: "Failed to paste image",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       attachmentsTooLarge: "Attachments are {{size}} MB, limit is {{limit}} MB; remove some.",
+      sendFailedInOtherChat: "Sending to {{chat}} failed. Your words are back in its message box.",
     },
     providerSwitch: {
       switchingNextMessage: "Switching to {{provider}} on next message",

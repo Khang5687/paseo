@@ -408,6 +408,8 @@ export const ja: TranslationResources = {
       fileTooLarge: "{{fileName}}が大きすぎます（最大{{size}}）",
       attachmentsTooLarge:
         "添付ファイルは{{size}} MBで、上限は{{limit}} MBです。いくつか削除してください。",
+      sendFailedInOtherChat:
+        "{{chat}} への送信に失敗しました。文章はそのチャットの入力欄に戻してあります。",
     },
     providerSwitch: {
       switchingNextMessage: "次のメッセージで {{provider}} に切り替えます",

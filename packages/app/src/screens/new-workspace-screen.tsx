@@ -59,7 +59,7 @@ import {
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
 import { useWorkspace } from "@/stores/session-store-hooks";
-import { buildNewWorkspaceDraftKey, generateDraftId } from "@/stores/draft-keys";
+import { generateDraftId } from "@/stores/draft-keys";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { isActiveCreateFlowForDraft, useCreateFlowStore } from "@/stores/create-flow-store";
 import {
@@ -75,6 +75,7 @@ import { useVoiceOptional } from "@/contexts/voice-context";
 import { startVoiceInNewChat } from "@/voice/voice-started-chats";
 import {
   getHostProjectId,
+  getHostProjectSourceDirectory,
   getWorktreeSupportForHostProject,
   hostProjectFromRoute,
   hostProjectFromWorkspace,
@@ -122,6 +123,7 @@ import {
   type SetupInputs,
   type SetupPlacement,
 } from "./new-workspace/setup-model";
+import type { PickedProject } from "./new-workspace/picked-project";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
 import {
@@ -198,6 +200,12 @@ interface NewWorkspaceScreenProps {
   draftId?: string;
   /** Start with no project, when the host supports it. */
   noProject?: boolean;
+  /** The project picked in this form before it was mounted again. */
+  pickedProject: PickedProject | null;
+  /** The draft of the project the form shows. */
+  draftKey: string;
+  /** The form is for `project` from now on. */
+  onPickProject: (project: PickedProject) => void;
 }
 
 // A terminal launch sends argv, not a message: there is nothing to attach and
@@ -836,7 +844,7 @@ function useNewWorkspaceInitialContext({
   sourceDirectory: sourceDirectoryProp,
   projectId,
   displayName: displayNameProp,
-}: NewWorkspaceScreenProps): NewWorkspaceInitialContextState {
+}: PickedProject): NewWorkspaceInitialContextState {
   const allHosts = useHosts();
   const allServerIds = useMemo(() => allHosts.map((h) => h.serverId), [allHosts]);
   const projects = useHostProjects(allServerIds);
@@ -910,13 +918,30 @@ function useNewWorkspaceInitialContext({
 }
 
 export function NewWorkspaceScreen({
-  serverId,
-  sourceDirectory: sourceDirectoryProp,
-  projectId,
-  displayName: displayNameProp,
+  serverId: routeServerId,
+  sourceDirectory: routeSourceDirectory,
+  projectId: routeProjectId,
+  displayName: routeDisplayName,
+  noProject: routeNoProject,
   draftId,
-  noProject: routeNoProject = false,
+  pickedProject,
+  draftKey,
+  onPickProject,
 }: NewWorkspaceScreenProps) {
+  // A form that is mounted again opens for the project picked in it. While it stays mounted its
+  // own state holds later picks. The route keys the screen by everything else in its address.
+  const [openedFor] = useState<PickedProject>(
+    () =>
+      pickedProject ?? {
+        serverId: routeServerId,
+        sourceDirectory: routeSourceDirectory,
+        projectId: routeProjectId,
+        displayName: routeDisplayName,
+        noProject: routeNoProject,
+      },
+  );
+  // The message box is the same one whichever project's draft it shows.
+  const [composerId] = useState(draftKey);
   const queryClient = useQueryClient();
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
@@ -940,12 +965,7 @@ export function NewWorkspaceScreen({
     routeProject,
     routeProjectContextViewKey,
     lastActiveProject,
-  } = useNewWorkspaceInitialContext({
-    serverId,
-    sourceDirectory: sourceDirectoryProp,
-    projectId,
-    displayName: displayNameProp,
-  });
+  } = useNewWorkspaceInitialContext(openedFor);
   // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
   const supportsWorkspaceMultiplicity = useHostFeature(selectedServerId, "workspaceMultiplicity");
   const supportsForgeSearch = useHostFeature(selectedServerId, "forgeSearch");
@@ -980,12 +1000,6 @@ export function NewWorkspaceScreen({
   const projectPickerAnchorRef = useRef<View>(null);
   const isolationPickerAnchorRef = useRef<View>(null);
   const hostPickerAnchorRef = useRef<View | null>(null);
-  const draftKey = buildNewWorkspaceDraftKey({
-    draftId,
-    serverId,
-    sourceDirectory: sourceDirectoryProp,
-    projectId,
-  });
   const isDraftHandoffActive = useIsNewWorkspaceDraftHandoffActive({ draftId, selectedServerId });
   const isSubmissionInFlight = useIsSlotSubmissionInFlight(
     buildSubmissionSlot({
@@ -1074,7 +1088,7 @@ export function NewWorkspaceScreen({
     allowAllProjects: supportsWorkspaceMultiplicity,
     noProject: {
       supported: supportsNoProject,
-      requested: routeNoProject,
+      requested: openedFor.noProject ?? false,
       projectsLoaded: hostProjectsLoaded,
       label: t("newWorkspace.fields.noProject"),
     },
@@ -1103,6 +1117,13 @@ export function NewWorkspaceScreen({
     }),
   });
   const composerState = chatDraft.composerState;
+  // An upload that ends after another project was picked reaches the draft the form shows now.
+  const setShownAttachmentsRef = useRef(chatDraft.setAttachments);
+  setShownAttachmentsRef.current = chatDraft.setAttachments;
+  const setDraftAttachments = useCallback<typeof chatDraft.setAttachments>(
+    (updater) => setShownAttachmentsRef.current(updater),
+    [],
+  );
   const supportsWorktreeList = useHostFeature(selectedServerId, "checkoutWorktreeList");
   const projectWorktrees = useProjectWorktrees({
     client,
@@ -1119,7 +1140,7 @@ export function NewWorkspaceScreen({
     pendingAction,
     isDraftHandoffActive,
     updatePreferences: updateFormPreferences,
-    setAttachments: chatDraft.setAttachments,
+    setAttachments: setDraftAttachments,
   });
   const dispatchPickerSelection = setup.dispatchPicker;
   const setupState = useNewWorkspaceSetupState(setup);
@@ -1261,11 +1282,31 @@ export function NewWorkspaceScreen({
       // selectProjectOption enforces selectability (worktree-only when
       // multiplicity is off, any project when it's on); don't re-gate here on
       // canCreateWorktree or non-git projects become unselectable.
-      selectProjectOption(id);
+      const project = selectProjectOption(id);
       setProjectPickerOpen(false);
       clearPickerSelectionForTargetChange(selectedProjectOptionId, id);
+      // A forked draft is its own, whatever project it starts in.
+      if (project === undefined || draftId) return;
+      onPickProject({
+        serverId: selectedServerId,
+        ...(project
+          ? {
+              sourceDirectory:
+                getHostProjectSourceDirectory(project, selectedServerId) ?? undefined,
+              projectId: getHostProjectId(project, selectedServerId) ?? undefined,
+              displayName: project.projectName,
+            }
+          : { noProject: true }),
+      });
     },
-    [clearPickerSelectionForTargetChange, selectProjectOption, selectedProjectOptionId],
+    [
+      clearPickerSelectionForTargetChange,
+      draftId,
+      onPickProject,
+      selectProjectOption,
+      selectedProjectOptionId,
+      selectedServerId,
+    ],
   );
 
   const handleSelectWorkspaceHost = useCallback(
@@ -1278,8 +1319,8 @@ export function NewWorkspaceScreen({
 
   const handleAddProject = useCallback(() => {
     setProjectPickerOpen(false);
-    openAddProjectPicker(selectedServerId);
-  }, [openAddProjectPicker, selectedServerId]);
+    openAddProjectPicker(selectedServerId, { draftKey });
+  }, [draftKey, openAddProjectPicker, selectedServerId]);
 
   const handleAddHost = useAddHost();
 
@@ -1744,7 +1785,7 @@ export function NewWorkspaceScreen({
       readOnly={!terminalTakesPrompt}
       placeholder={terminalPlaceholder}
       submitLabel={terminalSubmitLabel}
-      agentId={draftKey}
+      agentId={composerId}
       serverId={selectedServerId}
       isPaneFocused={isScreenFocused}
       onSubmitMessage={handleSubmitTerminalLaunch}
@@ -1756,6 +1797,7 @@ export function NewWorkspaceScreen({
       blurOnSubmit={true}
       textSource={terminalTextSource}
       onChangeText={setTerminalPromptText}
+      onReplaceText={setTerminalPromptText}
       textReplacement={terminalTextReplacement}
       attachments={NO_TERMINAL_ATTACHMENTS}
       onChangeAttachments={noopChangeAttachments}
@@ -1771,7 +1813,7 @@ export function NewWorkspaceScreen({
     <Composer
       key="chat"
       editingSession={composerEditing.chat}
-      agentId={draftKey}
+      agentId={composerId}
       serverId={selectedServerId}
       isPaneFocused={isScreenFocused}
       onSubmitMessage={handleSubmitNewWorkspace}
@@ -1786,10 +1828,11 @@ export function NewWorkspaceScreen({
       blurOnSubmit={true}
       textSource={chatDraft.textSource}
       onChangeText={chatDraft.editText}
+      onReplaceText={chatDraft.replaceText}
       textReplacement={chatDraft.textReplacement}
       attachments={chatDraft.attachments}
       attachmentScopeKeys={visibleDraftContextScopeKeys}
-      onChangeAttachments={chatDraft.setAttachments}
+      onChangeAttachments={setDraftAttachments}
       onForgeChangeRequestDetected={handleForgeChangeRequestDetected}
       onForgeChangeRequestAutoAttach={handleForgeChangeRequestAutoAttach}
       cwd={workingDirectory ?? ""}

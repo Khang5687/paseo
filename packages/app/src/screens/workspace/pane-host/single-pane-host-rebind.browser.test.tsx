@@ -2,16 +2,26 @@ import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalHost, PortalProvider } from "@gorhom/portal";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { MutableDaemonConfigSchema } from "@getpaseo/protocol/messages";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  nat,
+  option,
+} from "fast-check";
 import React, { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { afterEach, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import type { AgentQueueModel } from "@/agent-queue";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { agentComposer } from "@/composer/agent-composer";
 import { useDraftStore } from "@/stores/draft-store";
@@ -49,6 +59,21 @@ import { SinglePaneHost } from "./single-pane-host";
 // layout, so the host is mounted here the way a phone's workspace body mounts it.
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
+// The messages the host holds, for a test that gives it some.
+const heldQueue = vi.hoisted(() => ({
+  current: null as Pick<AgentQueueModel, "getSnapshot" | "withdraw"> | null,
+}));
+vi.mock("@/agent-queue", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/agent-queue")>();
+  const useAgentQueue: typeof real.useAgentQueue = (serverId, agentId) => {
+    const host = real.useAgentQueue(serverId, agentId);
+    if (!heldQueue.current) return host;
+    const model = heldQueue.current as AgentQueueModel;
+    return { model, queue: model.getSnapshot() };
+  };
+  return { ...real, useAgentQueue };
+});
 ensurePanelsRegistered();
 
 const SERVER_ID = "srv-rebind";
@@ -956,4 +981,207 @@ describe("a pane host that takes the next workspace in place", () => {
     await show({ in: A, tabs: [draft], activeTabId: draft.tabId });
     await expect.poll(composerText).toBe("a new agent");
   });
+});
+
+function toolbarButton(name: string): HTMLElement {
+  const button = composer().querySelector<HTMLElement>(`[aria-label="${name}"]`);
+  if (!button) throw new Error(`The composer has no "${name}" button`);
+  return button;
+}
+
+/** What a finger at the middle of `spot` presses now. */
+async function pressAt(spot: DOMRect) {
+  const target = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
+  await act(async () => (target as HTMLElement).click());
+}
+
+/** Puts words in the box the way a plugin command or a recalled message does. */
+async function setComposerText(text: string) {
+  await act(async () => agentComposer(SERVER_ID, A.agentId).setPrompt(text));
+  expect(composerText()).toBe(text);
+}
+
+/** A host that keeps every message until the test says what became of it. */
+function heldSends() {
+  const waiting: { text: string; answer: ReturnType<typeof createDeferred> }[] = [];
+  const sendAgentMessage: DaemonClient["sendAgentMessage"] = (_agentId, text) => {
+    const answer = createDeferred();
+    waiting.push({ text, answer });
+    return answer.promise as ReturnType<DaemonClient["sendAgentMessage"]>;
+  };
+  async function next() {
+    await expect.poll(() => waiting.length).toBeGreaterThan(0);
+    return waiting.shift()!;
+  }
+  return {
+    sendAgentMessage,
+    waiting,
+    async lose() {
+      const { text, answer } = await next();
+      await act(async () => answer.reject(new Error("The host is offline")));
+      return text;
+    },
+    async take() {
+      const { text, answer } = await next();
+      await act(async () => answer.resolve());
+      return text;
+    },
+  };
+}
+
+function queuedMessage(text: string): PaseoAgentQueueItem {
+  return {
+    id: "queued-1",
+    seq: 1,
+    enqueuedAt: "2026-12-01T00:00:00.000Z",
+    text,
+    sender: { kind: "user" },
+    held: false,
+    state: "queued",
+  };
+}
+
+const typedWords = array(constantFrom("fix", "xin", "chào", "😀", "why?", "x".repeat(60)), {
+  minLength: 1,
+  maxLength: 6,
+}).map((words) => words.join(" "));
+
+test("rule: Retry sends the words that were not sent, however often they failed", async () => {
+  const sends = heldSends();
+  await connect({ sendAgentMessage: sends.sendAgentMessage });
+  await switchTo(A);
+  await assertProperty(
+    asyncProperty(typedWords, nat(2), async (words, failures) => {
+      await setComposerText(words);
+      await act(async () => toolbarButton("Send message").click());
+      for (let failure = 0; failure <= failures; failure += 1) {
+        expect(await sends.lose()).toBe(words);
+        await expect.poll(() => onScreen("composer-retry-send")).toBe(true);
+        expect(composerText()).toBe(words);
+        await act(async () => visible("composer-retry-send").click());
+      }
+      await expect.poll(() => sends.waiting.length).toBe(1);
+      expect(onScreen("composer-error")).toBe(false);
+      expect(composerText()).toBe("");
+      expect(await sends.take()).toBe(words);
+      expect(composerText()).toBe("");
+    }),
+    { numRuns: 25 },
+  );
+});
+
+test("rule: words that were not sent are back in their chat, with the ones typed since", async () => {
+  const sends = heldSends();
+  await connect({ sendAgentMessage: sends.sendAgentMessage });
+  const other = testWorkspace(`other-${A.agentId}`);
+  seedAgent(other, { workspaceId: A.workspace.workspaceId });
+  const tabs = [agentTab(A), agentTab(other)];
+  const read = {
+    "his chat": () => show({ in: A, tabs, activeTabId: tabs[0]!.tabId }),
+    "another tab": () => show({ in: A, tabs, activeTabId: tabs[1]!.tabId }),
+    "another workspace": () => showAgent(B),
+  };
+  await assertProperty(
+    asyncProperty(
+      typedWords,
+      option(typedWords, { nil: "" }),
+      constantFrom("his chat", "another tab", "another workspace"),
+      async (words, typedSince, place) => {
+        await read["his chat"]();
+        await setComposerText(words);
+        await act(async () => toolbarButton("Send message").click());
+        await setComposerText(typedSince);
+        await read[place]();
+        await sends.lose();
+        await read["his chat"]();
+
+        const all = typedSince ? `${words}\n\n${typedSince}` : words;
+        const saved = useDraftStore
+          .getState()
+          .getDraftInput(buildDraftStoreKey({ serverId: SERVER_ID, agentId: A.agentId }));
+        expect(saved?.text).toBe(all);
+        expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
+      },
+    ),
+    { numRuns: 25 },
+  );
+});
+
+test("says which chat a failed message was for when another chat is on screen", async () => {
+  const sends = heldSends();
+  await connect({ sendAgentMessage: sends.sendAgentMessage });
+  await switchTo(A);
+  await setComposerText("the build is red");
+  await act(async () => toolbarButton("Send message").click());
+  await switchTo(B);
+  await sends.lose();
+  await expect
+    .element(page.getByText(`Sending to ${A.agentId} failed.`, { exact: false }))
+    .toBeVisible();
+});
+
+test("rule: a second tap where Send was does not stop the chat, and a later tap does", async () => {
+  let stops = 0;
+  await connect({
+    sendAgentMessage: (async () => {}) as unknown as DaemonClient["sendAgentMessage"],
+    cancelAgent: (async () => {
+      stops += 1;
+    }) as unknown as DaemonClient["cancelAgent"],
+  });
+  seedAgent(A, { status: "running" });
+  await switchTo(A);
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  onTestFinished(() => clock.mockRestore());
+  await assertProperty(
+    asyncProperty(typedWords, array(nat(250), { maxLength: 2 }), async (words, gaps) => {
+      stops = 0;
+      await setComposerText(words);
+      const send = toolbarButton("Send and steer");
+      const spot = send.getBoundingClientRect();
+      await act(async () => send.click());
+      expect(composerText()).toBe("");
+      expect(toolbarButton("Stop agent").getBoundingClientRect().x).toBeCloseTo(spot.x, 0);
+      for (const gap of gaps) {
+        now += gap;
+        await pressAt(spot);
+      }
+      expect(stops).toBe(0);
+      now += 600;
+      await pressAt(spot);
+      expect(stops).toBe(1);
+      await expect.poll(() => composer().querySelector('[aria-label="Stop agent"]')).not.toBeNull();
+    }),
+    { numRuns: 25 },
+  );
+});
+
+test("rule: taking a queued message back to edit keeps the words he was typing", async () => {
+  await connect();
+  let queued = "";
+  heldQueue.current = {
+    getSnapshot: () => ({
+      status: "ready",
+      held: false,
+      items: [queuedMessage(queued)],
+      busy: new Set(),
+    }),
+    withdraw: async () => ({ withdrawn: true, item: queuedMessage(queued) }),
+  };
+  onTestFinished(() => {
+    heldQueue.current = null;
+  });
+  await switchTo(A);
+  await assertProperty(
+    asyncProperty(typedWords, option(typedWords, { nil: "" }), async (message, typing) => {
+      queued = message;
+      await setComposerText(typing);
+      await act(async () =>
+        document.querySelector<HTMLElement>('[aria-label="Edit queued message"]')!.click(),
+      );
+      const all = typing ? `${message}\n\n${typing}` : message;
+      expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
+    }),
+    { numRuns: 25 },
+  );
 });

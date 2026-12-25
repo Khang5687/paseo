@@ -416,6 +416,8 @@ export const ru: TranslationResources = {
       pasteImageFailed: "Не удалось вставить изображение",
       fileTooLarge: "Файл {{fileName}} слишком большой (максимальный размер: {{size}})",
       attachmentsTooLarge: "Вложения занимают {{size}} МБ, лимит {{limit}} МБ; удалите часть.",
+      sendFailedInOtherChat:
+        "Не удалось отправить в {{chat}}. Ваш текст снова в поле сообщения этого чата.",
     },
     providerSwitch: {
       switchingNextMessage: "Переключение на {{provider}} в следующем сообщении",

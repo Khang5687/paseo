@@ -404,6 +404,8 @@ export const vi: TranslationResources = {
       pasteImageFailed: "Không dán được ảnh",
       fileTooLarge: "{{fileName}} quá lớn (tối đa {{size}})",
       attachmentsTooLarge: "Tệp đính kèm nặng {{size}} MB, giới hạn là {{limit}} MB; hãy gỡ bớt.",
+      sendFailedInOtherChat:
+        "Gửi tới {{chat}} thất bại. Chữ của bạn đã trở lại trong ô nhập của cuộc trò chuyện đó.",
     },
     providerSwitch: {
       switchingNextMessage: "Sẽ chuyển sang {{provider}} ở tin nhắn tới",

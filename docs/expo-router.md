@@ -109,6 +109,10 @@ a directory listing's page at `plugins/directory/[owner]/[slug]` names no host. 
 `settings/hosts/[serverId]/plugins/...` and `plugin-directory/...` routes stay as redirects, because
 saved links and deep links still point at them.
 
+A project picked in the New workspace form goes into `/new`'s address the same way, as `picked`
+(`screens/new-workspace/picked-project.ts`), so a reload or a layout change shows the same project
+and words. `picked` is not part of the screen's key: the form stays mounted when it changes.
+
 Settings detail routes are separate siblings on purpose. Keep
 `settings/[section]`, the host routes, the projects index, and project detail as
 distinct route names. `router.dismissTo()` ultimately matches stack entries by
