@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useSessionStore } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
 import type { NearBottom } from "../near-bottom";
@@ -89,16 +90,22 @@ export function useOwnMessages(input: OwnMessagesInput): OwnMessages {
     if (!allLoaded) index.need(stretch);
   }, [allLoaded, index, stretch]);
   useEffect(() => {
-    if (!isWanted) return;
+    // A failed ask waits for the reader. New rows of a running reply never retry it.
+    if (!isWanted || index.getState().status === "failed") return;
     if (wanted === "now") {
       ask();
       return;
     }
-    // A failed ask waits for the reader: lines never retry by themselves.
-    if (index.getState().status === "failed") return;
     const timer = setTimeout(ask, QUIET_DELAY_MS);
     return () => clearTimeout(timer);
   }, [ask, index, isWanted, wanted]);
+  const askAgain = useStableEvent(() => {
+    if (index.getState().status === "failed") ask();
+  });
+  const isOpen = isWanted && wanted === "now";
+  useEffect(() => {
+    if (isOpen) askAgain();
+  }, [askAgain, isOpen]);
 
   const all = useMemo(
     () =>

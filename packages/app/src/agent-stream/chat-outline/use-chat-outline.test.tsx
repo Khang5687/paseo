@@ -5,6 +5,7 @@ import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StreamViewportHandle } from "../strategy";
 import { useChatOutline } from "./use-chat-outline";
+import { useOwnMessages, type OwnMessagesInput } from "./use-own-messages";
 
 const runtime = vi.hoisted(() => ({
   listAgentTimelinePrompts: vi.fn(),
@@ -29,6 +30,41 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+describe("useOwnMessages", () => {
+  it("asks a host that failed again on Retry or when the list opens, not on new rows", async () => {
+    runtime.listAgentTimelinePrompts.mockReset();
+    runtime.listAgentTimelinePrompts.mockRejectedValue(new Error("Host is busy"));
+    const asked = () => runtime.listAgentTimelinePrompts.mock.calls.length;
+    const input = (wanted: OwnMessagesInput["wanted"]): OwnMessagesInput => ({
+      serverId: "server-1",
+      agentId: "agent-failed-index",
+      epoch: "epoch-1",
+      rewindSeq: null,
+      tail: [],
+      getHead: () => [],
+      hasBothEnds: false,
+      wanted,
+    });
+    const { result, rerender } = renderHook((props: OwnMessagesInput) => useOwnMessages(props), {
+      initialProps: input("now"),
+    });
+    await waitFor(() => expect(result.current.status).toBe("failed"));
+    expect(asked()).toBe(1);
+
+    await act(async () => rerender(input("now")));
+    await act(async () => rerender(input("now")));
+    expect(asked()).toBe(1);
+
+    await act(async () => result.current.retry());
+    expect(asked()).toBe(2);
+    expect(result.current.status).toBe("failed");
+
+    await act(async () => rerender(input("no")));
+    await act(async () => rerender(input("now")));
+    expect(asked()).toBe(3);
+  });
+});
 
 describe("useChatOutline", () => {
   beforeEach(() => {
