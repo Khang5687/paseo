@@ -1861,8 +1861,8 @@ function ComposerContentImpl({
       forceSend?: boolean,
       activeTurnBehavior?: ActiveTurnBehavior,
       spoken = false,
-      ahead: readonly string[] | null = null,
     ) => {
+      setEditedMessageAhead(null);
       // The host holds every message while the chat compacts, so it goes straight to the queue
       // instead of showing as a sent bubble first.
       const waitsForCompaction = isCompacting(
@@ -1889,7 +1889,7 @@ function ComposerContentImpl({
             queuedAttachments,
             spoken,
             waitsForCompaction ? activeTurnBehavior : undefined,
-            ahead,
+            editedMessageAhead,
           );
         },
         submitMessage: async ({ message: submitText, attachments: submitAttachments }) => {
@@ -1951,6 +1951,7 @@ function ComposerContentImpl({
       beginSubmit,
       clearDraft,
       completeSubmit,
+      editedMessageAhead,
       enqueueMessage,
       getDraftRevision,
       hasExternalContent,
@@ -1963,6 +1964,7 @@ function ComposerContentImpl({
       returnedWords,
       boundInput,
       textSource,
+      setEditedMessageAhead,
       setIsProcessing,
       serverId,
       setSendError,
@@ -1981,7 +1983,6 @@ function ComposerContentImpl({
         sendOriginalImages,
       );
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
-      setEditedMessageAhead(null);
 
       if (blurOnSubmit) {
         messageInputRef.current?.blur();
@@ -1992,18 +1993,15 @@ function ComposerContentImpl({
         payload.forceSend,
         payload.activeTurnBehavior,
         payload.spoken,
-        editedMessageAhead,
       );
     },
     [
       attachments,
       blurOnSubmit,
       buildOutgoingAttachments,
-      editedMessageAhead,
       runComposerClientCommand,
       sendMessageWithContent,
       sendOriginalImages,
-      setEditedMessageAhead,
     ],
   );
 
@@ -2280,24 +2278,15 @@ function ComposerContentImpl({
     (payload: MessagePayload) => {
       const outgoingAttachments = buildOutgoingAttachments(attachments);
       if (runComposerClientCommand(payload.text, outgoingAttachments.length > 0)) return;
-      setEditedMessageAhead(null);
       void sendMessageWithContent(
         payload.text,
         outgoingAttachments,
         undefined,
         undefined,
         payload.spoken,
-        editedMessageAhead,
       );
     },
-    [
-      attachments,
-      buildOutgoingAttachments,
-      editedMessageAhead,
-      runComposerClientCommand,
-      sendMessageWithContent,
-      setEditedMessageAhead,
-    ],
+    [attachments, buildOutgoingAttachments, runComposerClientCommand, sendMessageWithContent],
   );
 
   // An open autocomplete owns the arrows; otherwise they may recall sent messages.

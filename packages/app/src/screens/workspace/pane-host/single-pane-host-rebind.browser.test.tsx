@@ -2,7 +2,7 @@ import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalHost, PortalProvider } from "@gorhom/portal";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
-import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { AgentQueueCollection, type PaseoAgentQueueItem } from "@getpaseo/client";
 import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
 import type { SessionOutboundMessage, UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import { MutableDaemonConfigSchema } from "@getpaseo/protocol/messages";
@@ -533,7 +533,11 @@ async function connect(
   answers?: Partial<DaemonClient>,
   features?: Partial<
     Record<
-      "agentProfiles" | "agentConfigApply" | "agentMessageQueue" | "inlineAttachmentRefs",
+      | "agentProfiles"
+      | "agentConfigApply"
+      | "agentMessageQueue"
+      | "agentQueueControls"
+      | "inlineAttachmentRefs",
       boolean
     >
   >,
@@ -1069,10 +1073,10 @@ function heldSends() {
   };
 }
 
-function queuedMessage(text: string): PaseoAgentQueueItem {
+function queuedMessage(text: string, seq = 1): PaseoAgentQueueItem {
   return {
-    id: "queued-1",
-    seq: 1,
+    id: `queued-${seq}`,
+    seq,
     enqueuedAt: "2026-12-01T00:00:00.000Z",
     text,
     sender: { kind: "user" },
@@ -1080,6 +1084,16 @@ function queuedMessage(text: string): PaseoAgentQueueItem {
     state: "queued",
   };
 }
+
+const RUNNING: Partial<Agent> = {
+  status: "running",
+  turn: {
+    phase: "open",
+    turnId: "turn-1",
+    startedAt: new Date(),
+    cancellationRequestId: null,
+  },
+};
 
 const NOTES: UploadedFileAttachment = {
   type: "uploaded_file",
@@ -1272,19 +1286,7 @@ test("rule: a second tap where Send was does not stop the chat, and a later tap 
   };
   for (const { runs, atOnce, send: sendLabel, next, label } of Object.values(PLACES)) {
     takesAtOnce = atOnce;
-    await act(async () =>
-      seedAgent(A, {
-        status: runs ? "running" : "idle",
-        ...(runs && {
-          turn: {
-            phase: "open",
-            turnId: "turn-1",
-            startedAt: new Date(),
-            cancellationRequestId: null,
-          },
-        }),
-      }),
-    );
+    await act(async () => seedAgent(A, runs ? RUNNING : { status: "idle" }));
     for (const press of Object.values(PRESSES)) {
       await assertProperty(
         asyncProperty(typedWords, array(nat(250), { maxLength: 2 }), async (words, gaps) => {
@@ -1351,6 +1353,74 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
     { numRuns: 25 },
   );
 });
+
+/** What the host of `A` holds, in the order it sends them, and the calls that change it. */
+function hostQueue() {
+  let items: PaseoAgentQueueItem[] = [];
+  const answers: Partial<DaemonClient> = {
+    sendAgentMessage: async (_agentId, text, options) => {
+      items = [...items, { ...queuedMessage(text), id: options!.messageId! }];
+      return {};
+    },
+    moveAgentQueueItem: async (_agentId, messageId, toIndex) => {
+      const moved = items.find(({ id }) => id === messageId)!;
+      items = items.filter((item) => item !== moved);
+      items.splice(toIndex, 0, moved);
+      return { requestId: "move", agentId: A.agentId, messageId, error: null, done: true };
+    },
+  };
+  /** The composer reads the queue and shows its own changes to it through the synced copy. */
+  function serve(client: DaemonClient) {
+    const real = client.sync.bind(client) as (resource: unknown, args: unknown) => object;
+    const sync = (resource: unknown, args: unknown) => {
+      const handle = real(resource, args);
+      if (resource !== AgentQueueCollection) return handle;
+      const optimistic = () => ({ commit: () => {}, rollback: () => {} });
+      return Object.assign(handle, { read: async () => ({ items }), optimistic });
+    };
+    Object.assign(client, { sync });
+  }
+  heldQueue.current = {
+    getSnapshot: () => ({ status: "ready", held: false, items, busy: new Set() }),
+    withdraw: async (messageId) => {
+      const item = items.find(({ id }) => id === messageId)!;
+      items = items.filter((other) => other !== item);
+      return { withdrawn: true, item };
+    },
+  };
+  onTestFinished(() => {
+    heldQueue.current = null;
+  });
+  return {
+    answers,
+    serve,
+    hold(...texts: string[]) {
+      items = texts.map((text, index) => queuedMessage(text, index + 1));
+    },
+    texts: () => items.map(({ text }) => text),
+  };
+}
+
+for (const { host, canMove, order } of [
+  { host: "goes back to its place", canMove: true, order: ["one", "two, better", "three"] },
+  { host: "goes last on an older host", canMove: false, order: ["one", "three", "two, better"] },
+]) {
+  test(`a queued message he edits ${host}`, async () => {
+    const queue = hostQueue();
+    await connect(queue.answers, { agentMessageQueue: true, agentQueueControls: canMove });
+    queue.serve(useSessionStore.getState().sessions[SERVER_ID]!.client!);
+    queue.hold("one", "two", "three");
+    seedAgent(A, RUNNING);
+    await switchTo(A);
+    const edits = document.querySelectorAll<HTMLElement>('[aria-label="Edit queued message"]');
+    await act(async () => edits[1]!.click());
+    expect(composerText()).toBe("two");
+    expect(queue.texts()).toEqual(["one", "three"]);
+    await setComposerText("two, better");
+    await act(async () => toolbarButton("Queue message").click());
+    await expect.poll(queue.texts).toEqual(order);
+  });
+}
 
 test("rule: a file that finishes uploading while he reads another chat is in the chat it was for", async () => {
   let upload = createDeferred<Awaited<ReturnType<DaemonClient["uploadFile"]>>>();

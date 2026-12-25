@@ -5,6 +5,7 @@ import {
   array,
   assert as assertProperty,
   asyncProperty,
+  boolean,
   constantFrom,
   integer,
   nat,
@@ -51,12 +52,40 @@ vi.mock("@/agent-queue", async (importOriginal) => {
       host.hold(host.getQueue().items.filter(({ id }) => id !== messageId));
       return { withdrawn: true, item };
     },
+    promote: async (messageId: string) => {
+      host.taken.push(messageId);
+      host.hold(host.getQueue().items.filter(({ id }) => id !== messageId));
+      return { promoted: true };
+    },
   } as unknown as AgentQueueModel;
   const useAgentQueue: typeof real.useAgentQueue = () => ({
     model,
     queue: useSyncExternalStore(host.subscribe, host.getQueue),
   });
   return { ...real, useAgentQueue };
+});
+
+/** The phone's keyboard, which a browser does not have. */
+const keyboard = vi.hoisted(() => {
+  let isUp = false;
+  const listeners = new Set<() => void>();
+  return {
+    isUp: () => isUp,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
+    },
+    show(up: boolean) {
+      isUp = up;
+      for (const listener of listeners) listener();
+    },
+  };
+});
+vi.mock("@/keyboard/shift", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/keyboard/shift")>();
+  const { useSyncExternalStore } = await import("react");
+  const useKeyboardIsOver = () => useSyncExternalStore(keyboard.subscribe, keyboard.isUp);
+  return { ...real, useKeyboardIsOver };
 });
 
 const SERVER_ID = "srv-queue";
@@ -164,14 +193,14 @@ function fakeClock() {
   };
 }
 
-test("rule: tapping a queue button more than once in a hurry takes back one message", async () => {
+test("rule: tapping a queue button more than once in a hurry acts on one message", async () => {
   await screenOf(390, 844);
   const pass = fakeClock();
   await assertProperty(
     asyncProperty(
       integer({ min: 2, max: 7 }),
       nat(),
-      constantFrom("Edit queued message", "Cancel queued message"),
+      constantFrom("Edit queued message", "Send queued message now", "Cancel queued message"),
       array(nat(180), { minLength: 1, maxLength: 3 }),
       async (count, pick, label, gaps) => {
         await showQueue(count);
@@ -207,22 +236,41 @@ test("a message queued right after the last one left is a tap away", async () =>
   expect(host.taken).toEqual(["message-0", "message-1"]);
 });
 
-test("rule: with the keyboard up a long queue is one line until he opens it", async () => {
-  // The room a phone's keyboard leaves of 844 px.
-  await screenOf(390, 500);
+test("rule: with the keyboard up a queue is one line until he opens it, and one message stays", async () => {
   const pass = fakeClock();
+  onTestFinished(() => keyboard.show(false));
+  const toggle = () => page.getByTestId("composer-queue-collapse-toggle").element() as HTMLElement;
+  const shown = () => buttons("Cancel queued message").length;
   await assertProperty(
-    asyncProperty(integer({ min: 2, max: 9 }), async (count) => {
-      await showQueue(count);
-      pass(1_000);
-      expect(buttons("Cancel queued message")).toHaveLength(0);
-      expect(container.getBoundingClientRect().height).toBeLessThan(60);
-      const toggle = page.getByTestId("composer-queue-collapse-toggle");
-      await act(async () => (toggle.element() as HTMLElement).click());
-      expect(buttons("Cancel queued message")).toHaveLength(count);
-      await act(async () => (toggle.element() as HTMLElement).click());
-      expect(buttons("Cancel queued message")).toHaveLength(0);
-    }),
-    { numRuns: 25 },
+    asyncProperty(
+      integer({ min: 1, max: 9 }),
+      boolean(),
+      boolean(),
+      async (count, opensBefore, windowShrinks) => {
+        await screenOf(390, 844);
+        await showQueue(count);
+        pass(1_000);
+        const atRest = count > 3 ? 2 : count;
+        expect(shown()).toBe(atRest);
+        const isOpen = count > 3 && opensBefore;
+        if (isOpen) await act(async () => toggle().click());
+        expect(shown()).toBe(isOpen ? count : atRest);
+
+        // Most phones lay the keyboard over the app; some shrink its window instead.
+        if (windowShrinks) await screenOf(390, 500);
+        else await act(async () => keyboard.show(true));
+        expect(shown()).toBe(count === 1 ? 1 : 0);
+        if (count > 1) {
+          expect(container.getBoundingClientRect().height).toBeLessThan(60);
+          await act(async () => toggle().click());
+          expect(shown()).toBe(count);
+          await act(async () => toggle().click());
+          expect(shown()).toBe(0);
+        }
+        await act(async () => keyboard.show(false));
+        await act(async () => root.render(null));
+      },
+    ),
+    { numRuns: 30 },
   );
 });

@@ -4,7 +4,15 @@ import type { AgentSnapshotPayload, CreationSnapshot } from "@getpaseo/protocol/
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
 import { prepareImageAttachmentsForSend } from "@/attachments/service";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import type { ReactElement, ReactNode } from "react";
 import { useIsFocused } from "expo-router/react-navigation";
 import { useTranslation } from "react-i18next";
@@ -1571,6 +1579,7 @@ export function NewWorkspaceScreen({
   const createChat = useCreateChat({
     composerState,
     isConnected,
+    hostProjectsLoaded,
     workingDirectory,
     submit: submitNewWorkspace,
     onHold: handleHoldChat,
@@ -1612,9 +1621,14 @@ export function NewWorkspaceScreen({
     });
   }, [createChat, existingWorktreePath, selectedServerId, startVoice, toast, workingDirectory]);
 
-  const { line: createNoticeLine, blocksCreate } = useCreateNotice({
+  const {
+    line: createNoticeLine,
+    blocksCreate,
+    blocksVoiceChat,
+  } = useCreateNotice({
     host: allHosts.find((host) => host.serverId === selectedServerId),
     composerState,
+    draft: chatDraft,
     isPending,
     isConnected,
     isFork: forkDraftSetup !== null,
@@ -1875,7 +1889,7 @@ export function NewWorkspaceScreen({
       agentControls={agentControlsWithDisabled}
       error={composerError}
       onStartVoiceChat={startVoice ? handleStartVoiceChat : undefined}
-      isStartVoiceChatDisabled={isVoiceUnavailable || blocksCreate}
+      isStartVoiceChatDisabled={isVoiceUnavailable || blocksVoiceChat}
     />
   );
   return (
@@ -1896,16 +1910,18 @@ export function NewWorkspaceScreen({
 
 type DraftComposerState = ReturnType<typeof useAgentInputDraft>["composerState"];
 
-/** What makes the chat. Pressed before the app knows his provider, it waits for that and then sends. */
+/** What makes the chat. Pressed before the app knows his project and provider, it waits for them. */
 function useCreateChat({
   composerState,
   isConnected,
+  hostProjectsLoaded,
   workingDirectory,
   submit,
   onHold,
 }: {
   composerState: DraftComposerState;
   isConnected: boolean;
+  hostProjectsLoaded: boolean;
   workingDirectory: string | null;
   submit: (
     payload: MessagePayload,
@@ -1913,11 +1929,13 @@ function useCreateChat({
   ) => Promise<void>;
   onHold: () => void;
 }): (submission: ChatSubmission) => Promise<void> {
-  const isReady = !isProviderStillResolving({
+  const isProjectKnown = workingDirectory !== null || hostProjectsLoaded;
+  const isProviderResolving = isProviderStillResolving({
     provider: composerState?.selectedProvider ?? null,
     isModelLoading: composerState?.isModelLoading ?? false,
     isConnected,
   });
+  const isReady = isProjectKnown && !isProviderResolving;
   const submitChat = useCallback(
     ({ payload, onAgentCreated }: ChatSubmission) =>
       // The folder may have been unknown too when he pressed.
@@ -1934,16 +1952,26 @@ function useCreateChat({
   );
 }
 
+type MessageDraft = Pick<ReturnType<typeof useAgentInputDraft>, "textSource" | "attachments">;
+
+function useHasMessage({ textSource, attachments }: MessageDraft): boolean {
+  const readHasWords = useCallback(() => textSource.getSnapshot().trim() !== "", [textSource]);
+  const hasWords = useSyncExternalStore(textSource.subscribe, readHasWords, readHasWords);
+  return hasWords || attachments.length > 0;
+}
+
 /** The line above the message box, and whether Create has to wait for him to change something. */
 function useCreateNotice(input: {
   host: HostProfile | undefined;
   composerState: DraftComposerState;
+  draft: MessageDraft;
   isPending: boolean;
   isConnected: boolean;
   isFork: boolean;
   isSubmissionInFlight: boolean;
-}): { line: ReactElement | null; blocksCreate: boolean } {
-  const { composerState, host } = input;
+}): { line: ReactElement | null; blocksCreate: boolean; blocksVoiceChat: boolean } {
+  const { composerState, host, isSubmissionInFlight } = input;
+  const startsChat = useHasMessage(input.draft);
   const { preferences } = useFormPreferences();
   const provider = composerState?.selectedProvider ?? null;
   const lastModelId = preferences.providerPreferences?.[provider ?? ""]?.model ?? null;
@@ -1957,9 +1985,12 @@ function useCreateNotice(input: {
     // A fork keeps the model of the chat it comes from.
     lastModelId: input.isFork ? null : lastModelId,
   });
+  const isProviderGone = notice?.kind === "providerGone";
   return {
     line: notice ? <CreateNoticeLine notice={notice} host={host?.label ?? ""} /> : null,
-    blocksCreate: input.isSubmissionInFlight || notice?.kind === "providerGone",
+    // With nothing in the box Create makes an empty workspace, which needs no provider.
+    blocksCreate: isSubmissionInFlight || (isProviderGone && startsChat),
+    blocksVoiceChat: isSubmissionInFlight || isProviderGone,
   };
 }
 
