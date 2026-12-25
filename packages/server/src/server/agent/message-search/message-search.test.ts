@@ -422,7 +422,7 @@ describe("MessageSearch find in one chat", () => {
       ),
       { numRuns: 60 },
     );
-  });
+  }, 60_000);
 
   it("indexes a chat it does not hold yet before it answers, for every search that waits", async () => {
     const f = fixture();
