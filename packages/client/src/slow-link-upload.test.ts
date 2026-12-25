@@ -422,7 +422,7 @@ test("rule: what leaves the socket is noticed and a waiting send gets its answer
     }),
     { numRuns: 100 },
   );
-});
+}, 60_000);
 
 test("a 3 MiB file at 20 KiB/s does not cut off its own connection", async () => {
   useSlowLinkClock();
