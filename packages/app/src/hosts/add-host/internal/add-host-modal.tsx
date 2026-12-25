@@ -21,6 +21,7 @@ import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import type { AddHostSession } from "./model";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
@@ -52,7 +53,6 @@ import {
 } from "./direct-connection";
 import { connectionLabels, describeConnectionProblem } from "./connection-problem";
 
-const FLEX_ONE_STYLE = { flex: 1 } as const;
 // The sheet's default first stop (65%) cuts off Password on phones about 690dp tall or shorter.
 // 80% fits the whole form above Cancel and Connect down to 640dp.
 const SNAP_POINTS = ["80%", "92%"];
@@ -94,11 +94,6 @@ const styles = StyleSheet.create((theme) => ({
   checkboxChecked: {
     backgroundColor: theme.colors.accent,
     borderColor: theme.colors.accent,
-  },
-  footer: {
-    flex: 1,
-    flexDirection: "row",
-    gap: theme.spacing[3],
   },
   error: {
     color: theme.colors.destructive,
@@ -314,17 +309,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
 
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="secondary"
-          onPress={handleCancel}
-          disabled={isSaving}
-        >
+      <SheetActions>
+        <Button variant="secondary" onPress={handleCancel} disabled={isSaving}>
           {t("pairing.direct.actions.cancel")}
         </Button>
         <Button
-          style={FLEX_ONE_STYLE}
           variant="default"
           onPress={handleSubmit}
           disabled={isSaving}
@@ -333,7 +322,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
         >
           {isSaving ? t("pairing.direct.actions.connecting") : t("pairing.direct.actions.connect")}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [connectIcon, handleCancel, handleSubmit, isSaving, t],
   );

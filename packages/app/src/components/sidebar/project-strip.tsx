@@ -233,6 +233,7 @@ function SidebarProjectRail() {
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
   const open = useSidebarRailOpenStore((state) => state.open) && unfoldChatList === null;
   const hasPluginItems = useHasPluginProjectRailItems();
+  const { selected: needsYouOpen } = useOpenNeedsYou();
   const handleShowAll = useCallback(() => {
     clearProjectFilters();
     unfoldChatList?.();
@@ -308,7 +309,12 @@ function SidebarProjectRail() {
       >
         <RailOpenToggle open={open} />
         <RailNeedsYouButton open={open} />
-        <RailAllButton selected={model.allSelected} onPress={handleShowAll} open={open} />
+        {/* The ring says where he is, so it leaves All while the Needs you page is open. */}
+        <RailAllButton
+          selected={model.allSelected && !needsYouOpen}
+          onPress={handleShowAll}
+          open={open}
+        />
         <View style={styles.railDivider} />
         <View style={styles.railListArea}>
           <DraggableList
@@ -946,6 +952,7 @@ function dealIntoTwoRows<T>(items: readonly T[]): [T[], T[]] {
 }
 
 export function SidebarProjectChipRow() {
+  const { selected: needsYouOpen } = useOpenNeedsYou();
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
@@ -1016,15 +1023,16 @@ export function SidebarProjectChipRow() {
 
   if (!model) return null;
 
+  const allSelected = model.allSelected && !needsYouOpen;
   const chips: ReactElement[] = [
     <NeedsYouChip key="needs-you" />,
     <PressHighlight
       key="all"
       accessibilityRole="tab"
-      aria-selected={model.allSelected}
+      aria-selected={allSelected}
       highlightStyle={styles.chipPressed}
       onPress={clearProjectFilters}
-      style={[styles.chip, model.allSelected ? styles.chipSelected : null]}
+      style={[styles.chip, allSelected ? styles.chipSelected : null]}
       testID="sidebar-project-chip-all"
     >
       <Text style={styles.chipText}>{t("sidebar.projectStrip.all")}</Text>

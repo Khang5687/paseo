@@ -1917,7 +1917,8 @@ interface PermissionActionButtonProps {
   isRespondingAction: boolean;
   isResponding: boolean;
   isPrimary: boolean;
-  Icon: typeof ThemedCheckIcon;
+  /** Null draws the label alone, from the left like every row of a list. */
+  Icon: typeof ThemedCheckIcon | null;
   testID: string;
   onPress: (action: AgentPermissionAction) => void;
 }
@@ -1947,10 +1948,12 @@ function PermissionActionButton({
       {isRespondingAction ? (
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
-        <View style={permissionStyles.optionContent}>
-          <View style={permissionStyles.optionIcon}>
-            <Icon size={14} uniProps={colorMapping} />
-          </View>
+        <View style={[permissionStyles.optionContent, Icon ? null : permissionStyles.optionInList]}>
+          {Icon ? (
+            <View style={permissionStyles.optionIcon}>
+              <Icon size={14} uniProps={colorMapping} />
+            </View>
+          ) : null}
           <Text style={optionTextStyle}>{action.label}</Text>
         </View>
       )}
@@ -1974,12 +1977,14 @@ export function PermissionRequestCard({
   const { isPlanRequest, title, description, detail, actions, planMarkdown } = answer;
   const { isResponding, respondingActionId, respond, takeAction } = answer;
 
+  // Several ways to say yes are a list to pick from: one per row, with no mark that reads as picked.
+  const isChoiceList = actions.filter((action) => action.behavior === "allow").length > 1;
   const optionsContainerStyle = useMemo(
     () => [
       permissionStyles.optionsContainer,
-      !isMobile && permissionStyles.optionsContainerDesktop,
+      !isMobile && !isChoiceList && permissionStyles.optionsContainerDesktop,
     ],
-    [isMobile],
+    [isChoiceList, isMobile],
   );
 
   const occurrenceContext = useMemo(
@@ -2016,9 +2021,11 @@ export function PermissionRequestCard({
 
       <View style={optionsContainerStyle}>
         {actions.map((action) => {
-          const isPrimary = action.variant === "primary";
+          const isAllow = action.behavior === "allow";
+          const isPrimary = action.variant === "primary" || (isChoiceList && isAllow);
           const isRespondingAction = respondingActionId === action.id;
-          const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
+          const allowIcon = isChoiceList ? null : ThemedCheckIcon;
+          const Icon = isAllow ? allowIcon : ThemedXIcon;
 
           return (
             <PermissionActionButton
@@ -2069,7 +2076,9 @@ export function PermissionRequestCard({
           />
         ) : null}
 
-        {!isPlanRequest ? <ToolCallDetailsContent detail={detail} maxHeight={200} /> : null}
+        {!isPlanRequest ? (
+          <ToolCallDetailsContent detail={detail} maxHeight={200} hideWhenEmpty />
+        ) : null}
 
         {footer}
       </View>
@@ -2260,6 +2269,9 @@ const permissionStyles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  optionInList: {
+    alignSelf: "flex-start",
   },
   // Keeps the icon at full size when the label beside it wraps.
   optionIcon: {

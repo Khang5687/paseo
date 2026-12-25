@@ -5,6 +5,7 @@ import type { TFunction } from "i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { Alert } from "@/components/ui/alert";
+import { SheetActions } from "@/components/sheet-actions";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -31,7 +32,6 @@ const EXPIRY_KEYS: Record<InviteExpiry["unit"], string> = {
   hours: "devices.invite.expiresHours",
   days: "devices.invite.expiresDays",
 };
-const FOOTER_END_ALIGNED = { justifyContent: "flex-end" } as const;
 const SNAP_POINTS: string[] = ["72%", "92%"];
 // A product name, the same in every language.
 const TAILSCALE_LABEL = "Tailscale";
@@ -100,7 +100,7 @@ function PairOrInviteSheet({
   let footer: React.ReactNode;
   if (sharing) {
     footer = (
-      <>
+      <SheetActions>
         <Button variant="secondary" onPress={onClose} testID="pair-or-invite-done">
           {t("devices.invite.done")}
         </Button>
@@ -109,11 +109,11 @@ function PairOrInviteSheet({
             {t("devices.invite.createNew")}
           </Button>
         ) : null}
-      </>
+      </SheetActions>
     );
   } else {
     footer = (
-      <>
+      <SheetActions>
         <Button
           variant="secondary"
           onPress={onClose}
@@ -131,7 +131,7 @@ function PairOrInviteSheet({
         >
           {busy ? t("devices.invite.creating") : t("devices.invite.create")}
         </Button>
-      </>
+      </SheetActions>
     );
   }
 
@@ -142,7 +142,6 @@ function PairOrInviteSheet({
       onClose={onClose}
       dismissible={!busy}
       footer={footer}
-      footerContainerStyle={FOOTER_END_ALIGNED}
       snapPoints={SNAP_POINTS}
       desktopMaxWidth={480}
       testID="pair-or-invite-sheet"
