@@ -2007,6 +2007,11 @@ async function bootSession(variant) {
     await sleep(9000);
     console.log(shell("logcat -d -s SPEEDTREE:I SPEEDMARK:I AndroidRuntime:E"));
     // Other colours than on the picture: then it must not show.
+    // The app is gone by then, so it cannot save a new picture in the new colours.
+    shell("input keyevent HOME");
+    await sleep(3000);
+    shell(`am force-stop ${APP}`);
+    await sleep(1000);
     shell("cmd uimode night yes");
     await run("boot-other-colours", 1);
     shell("cmd uimode night no");
