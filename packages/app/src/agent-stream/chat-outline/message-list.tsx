@@ -249,7 +249,10 @@ function PlacedRows({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pointedSeq]);
 
+  // On the web a list that still has a first row draws nothing new at its very top.
+  const [isPlaced, setIsPlaced] = useState(false);
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    if (isWeb) setIsPlaced(true);
     if (!waitingRef.current) offsetRef.current = event.nativeEvent.contentOffset.y;
   }, []);
   const getItemLayout = useCallback(
@@ -282,7 +285,7 @@ function PlacedRows({
       renderItem={renderItem}
       keyExtractor={keyOf}
       getItemLayout={getItemLayout}
-      initialScrollIndex={rows.length > 0 ? firstRow : undefined}
+      initialScrollIndex={rows.length > 0 && !isPlaced ? firstRow : undefined}
       initialNumToRender={Math.ceil(height / rowHeight) + 1}
       windowSize={5}
       onScroll={handleScroll}

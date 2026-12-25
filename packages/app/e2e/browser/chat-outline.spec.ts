@@ -391,8 +391,11 @@ test.describe("your messages on a phone", () => {
 
       const scrollUp = async () => {
         await page.mouse.move(150, 300);
-        await page.mouse.wheel(0, -900);
-        await expect(handle).toBeVisible();
+        // A chat that just opened moves by itself, so its first moves wake nothing.
+        await expect(async () => {
+          await page.mouse.wheel(0, -900);
+          await expect(handle).toBeVisible({ timeout: 700 });
+        }).toPass();
       };
       await scrollUp();
       await indexRequests.waitForRequestFor(agent.agentId);
