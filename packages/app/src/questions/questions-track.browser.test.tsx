@@ -1,4 +1,4 @@
-import React, { act, createRef, type ReactNode } from "react";
+import React, { act, createRef, useMemo, type ReactNode } from "react";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -6,7 +6,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import type * as KeyboardControllerModule from "react-native-keyboard-controller";
 import { Dimensions } from "react-native";
-import { SafeAreaProvider } from "react-native-safe-area-context";
+import { SafeAreaInsetsContext, SafeAreaProvider } from "react-native-safe-area-context";
 import {
   array,
   assert as assertProperty,
@@ -17,7 +17,7 @@ import {
   oneof,
   record,
 } from "fast-check";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -107,7 +107,16 @@ const NO_INSETS = {
   insets: { top: 0, right: 0, bottom: 0, left: 0 },
 };
 
-function App({ children }: { children: ReactNode }) {
+function SheetHost({ clock, children }: { clock: number; children: ReactNode }) {
+  const insets = useMemo(() => ({ ...NO_INSETS.insets, top: clock }), [clock]);
+  return (
+    <SafeAreaInsetsContext.Provider value={insets}>
+      <BottomSheetModalProvider>{children}</BottomSheetModalProvider>
+    </SafeAreaInsetsContext.Provider>
+  );
+}
+
+function App({ clock = 0, children }: { clock?: number; children: ReactNode }) {
   return (
     <I18nextProvider i18n={i18n}>
       <SafeAreaProvider initialMetrics={NO_INSETS}>
@@ -115,7 +124,7 @@ function App({ children }: { children: ReactNode }) {
           <CoreRegistriesProvider>
             <QueryClientProvider client={queryClient}>
               <PortalProvider>
-                <BottomSheetModalProvider>{children}</BottomSheetModalProvider>
+                <SheetHost clock={clock}>{children}</SheetHost>
               </PortalProvider>
             </QueryClientProvider>
           </CoreRegistriesProvider>
@@ -129,6 +138,8 @@ interface Room {
   width: number;
   height: number;
   keyboard: number;
+  /** How much of the window's top the phone's clock takes. */
+  clock?: number;
 }
 
 interface Asked {
@@ -192,7 +203,7 @@ async function openPanel(asked: readonly Asked[], room: Room) {
     useSessionStore.getState().initializeSession(serverId, null);
     useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]]));
     root.render(
-      <App>
+      <App clock={room.clock}>
         <div ref={composerRef} style={COMPOSER}>
           <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
         </div>
@@ -292,6 +303,7 @@ const ROOMS = {
     width: integer({ min: 320, max: 430 }),
     height: integer({ min: 640, max: 932 }),
     keyboard: keyboardHeight(336),
+    clock: integer({ min: 0, max: 60 }),
   }),
   "a tablet and a computer": record({
     width: integer({ min: 820, max: 1440 }),
@@ -299,6 +311,17 @@ const ROOMS = {
     keyboard: keyboardHeight(400),
   }),
 };
+
+test("rule: on a phone the sheet stays under the clock, however much he has to answer", async () => {
+  await assertProperty(
+    asyncProperty(askedQuestions, ROOMS["a phone"], async (asked, room) => {
+      await openPanel(asked, room);
+      await raiseKeyboard(room.keyboard);
+      expect(element("phone-sheet").getBoundingClientRect().top).toBeGreaterThanOrEqual(room.clock);
+    }),
+    { numRuns: 12 },
+  );
+}, 120_000);
 
 describe("the row with Send in the panel of the questions bar", () => {
   it.each(Object.entries(ROOMS))(

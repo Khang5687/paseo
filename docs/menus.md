@@ -112,7 +112,8 @@ that page, and both are set on the page definition rather than discovered later:
 
 The sheet keeps `keyboardBehavior="interactive"`. `extend` grows a sheet to its largest snap
 point, and with `enableDynamicSizing` that point is the content's own height — a short page does
-not grow, and the keyboard comes up over the field you are typing into.
+not grow, and the keyboard comes up over the field you are typing into. A long page goes up as far
+as the sheet can, so its surface passes the status bar's height as `topInset`.
 
 The popover treats the settled keyboard (`useSettledKeyboardHeight`) as the end of the window: it
 gets shorter, and it moves up with its anchor. An iPad opens popovers, so the keyboard is over them
