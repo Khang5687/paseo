@@ -219,7 +219,7 @@ async function connectHost(): Promise<void> {
   } as DaemonServerInfo);
 }
 
-const FILL = { position: "fixed" as const, top: 0, left: 0, right: 0, bottom: 0 };
+const FILL = { position: "absolute" as const, top: 0, left: 0, right: 0, bottom: 0 };
 const NO_INSETS: EdgeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 const BOARD = <BoardScreen />;
 
