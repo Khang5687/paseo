@@ -104,7 +104,10 @@ export class FrameTransport {
       supportsDrain?: boolean;
       /** Without drain a message is still split up to this size; the socket must hold all of it. */
       unpacedChunkBytes?: number;
-      /** Throws when the socket cannot take a whole message now; a half sent one ends the connection. */
+      /**
+       * Throws when the socket has no room for a whole message now, because a half sent one ends the
+       * connection. It keeps no room: other senders can still fill the socket between two pieces.
+       */
       assertCapacity?: (bytes: number) => void;
       /** Writes are admitted synchronously in order; promises track only their drain. */
       supportsConcurrentWrites?: boolean;

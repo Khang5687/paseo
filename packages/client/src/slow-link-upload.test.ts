@@ -5,16 +5,19 @@ import {
   decodeFileTransferFrame,
   FileTransferOpcode,
 } from "@getpaseo/protocol/binary-frames/index";
+import { MAX_RELAY_WEBSOCKET_MESSAGE_BYTES } from "@getpaseo/protocol/websocket-message-limit";
 import {
+  array,
   assert as assertProperty,
   asyncProperty,
   boolean,
   integer,
+  oneof,
   record as recordOf,
 } from "fast-check";
 import { afterEach, expect, test, vi } from "vitest";
 import { DaemonClient } from "./daemon-client.js";
-import type { WebSocketLike } from "./daemon-client-transport-types.js";
+import type { DaemonTransportFactory, WebSocketLike } from "./daemon-client-transport-types.js";
 import {
   createWebSocketTransportFactory,
   nativeWebSocketFactory,
@@ -24,6 +27,8 @@ const KIB = 1024;
 const TICK_MS = 250;
 /** What the daemon allows between two whole frames before it drops a connection. */
 const DAEMON_LEASE_MS = 45_000;
+/** Android's OkHttp closes a socket (1001) when more than this waits in it. */
+const PHONE_SOCKET_BYTES = 16 * KIB * KIB;
 
 interface Link {
   /** A phone's socket never says what it still holds. */
@@ -88,6 +93,10 @@ class SlowUplink extends EventEmitter {
     const frame = typeof data === "string" ? data : asUint8Array(data)!;
     this.sentBytes += typeof frame === "string" ? Buffer.byteLength(frame) : frame.byteLength;
     this.queue.push({ data: frame, end: this.sentBytes });
+    if (this.link.phone && this.sentBytes - this.arrivedBytes > PHONE_SOCKET_BYTES) {
+      this.close(1001, "the socket holds too much");
+      this.emit("close", 1001, "");
+    }
   }
 
   close(_code?: number, reason?: string): void {
@@ -160,17 +169,22 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function connectOver(link: Link): Promise<{ client: DaemonClient; uplink: SlowUplink }> {
+async function connectOver(
+  link: Link,
+  through: (factory: DaemonTransportFactory) => DaemonTransportFactory = (factory) => factory,
+): Promise<{ client: DaemonClient; uplink: SlowUplink }> {
   const uplink = new SlowUplink(link);
   const openSocket = () => uplink as unknown as WebSocketLike;
   const client = new DaemonClient({
     url: "ws://test",
     clientId: "clsk_slow_uplink",
     reconnect: { enabled: false },
-    transportFactory: createWebSocketTransportFactory(
-      link.phone
-        ? Object.assign(openSocket, { supportsDrain: nativeWebSocketFactory.supportsDrain })
-        : openSocket,
+    transportFactory: through(
+      createWebSocketTransportFactory(
+        link.phone
+          ? Object.assign(openSocket, { supportsDrain: nativeWebSocketFactory.supportsDrain })
+          : openSocket,
+      ),
     ),
   });
   clients.push(client);
@@ -278,6 +292,135 @@ test("rule: a link that dies during an upload is noticed within 70 seconds", asy
       await client.close();
     }),
     { numRuns: 50 },
+  );
+});
+
+/** What the encrypted channel through the relay does with a frame the relay would not take. */
+const throughRelay =
+  (factory: DaemonTransportFactory): DaemonTransportFactory =>
+  (options) => {
+    const transport = factory(options);
+    return {
+      ...transport,
+      maxFrameBytes: MAX_RELAY_WEBSOCKET_MESSAGE_BYTES,
+      send: (data) => {
+        const bytes = typeof data === "string" ? Buffer.byteLength(data) : data.byteLength;
+        if (bytes > MAX_RELAY_WEBSOCKET_MESSAGE_BYTES) throw new Error("too large for the relay");
+        return transport.send(data);
+      },
+    };
+  };
+
+test("a message too big for the relay is refused on a phone and leaves the link up", async () => {
+  useSlowLinkClock();
+  const { client, uplink } = await connectOver(
+    { phone: true, hiddenKib: 0, kibPerSecond: 8 * KIB },
+    throughRelay,
+  );
+
+  const text = "x".repeat(MAX_RELAY_WEBSOCKET_MESSAGE_BYTES + 1);
+  await expect(client.sendAgentMessage("agent", text)).rejects.toThrow("too large for the relay");
+
+  void client.sendAgentMessage("agent", "a small one").catch(() => {});
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(uplink.closes).toEqual([]);
+  expect(uplink.arrivedMessage).toBe("a small one");
+});
+
+/** A socket that counts like Node's: a frame leaves its buffer all at once. */
+class DrainingSocket {
+  readyState = 1;
+  bufferedAmount = 0;
+  private readonly frames: number[] = [];
+  private bytesOfFirstFrameGone = 0;
+
+  constructor(private readonly bytesPerMs: number) {}
+
+  send(data: string | Uint8Array | ArrayBuffer): void {
+    const bytes = (data as Uint8Array).byteLength;
+    this.frames.push(bytes);
+    this.bufferedAmount += bytes;
+  }
+
+  drainOneMs(): void {
+    this.bytesOfFirstFrameGone += this.bytesPerMs;
+    while (this.frames[0] !== undefined && this.frames[0] <= this.bytesOfFirstFrameGone) {
+      this.bufferedAmount -= this.frames[0];
+      this.bytesOfFirstFrameGone -= this.frames.shift()!;
+    }
+    if (this.frames.length === 0) this.bytesOfFirstFrameGone = 0;
+  }
+
+  close(): void {}
+}
+
+const ROOM_BYTES = 1024 * KIB;
+/** Less than this may leave unseen. */
+const UNSEEN_BYTES = 64 * KIB;
+/** A waiting send is looked at every 10 ms, a buffer nobody waits for every 250 ms. */
+const LOOK_FOR_ROOM_MS = 10;
+const NOTICED_WITHIN_MS = 260;
+
+const anySends = array(
+  recordOf({
+    kib: integer({ min: 1, max: 2 * KIB }),
+    everyMs: oneof(integer({ min: 1, max: 9 }), integer({ min: 10, max: 300 })),
+    times: integer({ min: 1, max: 20 }),
+  }),
+  { minLength: 1, maxLength: 3 },
+);
+
+test("rule: what leaves the socket is noticed and a waiting send gets its answer, whatever else is sent", async () => {
+  useSlowLinkClock();
+  await assertProperty(
+    // From 1 KiB per ms, a home uplink, to 512, a daemon on this machine.
+    asyncProperty(integer({ min: 0, max: 9 }), anySends, async (speed, sends) => {
+      const socket = new DrainingSocket(2 ** speed * KIB);
+      const transport = createWebSocketTransportFactory(() => socket as unknown as WebSocketLike)({
+        url: "ws://test",
+      });
+      let leftUnnoticedForMs = -1;
+      transport.onSendProgress!(() => (leftUnnoticedForMs = -1));
+      const waiting = new Set<{ roomAt: Set<number> }>();
+      const send = (bytes: number) => {
+        const sent = transport.send(new Uint8Array(bytes));
+        if (!sent) return;
+        const waiter = { roomAt: new Set<number>() };
+        waiting.add(waiter);
+        void Promise.resolve(sent).then(() => waiting.delete(waiter));
+      };
+
+      let now = 0;
+      const pass = async (ms: number) => {
+        for (const end = now + ms; now < end; ) {
+          now += 1;
+          const before = socket.bufferedAmount;
+          socket.drainOneMs();
+          const left = before - socket.bufferedAmount;
+          if (left > 0 && before > UNSEEN_BYTES && leftUnnoticedForMs < 0) leftUnnoticedForMs = 0;
+          vi.advanceTimersByTime(1);
+          for (let turn = 0; turn < 3; turn += 1) await Promise.resolve();
+          if (leftUnnoticedForMs >= 0) leftUnnoticedForMs += 1;
+          expect(leftUnnoticedForMs).toBeLessThan(NOTICED_WITHIN_MS);
+          if (socket.bufferedAmount > ROOM_BYTES) continue;
+          for (const waiter of waiting) {
+            // Room may come and go between two looks. Once there was room at each of the ten
+            // moments a look can fall on, one look has seen it.
+            waiter.roomAt.add(now % LOOK_FOR_ROOM_MS);
+            expect(waiter.roomAt.size).toBeLessThan(LOOK_FOR_ROOM_MS);
+          }
+        }
+      };
+      for (const { kib, everyMs, times } of sends) {
+        for (let sent = 0; sent < times; sent += 1) {
+          send(kib * KIB);
+          await pass(everyMs);
+        }
+      }
+      await pass(2 * NOTICED_WITHIN_MS);
+      vi.clearAllTimers();
+    }),
+    { numRuns: 100 },
   );
 });
 

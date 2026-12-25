@@ -1877,7 +1877,8 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 // Largest frame of a chunked message. The daemon keeps a connection only while whole frames arrive,
 // and answers each one, so a 20 KB/s link shows life every 6 s.
 const PROGRESS_FRAME_BYTES = 128 * 1024;
-// Android's OkHttp closes a socket that holds 16 MiB, so without drain only this much is split.
+// Without drain all pieces enter the socket at once, and Android's OkHttp closes one that holds more
+// than 16 MiB. A larger message stays whole: over a relay it is then refused and the link lives.
 const UNPACED_CHUNK_BYTES = 8 * 1024 * 1024;
 const DEFAULT_LIVENESS_TIMEOUT_MS = 5000;
 const LIVENESS_HEARTBEAT_INTERVAL_MS = 10_000;
