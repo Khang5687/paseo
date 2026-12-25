@@ -40,7 +40,10 @@ export class DiffStream {
       return;
     }
     if (this.firstScreenOnly && !frame.error) {
+      // A file that grew too large to send is listed without a body, like one that did not change.
+      const dropped = frame.omitted.filter((path) => pending.files.delete(path));
       this.kept = pending.files;
+      if (dropped.length > 0) this.publishArrivals();
       return;
     }
     this.pending = null;
@@ -98,11 +101,12 @@ export class DiffStream {
     };
     this.publishArrivals();
   }
-  /** An entry without a body is as it was in the revision before. */
+  /** A text entry without a body is as it was in the revision before; any other has no lines. */
   private unchangedFiles(begin: DiffBegin): Map<string, ParsedDiffFile> {
     const files = new Map<string, ParsedDiffFile>();
     for (const entry of begin.entries) {
-      const file = entry.body ? undefined : this.kept.get(entry.path);
+      const isUnchanged = entry.content === "text" && !entry.body;
+      const file = isUnchanged ? this.kept.get(entry.path) : undefined;
       if (file) files.set(entry.path, file);
     }
     return files;

@@ -40,20 +40,22 @@ export function shareCheckoutDiff(previous: unknown, incoming: unknown): DiffPay
  * load only: once a diff has settled it stays on screen until the next revision commits, so an
  * unchanged diff never repaints. A load that starts over (the files changed, the connection came
  * back) likewise waits until it has every file the old one showed. For a closed panel there is
- * nothing to repaint, so there a settled diff that is out of date goes at once.
+ * nothing to repaint, so there what is out of date goes at once: a settled diff, an earlier load
+ * whose files are no longer on the first screen, or an error.
  */
 function keepsShowing(old: DiffPayload, next: DiffPayload): boolean {
   if (!isLoadingSnapshot(next)) return false;
-  if (isLoadingSnapshot(old)) return wouldHideArrivedFile(old, next);
-  return !next.isFirstScreenOnly || !isOutdated(old, next);
+  if (next.isFirstScreenOnly) return !isOutdated(old, next);
+  return !isLoadingSnapshot(old) || wouldHideArrivedFile(old, next);
 }
 
-/** Whether the list, or a file that is here, says something else than a settled diff. */
-function isOutdated(settled: DiffPayload, ahead: DiffPayload): boolean {
+/** Whether the list, or a file that is here, says something else than what is shown. */
+function isOutdated(shown: DiffPayload, ahead: DiffPayload): boolean {
   return (
-    settled.files.length !== ahead.files.length ||
+    shown.error !== null ||
+    shown.files.length !== ahead.files.length ||
     ahead.files.some((file, index) => {
-      const old = settled.files[index]!;
+      const old = shown.files[index]!;
       return file.isArriving
         ? old.path !== file.path ||
             old.additions !== file.additions ||

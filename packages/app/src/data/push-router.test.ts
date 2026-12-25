@@ -647,6 +647,48 @@ describe("server data push router", () => {
       }
     });
 
+    it("replaces the first screen of an earlier visit when other files fill it now", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const [a, front] = [diffFile("a", "a.ts"), diffFile("front", "0.ts")];
+      try {
+        panel.getFirstFileReady();
+        fake.latest().publish(loadingState(1, [a], ["a.ts", "b.ts"]));
+        vi.runAllTimers();
+        panel.hide();
+        // He is back: a new file fills the first screen, so the host sends no lines of a.ts.
+        panel.getFirstFileReady();
+        fake.latest().publish(loadingState(1, [], ["0.ts", "a.ts", "b.ts"]));
+        vi.runAllTimers();
+        fake.latest().publish(loadingState(1, [front], ["0.ts", "a.ts", "b.ts"]));
+        vi.runAllTimers();
+        expect(panel.diff().files).toMatchObject([
+          { path: "0.ts" },
+          { path: "a.ts" },
+          { path: "b.ts" },
+        ]);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("drops an error once the host answers, also with no changed files left", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      try {
+        panel.getFirstFileReady();
+        fake
+          .latest()
+          .publish({ phase: "error", revision: 1, error: { code: "UNKNOWN", message: "x" } });
+        vi.runAllTimers();
+        fake.latest().publish(loadingState(2, [], []));
+        vi.runAllTimers();
+        expect(panel.diff().payloadError ?? null).toBeNull();
+      } finally {
+        panel.unmount();
+      }
+    });
+
     it("drops the whole diff of an earlier visit once it is out of date", () => {
       const fake = createDiffStreamClient();
       const panel = mountChangesPanel(fake);

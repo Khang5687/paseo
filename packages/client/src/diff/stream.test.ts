@@ -174,3 +174,24 @@ test("a first-screen stream takes back the lines of a revision that never ended"
     files: [{ path: "a.ts", hunks: [line("before")] }],
   });
 });
+
+test("a first-screen stream drops the lines of a file that became too large", () => {
+  const states: DiffState[] = [];
+  const stream = new DiffStream((state) => states.push(state), true);
+  stream.receive(begin(1));
+  stream.receive(bodies(1, "a.ts"));
+  stream.receive(end(1));
+  stream.receive({ ...begin(2, 1), entries: [{ ...entry, body: false }] });
+  stream.receive({ ...end(2), omitted: ["a.ts"], diffTooLarge: true });
+  expect(states.at(-1)).toMatchObject({ phase: "loading", files: [] });
+});
+test("a first-screen stream drops the lines of a file that became binary", () => {
+  const states: DiffState[] = [];
+  const stream = new DiffStream((state) => states.push(state), true);
+  stream.receive(begin(1));
+  stream.receive(bodies(1, "a.ts"));
+  stream.receive(end(1));
+  stream.receive({ ...begin(2, 1), entries: [{ ...entry, content: "binary", body: false }] });
+  stream.receive(end(2));
+  expect(states.at(-1)).toMatchObject({ phase: "loading", files: [] });
+});
