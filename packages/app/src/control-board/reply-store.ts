@@ -29,7 +29,8 @@ export function boardReplyKey(to: Pick<BoardReply, "serverId" | "workspaceId" | 
   return `${chatKeyOf(to)}:${to.agentId}`;
 }
 
-function chatKeyOf({ serverId, workspaceId }: Pick<BoardReply, "serverId" | "workspaceId">) {
+/** `serverId:workspaceId`, the chat's key on the whole board. */
+export function chatKeyOf({ serverId, workspaceId }: Pick<BoardReply, "serverId" | "workspaceId">) {
   return `${serverId}:${workspaceId}`;
 }
 

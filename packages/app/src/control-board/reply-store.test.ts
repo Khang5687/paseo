@@ -196,7 +196,7 @@ test("a reply typed before a reload is still there, with its box open", async ()
   expect(openBoxes(after)).toEqual(new Set(["a"]));
 });
 
-test("a reply an older app saved under its chat alone is there, and stays its agent's", async () => {
+test("a reply an older app saved under its chat alone is its agent's, and can be taken out", async () => {
   const saved = { ...replyTo("a1", "Ship it"), key: "omen:a" };
   const disk = { state: { replies: { [saved.key]: saved } }, version: 1 };
   device.disk.set("control-board-replies", JSON.stringify(disk));
@@ -205,5 +205,6 @@ test("a reply an older app saved under its chat alone is there, and stays its ag
   store.saveBoardReply(replyTo("a2", "Go on"));
 
   expect(waitingWords(store)).toEqual({ a1: "Ship it", a2: "Go on" });
-  expect(waitingWords(await openApp())).toEqual({ a1: "Ship it", a2: "Go on" });
+  store.takeOutBoardReply(store.boardReplyKey(replyTo("a1", "")));
+  expect(waitingWords(await openApp())).toEqual({ a2: "Go on" });
 });

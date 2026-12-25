@@ -241,11 +241,13 @@ describe("control board", () => {
     // alpha and beta are both in the project "Repo".
     expect(countReadyToSend(chats, answerFor)).toEqual({ answers: 3, chats: 2, projects: 1 });
     const replies = [
-      { key: "omen:done", projectName: "Site" },
-      { key: "mac:loose", projectName: null },
+      { serverId: "omen", workspaceId: "done", projectName: "Site" },
+      { serverId: "mac", workspaceId: "loose", projectName: null },
+      // Two agents of one chat, after a /clear.
+      { serverId: "mac", workspaceId: "loose", projectName: null },
     ];
     expect(countReadyToSend(chats, answerFor, replies)).toEqual({
-      answers: 5,
+      answers: 6,
       chats: 4,
       projects: 3,
     });
