@@ -905,6 +905,18 @@ export const vi: TranslationResources = {
         unavailableTitle: "Workspace không khả dụng",
         checkFailedTitle: "Không kiểm tra được workspace",
       },
+      deadLink: {
+        unknownHostTitle: "Không mở được liên kết này",
+        unknownHost:
+          "Nó dẫn tới một máy tính mà thiết bị này chưa có. Hãy thêm máy tính đó trong Cài đặt trước.",
+        agentNotFoundTitle: "Không tìm thấy cuộc trò chuyện",
+        agentNotFound:
+          "Liên kết đã cũ hoặc bị cắt mất. Hãy tìm cuộc trò chuyện ở thanh bên hoặc trong mục Tìm kiếm.",
+        brokenWorkspace:
+          "Liên kết bị cắt mất hoặc sai. Hãy tìm cuộc trò chuyện ở thanh bên hoặc trong mục Tìm kiếm.",
+        unknownPageTitle: "Không tìm thấy trang",
+        unknownPage: "Paseo không có trang nào ở liên kết này.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "Script của workspace",

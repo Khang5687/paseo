@@ -910,6 +910,18 @@ export const ptBR: TranslationResources = {
         unavailableTitle: "Workspace indisponível",
         checkFailedTitle: "Não foi possível verificar o workspace",
       },
+      deadLink: {
+        unknownHostTitle: "Não foi possível abrir este link",
+        unknownHost:
+          "Ele leva a um computador que este dispositivo não tem. Adicione primeiro esse computador em Configurações.",
+        agentNotFoundTitle: "Chat não encontrado",
+        agentNotFound:
+          "O link é antigo ou está cortado. Procure o chat na barra lateral ou na busca.",
+        brokenWorkspace:
+          "O link está cortado ou errado. Procure o chat na barra lateral ou na busca.",
+        unknownPageTitle: "Página não encontrada",
+        unknownPage: "O Paseo não tem nenhuma página neste link.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "Scripts do workspace",

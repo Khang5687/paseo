@@ -903,6 +903,15 @@ export const zhCN: TranslationResources = {
         unavailableTitle: "工作区不可用",
         checkFailedTitle: "无法检查工作区",
       },
+      deadLink: {
+        unknownHostTitle: "无法打开此链接",
+        unknownHost: "它指向一台此设备上没有的电脑。请先在设置中添加那台电脑。",
+        agentNotFoundTitle: "找不到此聊天",
+        agentNotFound: "链接已过期或不完整。请在侧边栏或搜索中查找此聊天。",
+        brokenWorkspace: "链接不完整或有误。请在侧边栏或搜索中查找此聊天。",
+        unknownPageTitle: "找不到页面",
+        unknownPage: "Paseo 中没有此链接对应的页面。",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "工作区脚本",

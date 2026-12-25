@@ -912,6 +912,18 @@ export const ja: TranslationResources = {
         unavailableTitle: "ワークスペースを利用できません",
         checkFailedTitle: "ワークスペースを確認できませんでした",
       },
+      deadLink: {
+        unknownHostTitle: "このリンクを開けません",
+        unknownHost:
+          "この端末に登録されていないコンピューターへのリンクです。先に設定でそのコンピューターを追加してください。",
+        agentNotFoundTitle: "チャットが見つかりません",
+        agentNotFound:
+          "リンクが古いか途中で切れています。サイドバーか検索でチャットを探してください。",
+        brokenWorkspace:
+          "リンクが途中で切れているか間違っています。サイドバーか検索でチャットを探してください。",
+        unknownPageTitle: "ページが見つかりません",
+        unknownPage: "Paseo にこのリンクのページはありません。",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "ワークスペーススクリプト",

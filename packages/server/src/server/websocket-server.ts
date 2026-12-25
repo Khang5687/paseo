@@ -4434,6 +4434,8 @@ export class VoiceAssistantWebSocketServer {
         agentMessageQueue: true,
         // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
         agentQueueControls: true,
+        // COMPAT(workspaceTitleFollowsChat): added in v0.23.0, remove gate after 2027-06-25.
+        workspaceTitleFollowsChat: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.

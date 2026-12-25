@@ -61,6 +61,10 @@ On a wide screen (iPad, Mac, web) the shortcuts above the list (Notes, Spend, Ag
 
 ## Last chat
 
+The remembered workspace never folds behind "Show more": its row stays in its own place even past the group's limit, so the way back does not vanish when you open a chat of another project (`lastOpenWorkspaceKeys`). That holds when the list is grouped by project, or when the strip shows one project. While a chat of the project is open, a folded group leads with the open row instead.
+
+The open chat's row scrolls into view when the list opens, and when you open a chat from somewhere else (a link, a search, a jump key). It scrolls once per chat, so you can scroll away and close and open the list without losing your place; for 15 seconds it follows the row while rows above it still land. `OpenRowAnchor` sits in each row, `useRevealInScroll` does the scroll, and a phone's closed list waits until it opens. The chosen project's chip scrolls into view the same way.
+
 Each project remembers the workspace you last had open in it (`useSidebarLastChatStore`, per device). `WorkspaceShortcutTargetsSubscriber` records it: whenever the open workspace or the project list changes, it finds the open workspace's project and stores the pair. It reads the project list on every change because a workspace opened before its host's directory loaded has no project yet.
 
 - **Desktop:** the project jump and a rail click show the project and reopen that workspace. On the desktop layout the chat sits beside the list, so going back to where you were is one step.

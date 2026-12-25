@@ -5777,6 +5777,10 @@ export class DaemonClientCore {
     workspaceId: string,
     title: string | null,
     requestId?: string,
+    options?: {
+      /** The title is its chat's new name: the host keeps a name the user gave the workspace. */
+      followsChat?: boolean;
+    },
   ): Promise<{ title: string | null }> {
     const payload = await this.sendCorrelatedSessionRequest({
       requestId,
@@ -5784,6 +5788,7 @@ export class DaemonClientCore {
         type: "workspace.title.set.request",
         workspaceId,
         title,
+        ...(options?.followsChat ? { followsChat: true } : {}),
       },
       responseType: "workspace.title.set.response",
     });

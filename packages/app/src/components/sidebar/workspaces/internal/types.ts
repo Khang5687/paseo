@@ -186,4 +186,6 @@ export type ProjectionInput = SidebarProjectionInput & {
   projectNameHints?: ReadonlyMap<string, string>;
   /** Fork: quiet projects folded into the "More" row; null when nothing folds. */
   quietFold?: { count: number; open: boolean } | null;
+  /** Fork: the chat last open in each project the list shows, which never folds away. */
+  lastOpenKeys?: ReadonlySet<string>;
 };

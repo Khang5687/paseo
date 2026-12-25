@@ -1013,7 +1013,9 @@ test.describe("Workspace tabs on a phone", () => {
           title: renamed,
           expectedCurrentTitle: initialTitle,
         });
-        await expect(page.getByText(renamed, { exact: true })).toBeVisible();
+        // The one chat of a workspace names the workspace too: the title at the top and the tab.
+        await expect(page.getByTestId("workspace-header-title")).toHaveText(renamed);
+        await expect(page.getByText(renamed, { exact: true })).toHaveCount(2);
         await expectTabCount(page, 1);
         await expectAgentTitle(session.client, session.agentId, renamed);
         await expectOneSheetOpen(page);
@@ -1067,7 +1069,7 @@ test.describe("Workspace tabs on a phone", () => {
         await expectTabCount(page, 3);
 
         await openTabSwitcher(page);
-        await expect(page.getByText(renamed, { exact: true })).toBeVisible();
+        await expect(page.getByText(renamed, { exact: true })).toHaveCount(2);
         await page.keyboard.press("Escape");
         await expectNoSheetOpen(page);
       });

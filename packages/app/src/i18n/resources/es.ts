@@ -912,6 +912,18 @@ export const es: TranslationResources = {
         unavailableTitle: "Espacio de trabajo no disponible",
         checkFailedTitle: "No se pudo comprobar el espacio de trabajo",
       },
+      deadLink: {
+        unknownHostTitle: "No se puede abrir este enlace",
+        unknownHost:
+          "Lleva a un ordenador que este dispositivo no tiene. Añade primero ese ordenador en Ajustes.",
+        agentNotFoundTitle: "Chat no encontrado",
+        agentNotFound:
+          "El enlace es antiguo o está cortado. Busca el chat en la barra lateral o en la búsqueda.",
+        brokenWorkspace:
+          "El enlace está cortado o es incorrecto. Busca el chat en la barra lateral o en la búsqueda.",
+        unknownPageTitle: "Página no encontrada",
+        unknownPage: "Paseo no tiene ninguna página en este enlace.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "GuionesWorkspace",
