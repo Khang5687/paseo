@@ -1212,6 +1212,19 @@ describe("showMatch", () => {
     expect(passed.size).toBeGreaterThan(4);
   });
 
+  it("draws the rows on the screen first, and the reserve around them once the match rests", async () => {
+    const chat = await openFind(
+      undefined,
+      Array.from({ length: 120 }, () => 100),
+    );
+    const isReserveDrawn = () => [50, 73].some((row) => chat.top(row) !== null);
+    expect(chat.top(60)).toBe(null);
+    await chat.show(60);
+    await expect.poll(() => chat.top(60), settled).toBe(HEADER + FADE);
+    expect(isReserveDrawn()).toBe(false);
+    await expect.poll(isReserveDrawn, settled).toBe(true);
+  });
+
   it("holds the match for another second each time a row changes height", async () => {
     const chat = await openFind();
     await chat.show(20);

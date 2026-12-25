@@ -96,8 +96,12 @@ const MATCH_QUIET_MS = 1000;
 const MATCH_SETTLES_MS = 5000;
 // The rows around a match get their heights off the screen first, so the chat moves only once. A
 // row that does not come in this time does not hold the match back.
-const MATCH_ROWS_WAIT_MS = 300;
+const MATCH_ROWS_WAIT_MS = 150;
+// A wrong height above the match shifts it, so enough rows are measured there even if all are short.
+const SHORT_ROW_HEIGHT = 80;
 const NO_ROWS: string[] = [];
+// The rows of the full reserve take longer to draw than the jump itself, so they come after it.
+const LANDING_DRAW_DISTANCE = 100;
 // Android draws the last steps of a glide after the list has called it done.
 const GLIDE_TAIL_MS = 100;
 const HISTORY_START_SETTLE_FRAMES = 2;
@@ -133,6 +137,8 @@ interface LandingMatch extends FoundMatch {
   /** When a row last changed its height. */
   changedAt: number;
   isInPlace: boolean;
+  /** The rows it has asked for: once, as every round costs a picture. */
+  rowIds: string[] | null;
 }
 
 // A disclosure toggle changes a row from the row's own state, so LegendList's container does not
@@ -709,7 +715,8 @@ function NativeStreamViewport(
   const matchAimRef = useRef<{ match: LandingMatch; done: Promise<void>; glides: boolean } | null>(
     null,
   );
-  // These stay mounted wherever the chat is, so they have their heights before it moves there.
+  // These stay mounted wherever the chat is, so they have their heights before it moves there. There
+  // are none once the match has settled.
   const [matchRowIds, setMatchRowIds] = useState(NO_ROWS);
   const alwaysRender = useMemo(() => ({ keys: matchRowIds }), [matchRowIds]);
   const placeCurrentMatch = useStableEvent((how?: "glide" | "room-added") => {
@@ -764,22 +771,29 @@ function NativeStreamViewport(
   const hasMatchRows = (match: LandingMatch, index: number) => {
     const state = listRef.current?.getState();
     if (!state || Date.now() - match.at > MATCH_ROWS_WAIT_MS) return true;
+    const isMeasured = (id: string) => {
+      const at = rowIndexById.get(id);
+      // A row that has left the chat has nothing to wait for.
+      if (at === undefined) return true;
+      return rowLayoutSyncRegistry.has(id) && state.sizeAtIndex(at) !== undefined;
+    };
+    if (match.rowIds) return match.rowIds.every(isMeasured);
     const above = readingLine + keyboardLiftRef.current;
     const { first, last } = rowsInViewWith({
       index,
       rowCount: rows.length,
-      heightAt: (at) =>
-        state.sizeAtIndex(at) ??
-        getEstimatedItemSize(rows[at]) ??
-        ESTIMATED_NATIVE_STREAM_ITEM_SIZE,
+      heightAt: (at) => {
+        const known = state.sizeAtIndex(at);
+        if (known !== undefined) return known;
+        if (at < index) return SHORT_ROW_HEIGHT;
+        return getEstimatedItemSize(rows[at]) ?? ESTIMATED_NATIVE_STREAM_ITEM_SIZE;
+      },
       above,
       below: streamViewportMetricsRef.current.viewportHeight - above,
     });
-    const ids = rows.slice(first, last + 1).map((row) => row.id);
-    const isMeasured = (id: string, at: number) =>
-      rowLayoutSyncRegistry.has(id) && state.sizeAtIndex(first + at) !== undefined;
-    if (ids.every(isMeasured)) return true;
-    setMatchRowIds((asked) => (ids.every((id) => asked.includes(id)) ? asked : ids));
+    match.rowIds = rows.slice(first, last + 1).map((row) => row.id);
+    if (match.rowIds.every(isMeasured)) return true;
+    setMatchRowIds(match.rowIds);
     return false;
   };
   const isAimingAtMatch = () =>
@@ -787,21 +801,23 @@ function NativeStreamViewport(
   const showMatch = useStableEvent((match: FoundMatch | null) => {
     if (!match) {
       matchRef.current = null;
-      setMatchRowIds(NO_ROWS);
       return;
     }
     if (!rows.some((item) => getStreamItemMessageId(item) === match.messageId)) return;
     land(() => (isAimingAtMatch() ? null : placeCurrentMatch()));
     const at = Date.now();
-    const found = { ...match, at, changedAt: at, isInPlace: false };
+    const found = { ...match, at, changedAt: at, isInPlace: false, rowIds: null };
     matchRef.current = found;
     // No end pin has to let go first, so the chat need not wait for the mark to be drawn.
     if (!isEndPinnedRef.current) placeCurrentMatch();
     // The rows around it may move it out of the free area while they get their sizes.
     const watch = () => {
-      if (settlingMatch() !== found) return;
-      if (!isAimingAtMatch()) placeCurrentMatch();
-      requestAnimationFrame(watch);
+      if (matchRef.current !== null && matchRef.current !== found) return;
+      const isSettling = settlingMatch() === found;
+      if (isSettling && !isAimingAtMatch()) placeCurrentMatch();
+      // More rows under a moving finger would shift the chat.
+      if (isSettling || isUserScrollActiveRef.current) requestAnimationFrame(watch);
+      else setMatchRowIds(NO_ROWS);
     };
     requestAnimationFrame(watch);
   });
@@ -1273,7 +1289,9 @@ function NativeStreamViewport(
         estimatedListSize={estimatedListSize}
         suppressInitialHide={suppressInitialHide}
         estimatedItemSize={ESTIMATED_NATIVE_STREAM_ITEM_SIZE}
-        drawDistance={drawDistance}
+        drawDistance={
+          matchRowIds.length > 0 ? Math.min(drawDistance, LANDING_DRAW_DISTANCE) : drawDistance
+        }
         getEstimatedItemSize={getEstimatedItemSize}
         scrollEnabled={scrollEnabled}
         showsVerticalScrollIndicator
