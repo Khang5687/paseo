@@ -2,9 +2,11 @@
   "pr": 572,
   "title": "test(app): add property tests for 17 more shipped fixes on the app's screens, and repair two things they show",
   "tests": [
+    "packages/app/src/command-center/workspace-search.test.ts",
     "packages/app/src/components/highlighted-code-block.browser.test.tsx",
     "packages/app/src/components/markdown/renderer.test.ts",
     "packages/app/src/components/realtime-voice-overlay.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-chip-row-gesture.browser.test.tsx",
     "packages/app/src/components/sidebar/project-rail.browser.test.tsx",
     "packages/app/src/components/sidebar/project-status-dots.browser.test.tsx",
     "packages/app/src/components/ui/segmented-control.browser.test.tsx",
