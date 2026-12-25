@@ -4,6 +4,16 @@ import { EventEmitter } from "node:events";
 import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { PassThrough } from "node:stream";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { parse as parseYaml } from "yaml";
@@ -158,6 +168,73 @@ function withoutRequestId(command: Record<string, unknown>): Record<string, unkn
   const { id: _id, ...rest } = command;
   return rest;
 }
+
+/** An OMP with skills on disk, which it lists as it read them last. */
+function startOmpWithSkills(omp: { refreshes: boolean; confirmation: string }) {
+  const child = createOmpChild();
+  const write = (frame: unknown) => child.stdout.write(`${JSON.stringify(frame)}\n`);
+  const onDisk: string[] = [];
+  let known: string[] = [];
+  onTestCommand(child, ({ id, type, message }) => {
+    const reply = (response: Record<string, unknown>) =>
+      write({ id, type: "response", command: type, success: true, ...response });
+    if (type === "refresh_commands" && !omp.refreshes) {
+      reply({ success: false, error: "Unknown command: refresh_commands" });
+      return;
+    }
+    if (type === "refresh_commands" || message === "/reload-plugins") known = [...onDisk];
+    if (type === "prompt") {
+      write({ type: "command_output", text: omp.confirmation });
+      reply({ data: { agentInvoked: false } });
+      return;
+    }
+    const skills = known.map((name) => ({ name, source: "skill" }));
+    reply({ data: { commands: [{ name: "reload-plugins", source: "builtin" }, ...skills] } });
+  });
+  return { child, onDisk, say: (text: string) => write({ type: "command_output", text }) };
+}
+
+test("rule: opening the / menu finds new skills on any OMP and writes nothing in the chat", async () => {
+  // What an OMP can do: answer a refresh request, or only run its own /reload-plugins, whose
+  // confirmation line has other words in each release.
+  const release = record({
+    refreshes: constantFrom(true, false, false, false),
+    confirmation: oneof(
+      constantFrom("Plugins reloaded.", "Reloaded plugin skills and slash commands.", "Xong 🏁"),
+      string({ minLength: 1 }),
+    ),
+  });
+  const step = oneof(
+    record({ do: constantFrom("install a skill" as const, "open the menu" as const) }),
+    record({
+      do: constant("run a command" as const),
+      output: oneof(constantFrom("Plugins reloaded.", "Session saved."), string({ minLength: 1 })),
+    }),
+  );
+  await assertProperty(
+    asyncProperty(release, array(step, { maxLength: 8 }), async (omp, steps) => {
+      const { child, onDisk, say } = startOmpWithSkills(omp);
+      const session = await createRuntime(child).startSession({ cwd: "/workspace/project" });
+      const chat: unknown[] = [];
+      session.onEvent((event) => {
+        if (event.type === "command_output") chat.push(event.text);
+      });
+      const expected: string[] = [];
+      for (const action of [...steps, { do: "open the menu" as const }]) {
+        if (action.do === "install a skill") onDisk.push(`skill-${onDisk.length}`);
+        else if (action.do === "run a command") {
+          say(action.output);
+          expected.push(action.output);
+        } else {
+          const names = (await session.refreshCommands()).map((command) => command.name);
+          expect(names).toEqual(["reload-plugins", ...onDisk]);
+        }
+      }
+      expect(chat).toEqual(expected);
+      await session.close();
+    }),
+  );
+});
 
 describe("OMP CLI runtime", () => {
   test("starts OMP behind the session's launch wrap and negotiates through the wrap", async () => {
