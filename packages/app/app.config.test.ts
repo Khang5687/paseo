@@ -567,8 +567,12 @@ describe("F-Droid shared-root Android autolinking", () => {
     const { workspaceRoot, appDir, androidDir } = await createDisposableAppCopy();
 
     try {
+      const isForAndroid = (name: string) => {
+        const file = resolve(__dirname, "modules", name, "expo-module.config.json");
+        return JSON.parse(readFileSync(file, "utf8")).platforms.includes("android");
+      };
       const localModuleNames = readdirSync(resolve(__dirname, "modules"), { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
+        .filter((entry) => entry.isDirectory() && isForAndroid(entry.name))
         .map((entry) => entry.name)
         .sort();
       expect(localModuleNames.length).toBeGreaterThan(0);
