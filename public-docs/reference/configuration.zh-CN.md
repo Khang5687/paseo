@@ -236,6 +236,8 @@ nav: 配置
 | `PASEO_LOG_FORMAT`                   | 旧版控制台日志格式覆盖项。                                                                             |
 | `MCP_DEBUG`                          | 设为 `1` 以启用详细的内部 MCP 调试日志。                                                               |
 
+`PASEO_PRIVATE_ENV` 只用于密钥。如果把 `PASEO_HOME` 或代理设置等变量列进去，daemon 自己也会读不到它们。请在启动 daemon 的服务中设置该列表和密钥，并通过该服务重启：从 Agent 或终端启动的 daemon 两者都没有。
+
 ### 语音与听写 {#speech-and-voice}
 
 | 变量                                        | 覆盖项或行为                                                                                             |

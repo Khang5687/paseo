@@ -853,6 +853,11 @@ export class DaemonConfigStore {
     return this.speechOwner ? this.speechOwner.read(persisted) : {};
   }
 
+  /** From the environment that also decides the `hasApiKey` clients see. Never send it to one. */
+  voiceCleanupApiKey(): string | undefined {
+    return this.speechOwner?.cleanupApiKey();
+  }
+
   private readPatchedSpeech(
     speechPatch: SpeechSettingsPatch,
   ): Pick<MutableDaemonConfig, "features" | "envOverrides"> {

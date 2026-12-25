@@ -3,6 +3,7 @@
   "title": "feat(server): keep listed environment variables out of agents and terminals",
   "tests": [
     "packages/server/scripts/supervisor.private-env.posix.test.ts",
-    "packages/server/src/server/private-env.test.ts"
+    "packages/server/src/server/private-env.test.ts",
+    "packages/server/src/server/speech/speech-settings.test.ts"
   ]
 }

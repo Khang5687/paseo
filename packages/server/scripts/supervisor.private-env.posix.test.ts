@@ -44,14 +44,72 @@ interface ProcessRecord {
 
 let home: string;
 let work: string;
-let log: string;
 let supervisor: IsolatedSupervisor;
 let client: DaemonClient;
 let workspaceId: string;
 
 const probe = (...args: string[]) => [process.execPath, PROBE, ...args];
 
-function records(): ProcessRecord[] {
+const logOf = (daemonHome: string) => path.join(daemonHome, "processes.jsonl");
+
+function startDaemon(
+  daemonHome: string,
+  { [LIST]: list, ...env }: Record<string, string>,
+): IsolatedSupervisor {
+  return spawnIsolatedSupervisor({
+    home: daemonHome,
+    env: {
+      ...process.env,
+      ...env,
+      NODE_OPTIONS: `--require=${PROBE}`,
+      PRIVATE_ENV_LOG: logOf(daemonHome),
+      ELEVENLABS_API_KEY: "test-key-1",
+      MISTRAL_VIBE_API_KEY: "test-key-2",
+      OPENROUTER_API_KEY: "test-key-3",
+      [SHARED]: "test-key-4",
+      // Nothing listens there, so the usage check cannot reach OpenRouter.
+      https_proxy: "http://127.0.0.1:1",
+    },
+    paseoEnv: list ? { [LIST]: list } : {},
+  });
+}
+
+/** Connects once the daemon listens; `previousPid` is a daemon that is on its way out. */
+async function connect(
+  daemonHome: string,
+  { diagnostics }: IsolatedSupervisor,
+  previousPid?: number,
+): Promise<DaemonClient> {
+  return vi
+    .waitFor(
+      async () => {
+        const instance = await readDaemonInstance(daemonHome);
+        if (!instance?.listen) throw new Error("the daemon is not listening yet");
+        const connected = new DaemonClient({
+          url: `ws://${instance.listen}/ws`,
+          reconnect: { enabled: false },
+        });
+        await connected.connect();
+        if ((await connected.getDaemonStatus()).pid !== previousPid) return connected;
+        await connected.close();
+        throw new Error("the previous daemon still answers");
+      },
+      { timeout: 90_000, interval: 200 },
+    )
+    .catch((error: unknown) => {
+      throw new Error(diagnostics(), { cause: error });
+    });
+}
+
+async function stopDaemon(daemonHome: string, { process: child }: IsolatedSupervisor) {
+  await stopDaemonInstance(daemonHome, { force: true, timeoutMs: 15_000 }).catch(() => undefined);
+  child.kill("SIGKILL");
+  await reapTerminalWorkers({ paseoHome: daemonHome, gracefulMs: 0 }).catch(() => undefined);
+  await removeTempDir(daemonHome);
+}
+
+function records(daemonHome = home): ProcessRecord[] {
+  const log = logOf(daemonHome);
   if (!existsSync(log)) return [];
   return readFileSync(log, "utf8")
     .split("\n")
@@ -78,7 +136,6 @@ async function expectClean(part: string): Promise<void> {
 beforeAll(async () => {
   home = await createTempDir("paseo-private-env-", { cleanup: "manual" });
   work = path.join(home, "work");
-  log = path.join(home, "processes.jsonl");
   const bin = path.join(home, "bin");
   await mkdir(work);
   await mkdir(bin);
@@ -119,36 +176,11 @@ beforeAll(async () => {
       },
     }),
   );
-  supervisor = spawnIsolatedSupervisor({
-    home,
-    env: {
-      ...process.env,
-      PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
-      NODE_OPTIONS: `--require=${PROBE}`,
-      PRIVATE_ENV_LOG: log,
-      ELEVENLABS_API_KEY: "test-key-1",
-      MISTRAL_VIBE_API_KEY: "test-key-2",
-      OPENROUTER_API_KEY: "test-key-3",
-      [SHARED]: "test-key-4",
-      // Nothing listens there, so the usage check cannot reach OpenRouter.
-      https_proxy: "http://127.0.0.1:1",
-    },
-    paseoEnv: { [LIST]: PRIVATE.join(",") },
+  supervisor = startDaemon(home, {
+    PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
+    [LIST]: [...PRIVATE, "MISSPELLED_KEY", "sk-test-pasted"].join(","),
   });
-  const listen = await vi
-    .waitFor(
-      async () => {
-        const address = (await readDaemonInstance(home))?.listen;
-        if (!address) throw new Error("the daemon is not listening yet");
-        return address;
-      },
-      { timeout: 90_000, interval: 200 },
-    )
-    .catch((error: unknown) => {
-      throw new Error(supervisor.diagnostics(), { cause: error });
-    });
-  client = new DaemonClient({ url: `ws://${listen}/ws`, reconnect: { enabled: false } });
-  await client.connect();
+  client = await connect(home, supervisor);
   const opened = await client.openProject(work);
   if (!opened.workspace) throw new Error(opened.error ?? "the project did not open");
   workspaceId = opened.workspace.id;
@@ -156,10 +188,7 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await client?.close();
-  await stopDaemonInstance(home, { force: true, timeoutMs: 15_000 }).catch(() => undefined);
-  supervisor?.process.kill("SIGKILL");
-  await reapTerminalWorkers({ paseoHome: home, gracefulMs: 0 }).catch(() => undefined);
-  await removeTempDir(home);
+  await stopDaemon(home, supervisor);
 }, 60_000);
 
 test("the supervisor and the daemon start with the keys, then drop them from their environment", async () => {
@@ -184,8 +213,18 @@ test("speech and the OpenRouter usage card still find their keys", async () => {
   });
   expect(config.features?.voiceMode.cleanup).toMatchObject({ hasApiKey: true });
   const { reports } = await client.listUsageReports();
-  expect(reports.map((report) => report.id)).toContain("openrouter-host:key");
+  // The card had a key to ask with: what failed is the closed proxy.
+  expect(reports.find((report) => report.id === "openrouter-host:key")?.report).toEqual({
+    status: "error",
+    error: "fetch failed",
+  });
 }, 60_000);
+
+test("a listed name that is not set is in the log, and nothing that may be a value", async () => {
+  const daemonLog = readFileSync(path.join(home, "daemon.log"), "utf8");
+  expect(daemonLog).toContain('"names":["MISSPELLED_KEY"],"unreadableEntries":1');
+  expect(daemonLog).not.toContain("sk-test-pasted");
+});
 
 test("a terminal, its worker and a Run card's command", async () => {
   const [command, ...args] = probe("terminal");
@@ -301,3 +340,53 @@ test("no process below the daemon was started with a private key", () => {
   // tsx starts a loader thread in the supervisor and one in the daemon, before any Paseo code runs.
   expect(leaked.map(({ command }) => command)).toEqual(["thread ", "thread "]);
 });
+
+test("a terminal worker from before the list starts clean terminals", async () => {
+  const oldHome = await createTempDir("paseo-private-env-old-", { cleanup: "manual" });
+  const folder = path.join(oldHome, "work");
+  await mkdir(folder);
+  const openTerminal = async (daemon: DaemonClient, args: string[]) => {
+    const { workspace } = await daemon.openProject(folder);
+    const terminal = { workspaceId: workspace!.id, command: process.execPath, args };
+    expect((await daemon.createTerminal(folder, "probe", undefined, terminal)).error).toBeNull();
+  };
+  const namesOf = async (name: string) => {
+    const find = () => records(oldHome).find(({ command }) => command.endsWith(` ${name}`));
+    await expect.poll(find, { timeout: 30_000 }).toBeDefined();
+    return find()?.names;
+  };
+  const workers = () =>
+    records(oldHome).filter(({ command }) => command.includes("--paseo-terminal-worker")).length;
+
+  let running = startDaemon(oldHome, {});
+  try {
+    const before = await connect(oldHome, running);
+    // A terminal that stays open keeps its worker through the restart.
+    await openTerminal(before, ["-e", "setInterval(() => {}, 1000)"]);
+    await openTerminal(before, [PROBE, "before-list"]);
+    expect(await namesOf("before-list")).toEqual([...PRIVATE, SHARED]);
+    const { pid } = await before.getDaemonStatus();
+    running.process.kill("SIGKILL");
+    process.kill(pid, "SIGKILL");
+    await before.close().catch(() => undefined);
+
+    running = startDaemon(oldHome, { [LIST]: PRIVATE.join(",") });
+    const after = await connect(oldHome, running, pid);
+    await openTerminal(after, [PROBE, "after-list"]);
+    expect(await namesOf("after-list")).toEqual([SHARED]);
+    expect(workers()).toBe(1);
+
+    // The supervisor hands the keys and the list to every daemon it starts.
+    const { pid: listedPid } = await after.getDaemonStatus();
+    await after.restartServer("test");
+    await after.close().catch(() => undefined);
+    const restarted = await connect(oldHome, running, listedPid);
+    await openTerminal(restarted, [PROBE, "after-restart"]);
+    expect(await namesOf("after-restart")).toEqual([SHARED]);
+    const { config } = await restarted.getDaemonConfig();
+    expect(config.features?.voiceMode.cleanup).toMatchObject({ hasApiKey: true });
+    await restarted.close();
+  } finally {
+    await stopDaemon(oldHome, running);
+  }
+}, 180_000);

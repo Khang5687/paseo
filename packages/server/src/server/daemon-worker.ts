@@ -145,9 +145,17 @@ function applyCliFlagOverrides(config: ReturnType<typeof loadConfig>): void {
 async function main() {
   // First, so nothing spawns or copies process.env while the private variables or Paseo's
   // threadpool size are still in it.
-  holdPrivateEnv();
+  const unmatched = holdPrivateEnv();
   await startThreadpoolAndDropDefaultSize();
   const { paseoHome, logger, config } = bootstrapFromEnvironment();
+  if (unmatched.length > 0) {
+    // A key pasted into the list must not reach the log, so only a plain capital name is shown.
+    const names = unmatched.filter((entry) => /^[A-Z][A-Z_]*$/.test(entry));
+    writeWorkerLifecycleLog(paseoHome, "PASEO_PRIVATE_ENV lists variables that are not set", {
+      names,
+      unreadableEntries: unmatched.length - names.length,
+    });
+  }
   for (const variable of initializeEnvironmentProxy()) {
     writeWorkerLifecycleLog(paseoHome, "Ignoring invalid or unsupported HTTP proxy variable", {
       variable,

@@ -238,6 +238,8 @@ Active under foreground `paseo daemon run`, Docker, and direct supervisor launch
 | `PASEO_LOG_FORMAT`                   | Legacy console log format override.                                                                                        |
 | `MCP_DEBUG`                          | Set to `1` to enable verbose internal MCP debug logging.                                                                   |
 
+`PASEO_PRIVATE_ENV` is for keys only. A listed variable such as `PASEO_HOME` or a proxy setting stops working for the daemon too. Set the list and the keys in the service that starts the daemon and restart it through that service: a daemon started from an agent or a terminal has neither.
+
 ### Speech and voice {#speech-and-voice}
 
 | Variable                                    | Overrides / behavior                                                                                              |

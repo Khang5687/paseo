@@ -18,6 +18,7 @@ function split(env: Record<string, string>, privateNames: string[]) {
   return {
     hidden: Object.fromEntries(entries.filter(([key]) => privateNames.includes(key))),
     visible: Object.fromEntries(entries.filter(([key]) => !privateNames.includes(key))),
+    absent: privateNames.filter((key) => !(key in env)),
   };
 }
 
@@ -35,13 +36,14 @@ describe("private environment variables", () => {
             PASEO_PRIVATE_ENV: privateNames.join(separator),
           };
 
-          const taken = takePrivateEnv(env, "linux");
+          const { taken, unmatched } = takePrivateEnv(env, "linux");
           // Some launches pass an already merged environment through a second time.
           const child = createExternalProcessEnv(createExternalProcessEnv(env, overlay));
 
-          const { hidden, visible } = split(base, privateNames);
+          const { hidden, visible, absent } = split(base, privateNames);
           expect(child).toEqual({ ...visible, ...overlay });
           expect(taken).toEqual(hidden);
+          expect(unmatched).toEqual(absent);
         },
       ),
     );
@@ -52,7 +54,7 @@ describe("private environment variables", () => {
       property(dictionary(name, constantFrom("value")), (before) => {
         const env = { ...before };
 
-        expect(takePrivateEnv(env, "linux")).toEqual({});
+        expect(takePrivateEnv(env, "linux")).toEqual({ taken: {}, unmatched: [] });
         expect(env).toEqual(before);
       }),
     );
@@ -61,7 +63,10 @@ describe("private environment variables", () => {
   test("Windows names match in any case", () => {
     const env = { Paseo_Private_Env: "openai_api_key", OpenAI_Api_Key: "key", Path: "C:\\bin" };
 
-    expect(takePrivateEnv(env, "win32")).toEqual({ OPENAI_API_KEY: "key" });
+    expect(takePrivateEnv(env, "win32")).toEqual({
+      taken: { OPENAI_API_KEY: "key" },
+      unmatched: [],
+    });
     expect(env).toEqual({ Path: "C:\\bin" });
   });
 
