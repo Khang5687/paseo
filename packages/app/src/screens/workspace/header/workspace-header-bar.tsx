@@ -5,6 +5,7 @@ import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import {
   TitleActionButton,
+  TitleActionGlyph,
   TitleActionLine,
   type TitleAction,
 } from "@/components/headers/title-action";
@@ -57,10 +58,11 @@ export function WorkspaceHeaderBar({
             </View>
           ) : (
             <View style={[textGroupStyle, titleAction && styles.titleTextGroupTarget]}>
-              <TitleActionLine action={titleAction}>
+              <TitleActionLine action={isCompact ? titleAction : null}>
                 <ScreenTitle testID="workspace-header-title">{title}</ScreenTitle>
               </TitleActionLine>
               {subtitle}
+              {titleAction && !isCompact ? <TitleActionGlyph action={titleAction} /> : null}
               {titleAction ? <TitleActionButton action={titleAction} /> : null}
             </View>
           )}

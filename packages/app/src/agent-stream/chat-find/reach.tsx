@@ -11,7 +11,7 @@ import { supportsHeaderTitleAction } from "@/constants/presentation";
 import { openChatFind } from "./request";
 
 const ThemedSearch = withUnistyles(Search);
-const FIND_ICON = <ThemedSearch size={TOUCH_ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
+const FIND_ICON = <ThemedSearch size={TOUCH_ICON_SIZE.xs} uniProps={mutedIconColorMapping} />;
 
 /**
  * Find in the chat a header names, for touch. The desktop apps, Electron and GPUI, have none at

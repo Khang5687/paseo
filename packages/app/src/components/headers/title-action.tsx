@@ -6,7 +6,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 /**
  * Makes a header's title block one touch target. A phone's header, and an upright iPad's beside
  * its sidebar, have no room for another 44pt icon button; the title block is that big already, so
- * the action costs the title only its glyph.
+ * the action costs the title only its glyph (`TitleActionGlyph`).
  */
 export interface TitleAction {
   icon: ReactNode;
@@ -27,9 +27,14 @@ export function TitleActionLine({
   return (
     <View style={styles.line}>
       <View style={styles.title}>{children}</View>
-      {action.icon}
+      <TitleActionGlyph action={action} />
     </View>
   );
+}
+
+/** The action's glyph, for a row that ends with it. A long title gives way to it. */
+export function TitleActionGlyph({ action }: { action: TitleAction }) {
+  return <View style={styles.glyph}>{action.icon}</View>;
 }
 
 /**
@@ -60,6 +65,9 @@ const styles = StyleSheet.create((theme) => ({
   title: {
     flexShrink: 1,
     minWidth: 0,
+  },
+  glyph: {
+    flexShrink: 0,
   },
   button: {
     position: "absolute",

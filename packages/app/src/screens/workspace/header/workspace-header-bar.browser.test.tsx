@@ -1,6 +1,8 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { Dimensions } from "react-native";
 import { afterEach, expect, it } from "vitest";
+import { page } from "vitest/browser";
 import { WorkspaceHeaderBar, type WorkspaceHeaderBarProps } from "./workspace-header-bar";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -16,6 +18,8 @@ const PROPS: WorkspaceHeaderBarProps = {
   menu: <span data-testid="slot-menu" />,
   trailing: <span data-testid="slot-trailing" />,
 };
+
+const FIND_ICON = <svg data-testid="find-icon" width={14} height={14} />;
 
 function mount() {
   container = document.createElement("div");
@@ -78,7 +82,7 @@ it("runs the title action from anywhere on the title and project, at a touch tar
   let runs = 0;
   const render = mount();
   const titleAction = {
-    icon: <span data-testid="find-icon" />,
+    icon: FIND_ICON,
     label: "Find in this chat",
     onPress: () => runs++,
     testID: "title-action",
@@ -96,4 +100,24 @@ it("runs the title action from anywhere on the title and project, at a touch tar
 
   render({ titleAction, isLoading: true });
   expect(find("title-action")).toBeNull();
+});
+
+it.each([
+  { layout: "a phone, after the title", width: 390, before: "workspace-header-title" },
+  { layout: "an iPad, after the project", width: 820, before: "slot-subtitle" },
+])("draws the title action's glyph whole on $layout, however long that is", async (input) => {
+  await page.viewport(input.width, 1180);
+  await expect.poll(() => Dimensions.get("window").width).toBe(input.width);
+  const titleAction = { icon: FIND_ICON, label: "Find", onPress() {}, testID: "title-action" };
+  const render = mount();
+  for (const title of ["Fix login", "Fix login ".repeat(60)]) {
+    render({ title, titleAction });
+    const rect = (id: string) => find(id)!.getBoundingClientRect();
+    expect(rect("find-icon").width).toBe(14);
+    expect(rect("find-icon").left).toBeGreaterThan(rect(input.before).right);
+    expect(rect("find-icon").right).toBeLessThanOrEqual(rect("slot-menu").left);
+    // On a phone the project has a line of its own.
+    const isBeside = rect("slot-subtitle").top < rect("find-icon").bottom;
+    expect(isBeside).toBe(input.before === "slot-subtitle");
+  }
 });
