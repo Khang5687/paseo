@@ -75,7 +75,9 @@ const readError = ({ sheet }: Row) => find(`${sheet}-error`)?.textContent ?? "";
 /** The opener is a button, or a row that holds one. */
 async function open(row: Row): Promise<void> {
   await expect.poll(() => find(row.opener)).not.toBeNull();
-  await press(row.opener);
+  const opener = find(row.opener);
+  const button = opener?.querySelector<HTMLElement>('[role="button"]') ?? opener;
+  await act(async () => button?.click());
   await expect.poll(() => readBox(row)).not.toBeNull();
 }
 
@@ -100,10 +102,11 @@ it("rule: a long settings text that could not be saved stays on his screen until
   const confirm = vi.spyOn(window, "confirm");
   await assertProperty(
     asyncProperty(
-      constantFrom(...Object.values(ROWS)),
+      constantFrom(...(Object.keys(ROWS) as (keyof typeof ROWS)[])),
       words,
       constantFrom("the computer is away", "the computer refuses"),
-      async (row, typed, why) => {
+      async (name, typed, why) => {
+        const row = ROWS[name];
         confirm.mockReset().mockReturnValue(false);
         dropSettingsEdit(row.editKey);
         connect(async () => {
