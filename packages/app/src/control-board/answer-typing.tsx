@@ -17,10 +17,8 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
-// eslint-disable-next-line no-restricted-imports -- Reads which box is typed in; it does not render one.
-import { TextInput } from "react-native";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
-import { isWeb } from "@/constants/platform";
+import { focusedTextInput } from "@/components/ui/text-input/focused-input";
 import { useKeyboardIsOver } from "@/keyboard/shift";
 import { typingScrollTop } from "./chat-side";
 import { createTypingGate, type TypedBox } from "./typing-gate";
@@ -117,13 +115,6 @@ export function useAnswerField(hasBox: boolean): AnswerField & {
     () => ({ card, row, box, onFocus: handleFocus, onBlur: handleBlur }),
     [handleBlur, handleFocus],
   );
-}
-
-/** React Native Web has the box itself under the name of React Native's old id. */
-function focusedTextInput(): View | null {
-  const { State } = TextInput;
-  const input: unknown = isWeb ? State.currentlyFocusedField() : State.currentlyFocusedInput();
-  return (input as View | undefined) ?? null;
 }
 
 /** A card of the app's own with answer boxes in it, as the chat draws a box of questions. */

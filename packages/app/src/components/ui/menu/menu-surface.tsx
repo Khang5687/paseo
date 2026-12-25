@@ -52,6 +52,8 @@ import {
 } from "@/components/adaptive-modal-sheet";
 import { SPACING, type Theme } from "@/styles/theme";
 import { RetainedPanelActiveContext } from "@/components/retained-panel";
+import { isWeb } from "@/constants/platform";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useMenuContext, MenuContextProvider } from "./menu-context";
 import { MenuPage } from "./menu-item";
 import { currentPageId, isSubPageOpen } from "./menu-navigation";
@@ -688,7 +690,8 @@ function MenuSheetCanvasBody({
     );
   }, [commitContentHeight, maxHeight, safeAreaInsets.bottom]);
 
-  const tryCommitScroll = useCallback(() => {
+  const commitScroll = useStableEvent(() => {
+    if (scrollCountRef.current === 0) return;
     const {
       frameHeight,
       bodyHeight,
@@ -729,7 +732,30 @@ function MenuSheetCanvasBody({
     metricsRef.current.intrinsicScrollHeight = resolved.intrinsicScrollHeight;
     setIntrinsicScrollMode(resolved.intrinsicScrollHeight);
     commitContentHeight(resolved.height);
-  }, [commitContentHeight, tryCommitStatic]);
+  });
+
+  // React Native Web measures each part of one layout in a timeout of its own, against the page as
+  // it is by then. A height committed after the first part would resize the sheet before the next
+  // one is measured, and the mix of two layouts would never settle. So wait for all of them.
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tryCommitScroll = useCallback(() => {
+    if (!isWeb) {
+      commitScroll();
+      return;
+    }
+    if (commitTimerRef.current !== null) return;
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = null;
+      commitScroll();
+    }, 0);
+  }, [commitScroll]);
+  useEffect(
+    () => () => {
+      if (commitTimerRef.current !== null) clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    },
+    [],
+  );
 
   const measureEpochRef = useRef(0);
   const bodyRef = useRef<View | null>(null);
