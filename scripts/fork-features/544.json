@@ -5,6 +5,7 @@
     "packages/app/src/components/ui/autocomplete-file-names.browser.test.tsx",
     "packages/app/src/composer/actions.test.ts",
     "packages/app/src/composer/chat-choices.test.ts",
+    "packages/app/src/composer/draft/input-draft.live.test.tsx",
     "packages/app/src/composer/queue/actions.test.ts",
     "packages/app/src/composer/queue/track.browser.test.tsx",
     "packages/app/src/screens/new-workspace/create-notice.test.ts",

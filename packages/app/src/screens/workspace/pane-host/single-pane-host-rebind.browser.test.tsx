@@ -1419,6 +1419,8 @@ for (const { host, canMove, order } of [
     await setComposerText("two, better");
     await act(async () => toolbarButton("Queue message").click());
     await expect.poll(queue.texts).toEqual(order);
+    await setComposerText("four");
+    expect(toolbarButton("Send and steer")).toBeTruthy();
   });
 }
 
