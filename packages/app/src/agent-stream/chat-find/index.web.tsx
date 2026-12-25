@@ -20,6 +20,7 @@ import type { ChatFindProps, ChatFindExpansionProps } from "./types";
 import { useLandedMatch } from "./landing.web";
 
 const SelectedMessage = createContext<string | null>(null);
+const IsOpen = createContext(false);
 const Search = createContext<((query: string) => void) | null>(null);
 const WIDGET_DATASET = { chatFindWidget: "true" };
 const ROOT_STYLE = {
@@ -38,6 +39,11 @@ let nextHighlightId = 0;
  */
 export function useChatFindSelectedMessageId(): string | null {
   return useContext(SelectedMessage);
+}
+
+/** Whether the bar is open, for a control that would lie over a found message. */
+export function useIsChatFindOpen(): boolean {
+  return useContext(IsOpen);
 }
 
 /**
@@ -119,7 +125,9 @@ export function ChatFind({
       {/* A search result's landed match fades out through this one; it stays empty otherwise. */}
       <style ref={fadeStyle} />
       <Search.Provider value={search}>
-        <SelectedMessage.Provider value={state.selectedItemId}>{children}</SelectedMessage.Provider>
+        <SelectedMessage.Provider value={state.selectedItemId}>
+          <IsOpen.Provider value={state.open}>{children}</IsOpen.Provider>
+        </SelectedMessage.Provider>
       </Search.Provider>
       {state.open && (
         <View style={styles.overlay} dataSet={WIDGET_DATASET}>

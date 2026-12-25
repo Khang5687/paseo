@@ -6,10 +6,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useNearBottom } from "../near-bottom";
 import { createScrollMoves } from "../scroll-moves";
 import type { StreamViewportHandle } from "../strategy";
+import type { OutlineMessage } from "./messages";
 import { createActivePromptPublisher } from "./model";
 import { useAwake } from "./use-awake";
 import { useChatOutline } from "./use-chat-outline";
-import { useOwnMessages, type OwnMessagesInput } from "./use-own-messages";
+import { useCurrentMessage, useOwnMessages, type OwnMessagesInput } from "./use-own-messages";
 import { useWayBack } from "./use-way-back";
 
 const runtime = vi.hoisted(() => ({
@@ -71,6 +72,25 @@ describe("useOwnMessages", () => {
   });
 });
 
+describe("useCurrentMessage", () => {
+  it("is the newest message at the end of the chat, whatever row is at the top", () => {
+    const reading = createActivePromptPublisher();
+    reading.publish(20);
+    const messages = [{ seq: 10 }, { seq: 20 }, { seq: 90 }] as OutlineMessage[];
+    const { result } = renderHook(() => {
+      const nearBottom = useNearBottom("agent-1");
+      return { nearBottom, current: useCurrentMessage(messages, reading, nearBottom) };
+    });
+    expect(result.current.current).toBe(2);
+    act(() => result.current.nearBottom.set(false));
+    expect(result.current.current).toBe(1);
+    act(() => reading.publish(10));
+    expect(result.current.current).toBe(0);
+    act(() => result.current.nearBottom.set(true));
+    expect(result.current.current).toBe(2);
+  });
+});
+
 describe("useAwake", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -101,12 +121,16 @@ describe("useAwake", () => {
     pass(2_000);
     scroll(-10);
     expect(result.current.phase).toBe("asleep");
+    // A slow finger moves a few points at a time.
+    scroll(-10);
+    scroll(-10);
     for (let step = 0; step < 10; step += 1) {
-      scroll(-60);
       expect(result.current.phase).toBe("awake");
       pass(1_000);
+      expect(result.current.phase).toBe("awake");
+      scroll(-60);
     }
-    pass(1_600);
+    pass(2_600);
     expect(result.current.phase).not.toBe("awake");
     pass(1_000);
     expect(result.current.phase).toBe("asleep");

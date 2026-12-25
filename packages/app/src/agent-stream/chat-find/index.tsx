@@ -11,7 +11,7 @@ import {
 import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { FindBarRoomProvider } from "../match-placement";
+import { FindBarRoomProvider, useFindBarRoom } from "../match-placement";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
 import { useLandedMark } from "./landing";
@@ -123,6 +123,11 @@ export function ChatFindExpansion({ messageId, children }: ChatFindExpansionProp
 /** The message a search result landed on, so its row lifts its render cap. */
 export function useChatFindSelectedMessageId(): string | null {
   return useContext(LandedMessage).messageId;
+}
+
+/** Whether the bar is open, for a control that would lie over a found message. */
+export function useIsChatFindOpen(): boolean {
+  return useFindBarRoom() > 0;
 }
 
 /** Only web chat notes search with it, to jump to text whose message is not loaded. */
