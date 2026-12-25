@@ -1,6 +1,6 @@
 {
   "pr": 565,
-  "title": "test(app): add property tests for 23 shipped fixes on the app's screens",
+  "title": "test(app): add property tests for 23 shipped fixes on the app's screens, and fix the model list they caught",
   "tests": [
     "packages/app/src/background-work/presentation.test.ts",
     "packages/app/src/background-work/track.browser.test.tsx",
