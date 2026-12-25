@@ -3048,6 +3048,11 @@ export const AgentTimelineSearchRequestMessageSchema = z.object({
   requestId: z.string(),
   query: z.string(),
   cursor: z.number().int().nonnegative().optional(),
+  /**
+   * Words typed without accents also find accented ones. Gate on
+   * `server_info.features.timelineSearchAnyAccent`.
+   */
+  anyAccent: z.boolean().optional(),
 });
 
 export const AgentMessagesSearchFilterSchema = z.object({
@@ -6280,6 +6285,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(messageSearchCopies): fork-only. agent.messages.copy.* and
         // agent.messages.search `sourceServerId` (docs/chat-search.md).
         messageSearchCopies: z.boolean().optional(),
+        // COMPAT(timelineSearchAnyAccent): fork-only. agent.timeline.search `anyAccent`.
+        timelineSearchAnyAccent: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
