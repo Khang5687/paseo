@@ -484,7 +484,19 @@ async function session(variant, count) {
       shell("pm uninstall lab.expo || true");
       return;
     }
-    return plainStarts(variant, APP);
+    if (!process.env.LABEL.includes("floors")) return plainStarts(variant, APP);
+    // The three least starts, on one machine and compiled the way a phone does it at an install.
+    const compile = (app) => shell(`cmd package compile -r install -f ${app} 2>&1 || true`);
+    compile(APP);
+    await plainStarts(variant, APP);
+    shell(`pm uninstall ${APP}; pm uninstall lab.expo; pm uninstall lab.blank`);
+    for (const name of ["expo", "blank"]) {
+      adb("install", `/tmp/apk/${name}.apk`);
+      compile(`lab.${name}`);
+      await plainStarts(name, `lab.${name}`);
+      shell(`pm uninstall lab.${name}`);
+    }
+    return;
   }
   // Off first: a lower version number does not install over a higher one, and two apps must not share saved data.
   shell(`pm uninstall ${APP} || true`);
