@@ -1,4 +1,8 @@
-import type { AgentAttachment, QueuedProviderSwitch } from "@getpaseo/protocol/messages";
+import type {
+  AgentAttachment,
+  InlineAttachmentRef,
+  QueuedProviderSwitch,
+} from "@getpaseo/protocol/messages";
 import type { DaemonDatabase, SchemaModule, WriteSql } from "../../../database/index.js";
 import type { AgentPromptSource } from "../envelope.js";
 import {
@@ -29,9 +33,9 @@ import {
  *
  * `agent_message_queue_items` holds undelivered messages. Caller-supplied strings (`id_json`,
  * `text_json`, `session_mode_json`, `fingerprint_json`) and structured payloads
- * (`attachments_json`, `source_json`, `author_json`, `provider_switch_json`) are stored as JSON strings because
- * `node:sqlite` truncates raw `TEXT` values at the first NUL byte and replaces lone surrogates
- * with U+FFFD during UTF-8 conversion.
+ * (`attachments_json`, `attachment_refs_json`, `source_json`, `author_json`,
+ * `provider_switch_json`) are stored as JSON strings because `node:sqlite` truncates raw `TEXT`
+ * values at the first NUL byte and replaces lone surrogates with U+FFFD during UTF-8 conversion.
  */
 const SCHEMA_V1 = `
 CREATE TABLE agent_message_queue_recipients (
@@ -68,6 +72,12 @@ export const agentMessageQueueSchema: SchemaModule = {
     { up: (sql) => sql.exec(SCHEMA_V1) },
     // The account that sent a person's message, so a queued message keeps its author across restarts.
     { up: (sql) => sql.exec("ALTER TABLE agent_message_queue_items ADD COLUMN author_json TEXT") },
+    // Fork: keep this one third. Databases of the fork have it as version 3, so when upstream adds
+    // a migration of its own, that one goes after it.
+    {
+      up: (sql) =>
+        sql.exec("ALTER TABLE agent_message_queue_items ADD COLUMN attachment_refs_json TEXT"),
+    },
   ],
 };
 
@@ -78,6 +88,7 @@ interface QueueItemRow {
   enqueued_at: string;
   text_json: string;
   attachments_json: string;
+  attachment_refs_json: string | null;
   source_json: string | null;
   author_json: string | null;
   session_mode_json: string | null;
@@ -94,7 +105,7 @@ interface QueueItemRow {
 const ITEM_COLUMNS =
   "recipient_id, id_json, seq, enqueued_at, text_json, attachments_json, source_json, author_json, " +
   "session_mode_json, provider_switch_json, unarchive, clear_pending_permissions, urgency, held, " +
-  "state, dispatch_attempted_at, fingerprint_json";
+  "state, dispatch_attempted_at, fingerprint_json, attachment_refs_json";
 
 function encodeText(value: string): string {
   return JSON.stringify(value);
@@ -124,6 +135,9 @@ function deserializeRow(row: QueueItemRow): PersistedQueuedMessage {
   }
   if (row.session_mode_json !== null) {
     record.sessionMode = decodeText(row.session_mode_json);
+  }
+  if (row.attachment_refs_json !== null) {
+    record.attachmentRefs = JSON.parse(row.attachment_refs_json) as InlineAttachmentRef[];
   }
   if (row.provider_switch_json !== null) {
     record.providerSwitch = JSON.parse(row.provider_switch_json) as QueuedProviderSwitch;
@@ -216,6 +230,9 @@ function buildInsertedRecord(input: {
   if (message.sessionMode !== undefined) {
     record.sessionMode = message.sessionMode;
   }
+  if (message.attachmentRefs !== undefined) {
+    record.attachmentRefs = structuredClone(message.attachmentRefs);
+  }
   if (message.providerSwitch !== undefined) {
     record.providerSwitch = structuredClone(message.providerSwitch);
   }
@@ -229,7 +246,7 @@ function insertQueueRow(input: { sql: WriteSql; record: PersistedQueuedMessage }
   const { sql, record } = input;
   sql.run(
     `INSERT INTO agent_message_queue_items (${ITEM_COLUMNS}) ` +
-      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     record.recipientId,
     encodeText(record.id),
     record.seq,
@@ -247,6 +264,7 @@ function insertQueueRow(input: { sql: WriteSql; record: PersistedQueuedMessage }
     record.state,
     null,
     record.fingerprint === undefined ? null : encodeText(record.fingerprint),
+    record.attachmentRefs === undefined ? null : JSON.stringify(record.attachmentRefs),
   );
 }
 

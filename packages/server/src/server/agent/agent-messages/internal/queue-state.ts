@@ -53,6 +53,9 @@ export function cloneQueuedMessage(record: PersistedQueuedMessage): PersistedQue
   if (record.sessionMode !== undefined) {
     cloned.sessionMode = record.sessionMode;
   }
+  if (record.attachmentRefs !== undefined) {
+    cloned.attachmentRefs = structuredClone(record.attachmentRefs);
+  }
   if (record.providerSwitch !== undefined) {
     cloned.providerSwitch = structuredClone(record.providerSwitch);
   }
@@ -162,6 +165,9 @@ export function enqueueIntoQueue(
     state: "queued",
     ...(input.author !== undefined ? { author: structuredClone(input.author) } : {}),
     ...(input.sessionMode !== undefined ? { sessionMode: input.sessionMode } : {}),
+    ...(input.attachmentRefs !== undefined
+      ? { attachmentRefs: structuredClone(input.attachmentRefs) }
+      : {}),
     ...(input.providerSwitch !== undefined
       ? { providerSwitch: structuredClone(input.providerSwitch) }
       : {}),
