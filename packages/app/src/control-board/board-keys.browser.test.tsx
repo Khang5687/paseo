@@ -3,15 +3,19 @@ import {
   asyncProperty,
   assert as assertProperty,
   boolean,
+  constant,
   constantFrom,
   integer,
   oneof,
   record,
+  shuffledSubarray,
+  tuple,
   type Arbitrary,
 } from "fast-check";
-import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { saveQuestionAnswer } from "@/questions/answer-store";
+import { DOT_COLOR_NAMES, DOT_COLOR_SWATCHES, type DotColorName } from "@/styles/theme";
 import {
   agentOf,
   anyWords,
@@ -19,6 +23,7 @@ import {
   clearBoard,
   isBare,
   mountBoard,
+  nextFrame,
   openBeside,
   settledRect,
   showChats,
@@ -26,7 +31,8 @@ import {
   type MountedBoard,
   type TestChat,
 } from "./board-testing";
-import { setBoardView, useBoardPlace } from "./place-store";
+import { setBoardView, setQuestionUp, useBoardPlace } from "./place-store";
+import { plainReplyText } from "./ready";
 
 // What he sees and presses on the board, on any screen: the whole board, with real clicks.
 
@@ -40,6 +46,7 @@ beforeAll(async () => {
   board = await mountBoard({ window: { width: 390, height: 844 } });
 });
 afterAll(() => board.unmount());
+afterEach(() => vi.restoreAllMocks());
 
 const PHONE_UPRIGHT = record({
   width: integer({ min: 320, max: 440 }),
@@ -86,7 +93,7 @@ function find(testId: string): Promise<HTMLElement> {
 const keys = () =>
   [
     ...document.querySelectorAll<HTMLElement>("[data-testid='board-screen'] [role='button']"),
-  ].filter((key) => key.checkVisibility());
+  ].filter((key) => key.checkVisibility({ opacityProperty: true }));
 
 const isLive = (key: HTMLElement) => key.getAttribute("aria-disabled") !== "true";
 
@@ -127,7 +134,7 @@ function channels(color: string): [number, number, number, number] {
   return [red, green, blue, alpha];
 }
 
-function light(color: string): number {
+function brightness(color: string): number {
   const [red, green, blue] = channels(color).map((value) => {
     const share = value / 255;
     return share <= 0.04045 ? share / 12.92 : ((share + 0.055) / 1.055) ** 2.4;
@@ -144,11 +151,11 @@ function backOf(part: HTMLElement): string {
 }
 
 function contrast(part: HTMLElement): number {
-  const [ink, back] = [light(getComputedStyle(part).color), light(backOf(part))];
+  const [ink, back] = [brightness(getComputedStyle(part).color), brightness(backOf(part))];
   return (Math.max(ink, back) + 0.05) / (Math.min(ink, back) + 0.05);
 }
 
-async function checkLiveKeys(
+async function checkKeyLooks(
   screen: Screen,
   waiting: TestChat[],
   view: (typeof VIEWS)[number],
@@ -162,12 +169,14 @@ async function checkLiveKeys(
   await board.resize(screen);
   await openView(view, waiting[0]);
   await vi.waitFor(() => expect(keys().length).toBeGreaterThan(2));
-  for (const key of keys().filter(isLive)) {
-    // A lamp is lit from behind and goes dark at zero.
-    if (key.dataset.testid?.startsWith("board-count-")) continue;
+  for (const key of keys()) {
+    // A lamp is lit from behind and goes dark at zero; the window beside SEND says so in words.
+    if (/^board-(count-|send-review)/.test(key.dataset.testid ?? "")) continue;
     for (const words of wordsOf(key)) {
+      const said = `${key.dataset.testid}: ${words.textContent}`;
       // What words of this size need to be read: WCAG's floor.
-      expect(contrast(words), words.textContent ?? "").toBeGreaterThanOrEqual(4.5);
+      if (isLive(key)) expect(contrast(words), said).toBeGreaterThanOrEqual(4.5);
+      else expect(contrast(words), said).toBeLessThan(4.5);
     }
   }
 }
@@ -181,7 +190,7 @@ it(
         waitingChats(1, 3),
         constantFrom(...VIEWS),
         array(boolean(), { minLength: 3, maxLength: 3 }),
-        checkLiveKeys,
+        checkKeyLooks,
       ),
       RUNS,
     );
@@ -189,14 +198,57 @@ it(
   LIMIT,
 );
 
+type AskingColor = readonly [name: DotColorName, scheme: "light" | "dark"];
+
+const ASKING_COLORS = DOT_COLOR_NAMES.flatMap((name): AskingColor[] => [
+  [name, "light"],
+  [name, "dark"],
+]);
+
+async function checkLitLetters(colors: AskingColor[], title: string): Promise<void> {
+  clearBoard();
+  await board.resize({ width: 390, height: 844 });
+  for (const [name, scheme] of colors) {
+    await board.setAskingColor(name, scheme);
+    showChats([asking("asks-0", title)]);
+    const words = wordsOf(await find("board-question-Q1-pick"));
+    expect(words).not.toHaveLength(0);
+    const color = DOT_COLOR_SWATCHES[name][scheme];
+    const lit = [1, 3, 5].map((at) => Number.parseInt(color.slice(at, at + 2), 16)).join(", ");
+    for (const part of words) {
+      expect(backOf(part)).toBe(`rgb(${lit})`);
+      expect(contrast(part), `${name}, ${scheme}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+}
+
+it(
+  "rule: the letters on a lit key read on every colour he can give what asks him",
+  async () => {
+    // Several colours a run, so any seed comes by all of them.
+    const colors = shuffledSubarray(ASKING_COLORS, { minLength: 4, maxLength: 6 });
+    await assertProperty(asyncProperty(colors, anyWords(), checkLitLetters), {
+      ...RUNS,
+      numRuns: 12,
+    });
+    await board.setAskingColor("purple", "light");
+  },
+  LIMIT,
+);
+
+it("darkens the letters on a pink key", async () => {
+  await checkLitLetters([["pink", "light"]], "Lock screen");
+  await board.setAskingColor("purple", "light");
+});
+
 async function checkNextChatStays(
   screen: Screen,
   waiting: TestChat[],
   fewer: number,
 ): Promise<void> {
   const place = async () => {
-    const { left, top } = await settledRect(await find("board-next-chat"));
-    return { left: Math.round(left), top: Math.round(top) };
+    const { left, top, width } = await settledRect(await find("board-next-chat"));
+    return { left: Math.round(left), top: Math.round(top), width: Math.round(width) };
   };
   clearBoard();
   showChats(waiting);
@@ -342,6 +394,49 @@ it(
   LIMIT,
 );
 
+/** A box he cannot scroll that the browser had to move to show the key: for him it is cut there. */
+function movedClip(key: HTMLElement): Element | null {
+  for (let box = key.parentElement; box; box = box.parentElement) {
+    const { overflowX, overflowY } = getComputedStyle(box);
+    if (overflowX === "hidden" && box.scrollLeft !== 0) return box;
+    if (overflowY === "hidden" && box.scrollTop !== 0) return box;
+  }
+  return null;
+}
+
+/** No key leaves the screen, lies under something or loses a part of its own words. */
+async function checkKeysWhole(screen: Screen): Promise<void> {
+  await settledRect(await find("board-screen"));
+  const counts = document.querySelectorAll<HTMLElement>(
+    "[role='tab'][data-testid^='board-count-']",
+  );
+  for (const key of [...keys(), ...counts]) {
+    const { left, right } = key.getBoundingClientRect();
+    expect(left, key.dataset.testid).toBeGreaterThanOrEqual(0);
+    expect(right, key.dataset.testid).toBeLessThanOrEqual(screen.width);
+    // The names of chats and projects may end in dots; the board's own words may not.
+    if (/next-asks|running-works|project|chat-row|ready-reply/.test(key.dataset.testid ?? "")) {
+      continue;
+    }
+    for (const words of wordsOf(key)) {
+      const said = `${key.dataset.testid}: ${words.textContent}`;
+      expect(Number.parseFloat(getComputedStyle(words).fontSize), said).toBeGreaterThanOrEqual(9);
+      const range = document.createRange();
+      range.selectNodeContents(words);
+      const all = range.getBoundingClientRect();
+      // Neither cut by their own box nor over the edge of the key.
+      expect(all.width, said).toBeLessThanOrEqual(words.getBoundingClientRect().width + 0.1);
+      expect(all.left, said).toBeGreaterThanOrEqual(left);
+      expect(all.right, said).toBeLessThanOrEqual(right);
+    }
+    // A finger goes through a key that is off, so what is over it cannot be asked.
+    if (!isLive(key)) continue;
+    key.scrollIntoView({ block: "center" });
+    expect(isBare(key), `${key.dataset.testid} is under something`).toBe(true);
+    expect(movedClip(key), `${key.dataset.testid} is over the edge of its panel`).toBeNull();
+  }
+}
+
 async function checkTextSize(screen: Screen, textSize: number, waiting: TestChat[]): Promise<void> {
   const titleSize = async () =>
     Number.parseFloat(getComputedStyle(await find("board-question-Q1-text")).fontSize);
@@ -354,28 +449,7 @@ async function checkTextSize(screen: Screen, textSize: number, waiting: TestChat
   showChats([...waiting, DONE, WORKS]);
   // Sizes are rounded to half a pixel.
   expect(Math.abs((await titleSize()) - (usual * textSize) / TEXT_SIZE)).toBeLessThan(0.6);
-  await settledRect(await find("board-screen"));
-  for (const key of keys()) {
-    const { left, right } = key.getBoundingClientRect();
-    expect(left, key.dataset.testid).toBeGreaterThanOrEqual(0);
-    expect(right, key.dataset.testid).toBeLessThanOrEqual(screen.width);
-    // The names of chats and projects may end in dots; the board's own words may not.
-    if (/next-asks|running-works|project|chat-row|ready-reply/.test(key.dataset.testid ?? "")) {
-      continue;
-    }
-    for (const words of wordsOf(key)) {
-      const all = document.createRange();
-      all.selectNodeContents(words);
-      expect(
-        all.getBoundingClientRect().width,
-        `${key.dataset.testid}: ${words.textContent}`,
-      ).toBeLessThanOrEqual(words.getBoundingClientRect().width + 0.1);
-    }
-    // A finger goes through a key that is off, so what is over it cannot be asked.
-    if (!isLive(key)) continue;
-    key.scrollIntoView({ block: "center" });
-    expect(isBare(key), `${key.dataset.testid} is under something`).toBe(true);
-  }
+  await checkKeysWhole(screen);
 }
 
 it(
@@ -389,11 +463,55 @@ it(
   LIMIT,
 );
 
-async function checkSending(screen: Screen, waiting: TestChat[], arrives: boolean): Promise<void> {
+/** Where the words have the least room, and where another layout starts. */
+const TIGHT_SCREENS: Screen[] = [
+  { width: 320, height: 568 },
+  { width: 390, height: 844 },
+  { width: 640, height: 340 },
+  { width: 744, height: 744 },
+  { width: 1180, height: 820 },
+];
+
+it.each(
+  TIGHT_SCREENS.flatMap(({ width, height }) =>
+    [10, TEXT_SIZE, 21].map((textSize) => ({ width, height, textSize })),
+  ),
+)(
+  "keeps every key and its name whole at $width x $height, Interface size $textSize",
+  async ({ textSize, ...screen }) => {
+    const waiting = [asking("asks-0", "Lock screen"), asking("asks-1", "Login page")];
+    await checkTextSize(screen, textSize, waiting);
+    // SEND has longer words while it sends, beside a window that counts.
+    const { waits } = holdMessages();
+    answer(waiting[1], 0);
+    const send = await find("board-send");
+    await vi.waitFor(() => expect(isLive(send)).toBe(true));
+    await checkKeysWhole(screen);
+    send.click();
+    await vi.waitFor(() => expect(waits).toHaveLength(1));
+    await checkKeysWhole(screen);
+    waits[0].resolve();
+    await vi.waitFor(() => expect(send.textContent).not.toBe("Sending..."));
+  },
+);
+
+/** SEND in the list, and the one in the wide board's answer box once nothing else waits there. */
+const SENDS = oneof(
+  tuple(constant("board-send"), SCREENS, waitingChats(1, 3)),
+  tuple(constant("board-dock-send"), WIDE, waitingChats(1, 1)),
+);
+
+interface Wait {
+  resolve: () => void;
+  reject: (error: Error) => void;
+}
+
+/** The host takes every message and says nothing about it until the test does. */
+function holdMessages() {
   const client = getHostRuntimeStore().getClient(BOARD_HOST);
   if (!client) throw new Error("The host is not online");
-  clearBoard();
-  const waits: { resolve: () => void; reject: (error: Error) => void }[] = [];
+  vi.restoreAllMocks();
+  const waits: Wait[] = [];
   const send = vi
     .spyOn(client, "sendAgentMessage")
     .mockImplementation(
@@ -402,10 +520,19 @@ async function checkSending(screen: Screen, waiting: TestChat[], arrives: boolea
           waits.push({ resolve: () => resolve({}), reject }),
         ),
     );
+  return { send, waits };
+}
+
+async function checkSending(
+  [sendKey, screen, waiting]: [string, Screen, TestChat[]],
+  arrives: boolean,
+): Promise<void> {
+  clearBoard();
+  const { send, waits } = holdMessages();
   showChats(waiting);
   waiting[0].questions?.forEach((_, index) => answer(waiting[0], index));
   await board.resize(screen);
-  const key = await find("board-send");
+  const key = await find(sendKey);
   await vi.waitFor(() => expect(isLive(key)).toBe(true));
   const usual = key.textContent;
   key.click();
@@ -419,17 +546,19 @@ async function checkSending(screen: Screen, waiting: TestChat[], arrives: boolea
     if (arrives) wait.resolve();
     else wait.reject(new Error("The host is gone"));
   }
-  await vi.waitFor(() => expect(key.textContent).toBe(usual));
-  send.mockRestore();
+  // The box beside the chat goes with the chat that has its answers.
+  await vi.waitFor(() => expect(key.isConnected ? key.textContent : usual).toBe(usual));
 }
 
 it(
   "rule: SEND says it is sending, and takes no second press, until the chats have his answers",
   async () => {
-    await assertProperty(asyncProperty(SCREENS, waitingChats(1, 3), boolean(), checkSending), RUNS);
+    await assertProperty(asyncProperty(SENDS, boolean(), checkSending), RUNS);
   },
   LIMIT,
 );
+
+const LONG_REPLY = `${"Some words about it. ".repeat(150)}The end.`;
 
 async function checkShowMore(screen: Screen, textSize: number, words: string): Promise<void> {
   // A reply of no words has a line of the board's own.
@@ -445,22 +574,33 @@ async function checkShowMore(screen: Screen, textSize: number, words: string): P
   const reply = await find("board-ready-reply-done");
   const more = reply.textContent?.endsWith("Show more") ?? false;
   expect(more).toBe(text.getBoundingClientRect().height > shown + 1);
-  if (!more) return;
   reply.click();
+  if (!more) {
+    await nextFrame();
+    expect((await find("board-ready-reply-done")).textContent).not.toContain("Show less");
+    return;
+  }
   await vi.waitFor(() =>
     expect(query("board-ready-reply-done")?.textContent).toContain("Show less"),
   );
   const whole = await find("board-ready-text-done");
   expect((await settledRect(whole)).height).toBeGreaterThan(shown + 1);
+  expect(whole.textContent).toBe(plainReplyText(said));
 }
 
 it(
   "rule: Show more is there only when a reply has more, and shows it whole",
   async () => {
-    await assertProperty(asyncProperty(SCREENS, TEXT_SIZES, anyWords(), checkShowMore), RUNS);
+    const words = oneof(
+      { arbitrary: anyWords(), weight: 4 },
+      { arbitrary: constant(LONG_REPLY), weight: 1 },
+    );
+    await assertProperty(asyncProperty(SCREENS, TEXT_SIZES, words, checkShowMore), RUNS);
   },
   LIMIT,
 );
+
+const MARKS = /\*\*|__|~~|`|##|\]\(/;
 
 /** Markdown as agents write it, and the words he should read. */
 type Written = readonly [string, string];
@@ -479,8 +619,31 @@ const MARKDOWN: Arbitrary<Written> = oneof(
   ),
 );
 
+/** Every place that names a question, on the screens that have it. */
+const PLACES = oneof(
+  tuple(constant("the board"), SCREENS),
+  tuple(constant("the review"), SCREENS),
+  tuple(constant("the bar under its chat"), PHONE_UPRIGHT),
+  tuple(constant("the box beside its chat"), WIDE),
+);
+
+/** The part of the board that names the question there. */
+async function openPlace(place: string, chat: TestChat): Promise<HTMLElement> {
+  if (place === "the review") {
+    setBoardView({ kind: "review" });
+    return find("board-review-Q1");
+  }
+  if (place === "the bar under its chat") {
+    openBeside(chat);
+    setQuestionUp(false);
+    return find("board-chat-question-bar");
+  }
+  (await find("board-dock-read-chat")).click();
+  return find("board-dock-read");
+}
+
 async function checkPlainWords(
-  screen: Screen,
+  [place, screen]: [string, Screen],
   title: Written,
   body: Written,
   pick: Written,
@@ -500,18 +663,27 @@ async function checkPlainWords(
     answer(chat, 0);
     await find("board-question-Q1-answered");
   }
-  const text = (await find("board-screen")).textContent ?? "";
-  expect(text).toContain(title[1]);
-  expect(text).toContain(pick[1]);
-  if (!answered) expect(text).toContain(body[1]);
-  expect(text).not.toMatch(/\*\*|__|~~|`|##|\]\(/);
+  if (place === "the board") {
+    const text = (await find("board-screen")).textContent ?? "";
+    expect(text).toContain(title[1]);
+    expect(text).toContain(pick[1]);
+    if (!answered) expect(text).toContain(body[1]);
+  } else if (place === "the review" || !answered) {
+    if (place === "the review") answer(chat, 0);
+    expect((await openPlace(place, chat)).textContent).toContain(title[1]);
+  }
+  const shown = await find("board-screen");
+  expect(shown.textContent).not.toMatch(MARKS);
+  for (const part of shown.querySelectorAll("[aria-label]")) {
+    expect(part.getAttribute("aria-label")).not.toMatch(MARKS);
+  }
 }
 
 it(
   "rule: a question and its pick read as words on the board, never as Markdown marks",
   async () => {
     await assertProperty(
-      asyncProperty(SCREENS, MARKDOWN, MARKDOWN, MARKDOWN, boolean(), checkPlainWords),
+      asyncProperty(PLACES, MARKDOWN, MARKDOWN, MARKDOWN, boolean(), checkPlainWords),
       RUNS,
     );
   },
@@ -529,7 +701,7 @@ function asking(id: string, title: string, project = "paseo"): TestChat {
 }
 
 it("draws Settings and Close on a phone as keys he can press", async () => {
-  await checkLiveKeys(PHONE, [asking("asks-0", "Lock screen")], "ready", [false, false, false]);
+  await checkKeyLooks(PHONE, [asking("asks-0", "Lock screen")], "ready", [false, false, false]);
 });
 
 it("keeps Next chat in place on a phone when the last answer is in", async () => {
@@ -581,15 +753,46 @@ it("shows no empty details line in an ask for an OK that has none", async () => 
 });
 
 it("writes Sending on SEND while his answers go out", async () => {
-  await checkSending(PHONE, [asking("asks-0", "Lock screen")], true);
+  await checkSending(["board-send", PHONE, [asking("asks-0", "Lock screen")]], true);
+});
+
+it("writes Sending on SEND in the wide board's answer box too", async () => {
+  await checkSending(["board-dock-send", IPAD_UPRIGHT, [asking("asks-0", "Lock screen")]], true);
 });
 
 it("shows no Show more under a reply of one line", async () => {
   await checkShowMore(PHONE, TEXT_SIZE, "Done, all green.");
 });
 
+it("shows a reply of 3,000 letters to its last word", async () => {
+  await checkShowMore(PHONE, TEXT_SIZE, LONG_REPLY);
+});
+
 it("shows a question written in Markdown as words", async () => {
   const words = "A. Straight to the last chat.";
   const written = ["## Part 1\n\n- **A. Straight to the last chat.**", words] as const;
-  await checkPlainWords(PHONE, [`**${words}**`, words], written, ["**A**", "A"], false);
+  await checkPlainWords(
+    ["the board", PHONE],
+    [`**${words}**`, words],
+    written,
+    ["**A**", "A"],
+    false,
+  );
 });
+
+it.each([
+  ["the review", PHONE],
+  ["the bar under its chat", PHONE],
+  ["the box beside its chat", IPAD_UPRIGHT],
+] as [string, Screen][])(
+  "names a question written in Markdown in words in %s",
+  async (...place) => {
+    await checkPlainWords(
+      place,
+      ["**Which way?**", "Which way?"],
+      ["Text", "Text"],
+      ["`A`", "A"],
+      false,
+    );
+  },
+);

@@ -3475,6 +3475,7 @@ export const ko: TranslationResources = {
     closedElsewhereWords:
       "이 질문은 다른 곳에서 답변되었거나 취소되었습니다. 입력한 내용은 전송되지 않았습니다.",
     copyWords: "입력한 내용 복사",
+    replyChatArchived: "이 채팅은 보관되어 내 답장은 전송되지 않습니다.",
     questionUp: "질문 보기",
     questionDown: "채팅으로 돌아가기",
     heldWorking: "이 채팅은 작업 중입니다.",

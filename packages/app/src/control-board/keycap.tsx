@@ -250,7 +250,7 @@ export function HoldKey({
           >
             {label}
           </Text>
-          <Text style={styles.holdHint}>{hint}</Text>
+          <Text style={[styles.holdHint, disabled ? styles.legendDead : null]}>{hint}</Text>
         </View>
       </Pressable>
     </View>
@@ -332,7 +332,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.keyInk,
   },
   legendLit: {
-    color: BOARD.askInk,
+    color: theme.colors.signatureInk,
   },
   legendQuiet: {
     color: BOARD.keyInkQuiet,

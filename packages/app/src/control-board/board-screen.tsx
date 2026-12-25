@@ -78,6 +78,7 @@ import {
   type SentQuestions,
   type WorkingChat,
 } from "./model";
+import { LeftReplies, useTypedReplies } from "./left-replies";
 import { openChatOnBoard, openFullChat } from "./open";
 import { Annunciator, ElapsedReadout, Engraved, HostChip, Lamp, Panel, Readout } from "./parts";
 import {
@@ -98,7 +99,7 @@ import { ProjectView } from "./project-view";
 import { BoardQuestionCard } from "./question-card";
 import type { ReadyChat } from "./ready";
 import { ReadyView, useReadyChats } from "./ready-view";
-import { useBoardReplies, type BoardReply } from "./reply-store";
+import type { BoardReply } from "./reply-store";
 import { ReviewView } from "./review-view";
 import { listReviewGroups } from "./review";
 import {
@@ -216,11 +217,6 @@ function useBoardTodos(): BoardTodo[] {
     const runningHosts = new Set(runningHostsKey.split("\n"));
     return buildBoardTodos(ownerTodos, (serverId) => runningHosts.has(serverId));
   }, [ownerTodos, runningHostsKey]);
-}
-
-function useRepliesToSend(): BoardReply[] {
-  const replies = useBoardReplies((state) => state.replies);
-  return useMemo(() => Object.values(replies), [replies]);
 }
 
 /** The board's projects, as the sidebar groups them, and how a chat finds its project. */
@@ -351,7 +347,7 @@ function BoardContent(): ReactElement {
   const mode = resolveBoardMode({ isLow, isCompact, isPage });
   useAndroidBack(side !== null && !wide, stepBackFromChat);
   const { sending, shownAnswerFor: answerFor, send } = useBoardSend(useAnswerFor());
-  const replies = useRepliesToSend();
+  const { toSend: replies, left: leftReplies } = useTypedReplies();
   const ready = useMemo(
     () => countReadyToSend(chats, answerFor, replies),
     [answerFor, chats, replies],
@@ -533,6 +529,7 @@ function BoardContent(): ReactElement {
               streetSource={streetSource}
               covered={settingsOpen}
               toSend={ready}
+              leftReplies={leftReplies}
               sending={sending}
               onSend={handleSend}
               onBack={handleBack}
@@ -596,6 +593,7 @@ function BoardContent(): ReactElement {
     keyboard: { below: number; covered: number },
   ) => (
     <BoardPage scrollRef={scrollRef} contentStyle={contentStyle} {...keyboard}>
+      <LeftReplies replies={leftReplies} />
       {big}
       {counts}
       {pageInfo}

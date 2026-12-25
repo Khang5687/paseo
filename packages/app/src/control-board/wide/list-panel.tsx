@@ -14,6 +14,7 @@ import { findSendFailure, type WorkingChat } from "../model";
 import { openChatOnBoard, type ListedChat } from "../open";
 import { focusBoardChat, setWideTab, useBoardPlace } from "../place-store";
 import type { ReadyChat } from "../ready";
+import type { BoardReply } from "../reply-store";
 import { ScriptJobReadout, type BoardScriptJob } from "../script-jobs";
 import type { BoardTodo } from "../todos";
 import { ChatList, TabLamp, type ListRow } from "./chat-list";
@@ -132,6 +133,7 @@ export function ListPanel({
   onLimits,
   street,
   toSend,
+  leftReplies,
   sending,
   onBack,
   onSettings,
@@ -153,6 +155,7 @@ export function ListPanel({
   /** Its key; null while this device shows no street. */
   street: { big: boolean; onPress: () => void } | null;
   toSend: { answers: number; chats: number };
+  leftReplies: readonly BoardReply[];
   sending: boolean;
   onBack: () => void;
   onSettings: () => void;
@@ -225,6 +228,7 @@ export function ListPanel({
         olderRows={olderRows}
         selectedKey={selectedKey}
         empty={t(EMPTY[tab])}
+        leftReplies={leftReplies}
       />
       <View style={styles.foot}>
         <View style={styles.footRow}>

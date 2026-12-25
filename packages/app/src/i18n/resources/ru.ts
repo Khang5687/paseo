@@ -3557,6 +3557,7 @@ export const ru: TranslationResources = {
     closedElsewhereWords:
       "На этот вопрос ответили в другом месте, или его сняли. Ваш текст не отправлен.",
     copyWords: "Скопировать мой текст",
+    replyChatArchived: "Этот чат в архиве, поэтому ваш ответ не будет отправлен.",
     questionUp: "Показать вопрос",
     questionDown: "Назад к чату",
     heldWorking: "Этот чат работает над этим.",

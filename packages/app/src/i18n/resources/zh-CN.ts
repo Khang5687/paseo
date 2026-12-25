@@ -3417,6 +3417,7 @@ export const zhCN: TranslationResources = {
     closedElsewhere: "这个问题已在别处回答或撤回。",
     closedElsewhereWords: "这个问题已在别处回答或撤回。你输入的内容没有发送。",
     copyWords: "复制我的内容",
+    replyChatArchived: "这个聊天已归档，发送时会跳过你的回复。",
     questionUp: "显示问题",
     questionDown: "返回聊天",
     heldWorking: "这个聊天正在处理。",

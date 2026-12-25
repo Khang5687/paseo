@@ -4,12 +4,13 @@ import { render, waitFor } from "@testing-library/react";
 import type { ContextType, ReactNode } from "react";
 import { I18nextProvider } from "react-i18next";
 import { Dimensions, View } from "react-native";
+import { UnistylesRuntime } from "react-native-unistyles";
 import { SafeAreaInsetsContext, type EdgeInsets } from "react-native-safe-area-context";
 import { makeMutable } from "react-native-reanimated";
 import { page } from "vitest/browser";
 import { constantFrom, oneof, string, type Arbitrary } from "fast-check";
 import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
-import { applyAppearance } from "@/appearance/apply";
+import { applyAppearance, resolveDotColorTokens } from "@/appearance/apply";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -27,6 +28,7 @@ import {
   type DaemonServerInfo,
   type WorkspaceDescriptor,
 } from "@/stores/session-store";
+import type { DotColorName } from "@/styles/theme";
 import { createConnectedHostClient } from "@/test/connected-host";
 import { seedSessionHostClient, seedSessionWorkspaces } from "@/test/seed-session";
 import type { PendingPermission } from "@/types/shared";
@@ -50,6 +52,8 @@ export interface TestChat {
   todos?: readonly AgentOwnerTodo[];
   /** The last reply of a finished chat, or why a failed one failed. */
   said?: string;
+  /** Its host is archiving it. */
+  archiving?: boolean;
 }
 
 const LONG_WORDS =
@@ -109,7 +113,7 @@ function toWorkspace(chat: TestChat): WorkspaceDescriptor {
     title: chat.title,
     status: STATUS[chat.state],
     statusEnteredAt: new Date(SINCE),
-    archivingAt: null,
+    archivingAt: chat.archiving ? new Date(SINCE).toISOString() : null,
     diffStat: null,
     scripts: [],
     background: false,
@@ -195,19 +199,21 @@ export interface MountedBoard {
   resize: (window: { width: number; height: number }) => Promise<void>;
   /** Settings > Appearance > Interface size, 10 to 21; the board opens anew with it. */
   setTextSize: (size: number) => Promise<void>;
+  /** The Asks you colour of Settings, as a light or a dark theme has it; the board opens anew. */
+  setAskingColor: (color: DotColorName, scheme: "light" | "dark") => Promise<void>;
   unmount: () => void;
 }
 
 /** The size the app starts with. */
 export const TEXT_SIZE = DEFAULT_APP_SETTINGS.uiBaseFontSize;
 
-function applyTextSize(uiBaseFontSize: number): void {
+function applyLook(look: Partial<Parameters<typeof applyAppearance>[0]>): void {
   applyAppearance({
     ...DEFAULT_APP_SETTINGS,
-    uiBaseFontSize,
     contentMaxWidth: undefined,
     moreLineSpace: false,
     biggerButtons: false,
+    ...look,
   });
 }
 
@@ -299,7 +305,7 @@ export async function mountBoard({
     ...DEFAULT_APP_SETTINGS,
     controlBoard: { ...DEFAULT_APP_SETTINGS.controlBoard, graphics: "off", sound: false },
   });
-  applyTextSize(TEXT_SIZE);
+  applyLook({});
   await connectHost();
   const keyboard = keyboardAway(insets.bottom);
   const resize = async (size: { width: number; height: number }) => {
@@ -326,6 +332,15 @@ export async function mountBoard({
       throw new Error("The host's lists are not here yet");
     }
   });
+  const openAnew = async () => {
+    // The host's own empty lists come in again.
+    showChats([{ id: "old", title: "Old", state: "working" }]);
+    mounted.rerender(newBoard());
+    await waitFor(() => {
+      const session = useSessionStore.getState().sessions[BOARD_HOST];
+      if (session?.workspaces.size !== 0) throw new Error("The board is not open yet");
+    });
+  };
   return {
     setKeyboard: (height) => {
       keyboard.shift.value = height;
@@ -333,14 +348,20 @@ export async function mountBoard({
     },
     resize,
     setTextSize: async (size) => {
-      applyTextSize(size);
-      // The host's own empty lists come in again.
-      showChats([{ id: "old", title: "Old", state: "working" }]);
-      mounted.rerender(newBoard());
-      await waitFor(() => {
-        const session = useSessionStore.getState().sessions[BOARD_HOST];
-        if (session?.workspaces.size !== 0) throw new Error("The board is not open yet");
-      });
+      applyLook({ uiBaseFontSize: size });
+      await openAnew();
+    },
+    setAskingColor: async (asksYou, scheme) => {
+      const dotColors = { ...DEFAULT_APP_SETTINGS.dotColors, asksYou };
+      UnistylesRuntime.updateTheme("light", (theme) =>
+        theme.colorScheme === "light"
+          ? {
+              ...theme,
+              colors: { ...theme.colors, ...resolveDotColorTokens(dotColors, scheme) },
+            }
+          : theme,
+      );
+      await openAnew();
     },
     unmount: mounted.unmount,
   };
@@ -382,7 +403,9 @@ export function isBare(part: Element): boolean {
   const points = [
     [left + 8, top + 8],
     [right - 8, top + 8],
+    [left + 1, (top + bottom) / 2],
     [(left + right) / 2, (top + bottom) / 2],
+    [right - 1, (top + bottom) / 2],
     [left + 8, bottom - 8],
     [right - 8, bottom - 8],
   ] as const;

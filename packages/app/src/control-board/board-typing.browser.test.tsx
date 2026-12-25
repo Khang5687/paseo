@@ -251,6 +251,8 @@ it("shows the reply box over the keyboard on a phone", async () => {
   const finished = (said: string): TestChat[] => [
     { id: "first", title: "First", state: "ready", said },
     { id: "last", title: "Last", state: "ready", said },
+    // Under it, so the page could scroll its box to the top.
+    ...["a", "b", "c", "d"].map((id): TestChat => ({ id, title: id, state: "ready", said: LONG })),
   ];
   showChats(finished("Yes."));
   setBoardView({ kind: "ready", filter: "all" });

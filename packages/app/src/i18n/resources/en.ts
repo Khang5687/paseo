@@ -3474,6 +3474,7 @@ export const en = {
     closedElsewhereWords:
       "This question was answered or dropped somewhere else. Your words were not sent.",
     copyWords: "Copy my words",
+    replyChatArchived: "This chat was archived, so SEND leaves out your reply.",
     questionUp: "Show the question",
     questionDown: "Back to the chat",
     heldWorking: "This chat works on it.",
