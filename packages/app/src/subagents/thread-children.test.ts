@@ -9,6 +9,7 @@ import {
 import {
   buildThreadAgentIndex,
   buildThreadChildTree,
+  isOnlyRootAgent,
   pickThreadRootAgent,
   type ThreadAgents,
   type ThreadChildNode,
@@ -55,6 +56,17 @@ function agentMap(...agents: TestAgent[]): Map<string, TestAgent> {
 function childIds(index: Map<string, ThreadAgents<TestAgent>>, workspaceId: string) {
   return index.get(workspaceId)?.children.map((entry) => entry.id);
 }
+
+it("tells a row that is one chat from a subagent and from one chat of two", () => {
+  const one = buildThreadAgentIndex(
+    agentMap(agent("main", "ws"), agent("helper", "ws", { parent: "main" })),
+  ).get("ws");
+  expect(isOnlyRootAgent(one, "main")).toBe(true);
+  expect(isOnlyRootAgent(one, "helper")).toBe(false);
+  const two = buildThreadAgentIndex(agentMap(agent("a", "ws"), agent("b", "ws"))).get("ws");
+  expect(isOnlyRootAgent(two, "a")).toBe(false);
+  expect(isOnlyRootAgent(undefined, "a")).toBe(false);
+});
 
 describe("buildThreadAgentIndex", () => {
   it("lists same-workspace subagents and their descendants under the thread, oldest first", () => {

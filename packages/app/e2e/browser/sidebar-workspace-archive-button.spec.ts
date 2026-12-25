@@ -81,7 +81,7 @@ test.describe("Sidebar workspace archive button", () => {
       const dialog = await cancelled();
       expect(dialog.type()).toBe("confirm");
       expect(dialog.message()).toContain("Archive workspace");
-      expect(dialog.message()).toContain("You can restore it from Archived.");
+      expect(dialog.message()).toContain("You can bring it back from Archived with Unarchive.");
       await expect(row).toBeVisible();
 
       await row.hover();
@@ -130,7 +130,9 @@ test.describe("Sidebar workspace archive button", () => {
         await saveScreenshot(page, "archive-confirm-compact-menu");
         const cancelled = await answerNextDialog(page, "dismiss");
         await item.tap();
-        expect((await cancelled()).message()).toContain("You can restore it from Archived.");
+        expect((await cancelled()).message()).toContain(
+          "You can bring it back from Archived with Unarchive.",
+        );
         await expect(workspaceRow(page, workspace)).toBeVisible();
 
         await kebab.tap();

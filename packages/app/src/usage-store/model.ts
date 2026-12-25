@@ -1,3 +1,5 @@
+import { chatListState, type ListedHost } from "@/needs-you/model";
+import type { UsageStoreReportState } from "./use-usage-store-report";
 import type {
   UsageStoreAmount,
   UsageStoreLimit,
@@ -205,4 +207,29 @@ export function newestCollected(report: UsageStoreReport): string | null {
     }
   }
   return newest;
+}
+
+/** What the usage page says instead of numbers. */
+export type UsageStoreStatus =
+  | { kind: "loading" }
+  | { kind: "failed" }
+  /** These hosts are away, and one of them may have the numbers. */
+  | { kind: "away"; hosts: string[] }
+  /** Every host answered and none has the usage store. */
+  | { kind: "none" };
+
+/** Null while there are numbers to show. "No numbers yet" waits until every host has answered. */
+export function usageStoreStatus(input: {
+  report: Pick<UsageStoreReportState, "host" | "report" | "loading" | "failed">;
+  hosts: readonly ListedHost[];
+  hostListLoaded: boolean;
+}): UsageStoreStatus | null {
+  const { host, report, loading, failed } = input.report;
+  if (report) return failed ? { kind: "failed" } : null;
+  if (host && loading) return { kind: "loading" };
+  if (host && failed) return { kind: "failed" };
+  if (host) return { kind: "none" };
+  const { whenEmpty, away } = chatListState(input.hosts, input.hostListLoaded);
+  if (whenEmpty === "loading") return { kind: "loading" };
+  return away.length > 0 ? { kind: "away", hosts: away } : { kind: "none" };
 }

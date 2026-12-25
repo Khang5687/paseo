@@ -104,6 +104,8 @@ const TAB_MODIFIED_DOT_SIZE = 8;
 const TAB_RAIL_GLYPH_SIZE = paneContentToolbarIconSize(false);
 const TAB_MIN_WIDTH = 64;
 const TAB_MAX_WIDTH = 160;
+/** A name is not cut beside an empty tab bar. */
+const TAB_ROOMY_WIDTH = 280;
 const TAB_TRAILING_WIDTH = 48;
 const TAB_CLOSE_SIZE = 18;
 const TAB_CLOSE_INSET = 4;
@@ -534,7 +536,10 @@ function TabChip({
     isFilled,
   });
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
-  const showCloseControl = showCloseButton && (hovered || revealsWithoutHover || isClosingTab);
+  // Without a hover the close button is always there, so the name ends before it instead of
+  // running under its fade.
+  const hasOwnCloseRoom = showCloseButton && revealsWithoutHover;
+  const showCloseControl = showCloseButton && (hovered || hasOwnCloseRoom || isClosingTab);
   // Capped, so only a tab too narrow for the full reach renders again after its first layout.
   const [closeReachWidth, setCloseReachWidth] = useState(TAB_FULL_CLOSE_REACH_WIDTH);
   const handleChipLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
@@ -555,10 +560,11 @@ function TabChip({
   const tabChipStyle = useCallback(
     () => [
       styles.tab,
+      hasOwnCloseRoom && styles.tabWithCloseRoom,
       isFilled && styles.tabFill(chipBackdrop),
       isWeb && isDragging && ({ cursor: "grabbing" } as object),
     ],
-    [chipBackdrop, isDragging, isFilled],
+    [chipBackdrop, hasOwnCloseRoom, isDragging, isFilled],
   );
 
   const handleTabPointerEnter = useCallback(() => {
@@ -681,9 +687,7 @@ function TabChip({
               showCloseControl ? styles.tabTrailingOverlayShown : styles.tabTrailingOverlayHidden,
             ]}
           >
-            <View style={styles.tabTrailingScrim} pointerEvents="none">
-              <TrailingActionScrim backdrop={chipBackdrop} />
-            </View>
+            <TabNameFade backdrop={chipBackdrop} hidden={hasOwnCloseRoom} />
             <Pressable
               {...(closeButtonDragBlockers as object | undefined)}
               testID={getCloseButtonTestId(tab)}
@@ -718,6 +722,16 @@ function TabChip({
   );
 }
 
+/** Fades a tab's name into the chip under a close button that lies over it. */
+function TabNameFade({ backdrop, hidden }: { backdrop: SurfaceBackdrop; hidden: boolean }) {
+  if (hidden) return null;
+  return (
+    <View style={styles.tabTrailingScrim} pointerEvents="none">
+      <TrailingActionScrim backdrop={backdrop} />
+    </View>
+  );
+}
+
 function buildWorkspaceTabLayoutMetrics(input: {
   focusModeEnabled: boolean;
   showPaneSplitActions: boolean;
@@ -736,6 +750,7 @@ function buildWorkspaceTabLayoutMetrics(input: {
     tabGap: TAB_CHIP_GAP,
     minTabWidth: TAB_MIN_WIDTH,
     maxTabWidth: TAB_MAX_WIDTH,
+    roomyTabWidth: TAB_ROOMY_WIDTH,
   };
 }
 
@@ -1145,11 +1160,14 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
     // Neither the chip nor its wrappers may set `flexGrow`. React Native's Yoga lets a growing child
-    // fill a content-sized parent up to its `maxWidth`, which makes every short tab TAB_MAX_WIDTH
+    // fill a content-sized parent up to its `maxWidth`, which makes every short tab as wide as the widest
     // wide. The minimum sits here so the painted pill reaches it, not only the slot around it.
     flexShrink: 1,
     minWidth: TAB_MIN_WIDTH,
     userSelect: "none",
+  },
+  tabWithCloseRoom: {
+    paddingRight: TAB_CLOSE_SIZE + TAB_CLOSE_INSET * 2,
   },
   tabFill: (backdrop: SurfaceBackdrop) => ({
     backgroundColor: theme.colors[backdrop],

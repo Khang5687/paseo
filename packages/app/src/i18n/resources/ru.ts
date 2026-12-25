@@ -2,6 +2,8 @@ import { en, type TranslationResources } from "./en";
 import { consequences } from "./consequences";
 import { mcpServer } from "./mcp-server";
 import { pluginSettings } from "./plugin-settings";
+import { settingsHelp } from "./settings-help";
+import { stateNames } from "./state-names";
 
 export const ru: TranslationResources = {
   schedules: {
@@ -70,6 +72,10 @@ export const ru: TranslationResources = {
     noCadences: "Варианты не найдены",
     retry: "Повторить",
     hostLoadFailed: "Не удалось загрузить расписания",
+    failed: "Ошибка",
+    lastRunFailed: "Последний запуск не удался: {{reason}}",
+    lastRunFailedNoReason: "Последний запуск не удался",
+    openLastRun: "Открыть последний запуск",
   },
   pluginCombobox: {
     searching: "Поиск…",
@@ -476,7 +482,7 @@ export const ru: TranslationResources = {
     scrollToBottom: "Прокрутить вниз",
     scrollToBottomNew: "Прокрутить вниз, новых: {{count}}",
     historyLoadFailed: "Не удалось загрузить историю агента",
-    messageCapped: "Это сообщение было обрезано ({{bytes}} байт).",
+    messageCapped: "Это сообщение слишком длинное, чтобы показать его целиком.",
     permission: {
       rejectedPlan: "Отклонённый план",
       approvedPlan: "Одобренный план",
@@ -618,7 +624,7 @@ export const ru: TranslationResources = {
     loadFailed: "Не удалось загрузить архивных агентов: {{message}}",
   },
   agentList: {
-    fallbackTitle: "Новая сессия",
+    fallbackTitle: "Новый чат",
     badges: {
       archived: "В архиве",
     },
@@ -918,6 +924,18 @@ export const ru: TranslationResources = {
         unavailableTitle: "Рабочая область недоступна",
         checkFailedTitle: "Не удалось проверить рабочее пространство",
       },
+      deadLink: {
+        unknownHostTitle: "Не удалось открыть ссылку",
+        unknownHost:
+          "Ссылка ведёт на компьютер, которого нет на этом устройстве. Сначала добавьте его в настройках.",
+        agentNotFoundTitle: "Чат не найден",
+        agentNotFound:
+          "Ссылка устарела или обрезана. Найдите чат в боковой панели или через поиск.",
+        brokenWorkspace:
+          "Ссылка обрезана или неверна. Найдите чат в боковой панели или через поиск.",
+        unknownPageTitle: "Страница не найдена",
+        unknownPage: "В Paseo нет страницы по этой ссылке.",
+      },
     },
     hoverCard: {
       scriptsAccessibility: "Скрипты рабочего пространства",
@@ -1057,8 +1075,7 @@ export const ru: TranslationResources = {
     browser: {
       unavailable: {
         title: "Встроенный браузер доступен только в настольном приложении",
-        subtitle:
-          "Откройте это рабочее пространство в Electron, чтобы использовать встроенный браузер.",
+        subtitle: "Браузер работает только в настольном приложении Paseo.",
       },
       session: "Сеанс браузера {{browserId}}",
       profiles: {
@@ -1174,6 +1191,7 @@ export const ru: TranslationResources = {
         close: "Закрыть",
         renameTerminal: "Переименовать терминал",
         renameAgent: "Переименовать агента",
+        renameChat: "Переименовать чат",
       },
       actions: {
         newTab: "Новая вкладка",
@@ -1227,8 +1245,6 @@ export const ru: TranslationResources = {
           "В этой вкладке есть несохранённые изменения. При закрытии черновик будет удалён.",
         closeWithoutSaving: "Закрыть без сохранения",
         closePaneTitle: "Закрыть панель?",
-        bulkUnsaved:
-          "Вкладок с несохранёнными изменениями: {{count}}. При закрытии черновики будут удалены.",
         close: "Закрыть",
         cancel: "Отмена",
         closeTerminalTitle: "Закрыть терминал?",
@@ -1248,7 +1264,17 @@ export const ru: TranslationResources = {
             "Будут закрыты терминалы ({{terminals}}). Все запущенные процессы в них будут немедленно остановлены.",
           tabs: "Будут закрыты вкладки ({{tabs}}).",
           agents: "Будут архивированы агенты ({{agents}}).",
+          agentOne: "{{count}}",
+          agentMany: "{{count}}",
+          terminalOne: "{{count}}",
+          terminalMany: "{{count}}",
+          tabOne: "{{count}}",
+          tabMany: "{{count}}",
         },
+        bulkUnsavedOne:
+          "Вкладок с несохранёнными изменениями: {{count}}. При закрытии черновики будут удалены.",
+        bulkUnsavedMany:
+          "Вкладок с несохранёнными изменениями: {{count}}. При закрытии черновики будут удалены.",
       },
     },
     header: {
@@ -1734,7 +1760,7 @@ export const ru: TranslationResources = {
     finishedSubagentsTitle: "Архивировать завершённых субагентов?",
     finishedSubagentsCountOne: "Архивировать 1 завершённого субагента?",
     finishedSubagentsCountMany: "Архивировать завершённых субагентов: {{count}}?",
-    message: "Его можно восстановить из Архива.",
+    message: "Его можно вернуть из раздела «Архив» кнопкой «Разархивировать».",
     confirm: "Архивировать",
     cancel: "Отмена",
   },
@@ -1743,10 +1769,10 @@ export const ru: TranslationResources = {
       label: "Проекты",
       all: "Все",
       allProjects: "Все проекты",
-      statusAsking: "Спрашивают вас: {{count}}",
-      statusCommand: "Ждут команды: {{count}}",
+      statusAsking: `${stateNames.ru.needsYou}: {{count}}`,
+      statusCommand: `${stateNames.ru.commandToRun}: {{count}}`,
       statusFailed: "С ошибкой: {{count}}",
-      statusDone: "Готово, не открыто: {{count}}",
+      statusDone: `${stateNames.ru.doneNotOpened}: {{count}}`,
       statusWorking: "В работе: {{count}}",
       statusWaiting: "Ожидание: {{count}}",
       moveTop: "Переместить в начало",
@@ -1759,12 +1785,12 @@ export const ru: TranslationResources = {
       reorderTitle: "Порядок проектов",
       reorderHint: "Удерживайте проект, затем перетащите его на место.",
       lastOpen: "открыт последним",
-      nextWaiting: "Следующее ожидающее · {{count}}",
+      nextWaiting: "Следующее для вас · {{count}}",
       quietMore: "Ещё · тихих: {{count}}",
-      chatAsking: "Спрашивает вас",
-      chatCommand: "Ждёт команда",
+      chatAsking: stateNames.ru.needsYou,
+      chatCommand: stateNames.ru.commandToRun,
       chatFailed: "Ошибка",
-      chatDone: "Готово",
+      chatDone: stateNames.ru.doneNotOpened,
       chatWorking: "Работает",
       chatWaiting: "Ждёт",
       chatHidden: "скрыт",
@@ -1792,9 +1818,9 @@ export const ru: TranslationResources = {
     heartbeatCount_many: "Периодических сигналов: {{count}}",
     heartbeatCount_other: "Периодических сигналов: {{count}}",
     statusBucket: {
-      needsInput: "Ожидает ввода",
+      needsInput: stateNames.ru.needsYou,
       failed: "Ошибка",
-      readyToReview: "На проверку",
+      readyToReview: stateNames.ru.doneNotOpened,
       working: "В работе",
       waiting: "Ожидание",
       done: "Готово",
@@ -2073,12 +2099,13 @@ export const ru: TranslationResources = {
       baseNotApplicable: "Неприменимо",
       host: "Хост",
       noProject: "Без проекта",
+      chooseProject: "Выберите проект",
     },
     titlePlaceholder: "Заголовок (необязательно)",
     errors: {
       hostDisconnected: "Хост не подключён",
       createWorktreeFailed: "Не удалось создать worktree.",
-      composerStateRequired: "Редактор сообщения ещё не готов.",
+      composerStateRequired: "Что-то пошло не так. Закройте это и попробуйте ещё раз.",
       selectModel: "Выберите модель",
       branchInProjectDirectory:
         "Ветка {{branch}} уже открыта в папке проекта. Выберите «Папка проекта», чтобы работать в ней, или создайте от неё новую ветку.",
@@ -2277,10 +2304,10 @@ export const ru: TranslationResources = {
         webOnly: "Статус системных уведомлений доступен только в веб-среде выполнения.",
         supported: "Уведомления на рабочем столе поддерживаются.",
         unsupported: "Уведомления на рабочем столе не поддерживаются на этой платформе.",
-        apiUnavailable: "Web Notification API недоступен в этой среде.",
+        apiUnavailable: "Этот браузер не умеет показывать уведомления.",
         requestsWebOnly:
           "Запрашивать разрешение на системные уведомления можно только в веб-среде выполнения.",
-        requestUnavailable: "В Web Notification API недоступен метод requestPermission().",
+        requestUnavailable: "Этот браузер не может запросить разрешение на уведомления.",
         requestFailed: "Не удалось запросить разрешение на уведомления: {{message}}",
         unexpectedState: "Неожиданное состояние разрешения на уведомления: {{state}}",
       },
@@ -2408,7 +2435,7 @@ export const ru: TranslationResources = {
       selectModel: "Выберите модель",
       hostDisconnected: "Хост не подключён",
       pendingRequired: "Нет ожидающей настройки рабочего пространства.",
-      composerStateRequired: "Редактор настройки рабочего пространства ещё не готов.",
+      composerStateRequired: "Что-то пошло не так. Закройте это и попробуйте ещё раз.",
     },
   },
   onboarding: {
@@ -3019,8 +3046,7 @@ export const ru: TranslationResources = {
         tlsError:
           "Ошибка TLS. Прямые соединения используют SSL только тогда, когда перед демоном находится терминатор TLS.",
         unableToConnect:
-          "Не удалось подключиться. Проверьте адрес хоста и порт, а также доступность демона.",
-        details: "Подробности: {{detail}}",
+          "Никто не ответил. Включён ли компьютер, запущен ли на нём Paseo и верно ли имя?",
       },
     },
     remoteSsh: {
@@ -3048,14 +3074,14 @@ export const ru: TranslationResources = {
     },
     link: {
       title: "Вставить ссылку для сопряжения",
-      helper: "Вставьте ссылку на сопряжение с вашего сервера.",
+      helper:
+        "На компьютере запустите `paseo daemon pair`, чтобы получить ссылку. Вставьте её сюда.",
       label: "Ссылка на сопряжение",
       errors: {
         required: "Вставьте ссылку для сопряжения (.../#offer=...)",
         missingOffer: "Ссылка должна содержать #offer=...",
-        emptyOffer: "Параметр #offer не содержит данных.",
+        emptyOffer: "Эта ссылка для сопряжения повреждена. Скопируйте её ещё раз.",
         invalid: "Неверная ссылка для сопряжения",
-        unableToPair: "Не удалось выполнить сопряжение с хостом",
       },
       alert: {
         failedTitle: "Сопряжение не удалось",
@@ -3172,7 +3198,7 @@ export const ru: TranslationResources = {
     hostUnavailable: "Хост загрузки недоступен.",
     cancelled: "Загрузка отменена.",
     failed: "Не удалось загрузить файл.",
-    httpFailed: "Не удалось загрузить файл (HTTP {{status}}).",
+    httpFailed: "Не удалось скачать файл: хост отказал ({{status}}).",
     shareFile: "Поделиться файлом",
     shareFileNamed: "Поделиться {{fileName}}",
     savedTo: "Сохранено в {{where}}",
@@ -3183,6 +3209,7 @@ export const ru: TranslationResources = {
     open: "Открыть",
     install: "Установить",
     installFailed: "Не удалось открыть установщик.",
+    fileGone: "Не удалось скачать файл: его больше нет.",
   },
   offlineFiles: {
     title: "Офлайн-файлы",
@@ -3445,7 +3472,7 @@ export const ru: TranslationResources = {
     heldPanelTitle: "Отложенные вопросы",
     heldHeading: "Отложены, отвечать пока не нужно",
     jumpTo: "Перейти к {{label}}",
-    notLoaded: "{{label}} нет в загруженном чате",
+    notLoaded: "{{label}} выше. Прокрутите вверх, чтобы загрузить.",
     copyAnswers: "Копировать ответы",
     copiedAnswers: "Скопировано",
     draft: "Не закончено, поэтому не будет отправлено.",
@@ -3481,7 +3508,7 @@ export const ru: TranslationResources = {
     sendLabel_few: "Отправить ответы ({{answers}}) в {{count}} чата",
     sendLabel_many: "Отправить ответы ({{answers}}) в {{count}} чатов",
     sendLabel_other: "Отправить ответы ({{answers}}) в чаты: {{count}}",
-    needYou: "Ждут вас",
+    needYou: stateNames.ru.needsYou,
     working: "В работе",
     nextUp: "Дальше",
     nothingElse: "Больше ничего не ждёт",
@@ -3575,8 +3602,7 @@ export const ru: TranslationResources = {
     movingCameraHint: "Плавно едет к тому, кто только что спросил или закончил",
     sceneWarm: "Держать наготове",
     sceneWarmHint: "Загружает улицу вне доски, чтобы доска открывалась с ней сразу",
-    streetLabel:
-      "Улица ваших проектов. Ждут вас: {{asks}}. Работают: {{working}}. Готово: {{ready}}",
+    streetLabel: `Улица ваших проектов. ${stateNames.ru.needsYou}: {{asks}}. Работают: {{working}}. Готово или ошибка: {{ready}}`,
     streetTo: { small: "Малая улица", full: "Вся доска" },
     wide: {
       runStep: "Запустите шаг {{step}} из {{total}}: {{what}}",
@@ -3624,7 +3650,7 @@ export const ru: TranslationResources = {
       asksForOk: "Агент просит вашего согласия",
       okNotSent: "Ваш ответ не дошёл до агента. Повторите.",
       takeRest: "Принять рекомендацию агента для остальных ({{total}})",
-      finishedUnread: "Готово, не прочитано: {{total}}",
+      finishedUnread: `${stateNames.ru.doneNotOpened}: {{total}}`,
     },
     streetTest: "Тест 20 с",
     streetTesting: "Идёт тест 20 с. Результат будет в настройках",
@@ -3633,7 +3659,7 @@ export const ru: TranslationResources = {
     streetNow: "Последнее: {{fps}} fps · экран {{hz}} Гц",
     streetCopy: "Копировать",
     streetCopied: "Скопировано",
-    ready: "Готово",
+    ready: "Готово или ошибка",
     readyNone: "Нет завершённых или упавших",
     failed: "Ошибка",
     finished: "Завершён",
@@ -3681,7 +3707,6 @@ export const ru: TranslationResources = {
     missing: "Этого проекта нет ни на одном подключённом хосте.",
     noManager: "Менеджера пока нет",
     newestChat: "Последний чат: {{title}}",
-    running: "работает",
     idleSince: "простаивает {{time}}",
     managerStatus: "{{status}} · субагенты: {{count}}",
     openChat: "Открыть чат",
@@ -3693,7 +3718,7 @@ export const ru: TranslationResources = {
     goal: "Цель",
     left: "Осталось",
     nothingLeft: "ничего",
-    waiting: "Ждут вас",
+    waiting: stateNames.ru.needsYou,
     nothingWaiting: "Ничто вас не ждёт.",
     waitingSince: "ждёт {{time}}",
     subagents: "Работающие субагенты",
@@ -3706,9 +3731,10 @@ export const ru: TranslationResources = {
     showAllFiles: "Показать все ({{count}})",
     tagBrief: "бриф",
     tagDecisions: "решения",
+    waitingOnCount: "Ждёт: {{count}}",
   },
   needsYou: {
-    title: "Ждут вас",
+    title: stateNames.ru.needsYou,
     subtitle: "Ждут вашего ответа · сначала старые",
     empty: "Вас ничего не ждёт.",
     waited: "ждёт {{time}}",
@@ -3727,8 +3753,8 @@ export const ru: TranslationResources = {
     sent_few: "Отправлено в {{count}} чата",
     sent_many: "Отправлено в {{count}} чатов",
     sendFailed: "Не удалось отправить в {{title}}",
-    railLabel_one: "Ждут вас: {{count}}",
-    railLabel_other: "Ждут вас: {{count}}",
+    railLabel_one: `${stateNames.ru.needsYou}: {{count}}`,
+    railLabel_other: `${stateNames.ru.needsYou}: {{count}}`,
     railLabel_few: "Ждут вас: {{count}}",
     railLabel_many: "Ждут вас: {{count}}",
     todos: {
@@ -3738,7 +3764,7 @@ export const ru: TranslationResources = {
       gone: "Этого дела уже нет",
       doneFailed: "Не удалось отметить как сделанное",
       runLabel: "Запустить {{command}}",
-      ranFailed: "{{command}} запущена, код выхода {{code}}",
+      ranFailed: "{{command}}: ошибка (код {{code}})",
       skip: "Пропустить",
       skipLabel: "Пропустить {{commands}}",
       skipTitle: "Пропустить {{commands}}?",
@@ -3771,10 +3797,10 @@ export const ru: TranslationResources = {
     },
     peek: {
       sent: "✓ Отправлено «{{answer}}». Снова в работе.",
-      more_one: "Ещё {{count}} ждёт",
-      more_other: "Ещё {{count}} ждут",
-      more_few: "Ещё {{count}} ждут",
-      more_many: "Ещё {{count}} ждут",
+      more_one: "Ещё {{count}} для вас",
+      more_other: "Ещё {{count}} для вас",
+      more_few: "Ещё {{count}} для вас",
+      more_many: "Ещё {{count}} для вас",
       openChat: "Открыть чат ›",
       send: "Отправить",
       notConnected: "Нет связи. Ничего не отправлено, попробуйте ещё раз.",
@@ -3795,9 +3821,9 @@ export const ru: TranslationResources = {
     pillLabelWorking: "{{count}} в работе",
     pillLabelWaiting: "{{count}} в ожидании",
     pillLabelFailed: "{{count}} с ошибкой",
-    pillLabelNeedsInputOne: "1 ожидает ввода",
-    pillLabelNeedsInputMany: "{{count}} ожидают ввода",
-    pillLabelReadyToReview: "{{count}} на проверку",
+    pillLabelNeedsInputOne: `${stateNames.ru.needsYou}: 1`,
+    pillLabelNeedsInputMany: `${stateNames.ru.needsYou}: {{count}}`,
+    pillLabelReadyToReview: `${stateNames.ru.doneNotOpened}: {{count}}`,
     detachAction: "Отсоединить {{label}}",
     detachTooltip: "Отсоединить субагента",
     archiveAction: "Архивировать {{label}}",
@@ -4042,7 +4068,7 @@ export const ru: TranslationResources = {
     showInSidebarHint: "Закреплённые периоды отображаются внизу боковой панели",
     runToRefresh: "Выполните {{command}} для обновления.",
     signInAgain: "Войдите снова.",
-    loginRejected: "Вход отклонён (HTTP {{status}}). {{remedy}}",
+    loginRejected: "Ваш вход больше не работает. {{remedy}}",
     loginExpired: "Срок входа истёк {{relativeTime}}. {{remedy}}",
     title: "Использование плана",
     refresh: "Обновить",
@@ -4426,11 +4452,14 @@ export const ru: TranslationResources = {
         welcome: "Приветствие",
       },
     },
-    noStore: "Ни у одного подключённого хоста нет журнала расхода.",
+    noStore: "Пока нет данных об использовании.",
     hostFailed: "Не удалось загрузить расход с {{host}}.",
     loading: "Загрузка расхода…",
     updated: "Обновлено {{time}} · с {{host}}",
     fromHost: "С {{host}}",
+    howToFill:
+      "Чтобы заполнить эту страницу, запустите «{{command}}» на одном из своих компьютеров.",
+    away: "Нет связи: {{hosts}}. Данные появятся, когда связь вернётся.",
   },
   chatMenu: {
     thisChat: "Этот чат",
@@ -4515,7 +4544,6 @@ export const ru: TranslationResources = {
   },
   settings: {
     title: "Настройки",
-    loading: "Загрузка настроек...",
     loadFailed: "Не удалось загрузить настройки",
     groups: {
       app: "Это устройство",
@@ -5029,7 +5057,6 @@ export const ru: TranslationResources = {
       },
       terminalScrollback: {
         label: "Буфер прокрутки терминала",
-        description: "Количество строк, сохраняемых во встроенном буфере терминала",
         accessibilityLabel: "Количество строк в буфере прокрутки терминала",
       },
       autoExpandReasoning: {
@@ -5258,7 +5285,7 @@ export const ru: TranslationResources = {
           tooLargeBytes: "Изображение больше 16 MiB",
           unsupportedFormat: "Неподдерживаемый формат изображения. Используйте PNG, JPEG или WebP",
           unreadableHeader: "Не удаётся прочитать заголовок изображения",
-          readFailed: "Не удалось прочитать изображение (HTTP {{status}})",
+          readFailed: "Не удалось прочитать изображение",
           encodeFailed: "Не удалось закодировать изображение",
           notCached: "Фон {{id}} не сохранён на этом устройстве",
         },
@@ -5309,15 +5336,15 @@ export const ru: TranslationResources = {
         title: "Цвета точек",
         reset: "Сбросить",
         change: "Изменить цвет: {{kind}}",
-        asksYou: "Спрашивает вас",
+        asksYou: stateNames.ru.needsYou,
         asksYouHint: "Вопрос или разрешение",
-        command: "Ждёт команда",
+        command: stateNames.ru.commandToRun,
         commandHint: "Команда, которую нужно запустить вам",
         working: "Работает",
         workingHint: "Агент пишет или думает",
         waiting: "Ждёт субагентов",
         waitingHint: "Его субагенты ещё работают",
-        done: "Готово, не прочитано",
+        done: stateNames.ru.doneNotOpened,
         doneHint: "Новый ответ, который вы не открыли",
         failed: "Ошибка",
         failedHint: "Агент остановился с ошибкой",
@@ -5650,12 +5677,8 @@ export const ru: TranslationResources = {
           title: "Системный промпт",
           hint: "Добавляет системный промпт всем агентам",
           sheetTitle: "Добавить системный промпт",
-          accessibilityLabel: "Добавить системный промпт",
           placeholder: "Всегда отвечайте кратко.",
           edit: "Редактировать",
-          reset: "Сбросить",
-          save: "Сохранить",
-          saving: "Сохранение...",
         },
       },
       agents: {
@@ -6200,4 +6223,5 @@ export const ru: TranslationResources = {
   },
   mcpServer: mcpServer.ru,
   consequences: consequences.ru,
+  settingsHelp: settingsHelp.ru,
 };

@@ -92,6 +92,11 @@ export interface CommandCenterSectionsInput {
   files: readonly CommandCenterFileResult[];
   /** Absent until the hosts answer the query, and on hosts that cannot search messages. */
   messages?: CommandCenterMessageMatches;
+  /**
+   * Stands above the message search's notes when nothing matched: the notes keep the list from
+   * being empty, so its own "No matches" never shows. Null while a search still runs.
+   */
+  noMatchesText: string | null;
   titles: CommandCenterSectionTitles;
 }
 
@@ -229,6 +234,21 @@ function messagesSection(messages: CommandCenterMessageMatches): CommandCenterRe
   };
 }
 
+/** Says "No matches" ahead of the notes that would otherwise stand alone under a search. */
+function withNoMatchesNote(
+  sections: CommandCenterResultSection[],
+  input: Pick<CommandCenterSectionsInput, "noMatchesText" | "query">,
+): CommandCenterResultSection[] {
+  const { noMatchesText } = input;
+  if (!noMatchesText || !input.query.trim()) return sections;
+  if (sections.some((section) => section.results.length > 0)) return sections;
+  return sections.map((section) =>
+    section.footnotes?.length
+      ? { ...section, footnotes: [{ text: noMatchesText }, ...section.footnotes] }
+      : section,
+  );
+}
+
 function filesSection(
   input: CommandCenterSectionsInput,
   options: { hideTitle?: boolean } = {},
@@ -263,15 +283,14 @@ export function buildCommandCenterSections(
     }
     if (input.sublist.kind === "messages") {
       // The hosts matched these; they stay newest match first.
-      return [
-        {
-          id: "messages",
-          band: PINNED_SECTION_BAND,
-          rank: 0,
-          results: input.messages?.results ?? [],
-          footnotes: input.messages?.footnotes,
-        },
-      ];
+      const list: CommandCenterResultSection = {
+        id: "messages",
+        band: PINNED_SECTION_BAND,
+        rank: 0,
+        results: input.messages?.results ?? [],
+        footnotes: input.messages?.footnotes,
+      };
+      return withNoMatchesNote([list], input);
     }
     return buildContributionSections(input.sublist.items, input.query, {
       includeQueryOnly: true,
@@ -284,7 +303,7 @@ export function buildCommandCenterSections(
       if (input.query.trim()) {
         const all = [...actions, workspacesSection(input), ...archivedSections(input)];
         if (input.messages) all.push(messagesSection(input.messages));
-        return all;
+        return withNoMatchesNote(all, input);
       }
       const archivedPreview = archivedPreviewSection({
         workspaces: input.archivedPreview,

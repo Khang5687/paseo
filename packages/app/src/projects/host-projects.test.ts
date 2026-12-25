@@ -1,3 +1,4 @@
+import { assert as assertProperty, boolean, constantFrom, property, uniqueArray } from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { HostProjectListItem } from "./host-project-model";
 import {
@@ -8,6 +9,8 @@ import {
   hostProjectFromRoute,
   hostProjectFromWorkspace,
   resolveEquivalentHostProjectCandidate,
+  resolveInitialWorkspaceProject,
+  resolveRouteProject,
 } from "./host-project-model";
 import { normalizeWorkspaceDescriptor } from "@/stores/session-store";
 
@@ -35,6 +38,77 @@ function project(): HostProjectListItem {
     workspaceKeys: [],
   };
 }
+
+function folderProject(name: string, serverId = "host-a"): HostProjectListItem {
+  const directory = `/repo/${name}`;
+  return {
+    viewKey: `view:${serverId}:${name}`,
+    projectKey: null,
+    projectName: name,
+    projectKind: "git",
+    iconWorkingDir: directory,
+    hosts: [
+      {
+        serverId,
+        projectId: `prj_${name}`,
+        iconWorkingDir: directory,
+        worktreeSupport: "supported",
+      },
+    ],
+    workspaceKeys: [],
+  };
+}
+
+/** What Project says on the New chat page a link opens. */
+function filledInProject(
+  route: { projectId?: string; sourceDirectory?: string },
+  projects: readonly HostProjectListItem[],
+  lastActiveProject: HostProjectListItem | null,
+): HostProjectListItem | null {
+  const { project: routeProject, missing } = resolveRouteProject({
+    route: { serverId: "host-a", ...route },
+    projects,
+  });
+  return resolveInitialWorkspaceProject({
+    routeProject,
+    routeProjectMissing: missing,
+    lastActiveProject,
+    projects,
+    serverId: "host-a",
+    allowAllProjects: true,
+  });
+}
+
+const folderNames = uniqueArray(constantFrom("shop", "site", "app", "blog", "api"), {
+  minLength: 1,
+});
+
+test("rule: a New chat link to a folder that is not here fills in no other project", () => {
+  assertProperty(
+    property(
+      folderNames,
+      folderNames,
+      constantFrom("nope", "shop", "site"),
+      boolean(),
+      (names, namesOnTheMac, asked, byId) => {
+        const here = names.map((name) => folderProject(name));
+        const projects = [...namesOnTheMac.map((name) => folderProject(name, "mac")), ...here];
+        const route = byId ? { projectId: `prj_${asked}` } : { sourceDirectory: `/repo/${asked}` };
+        // The same folder on the Mac is another project: the link names this computer.
+        const expected = here.find(({ projectName }) => projectName === asked) ?? null;
+        expect(filledInProject(route, projects, here[0]!)).toBe(expected);
+      },
+    ),
+  );
+});
+
+test("leaves Project empty for /nope/nope and keeps the usual pick without a folder", () => {
+  const projects = [folderProject("shop"), folderProject("site")];
+  expect(filledInProject({ sourceDirectory: "/nope/nope" }, projects, null)).toBeNull();
+  expect(filledInProject({ projectId: "nope" }, projects, projects[1]!)).toBeNull();
+  expect(filledInProject({}, projects, projects[1]!)?.projectName).toBe("site");
+  expect(filledInProject({}, projects, null)?.projectName).toBe("shop");
+});
 
 describe("host project lookups", () => {
   test("resolves equivalent projects without Array.prototype.toSorted", () => {

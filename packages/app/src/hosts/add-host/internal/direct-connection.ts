@@ -247,6 +247,9 @@ function resolveTcpUri(
   if (link.status === "invalid" && link.reason === "empty") {
     throw new Error(labels.emptyInvite);
   }
+  if (/\s/.test(parseDirectConnectionAddress(uri).host)) {
+    throw new Error(labels.hostHasSpaces);
+  }
   const parsed = parseConnectionUri(uri);
   const password = passwordOverride ?? parsed.password;
   return {

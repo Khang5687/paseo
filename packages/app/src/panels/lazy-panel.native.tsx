@@ -9,7 +9,7 @@ import { useEffect, useState, type ComponentType, type ReactElement } from "reac
  */
 export function createLazyPanel<P extends object>(
   load: () => Promise<ComponentType<P>>,
-  fallback: ReactElement,
+  fallback: ReactElement | ((props: P) => ReactElement),
 ): ComponentType<P> {
   let Loaded: ComponentType<P> | null = null;
 
@@ -41,6 +41,7 @@ export function createLazyPanel<P extends object>(
 
     // The workspace error boundary offers Retry; remounting this component starts a new `load()`.
     if (failure) throw failure.error;
-    return Loaded ? <Loaded {...(props as P & object)} /> : fallback;
+    if (Loaded) return <Loaded {...(props as P & object)} />;
+    return typeof fallback === "function" ? fallback(props) : fallback;
   };
 }
