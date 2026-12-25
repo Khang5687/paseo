@@ -1427,6 +1427,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     editText,
     replaceText,
     restoreIfEmpty,
+    returnDraft,
     textReplacement,
     attachments,
     setAttachments,
@@ -1442,6 +1443,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       editText,
       replaceText,
       restoreIfEmpty,
+      returnDraft,
       textReplacement,
       attachments,
       setAttachments,
@@ -1456,6 +1458,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       editText,
       replaceText,
       restoreIfEmpty,
+      returnDraft,
       textReplacement,
       attachments,
       setAttachments,
@@ -1708,6 +1711,8 @@ function useHistoryPresentation({
     ...presentationInput,
     isRevealed,
   });
+  // At a launch the saved messages are here and only need placing: no spinner between splash and chat.
+  useNativeSplashHold(hasCachedHistory && presentation.showInitialHistoryOverlay);
   const resolveContent = (isHidden: boolean) =>
     resolveReadyChatSwitchContent({
       showHistorySyncOverlay,
@@ -2277,6 +2282,8 @@ function AgentComposer({
         isPaneFocused={isPaneFocused}
         textSource={agentInputDraft.textSource}
         onChangeText={agentInputDraft.editText}
+        onReplaceText={agentInputDraft.replaceText}
+        onReturnDraft={agentInputDraft.returnDraft}
         textReplacement={agentInputDraft.textReplacement}
         attachments={agentInputDraft.attachments}
         attachmentScopeKeys={attachmentScopeKeys}

@@ -1755,6 +1755,10 @@ export const WorkspaceTitleSetRequestSchema = z.object({
   workspaceId: z.string(),
   // Null or empty string clears the title and reverts to the derived name.
   title: z.string().nullable(),
+  // COMPAT(workspaceTitleFollowsChat): added in v0.23.0, remove gate after 2027-06-25.
+  // The title is the new name of the workspace's one chat, not a name for the workspace. The host
+  // drops it when the workspace has a name of its own, and answers with that name.
+  followsChat: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -3048,6 +3052,11 @@ export const AgentTimelineSearchRequestMessageSchema = z.object({
   requestId: z.string(),
   query: z.string(),
   cursor: z.number().int().nonnegative().optional(),
+  /**
+   * Words typed without accents also find accented ones. Gate on
+   * `server_info.features.timelineSearchAnyAccent`.
+   */
+  anyAccent: z.boolean().optional(),
 });
 
 export const AgentMessagesSearchFilterSchema = z.object({
@@ -6280,6 +6289,8 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(messageSearchCopies): fork-only. agent.messages.copy.* and
         // agent.messages.search `sourceServerId` (docs/chat-search.md).
         messageSearchCopies: z.boolean().optional(),
+        // COMPAT(timelineSearchAnyAccent): fork-only. agent.timeline.search `anyAccent`.
+        timelineSearchAnyAccent: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
@@ -6515,6 +6526,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
         // Fork: daemon supports agent.queue.move/clear/set_paused on upstream's queue.
         agentQueueControls: z.boolean().optional(),
+        // COMPAT(workspaceTitleFollowsChat): added in v0.23.0, remove gate after 2027-06-25.
+        // Daemon keeps a workspace name the user chose when its chat is renamed.
+        workspaceTitleFollowsChat: z.boolean().optional(),
         // COMPAT(agentTurnIdentity): accept peers that observed pre-release v0.2.6 through 2027-01-31.
         agentTurnIdentity: z.boolean().optional(),
         // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.

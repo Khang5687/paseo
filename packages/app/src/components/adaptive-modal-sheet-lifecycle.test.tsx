@@ -8,6 +8,7 @@ import React, {
   useState,
   useSyncExternalStore,
 } from "react";
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { Text } from "react-native";
@@ -25,8 +26,15 @@ const sheetHarness = vi.hoisted(() => {
   const events: Array<"present" | "dismiss"> = [];
   let latestOnChange: ((index: number) => void) | undefined;
   let latestOnDismiss: (() => void) | undefined;
+  let latestCanDragAway: boolean | undefined;
 
   return {
+    setCanDragAway(next: boolean | undefined) {
+      latestCanDragAway = next;
+    },
+    get canDragAway() {
+      return latestCanDragAway;
+    },
     putPortal(next: React.ReactNode) {
       portalNode = next;
       for (const listener of listeners) listener();
@@ -110,8 +118,12 @@ vi.mock("@gorhom/bottom-sheet", async () => {
           children,
           onChange,
           onDismiss,
+          enablePanDownToClose,
+          backdropComponent: Backdrop,
         }: {
           children?: React.ReactNode;
+          enablePanDownToClose?: boolean;
+          backdropComponent?: React.ComponentType;
           onChange?: (index: number) => void;
           onDismiss?: () => void;
         },
@@ -119,6 +131,7 @@ vi.mock("@gorhom/bottom-sheet", async () => {
       ) => {
         const [presented, setPresented] = useState(false);
         sheetHarness.setCallbacks(onChange, onDismiss);
+        sheetHarness.setCanDragAway(enablePanDownToClose);
         React.useEffect(() => {
           sheetHarness.recordMount();
           return () => sheetHarness.recordUnmount();
@@ -143,7 +156,12 @@ vi.mock("@gorhom/bottom-sheet", async () => {
           }),
           [],
         );
-        return presented ? <Portal>{children}</Portal> : null;
+        return presented ? (
+          <Portal>
+            {Backdrop ? <Backdrop /> : null}
+            {children}
+          </Portal>
+        ) : null;
       },
     ),
     useBottomSheetInternal: () => ({
@@ -153,7 +171,7 @@ vi.mock("@gorhom/bottom-sheet", async () => {
       animatedPosition: shared(0),
       enableDynamicSizing: true,
     }),
-    useBottomSheetModal: () => ({ dismiss: noop }),
+    useBottomSheetModal: () => ({ dismiss: () => sheetHarness.recordEvent("dismiss") }),
     useBottomSheet: () => ({ close: noop }),
   };
 });
@@ -305,4 +323,113 @@ describe("AdaptiveModalSheet lazy mount lifecycle", () => {
     expect(onDismiss).toHaveBeenCalledTimes(3);
     expect(sheetHarness.stats.unmounts).toBe(3);
   });
+
+  it("stays up while closing it has to be asked for first", () => {
+    const onClose = vi.fn();
+    const render = (dismissible: true | "ask") =>
+      act(() =>
+        root.render(
+          <I18nextProvider i18n={i18n}>
+            <SafeAreaProvider initialMetrics={SAFE_AREA}>
+              <CoreRegistriesProvider>
+                <AdaptiveModalSheet
+                  visible
+                  onClose={onClose}
+                  dismissible={dismissible}
+                  contextBridge={null}
+                >
+                  <Text>Body</Text>
+                </AdaptiveModalSheet>
+                <PortalProbe />
+              </CoreRegistriesProvider>
+            </SafeAreaProvider>
+          </I18nextProvider>,
+        ),
+      );
+    const pressBackdrop = () =>
+      act(() =>
+        container
+          .querySelector<HTMLElement>(`[aria-label="${i18n.t("common.bottomSheetBackdrop")}"]`)
+          ?.click(),
+      );
+
+    render("ask");
+    act(() => sheetHarness.emitChange(0));
+    pressBackdrop();
+    expect(sheetHarness.canDragAway).toBe(false);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(sheetHarness.stats.events).toEqual(["present"]);
+
+    render(true);
+    pressBackdrop();
+    expect(sheetHarness.canDragAway).toBe(true);
+    expect(sheetHarness.stats.events).toEqual(["present", "dismiss"]);
+  });
+});
+
+const SHEET_HEADER = { title: "System prompt" };
+
+it("rule: a phone sheet with unsaved words stays up and only asks, however often the page redraws under it", () => {
+  vi.stubGlobal("React", React);
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  assertProperty(
+    property(
+      array(constantFrom("taps beside it", "taps the X", "page redraws"), {
+        minLength: 1,
+        maxLength: 12,
+      }),
+      (steps) => {
+        sheetHarness.reset();
+        const container = document.createElement("div");
+        document.body.appendChild(container);
+        const root = createRoot(container);
+        let asked = 0;
+        // A new function each time, as an owner that does not keep its own hands it over.
+        const redraw = (onClose = () => (asked += 1)) =>
+          act(() =>
+            root.render(
+              <I18nextProvider i18n={i18n}>
+                <SafeAreaProvider initialMetrics={SAFE_AREA}>
+                  <CoreRegistriesProvider>
+                    <AdaptiveModalSheet
+                      visible
+                      onClose={onClose}
+                      dismissible="ask"
+                      header={SHEET_HEADER}
+                      contextBridge={null}
+                    >
+                      <Text>Body</Text>
+                    </AdaptiveModalSheet>
+                    <PortalProbe />
+                  </CoreRegistriesProvider>
+                </SafeAreaProvider>
+              </I18nextProvider>,
+            ),
+          );
+        const labelled = (key: string) =>
+          container.querySelector<HTMLElement>(`[aria-label="${i18n.t(key)}"]`);
+        try {
+          redraw();
+          act(() => sheetHarness.emitChange(0));
+          const backdrop = labelled("common.bottomSheetBackdrop");
+          expect(backdrop).not.toBeNull();
+          expect(labelled("common.actions.close")).not.toBeNull();
+
+          for (const step of steps) {
+            if (step === "taps beside it") act(() => backdrop?.click());
+            if (step === "taps the X") act(() => labelled("common.actions.close")?.click());
+            if (step === "page redraws") redraw();
+          }
+
+          expect(labelled("common.bottomSheetBackdrop") === backdrop).toBe(true);
+          expect(asked).toBe(steps.filter((step) => step !== "page redraws").length);
+          expect(sheetHarness.stats.events).toEqual(["present"]);
+          expect(sheetHarness.canDragAway).toBe(false);
+        } finally {
+          act(() => root.unmount());
+          container.remove();
+        }
+      },
+    ),
+  );
 });

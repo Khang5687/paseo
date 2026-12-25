@@ -1390,7 +1390,7 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
       await composerLocator(page).click();
 
       await test.step("file and skill pills insert source text, remove on Backspace, and persist across reload", async () => {
-        await pickSuggestion(page, "Read @release", "docs/release notes.md");
+        await pickSuggestion(page, "Read @release", "release notes.md");
         await expectComposerText(page, 'Read @"docs/release notes.md" ');
         await expect(composerPill(page, "release notes.md")).toBeVisible();
 
@@ -1400,7 +1400,7 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
         await expectComposerText(page, "Read ");
         await expect(composerLocator(page).getByTestId("composer-token-pill")).toHaveCount(0);
 
-        await pickSuggestion(page, "@release", "docs/release notes.md");
+        await pickSuggestion(page, "@release", "release notes.md");
         await expectComposerText(page, 'Read @"docs/release notes.md" ');
 
         await page.keyboard.type("then /rev", { delay: 40 });
@@ -1437,7 +1437,7 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
           await page.keyboard.press("ArrowLeft");
         }
         const suggestion = autocompletePopover(page)
-          .getByText("docs/release notes.md", { exact: true })
+          .getByText("release notes.md", { exact: true })
           .first();
         await expect(suggestion).toBeVisible({ timeout: 30_000 });
         await suggestion.click();

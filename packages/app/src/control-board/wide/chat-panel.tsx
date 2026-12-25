@@ -9,10 +9,11 @@ import { BOARD } from "../board-colors";
 import { mountKey } from "../chat-layout";
 import type { BoardChatTarget } from "../chat-side";
 import { BoardConversation, COMPOSER, type ChatDetails } from "../chat-side-view";
-import { Key, KEY_ARROW } from "../keycap";
+import { Key } from "../keycap";
 import { openFullChat } from "../open";
 import { ProjectLink } from "../view-parts";
 import { HeadTimeWords, HeadWords, WideHead } from "./head";
+import { boardText } from "../text-size";
 
 // The chat on the right of the wide board: its head, over the street's lower edge, and its
 // conversation, with the answer box under it.
@@ -116,13 +117,7 @@ export function ChatHead({
         testID="board-chat-full"
       />
       {onNext ? (
-        <Key
-          label={t("board.nextChat")}
-          small
-          trailing={KEY_ARROW}
-          onPress={onNext}
-          testID="board-next-chat"
-        />
+        <Key label={t("board.nextChat")} small arrow onPress={onNext} testID="board-next-chat" />
       ) : null}
     </WideHead>
   );
@@ -158,10 +153,10 @@ export function ChatBody({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   project: {
     color: "#c9c9d3",
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
   },
   body: {
     flex: 1,
@@ -175,4 +170,4 @@ const styles = StyleSheet.create({
     minHeight: 0,
     overflow: "hidden",
   },
-});
+}));

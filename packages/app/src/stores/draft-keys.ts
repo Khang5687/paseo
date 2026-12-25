@@ -10,10 +10,10 @@ export function generateDraftId(): string {
   return `draft_${generateMessageId()}`;
 }
 
-// The draft belongs to the project the screen was opened for (the sidebar "+",
-// the project's "New workspace" row, the shortcut from an active workspace), so
-// each project keeps its own unsent prompt. Changing project or host inside the
-// screen only retargets the submission; the key stays with the entry project.
+// Each project keeps its own unsent prompt. The draft belongs to the project the
+// form shows: the one the screen was opened for (the sidebar "+", the project's
+// "New workspace" row, the shortcut from an active workspace), or the one picked
+// in it since, which takes the words along (`screens/new-workspace/picked-project`).
 export function buildNewWorkspaceDraftKey(input: {
   draftId?: string;
   serverId?: string;

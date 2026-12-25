@@ -214,6 +214,7 @@ Active under foreground `paseo daemon run`, Docker, and direct supervisor launch
 | `PASEO_HOSTNAMES`                    | Appends comma-separated entries to `daemon.hostnames` (`true` allows any host). Replaces deprecated `PASEO_ALLOWED_HOSTS`. |
 | `PASEO_CORS_ORIGINS`                 | Appends comma-separated origins to `daemon.cors.allowedOrigins`.                                                           |
 | `PASEO_TRUSTED_PROXIES`              | Overrides `daemon.trustedProxies` (`true`, `false`, or comma-separated proxy list).                                        |
+| `PASEO_PRIVATE_ENV`                  | Comma-separated names of variables only the daemon reads. Agents, terminals, scripts, and plugins start without them.      |
 | `PASEO_APP_BASE_URL`                 | Overrides `app.baseUrl`.                                                                                                   |
 | `PASEO_RELAY_ENABLED`                | Overrides `daemon.relay.enabled` (`true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`).                                           |
 | `PASEO_RELAY_ENDPOINT`               | Overrides `daemon.relay.endpoint`.                                                                                         |
@@ -236,6 +237,8 @@ Active under foreground `paseo daemon run`, Docker, and direct supervisor launch
 | `PASEO_LOG_LEVEL`, `PASEO_LOG`       | Legacy global log level overrides (`PASEO_LOG_LEVEL` takes precedence over `PASEO_LOG`).                                   |
 | `PASEO_LOG_FORMAT`                   | Legacy console log format override.                                                                                        |
 | `MCP_DEBUG`                          | Set to `1` to enable verbose internal MCP debug logging.                                                                   |
+
+`PASEO_PRIVATE_ENV` is for keys only. A listed variable such as `PASEO_HOME` or a proxy setting stops working for the daemon too. Set the list and the keys in the service that starts the daemon and restart it through that service: a daemon started from an agent or a terminal has neither.
 
 ### Speech and voice {#speech-and-voice}
 

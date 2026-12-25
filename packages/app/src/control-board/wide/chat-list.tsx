@@ -6,14 +6,17 @@ import { useIndicatorMotion } from "@/components/indicator-motion";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { afterTyping } from "../answer-typing";
 import { BOARD } from "../board-colors";
+import { LeftReplies } from "../left-replies";
 import { Lamp, MinutesText, type LampTone } from "../parts";
 import { setOlderOpen, useBoardPlace } from "../place-store";
 import { Pulse } from "../pulse";
 import { FLASH, SLOW_FLASH } from "../pulse-cycles";
 import { plainReplyText, type ReadyChat } from "../ready";
 import { useLastReply } from "../ready-view";
+import type { BoardReply } from "../reply-store";
 import { KeptScrollView } from "../view-parts";
 import type { RowLine, WideTab } from "./model";
+import { boardText } from "../text-size";
 
 // The list on the left of the wide board (docs/control-board.md, "The wide board"): three lamps
 // that switch it, and one row per chat.
@@ -212,6 +215,7 @@ export function ChatList({
   olderRows,
   selectedKey,
   empty,
+  leftReplies,
 }: {
   tab: WideTab;
   rows: readonly ListRow[];
@@ -221,6 +225,8 @@ export function ChatList({
   olderRows: readonly ListRow[];
   selectedKey: string | null;
   empty: string;
+  /** Over the rows of every list. */
+  leftReplies: readonly BoardReply[];
 }): ReactElement {
   const { t } = useTranslation();
   const area = `wide:${tab}`;
@@ -236,9 +242,10 @@ export function ChatList({
       area={area}
       scrollRef={scrollRef}
       style={styles.list}
-      contentContainerStyle={styles.rows}
+      contentStyle={styles.rows}
       onLayout={onLayout}
     >
+      <LeftReplies replies={leftReplies} />
       {rows.length > 0 ? draw(rows) : <Text style={styles.empty}>{empty}</Text>}
       {todoRows.length > 0 ? (
         <Text style={styles.group}>{`${t("board.toDo")} · ${todoRows.length}`}</Text>
@@ -270,7 +277,7 @@ const FILL = { flex: 1 };
 const styles = StyleSheet.create((theme) => ({
   tab: {
     flex: 1,
-    height: 58,
+    height: boardText(theme, 58),
     padding: 2,
     borderRadius: 11,
     backgroundColor: BOARD.annunciatorCase,
@@ -301,16 +308,17 @@ const styles = StyleSheet.create((theme) => ({
   },
   tabCount: {
     color: "#c9c9d2",
-    fontSize: 21,
-    lineHeight: 25,
+    fontSize: boardText(theme, 21),
+    lineHeight: boardText(theme, 25),
     fontWeight: "700",
     fontVariant: ["tabular-nums"],
   },
   tabLabel: {
     maxWidth: "100%",
     color: BOARD.muted,
-    fontSize: 12.5,
-    lineHeight: 16,
+    // Three lamps share the list's width, so bigger than this a word loses its end.
+    fontSize: Math.min(boardText(theme, 12.5), 13),
+    lineHeight: boardText(theme, 16),
     fontWeight: "600",
   },
   tabLit: {
@@ -331,13 +339,13 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 8,
     textAlign: "center",
     color: BOARD.muted,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
   group: {
     paddingTop: 8,
     paddingHorizontal: 12,
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
     fontWeight: "600",
   },
   row: {
@@ -365,21 +373,21 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     color: BOARD.text,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: boardText(theme, 16),
+    lineHeight: boardText(theme, 22),
     fontWeight: "700",
   },
   rowTime: {
     flexShrink: 0,
     color: "#b9b2d0",
     fontFamily: theme.fontFamily.mono,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
     fontWeight: "600",
   },
   rowPlace: {
     color: BOARD.muted,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: boardText(theme, 13),
+    lineHeight: boardText(theme, 18),
   },
   rowLine: {
     flexDirection: "row",
@@ -390,8 +398,8 @@ const styles = StyleSheet.create((theme) => ({
   rowWords: {
     flex: 1,
     minWidth: 0,
-    fontSize: 14,
-    lineHeight: 19,
+    fontSize: boardText(theme, 14),
+    lineHeight: boardText(theme, 19),
   },
   lineAsk: {
     color: BOARD.tagText,
@@ -418,14 +426,14 @@ const styles = StyleSheet.create((theme) => ({
   },
   olderArrow: {
     color: BOARD.muted,
-    fontSize: 18,
+    fontSize: boardText(theme, 18),
   },
   olderArrowOpen: {
     transform: [{ rotate: "90deg" }],
   },
   olderText: {
     color: BOARD.muted,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
     fontWeight: "600",
   },
 }));

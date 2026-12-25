@@ -30,6 +30,7 @@ export {
   type TimelineSeed,
 } from "./internal/agent-timeline.js";
 export {
+  readTimelineMessageHead,
   readTimelineMessageHeads,
   readTimelineMessages,
   timelineSchema,

@@ -3,6 +3,7 @@ import { ScrollView, Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import { permissionRequestTitle } from "@/agent-stream/permission-title";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { firstAndMore } from "@/needs-you/command-steps";
@@ -10,7 +11,7 @@ import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { afterTyping } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import type { HeldChat } from "../held-view";
-import { Key, KEY_ARROW } from "../keycap";
+import { Key } from "../keycap";
 import { ReadyPictureKey } from "../markup-pad";
 import { findSendFailure, listPicksToTake } from "../model";
 import { Lamp } from "../parts";
@@ -27,6 +28,7 @@ import { PermissionDock } from "./dock-permission";
 import { QuestionDock } from "./dock-question";
 import { RunDock, TodoDock } from "./dock-todo";
 import { nextAskKey, pickAsk, type WideAsk } from "./model";
+import { boardText } from "../text-size";
 
 // What the answer box shows of the chat on the right (docs/control-board.md, "The wide board").
 
@@ -58,7 +60,7 @@ function askLabel(ask: WideAsk, t: TFunction): string {
 }
 
 function askTitle(ask: WideAsk, t: TFunction): string {
-  if (ask.kind === "question") return ask.entry.question.title;
+  if (ask.kind === "question") return stripMarkdownToText(ask.entry.question.title);
   if (ask.kind === "todo") return ask.todo.row.todo.text;
   return permissionRequestTitle(ask.permission.request) ?? t("board.permissionShort");
 }
@@ -356,19 +358,15 @@ function AnswersDock({
   const questions = asks.filter((ask) => ask.kind === "question");
   const keys = onNext ? (
     <>
-      <Key
-        label={t("board.nextChat")}
-        tone="lit"
-        trailing={KEY_ARROW}
-        onPress={onNext}
-        testID="board-next-chat"
-      />
+      <Key label={t("board.nextChat")} tone="lit" arrow onPress={onNext} testID="board-next-chat" />
       <Text style={styles.keysNote}>{t("board.wide.sendWhen")}</Text>
     </>
   ) : (
     <>
       <Key
-        label={t("needsYou.send", { count: toSend })}
+        label={
+          sending ? t("settings.notifications.sending") : t("needsYou.send", { count: toSend })
+        }
         tone="lit"
         disabled={sending || toSend === 0}
         onPress={onSend}
@@ -420,7 +418,7 @@ function AnswerRow({
       <Lamp on tone="green" small />
       <View style={styles.answerText}>
         <Text style={styles.answerTitle} numberOfLines={1}>
-          {[question.label, question.title].filter(Boolean).join("  ")}
+          {[question.label, stripMarkdownToText(question.title)].filter(Boolean).join("  ")}
         </Text>
         <Text style={styles.answerWords} numberOfLines={2}>
           {words}
@@ -484,7 +482,7 @@ function CalmDock({
           label={t("board.nextChat")}
           tone="lit"
           small
-          trailing={KEY_ARROW}
+          arrow
           onPress={onNext}
           testID="board-next-chat"
         />
@@ -538,7 +536,7 @@ function ReadyDock({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   links: {
     flexDirection: "row",
     flexWrap: "wrap",
@@ -560,7 +558,7 @@ const styles = StyleSheet.create({
   chip: {
     minWidth: 48,
     maxWidth: 220,
-    height: 44,
+    minHeight: 44,
     alignItems: "center",
     justifyContent: "center",
     paddingHorizontal: 9,
@@ -578,7 +576,7 @@ const styles = StyleSheet.create({
   },
   chipText: {
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "700",
   },
   chipAnswered: {
@@ -590,20 +588,20 @@ const styles = StyleSheet.create({
     flexBasis: 200,
     minWidth: 200,
     color: "#c6c6cf",
-    fontSize: 14.5,
-    lineHeight: 20,
+    fontSize: boardText(theme, 14.5),
+    lineHeight: boardText(theme, 20),
   },
   readTitle: {
     flex: 1,
     minWidth: 0,
     color: BOARD.text,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
     fontWeight: "600",
   },
   keysNote: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   answer: {
     flexDirection: "row",
@@ -624,19 +622,19 @@ const styles = StyleSheet.create({
   },
   answerTitle: {
     color: BOARD.answeredTitle,
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 20),
     fontWeight: "600",
   },
   answerWords: {
     color: BOARD.greenText,
-    fontSize: 14.5,
-    lineHeight: 19,
+    fontSize: boardText(theme, 14.5),
+    lineHeight: boardText(theme, 19),
   },
   error: {
     flexBasis: "100%",
     color: BOARD.red,
-    fontSize: 14.5,
-    lineHeight: 20,
+    fontSize: boardText(theme, 14.5),
+    lineHeight: boardText(theme, 20),
   },
-});
+}));

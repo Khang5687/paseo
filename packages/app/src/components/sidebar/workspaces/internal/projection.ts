@@ -3,7 +3,6 @@ import {
   createWorkspaceVisibilityPolicy,
   partitionSidebarGroupRows,
   resolveSidebarGroupVisibility,
-  type SidebarGroupVisibilityPolicy,
 } from "@/components/sidebar/sidebar-group-visibility";
 import { resolveUngroupedSortForHosts } from "@/components/sidebar/sidebar-sort";
 import {
@@ -66,10 +65,6 @@ export const NO_PROJECT_GROUP_KEY = "no-project";
 export const PINNED_EXPAND_KEY = "pinned";
 
 const PINNED_VISIBILITY_POLICY = { kind: "pinned" } as const;
-const STATUS_GROUP_VISIBILITY_POLICY: SidebarGroupVisibilityPolicy<SidebarWorkspaceEntry> = {
-  kind: "workspaces",
-  getStatusBucket: (workspace) => workspace.statusBucket,
-};
 
 const EMPTY_BLOCKS: readonly Block[] = [];
 const EMPTY_SECTIONS: readonly SidebarSection[] = [];
@@ -1145,6 +1140,7 @@ function buildProjectModeBody(args: {
   const blocks: Block[] = [];
   const workspacePolicy = createWorkspaceVisibilityPolicy<SidebarWorkspacePlacement>(
     input.workspaceEntriesByKey,
+    input.lastOpenKeys,
   );
 
   const supportsMultiplicityByServerId = new Map<string, boolean>();
@@ -1343,7 +1339,7 @@ function buildStatusGroupSection(args: {
     items: group.rows,
     collapsed,
     expanded: groupExpanded,
-    policy: STATUS_GROUP_VISIBILITY_POLICY,
+    policy: createWorkspaceVisibilityPolicy(input.workspaceEntriesByKey, input.lastOpenKeys),
     toRow: (entry) => makeRowFromEntry(sectionKey, entry),
     order: null,
     listTestID: `sidebar-status-group-rows-${group.bucket}`,
@@ -1388,7 +1384,7 @@ function buildFlatUngroupedSection(args: {
     items: rows,
     collapsed: false,
     expanded: groupExpanded,
-    policy: STATUS_GROUP_VISIBILITY_POLICY,
+    policy: createWorkspaceVisibilityPolicy(input.workspaceEntriesByKey, input.lastOpenKeys),
     toRow: (entry) => makeRowFromEntry(sectionKey, entry),
     order: null,
     listTestID: `sidebar-status-group-rows-${UNGROUPED_GROUP_KEY}`,

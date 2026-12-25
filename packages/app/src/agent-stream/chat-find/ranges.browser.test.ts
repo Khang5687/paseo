@@ -49,6 +49,14 @@ it("finds each actual occurrence across inline formatting with original Unicode 
   expect(matches[0]!.startOffset).toBe(3);
   expect(matches[0]!.compareBoundaryPoints(Range.START_TO_START, matches[1]!)).toBe(-1);
 });
+it("marks accented words for a query typed without accents only when the host finds them too", () => {
+  const row = content('<div data-paseo-markdown-tag="p">Sửa <strong>đ</strong>ược lỗi</div>');
+  const marked = (query: string, anyAccent: boolean) =>
+    findRenderedMatches(row, query, { anyAccent }).map((range) => range.toString());
+  expect(marked("duoc loi", true)).toEqual(["được lỗi"]);
+  expect(marked("duoc loi", false)).toEqual([]);
+  expect(marked("được", true)).toEqual(["được"]);
+});
 it("ignores controls, keeps block boundaries, and preserves literal code punctuation", () => {
   const row = content(
     '<div data-paseo-markdown-tag="p">first</div><div data-paseo-markdown-tag="p">second</div><div data-paseo-markdown-tag="pre"><span>const a</span><span>.b</span><button>copy a.b</button><span data-paseo-markdown-ignore="true">a.b</span></div>',

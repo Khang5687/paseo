@@ -1,0 +1,5 @@
+{
+  "pr": 537,
+  "title": "fix(scripts): the type check finds a new script beside a source of the same name",
+  "tests": ["scripts/fork-typecheck.test.mjs"]
+}

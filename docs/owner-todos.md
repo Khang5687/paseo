@@ -10,7 +10,7 @@ A to-do that names a C-number command (it has a Run button) waits on you like an
 its chat turns `needs_input` and adds to the Needs you count until a Run ends with exit 0, you tap
 Skip or Done, or it gets [old](#old-asks). Its dot takes the command colour (teal by default), not
 the question purple, when commands are all it waits on: the host marks the workspace `commandsOnly`
-(see the Dot colours part of [design.md](design.md)). A to-do with no command never makes a chat
+(see the Dot colors part of [design.md](design.md)). A to-do with no command never makes a chat
 wait; it shows only in the section header's number ("Your to-dos · 3"). The section is hidden when
 it is empty.
 

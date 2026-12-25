@@ -88,7 +88,7 @@ test.describe("big window", () => {
       // The answer reached the other chat, and only there.
       await openAgentRoute(page, other);
       await expect(page.getByTestId("user-message").filter({ hasText: "Q300" })).toContainText(
-        "Q300 (Other layout) yes: grid",
+        'Q300 (Other layout) yes: the agent\'s pick "grid"',
         { timeout: 30_000 },
       );
     } finally {

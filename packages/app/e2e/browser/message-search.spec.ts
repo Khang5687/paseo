@@ -78,7 +78,9 @@ test("Cmd+K finds a word inside a chat and jumps to the message with the word ma
     await expect(page).toHaveURL(new RegExp(target.workspaceId));
     // The best matching message is shown and marked, with no find bar.
     await expect.poll(() => chatFindMarks(page), { timeout: 15_000 }).toEqual(["desk"]);
-    await expect(page.getByRole("textbox", { name: "Find in pane", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("textbox", { name: "Find in this chat", exact: true })).toHaveCount(
+      0,
+    );
     // The mark fades away on its own.
     await expect.poll(() => chatFindMarks(page), { timeout: 10_000 }).toEqual([]);
   } finally {
@@ -115,7 +117,7 @@ test("See all lists matching chats under filter chips, and +N opens find on the 
 
     await row.getByTestId("command-center-message-more").click();
     await expect(panel).not.toBeVisible();
-    const find = page.getByRole("textbox", { name: "Find in pane", exact: true });
+    const find = page.getByRole("textbox", { name: "Find in this chat", exact: true });
     await expect(find).toHaveValue("libredesk");
     await expect(page.getByRole("status", { name: "Find matches" })).toHaveText(/of 2$/, {
       timeout: 15_000,

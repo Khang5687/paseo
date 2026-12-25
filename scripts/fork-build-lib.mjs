@@ -671,11 +671,14 @@ export function runsOfTree(runs, tree, now, workflowRef = "main") {
  * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
  * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
  * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
+ * `joined` is the id of the run a build waits for instead of starting its own.
  */
-export function checksByTurn(runs) {
+export function checksByTurn(runs, joined = null) {
   const going = runs.filter((run) => run.status !== "completed");
+  const isBuild = (run) =>
+    run.databaseId === joined || /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle);
   return {
-    build: going.find((run) => /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle)) ?? null,
+    build: going.find(isBuild) ?? null,
     canWait: going.filter((run) => /^Fork check (ahead|yield)-/.test(run.displayTitle)),
   };
 }
@@ -767,13 +770,10 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   const mapped = new Set(failing.flatMap((verdict) => verdict.failed));
   const unmapped = [...files].filter(([file, passed]) => !passed && !mapped.has(file));
   const failedJobs = jobs.filter((job) => job.conclusion !== "success");
-  const ok =
-    jobs.length > 0 &&
-    failedJobs.length === 0 &&
-    failing.length === 0 &&
-    listErrors.length === 0 &&
-    staticFailures.length === 0 &&
-    lost.length === 0;
+  // A job can also fail because its machine broke; then no test has a word to say about the files.
+  const failedTest =
+    [...files.values()].includes(false) || listErrors.length > 0 || staticFailures.length > 0;
+  const ok = jobs.length > 0 && failedJobs.length === 0 && !failedTest && lost.length === 0;
   const passing = verdicts.filter((verdict) => verdict.status === "pass").length;
   const lines = [
     `## Fork check: ${ok ? "PASS" : "FAIL"} (GitHub Actions)`,
@@ -785,7 +785,7 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
       .map((job) =>
         job.conclusion === "success"
           ? `${job.name} passed`
-          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()} (${job.url})`,
+          : `${job.name} ${(job.conclusion ?? "unfinished").toUpperCase()}${job.failedStep ? ` at "${job.failedStep}"` : ""} (${job.url})`,
       )
       .join(", ")}`,
   ];
@@ -803,5 +803,5 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
     lines.push(`- No tests by design: ${untested.map((v) => `#${v.pr}`).join(" ")}`);
   }
   if (flaky.length > 0) lines.push(`- Flaky (failed, then passed on rerun): ${flaky.join("; ")}`);
-  return { ok, report: `${lines.join("\n")}\n` };
+  return { ok, failedTest, report: `${lines.join("\n")}\n` };
 }

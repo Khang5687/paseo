@@ -2,24 +2,24 @@ import { useCallback, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
+import { useSessionStore } from "@/stores/session-store";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
-import {
-  focusBoardChat,
-  setBoardView,
-  setDock,
-  setReplying,
-  takeOutBoardReply,
-} from "./place-store";
+import { useAnswerText } from "./question-card";
+import { focusBoardChat, setBoardView, setDock } from "./place-store";
+import { listReadyChats } from "./ready";
+import { setReplying, takeOutBoardReply, type BoardReply } from "./reply-store";
 import { takeOutAnswer, type ReviewAnswer, type ReviewGroup } from "./review";
 import { BigViewHead, KeptScrollView } from "./view-parts";
+import { boardText } from "./text-size";
 
 // The review behind SEND's count (docs/control-board.md): every answer and reply the next SEND
 // sends, grouped by chat. Change goes to the card; Take out takes the answer back out of the send.
 
 /** Quiet in the big area; on the wide board a page has no other keys to be quieter than. */
-type LineKeyTone = "dark" | "plain";
+type LineKeyTone = "quiet" | "plain";
 
 function AnswerLine({
   group,
@@ -45,9 +45,7 @@ function AnswerLine({
     [entry.agentId, entry.question.id, group.serverId],
   );
   const label = entry.question.label ?? "";
-  const words = entry.answer.pick
-    ? `${t("board.agentPick")}: ${entry.question.pick ?? ""}`
-    : entry.answer.text;
+  const words = useAnswerText(entry.question, entry.answer);
   const testId = `board-review-${label || entry.question.id}`;
   return (
     <View style={styles.line} testID={testId}>
@@ -55,7 +53,7 @@ function AnswerLine({
       <View style={styles.lineText}>
         <Text style={styles.lineTitle} numberOfLines={2}>
           {label ? <Text style={styles.label}>{`${label}  `}</Text> : null}
-          {entry.question.title}
+          {stripMarkdownToText(entry.question.title)}
         </Text>
         <Text style={styles.answer} numberOfLines={3}>
           {words}
@@ -81,22 +79,17 @@ function AnswerLine({
   );
 }
 
-function ReplyLine({
-  group,
-  tone,
-}: {
-  group: ReviewGroup;
-  tone: LineKeyTone;
-}): ReactElement | null {
+function ReplyLine({ reply, tone }: { reply: BoardReply; tone: LineKeyTone }): ReactElement {
   const { t } = useTranslation();
-  const reply = group.reply;
   const handleChange = useCallback(() => {
-    setReplying(group.key, true);
-    setBoardView({ kind: "ready", filter: "all" });
-  }, [group.key]);
-  const handleTakeOut = useCallback(() => takeOutBoardReply(group.key), [group.key]);
-  if (!reply) return null;
-  const testId = `board-review-reply-${group.workspaceId}`;
+    const row = listReadyChats(useSessionStore.getState().sessions).find(
+      ({ serverId, replyAgentId }) => serverId === reply.serverId && replyAgentId === reply.agentId,
+    );
+    if (row) setReplying(row.key, true);
+    setBoardView({ kind: "ready", filter: "all", reply: row ? undefined : reply });
+  }, [reply]);
+  const handleTakeOut = useCallback(() => takeOutBoardReply(reply.key), [reply.key]);
+  const testId = `board-review-reply-${reply.workspaceId}`;
   return (
     <View style={styles.line} testID={testId}>
       <Lamp on tone="green" small />
@@ -136,7 +129,9 @@ function GroupBlock({ group, tone }: { group: ReviewGroup; tone: LineKeyTone }):
       {group.answers.map((entry) => (
         <AnswerLine key={entry.key} group={group} entry={entry} tone={tone} />
       ))}
-      <ReplyLine group={group} tone={tone} />
+      {group.replies.map((reply) => (
+        <ReplyLine key={reply.key} reply={reply} tone={tone} />
+      ))}
     </View>
   );
 }
@@ -151,14 +146,11 @@ export function ReviewView({
   onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
-  const count = groups.reduce(
-    (sum, group) => sum + group.answers.length + (group.reply ? 1 : 0),
-    0,
-  );
+  const count = groups.reduce((sum, group) => sum + group.answers.length + group.replies.length, 0);
   const body =
     groups.length > 0 ? (
       groups.map((group) => (
-        <GroupBlock key={group.key} group={group} tone={onClose ? "dark" : "plain"} />
+        <GroupBlock key={group.key} group={group} tone={onClose ? "quiet" : "plain"} />
       ))
     ) : (
       <Text style={styles.none}>{t("board.reviewNone")}</Text>
@@ -169,7 +161,7 @@ export function ReviewView({
       {phone ? (
         <View style={styles.groups}>{body}</View>
       ) : (
-        <KeptScrollView area="review" style={styles.scroll} contentContainerStyle={styles.groups}>
+        <KeptScrollView area="review" style={styles.scroll} contentStyle={styles.groups}>
           {body}
         </KeptScrollView>
       )}
@@ -177,7 +169,7 @@ export function ReviewView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   view: {
     flex: 1,
     minHeight: 0,
@@ -196,7 +188,7 @@ const styles = StyleSheet.create({
   },
   none: {
     color: BOARD.muted,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     paddingHorizontal: 6,
   },
   group: {
@@ -211,7 +203,7 @@ const styles = StyleSheet.create({
   },
   groupTitle: {
     color: "#cfcfd7",
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   groupChat: {
     color: "#ffffff",
@@ -236,7 +228,7 @@ const styles = StyleSheet.create({
   },
   lineTitle: {
     color: BOARD.answeredTitle,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "600",
   },
   label: {
@@ -245,10 +237,10 @@ const styles = StyleSheet.create({
   },
   answer: {
     color: BOARD.cardBody,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   lineKeys: {
     flexDirection: "row",
     gap: 8,
   },
-});
+}));

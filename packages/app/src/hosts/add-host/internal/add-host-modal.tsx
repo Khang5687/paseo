@@ -20,8 +20,8 @@ import Link2 from "lucide-react-native/icons/link-2";
 import type { HostProfile } from "@/types/host-connection";
 import { useHosts, useHostMutations } from "@/runtime/host-runtime";
 import type { AddHostSession } from "./model";
-import { buildConnectionFailureCopy } from "@/components/connection-failure-copy";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
@@ -46,29 +46,16 @@ import {
   changesTarget,
   type DirectConnectionForm,
   type DirectConnectionInput,
-  type DirectConnectionLabels,
   type DirectConnectionMode,
   type DirectConnectionUri,
   type ResolvedDirectConnection,
   type TextSelection,
 } from "./direct-connection";
+import { connectionLabels, describeConnectionProblem } from "./connection-problem";
 
-const FLEX_ONE_STYLE = { flex: 1 } as const;
 // The sheet's default first stop (65%) cuts off Password on phones about 690dp tall or shorter.
 // 80% fits the whole form above Cancel and Connect down to 640dp.
 const SNAP_POINTS = ["80%", "92%"];
-
-interface DirectConnectionFailureLabels extends DirectConnectionLabels {
-  invalidConnection: string;
-  failedToConnect: (endpoint: string) => string;
-  noAdditionalDetails: (detail: string) => string;
-  timedOut: string;
-  refused: string;
-  hostNotFound: string;
-  hostUnreachable: string;
-  tlsError: string;
-  unableToConnect: string;
-}
 
 const styles = StyleSheet.create((theme) => ({
   modeBody: {
@@ -107,11 +94,6 @@ const styles = StyleSheet.create((theme) => ({
   checkboxChecked: {
     backgroundColor: theme.colors.accent,
     borderColor: theme.colors.accent,
-  },
-  footer: {
-    flex: 1,
-    flexDirection: "row",
-    gap: theme.spacing[3],
   },
   error: {
     color: theme.colors.destructive,
@@ -158,23 +140,6 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
   const [formBodyHeight, setFormBodyHeight] = useState<number | null>(null);
 
   const connectIcon = useMemo(() => <ThemedLink2 size={16} />, []);
-  const directConnectionLabels = useMemo<DirectConnectionFailureLabels>(
-    () => ({
-      hostRequired: t("pairing.direct.errors.hostRequired"),
-      invalidPort: t("pairing.direct.errors.invalidPort"),
-      emptyInvite: t("pairing.direct.errors.emptyInvite"),
-      invalidConnection: t("pairing.direct.errors.invalidConnection"),
-      failedToConnect: (endpoint) => t("pairing.direct.errors.failedToConnect", { endpoint }),
-      noAdditionalDetails: (detail) => t("pairing.direct.errors.noAdditionalDetails", { detail }),
-      timedOut: t("pairing.direct.errors.timedOut"),
-      refused: t("pairing.direct.errors.refused"),
-      hostNotFound: t("pairing.direct.errors.hostNotFound"),
-      hostUnreachable: t("pairing.direct.errors.hostUnreachable"),
-      tlsError: t("pairing.direct.errors.tlsError"),
-      unableToConnect: t("pairing.direct.errors.unableToConnect"),
-    }),
-    [t],
-  );
   const header = useMemo<SheetHeader>(() => ({ title: t("pairing.direct.title") }), [t]);
 
   const formAvailable = canSwitchToForm(input);
@@ -241,38 +206,15 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
     [attempt, linkPairing],
   );
 
-  const describeFailure = useCallback(
-    (connection: ResolvedDirectConnection, error: unknown) => {
-      if (connection.kind === "relay") {
-        return error instanceof Error ? error.message : directConnectionLabels.invalidConnection;
-      }
-      const {
-        title,
-        detail,
-        raw: rawDetail,
-      } = buildConnectionFailureCopy({
-        endpoint: connection.uri,
-        error,
-        labels: directConnectionLabels,
-      });
-      if (rawDetail && detail && rawDetail !== detail) {
-        return `${title}\n${detail}\n${t("pairing.direct.errors.details", { detail: rawDetail })}`;
-      }
-      return detail ? `${title}\n${detail}` : title;
-    },
-    [directConnectionLabels, t],
-  );
-
   const handleSave = useCallback(async () => {
     if (isSaving) return;
 
+    const labels = connectionLabels(t);
     let connection: ResolvedDirectConnection;
     try {
-      connection = resolveConnection(input, directConnectionLabels);
+      connection = resolveConnection(input, labels);
     } catch (error) {
-      setErrorMessage(
-        error instanceof Error ? error.message : directConnectionLabels.invalidConnection,
-      );
+      setErrorMessage(error instanceof Error ? error.message : labels.invalidConnection);
       return;
     }
 
@@ -310,7 +252,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
           return;
         }
         case "failed": {
-          const message = describeFailure(connection, outcome.error);
+          const attempted =
+            connection.kind === "relay"
+              ? { link: connection.link }
+              : { endpoint: connection.endpoint };
+          const message = describeConnectionProblem(attempted, outcome.error, t);
           setErrorMessage(message);
           if (connection.kind === "direct" && !isMobile) {
             Alert.alert(t("pairing.direct.errors.failedTitle"), message);
@@ -323,19 +269,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
     } finally {
       setIsSaving(false);
     }
-  }, [
-    connect,
-    daemons,
-    describeFailure,
-    directConnectionLabels,
-    handleClose,
-    hostName,
-    input,
-    isMobile,
-    isSaving,
-    onSaved,
-    t,
-  ]);
+  }, [connect, daemons, handleClose, hostName, input, isMobile, isSaving, onSaved, t]);
 
   const handleSubmit = useCallback(() => {
     void handleSave();
@@ -375,17 +309,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
 
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          style={FLEX_ONE_STYLE}
-          variant="secondary"
-          onPress={handleCancel}
-          disabled={isSaving}
-        >
+      <SheetActions>
+        <Button variant="secondary" onPress={handleCancel} disabled={isSaving}>
           {t("pairing.direct.actions.cancel")}
         </Button>
         <Button
-          style={FLEX_ONE_STYLE}
           variant="default"
           onPress={handleSubmit}
           disabled={isSaving}
@@ -394,7 +322,7 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
         >
           {isSaving ? t("pairing.direct.actions.connecting") : t("pairing.direct.actions.connect")}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [connectIcon, handleCancel, handleSubmit, isSaving, t],
   );
@@ -437,7 +365,11 @@ function AddHostModalContent({ visible, onClose, onCancel, onSaved, attempt }: A
         </View>
       )}
 
-      {errorMessage ? <Text style={styles.error}>{errorMessage}</Text> : null}
+      {errorMessage ? (
+        <Text style={styles.error} testID="direct-host-error">
+          {errorMessage}
+        </Text>
+      ) : null}
       {refusalPresentation ? (
         <HostRefusalInlineAlert presentation={refusalPresentation} testID="direct-host-refusal" />
       ) : null}

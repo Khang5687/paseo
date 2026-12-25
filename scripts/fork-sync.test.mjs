@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { array, assert as assertProperty, constantFrom, property } from "./property-tests.mjs";
 
 const script = path.join(import.meta.dirname, "fork-sync.mjs");
 
@@ -125,4 +126,56 @@ test("fork-sync keeps a hand resolution whose --resume run failed", (t) => {
   const nightly = run();
   assert.equal(nightly.status, 3, nightly.stdout + nightly.stderr);
   assert.equal(git(sync, "rev-parse", "HEAD"), hand);
+});
+
+test("rule: fork-sync never throws away work I did by hand, and always replaces its own", (t) => {
+  const step = constantFrom(
+    "commit by hand",
+    "commit by hand and look at the merge before it",
+    "edit by hand",
+    "new work upstream",
+    "sync",
+  );
+  assertProperty(
+    property(array(step, { minLength: 1, maxLength: 3 }), (steps) => {
+      const { root, sync, git, run, upstreamCommit } = forkRepos();
+      t.after(() => rmSync(root, { recursive: true, force: true }));
+      const file = path.join(sync, "a.txt");
+      const state = () => [
+        git(sync, "rev-parse", "HEAD", "refs/heads/fork-sync"),
+        git(sync, "status", "--porcelain"),
+      ];
+      let byHand = false;
+      const syncNow = () => {
+        const before = byHand ? state() : null;
+        const result = run();
+        assert.equal(result.status, byHand ? 3 : 0, result.stdout + result.stderr);
+        if (byHand) assert.deepEqual(state(), before);
+        else
+          assert.equal(git(sync, "rev-parse", "HEAD^2"), git(sync, "rev-parse", "upstream/main"));
+      };
+      syncNow();
+      for (const [index, what] of steps.entries()) {
+        if (what === "sync") syncNow();
+        if (what === "new work upstream") upstreamCommit();
+        if (!what.includes("by hand")) continue;
+        byHand = true;
+        writeFileSync(file, `by hand ${index}\n`);
+        if (what === "edit by hand") continue;
+        git(sync, "commit", "--quiet", "-am", "resolved");
+        if (what === "commit by hand") continue;
+        // The commit is now only on the fork-sync branch.
+        git(sync, "branch", "--force", "kept", "HEAD");
+        git(sync, "checkout", "--quiet", "--detach", "HEAD~1");
+        git(sync, "update-ref", "refs/heads/fork-sync", "kept");
+        git(sync, "branch", "--quiet", "-D", "kept");
+      }
+      syncNow();
+    }),
+    {
+      interruptAfterTimeLimit: 60_000,
+      numRuns: 8,
+      examples: [[["commit by hand and look at the merge before it"]]],
+    },
+  );
 });

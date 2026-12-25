@@ -1,5 +1,5 @@
-import { useCallback, useMemo, type ReactElement } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { Text, View, type LayoutChangeEvent } from "react-native";
 import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { FormTextInput } from "@/components/ui/form-field";
@@ -8,29 +8,30 @@ import { useToast } from "@/contexts/toast-context";
 import { useFetchQuery } from "@/data/query";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
-import { openFullChat } from "./open";
+import { openChatOnBoard } from "./open";
 import { ElapsedReadout, HostChip, Lamp } from "./parts";
-import {
-  openListedChat,
-  saveBoardReply,
-  setReadyExpanded,
-  setReplying,
-  useBoardPlace,
-  type ReadyFilter,
-} from "./place-store";
+import { setReadyExpanded, useBoardPlace, type ReadyFilter } from "./place-store";
 import { ReadyPictureKey } from "./markup-pad";
 import {
   createReadyActions,
-  findChatAgentId,
   lastReplyText,
   plainReplyText,
   listReadyChats,
   type ReadyChat,
 } from "./ready";
+import {
+  boardReplyKey,
+  saveBoardReply,
+  setReplying,
+  useBoardReplies,
+  type BoardReply,
+} from "./reply-store";
 import { SendFailureNote } from "./send-failure-note";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
+import { boardText } from "./text-size";
 
 // The READY list in the big area (docs/control-board.md): failed chats first, then finished ones,
 // oldest first. Each row shows the last reply (or why it failed) and has Reply, Open and Mark read.
@@ -70,20 +71,8 @@ export function useReadyActions() {
   );
 }
 
-/** Shows the chat beside the board's round; it stays unread until Mark read. */
 function openReadyChat(chat: ReadyChat): void {
-  const { key, serverId, workspaceId, projectId, projectName, title } = chat;
-  const agentId =
-    chat.replyAgentId ??
-    findChatAgentId(useSessionStore.getState().sessions[serverId], workspaceId);
-  if (agentId) {
-    openListedChat(
-      { key, serverId, workspaceId, agentId, projectId, projectName, title },
-      { tab: "finished" },
-    );
-  } else {
-    openFullChat(chat);
-  }
+  openChatOnBoard(chat, chat.replyAgentId, { tab: "finished" });
 }
 
 /** The last thing a finished chat said; null for one that failed or said nothing. */
@@ -110,12 +99,15 @@ export function useLastReply(chat: ReadyChat) {
 export function ReadyView({
   chats,
   filter,
+  reply,
   hostLabels,
   phone,
   onClose,
 }: {
   chats: readonly ReadyChat[];
   filter: ReadyFilter;
+  /** A reply he changes whose agent has no row here. */
+  reply: BoardReply | null;
   hostLabels: ReadonlyMap<string, string>;
   phone: boolean;
   /** Null on the wide board, whose head has Close. */
@@ -123,29 +115,25 @@ export function ReadyView({
 }): ReactElement {
   const { t } = useTranslation();
   const shown = useMemo(() => filterReady(chats, filter), [chats, filter]);
-  const rows =
-    shown.length > 0 ? (
-      shown.map((chat) => (
-        <ReadyRow
-          key={chat.key}
-          chat={chat}
-          hostLabel={hostLabels.get(chat.serverId) ?? chat.serverId}
-        />
-      ))
-    ) : (
-      <Text style={styles.none}>{t("board.readyNone")}</Text>
-    );
+  const labelOf = (serverId: string) => hostLabels.get(serverId) ?? serverId;
+  const rows = (
+    <>
+      {reply ? (
+        <ChangedReplyRow key={reply.key} reply={reply} hostLabel={labelOf(reply.serverId)} />
+      ) : null}
+      {shown.map((chat) => (
+        <ReadyRow key={chat.key} chat={chat} hostLabel={labelOf(chat.serverId)} />
+      ))}
+      {shown.length > 0 || reply ? null : <Text style={styles.none}>{t("board.readyNone")}</Text>}
+    </>
+  );
   return (
     <View style={phone ? styles.viewPhone : styles.view} testID="board-ready-view">
       <BigViewHead title={t("board.ready")} count={shown.length} onClose={onClose} />
       {phone ? (
         <View style={styles.rows}>{rows}</View>
       ) : (
-        <KeptScrollView
-          area={`ready:${filter}`}
-          style={styles.scroll}
-          contentContainerStyle={styles.rows}
-        >
+        <KeptScrollView area={`ready:${filter}`} style={styles.scroll} contentStyle={styles.rows}>
           {rows}
         </KeptScrollView>
       )}
@@ -157,10 +145,6 @@ function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
   const { t } = useTranslation();
   const expanded = useBoardPlace((state) => state.expanded.has(chat.key));
   const reply = useLastReply(chat);
-  const handleToggle = useCallback(
-    () => setReadyExpanded(chat.key, !expanded),
-    [chat.key, expanded],
-  );
   if (chat.kind === "failed") {
     return (
       <Text style={styles.error} testID={`board-ready-error-${chat.workspaceId}`}>
@@ -176,24 +160,83 @@ function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
       </Text>
     );
   }
+  return <ReplyWords chat={chat} words={plainReplyText(text)} expanded={expanded} />;
+}
+
+/** More than the first lines ever hold, at any width and text size. */
+const PREVIEW_LENGTH = 2000;
+
+/** The first lines of the reply, and the key for the rest while there is more. */
+function ReplyWords({
+  chat,
+  words,
+  expanded,
+}: {
+  chat: ReadyChat;
+  words: string;
+  expanded: boolean;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleToggle = useCallback(
+    () => setReadyExpanded(chat.key, !expanded),
+    [chat.key, expanded],
+  );
+  const heights = useRef({ shown: 0, whole: 0 });
+  const [isCut, setIsCut] = useState(false);
+  const compare = useCallback(() => {
+    const { shown, whole } = heights.current;
+    if (shown > 0 && whole > 0) setIsCut(whole > shown + 1);
+  }, []);
+  const handleShown = useCallback(
+    (event: LayoutChangeEvent) => {
+      heights.current.shown = event.nativeEvent.layout.height;
+      compare();
+    },
+    [compare],
+  );
+  const handleWhole = useCallback(
+    (event: LayoutChangeEvent) => {
+      heights.current.whole = event.nativeEvent.layout.height;
+      compare();
+    },
+    [compare],
+  );
+  const testID = `board-ready-text-${chat.workspaceId}`;
+  if (expanded) {
+    return (
+      <PressHighlight
+        onPress={handleToggle}
+        accessibilityRole="button"
+        accessibilityState={EXPANDED}
+        accessibilityLabel={t("board.showLess")}
+        testID={`board-ready-reply-${chat.workspaceId}`}
+        style={styles.replyBox}
+        highlightStyle={styles.replyBoxPressed}
+      >
+        <Text style={styles.replyText} testID={testID}>
+          {words}
+        </Text>
+        <Text style={styles.more}>{t("board.showLess")}</Text>
+      </PressHighlight>
+    );
+  }
   return (
     <PressHighlight
       onPress={handleToggle}
-      accessibilityRole="button"
-      accessibilityState={expanded ? EXPANDED : COLLAPSED}
-      accessibilityLabel={expanded ? t("board.showLess") : t("board.showMore")}
+      disabled={!isCut}
+      accessibilityRole={isCut ? "button" : undefined}
+      accessibilityState={isCut ? COLLAPSED : undefined}
+      accessibilityLabel={isCut ? t("board.showMore") : undefined}
       testID={`board-ready-reply-${chat.workspaceId}`}
       style={styles.replyBox}
       highlightStyle={styles.replyBoxPressed}
     >
-      <Text
-        style={styles.replyText}
-        numberOfLines={expanded ? undefined : COLLAPSED_LINES}
-        testID={`board-ready-text-${chat.workspaceId}`}
-      >
-        {plainReplyText(text)}
-      </Text>
-      <Text style={styles.more}>{expanded ? t("board.showLess") : t("board.showMore")}</Text>
+      <View style={styles.replyStart} onLayout={handleShown}>
+        <Text style={styles.replyText} onLayout={handleWhole} testID={testID}>
+          {words.slice(0, PREVIEW_LENGTH)}
+        </Text>
+      </View>
+      {isCut ? <Text style={styles.more}>{t("board.showMore")}</Text> : null}
     </PressHighlight>
   );
 }
@@ -201,15 +244,43 @@ function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
 const EXPANDED = { expanded: true };
 const COLLAPSED = { expanded: false };
 
-function ReplyBox({ chat }: { chat: ReadyChat }): ReactElement | null {
+/** Where a READY chat's reply is kept; null while the chat has no agent. */
+function replyKeyOf({ serverId, workspaceId, replyAgentId }: ReadyChat): string | null {
+  return replyAgentId ? boardReplyKey({ serverId, workspaceId, agentId: replyAgentId }) : null;
+}
+
+/** The saved words, and a key that changes when they changed anywhere but in the box. */
+function useReplyWords(replyKey: string) {
+  const text = useBoardReplies((state) => state.replies[replyKey]?.text ?? "");
+  const [fieldKey, setFieldKey] = useState(0);
+  const typed = useRef(text);
+  useEffect(() => {
+    // Blank words are no reply, so the store has none.
+    if (typed.current === text || (!text && !typed.current.trim())) return;
+    typed.current = text;
+    setFieldKey((key) => key + 1);
+  }, [text]);
+  return { text, fieldKey, typed };
+}
+
+function ReplyBox({
+  chat,
+  agentId,
+  field,
+}: {
+  chat: ReadyChat;
+  agentId: string;
+  field: ReturnType<typeof useAnswerField>;
+}): ReactElement {
   const { t } = useTranslation();
-  const text = useBoardPlace((state) => state.replies[chat.key]?.text ?? "");
-  const agentId = chat.replyAgentId;
+  const { serverId, workspaceId } = chat;
+  const { text, fieldKey, typed } = useReplyWords(
+    boardReplyKey({ serverId, workspaceId, agentId }),
+  );
   const handleChange = useCallback(
     (value: string) => {
-      if (!agentId) return;
+      typed.current = value;
       saveBoardReply({
-        key: chat.key,
         serverId: chat.serverId,
         workspaceId: chat.workspaceId,
         agentId,
@@ -218,16 +289,18 @@ function ReplyBox({ chat }: { chat: ReadyChat }): ReactElement | null {
         text: value,
       });
     },
-    [agentId, chat.key, chat.projectName, chat.serverId, chat.title, chat.workspaceId],
+    [agentId, chat.projectName, chat.serverId, chat.title, chat.workspaceId, typed],
   );
-  if (!agentId) return null;
   return (
-    <View style={styles.replyField}>
+    <View ref={field.row} style={styles.replyField} collapsable={false}>
       <ScopedTheme name="dark">
         <FormTextInput
-          resetKey={chat.key}
+          ref={field.box}
+          resetKey={`${chat.key}:${fieldKey}`}
           initialValue={text}
           onChangeText={handleChange}
+          onFocus={field.onFocus}
+          onBlur={field.onBlur}
           placeholder={t("board.replyPlaceholder")}
           multiline
           disableFullscreenUI
@@ -245,6 +318,96 @@ function ReplyBox({ chat }: { chat: ReadyChat }): ReactElement | null {
   );
 }
 
+function RowPlace({ chat, hostLabel }: { chat: ReadyChat; hostLabel: string }): ReactElement {
+  return (
+    <View style={styles.rowSub}>
+      <ProjectLink
+        serverId={chat.serverId}
+        projectId={chat.projectId}
+        name={chat.projectName}
+        textStyle={styles.projectText}
+        testID={`board-ready-project-${chat.workspaceId}`}
+      />
+      <HostChip label={hostLabel} small />
+    </View>
+  );
+}
+
+/** Why the last SEND did not bring his reply to the chat, while the reply still waits. */
+function ReplyNotSent({ chat }: { chat: ReadyChat }): ReactElement | null {
+  const replyKey = replyKeyOf(chat) ?? "";
+  const waits = useBoardReplies((state) => replyKey in state.replies);
+  const failure = useBoardPlace((state) => state.sendFailures[replyKey]);
+  if (!failure || !waits) return null;
+  return <SendFailureNote failure={failure} testID={`board-not-sent-${chat.workspaceId}`} />;
+}
+
+/**
+ * A reply he changes whose agent has no READY row: the chat went on with a new agent, or he read it
+ * meanwhile. It shows what that agent said last over his words, and it stays while he empties them.
+ */
+function ChangedReplyRow({
+  reply,
+  hostLabel,
+}: {
+  reply: BoardReply;
+  hostLabel: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  const { serverId, workspaceId, agentId, projectName, title } = reply;
+  const projectId = useSessionStore(
+    ({ sessions }) => sessions[serverId]?.workspaces.get(workspaceId)?.projectId ?? null,
+  );
+  const chat = useMemo<ReadyChat>(
+    () => ({
+      key: reply.key,
+      serverId,
+      workspaceId,
+      projectId,
+      projectName,
+      title,
+      kind: "finished",
+      since: null,
+      unreadAgentIds: [],
+      replyAgentId: agentId,
+      error: null,
+    }),
+    [agentId, projectId, projectName, reply.key, serverId, title, workspaceId],
+  );
+  const handleOpen = useCallback(
+    () =>
+      openChatOnBoard({ ...chat, key: `${serverId}:${workspaceId}` }, agentId, { tab: "finished" }),
+    [agentId, chat, serverId, workspaceId],
+  );
+  const field = useAnswerField(true);
+  return (
+    <View
+      ref={field.card}
+      collapsable={false}
+      style={styles.row}
+      testID={`board-changed-reply-${workspaceId}`}
+    >
+      <View style={styles.rowHead}>
+        <Text style={styles.title} numberOfLines={2}>
+          {title}
+        </Text>
+      </View>
+      <RowPlace chat={chat} hostLabel={hostLabel} />
+      <ReadyBody chat={chat} />
+      <ReplyNotSent chat={chat} />
+      <ReplyBox chat={chat} agentId={agentId} field={field} />
+      <View style={styles.keys}>
+        <Key
+          label={t("board.open")}
+          small
+          onPress={handleOpen}
+          testID={`board-changed-reply-open-${workspaceId}`}
+        />
+      </View>
+    </View>
+  );
+}
+
 export function ReadyRow({
   chat,
   hostLabel,
@@ -253,17 +416,21 @@ export function ReadyRow({
   hostLabel: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const replying = useBoardPlace((state) => state.replying.has(chat.key));
-  const hasReply = useBoardPlace((state) => Boolean(state.replies[chat.key]));
-  const failure = useBoardPlace((state) => state.sendFailures[chat.key]);
+  const replying = useBoardReplies((state) => state.replying.has(chat.key));
+  const replyKey = replyKeyOf(chat);
+  const hasReply = useBoardReplies((state) => replyKey !== null && replyKey in state.replies);
   const lastReply = useLastReply(chat);
   const actions = useReadyActions();
   const handleMarkRead = useCallback(() => actions.markRead(chat), [actions, chat]);
   const handleOpen = useCallback(() => openReadyChat(chat), [chat]);
   const handleReply = useCallback(() => setReplying(chat.key, !replying), [chat.key, replying]);
   const failed = chat.kind === "failed";
+  const replyTo = replying ? chat.replyAgentId : null;
+  const field = useAnswerField(replyTo !== null);
   return (
     <View
+      ref={field.card}
+      collapsable={false}
       style={[styles.row, failed ? styles.rowFailed : null]}
       testID={`board-ready-${chat.workspaceId}`}
     >
@@ -285,21 +452,10 @@ export function ReadyRow({
           />
         )}
       </View>
-      <View style={styles.rowSub}>
-        <ProjectLink
-          serverId={chat.serverId}
-          projectId={chat.projectId}
-          name={chat.projectName}
-          textStyle={styles.projectText}
-          testID={`board-ready-project-${chat.workspaceId}`}
-        />
-        <HostChip label={hostLabel} small />
-      </View>
+      <RowPlace chat={chat} hostLabel={hostLabel} />
       <ReadyBody chat={chat} />
-      {failure && hasReply ? (
-        <SendFailureNote failure={failure} testID={`board-not-sent-${chat.workspaceId}`} />
-      ) : null}
-      {replying ? <ReplyBox chat={chat} /> : null}
+      <ReplyNotSent chat={chat} />
+      {replyTo ? <ReplyBox chat={chat} agentId={replyTo} field={field} /> : null}
       <View style={styles.keys}>
         <Key
           label={t("board.reply")}
@@ -345,7 +501,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   none: {
     color: BOARD.muted,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     paddingHorizontal: 6,
   },
   row: {
@@ -371,7 +527,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: 6,
     paddingHorizontal: 8,
-    height: 24,
+    minHeight: 24,
     borderRadius: 12,
     backgroundColor: "#0f241b",
   },
@@ -380,7 +536,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   kind: {
     color: BOARD.greenText,
-    fontSize: 11,
+    fontSize: boardText(theme, 11),
     fontWeight: "800",
     letterSpacing: 1.2,
     textTransform: "uppercase",
@@ -392,11 +548,11 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     color: BOARD.cardTitle,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
     fontWeight: "600",
   },
   ago: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   rowSub: {
     flexDirection: "row",
@@ -405,17 +561,17 @@ const styles = StyleSheet.create((theme) => ({
     columnGap: 10,
   },
   projectText: {
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
   },
   error: {
     color: BOARD.red,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 21),
     fontFamily: theme.fontFamily.mono,
   },
   muted: {
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   replyBox: {
     gap: 4,
@@ -430,12 +586,16 @@ const styles = StyleSheet.create((theme) => ({
   },
   replyText: {
     color: BOARD.cardBody,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 21),
+  },
+  replyStart: {
+    maxHeight: boardText(theme, 21) * COLLAPSED_LINES,
+    overflow: "hidden",
   },
   more: {
     color: BOARD.tagText,
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
     fontWeight: "700",
   },
   replyField: {
@@ -451,7 +611,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   fieldText: {
     color: BOARD.text,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
   },
   keys: {
     flexDirection: "row",

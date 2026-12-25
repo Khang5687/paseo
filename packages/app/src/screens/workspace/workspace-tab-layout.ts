@@ -12,7 +12,10 @@ export interface WorkspaceTabLayoutMetrics {
   rowPaddingHorizontal: number;
   tabGap: number;
   minTabWidth: number;
+  /** The widest tab in a row that scrolls. */
   maxTabWidth: number;
+  /** The widest tab while the row has free room. */
+  roomyTabWidth: number;
 }
 
 export interface WorkspaceTabLayoutInput {
@@ -43,7 +46,7 @@ export function computeWorkspaceTabLayout(
   input: WorkspaceTabLayoutInput,
 ): WorkspaceTabLayoutResult {
   const closeButtonPolicy: WorkspaceTabCloseButtonPolicy = input.compact ? "none" : "all";
-  const { maxTabWidth, minTabWidth } = input.metrics;
+  const { maxTabWidth, minTabWidth, roomyTabWidth } = input.metrics;
   if (input.tabCount === 0) {
     return {
       closeButtonPolicy,
@@ -80,7 +83,7 @@ export function computeWorkspaceTabLayout(
   return {
     closeButtonPolicy,
     requiresHorizontalScrollFallback: false,
-    maxTabWidth: Math.min(maxTabWidth, equalShare),
+    maxTabWidth: Math.min(roomyTabWidth, equalShare),
   };
 }
 

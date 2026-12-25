@@ -7,7 +7,7 @@ import { useToast } from "@/contexts/toast-context";
 import { KeyboardRoom, useKeyboardIsOver } from "@/keyboard/shift";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import { afterTyping } from "../answer-typing";
+import { afterTyping, AnswerTypingArea } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { useBoardMessage } from "../board-send";
 import type { BoardChatTarget } from "../chat-side";
@@ -27,6 +27,7 @@ import {
 } from "../place-store";
 import type { ReadyChat } from "../ready";
 import { useReadyActions } from "../ready-view";
+import type { BoardReply } from "../reply-store";
 import { useSceneStore, type SceneTap } from "../scene/scene-store";
 import type { StreetSource } from "../scene/street-feed";
 import { findTapped } from "../scene/street-model";
@@ -42,7 +43,8 @@ import { ChatBody, ChatHead } from "./chat-panel";
 import { HeadClock, WideHead } from "./head";
 import { hasStreetRoom, isNarrowWindow, listWidth, WIDE_GAP, type StreetState } from "./layout";
 import { LimitsPanel } from "./limits";
-import { ListPanel, openWideChat, type BoardLists } from "./list-panel";
+import { openChatOnBoard } from "../open";
+import { ListPanel, type BoardLists } from "./list-panel";
 import { listChatAsks, shopChatKey, tabOfChat } from "./model";
 import { StreetBand } from "./street-band";
 
@@ -68,6 +70,7 @@ export interface WideBoardProps {
   /** The settings lie over the board. */
   covered: boolean;
   toSend: { answers: number; chats: number };
+  leftReplies: readonly BoardReply[];
   sending: boolean;
   onSend: () => void;
   onBack: () => void;
@@ -97,7 +100,7 @@ function openBoardChat(key: string, lists: BoardLists): void {
   }
   const ready = lists.ready.find((chat) => chat.key === key);
   const chat = ready ?? lists.working.find((entry) => entry.key === key);
-  if (chat) openWideChat(chat, ready?.replyAgentId ?? null, { tab });
+  if (chat) openChatOnBoard(chat, ready?.replyAgentId ?? null, { tab });
 }
 
 /** A person opens their chat; a shop the chat in it that waits first. */
@@ -135,7 +138,7 @@ function useMarkRead(lists: BoardLists, onNext: (() => void) | null): (chat: Rea
         actions.markRead(chat);
         const at = ready.findIndex((entry) => entry.key === chat.key);
         const next = ready[at + 1] ?? ready.find((entry) => entry.key !== chat.key);
-        if (next) openWideChat(next, next.replyAgentId, { tab: "finished" });
+        if (next) openChatOnBoard(next, next.replyAgentId, { tab: "finished" });
         else if (onNext) onNext();
         else releaseBoardChat();
       }),
@@ -205,6 +208,7 @@ export function WideBoard(props: WideBoardProps): ReactElement {
             onLimits={toggleLimits}
             street={streetKey}
             toSend={props.toSend}
+            leftReplies={props.leftReplies}
             sending={props.sending}
             onBack={props.onBack}
             onSettings={props.onSettings}
@@ -320,7 +324,9 @@ function ShownPanel({
       )}
       {/* The chat stays under the big street, so it is there at once when he comes back. */}
       <View style={[styles.main, big || idle ? styles.gone : null]}>
-        <PanelBody {...props} shown={shown} typing={typing} narrow={narrow} />
+        <AnswerTypingArea below={WIDE_GAP}>
+          <PanelBody {...props} shown={shown} typing={typing} narrow={narrow} />
+        </AnswerTypingArea>
       </View>
       <KeyboardRoom below={WIDE_GAP} />
     </View>

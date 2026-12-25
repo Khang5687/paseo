@@ -2,6 +2,7 @@ import { createContext, useContext } from "react";
 import type { View } from "react-native";
 import type { SharedValue } from "react-native-reanimated";
 import { measureInWindow } from "./measure";
+import { resolveKeyboardLift } from "./policy";
 
 export interface KeyboardShiftContextValue {
   shift: SharedValue<number>;
@@ -48,6 +49,16 @@ export const KeyboardTranslationContext = createContext<KeyboardTranslationScope
   translation: { enabled: false, bottomClearance: 0, keyboardGap: 0 },
   measureAtRest: measureInWindow,
 });
+
+/**
+ * How far the nearest KeyboardTranslateView lifts this content once the keyboard rests: that much
+ * of its top is off the screen, or under a header that stays. Changes when a keyboard motion
+ * starts and ends, never per frame.
+ */
+export function useKeyboardLift(): number {
+  const { translation } = useContext(KeyboardTranslationContext);
+  return resolveKeyboardLift({ shift: useContext(KeyboardTargetShiftContext), ...translation });
+}
 
 /** Read the app-wide keyboard inset without loading its native provider implementation. */
 export function useKeyboardShift(): KeyboardShiftContextValue {

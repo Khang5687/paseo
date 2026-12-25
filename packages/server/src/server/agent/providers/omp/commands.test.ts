@@ -1,3 +1,13 @@
+import {
+  assert as assertProperty,
+  constantFrom,
+  oneof,
+  option,
+  property,
+  record,
+  string,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import {
@@ -11,6 +21,40 @@ const COMPACT_MODES = [
   { name: "remote", description: "Server compaction", usage: "[focus]" },
   { name: "snapcompact", description: "Archive history onto images" },
 ];
+
+test("rule: the app gets every alias and choice a command has in OMP", () => {
+  const word = oneof(
+    constantFrom("compact", "goal", "c", "skill:đọc", "⚡"),
+    string({ minLength: 1 }),
+  );
+  const words = option(uniqueArray(word, { maxLength: 4 }), { nil: undefined });
+  const choice = record(
+    { name: word, description: string({ minLength: 1 }), usage: string({ minLength: 1 }) },
+    { requiredKeys: ["name"] },
+  );
+  const command = record({
+    name: word,
+    aliases: words,
+    subcommands: option(uniqueArray(choice, { selector: ({ name }) => name, maxLength: 4 }), {
+      nil: undefined,
+    }),
+  });
+  const commands = uniqueArray(command, { selector: ({ name }) => name, maxLength: 6 });
+  assertProperty(
+    property(commands, (offered) => {
+      const menu = mapOmpAvailableCommandsUpdate({
+        type: "available_commands_update",
+        commands: offered,
+      });
+      for (const { name, aliases = [], subcommands = [] } of offered) {
+        const entry = menu?.find((item) => item.name === name);
+        expect(entry?.aliases ?? []).toEqual(aliases);
+        // A command Paseo knows itself keeps its own choices when OMP names none.
+        if (subcommands.length > 0) expect(entry?.subcommands).toEqual(subcommands);
+      }
+    }),
+  );
+});
 
 describe("OMP slash command mapper", () => {
   test("maps command updates and preserves input hints", () => {

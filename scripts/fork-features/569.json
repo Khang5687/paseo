@@ -1,0 +1,10 @@
+{
+  "pr": 569,
+  "title": "fix(app): keep one board reply per agent, and let Change open each one",
+  "tests": [
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/control-board/reply-box.browser.test.tsx",
+    "packages/app/src/control-board/reply-store.test.ts",
+    "packages/app/src/control-board/review.test.ts"
+  ]
+}

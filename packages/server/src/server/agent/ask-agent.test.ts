@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, boolean, record, uuid } from "fast-check";
 import { readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2121,12 +2122,11 @@ test("the tool description carries this daemon's limits", async () => {
   expect(description).not.toContain(CONTINUE_FROM_CHARACTER);
 });
 
-test("asking a chat that has not started yet says so in plain words", async () => {
-  const { client, manager } = await scenario();
+/** From now on a new chat has no native session: nothing to persist, no session id. */
+function holdNativeSessions(client: ForkingClient): void {
   const createSession = client.createSession.bind(client);
   client.createSession = async (config) => {
     const session = await createSession(config);
-    // No native session yet: nothing to persist and no session id to fall back on.
     session.describePersistence = () => null;
     session.getRuntimeInfo = async () => ({
       provider: "codex",
@@ -2136,6 +2136,31 @@ test("asking a chat that has not started yet says so in plain words", async () =
     });
     return session;
   };
+}
+
+test("rule: asking a chat that has not started says so in words, never with an id", async () => {
+  const { client, manager } = await scenario();
+  holdNativeSessions(client);
+  const chat = record({ id: uuid({ version: 4 }), isOpen: boolean() });
+  await assertProperty(
+    asyncProperty(array(chat, { minLength: 1, maxLength: 3 }), async (chats) => {
+      for (const { id, isOpen } of chats) {
+        await manager.createAgent({ provider: "codex", cwd: tmpdir() }, id, {
+          workspaceId: undefined,
+        });
+        // A closed chat is read from its saved record.
+        if (!isOpen) await manager.closeAgent(id);
+        const refusal = await manager.forkAgentSession(id).catch((error: Error) => error.message);
+        await manager.closeAgent(id).catch(() => undefined);
+        expect(refusal).toBe("This chat has not started yet, so there is nothing to ask about.");
+      }
+    }),
+  );
+});
+
+test("asking a chat that has not started yet says so in plain words", async () => {
+  const { client, manager } = await scenario();
+  holdNativeSessions(client);
   const fresh = await manager.createAgent({ provider: "codex", cwd: tmpdir() }, undefined, {
     workspaceId: undefined,
   });
