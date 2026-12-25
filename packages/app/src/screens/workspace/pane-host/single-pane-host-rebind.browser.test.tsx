@@ -40,7 +40,7 @@ import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { buildDraftStoreKey } from "@/stores/draft-keys";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { createDeferred } from "@/test-utils/deferred";
+import { createDeferred, type Deferred } from "@/test-utils/deferred";
 import { createTestIdleAgent } from "@/test/agent";
 import {
   connectHostRuntime,
@@ -1003,11 +1003,11 @@ async function setComposerText(text: string) {
 
 /** A host that keeps every message until the test says what became of it. */
 function heldSends() {
-  const waiting: { text: string; answer: ReturnType<typeof createDeferred> }[] = [];
+  const waiting: { text: string; answer: Deferred }[] = [];
   const sendAgentMessage: DaemonClient["sendAgentMessage"] = (_agentId, text) => {
     const answer = createDeferred();
     waiting.push({ text, answer });
-    return answer.promise as ReturnType<DaemonClient["sendAgentMessage"]>;
+    return answer.promise as unknown as ReturnType<DaemonClient["sendAgentMessage"]>;
   };
   async function next() {
     await expect.poll(() => waiting.length).toBeGreaterThan(0);
