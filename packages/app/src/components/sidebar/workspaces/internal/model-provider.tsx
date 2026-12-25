@@ -692,17 +692,18 @@ function useSidebarFilteredData(options: {
   );
   const parentKeyByWorkspaceKey = useSidebarWorkspaceParents(serverIds);
   usePublishProjectOrderKeys(list.projects);
-  const projectNameHints = useMemo(
-    () =>
-      buildProjectNameHints(
-        list.projects.map((project) => ({
-          key: project.viewKey,
-          name: project.projectName,
-          path: project.iconWorkingDir,
-        })),
-      ),
-    [list.projects],
-  );
+  const hosts = useHosts();
+  const projectNameHints = useMemo(() => {
+    const labels = new Map(hosts.map((host) => [host.serverId, host.label]));
+    return buildProjectNameHints(
+      list.projects.map((project) => ({
+        key: project.viewKey,
+        name: project.projectName,
+        path: project.iconWorkingDir,
+        hostLabel: labels.get(project.hosts[0]?.serverId ?? ""),
+      })),
+    );
+  }, [hosts, list.projects]);
 
   return {
     list,

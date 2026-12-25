@@ -1,10 +1,47 @@
-import { describe, expect, it } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import {
   buildProjectNameHints,
   formatProjectNameWithHint,
   projectDisplayNameFromProjectId,
   projectIconPlaceholderLabelFromDisplayName,
 } from "./project-display-name";
+
+const folderName = constantFrom("a", "b", "work", "repo1", "Ảnh cưới");
+const anyProjects = uniqueArray(
+  record({
+    host: constantFrom("Omen", "Mac"),
+    folders: array(folderName, { minLength: 1, maxLength: 4 }),
+    name: constantFrom("repo1", "Repo1 ", "paseo"),
+  }).map(({ host, folders, name }) => {
+    const path = `/${folders.join("/")}`;
+    return { key: `${host}:${path}`, name, path, hostLabel: host };
+  }),
+  { selector: ({ key }) => key, minLength: 1, maxLength: 6 },
+);
+
+test("rule: no two projects look the same, and a name of its own stays as it is", () => {
+  assertProperty(
+    property(anyProjects, (projects) => {
+      const hints = buildProjectNameHints(projects);
+      const bare = projects.map(({ name }) => name.trim().toLowerCase());
+      const shown = projects.map(({ key, name }) =>
+        formatProjectNameWithHint(name.trim().toLowerCase(), hints.get(key)),
+      );
+      expect(new Set(shown).size).toBe(projects.length);
+      bare.forEach((name, index) => {
+        if (bare.indexOf(name) === bare.lastIndexOf(name)) expect(shown[index]).toBe(name);
+      });
+    }),
+  );
+});
 
 describe("projectDisplayNameFromProjectId", () => {
   it("shows owner and repo for GitHub remote ids", () => {
@@ -68,6 +105,15 @@ describe("buildProjectNameHints", () => {
       { key: "b", name: "repo1", path: "/x/a/repo1" },
     ]);
     expect(Object.fromEntries(hints)).toEqual({ a: "a", b: "x/a" });
+  });
+
+  it("does not give a folder and the folder inside it the same hint", () => {
+    const hints = buildProjectNameHints([
+      { key: "outer", name: "repo1", path: "/z/a" },
+      { key: "inner", name: "repo1", path: "/a/repo1" },
+      { key: "third", name: "repo1", path: "/b/repo1" },
+    ]);
+    expect(Object.fromEntries(hints)).toEqual({ outer: "a", inner: "a/repo1", third: "b" });
   });
 
   it("formats the label only when there is a hint", () => {
