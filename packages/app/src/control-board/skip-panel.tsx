@@ -8,6 +8,7 @@ import { useSkipPanel, type TodoSkip } from "@/needs-you/skip-todo";
 import { useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
+import { boardText } from "./text-size";
 
 /**
  * "Skip C4?" in the board's own colours. A dark ScopedTheme around the shared panel does not do: on
@@ -70,7 +71,7 @@ export function SkipField({ skip, testID }: { skip: TodoSkip; testID: string }):
       <Key
         label={t("needsYou.todos.skip")}
         small
-        tone={busy ? "dark" : "lit"}
+        tone="lit"
         disabled={busy}
         onPress={onSkip}
         testID={`${testID}-send`}
@@ -106,7 +107,7 @@ function SkipReason({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   panel: {
     gap: 10,
     padding: 12,
@@ -117,7 +118,7 @@ const styles = StyleSheet.create({
   },
   title: {
     color: BOARD.cardTitle,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
   },
   reasons: {
@@ -141,7 +142,7 @@ const styles = StyleSheet.create({
   },
   reasonText: {
     color: BOARD.text,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   own: {
     flexDirection: "row",
@@ -159,4 +160,4 @@ const styles = StyleSheet.create({
   fieldText: {
     color: BOARD.text,
   },
-});
+}));

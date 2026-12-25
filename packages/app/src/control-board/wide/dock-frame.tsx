@@ -13,6 +13,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { useTypedCardInView } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { DOCK_SHARE } from "./layout";
+import { boardText } from "../text-size";
 
 // The answer box at the foot of the wide board's chat (docs/control-board.md, "The wide board"):
 // a row of small keys, the words, which scroll, and the keys that answer, which never do.
@@ -192,27 +193,27 @@ export function TextKey({
 }
 
 /** The words of an ask, the same in every kind of box. */
-export const dockText = StyleSheet.create({
+export const dockText = StyleSheet.create((theme) => ({
   title: {
     color: "#ffffff",
-    fontSize: 21,
-    lineHeight: 27,
+    fontSize: boardText(theme, 21),
+    lineHeight: boardText(theme, 27),
     fontWeight: "700",
   },
   body: {
     color: "#c6c6cf",
-    fontSize: 16,
-    lineHeight: 23,
+    fontSize: boardText(theme, 16),
+    lineHeight: boardText(theme, 23),
   },
   lead: {
     flex: 1,
     minWidth: 0,
     color: "#c6c6cf",
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 20),
     fontWeight: "600",
   },
-});
+}));
 
 const styles = StyleSheet.create((theme) => ({
   dock: {
@@ -296,7 +297,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   textKeyLabel: {
     color: BOARD.tagText,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "600",
   },
 }));

@@ -2,10 +2,18 @@ import type { ReactElement, ReactNode } from "react";
 import { Text } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type { AnswerFor } from "@/needs-you/model";
 import { Key } from "../keycap";
 import type { BoardQuestion } from "../model";
-import { ClosedNote, OwnWordsField, PickNote, SetKeys, useQuestionAnswer } from "../question-card";
+import {
+  ClosedNote,
+  OwnWordsField,
+  PickNote,
+  QuestionBody,
+  SetKeys,
+  useQuestionAnswer,
+} from "../question-card";
 import { DockAsk, dockText } from "./dock-frame";
 
 /** One question in the answer box. Mount it with a key per question: each has its own words. */
@@ -51,13 +59,11 @@ export function QuestionDock({
     </>
   );
   return (
-    <DockAsk note={note} keys={keys} testID={answering.testId}>
-      <Text style={dockText.title}>{question.title}</Text>
-      {question.body ? <Text style={dockText.body}>{question.body}</Text> : null}
+    <DockAsk note={note} keys={keys} keysWrap testID={answering.testId}>
+      <Text style={dockText.title}>{stripMarkdownToText(question.title)}</Text>
+      <QuestionBody text={question.body} />
       <ClosedNote answering={answering} />
-      {question.pick ? (
-        <PickNote pick={question.pick} style={styles.pick} textStyle={styles.pickText} />
-      ) : null}
+      {question.pick ? <PickNote pick={question.pick} style={styles.pick} /> : null}
     </DockAsk>
   );
 }
@@ -68,9 +74,5 @@ const styles = StyleSheet.create({
   },
   pick: {
     marginTop: 2,
-  },
-  pickText: {
-    fontSize: 16,
-    lineHeight: 23,
   },
 });

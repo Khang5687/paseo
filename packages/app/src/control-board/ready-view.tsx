@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
-import { Text, View } from "react-native";
+import { Text, View, type LayoutChangeEvent } from "react-native";
 import { ScopedTheme, StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { FormTextInput } from "@/components/ui/form-field";
@@ -11,13 +11,12 @@ import { useSessionStore } from "@/stores/session-store";
 import { useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
-import { openFullChat } from "./open";
+import { openChatOnBoard } from "./open";
 import { ElapsedReadout, HostChip, Lamp } from "./parts";
-import { openListedChat, setReadyExpanded, useBoardPlace, type ReadyFilter } from "./place-store";
+import { setReadyExpanded, useBoardPlace, type ReadyFilter } from "./place-store";
 import { ReadyPictureKey } from "./markup-pad";
 import {
   createReadyActions,
-  findChatAgentId,
   lastReplyText,
   plainReplyText,
   listReadyChats,
@@ -26,6 +25,7 @@ import {
 import { saveBoardReply, setReplying, useBoardReplies } from "./reply-store";
 import { SendFailureNote } from "./send-failure-note";
 import { BigViewHead, KeptScrollView, ProjectLink } from "./view-parts";
+import { boardText } from "./text-size";
 
 // The READY list in the big area (docs/control-board.md): failed chats first, then finished ones,
 // oldest first. Each row shows the last reply (or why it failed) and has Reply, Open and Mark read.
@@ -65,20 +65,8 @@ export function useReadyActions() {
   );
 }
 
-/** Shows the chat beside the board's round; it stays unread until Mark read. */
 function openReadyChat(chat: ReadyChat): void {
-  const { key, serverId, workspaceId, projectId, projectName, title } = chat;
-  const agentId =
-    chat.replyAgentId ??
-    findChatAgentId(useSessionStore.getState().sessions[serverId], workspaceId);
-  if (agentId) {
-    openListedChat(
-      { key, serverId, workspaceId, agentId, projectId, projectName, title },
-      { tab: "finished" },
-    );
-  } else {
-    openFullChat(chat);
-  }
+  openChatOnBoard(chat, chat.replyAgentId, { tab: "finished" });
 }
 
 /** The last thing a finished chat said; null for one that failed or said nothing. */
@@ -148,10 +136,6 @@ function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
   const { t } = useTranslation();
   const expanded = useBoardPlace((state) => state.expanded.has(chat.key));
   const reply = useLastReply(chat);
-  const handleToggle = useCallback(
-    () => setReadyExpanded(chat.key, !expanded),
-    [chat.key, expanded],
-  );
   if (chat.kind === "failed") {
     return (
       <Text style={styles.error} testID={`board-ready-error-${chat.workspaceId}`}>
@@ -167,24 +151,83 @@ function ReadyBody({ chat }: { chat: ReadyChat }): ReactElement {
       </Text>
     );
   }
+  return <ReplyWords chat={chat} words={plainReplyText(text)} expanded={expanded} />;
+}
+
+/** More than the first lines ever hold, at any width and text size. */
+const PREVIEW_LENGTH = 2000;
+
+/** The first lines of the reply, and the key for the rest while there is more. */
+function ReplyWords({
+  chat,
+  words,
+  expanded,
+}: {
+  chat: ReadyChat;
+  words: string;
+  expanded: boolean;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleToggle = useCallback(
+    () => setReadyExpanded(chat.key, !expanded),
+    [chat.key, expanded],
+  );
+  const heights = useRef({ shown: 0, whole: 0 });
+  const [isCut, setIsCut] = useState(false);
+  const compare = useCallback(() => {
+    const { shown, whole } = heights.current;
+    if (shown > 0 && whole > 0) setIsCut(whole > shown + 1);
+  }, []);
+  const handleShown = useCallback(
+    (event: LayoutChangeEvent) => {
+      heights.current.shown = event.nativeEvent.layout.height;
+      compare();
+    },
+    [compare],
+  );
+  const handleWhole = useCallback(
+    (event: LayoutChangeEvent) => {
+      heights.current.whole = event.nativeEvent.layout.height;
+      compare();
+    },
+    [compare],
+  );
+  const testID = `board-ready-text-${chat.workspaceId}`;
+  if (expanded) {
+    return (
+      <PressHighlight
+        onPress={handleToggle}
+        accessibilityRole="button"
+        accessibilityState={EXPANDED}
+        accessibilityLabel={t("board.showLess")}
+        testID={`board-ready-reply-${chat.workspaceId}`}
+        style={styles.replyBox}
+        highlightStyle={styles.replyBoxPressed}
+      >
+        <Text style={styles.replyText} testID={testID}>
+          {words}
+        </Text>
+        <Text style={styles.more}>{t("board.showLess")}</Text>
+      </PressHighlight>
+    );
+  }
   return (
     <PressHighlight
       onPress={handleToggle}
-      accessibilityRole="button"
-      accessibilityState={expanded ? EXPANDED : COLLAPSED}
-      accessibilityLabel={expanded ? t("board.showLess") : t("board.showMore")}
+      disabled={!isCut}
+      accessibilityRole={isCut ? "button" : undefined}
+      accessibilityState={isCut ? COLLAPSED : undefined}
+      accessibilityLabel={isCut ? t("board.showMore") : undefined}
       testID={`board-ready-reply-${chat.workspaceId}`}
       style={styles.replyBox}
       highlightStyle={styles.replyBoxPressed}
     >
-      <Text
-        style={styles.replyText}
-        numberOfLines={expanded ? undefined : COLLAPSED_LINES}
-        testID={`board-ready-text-${chat.workspaceId}`}
-      >
-        {plainReplyText(text)}
-      </Text>
-      <Text style={styles.more}>{expanded ? t("board.showLess") : t("board.showMore")}</Text>
+      <View style={styles.replyStart} onLayout={handleShown}>
+        <Text style={styles.replyText} onLayout={handleWhole} testID={testID}>
+          {words.slice(0, PREVIEW_LENGTH)}
+        </Text>
+      </View>
+      {isCut ? <Text style={styles.more}>{t("board.showMore")}</Text> : null}
     </PressHighlight>
   );
 }
@@ -363,7 +406,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   none: {
     color: BOARD.muted,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     paddingHorizontal: 6,
   },
   row: {
@@ -389,7 +432,7 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: 6,
     paddingHorizontal: 8,
-    height: 24,
+    minHeight: 24,
     borderRadius: 12,
     backgroundColor: "#0f241b",
   },
@@ -398,7 +441,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   kind: {
     color: BOARD.greenText,
-    fontSize: 11,
+    fontSize: boardText(theme, 11),
     fontWeight: "800",
     letterSpacing: 1.2,
     textTransform: "uppercase",
@@ -410,11 +453,11 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     color: BOARD.cardTitle,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
     fontWeight: "600",
   },
   ago: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   rowSub: {
     flexDirection: "row",
@@ -423,17 +466,17 @@ const styles = StyleSheet.create((theme) => ({
     columnGap: 10,
   },
   projectText: {
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
   },
   error: {
     color: BOARD.red,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 21),
     fontFamily: theme.fontFamily.mono,
   },
   muted: {
     color: BOARD.muted,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   replyBox: {
     gap: 4,
@@ -448,12 +491,16 @@ const styles = StyleSheet.create((theme) => ({
   },
   replyText: {
     color: BOARD.cardBody,
-    fontSize: 15,
-    lineHeight: 21,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 21),
+  },
+  replyStart: {
+    maxHeight: boardText(theme, 21) * COLLAPSED_LINES,
+    overflow: "hidden",
   },
   more: {
     color: BOARD.tagText,
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
     fontWeight: "700",
   },
   replyField: {
@@ -469,7 +516,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   fieldText: {
     color: BOARD.text,
-    fontSize: 16,
+    fontSize: boardText(theme, 16),
   },
   keys: {
     flexDirection: "row",

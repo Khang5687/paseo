@@ -14,6 +14,7 @@ import { CardWithBoxes } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { Key } from "../keycap";
 import { DockAsk, dockText } from "./dock-frame";
+import { boardText } from "../text-size";
 
 interface PermissionDockProps {
   serverId: string;
@@ -139,7 +140,7 @@ function ActionKey({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   detail: {
     overflow: "hidden",
     borderRadius: 10,
@@ -147,7 +148,7 @@ const styles = StyleSheet.create({
   },
   failed: {
     color: BOARD.red,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
   },
   key: {
@@ -166,8 +167,8 @@ const styles = StyleSheet.create({
   },
   choiceText: {
     color: BOARD.keyInk,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: boardText(theme, 16),
+    lineHeight: boardText(theme, 22),
     fontWeight: "600",
   },
-});
+}));

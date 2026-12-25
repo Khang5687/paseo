@@ -17,6 +17,7 @@ import { focusBoardChat } from "./place-store";
 import type { BoardProjectChats } from "./projects";
 import { ReadyRow } from "./ready-view";
 import { BigViewHead, KeptScrollView } from "./view-parts";
+import { boardText } from "./text-size";
 
 // A project in the big area (docs/control-board.md): its chats in four groups (need you, working,
 // finished, failed), New chat in that project, and the project page. Rows here act as they do in
@@ -235,7 +236,7 @@ export function ProjectView({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   view: {
     flex: 1,
     minHeight: 0,
@@ -250,7 +251,7 @@ const styles = StyleSheet.create({
   },
   name: {
     color: "#ffffff",
-    fontSize: 22,
+    fontSize: boardText(theme, 22),
     fontWeight: "700",
     paddingHorizontal: 6,
   },
@@ -275,11 +276,11 @@ const styles = StyleSheet.create({
   },
   groupCount: {
     color: "#e6e6ee",
-    fontSize: 12.5,
+    fontSize: boardText(theme, 12.5),
   },
   none: {
     color: BOARD.muted,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
     paddingHorizontal: 6,
   },
   row: {
@@ -307,10 +308,10 @@ const styles = StyleSheet.create({
   rowTitle: {
     flexShrink: 1,
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "500",
   },
   timer: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
-});
+}));

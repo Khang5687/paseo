@@ -26,6 +26,7 @@ import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Engraved } from "./parts";
 import { rememberBoardScroll, setBoardView, useBoardPlace } from "./place-store";
+import { boardText } from "./text-size";
 
 // Pieces the big area's lists share (docs/control-board.md): a head with Close, a scroll that
 // keeps its place across Back, and a project name that opens its project.
@@ -54,7 +55,13 @@ export function BigViewHead({
         {count === undefined ? null : <Text style={styles.headCount}>{count}</Text>}
       </View>
       {children}
-      <Key label={t("board.close")} small tone="dark" onPress={onClose} testID="board-view-close" />
+      <Key
+        label={t("board.close")}
+        small
+        tone="quiet"
+        onPress={onClose}
+        testID="board-view-close"
+      />
     </View>
   );
 }
@@ -172,9 +179,11 @@ export function ProjectLink({
   if (!name) return null;
   if (!viewKey) {
     return (
-      <Text style={[styles.projectPlain, textStyle]} numberOfLines={1}>
-        {name}
-      </Text>
+      <View style={[styles.projectWords, style]} pointerEvents="none">
+        <Text style={[styles.projectPlain, textStyle]} numberOfLines={1}>
+          {name}
+        </Text>
+      </View>
     );
   }
   return (
@@ -242,12 +251,12 @@ const styles = StyleSheet.create((theme) => ({
     gap: 10,
   },
   headEngraved: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   headCount: {
     color: "#e6e6ee",
     fontFamily: theme.fontFamily.mono,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   projectKey: {
     flexDirection: "row",
@@ -271,7 +280,7 @@ const styles = StyleSheet.create((theme) => ({
   projectText: {
     flexShrink: 1,
     color: BOARD.tagText,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
     textDecorationLine: "underline",
     textDecorationColor: "rgba(217,204,255,0.35)",
@@ -283,6 +292,6 @@ const styles = StyleSheet.create((theme) => ({
   projectPlain: {
     flexShrink: 1,
     color: "#cfcfd7",
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
 }));

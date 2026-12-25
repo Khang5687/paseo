@@ -14,6 +14,7 @@ import { useStreetFeed, type StreetSource } from "./street-feed";
 import { findTapped, NO_PROJECT_SHOP } from "./street-model";
 import { useStreetOn } from "./street-on";
 import { STREET_BAR_HEIGHT, streetHeight } from "./street-size";
+import { boardText } from "../text-size";
 
 // The street over an upright phone's board (docs/control-board.md, "The street"). With graphics
 // off, or on a device that cannot draw it, the board is its own parts alone. The wide board's
@@ -120,7 +121,7 @@ function StreetPart({
         <Key
           label={t(full ? "board.streetTo.small" : "board.streetTo.full")}
           small
-          tone="dark"
+          tone="quiet"
           onPress={handleKey}
           style={styles.sizeKey}
           testID="board-street-size"
@@ -130,7 +131,7 @@ function StreetPart({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   stack: {
     flex: 1,
     minHeight: 0,
@@ -156,10 +157,10 @@ const styles = StyleSheet.create({
   note: {
     flexShrink: 1,
     color: BOARD.muted,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
   },
   sizeKey: {
     minHeight: 26,
     paddingVertical: 2,
   },
-});
+}));

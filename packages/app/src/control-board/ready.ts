@@ -1,3 +1,4 @@
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import { prepareMarkdownSource } from "@/components/markdown/source";
 import type { NeedsYouSessionInput } from "@/needs-you/model";
 import type { Agent } from "@/stores/session-store";
@@ -111,13 +112,25 @@ export function lastReplyText(entries: readonly TimelineEntryInput[]): string | 
 
 const MARKDOWN_IMAGE = /!\[([^\]]*)\]\((?:<([^>]*)>|((?:[^\s()]|\([^\s()]*\))*))[^)]*\)/g;
 
-/** A reply for the READY row's plain text: a picture reads as its name, not as Markdown. */
+/** The line of dashes under a table's head. */
+const TABLE_RULE = /^[ \t]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\n?/gm;
+const TABLE_ROW = /^[ \t]*\|(.+)\|[ \t]*$/gm;
+
+/** A reply as the READY rows show it, in plain words: no marks, and a picture reads as its name. */
 export function plainReplyText(reply: string): string {
-  return reply.replace(
+  const named = reply.replace(
     MARKDOWN_IMAGE,
     (whole, name: string, quotedSource?: string, source?: string) =>
       name.trim() || (quotedSource ?? source)?.split(/[\\/]/).pop() || whole,
   );
+  return stripMarkdownToText(named)
+    .replace(TABLE_RULE, "")
+    .replace(TABLE_ROW, (_row, cells: string) =>
+      cells
+        .split("|")
+        .map((cell) => cell.trim())
+        .join(" · "),
+    );
 }
 
 /** True when a reply shows a picture, so the READY row lights Mark up (the mark-up pad). */

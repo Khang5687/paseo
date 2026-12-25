@@ -42,7 +42,8 @@ import { ChatBody, ChatHead } from "./chat-panel";
 import { HeadClock, WideHead } from "./head";
 import { hasStreetRoom, isNarrowWindow, listWidth, WIDE_GAP, type StreetState } from "./layout";
 import { LimitsPanel } from "./limits";
-import { ListPanel, openWideChat, type BoardLists } from "./list-panel";
+import { openChatOnBoard } from "../open";
+import { ListPanel, type BoardLists } from "./list-panel";
 import { listChatAsks, shopChatKey, tabOfChat } from "./model";
 import { StreetBand } from "./street-band";
 
@@ -97,7 +98,7 @@ function openBoardChat(key: string, lists: BoardLists): void {
   }
   const ready = lists.ready.find((chat) => chat.key === key);
   const chat = ready ?? lists.working.find((entry) => entry.key === key);
-  if (chat) openWideChat(chat, ready?.replyAgentId ?? null, { tab });
+  if (chat) openChatOnBoard(chat, ready?.replyAgentId ?? null, { tab });
 }
 
 /** A person opens their chat; a shop the chat in it that waits first. */
@@ -135,7 +136,7 @@ function useMarkRead(lists: BoardLists, onNext: (() => void) | null): (chat: Rea
         actions.markRead(chat);
         const at = ready.findIndex((entry) => entry.key === chat.key);
         const next = ready[at + 1] ?? ready.find((entry) => entry.key !== chat.key);
-        if (next) openWideChat(next, next.replyAgentId, { tab: "finished" });
+        if (next) openChatOnBoard(next, next.replyAgentId, { tab: "finished" });
         else if (onNext) onNext();
         else releaseBoardChat();
       }),

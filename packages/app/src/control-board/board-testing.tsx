@@ -9,6 +9,7 @@ import { makeMutable } from "react-native-reanimated";
 import { page } from "vitest/browser";
 import { constantFrom, oneof, string, type Arbitrary } from "fast-check";
 import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
+import { applyAppearance } from "@/appearance/apply";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -192,7 +193,22 @@ export interface MountedBoard {
   /** The height the keyboard takes from the window's foot, over the safe area. */
   setKeyboard: (height: number) => void;
   resize: (window: { width: number; height: number }) => Promise<void>;
+  /** Settings > Appearance > Interface size, 10 to 21; the board opens anew with it. */
+  setTextSize: (size: number) => Promise<void>;
   unmount: () => void;
+}
+
+/** The size the app starts with. */
+export const TEXT_SIZE = DEFAULT_APP_SETTINGS.uiBaseFontSize;
+
+function applyTextSize(uiBaseFontSize: number): void {
+  applyAppearance({
+    ...DEFAULT_APP_SETTINGS,
+    uiBaseFontSize,
+    contentMaxWidth: undefined,
+    moreLineSpace: false,
+    biggerButtons: false,
+  });
 }
 
 /** What a board of the last test left behind. */
@@ -283,6 +299,7 @@ export async function mountBoard({
     ...DEFAULT_APP_SETTINGS,
     controlBoard: { ...DEFAULT_APP_SETTINGS.controlBoard, graphics: "off", sound: false },
   });
+  applyTextSize(TEXT_SIZE);
   await connectHost();
   const keyboard = keyboardAway(insets.bottom);
   const resize = async (size: { width: number; height: number }) => {
@@ -293,11 +310,15 @@ export async function mountBoard({
     });
   };
   await resize(window);
-  const mounted = render(
+  let opened = 0;
+  const newBoard = () => (
     <AppAround insets={insets}>
-      <ScreenAround keyboard={keyboard}>{around(BOARD)}</ScreenAround>
-    </AppAround>,
+      <ScreenAround key={(opened += 1)} keyboard={keyboard}>
+        {around(BOARD)}
+      </ScreenAround>
+    </AppAround>
   );
+  const mounted = render(newBoard());
   // The host's own lists replace every chat, so they must be here before a test shows its chats.
   await waitFor(() => {
     const session = useSessionStore.getState().sessions[BOARD_HOST];
@@ -311,6 +332,16 @@ export async function mountBoard({
       keyboard.layoutShift.value = height;
     },
     resize,
+    setTextSize: async (size) => {
+      applyTextSize(size);
+      // The host's own empty lists come in again.
+      showChats([{ id: "old", title: "Old", state: "working" }]);
+      mounted.rerender(newBoard());
+      await waitFor(() => {
+        const session = useSessionStore.getState().sessions[BOARD_HOST];
+        if (session?.workspaces.size !== 0) throw new Error("The board is not open yet");
+      });
+    },
     unmount: mounted.unmount,
   };
 }
