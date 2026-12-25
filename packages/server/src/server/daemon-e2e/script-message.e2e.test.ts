@@ -122,7 +122,8 @@ test("rule: a script's message never cuts a turn and never ends a hold, whatever
         await ctx.client.sendAgentMessage(id, `hold ${mark}`);
         await vi.waitFor(() => expect(arrived()).toBe(true));
         prompts.length = 0;
-        await ctx.client.sendAgentMessage(id, text);
+        const answer = ctx.client.sendAgentMessage(id, text);
+        expect(await answer.then(() => "taken", String)).toBe("taken");
         expect(arrived()).toBe(false);
         held.resolve();
         await vi.waitFor(() => expect(arrived()).toBe(true));

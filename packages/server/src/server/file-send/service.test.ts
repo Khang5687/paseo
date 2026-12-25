@@ -225,10 +225,10 @@ describe("send to device", () => {
         }
         const listed = service.listDevices();
         for (const [name, { id }] of best) {
-          const wanted = shout ? name.toUpperCase() : name;
-          expect(pickSendTarget(listed, wanted).deviceId).toBe(id);
           const { all, open } = entriesNamed(listed, name);
           expect(all).toBe(Math.max(1, open));
+          const wanted = shout ? name.toUpperCase() : name;
+          expect(pickSendTarget(listed, wanted).deviceId).toBe(id);
         }
       },
     );
