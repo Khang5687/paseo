@@ -42,8 +42,8 @@ replace(
       return real.apply(this, rest);
     };
   };
-  wrap(FontFaceSet.prototype, "add", ([face]) => face.family);
-  wrap(FontFaceSet.prototype, "delete", ([face]) => face.family);
+  wrap(Object.getPrototypeOf(document.fonts), "add", ([face]) => face.family);
+  wrap(Object.getPrototypeOf(document.fonts), "delete", ([face]) => face.family);
   wrap(CSSKeyframesRule.prototype, "appendRule");
   wrap(CSSStyleSheet.prototype, "replaceSync");
   wrap(CSSStyleSheet.prototype, "addRule");
