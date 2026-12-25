@@ -54,7 +54,10 @@ export function KeyboardStillRegion({ children }: { children: ReactNode }) {
  */
 export function KeyboardRoom({ below }: { below: number }) {
   const { layoutShift } = useKeyboardShift();
-  const room = useAnimatedStyle(() => ({ height: roomOver(layoutShift.value, below) }), [below]);
+  const room = useAnimatedStyle(
+    () => ({ height: roomOver(layoutShift.value, below) }),
+    [below, layoutShift],
+  );
   return <Animated.View style={room} />;
 }
 
@@ -67,7 +70,7 @@ export function useKeyboardIsOver(below: number): boolean {
     (now, before) => {
       if (now !== before) scheduleOnRN(setIsOver, now);
     },
-    [below],
+    [below, layoutShift],
   );
   return isOver;
 }

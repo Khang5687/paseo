@@ -10,8 +10,10 @@ import {
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { StyleSheet } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useTypedCardInView } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { DOCK_SHARE } from "./layout";
+import { boardText } from "../text-size";
 
 // The answer box at the foot of the wide board's chat (docs/control-board.md, "The wide board"):
 // a row of small keys, the words, which scroll, and the keys that answer, which never do.
@@ -82,9 +84,13 @@ function DockBody({
     const { view, content, y } = size.current;
     setMore(view > 0 && content - view - y > 4);
   }, []);
+  const { contentRef, onLayout, onContentLayout } = useTypedCardInView(ref);
   const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => update({ view: event.nativeEvent.layout.height }),
-    [update],
+    (event: LayoutChangeEvent) => {
+      update({ view: event.nativeEvent.layout.height });
+      onLayout(event);
+    },
+    [onLayout, update],
   );
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) =>
@@ -103,7 +109,6 @@ function DockBody({
       <ScrollView
         ref={ref}
         style={styles.body}
-        contentContainerStyle={styles.bodyContent}
         onLayout={handleLayout}
         onScroll={handleScroll}
         onContentSizeChange={handleContentSize}
@@ -111,7 +116,14 @@ function DockBody({
         keyboardShouldPersistTaps="handled"
         testID={testID}
       >
-        {children}
+        <View
+          ref={contentRef}
+          onLayout={onContentLayout}
+          style={styles.bodyContent}
+          collapsable={false}
+        >
+          {children}
+        </View>
       </ScrollView>
       {more ? <BodyFade /> : null}
     </View>
@@ -181,27 +193,27 @@ export function TextKey({
 }
 
 /** The words of an ask, the same in every kind of box. */
-export const dockText = StyleSheet.create({
+export const dockText = StyleSheet.create((theme) => ({
   title: {
     color: "#ffffff",
-    fontSize: 21,
-    lineHeight: 27,
+    fontSize: boardText(theme, 21),
+    lineHeight: boardText(theme, 27),
     fontWeight: "700",
   },
   body: {
     color: "#c6c6cf",
-    fontSize: 16,
-    lineHeight: 23,
+    fontSize: boardText(theme, 16),
+    lineHeight: boardText(theme, 23),
   },
   lead: {
     flex: 1,
     minWidth: 0,
     color: "#c6c6cf",
-    fontSize: 15,
-    lineHeight: 20,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 20),
     fontWeight: "600",
   },
-});
+}));
 
 const styles = StyleSheet.create((theme) => ({
   dock: {
@@ -285,7 +297,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   textKeyLabel: {
     color: BOARD.tagText,
-    fontSize: 14.5,
+    fontSize: boardText(theme, 14.5),
     fontWeight: "600",
   },
 }));

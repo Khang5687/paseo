@@ -51,7 +51,7 @@ export interface AutocompleteOption {
   description?: string;
   /** Where the option comes from, when that is not the provider itself: `Skill`, `Paseo`, a plugin. */
   tag?: string;
-  /** Muted second line under the row, e.g. the folder a skill loads from. */
+  /** Muted second line under the row, e.g. the folder a skill loads from or a file sits in. */
   sourcePath?: string;
 }
 
@@ -129,8 +129,9 @@ const AutocompleteRow = memo(function AutocompleteRow({
     <Pressable
       onPress={handlePress}
       style={pressableStyle}
-      // Name and description only; the hint and tag repeat what the name implies.
-      accessibilityLabel={description ? `${label}, ${description}` : label}
+      // Name and description only; the hint and tag repeat what the name implies. A file has no
+      // description, and its folder is what tells two of one name apart.
+      accessibilityLabel={[label, description ?? option.sourcePath].filter(Boolean).join(", ")}
     >
       <View style={styles.itemMainRow}>
         <View style={styles.itemIcon}>
@@ -139,7 +140,7 @@ const AutocompleteRow = memo(function AutocompleteRow({
         <HighlightedText
           text={label}
           ranges={labelMatches}
-          style={styles.itemLabel}
+          style={description || argumentHint ? styles.itemLabel : styles.itemLabelAlone}
           numberOfLines={1}
         />
         {argumentHint ? (
@@ -430,6 +431,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
   itemLabel: {
     flexShrink: 0,
     maxWidth: "60%",
+    color: theme.colors.foreground,
+    fontSize: theme.fontSize.base,
+    fontWeight: theme.fontWeight.normal,
+  },
+  itemLabelAlone: {
+    flexShrink: 1,
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,

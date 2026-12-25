@@ -77,7 +77,8 @@ async function answerAndSend(page: Page, { alpha, beta }: Seeded, shot: string) 
   await expect(legend).toContainText("2 projects");
   await page.screenshot({ path: test.info().outputPath(`${shot}-ready.png`) });
   await legend.tap();
-  await expect(page.getByTestId("board-review")).toBeVisible();
+  // The pick he took stays the agent's words.
+  await expect(page.getByTestId("board-review")).toContainText("Agent's pick: blue");
   await page.screenshot({ path: test.info().outputPath(`${shot}-review.png`) });
   await page.getByTestId("board-view-close").tap();
   await sendFromReview(page, true);
@@ -130,6 +131,18 @@ test.describe("phone width", () => {
       await expect(ready.getByTestId(`board-ready-${broken.workspaceId}`)).toHaveCount(0);
       const row = ready.getByTestId(`board-ready-${done.workspaceId}`);
       await expect(row).toBeVisible();
+      // A reply waits for SEND across a reload, in its own box.
+      const reply = ready.getByTestId(`board-ready-reply-text-${done.workspaceId}`);
+      await ready.getByTestId(`board-ready-reply-key-${done.workspaceId}`).tap();
+      await reply.fill("go on with the next one");
+      await page.reload();
+      await expect(page.getByTestId("board-send-review")).toContainText("2 answers", {
+        timeout: 30_000,
+      });
+      await catchUp.getByTestId("board-catch-up-finished").tap();
+      await expect(reply).toHaveValue("go on with the next one");
+      await reply.fill("");
+      await expect(page.getByTestId("board-send-review")).toContainText("1 answer");
       await ready.getByTestId(`board-ready-mark-read-${done.workspaceId}`).tap();
       await expect(row).toHaveCount(0, { timeout: 30_000 });
       await expect(catchUp).toHaveAttribute("aria-label", "1 waiting · 1 failed");

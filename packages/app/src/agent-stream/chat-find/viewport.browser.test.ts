@@ -3,6 +3,8 @@ import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps } from "./types";
 import type { StreamViewportHandle } from "../strategy";
 
+const NEEDLE = { text: "needle", anyAccent: false };
+
 interface Capture {
   occurrence?: { signal: AbortSignal; targetTop(): number | null };
 }
@@ -54,7 +56,7 @@ it("counts occurrences across every block row of the message", async () => {
   const capture: Capture = {};
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     2,
     new AbortController().signal,
   );
@@ -69,7 +71,7 @@ it("keeps the chosen occurrence when an earlier row unmounts mid-scroll", async 
   const capture: Capture = {};
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     2,
     new AbortController().signal,
   );
@@ -108,7 +110,7 @@ it("waits for an asynchronous renderer before counting its matches", async () =>
   content.setAttribute("aria-busy", "true");
   let settled = false;
   const reveal = viewport(root, {})
-    .reveal("message-1", "needle", 0, new AbortController().signal)
+    .reveal("message-1", NEEDLE, 0, new AbortController().signal)
     .then((result) => {
       settled = true;
       return result;

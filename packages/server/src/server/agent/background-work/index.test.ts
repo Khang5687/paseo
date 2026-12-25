@@ -1,9 +1,69 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { AgentBackgroundWorkStore } from "./index.js";
 
 const T0 = "2026-10-06T10:00:00.000Z";
 const T1 = "2026-10-06T10:05:00.000Z";
+
+test("rule: only work that does something now counts as running, whatever comes and goes", () => {
+  const change = record({
+    id: constantFrom("1", "2", "3"),
+    namespace: constantFrom("shell", "change-request-watch", "heartbeat"),
+    leaves: boolean(),
+  });
+  assertProperty(
+    property(array(change, { minLength: 1, maxLength: 12 }), (changes) => {
+      const store = new AgentBackgroundWorkStore();
+      const shells = new Set<string>();
+      const waiting = new Set<string>();
+      for (const { id, namespace, leaves } of changes) {
+        const agentId = "agent-a";
+        if (namespace === "shell") {
+          if (leaves) shells.delete(id);
+          else shells.add(id);
+          const inputs = [...shells].map((shell) => ({
+            id: shell,
+            kind: "shell",
+            description: null,
+          }));
+          store.apply(agentId, inputs, T0);
+          continue;
+        }
+        const key = `${namespace}:${id}`;
+        if (leaves) {
+          waiting.delete(key);
+          store.removeDaemonBackgroundWork({ agentId, namespace, id });
+          continue;
+        }
+        waiting.add(key);
+        store.setDaemonBackgroundWork({
+          agentId,
+          namespace,
+          id,
+          kind: namespace,
+          description: null,
+          startedAt: T0,
+          countsAsRunning: false,
+          stop: async () => {},
+        });
+      }
+
+      const summary = store.summary("agent-a");
+      expect(summary?.count ?? 0).toBe(shells.size + waiting.size);
+      expect(summary?.runningCount ?? summary?.count ?? 0).toBe(shells.size);
+      const running = store.list("agent-a").filter((item) => !item.idle);
+      expect(running.map((item) => item.id).toSorted()).toEqual([...shells].toSorted());
+    }),
+  );
+});
 
 describe("AgentBackgroundWorkStore", () => {
   test("stamps new items and keeps their start time across replacements", () => {

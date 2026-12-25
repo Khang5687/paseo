@@ -39,6 +39,7 @@ import { useIsMobilePanelActive } from "@/mobile-panels/provider";
 import { useCenterRegionLayout, type CenterRegionGeometry } from "@/shell-layout";
 import { useFlickKeyboardDismiss } from "@/keyboard/flick-dismiss";
 import { estimateRestingDockHeight } from "@/composer/dock/resting-height";
+import { useKeyboardLift } from "@/keyboard/shift";
 import { shouldAnimateNativeScrollToBottom } from "./native-scroll-animation";
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { useBottomAnchorController } from "./bottom-anchor-controller";
@@ -57,6 +58,7 @@ import type {
   StreamRenderInput,
   StreamStrategy,
   StreamViewportHandle,
+  FoundMatch,
 } from "./strategy";
 import { createStreamStrategy, isNearBottomForStreamRenderStrategy } from "./strategy";
 import {
@@ -68,7 +70,8 @@ import {
 import { useHistoryStartPagination } from "./use-history-start-pagination";
 import { useInitialHistoryVisibilityReport } from "./use-initial-history-visibility-report";
 import { nativeHistoryStartGeometry } from "./native-history-start-geometry";
-import { useStreamTopOverlayInset } from "./top-overlay";
+import { clearOfHeaderFade, useStreamTopOverlayInset } from "./top-overlay";
+import { placeMatch, useFindBarRoom } from "./match-placement";
 import {
   createHistoryStartSettleScheduler,
   type HistoryStartSettleScheduler,
@@ -78,12 +81,18 @@ const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const foregroundMutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
+const HISTORY_START_SLOT_HEIGHT = 32;
 const historyStartSlotStyle: ViewStyle = {
   alignItems: "center",
   justifyContent: "center",
-  height: 32,
+  height: HISTORY_START_SLOT_HEIGHT,
   flexShrink: 0,
 };
+// After a landing rows still get their real sizes: those of a page that was just loaded, and the
+// found message itself, whose render cap find lifts. It is over when no row changed for a while,
+// and at the latest after a busy phone's worst case, since a streaming reply never stops growing.
+const MATCH_QUIET_MS = 1000;
+const MATCH_SETTLES_MS = 5000;
 const HISTORY_START_SETTLE_FRAMES = 2;
 // Start with a viewport-only buffer so LegendList mounts fewer Markdown rows before first paint,
 // then expand to the full scroll reserve once onReady fires.
@@ -95,6 +104,10 @@ const ESTIMATED_NATIVE_STREAM_ITEM_SIZE = 220;
 // Following resumes after a disclosure or a user scroll only from the end, so resuming never moves
 // the rows the user is looking at. Web resumes within the same distance (strategy-web.tsx).
 const AT_END_OFFSET_PX = 1;
+// Rows that were never drawn have a guessed height, so a scroll over many of them ends beside its
+// target. A far jump goes there at once, and every jump is aimed again once its rows have a height.
+const ANIMATED_JUMP_SCREENS = 3;
+const JUMP_CORRECTIONS = 2;
 // "handled" lets links, tool calls, and copy buttons act on the first tap while the keyboard is
 // open. A tap that no child claims still closes it.
 const HISTORY_KEYBOARD_PERSIST_TAPS = "handled";
@@ -135,6 +148,13 @@ function FirstCommitRows({ registry }: { registry: RowLayoutSyncRegistry }) {
   useLayoutEffect(() => {
     destination?.measure?.({ rows: registry.size });
   }, [destination, registry]);
+  return null;
+}
+
+// A component of its own, so a keyboard that starts to move does not render the list.
+function KeyboardLiftReport({ onChange }: { onChange: (lift: number) => void }) {
+  const lift = useKeyboardLift();
+  useLayoutEffect(() => onChange(lift), [lift, onChange]);
   return null;
 }
 
@@ -210,6 +230,7 @@ function NativeStreamViewport(
     onNearBottomChange,
     onFollowingEndChange,
     onReadingPositionChange,
+    onScrollOffset,
     onNearHistoryStart,
     isLoadingOlderHistory,
     hasOlderHistory,
@@ -464,6 +485,8 @@ function NativeStreamViewport(
         return;
       }
       const anchor = disclosureAnchor(rows, rowId, triggerEdge);
+      // The held row owns the offset now, also when it is the message find landed on.
+      matchRef.current = null;
       bottomAnchorController.holdForDisclosure();
       if (anchor.kind === "row" || !isListPlacedRef.current) {
         setEndHold(null);
@@ -492,11 +515,24 @@ function NativeStreamViewport(
       }
       newRowEstimates.noteMeasured(info.itemData, info.size);
       disclosureHold.noteItemSizeChanged();
+      const match = settlingMatch();
+      if (match) match.changedAt = Date.now();
     },
   );
+  const settlingMatch = () => {
+    const match = matchRef.current;
+    if (!match) return null;
+    const now = Date.now();
+    const settles = now - match.changedAt < MATCH_QUIET_MS && now - match.at < MATCH_SETTLES_MS;
+    return settles ? match : null;
+  };
   const shouldRestorePosition = useStableEvent((item: StreamItem) => {
     const anchorRowId = disclosureHold.anchorRowId();
-    return anchorRowId === null || item.id === anchorRowId;
+    if (anchorRowId !== null) return item.id === anchorRowId;
+    // The list would keep the first row in view, which may be one above the match under the header.
+    // It moves the rows back in the frame they change; `watch` in `showMatch` comes a frame later.
+    const match = settlingMatch();
+    return match === null || getStreamItemMessageId(item) === match.messageId;
   });
   // One owner keeps the scroll offset at any moment:
   // - Before the list has placed its rows for the agent: when end-pinned, `EndPinnedScrollView`
@@ -516,6 +552,8 @@ function NativeStreamViewport(
   //   one on the last row mounts the pin for the hold: the row's bottom is the content end.
   // - A user scroll: the finger. The controller detaches for the gesture, so streamed lines grow below
   //   the rows the user is dragging, and resumes following if the gesture ends at the end.
+  // - A match that find just landed on: its row, until the rows settle. LegendList keeps that row in
+  //   place, and `showMatch` puts it back when it left the free area all the same.
   // - Detached: the visible rows. LegendList keeps the first visible row in place, so history loading
   //   above or rows growing below leave what the user is reading where it is.
   const isFollowingEnd = bottomAnchorController.mode === "sticky-bottom";
@@ -551,14 +589,20 @@ function NativeStreamViewport(
     [endPinMode],
   );
   const topOverlayInset = useStreamTopOverlayInset();
+  const findBarRoom = useFindBarRoom();
+  // Only a found message too near the start to reach its place adds room, until find closes.
+  const [matchTopRoom, setMatchTopRoom] = useState(0);
   // No keyboard inset: one committed after the keyboard settles moves every row when the end pin is
   // not holding the offset (docs/agent-stream-disclosure.md).
   const listContentContainerStyle = useMemo(
     () => [
       baseListContentContainerStyle,
-      { paddingTop: topOverlayInset, paddingBottom: bottomOverlayInset },
+      {
+        paddingTop: topOverlayInset + matchTopRoom,
+        paddingBottom: Math.max(bottomOverlayInset, findBarRoom),
+      },
     ],
-    [baseListContentContainerStyle, bottomOverlayInset, topOverlayInset],
+    [baseListContentContainerStyle, bottomOverlayInset, findBarRoom, matchTopRoom, topOverlayInset],
   );
 
   useEffect(() => {
@@ -575,26 +619,164 @@ function NativeStreamViewport(
     };
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
-  // A jump to one message, such as the question a withdrawn question's line names. Following output
-  // stops first, so the end pin lets go before the list moves.
+  // Where the message being read starts: a jump lands here, and the row here is the one being read.
+  const readingLine = clearOfHeaderFade(topOverlayInset);
+  const jumpIdRef = useRef(0);
+  // Only one thing aims the list. A jump lets go of find's match, and a match ends a jump.
+  const matchRef = useRef<(FoundMatch & { at: number; changedAt: number }) | null>(null);
+  // Following output stops first, so the end pin lets go before the list moves.
+  const land = (aim: (isFirst: boolean) => Promise<void> | null) => {
+    matchRef.current = null;
+    bottomAnchorController.detachByUser();
+    jumpIdRef.current += 1;
+    const jumpId = jumpIdRef.current;
+    const aimUntilRight = async () => {
+      for (let tries = 0; tries <= JUMP_CORRECTIONS; tries += 1) {
+        // A finger on the list, the arrow to the end or another jump ends this one.
+        if (jumpIdRef.current !== jumpId) return;
+        await aim(tries === 0);
+      }
+    };
+    requestAnimationFrame(() => void aimUntilRight());
+  };
+
+  // A jump to one message, such as the question a withdrawn question's line names.
+  const aimAtMessage = useStableEvent((messageId: string, isFirst: boolean) => {
+    const list = listRef.current;
+    const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
+    if (!list || index < 0) return null;
+    const { positionAtIndex, scroll, scrollLength } = list.getState();
+    const distance = Math.abs(positionAtIndex(index) - scroll);
+    return list.scrollToIndex({
+      index,
+      animated: isFirst && distance < ANIMATED_JUMP_SCREENS * scrollLength,
+      viewPosition: 0,
+      viewOffset: readingLine,
+    });
+  });
   const scrollToMessage = useStableEvent((messageId: string) => {
     if (!rows.some((item) => getStreamItemMessageId(item) === messageId)) return;
-    bottomAnchorController.detachByUser();
-    requestAnimationFrame(() => {
-      const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
-      if (index < 0) return;
-      void listRef.current?.scrollToIndex({
-        index,
-        animated: true,
-        viewPosition: 0,
-        viewOffset: topOverlayInset,
-      });
+    land((isFirst) => aimAtMessage(messageId, isFirst));
+  });
+
+  const returnToPlace = useStableEvent((place: { key: string; offset: number }) => {
+    if (!rowIndexById.has(place.key)) return false;
+    land(
+      () =>
+        listRef.current?.scrollToKey({
+          key: place.key,
+          animated: false,
+          viewPosition: 0,
+          viewOffset: -place.offset,
+        }) ?? null,
+    );
+    return true;
+  });
+  const rememberPlace = useStableEvent(() => {
+    const place = listRef.current?.anchorVisibleContent({ hold: false });
+    return place ? () => returnToPlace(place) : null;
+  });
+
+  const readingRowId = (anchor: { key: string; offset: number } | null) => {
+    const list = listRef.current;
+    let index = anchor ? rowIndexById.get(anchor.key) : undefined;
+    if (!anchor || index === undefined || !list) return anchor?.key ?? null;
+    const { positionAtIndex } = list.getState();
+    const line = positionAtIndex(index) + anchor.offset + readingLine + 1;
+    while (index + 1 < rows.length && positionAtIndex(index + 1) <= line) index += 1;
+    return rows[index]?.id ?? null;
+  };
+
+  const keyboardLiftRef = useRef(0);
+  // The scroll that is bringing the match into place. The list may hold it back until new rows have
+  // settled and a second one would start that wait again, so the place is checked when it is done.
+  const matchAimRef = useRef<{ done: Promise<void>; glides: boolean } | null>(null);
+  const placeCurrentMatch = useStableEvent((how?: "glide" | "room-added") => {
+    const match = matchRef.current;
+    const list = listRef.current;
+    if (!match || !list) return null;
+    const index = rows.findIndex((item) => getStreamItemMessageId(item) === match.messageId);
+    if (index < 0) return null;
+    const state = list.getState();
+    const { viewportHeight } = streamViewportMetricsRef.current;
+    const { viewOffset, topRoom, inView } = placeMatch({
+      coveredTop: readingLine + keyboardLiftRef.current,
+      coveredBottom: findBarRoom,
+      viewportHeight,
+      rowTop: topOverlayInset + HISTORY_START_SLOT_HEIGHT + (state.positionAtIndex(index) ?? 0),
+      // A guess at a long message's height lands near its words, and not at its top first.
+      rowHeight: state.sizeAtIndex(index) ?? getEstimatedItemSize(rows[index]) ?? 0,
+      depth: match.depth,
+      topRoom: matchTopRoom,
+      // As the list counts it, like the row's place.
+      contentHeight: state.contentLength,
+      // When rows above shrink near the start, the list counts on past 0, where native stops.
+      scrollOffset: Math.max(0, state.scroll),
     });
+    const isGliding = matchAimRef.current?.glides === true;
+    const isMoving = isGliding || isUserScrollActiveRef.current;
+    // Android moves the offset along with added room, and the list hears of it later.
+    if (inView && !isMoving && how !== "room-added") return null;
+    if (topRoom > matchTopRoom) {
+      // The commit that adds the room places the match again.
+      setMatchTopRoom(topRoom);
+      return null;
+    }
+    // Android would finish a glide over a jump.
+    const animated = how === "glide" || isGliding;
+    const done = list.scrollToIndex({ index, animated, viewPosition: 0, viewOffset });
+    const aim = { done, glides: animated };
+    matchAimRef.current = aim;
+    void done.then(() => {
+      if (matchAimRef.current === aim) matchAimRef.current = null;
+      return undefined;
+    });
+    return done;
+  });
+  const showMatch = useStableEvent((match: FoundMatch | null) => {
+    if (!match) {
+      matchRef.current = null;
+      return;
+    }
+    if (!rows.some((item) => getStreamItemMessageId(item) === match.messageId)) return;
+    land(() => placeCurrentMatch());
+    const at = Date.now();
+    const found = { ...match, at, changedAt: at };
+    matchRef.current = found;
+    // The rows around it may move it out of the free area while they get their sizes.
+    const watch = () => {
+      if (settlingMatch() !== found) return;
+      if (!matchAimRef.current) placeCurrentMatch();
+      requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  useLayoutEffect(() => {
+    if (matchTopRoom > 0) requestAnimationFrame(() => placeCurrentMatch("room-added"));
+  }, [matchTopRoom, placeCurrentMatch]);
+  // Room that goes while it is on screen makes the text jump, so the chat glides past it first.
+  const releaseMatchTopRoom = useStableEvent(() => {
+    if (matchTopRoom === 0) return;
+    const { contentHeight, viewportHeight, offsetY } = streamViewportMetricsRef.current;
+    const canPass = contentHeight - viewportHeight >= matchTopRoom;
+    if (offsetY >= matchTopRoom - 1 || !canPass) setMatchTopRoom(0);
+    else void listRef.current?.scrollToOffset({ offset: matchTopRoom, animated: true });
+  });
+  useEffect(() => {
+    if (findBarRoom === 0) releaseMatchTopRoom();
+  }, [findBarRoom, releaseMatchTopRoom]);
+  // A closing keyboard lets the match down with the chat, still clear of the header.
+  const handleKeyboardLift = useStableEvent((lift: number) => {
+    const rises = lift > keyboardLiftRef.current;
+    keyboardLiftRef.current = lift;
+    if (rises && findBarRoom > 0) requestAnimationFrame(() => placeCurrentMatch("glide"));
   });
 
   useEffect(() => {
     const handle: StreamViewportHandle = {
       scrollToBottom: (reason = "jump-to-bottom") => {
+        jumpIdRef.current += 1;
+        matchRef.current = null;
         bottomAnchorController.requestLocalAnchor({
           agentId,
           reason,
@@ -605,6 +787,8 @@ function NativeStreamViewport(
       },
       holdRow,
       scrollToMessage,
+      rememberPlace,
+      showMatch,
     };
     viewportRef.current = handle;
     return () => {
@@ -612,7 +796,15 @@ function NativeStreamViewport(
         viewportRef.current = null;
       }
     };
-  }, [agentId, bottomAnchorController, holdRow, scrollToMessage, viewportRef]);
+  }, [
+    agentId,
+    bottomAnchorController,
+    holdRow,
+    rememberPlace,
+    scrollToMessage,
+    showMatch,
+    viewportRef,
+  ]);
 
   // The scroll-to-bottom button shows whenever following would not resume on its own. A detached
   // list resumes only from the end, so the button shows anywhere short of it. While following, the
@@ -704,12 +896,17 @@ function NativeStreamViewport(
       viewportMeasuredForKey: "native-virtualized",
       contentMeasuredForKey: "native-virtualized",
     };
+    // The reader or the glide has passed the room a closed find left above the oldest message.
+    if (findBarRoom === 0 && matchTopRoom > 0 && contentOffset.y >= matchTopRoom - 1) {
+      setMatchTopRoom(0);
+    }
 
     const nearBottom = isScrollEventNearBottom(event);
     publishNearBottom();
     if (!isEndPinnedRef.current && isListPlacedRef.current) {
       lastReadingAnchorRef.current = listRef.current?.anchorVisibleContent({ hold: false }) ?? null;
-      onReadingPositionChange?.(lastReadingAnchorRef.current?.key ?? null);
+      onReadingPositionChange?.(readingRowId(lastReadingAnchorRef.current));
+      onScrollOffset?.(contentOffset.y);
     }
 
     evaluateHistoryStart();
@@ -744,6 +941,8 @@ function NativeStreamViewport(
     finishInitialFill();
     clearPendingUserScrollEnd();
     isUserScrollActiveRef.current = true;
+    jumpIdRef.current += 1;
+    matchRef.current = null;
     scrollKeyboardDismiss.onScrollBeginDrag(event);
     // The gesture takes the viewport from a disclosure hold. Size changes from a streaming row can
     // keep the hold's quiet frames from ever passing, and a held row that scrolls away would leave
@@ -997,6 +1196,7 @@ function NativeStreamViewport(
         scrollEnabled={scrollEnabled}
         showsVerticalScrollIndicator
       />
+      <KeyboardLiftReport onChange={handleKeyboardLift} />
       {watchdog ? <FirstCommitRows registry={rowLayoutSyncRegistry} /> : null}
       {canExpandDrawDistance ? (
         <InitialDrawDistanceExpansion schedule={drawDistanceExpansion.schedule} />

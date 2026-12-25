@@ -36,12 +36,12 @@ answer box hold, `layout.ts` has every size.
 - **Head.** Back, the [plan limits](#plan-limits) as bars, Settings. A tap on the bars opens their
   names, percents and reset times under them, as wide as the list: the street's web view paints over
   the right side and would cut anything wider.
-- **Three lamps** switch the one list under them: Need you, Finished (READY; failed chats first) and
-  Working. Need you counts the chats you are not done with, so an answered chat leaves the count
+- **Three lamps** switch the one list under them: Needs you, Finished (READY, labelled "Done or failed"; failed chats first) and
+  Working. Needs you counts the chats you are not done with, so an answered chat leaves the count
   while it waits for SEND, and it flashes on [a new ask](#the-new-ask-alert).
 - **A row** has the chat, its project and host, how long, and one line: what it asks, which command
   is next, "2 of 6 answered", "Answered. Press Send", "Not sent", why it failed, or the first words
-  of its last reply. Under the waiting chats Need you lists the chats with a [to-do](#to-do) that
+  of its last reply. Under the waiting chats Needs you lists the chats with a [to-do](#to-do) that
   hold nobody up, then the closed Older group.
 - **Foot.** New chat and Big street, then the answers window and SEND. The window opens the
   [review](#answer-review).
@@ -90,15 +90,20 @@ What the box shows:
   permission boxes, its [commands](#act-where-the-wait-is), or the "asks in its reply" line with a
   lit Open chat.
   Then one card per open ❓ question: the agent's pick on a lit Take pick key, or your own words
-  and Set. An answered card folds to one green line with Change.
+  and Set. Set with an empty box puts the cursor in it. The box grows to four lines, then scrolls.
+  An answered card folds to its title and answer with Change, also when the answer was finished on
+  another device, but never while your cursor is in its box.
 - **Footer of the big area.** All picks (this chat), All picks, all chats (a 1 s hold, so a brush
-  never answers everything), and Next chat. Once every waiting chat is answered, Next chat reads
-  "All answered", goes dark, and the footer says SEND is ready.
+  never answers everything), and Next chat, on a row of its own above the note so it never moves. Once every
+  waiting chat is answered, Next chat reads "All answered", goes dark, and the footer says SEND is
+  ready.
 - **Working timers** count from the start of the chat's turn, on the board and in the Watch column.
   The host keeps its status time per connection, so a reconnect starts that one over at the chat's
   last activity.
-- **Under it:** the [catch-up line](#catch-up-line), three counts (Need you, READY, Working), the
-  gauges and the running script, To do, Next up (tap a row to focus that chat) and Running now.
+- **Under it:** the [catch-up line](#catch-up-line), three counts (Needs you, READY, Working), the
+  gauges and the running script, To do, Next up (tap a row to focus that chat) and Running now (tap
+  a row to open that chat on the board; the Working count scrolls to it). A project's name in a row
+  opens the project; it takes at most 38% of the row, so the middle is always the row's own key.
 - **Bars.** Back, Settings and the clock at the top; New chat, SEND's legend and SEND at the bottom.
   With big text on a narrow phone each takes a second line; "Board" and SEND are never squeezed.
 - **A phone on its side** (wider than high, under 500 px high) has no room for side lists. The
@@ -112,6 +117,20 @@ What the box shows:
 
 With nothing waiting the big area shows a large clock, the date, the gauges and the running script
 sized up, and the catch-up line; the page leaves the gauges and script out then.
+
+## Keys and words
+
+- **Only a key you cannot press looks dead.** The dim face with grey letters comes from `disabled`. A
+  live key beside more important ones (Settings, Close) is `quiet`: the dim face with letters of at
+  least 4.5 to 1 contrast. A lit key's letters are dark violet, and darker still where the Asks you
+  colour is too deep for that (pink and red in a light theme).
+- **SEND** reads "Sending..." and takes no press until the host has every answer.
+- **Questions are Markdown.** A title is shown in plain words, the text and the pick through the
+  chat's renderer. A finished chat's reply in a list is plain words too (`plainReplyText`).
+- **Interface size reaches the board.** Every text size, line height and box as high as its words in
+  the board's styles goes through `boardText(theme, size)` (`text-size.ts`); `size` is what it is at
+  the size the app starts with. Give a box around words a `minHeight`, not a `height`. The questions'
+  text and picks follow the chat's own text size instead.
 
 ## Chat beside the question
 
@@ -151,6 +170,10 @@ Rules:
   its side Take pick too, so the box has the row), and the card scrolls until the
   whole answer box shows (`answer-typing.tsx`). SEND stays where it is, under the keyboard. On the
   one-page board nothing steps aside: the page ends at the keyboard and scrolls to the card.
+  Every box of the board tells its scroll view that it is typed in (`useAnswerField`, or
+  `CardWithBoxes` around a card of the app's own). Only one part may scroll: a card that scrolls
+  inside itself is squeezed to a strip under a phone on its side, so a box of questions gets
+  `isUncapped`. A page never glides to its top, as the glide wins from the scroll to the box.
   The boxes set `disableFullscreenUI`: Android else covers a phone on its side with a white typing
   page of its own.
 - **A box lets go of the keyboard before it goes away.** Android hands the focus of a removed box to
@@ -184,8 +207,8 @@ The third count, with an amber lamp: chats that finished and are unread (workspa
 `attention`) or failed (`failed`), from every host (`ready.ts`). Background and archiving workspaces
 stay out. The list puts failed chats first, then the oldest. On the wide board it is the Finished
 lamp's list, and a chat's reply is read and answered in the chat itself. On a phone a row has: the
-chat, its project, its host, how long ago, and the last reply's first lines (tap for the whole
-reply) or why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read, and on iOS
+chat, its project, its host, how long ago, and the last reply's first lines (Show more for
+the rest, when there is more) or why it failed (the failing agent's `lastError`). Keys: Reply, Open, Mark read, and on iOS
 and Android a picture key (see [Mark-up pad](#mark-up-pad)).
 
 - **Looking never clears.** Opening the list or a reply changes nothing on the host. Only Mark read
@@ -193,8 +216,21 @@ and Android a picture key (see [Mark-up pad](#mark-up-pad)).
   is loaded), and the chat leaves READY on every device. A chat read elsewhere, in the app or on
   the Mac, leaves the list the same way.
 - **A phone's Reply goes with SEND.** Reply opens a field under the row. What you type is kept on this
-  device, counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent
-  as a plain message (`board-send.ts`). Needs you does not see these replies.
+  device until you SEND it or take it out, also across a reload or a restart (`reply-store.ts`). It
+  counts in SEND's legend, shows in the review, and SEND sends it to the chat's own agent as a plain
+  message (`board-send.ts`). Needs you does not see these replies. Each agent has a reply of its own,
+  so words for the agent before a `/clear` and words for the new one never mix.
+- **Change on a reply opens its own box.** In the review, Change opens the reply's row in this list.
+  The agent he wrote to can have no row: the workspace went on with a new agent, or he read the chat
+  meanwhile. Its reply then gets a row over the list, with that agent's last words, the reply box and
+  Open for that agent's chat.
+- **A reply whose chat was archived before SEND stays behind.** A message to an archived chat brings
+  the chat back, so SEND leaves the reply out and does not count it. The same goes when only the agent
+  was archived, by `/clear` or `/exit`: the reply was for that agent, so a new agent in the workspace
+  gets an empty box and never the old words. A red card over the phone's page,
+  or over the wide board's list, shows your words with Copy my words and Take out
+  (`left-replies.tsx`). Unarchive the chat and the reply is in SEND again. While a host is offline
+  nobody knows what was archived there, so its replies stay in SEND.
 - **Open,** on a phone, shows the chat [on the board](#chat-beside-the-question), still unread, with
   Mark read beside it. Close goes back to the READY list, and the chat you had picked in the round
   stays picked.
@@ -292,7 +328,7 @@ There is no Stop key on the board; stop a script from its chat.
 
 The owner's [to-dos](owner-todos.md) from every chat, the ones naming a command first and the
 [old](owner-todos.md#old-asks) ones last, in a closed "Older (4)" group that no count includes. The
-wide board has them as chats in Need you's list, each with its to-dos in the answer box. A phone has
+wide board has them as chats in Needs you's list, each with its to-dos in the answer box. A phone has
 a To do block. A row with one command leads with what it does, then the small line, then the item's
 sentence only when it [adds something](owner-todos.md#what-a-command-is-for). A row with several has
 the sentence, then the same two lines for the next command only. Under that come the host and chat,
@@ -309,7 +345,7 @@ output until you leave it (`shownTodoRun`). A run that ended with another exit c
 ## The new-ask alert
 
 When a chat starts to wait, the board washes in the asking colour (1.2 s ease in), one chime plays
-and the Need you lamp flashes. After the settle time (3 minutes, or 20 s in the settings) with no
+and the Needs you lamp flashes. After the settle time (3 minutes, or 20 s in the settings) with no
 touch, the wash settles: the board is dark again with a wide edge in the asking colour that
 breathes (.45 to 1, 3.6 s, back and forth). A touch anywhere on the board, or nothing left
 waiting, ends all of it at once.
@@ -478,13 +514,13 @@ second), which is what the iPad simulator shows.
 
 `BoardScreen` unmounts the board when you leave it, so its place lives in an in-memory store
 (`place-store.ts`): the chat in focus, the open list (`view`), the lit lamp, what the answer box
-shows, the big street, what SEND hid, each list's scroll place, which READY rows are open, replies,
-and which chat shows. Coming
+shows, the big street, what SEND hid, each list's scroll place, which READY rows are open and which
+chat shows. Coming
 back by the Board button or the browser's Back reads it again. So does the header's Back arrow on a
 wide screen, which keeps the board among the places you opened ([back-forward.md](back-forward.md)).
 The project page and New chat open on top of the board, so their Back is `router.back`. Half answers
-live in the shared answer store, not here. A reload or app restart starts the board fresh; a half answer
-the host already holds comes back from it.
+live in the shared answer store, not here. A reload or app restart starts the board fresh, except
+that typed replies come back from this device and half answers from the host.
 
 ## Rules
 
@@ -506,14 +542,18 @@ the host already holds comes back from it.
   is nothing to clear. SEND is at the bottom on every layout.
 - **New chat** opens `/new`.
 - **No app chrome.** `/board` is left out of `shouldShowAppChrome` in `app/_layout.tsx`: no
-  sidebar, no keyboard shortcuts. Back leaves: it goes back, or to the host's root when the app
-  opened straight onto the board.
+  sidebar, no keyboard shortcuts but Cmd+F / Ctrl+F for Find in the chat. Back leaves: it goes
+  back, or to the host's root when the app opened straight onto the board.
 - **Dark in both themes.** The board uses its own palette (`board-colors.ts`). Lit keys and asking
-  lamps take `theme.colors.signature`. Shared parts that read the theme (the permission card, the
-  text field) sit inside `ScopedTheme name="dark"`. That does not work on
-  web for what re-renders alone: a scoped theme reaches only what renders together with it, and the
-  rest falls back to the app theme. So the Skip panel is drawn from the palette (`skip-panel.tsx`),
-  and the to-do Run card shows in the app's own theme.
+  lamps take `theme.colors.signature`. An agent's Markdown (`dark-scope.tsx`) and the text field are
+  inside `ScopedTheme name="dark"`. That reaches only what renders together with it: a part that
+  renders alone later takes the app's theme, on web and on native. So the Markdown waits for its
+  parser and carries the dark theme's CSS variables on web, the Skip panel is drawn from the palette
+  (`skip-panel.tsx`), and the shared cards (question box, permission, plan, to-do Run) show on their
+  own surface in the app's theme, as in the chat.
+  The component tests' Unistyles stub has one theme and ignores `ScopedTheme`, so it draws the Markdown dark
+  on dark. Look at colours in the running app: "the board in a light app theme" in
+  `control-board-wide.spec.ts` reads them.
 - **Touch first.** Tap and hold only. Keycaps draw their own press (the cap sinks), so they use a
   raw `Pressable` with a lint exception; haptics only behind `supportsTouchHaptics`.
 
@@ -539,7 +579,7 @@ though the views on screen stayed the same. So nothing on the board renders each
 - **Every other time speaks in minutes** (`MinutesText`, `useNow(MINUTE_MS)`): "<1m", "12m",
   "1h 04m". They turn over together with the clock and the plan gauges, so a minute costs one copy
   for all of them. The big timer's minutes turn at their own second and cost one more.
-- **What blinks or breathes is not React state.** The Need you flash and the alert's edge run on the
+- **What blinks or breathes is not React state.** The Needs you flash and the alert's edge run on the
   platform's own animations (`pulse.tsx`, `pulse.web.tsx`).
 
 This slows the growth, and Hermes cleans up late. A forced collection on the Android emulator gave
@@ -547,6 +587,9 @@ back all of it, so it is no leak. Untouched for 200 minutes with the street off,
 814 MB to 939 MB, its highest. Hermes collected by itself three times in the first 70 minutes, back to
 about 800 MB each time, then memory climbed about 1.1 MB a minute for 130 minutes with no collection.
 The app was still alive.
+On 25 December 2026 an Android emulator ran a newer build for 4 h 16 min with the street off and nine
+quiet chats: 780 MB at the start, 774 MB at the end, 818 MB at its highest, one collection
+by itself. Not measured: a night with the street on, with chats that change, or on an iPad.
 Making Hermes collect sooner with a 2 MB buffer per tick did not hold: with the buffer dropped at
 once, memory climbed 67 MB a minute.
 
@@ -580,6 +623,12 @@ on the page record as `screen_board`.
   from the page are ignored), `stats.test.ts` (fps, 1 % low, the screen's rate under a cap, touch
   p95), `host-model.test.ts` (warm and cold entries, a page that dies mid-entry or too often),
   `readout.test.ts` (the copied line).
+- The whole board in a browser test, with random chats, words, screens and text sizes and with real
+  clicks: `board-keys.browser.test.tsx` (each rule under [Keys and words](#keys-and-words), Next chat
+  in its place, the rows and lamps) and `board-typing.browser.test.tsx` (the box typed in is over the
+  keyboard). `board-testing.tsx` mounts it; use it for the next rule. `question-card.browser.test.tsx`
+  has the card, `reply-box.browser.test.tsx` the reply box up to SEND and the replies an archived chat
+  leaves behind, `reply-store.test.ts` the kept replies.
 - The wide board, e2e: `packages/app/e2e/browser/control-board-wide.spec.ts`. At 1180×820 and 820×1180
   six long questions, three commands, a long command that asks for an OK and a reply of 60 lines: each
   key that answers is whole in the window and takes the tap at its middle, with the street off, on and

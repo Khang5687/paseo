@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ASSISTANT_MESSAGE_RENDER_CHARACTER_LIMIT,
   capAssistantMessageForRender,
-  getUtf8ByteLength,
 } from "./assistant-message-render-limit";
 
 describe("assistant message render limit", () => {
@@ -38,10 +37,6 @@ describe("assistant message render limit", () => {
       }
     },
   );
-
-  it("counts the complete message size in UTF-8 bytes", () => {
-    expect(getUtf8ByteLength("aé😀")).toBe(7);
-  });
 
   it("keeps a bounded prefix when grapheme segmentation is unavailable", async () => {
     vi.resetModules();

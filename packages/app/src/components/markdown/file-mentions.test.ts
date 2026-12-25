@@ -1,4 +1,13 @@
-import { describe, expect, it } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  option,
+  tuple,
+} from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import { parseMarkdown } from "react-native-enriched-markdown/src/web/parseMarkdown";
 import { recognizeTextLinks } from "react-native-enriched-markdown/src/web/recognizeTextLinks";
 import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
@@ -9,39 +18,169 @@ import { markdownLinkSource, prepareMarkdownSource } from "./source";
 // engine runs and resolved the way a click resolves it.
 const ROOT = "/Users/me/project";
 
-/** `<source>:<link text> -> <file path | lookup query | ignored>` for each link in `markdown`. */
-async function fileMentions(markdown: string): Promise<string[]> {
+interface Mention {
+  sourceType: "markdown" | "inline-code" | "text";
+  url: string;
+  resolution: ReturnType<typeof classifyForResolution>;
+}
+
+async function linksIn(markdown: string): Promise<Mention[]> {
   const prepared = prepareMarkdownSource(markdown, ROOT);
   const tree = recognizeTextLinks(
     await parseMarkdown(prepared.render(), { latexMath: false, hardSoftBreaks: true }),
     prepared.linkRecognition.text,
     prepared.linkRecognition.inlineCode,
   );
-  const mentions: string[] = [];
+  const mentions: Mention[] = [];
   function collect(node: ASTNode) {
     if (node.type !== "Link") {
       node.children?.forEach(collect);
       return;
     }
     const url = String(node.attributes?.url);
-    let sourceType: "markdown" | "inline-code" | "text" = "markdown";
+    let sourceType: Mention["sourceType"] = "markdown";
     if (node.attributes?.recognizedLink === "true") {
       sourceType = node.children?.[0]?.type === "Code" ? "inline-code" : "text";
     }
     const resolution = classifyForResolution(markdownLinkSource(url, sourceType), {
       workspaceRoot: ROOT,
     });
-    let opens: string;
-    if (resolution.kind === "needsLookup") opens = `lookup ${resolution.ambiguousQuery}`;
-    else if (resolution.value.kind === "file") {
-      const { path, lineStart } = resolution.value.target;
-      opens = lineStart ? `${path}:${lineStart}` : path;
-    } else opens = resolution.value.kind;
-    mentions.push(`${sourceType}:${url} -> ${opens}`);
+    mentions.push({ sourceType, url, resolution });
   }
   collect(tree);
   return mentions;
 }
+
+function opens({ resolution }: Mention): string {
+  if (resolution.kind === "needsLookup") return `lookup ${resolution.ambiguousQuery}`;
+  if (resolution.value.kind !== "file") return resolution.value.kind;
+  const { path, lineStart } = resolution.value.target;
+  return lineStart ? `${path}:${lineStart}` : path;
+}
+
+/** `<source>:<link text> -> <file path | lookup query | ignored>` for each link in `markdown`. */
+async function fileMentions(markdown: string): Promise<string[]> {
+  const links = await linksIn(markdown);
+  return links.map((link) => `${link.sourceType}:${link.url} -> ${opens(link)}`);
+}
+
+const folder = constantFrom(
+  "src",
+  "docs",
+  "records",
+  "q3",
+  ".github",
+  "@scope",
+  "Ảnh cưới",
+  "2026-09-25_order",
+  "my-app",
+);
+const plainFolder = folder.filter((name) => !name.includes(" ")); // Words in a sentence end at a space.
+const fileName = tuple(
+  constantFrom("report", "a", "index.test", "hóa_đơn", "contract_as-sent", "README"),
+  constantFrom(
+    "pdf",
+    "xlsx",
+    "docx",
+    "ts",
+    "tsx",
+    "csv",
+    "json",
+    "md",
+    "mp4",
+    "png",
+    "tar.gz",
+    "PDF",
+  ),
+).map((parts) => parts.join("."));
+const extensionless = constantFrom("Makefile", "Dockerfile", "LICENSE");
+const PLACES = {
+  sentence: (path: string) => `The numbers are in ${path}, I checked them.`,
+  "end of a sentence": (path: string) => `I wrote ${path}.`,
+  list: (path: string) => `- first\n- ${path}: done`,
+  code: (path: string) => `Look at \`${path}\` first.`,
+  "code block": (path: string) => `Here it is:\n\n\`\`\`\n${path}\n\`\`\`\n\nTell me.`,
+};
+const inWords = constantFrom(PLACES.sentence, PLACES["end of a sentence"], PLACES.list);
+const inCode = constantFrom(PLACES.code, PLACES["code block"]);
+
+test("rule: a file the agent names in a reply opens that file, wherever he writes it", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom("", "~/", "/tmp/", `${ROOT}/`),
+      array(plainFolder, { minLength: 1, maxLength: 4 }),
+      fileName,
+      option(integer({ min: 1, max: 900 })),
+      inWords,
+      inCode,
+      extensionless,
+      async (start, folders, name, line, words, code, bare) => {
+        const path = `${start}${folders.join("/")}/${name}`;
+        const named = line === null ? path : `${path}:${line}`;
+        const fromRoot = (text: string) => text.replace(`${ROOT}/`, "").replace(/^lookup /, "");
+        for (const [markdown, file] of [
+          [words(named), path],
+          [code(named), path],
+          // A folder with a space can only be told apart inside code.
+          [
+            code(`~/Ảnh cưới/${folders.join("/")}/${name}`),
+            `~/Ảnh cưới/${folders.join("/")}/${name}`,
+          ],
+          [code(`${folders.join("/")}/${bare}`), `${folders.join("/")}/${bare}`],
+          [code(name), name],
+        ]) {
+          const links = await linksIn(markdown);
+          const opened = links.map((link) => fromRoot(opens(link)).replace(/:\d+$/, ""));
+          expect(opened, markdown).toEqual([fromRoot(file)]);
+        }
+      },
+    ),
+  );
+});
+
+const host = tuple(
+  array(constantFrom("docs", "wiki", "api-2", "khang5687", "3d"), { maxLength: 2 }),
+  constantFrom("github", "paseo", "node-js", "x"),
+  constantFrom("com", "org", "vn", "dev", "io", "co"), // `.sh` is a script first.
+).map(([sub, name, end]) => [...sub, name, end].join("."));
+const page = array(
+  constantFrom(
+    "owner",
+    "repo",
+    "blob",
+    "main",
+    "src",
+    "README.md",
+    "app.ts",
+    "v1.2",
+    "tin-tức",
+    "123",
+  ),
+  { minLength: 1, maxLength: 4 },
+).map((parts) => parts.join("/"));
+
+test("rule: a web address without https:// opens on the web, and nothing after a host opens as a file", async () => {
+  await assertProperty(
+    asyncProperty(
+      host,
+      page,
+      constantFrom("", "?tab=readme", "#L12"),
+      constantFrom("v1.2", "10.0.0.7", "Node.js", "host.local:8080"),
+      inWords,
+      constantFrom(PLACES.code, PLACES.list),
+      async (site, path, rest, hostLike, words, anywhere) => {
+        const address = `${site}/${path}${rest}`;
+        const links = await linksIn(words(address));
+        expect(links.map((link) => link.resolution)).toEqual([
+          { kind: "resolved", value: { kind: "external", url: `https://${address}` } },
+        ]);
+
+        const notFiles = await linksIn(anywhere(`${hostLike}/build/${path}`));
+        expect(["ignored", "external"]).toEqual(expect.arrayContaining(notFiles.map(opens)));
+      },
+    ),
+  );
+});
 
 describe("files the agent names open from the reply", () => {
   it.each<[string, string, string[]]>([

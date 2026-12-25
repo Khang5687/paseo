@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { CompactHeader } from "@/components/headers/compact-header";
+import type { TitleAction } from "@/components/headers/title-action";
 import {
   useWindowLayout,
   resolveWorkspaceActionPlacement,
@@ -16,6 +17,7 @@ interface CompactWorkspaceHeaderProps {
   title: string;
   /** A line under the title. */
   subtitle: ReactNode;
+  titleAction?: TitleAction | null;
   inDesktopTitlebar: boolean;
   /** Leads the actions, for a problem with the host. */
   hostNotice: ReactNode;
@@ -33,6 +35,7 @@ export function CompactWorkspaceHeader({
   isLoading,
   title,
   subtitle,
+  titleAction,
   inDesktopTitlebar,
   hostNotice,
   tabSwitcher,
@@ -62,6 +65,7 @@ export function CompactWorkspaceHeader({
           title={title}
           titleTestID="workspace-header-title"
           subtitle={subtitle}
+          titleAction={titleAction}
           loading={isLoading}
           actions={actionsInBar ? undefined : actions}
         />

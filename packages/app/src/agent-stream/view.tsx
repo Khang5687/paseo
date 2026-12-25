@@ -102,8 +102,9 @@ import { getInitialEndPinMode } from "./native-end-pin";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { type NearBottom, useIsNearBottom, useNearBottom } from "./near-bottom";
+import { createScrollMoves } from "./scroll-moves";
 import { useNewMessageCount } from "./new-messages";
-import { ChatOutlineRail } from "@/agent-stream/chat-outline/rail";
+import { ChatOutline } from "@/agent-stream/chat-outline/outline";
 import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
 import { CHAT_COLUMN_RAIL_DATASET, useChatOutlineRail } from "@/chat-rail";
 import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
@@ -855,13 +856,14 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     }, [baseRenderModel.segments.liveHead, mountedHistoryMessageIds]);
     const outlineRail = useChatOutlineRail();
     const outlineInset = outlineRail.inset;
+    const [scrollMoves] = useState(createScrollMoves);
     const chatOutline = useChatOutline({
       agentId,
       serverId: resolvedServerId,
       timelineEpoch,
       tail: effectiveStreamItems,
       head: effectiveStreamHead,
-      enabled: outlineRail.enabled,
+      enabled: outlineInset > 0,
       viewportRef,
       onJumpError: handleTimelineHistoryLoadError,
       mountedHistoryMessageIds,
@@ -881,7 +883,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       [],
     );
 
+    const getOutlineHead = useStableEvent(() => effectiveStreamHead ?? EMPTY_STREAM_HEAD);
+    const cancelOutlineJump = chatOutline.cancelJump;
+
     const scrollToBottom = useCallback(() => {
+      cancelOutlineJump();
       if (!isTimelineDetached) {
         viewportRef.current?.scrollToBottom("jump-to-bottom");
         return;
@@ -894,7 +900,13 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         scrollToBottom: () => viewportRef.current?.scrollToBottom("jump-to-bottom"),
         onError: handleTimelineHistoryLoadError,
       });
-    }, [agentId, handleTimelineHistoryLoadError, isTimelineDetached, resolvedServerId]);
+    }, [
+      agentId,
+      cancelOutlineJump,
+      handleTimelineHistoryLoadError,
+      isTimelineDetached,
+      resolvedServerId,
+    ]);
 
     const setInlineDetailsExpanded = useCallback(
       (itemId: string, expanded: boolean) => {
@@ -1597,6 +1609,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       onNearBottomChange: nearBottom.set,
                       onFollowingEndChange: turnCollapse.followingEnd.set,
                       onReadingPositionChange: handleReadingPositionChange,
+                      onScrollOffset: scrollMoves.report,
                       onNearHistoryStart: loadOlder,
                       isLoadingOlderHistory: isLoadingOlder,
                       hasOlderHistory: hasOlder,
@@ -1614,13 +1627,26 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                   </UserMessageExpansionContext.Provider>
                 </ToolCallExpansionContext.Provider>
               </MessageOuterSpacingProvider>
-              {outlineInset > 0 && chatOutline.prompts.length >= 2 ? (
-                <ChatOutlineRail
-                  prompts={chatOutline.prompts}
-                  activePrompt={chatOutline.activePrompt}
-                  onJumpToPrompt={chatOutline.jumpToPrompt}
-                />
-              ) : null}
+              <ChatOutline
+                inset={outlineInset}
+                prompts={chatOutline.prompts}
+                activePrompt={chatOutline.activePrompt}
+                serverId={resolvedServerId}
+                agentId={agentId}
+                epoch={timelineEpoch}
+                rewindSeq={timelineRewindSeq}
+                tail={effectiveStreamItems}
+                getHead={getOutlineHead}
+                hasOlder={remoteHasOlder}
+                hasNewer={isTimelineDetached}
+                reading={chatOutline.readingRow}
+                moves={scrollMoves}
+                nearBottom={nearBottom}
+                viewportRef={viewportRef}
+                bottomOffset={scrollToBottomOffset}
+                onJump={chatOutline.jumpToPrompt}
+                onCancelJump={chatOutline.cancelJump}
+              />
               <ScrollToBottomButton
                 nearBottom={nearBottom}
                 isTimelineDetached={isTimelineDetached}
@@ -1917,7 +1943,8 @@ interface PermissionActionButtonProps {
   isRespondingAction: boolean;
   isResponding: boolean;
   isPrimary: boolean;
-  Icon: typeof ThemedCheckIcon;
+  /** Null draws the label alone, from the left like every row of a list. */
+  Icon: typeof ThemedCheckIcon | null;
   testID: string;
   onPress: (action: AgentPermissionAction) => void;
 }
@@ -1947,10 +1974,12 @@ function PermissionActionButton({
       {isRespondingAction ? (
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
-        <View style={permissionStyles.optionContent}>
-          <View style={permissionStyles.optionIcon}>
-            <Icon size={14} uniProps={colorMapping} />
-          </View>
+        <View style={[permissionStyles.optionContent, Icon ? null : permissionStyles.optionInList]}>
+          {Icon ? (
+            <View style={permissionStyles.optionIcon}>
+              <Icon size={14} uniProps={colorMapping} />
+            </View>
+          ) : null}
           <Text style={optionTextStyle}>{action.label}</Text>
         </View>
       )}
@@ -1962,9 +1991,12 @@ function PermissionActionButton({
 export function PermissionRequestCard({
   permission,
   client,
+  isUncapped,
 }: {
   permission: PendingPermission;
   client: DaemonClient | null;
+  /** A box of questions is as high as its words: the screen around it scrolls the whole card. */
+  isUncapped?: boolean;
 }) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
@@ -1974,12 +2006,14 @@ export function PermissionRequestCard({
   const { isPlanRequest, title, description, detail, actions, planMarkdown } = answer;
   const { isResponding, respondingActionId, respond, takeAction } = answer;
 
+  // Several ways to say yes are a list to pick from: one per row, with no mark that reads as picked.
+  const isChoiceList = actions.filter((action) => action.behavior === "allow").length > 1;
   const optionsContainerStyle = useMemo(
     () => [
       permissionStyles.optionsContainer,
-      !isMobile && permissionStyles.optionsContainerDesktop,
+      !isMobile && !isChoiceList && permissionStyles.optionsContainerDesktop,
     ],
-    [isMobile],
+    [isChoiceList, isMobile],
   );
 
   const occurrenceContext = useMemo(
@@ -2003,6 +2037,7 @@ export function PermissionRequestCard({
           responseError={responseError}
           client={client}
           onDraftChange={answer.saveDraft}
+          isUncapped={isUncapped}
         />
       </MarkdownOccurrenceContext.Provider>
     );
@@ -2016,9 +2051,11 @@ export function PermissionRequestCard({
 
       <View style={optionsContainerStyle}>
         {actions.map((action) => {
-          const isPrimary = action.variant === "primary";
+          const isAllow = action.behavior === "allow";
+          const isPrimary = action.variant === "primary" || (isChoiceList && isAllow);
           const isRespondingAction = respondingActionId === action.id;
-          const Icon = action.behavior === "allow" ? ThemedCheckIcon : ThemedXIcon;
+          const allowIcon = isChoiceList ? null : ThemedCheckIcon;
+          const Icon = isAllow ? allowIcon : ThemedXIcon;
 
           return (
             <PermissionActionButton
@@ -2069,7 +2106,9 @@ export function PermissionRequestCard({
           />
         ) : null}
 
-        {!isPlanRequest ? <ToolCallDetailsContent detail={detail} maxHeight={200} /> : null}
+        {!isPlanRequest ? (
+          <ToolCallDetailsContent detail={detail} maxHeight={200} hideWhenEmpty />
+        ) : null}
 
         {footer}
       </View>
@@ -2260,6 +2299,9 @@ const permissionStyles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  optionInList: {
+    alignSelf: "flex-start",
   },
   // Keeps the icon at full size when the label beside it wraps.
   optionIcon: {

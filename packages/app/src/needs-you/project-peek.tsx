@@ -223,7 +223,11 @@ function PeekQuestion({
     [agentId, chat.serverId, chat.title, onSending, onSent, question, settings, t, toast],
   );
   const handlePick = useCallback(
-    () => send({ pick: true, text: "", files: [] }, pickText ?? t("questions.yes")),
+    () =>
+      send(
+        { pick: true, text: "", files: [] },
+        pickText ? t("questions.agentPick", { pick: pickText }) : t("questions.yes"),
+      ),
     [pickText, send, t],
   );
   const handleChangeText = useCallback((text: string) => {
@@ -251,7 +255,7 @@ function PeekQuestion({
           onPress={handlePick}
           testID={`${testID}-pick`}
         >
-          {`➡️ ${pickText}`}
+          {`➡️ ${t("questions.myPick")} ${pickText}`}
         </Button>
       ) : null}
       <View style={styles.ownRow}>

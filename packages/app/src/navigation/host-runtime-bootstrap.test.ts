@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, property, string } from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   resolveStartupBlocker,
@@ -199,6 +200,7 @@ describe("resolveStartupRoute", () => {
     hostRegistryStatus: "ready" as const,
     hosts: [],
     isWaitingForHost: false,
+    hostWasKnown: false,
   };
 
   it("renders non-index routes instead of making an index startup decision", () => {
@@ -409,6 +411,7 @@ describe("resolveStartupRoute", () => {
         ...baseHostInput,
         route: { kind: "host", serverId: "server-removed" },
         hosts: [{ serverId: "server-next" }],
+        hostWasKnown: true,
       }),
     ).toEqual({ kind: "redirect", href: "/new?serverId=server-next" });
   });
@@ -431,6 +434,39 @@ describe("resolveStartupRoute", () => {
       }),
     ).toEqual({ kind: "render" });
   });
+});
+
+const serverIds = string({ minLength: 1, maxLength: 12 }).map((id) => `srv_${id}`);
+
+it("rule: a link to a chat on a computer this device does not have says so, not New chat", () => {
+  assertProperty(
+    property(serverIds, array(serverIds, { minLength: 1, maxLength: 4 }), (linked, saved) => {
+      const hosts = saved.filter((id) => id !== linked).map((serverId) => ({ serverId }));
+      if (hosts.length === 0) hosts.push({ serverId: "srv" });
+      const decision = resolveStartupRoute({
+        route: { kind: "host", serverId: linked },
+        startupBlocker: { kind: "none" },
+        hostRegistryStatus: "ready",
+        hosts,
+        isWaitingForHost: false,
+        hostWasKnown: false,
+      });
+      expect(decision).toEqual({ kind: "unknownHost" });
+    }),
+  );
+});
+
+it("says a link to srv_nope goes to a computer that is not here", () => {
+  expect(
+    resolveStartupRoute({
+      route: { kind: "host", serverId: "srv_nope" },
+      startupBlocker: { kind: "none" },
+      hostRegistryStatus: "ready",
+      hosts: [{ serverId: "srv_omen" }],
+      isWaitingForHost: false,
+      hostWasKnown: false,
+    }),
+  ).toEqual({ kind: "unknownHost" });
 });
 
 describe("resolveHostIndexRoute", () => {

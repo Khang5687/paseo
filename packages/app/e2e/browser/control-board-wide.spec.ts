@@ -8,6 +8,7 @@ import {
   expectNoStreet,
   expectReplyInsideChat,
   expectStreetLive,
+  expectWordsRead,
   focusChat,
   openBoard,
   pickGraphics,
@@ -137,6 +138,88 @@ async function withKeyboardRoom(page: Page, run: () => Promise<void>): Promise<v
   await style.evaluate((element) => element.parentNode?.removeChild(element));
 }
 
+/** One of each block an agent writes, with a code block of each kind. */
+const MARKDOWN_BODY = [
+  "which one opens the last chat?",
+  "",
+  "- **A.** Straight to `the last chat`, see [the notes](https://example.com/notes).",
+  "",
+  "| way | taps |",
+  "| --- | --- |",
+  "| A | 1 |",
+  "",
+  "> One tap is enough.",
+  "",
+  "```ts",
+  'const back = "home"; // the way out',
+  "```",
+  "",
+  "```sh",
+  "npm run check",
+  "```",
+].join("\n");
+
+for (const [device, viewport] of [
+  ["a phone", { width: 390, height: 844 }],
+  ["an iPad", SIDEWAYS],
+] as const) {
+  test.describe(`the board in a light app theme on ${device}`, () => {
+    test.use({ viewport });
+
+    test("shows every word of what the agent asks", async ({ page }) => {
+      test.setTimeout(180_000);
+      await page.addInitScript(() =>
+        localStorage.setItem("@paseo:app-settings", JSON.stringify({ theme: "light" })),
+      );
+      const seeded: MockAgentWorkspace[] = [];
+      try {
+        const asking = await seedAsking("board-light-ask-", "Lock screen", [
+          {
+            label: "Q1",
+            title: "Which way",
+            body: MARKDOWN_BODY,
+            pick: "**A**, straight to the `last chat`, see [the notes](https://example.com/notes)",
+          },
+        ]);
+        seeded.push(asking);
+        const boxed = await seedPermission(
+          "board-light-box-",
+          "Emit synthetic questions: two free-write questions.",
+        );
+        seeded.push(boxed);
+        const planned = await seedPermission(
+          "board-light-plan-",
+          "Emit a synthetic plan approval.",
+        );
+        seeded.push(planned);
+        await openAgentRoute(page, asking);
+        await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+        // Straight onto the board: its Markdown comes before the parser has loaded.
+        await page.goto("/board");
+
+        const question = (await focusChat(page, asking, false)).getByTestId("board-question-Q1");
+        await expect(question.getByText("npm")).toBeVisible();
+        await expectWordsRead(question);
+        await question.getByText("npm").scrollIntoViewIfNeeded();
+        await shoot(page, "light-question");
+
+        // Half an answer brings a key that was not there, and the card draws it alone.
+        const box = await focusChat(page, boxed, false);
+        await box.getByRole("textbox").first().fill("git@example.com:me/app.git");
+        await expect(box.getByText("Send what I have")).toBeVisible();
+        await expectWordsRead(box.getByTestId("question-form-card"));
+        await shoot(page, "light-box");
+
+        const plan = await focusChat(page, planned, false);
+        await shoot(page, "light-plan");
+        await expectWordsRead(plan.getByTestId("permission-plan-card"));
+      } finally {
+        for (const chat of seeded) await chat.cleanup();
+      }
+    });
+  });
+}
+
 for (const size of [SIDEWAYS, UPRIGHT]) {
   const name = `${size.width}x${size.height}`;
   test.describe(`the wide board, ${name}`, () => {
@@ -237,7 +320,7 @@ test.describe("many chats on the wide board", () => {
       const broken = await seed(seedFailed("board-many-broken-"), "Broken build");
 
       await openBoard(page, long);
-      await expect(page.getByTestId("board-count-need-you")).toHaveAccessibleName("Need you: 19");
+      await expect(page.getByTestId("board-count-need-you")).toHaveAccessibleName("Needs you: 19");
       await pickGraphics(page, "low", false);
       await expectStreetLive(page);
 
@@ -323,7 +406,7 @@ test.describe("the owner's round on the wide board", () => {
       const finished = page.getByTestId("board-count-ready");
       const nextChat = page.getByTestId("board-next-chat");
       const legend = page.getByTestId("board-send-review");
-      await expect(needYou).toHaveAccessibleName("Need you: 4", { timeout: 30_000 });
+      await expect(needYou).toHaveAccessibleName("Needs you: 4", { timeout: 30_000 });
       await expect(finished).toHaveAccessibleName("Finished: 3", { timeout: 30_000 });
       await expect(legend).toContainText("No answers yet");
 
@@ -341,7 +424,7 @@ test.describe("the owner's round on the wide board", () => {
       const answers = page.getByTestId("board-dock-answers");
       await expect(answers).toContainText("All 4 answered. Nothing is sent yet.");
       await expect(rowOf(page, one)).toContainText("Answered. Press Send");
-      await expect(needYou).toHaveAccessibleName("Need you: 3");
+      await expect(needYou).toHaveAccessibleName("Needs you: 3");
       await shoot(page, "round-answers");
 
       await nextChat.click();
@@ -366,12 +449,12 @@ test.describe("the owner's round on the wide board", () => {
       await shoot(page, "round-run");
       await run.getByTestId("code-run-confirm").click();
       // The clean run ticks the to-do off, and its output stays until he closes it.
-      await expect(needYou).toHaveAccessibleName("Need you: 0", { timeout: 30_000 });
+      await expect(needYou).toHaveAccessibleName("Needs you: 0", { timeout: 30_000 });
       await expect(run).toContainText("exit 0");
       await page.getByTestId("board-todo-run-close").click();
       await expect(run).toHaveCount(0);
       await expect(demo).toBeVisible();
-      await expect(needYou).toHaveAccessibleName("Need you: 0");
+      await expect(needYou).toHaveAccessibleName("Needs you: 0");
       await expect(nextChat).toHaveCount(0);
       // What it still asks of him has no command: the chat waits on nothing, and the row stays.
       await expect(rowOf(page, command)).toContainText("install the phone app by hand once");

@@ -3,6 +3,7 @@ import { StyleSheet, View } from "react-native";
 import { HostRouteBootstrapBoundary } from "@/components/host-route-bootstrap-boundary";
 import { RetainedPanel } from "@/components/retained-panel";
 import { ShellLayoutFreezeBoundary } from "@/shell-layout/provider";
+import { DeadLinkView } from "@/navigation/dead-link-view";
 import { useHasHydratedWorkspaces, useWorkspaceExists } from "@/stores/session-store-hooks";
 import { useDirectoryDemand } from "@/hooks/use-directory-demand";
 import { WorkspaceScreen } from "@/screens/workspace/workspace-screen";
@@ -35,13 +36,14 @@ export default function HostWorkspaceIndexRoute() {
 }
 
 function HostWorkspaceRouteContent() {
-  const activeWorkspace = useHostWorkspaceRoute();
+  const { activeWorkspace, isBrokenLink } = useHostWorkspaceRoute();
   // A restored workspace with no open chat has nothing else demanding its host's directory on a
   // phone, where the sidebar only demands while its panel is active. Without demand the deck
   // waits on workspace hydration that never starts.
   useDirectoryDemand(activeWorkspace?.serverId);
   const [deckSlots] = useState(resolveWorkspaceDeckSlots);
 
+  if (isBrokenLink) return <DeadLinkView reason="brokenWorkspace" />;
   return <WorkspaceDeck activeSelection={activeWorkspace} slots={deckSlots} />;
 }
 

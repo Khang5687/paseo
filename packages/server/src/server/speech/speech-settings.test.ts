@@ -211,6 +211,19 @@ describe("speech settings for word cleanup", () => {
     expect(withoutKey.features.voiceMode.cleanup?.hasApiKey).toBe(false);
   });
 
+  test("cleanup sends the key that the settings report", () => {
+    const owner = createSpeechSettingsOwner({
+      paseoHome: "/tmp/paseo-home",
+      env: { MISTRAL_VIBE_API_KEY: "test-key-2" },
+      speechService: { reconfigure: vi.fn() },
+    });
+
+    expect(owner.read(PersistedConfigSchema.parse({})).features.voiceMode.cleanup?.hasApiKey).toBe(
+      true,
+    );
+    expect(owner.cleanupApiKey()).toBe("test-key-2");
+  });
+
   test("turning cleanup off keeps its other fields, and a timeout out of range is refused", () => {
     const persisted = mergeSpeechSettingsPatch(PersistedConfigSchema.parse({}), {
       voiceMode: { cleanup: { model: "mistral-small-latest" } },

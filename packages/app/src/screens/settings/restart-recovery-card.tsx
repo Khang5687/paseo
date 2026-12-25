@@ -1,17 +1,15 @@
-import { useCallback, useMemo, useState } from "react";
-import { Text, View } from "react-native";
+import { useCallback, useMemo } from "react";
+import { View } from "react-native";
 import { useMutation } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
-import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
-import { FormTextInput } from "@/components/ui/form-field";
 import { SettingsInfoTip, SettingsRow } from "@/components/settings";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useHostFeature } from "@/runtime/host-features";
 import { useHostRuntimeIsConnected } from "@/runtime/host-runtime";
-import { settingsStyles } from "@/styles/settings";
+import { SettingsTextSheet, useSettingsTextSheet } from "@/settings-edits/text-sheet";
 
 const DEFAULT_RESUME_PROMPT = "Resume working.";
 
@@ -21,9 +19,10 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
   const isConnected = useHostRuntimeIsConnected(serverId);
   const isSupported = useHostFeature(serverId, "resumeOnStartupSetting");
   const { config, patchConfig } = useDaemonConfig(serverId);
-  const [isEditing, setIsEditing] = useState(false);
+  const editKey = `resume-prompt::${serverId}`;
+  const sheet = useSettingsTextSheet(editKey);
   const mutation = useMutation({
-    mutationFn: async (next: { resumeOnStartup?: boolean; resumePrompt?: string }) => {
+    mutationFn: async (next: { resumeOnStartup: boolean }) => {
       const result = await patchConfig(next);
       if (!result) {
         throw new Error(t("workspace.terminal.hostDisconnected"));
@@ -39,22 +38,12 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
     [mutation],
   );
 
-  const handleOpen = useCallback(() => {
-    mutation.reset();
-    setIsEditing(true);
-  }, [mutation]);
-
-  const handleClose = useCallback(() => {
-    if (mutation.isPending) return;
-    mutation.reset();
-    setIsEditing(false);
-  }, [mutation]);
-
   const handleSave = useCallback(
-    (prompt: string) => {
-      mutation.mutate({ resumePrompt: prompt }, { onSuccess: () => setIsEditing(false) });
+    async (prompt: string) => {
+      const saved = await patchConfig({ resumePrompt: prompt });
+      if (!saved) throw new Error(t("workspace.terminal.hostDisconnected"));
     },
-    [mutation],
+    [patchConfig, t],
   );
 
   const infoTip = useMemo(
@@ -77,13 +66,13 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
         label={t("settings.host.agents.resumeOnStartup.title")}
         labelAccessory={infoTip}
         hint={t("settings.host.agents.resumeOnStartup.hint")}
-        error={mutation.error && !isEditing ? mutation.error.message : undefined}
+        error={mutation.error?.message}
         testID="host-page-restart-recovery-card"
       >
         <View style={styles.trailing}>
           <Button
             variant="outline"
-            onPress={handleOpen}
+            onPress={sheet.open}
             disabled={!isEnabled || mutation.isPending}
             accessibilityLabel={t("settings.host.agents.resumeOnStartup.editAccessibilityLabel")}
             testID="host-page-restart-recovery-edit"
@@ -100,78 +89,19 @@ export function RestartRecoveryRow({ serverId }: { serverId: string }) {
         </View>
       </SettingsRow>
 
-      {isEditing ? (
-        <ResumePromptSheet
-          initialPrompt={config.resumePrompt ?? DEFAULT_RESUME_PROMPT}
-          isSaving={mutation.isPending}
-          error={mutation.error?.message ?? null}
+      {sheet.isOpen ? (
+        <SettingsTextSheet
+          editKey={editKey}
+          title={t("settings.host.agents.resumeOnStartup.prompt")}
+          placeholder={DEFAULT_RESUME_PROMPT}
+          savedText={config.resumePrompt ?? DEFAULT_RESUME_PROMPT}
+          required
           onSave={handleSave}
-          onClose={handleClose}
+          onClose={sheet.close}
+          testID="host-page-restart-recovery"
         />
       ) : null}
     </>
-  );
-}
-
-function ResumePromptSheet({
-  initialPrompt,
-  isSaving,
-  error,
-  onSave,
-  onClose,
-}: {
-  initialPrompt: string;
-  isSaving: boolean;
-  error: string | null;
-  onSave: (prompt: string) => void;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [draft, setDraft] = useState(initialPrompt);
-  const header = useMemo<SheetHeader>(
-    () => ({ title: t("settings.host.agents.resumeOnStartup.prompt") }),
-    [t],
-  );
-  const canSave = draft !== initialPrompt && draft.trim().length > 0 && !isSaving;
-
-  const handleSave = useCallback(() => onSave(draft), [draft, onSave]);
-
-  return (
-    <AdaptiveModalSheet
-      header={header}
-      visible
-      onClose={onClose}
-      testID="host-page-restart-recovery-sheet"
-      desktopMaxWidth={560}
-    >
-      <FormTextInput
-        multiline
-        numberOfLines={4}
-        testID="host-page-restart-recovery-prompt-input"
-        accessibilityLabel={t("settings.host.agents.resumeOnStartup.prompt")}
-        initialValue={draft}
-        onChangeText={setDraft}
-        placeholder={DEFAULT_RESUME_PROMPT}
-      />
-      {error ? (
-        <Text style={settingsStyles.rowError} testID="host-page-restart-recovery-error">
-          {error}
-        </Text>
-      ) : null}
-      <View style={styles.sheetActions}>
-        <Button variant="ghost" onPress={onClose} disabled={isSaving}>
-          {t("common.actions.cancel")}
-        </Button>
-        <Button
-          variant="default"
-          onPress={handleSave}
-          disabled={!canSave}
-          testID="host-page-restart-recovery-save"
-        >
-          {t("common.actions.save")}
-        </Button>
-      </View>
-    </AdaptiveModalSheet>
   );
 }
 
@@ -180,10 +110,5 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[3],
-  },
-  sheetActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
   },
 }));

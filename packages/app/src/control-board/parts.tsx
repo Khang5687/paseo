@@ -10,6 +10,7 @@ import { formatElapsedMinutes } from "./model";
 import { Pulse } from "./pulse";
 import { FLASH, SLOW_FLASH } from "./pulse-cycles";
 import { MINUTE_MS, useNow } from "./use-now";
+import { boardText } from "./text-size";
 
 // The board's hardware (docs/control-board.md): metal panels with a screw in each corner,
 // engraved labels, lamps, lit readout windows and annunciator lenses.
@@ -307,7 +308,7 @@ const styles = StyleSheet.create((theme) => ({
   screwBottomRight: { bottom: SCREW_INSET, right: SCREW_INSET },
   engraved: {
     color: BOARD.engraved,
-    fontSize: 11,
+    fontSize: boardText(theme, 11),
     fontWeight: "800",
     letterSpacing: 1.5,
     textTransform: "uppercase",
@@ -327,7 +328,7 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.lcd,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     textShadowColor: BOARD.lcdGlow,
     textShadowOffset: { width: 0, height: 0 },
     textShadowRadius: 7,
@@ -338,15 +339,19 @@ const styles = StyleSheet.create((theme) => ({
   },
   annunciator: {
     flex: 1,
-    height: 72,
+    height: boardText(theme, 72),
     borderRadius: 9,
     padding: 4,
     backgroundColor: BOARD.annunciatorCase,
     boxShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55)",
   },
+  // A lamp takes the room its name needs, so "Done or failed" is whole on a narrow phone.
   annunciatorCompact: {
-    height: 58,
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: "auto",
+    height: boardText(theme, 58),
   },
   annunciatorAskHalo: {
     boxShadow: `inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55), 0 0 18px ${theme.colors.signature}4d`,
@@ -388,33 +393,34 @@ const styles = StyleSheet.create((theme) => ({
     paddingTop: 8,
     fontFamily: theme.fontFamily.mono,
     fontVariant: ["tabular-nums"],
-    fontSize: 28,
+    fontSize: boardText(theme, 28),
     fontWeight: "600",
     color: BOARD.annunciatorDark,
   },
   annunciatorCountCompact: {
-    fontSize: 21,
+    fontSize: boardText(theme, 21),
     paddingTop: 6,
   },
   annunciatorFoot: {
-    height: 21,
+    height: boardText(theme, 21),
     alignItems: "center",
     justifyContent: "center",
     borderTopWidth: 1,
     borderTopColor: "rgba(0,0,0,0.3)",
   },
   annunciatorFootCompact: {
-    height: 18,
+    height: boardText(theme, 18),
   },
   annunciatorLabel: {
-    fontSize: 10.5,
+    fontSize: boardText(theme, 10.5),
     fontWeight: "800",
     letterSpacing: 1.4,
     textTransform: "uppercase",
     color: BOARD.annunciatorLabelDark,
   },
   annunciatorLabelCompact: {
-    fontSize: 9,
+    // Larger, and the three names do not fit beside each other.
+    fontSize: Math.min(boardText(theme, 9), 10),
     letterSpacing: 1,
   },
   litAskText: {
@@ -438,7 +444,7 @@ const styles = StyleSheet.create((theme) => ({
   chip: {
     flexDirection: "row",
     alignItems: "center",
-    height: 22,
+    height: boardText(theme, 22),
     paddingHorizontal: 9,
     borderRadius: 11,
     backgroundColor: BOARD.chip,
@@ -446,7 +452,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   chipSmall: {
-    height: 18,
+    height: boardText(theme, 18),
     paddingHorizontal: 7,
   },
   chipIcon: {
@@ -459,10 +465,10 @@ const styles = StyleSheet.create((theme) => ({
   },
   chipText: {
     color: BOARD.chipText,
-    fontSize: 12,
+    fontSize: boardText(theme, 12),
     fontWeight: "600",
   },
   chipTextSmall: {
-    fontSize: 10.5,
+    fontSize: boardText(theme, 10.5),
   },
 }));

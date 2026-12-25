@@ -7,6 +7,7 @@ import { BOARD } from "../board-colors";
 import { formatElapsedMinutes } from "../model";
 import { MINUTE_MS, useNow } from "../use-now";
 import { HEAD_HEIGHT, isNarrowWindow } from "./layout";
+import { boardText } from "../text-size";
 
 // The head of the wide board's right side: whose chat it is, or what the street shows, with the
 // keys that act on it. It sits on the street's lower edge, or on top of the chat with no street.
@@ -165,8 +166,8 @@ const styles = StyleSheet.create((theme) => ({
   },
   title: {
     color: "#ffffff",
-    fontSize: 19,
-    lineHeight: 24,
+    fontSize: boardText(theme, 19),
+    lineHeight: boardText(theme, 24),
     fontWeight: "700",
     textShadow: "0 1px 5px #000000",
   },
@@ -179,8 +180,8 @@ const styles = StyleSheet.create((theme) => ({
   words: {
     flexShrink: 1,
     color: "#c9c9d3",
-    fontSize: 13.5,
-    lineHeight: 20,
+    fontSize: boardText(theme, 13.5),
+    lineHeight: boardText(theme, 20),
     textShadow: "0 1px 5px #000000",
   },
   // The project and the host give way to it.
@@ -190,8 +191,8 @@ const styles = StyleSheet.create((theme) => ({
   clock: {
     color: "#efe9ff",
     fontFamily: theme.fontFamily.mono,
-    fontSize: 54,
-    lineHeight: 60,
+    fontSize: boardText(theme, 54),
+    lineHeight: boardText(theme, 60),
     fontWeight: "300",
     letterSpacing: -2.5,
     marginRight: 6,

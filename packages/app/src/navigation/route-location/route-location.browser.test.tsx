@@ -111,7 +111,7 @@ function WorkspaceLeafScreen() {
   const isRouteFocused = useIsFocused();
   const params = useLocalSearchParams<{ workspaceId?: string | string[] }>();
   // Exercise the exact production matched-route hook (decoding, focus gating, and ?open= handoff).
-  const activeWorkspace = useHostWorkspaceRoute();
+  const { activeWorkspace } = useHostWorkspaceRoute();
   const rawWorkspaceId = getParamValue(params.workspaceId);
 
   harness.onWorkspaceLeafRender?.({
@@ -146,6 +146,7 @@ function HostLayoutScreen() {
     hostRegistryStatus: "ready",
     hosts: harness.knownHosts,
     isWaitingForHost: false,
+    hostWasKnown: false,
   });
 
   useLayoutEffect(() => {
@@ -157,7 +158,7 @@ function HostLayoutScreen() {
     }
   }, [navigation, startupRoute]);
 
-  if (startupRoute.kind === "redirect" || !routeServerId) {
+  if (startupRoute.kind !== "render" || !routeServerId) {
     return null;
   }
 
@@ -614,7 +615,7 @@ describe("RouteLocationProvider + real StackRouter integration", () => {
     app.unmount();
   });
 
-  it("P1 #4: cross-host switch updates HostRouteProvider before leaf renders hostB/ws2, and unknown host redirects to /new", () => {
+  it("P1 #4: cross-host switch updates HostRouteProvider before leaf renders hostB/ws2, and an unknown host stays on its link without a leaf", () => {
     const observations: WorkspaceLeafObservation[] = [];
     const app = mountRealPaseoRouter({
       knownHosts: ["host-a", "host-b"],
@@ -637,14 +638,13 @@ describe("RouteLocationProvider + real StackRouter integration", () => {
     expect(observations.at(-1)?.routeServerId).toBe("host-b");
     expect(observations.at(-1)?.activeSelection?.key).toBe("host-b:ws-2");
 
-    // Unknown host-c must redirect to /new without mounting host-c leaf.
+    // Unknown host-c says so on its own link, without mounting the host-c leaf.
     observations.length = 0;
     act(() => {
       navigateToHostWorkspaceRoute(buildHostWorkspaceRoute("host-c", "ws-3"));
     });
     expect(observations.some((obs) => obs.routeServerId === "host-c")).toBe(false);
-    expect(getCurrentRouteLocation().pathname).toBe("/new");
-    expect(getCurrentRouteLocation().activeWorkspace).toBeNull();
+    expect(getCurrentRouteLocation().pathname).toBe("/h/host-c/workspace/ws-3");
 
     app.unmount();
   });

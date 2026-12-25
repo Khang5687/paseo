@@ -1,11 +1,21 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { assert as assertProperty, asyncProperty, integer, nat } from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAgentQueueModel } from "@/agent-queue/model";
-import { startAgentQueueDaemon, type AgentQueueDaemon } from "@/test/agent-queue-daemon";
+import {
+  queuedItem,
+  startAgentQueueDaemon,
+  type AgentQueueDaemon,
+} from "@/test/agent-queue-daemon";
 import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { UserComposerAttachment } from "@/attachments/types";
 import { splitComposerAttachmentsForSubmit } from "@/composer/attachments/submit";
-import { cancelQueuedMessage, editQueuedMessage, sendQueuedMessageNow } from "./actions";
+import {
+  cancelQueuedMessage,
+  editQueuedMessage,
+  returnToPlaceInQueue,
+  sendQueuedMessageNow,
+} from "./actions";
 
 const upload = {
   type: "uploaded_file" as const,
@@ -69,6 +79,85 @@ async function queueHolding(
   };
 }
 
+/**
+ * He edits the message at `edited` of a queue of `count`. While he types, the host sends the first
+ * `sent` of the others and `added` more arrive. Then he queues it again, which puts it last.
+ */
+async function queueAfterEdit(input: {
+  count: number;
+  edited: number;
+  sent: number;
+  added: number;
+}): Promise<string[]> {
+  const daemon = await startAgentQueueDaemon();
+  try {
+    const items = Array.from({ length: input.count }, (_, index) => queuedItem(`m${index}`));
+    const publish = (messages: PaseoAgentQueueItem[]) =>
+      daemon.publish("agent", {
+        held: false,
+        items: messages.map((item, index) => Object.assign({}, item, { seq: index + 1 })),
+      });
+    await publish(items);
+    const model = createAgentQueueModel({ serverId: "host", agentId: "agent", host: daemon.host });
+    model.subscribe(() => {});
+    await daemon.settle();
+    let ahead: readonly string[] = [];
+    await editQueuedMessage({
+      model,
+      messageId: `m${input.edited}`,
+      restore: (message) => {
+        ahead = message.ahead;
+      },
+      alreadySending: () => {},
+    });
+    const others = items.filter((_, index) => index !== input.edited).slice(input.sent);
+    const added = Array.from({ length: input.added }, (_, index) => queuedItem(`new${index}`));
+    await publish([...others, ...added, queuedItem("again")]);
+    await daemon.settle();
+    await returnToPlaceInQueue({
+      client: daemon.client,
+      agentId: "agent",
+      messageId: "again",
+      ahead,
+    });
+    await daemon.settle();
+    return model.getSnapshot().items.map((item) => item.id);
+  } finally {
+    await daemon.close();
+  }
+}
+
+it("rule: a queued message he edits keeps its place in line", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 1, max: 6 }),
+      nat(5),
+      nat(3),
+      nat(2),
+      async (count, pick, sent, added) => {
+        const edited = pick % count;
+        const order = await queueAfterEdit({ count, edited, sent, added });
+        const before = Array.from({ length: edited }, (_, index) => `m${index}`).slice(sent);
+        const after = Array.from(
+          { length: count - edited - 1 },
+          (_, index) => `m${edited + 1 + index}`,
+        );
+        const left = after.slice(Math.max(0, sent - edited));
+        const arrived = Array.from({ length: added }, (_, index) => `new${index}`);
+        expect(order).toEqual([...before, "again", ...left, ...arrived]);
+      },
+    ),
+  );
+});
+
+it("puts the first of three messages back in front after an edit", async () => {
+  expect(await queueAfterEdit({ count: 3, edited: 0, sent: 0, added: 0 })).toEqual([
+    "again",
+    "m1",
+    "m2",
+  ]);
+});
+
 describe("editQueuedMessage", () => {
   it("puts the withdrawn text and attachments back in the composer", async () => {
     const queue = await queueHolding(queued);
@@ -81,6 +170,7 @@ describe("editQueuedMessage", () => {
         spoken: false,
         attachments: [{ kind: "agent_attachment", attachment: upload }],
         providerSwitch: null,
+        ahead: [],
       },
     ]);
     expect(queue.alreadySendingCount()).toBe(0);

@@ -120,6 +120,8 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
 
 export interface ResolveHostStartupRouteInput extends ResolveStartupRouteBaseInput {
   route: HostStartupRouteTarget;
+  /** This route already showed its host, so a host that is gone now was removed on this device. */
+  hostWasKnown: boolean;
 }
 
 export type ResolveStartupRouteInput = ResolveIndexStartupRouteInput | ResolveHostStartupRouteInput;
@@ -127,6 +129,8 @@ export type ResolveStartupRouteInput = ResolveIndexStartupRouteInput | ResolveHo
 export type StartupRouteDecision =
   | { kind: "render" }
   | { kind: "splash" }
+  /** The link names a computer this device does not have; the page says so. */
+  | { kind: "unknownHost" }
   | { kind: "redirect"; href: Href };
 
 export type WorkspaceSelectionStatus = "unknown" | "exists" | "missing";
@@ -238,6 +242,7 @@ function resolveReadyHostStartupRoute(input: ResolveHostStartupRouteInput): Star
 
   const fallbackServerId = input.hosts[0]?.serverId ?? null;
   if (fallbackServerId) {
+    if (!input.hostWasKnown) return { kind: "unknownHost" };
     return { kind: "redirect", href: buildNewWorkspaceRoute({ serverId: fallbackServerId }) };
   }
 

@@ -1,17 +1,23 @@
-import { expect, it } from "vitest";
+import type { AgentTimelineSearchPayload } from "@getpaseo/client/internal/daemon-client";
+import { afterEach, expect, it, vi } from "vitest";
 import { hydrateStreamState, type StreamItem } from "@/types/stream";
 import { ChatFindModel, type ChatFindOperations } from "./model";
 
-function response(locations: Array<{ seq: number; role: "user" | "assistant"; count?: number }>) {
+type Locations = Array<{ seq: number; role: "user" | "assistant"; count?: number }>;
+
+function response(locations: Locations, nextCursor: number | null = null) {
   return {
     agentId: "agent",
     requestId: "request",
     epoch: "epoch",
     locations,
-    nextCursor: null,
+    nextCursor,
     error: null,
   };
 }
+const inReplies = (...seqs: number[]): Locations =>
+  seqs.map((seq) => ({ seq, role: "assistant", count: 1 }));
+
 function message(seq: number, text = "target"): StreamItem {
   return {
     id: `row-${seq}`,
@@ -22,7 +28,603 @@ function message(seq: number, text = "target"): StreamItem {
   };
 }
 
-it("loads an older location and searches a response merged across suppressed tasks once", async () => {
+let open: ChatFindModel | null = null;
+afterEach(() => {
+  open?.close();
+  open = null;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+/** A model on a host that finds nothing and shows every match it is asked for. */
+function createModel(operations: Partial<ChatFindOperations>): ChatFindModel {
+  open = new ChatFindModel({
+    anyAccent: () => true,
+    async search() {
+      return response([]);
+    },
+    async load() {
+      throw new Error("Already loaded");
+    },
+    async readAhead() {
+      throw new Error("Nothing to read");
+    },
+    async reveal() {
+      return { count: 1, occurrence: 0 };
+    },
+    clear() {},
+    ...operations,
+  });
+  return open;
+}
+/** Settled: the match is on screen and the host has answered. */
+async function searched(model: ChatFindModel) {
+  await expect.poll(() => model.getSnapshot()).toMatchObject({ phase: "ready", complete: true });
+}
+const never = new Promise<never>(() => {});
+
+it("shows the newest loaded match before the host answers, and steps between loaded ones", async () => {
+  const revealed: string[] = [];
+  const model = createModel({
+    search: () => never,
+    async reveal(id) {
+      revealed.push(id);
+      return { count: 1, occurrence: 0 };
+    },
+  });
+  model.updateHistory("epoch", [message(1), message(2, "none"), message(3)], null);
+  model.open();
+  model.setQuery("target");
+  expect(revealed).toEqual(["row-3"]);
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  expect(model.getSnapshot()).toMatchObject({ occurrence: 0, count: 2, complete: false });
+  model.next();
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", occurrence: 1 });
+  model.previous();
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-3", occurrence: 0 });
+});
+
+/** Rows 8 and 9 are loaded, row 8 is on screen, and the host has not answered. */
+async function atTheOldestLoaded(anyAccent = true) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const shown: string[] = [];
+  let answer!: (value: AgentTimelineSearchPayload) => void;
+  let refuse!: (error: Error) => void;
+  const model = createModel({
+    anyAccent: () => anyAccent,
+    search: ({ text }) =>
+      text
+        ? new Promise((resolve, reject) => {
+            answer = resolve;
+            refuse = reject;
+          })
+        : Promise.resolve(response([])),
+    async load() {
+      model.updateHistory(
+        "epoch",
+        [2, 5, 8, 9].map((seq) => message(seq)),
+        null,
+      );
+    },
+    async reveal(id) {
+      shown.push(id);
+      return { count: 1, occurrence: 0 };
+    },
+    clear: () => void shown.push("clear"),
+  });
+  model.updateHistory("epoch", [message(8), message(9)], null);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(300);
+  model.next();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(shown.at(-1)).toBe("row-8");
+  shown.length = 0;
+  return {
+    model,
+    shown,
+    async answer(page: AgentTimelineSearchPayload) {
+      answer(page);
+      await vi.advanceTimersByTimeAsync(0);
+    },
+    async refuse() {
+      refuse(new Error("Host disconnected"));
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  };
+}
+
+it.each([
+  ["new", true],
+  ["old", false],
+])(
+  "waits at the oldest loaded match for a %s host that is still reading",
+  async (_label, accent) => {
+    const { model, shown, answer } = await atTheOldestLoaded(accent);
+    model.next();
+    await vi.advanceTimersByTimeAsync(16_000);
+    expect(shown).toEqual([]);
+    expect(model.getSnapshot()).toMatchObject({ phase: "searching", selectedItemId: "row-8" });
+    // The oldest come first; a later page holds the one that is next.
+    await answer(response(inReplies(2), 2));
+    expect(shown).toEqual([]);
+    await answer(response(inReplies(5, 8, 9)));
+    expect(shown).toEqual(["clear", "row-5"]);
+    expect(model.getSnapshot()).toMatchObject({ phase: "ready", occurrence: 2, count: 4 });
+  },
+);
+
+it("waits at the newest match too, and then goes to the oldest", async () => {
+  const { model, shown, answer } = await atTheOldestLoaded();
+  model.previous();
+  await vi.advanceTimersByTimeAsync(0);
+  model.previous();
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "searching", selectedItemId: "row-9" });
+  await answer(response(inReplies(2, 8, 9)));
+  expect(shown).toEqual(["clear", "row-9", "clear", "row-2"]);
+});
+
+it("ends the wait when the host fails, and starts over among the loaded matches", async () => {
+  const { model, shown, refuse } = await atTheOldestLoaded();
+  model.next();
+  await refuse();
+  expect(shown).toEqual(["clear", "row-9"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", failure: "connection" });
+});
+
+it.each([
+  ["a press the other way", (model: ChatFindModel) => model.previous(), "row-9"],
+  ["a new query", (model: ChatFindModel) => model.setQuery("none"), null],
+  ["closing", (model: ChatFindModel) => model.close(), null],
+])("gives up the wait on %s", async (_label, change, selectedItemId) => {
+  const { model, shown, answer } = await atTheOldestLoaded();
+  model.next();
+  change(model);
+  await vi.advanceTimersByTimeAsync(0);
+  await answer(response(selectedItemId ? inReplies(2, 8, 9) : []));
+  expect(shown).not.toContain("row-2");
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId });
+});
+
+it.each([
+  ["the match on screen when they type on", "targe", "row-8"],
+  ["the first match of other words", "arget", "row-9"],
+])("leaves the reader on %s during the wait", async (_label, query, selectedItemId) => {
+  const { model, answer } = await atTheOldestLoaded();
+  model.next();
+  model.setQuery(query);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId });
+  await answer(response(inReplies(2, 5, 8, 9)));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId, count: 4 });
+});
+
+it("does not start over while loaded messages are still being counted", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  // Every message uses up a turn of the scan.
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const shown: string[] = [];
+  const model = createModel({
+    async search() {
+      throw new Error("Host disconnected");
+    },
+    async reveal(id) {
+      shown.push(id);
+      return { count: 1, occurrence: 0 };
+    },
+  });
+  model.updateHistory("epoch", [message(1), message(2, "none"), message(3)], null);
+  model.open();
+  model.setQuery("target");
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", failure: "connection", count: 1 });
+  model.next();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(shown).toEqual(["row-3", "row-1"]);
+});
+
+it("shows the match before the one a quick second press waits for", async () => {
+  const { model, shown, answer } = await atTheOldestLoaded();
+  model.previous();
+  await vi.advanceTimersByTimeAsync(0);
+  shown.length = 0;
+  model.next();
+  model.next();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(shown).toEqual(["clear", "row-8"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "searching", selectedItemId: "row-8" });
+  await answer(response(inReplies(2, 8, 9)));
+  expect(shown.at(-1)).toBe("row-2");
+});
+
+it("counts with the host's number until a loaded message is counted here", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  // Every message uses up a turn of the scan.
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const model = createModel({
+    async search() {
+      return response([{ seq: 1, role: "assistant", count: 4 }, ...inReplies(3)]);
+    },
+  });
+  model.updateHistory("epoch", [message(1), message(2, "none"), message(3)], null);
+  model.open();
+  model.setQuery("target");
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(model.getSnapshot()).toMatchObject({ count: 5, complete: false });
+  await vi.advanceTimersByTimeAsync(100);
+  expect(model.getSnapshot()).toMatchObject({ count: 2, complete: true });
+});
+
+it("fails when the page of a match never brings its message", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const model = createModel({
+    async search() {
+      return response(inReplies(1));
+    },
+    async load() {},
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(4900);
+  expect(model.getSnapshot().phase).toBe("loading");
+  await vi.advanceTimersByTimeAsync(200);
+  expect(model.getSnapshot()).toMatchObject({ phase: "error", failure: "reveal" });
+});
+
+it("asks an older host once for letters typed fast", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked: string[] = [];
+  const model = createModel({
+    anyAccent: () => false,
+    async search({ text }) {
+      asked.push(text);
+      return response([]);
+    },
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  for (const query of ["t", "ta", "tar"]) {
+    model.setQuery(query);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual(["tar"]);
+});
+
+it("keeps the match on screen when the host's list arrives, and only moves its position", async () => {
+  let answer!: (value: AgentTimelineSearchPayload) => void;
+  const model = createModel({
+    search: () => new Promise((resolve) => (answer = resolve)),
+    load: () => never,
+  });
+  model.updateHistory("epoch", [message(4)], null);
+  model.open();
+  model.setQuery("target");
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  answer(response(inReplies(1, 4, 9)));
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-4", occurrence: 1, count: 3 });
+});
+
+it("does not skip the first match when Next is pressed before it shows", async () => {
+  let show!: () => void;
+  const shown = new Promise<void>((resolve) => (show = resolve));
+  const model = createModel({
+    async reveal() {
+      await shown;
+      return { count: 1, occurrence: 0 };
+    },
+  });
+  model.updateHistory("epoch", [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  model.next();
+  show();
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", occurrence: 0 });
+});
+
+it("stays on a message that still matches while the reader types on, and leaves it otherwise", async () => {
+  const model = createModel({});
+  model.updateHistory("epoch", [message(1), message(2, "tag"), message(3)], null);
+  model.open();
+  model.setQuery("ta");
+  await searched(model);
+  model.previous();
+  await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-1");
+  await searched(model);
+  model.setQuery("tar");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", occurrence: 1, count: 2 });
+  model.setQuery("tag");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", occurrence: 0, count: 1 });
+});
+
+it("reads the page of the next older match ahead, and shows it only on the press", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const calls: string[] = [];
+  const model = createModel({
+    async search() {
+      return response(inReplies(1, 5));
+    },
+    async readAhead(_epoch, seq) {
+      calls.push(`read ${seq}`);
+      return async () => {
+        calls.push(`show ${seq}`);
+        model.updateHistory("epoch", [message(1), message(5)], null);
+      };
+    },
+  });
+  model.updateHistory("epoch", [message(5)], null);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(calls).toEqual(["read 1"]);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-5", count: 2 });
+  model.next();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual(["read 1", "show 1"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: "row-1" });
+});
+
+it.each([
+  ["a minute has passed", () => vi.advanceTimersByTimeAsync(60_000)],
+  ["a rewind arrived", (model: ChatFindModel) => model.updateHistory("epoch", [message(5)], 3)],
+  [
+    "find was closed",
+    async (model: ChatFindModel) => {
+      model.close();
+      model.open();
+      await vi.advanceTimersByTimeAsync(0);
+    },
+  ],
+])("loads the page anew when %s since it was read ahead", async (_label, change) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const calls: string[] = [];
+  const model = createModel({
+    async search() {
+      return response(inReplies(1, 5));
+    },
+    async readAhead(_epoch, seq) {
+      calls.push(`read ${seq}`);
+      return async () => void calls.push(`show ${seq}`);
+    },
+    async load(_epoch, seq) {
+      calls.push(`load ${seq}`);
+    },
+  });
+  model.updateHistory("epoch", [message(5)], null);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(1000);
+  await change(model);
+  model.next();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual(["read 1", "load 1"]);
+});
+
+it("keeps searching when a page of old history brings an old rewind", async () => {
+  const model = createModel({
+    async search() {
+      return response(inReplies(1, 9));
+    },
+    async load() {
+      model.updateHistory("epoch", [message(1), message(9)], 5);
+    },
+  });
+  model.updateHistory("epoch", [message(9)], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  model.next();
+  await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-1");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ count: 2, failure: null });
+});
+
+it("never holds the app for long, not even when a press needs a far match", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  // Reading a message costs time, as parsing one does.
+  const slow = (seq: number, text: string): StreamItem =>
+    Object.defineProperty(message(seq), "text", {
+      get() {
+        clock += 1;
+        return text;
+      },
+    });
+  let longest = 0;
+  const timed = async (work: () => unknown) => {
+    const start = clock;
+    await work();
+    longest = Math.max(longest, clock - start);
+  };
+  const revealed: string[] = [];
+  const model = createModel({
+    search: () => never,
+    async reveal(id) {
+      revealed.push(id);
+      // The one in the middle turns out not to show the words.
+      return { count: id === "row-100" ? 0 : 1, occurrence: 0 };
+    },
+  });
+  const items = Array.from({ length: 200 }, (_, index) =>
+    slow(index + 1, [1, 100, 200].includes(index + 1) ? "target" : "none"),
+  );
+  model.updateHistory("epoch", items, null);
+  model.open();
+  await timed(() => model.setQuery("target"));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(revealed).toEqual(["row-200"]);
+  await timed(() => model.next());
+  while (revealed.length < 3) await timed(() => vi.advanceTimersToNextTimerAsync());
+  expect(revealed).toEqual(["row-200", "row-100", "row-1"]);
+  expect(longest).toBeLessThan(20);
+});
+
+it("keeps the reader's place inside a message while they type on", async () => {
+  const model = createModel({
+    async reveal(_id, _terms, occurrence) {
+      return { count: 3, occurrence: occurrence < 0 ? 2 : occurrence };
+    },
+  });
+  model.updateHistory("epoch", [message(1, "target target target")], null);
+  model.open();
+  model.setQuery("targ");
+  await searched(model);
+  model.next();
+  await searched(model);
+  model.next();
+  await expect.poll(() => model.getSnapshot()).toMatchObject({ phase: "ready", occurrence: 2 });
+  model.setQuery("targe");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ occurrence: 2, count: 3 });
+});
+
+it("searches a cached chat offline when its epoch is not known", async () => {
+  const model = createModel({
+    async search() {
+      throw new Error("Host disconnected");
+    },
+  });
+  model.updateHistory(null, [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  await expect.poll(() => model.getSnapshot().failure).toBe("connection");
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", count: 2 });
+});
+
+it("tries a match the page does not show once, however much its message grows", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let reveals = 0;
+  let answer!: (value: AgentTimelineSearchPayload) => void;
+  const model = createModel({
+    search: ({ text }) =>
+      text ? new Promise((resolve) => (answer = resolve)) : Promise.resolve(response([])),
+    async reveal() {
+      reveals += 1;
+      return { count: 0, occurrence: 0 };
+    },
+  });
+  model.updateHistory("epoch", [message(1)], null);
+  model.open();
+  model.setQuery("target");
+  for (let chunk = 1; chunk <= 5; chunk += 1) {
+    await vi.advanceTimersByTimeAsync(400);
+    model.updateHistory("epoch", [message(1, `target${" more".repeat(chunk)}`)], null);
+  }
+  await vi.advanceTimersByTimeAsync(400);
+  expect(reveals).toBe(1);
+  expect(model.getSnapshot().phase).toBe("searching");
+  answer(response([]));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: null });
+});
+
+it("counts a long reply less often while it streams", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let clock = 0;
+  let reads = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => clock);
+  const model = createModel({});
+  const grow = (chunk: number) => {
+    const text = `target ${chunk}`;
+    const reply = Object.defineProperty(message(1), "text", {
+      get() {
+        clock += 20;
+        reads += 1;
+        return text;
+      },
+    });
+    model.updateHistory("epoch", [reply], null);
+  };
+  grow(0);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(300);
+  const once = reads;
+  for (let chunk = 1; chunk <= 40; chunk += 1) {
+    grow(chunk);
+    await vi.advanceTimersByTimeAsync(100);
+  }
+  // Four seconds of streaming would be thirteen counts, one every 300 ms.
+  expect(reads - once).toBeLessThanOrEqual(once * 4);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", count: 1 });
+});
+
+it("asks a fast host two questions at a time, and only the newest one after that", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked: string[] = [];
+  const answers: Array<(value: AgentTimelineSearchPayload) => void> = [];
+  const model = createModel({
+    search({ text }) {
+      asked.push(text);
+      return new Promise((resolve) => answers.push(resolve));
+    },
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  for (const query of ["t", "ta", "tar", "targ"]) model.setQuery(query);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked).toEqual(["", "t"]);
+  answers[0]!(response([]));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked).toEqual(["", "t", "targ"]);
+});
+
+it("asks an older host one question at a time, and only the newest one after that", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const asked: string[] = [];
+  const answers: Array<(value: AgentTimelineSearchPayload) => void> = [];
+  const model = createModel({
+    anyAccent: () => false,
+    search({ text }) {
+      asked.push(text);
+      return new Promise((resolve) => answers.push(resolve));
+    },
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  model.setQuery("t");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual(["t"]);
+  model.setQuery("ta");
+  await vi.advanceTimersByTimeAsync(1000);
+  model.setQuery("tar");
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(asked).toEqual(["t"]);
+  answers[0]!(response(inReplies(1)));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(asked).toEqual(["t", "tar"]);
+  answers[1]!(response([]));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(model.getSnapshot()).toMatchObject({ query: "tar", count: 0 });
+});
+
+it("leaves the reader in place when a message that matches arrives after nothing was found", async () => {
+  const model = createModel({});
+  model.updateHistory("epoch", [message(1, "none")], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  model.updateHistory("epoch", [message(1, "none"), message(2)], null);
+  await expect.poll(() => model.getSnapshot().count).toBe(1);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: null });
+  model.next();
+  await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-2");
+});
+
+it("searches a response merged across suppressed tasks once", async () => {
   const source = [
     { type: "assistant_message" as const, text: "first **target** " },
     {
@@ -46,79 +648,60 @@ it("loads an older location and searches a response merged across suppressed tas
   expect(history).toHaveLength(1);
   const loaded: number[] = [];
   const revealed: number[] = [];
-  const model = new ChatFindModel({
+  const model = createModel({
     async search() {
-      return response([
-        { seq: 1, role: "assistant" },
-        { seq: 3, role: "assistant" },
-      ]);
+      return response(inReplies(1, 3));
     },
     async load(_epoch, seq) {
       loaded.push(seq);
       model.updateHistory("epoch", history, null);
     },
-    async reveal(_id, _query, occurrence) {
+    async reveal(_id, _terms, occurrence) {
       revealed.push(occurrence);
       return { count: 2, occurrence: occurrence < 0 ? 1 : occurrence };
     },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    model.next();
-    await expect.poll(() => model.getSnapshot().occurrence).toBe(1);
-    model.next();
-    await expect.poll(() => revealed).toEqual([0, 1, 0]);
-    model.previous();
-    await expect.poll(() => model.getSnapshot().occurrence).toBe(1);
-    expect(loaded).toEqual([1]);
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ occurrence: 0, count: 2 });
+  model.next();
+  await expect.poll(() => model.getSnapshot().occurrence).toBe(1);
+  await searched(model);
+  model.next();
+  await searched(model);
+  expect(model.getSnapshot().occurrence).toBe(0);
+  expect(revealed).toEqual([-1, 0, -1]);
+  expect(loaded).toHaveLength(1);
 });
 
-it("skips a source-only candidate and highlights a displayed match", async () => {
+it("skips a match the message does not display", async () => {
   const revealed: string[] = [];
-  const model = new ChatFindModel({
+  const model = createModel({
     async search() {
-      return response([
-        { seq: 1, role: "assistant" },
-        { seq: 2, role: "assistant" },
-      ]);
-    },
-    async load() {
-      throw new Error("Already loaded");
+      return response(inReplies(1, 2));
     },
     async reveal(id) {
       revealed.push(id);
-      return { count: id === "row-1" ? 0 : 1, occurrence: 0 };
+      return { count: id === "row-2" ? 0 : 1, occurrence: 0 };
     },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-2");
-    expect(revealed).toEqual(["row-1", "row-2"]);
-    expect(model.getSnapshot().phase).toBe("ready");
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  expect(revealed).toEqual(["row-2", "row-1"]);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", occurrence: 0, count: 1 });
 });
 
 it("ignores replies after closing and does not navigate", async () => {
-  let finish!: (value: ReturnType<typeof response>) => void;
+  let finish!: (value: AgentTimelineSearchPayload) => void;
   const calls: string[] = [];
-  const model = new ChatFindModel({
-    search() {
-      calls.push("search");
-      return new Promise((resolve) => {
-        finish = resolve;
-      });
+  const model = createModel({
+    search({ text }) {
+      if (text) calls.push("search");
+      return new Promise((resolve) => (finish = resolve));
     },
     async load() {
       calls.push("load");
@@ -127,14 +710,12 @@ it("ignores replies after closing and does not navigate", async () => {
       calls.push("reveal");
       return { count: 1, occurrence: 0 };
     },
-    clear() {},
   });
-  model.updateHistory("epoch", [message(1)], null);
+  model.updateHistory("epoch", [], null);
   model.open();
   model.setQuery("target");
-  await expect.poll(() => calls).toEqual(["search"]);
   model.close();
-  finish(response([{ seq: 1, role: "assistant" }]));
+  finish(response(inReplies(1)));
   await Promise.resolve();
   expect(calls).toEqual(["search"]);
   expect(model.getSnapshot()).toMatchObject({ open: false, phase: "idle" });
@@ -142,316 +723,219 @@ it("ignores replies after closing and does not navigate", async () => {
 
 it("retains a failed search for retry and distinguishes failure from zero matches", async () => {
   let disconnected = true;
-  const operations: ChatFindOperations = {
+  const model = createModel({
     async search() {
       if (disconnected) throw new Error("Host disconnected");
       return response([]);
     },
-    async load() {},
-    async reveal() {
-      return { count: 0, occurrence: 0 };
+  });
+  model.updateHistory("epoch", [], null);
+  model.open();
+  model.setQuery("target");
+  await expect.poll(() => model.getSnapshot().phase).toBe("error");
+  expect(model.getSnapshot().failure).toBe("connection");
+  disconnected = false;
+  model.retry();
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ count: 0, failure: null });
+});
+
+it("keeps the loaded matches usable when the host cannot be asked, and says so", async () => {
+  const model = createModel({
+    async search() {
+      throw new Error("Host disconnected");
     },
-    clear() {},
-  };
-  const model = new ChatFindModel(operations);
-  try {
-    model.updateHistory("epoch", [], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("error");
-    expect(model.getSnapshot().failure).toBe("connection");
-    disconnected = false;
-    model.retry();
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    expect(model.getSnapshot()).toMatchObject({ count: 0, failure: null });
-  } finally {
-    model.close();
-  }
+  });
+  model.updateHistory("epoch", [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  await expect.poll(() => model.getSnapshot().failure).toBe("connection");
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  model.next();
+  await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-1");
+  expect(model.getSnapshot()).toMatchObject({ count: 2, complete: false, failure: "connection" });
 });
 
 // `load` is a host RPC like `search`, so its failure is a connection failure and the
 // widget must say so rather than blaming the reveal.
 it("reports a failed timeline load as a connection failure", async () => {
-  const model = new ChatFindModel({
+  const model = createModel({
     async search() {
-      return response([{ seq: 1, role: "assistant" }]);
+      return response(inReplies(1));
     },
     async load() {
       throw new Error("Host disconnected");
     },
-    async reveal() {
-      return { count: 1, occurrence: 0 };
-    },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("error");
-    expect(model.getSnapshot().failure).toBe("connection");
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [], null);
+  model.open();
+  model.setQuery("target");
+  await expect.poll(() => model.getSnapshot().phase).toBe("error");
+  expect(model.getSnapshot().failure).toBe("connection");
 });
 
 it("reports a search result that outlived its epoch as a changed history", async () => {
-  const model = new ChatFindModel({
-    async search() {
-      return response([{ seq: 1, role: "assistant" }]);
-    },
-    async load() {},
-    async reveal() {
-      return { count: 1, occurrence: 0 };
-    },
-    clear() {},
-  });
-  try {
-    model.updateHistory("epoch", [message(1)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    model.updateHistory("epoch-2", [message(1)], null);
-    expect(model.getSnapshot()).toMatchObject({ phase: "error", failure: "historyChanged" });
-  } finally {
-    model.close();
-  }
-});
-
-it("reports results that a rewind took messages from as a changed history", async () => {
-  const model = new ChatFindModel({
-    async search() {
-      return response([{ seq: 2, role: "assistant" }]);
-    },
-    async load() {},
-    async reveal() {
-      return { count: 1, occurrence: 0 };
-    },
-    clear() {},
-  });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", count: 1 });
-    // Another client rewinds the turn holding the match; the epoch stays.
-    model.updateHistory("epoch", [message(1)], 3);
-    expect(model.getSnapshot()).toMatchObject({
-      phase: "error",
-      failure: "historyChanged",
-      selectedItemId: null,
-    });
-  } finally {
-    model.close();
-  }
+  const model = createModel({});
+  model.updateHistory("epoch", [message(1)], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  model.updateHistory("epoch-2", [message(1)], null);
+  expect(model.getSnapshot()).toMatchObject({ phase: "error", failure: "historyChanged" });
 });
 
 it("stops a search still receiving pages when a rewind lands between them", async () => {
   let pages = 0;
   let releaseSecondPage!: () => void;
-  const secondPage = new Promise<void>((resolve) => {
-    releaseSecondPage = resolve;
-  });
-  const model = new ChatFindModel({
-    async search(_query, cursor) {
+  const secondPage = new Promise<void>((resolve) => (releaseSecondPage = resolve));
+  const model = createModel({
+    async search({ text }, cursor) {
+      if (!text) return response([]);
       pages += 1;
-      if (cursor === undefined)
-        return { ...response([{ seq: 2, role: "assistant" }]), nextCursor: 2 };
+      if (cursor === undefined) return response(inReplies(1), 1);
       await secondPage;
-      return response([{ seq: 1, role: "assistant" }]);
+      return response(inReplies(2));
     },
-    async load() {},
-    async reveal() {
-      return { count: 1, occurrence: 0 };
-    },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => pages).toBe(2);
-    model.updateHistory("epoch", [message(1)], 3);
-    releaseSecondPage();
-    await expect.poll(() => model.getSnapshot().failure).toBe("historyChanged");
-    expect(model.getSnapshot()).toMatchObject({ phase: "error", selectedItemId: null });
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  await expect.poll(() => pages).toBe(2);
+  model.updateHistory("epoch", [message(1)], 3);
+  releaseSecondPage();
+  await Promise.resolve();
+  expect(model.getSnapshot()).toMatchObject({
+    phase: "error",
+    failure: "historyChanged",
+    selectedItemId: null,
+  });
 });
 
 it.each([
+  ["the first match", null],
   ["Next", "next"],
   ["Previous", "previous"],
 ] as const)("reports a rewind after %s as a changed history", async (_label, step) => {
-  const model = new ChatFindModel({
+  const model = createModel({
     async search() {
-      return response([
-        { seq: 1, role: "assistant" },
-        { seq: 2, role: "assistant" },
-      ]);
+      return response(inReplies(1, 2));
     },
-    async load() {},
-    async reveal() {
-      return { count: 1, occurrence: 0 };
-    },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  model.updateHistory("epoch", [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  if (step) {
     model[step]();
-    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-2");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    model.updateHistory("epoch", [message(1)], 3);
-    expect(model.getSnapshot()).toMatchObject({
-      phase: "error",
-      failure: "historyChanged",
-      selectedItemId: null,
-    });
-  } finally {
-    model.close();
+    await searched(model);
   }
+  expect(model.getSnapshot().selectedItemId).toBe(step ? "row-1" : "row-2");
+  // Another client rewinds the turn holding a match; the epoch stays.
+  model.updateHistory("epoch", [message(1)], 3);
+  expect(model.getSnapshot()).toMatchObject({
+    phase: "error",
+    failure: "historyChanged",
+    selectedItemId: null,
+  });
 });
 
 it("stops a pending Next when a rewind lands before it reveals", async () => {
   let reveals = 0;
   let revealSecond!: () => void;
-  const secondReveal = new Promise<void>((resolve) => {
-    revealSecond = resolve;
-  });
-  const model = new ChatFindModel({
-    async search() {
-      return response([
-        { seq: 1, role: "assistant" },
-        { seq: 2, role: "assistant" },
-      ]);
-    },
-    async load() {},
+  const secondReveal = new Promise<void>((resolve) => (revealSecond = resolve));
+  const model = createModel({
     async reveal() {
       reveals += 1;
       if (reveals > 1) await secondReveal;
       return { count: 1, occurrence: 0 };
     },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    model.next();
-    await expect.poll(() => reveals).toBe(2);
-    model.updateHistory("epoch", [message(1)], 3);
-    revealSecond();
-    await expect.poll(() => model.getSnapshot().failure).toBe("historyChanged");
-    expect(model.getSnapshot()).toMatchObject({ phase: "error", selectedItemId: null });
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [message(1), message(2)], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  model.next();
+  expect(reveals).toBe(2);
+  model.updateHistory("epoch", [message(1)], 3);
+  revealSecond();
+  await Promise.resolve();
+  expect(model.getSnapshot()).toMatchObject({
+    phase: "error",
+    failure: "historyChanged",
+    selectedItemId: null,
+  });
 });
 
 it("can load a search location before the initial chat history has arrived", async () => {
-  const model = new ChatFindModel({
+  const model = createModel({
     async search() {
-      return response([{ seq: 1, role: "assistant" }]);
+      return response(inReplies(1));
     },
     async load() {
       model.updateHistory("epoch", [message(1)], null);
     },
-    async reveal() {
-      return { count: 1, occurrence: 0 };
-    },
-    clear() {},
   });
-  try {
-    model.updateHistory(null, [], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", count: 1, failure: null });
-  } finally {
-    model.close();
-  }
+  model.updateHistory(null, [], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", count: 1, failure: null });
 });
 
 // The scope of the search is the whole chat, so the position spans every located
-// message: the host's estimate until a message is on screen, the rendered count after.
+// message: an estimate until a message is on screen, the rendered count after.
 it("reports the position across the whole chat and corrects it with rendered counts", async () => {
-  const model = new ChatFindModel({
-    async search() {
-      return response([
-        { seq: 1, role: "assistant", count: 2 },
-        { seq: 2, role: "assistant", count: 3 },
-      ]);
-    },
-    async load() {},
-    async reveal(id, _query, occurrence) {
-      const count = id === "row-1" ? 2 : 1;
+  const model = createModel({
+    async reveal(id, _terms, occurrence) {
+      const count = id === "row-1" ? 1 : 2;
       return { count, occurrence: occurrence < 0 ? count - 1 : occurrence };
     },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", occurrence: 0, count: 5 });
-    model.next();
-    await expect.poll(() => model.getSnapshot().occurrence).toBe(1);
-    expect(model.getSnapshot().count).toBe(5);
-    model.next();
-    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-2");
-    expect(model.getSnapshot()).toMatchObject({ occurrence: 2, count: 3 });
-    model.previous();
-    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-1");
-    expect(model.getSnapshot()).toMatchObject({ occurrence: 1, count: 3 });
-  } finally {
-    model.close();
-  }
+  const items = [message(1, "target target target"), message(2, "target target")];
+  model.updateHistory("epoch", items, null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", occurrence: 0, count: 5 });
+  model.next();
+  await expect.poll(() => model.getSnapshot().occurrence).toBe(1);
+  await searched(model);
+  expect(model.getSnapshot().count).toBe(5);
+  model.next();
+  await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-1");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ occurrence: 2, count: 3 });
+  model.previous();
+  await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-2");
+  expect(model.getSnapshot()).toMatchObject({ occurrence: 1, count: 3 });
 });
 
 // COMPAT(timelineSearchCount): a host that reports no counts is worth one match per
-// located message until a reveal replaces the estimate with the rendered count.
+// located message until the message is loaded and counted here.
 it("counts one match per message from a host that reports no counts", async () => {
-  const model = new ChatFindModel({
+  const model = createModel({
     async search() {
       return response([
         { seq: 1, role: "assistant" },
         { seq: 2, role: "assistant" },
       ]);
     },
-    async load() {},
-    async reveal(id, _query, occurrence) {
-      const count = id === "row-1" ? 2 : 1;
-      return { count, occurrence: occurrence < 0 ? count - 1 : occurrence };
+    load: () => never,
+    async reveal(_id, _terms, occurrence) {
+      return { count: 2, occurrence: occurrence < 0 ? 1 : occurrence };
     },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(1), message(2)], null);
-    model.open();
-    model.setQuery("target");
-    await expect.poll(() => model.getSnapshot().phase).toBe("ready");
-    expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-1", occurrence: 0, count: 3 });
-    model.next();
-    await expect.poll(() => model.getSnapshot().occurrence).toBe(1);
-    model.next();
-    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-2");
-    expect(model.getSnapshot()).toMatchObject({ occurrence: 2, count: 3 });
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [message(2, "target target")], null);
+  model.open();
+  model.setQuery("target");
+  await searched(model);
+  expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", occurrence: 0, count: 3 });
 });
 
 it("lands on a known match without opening find, loading the message first", async () => {
   const loaded: number[] = [];
-  const revealed: Array<{ id: string; query: string }> = [];
-  const model = new ChatFindModel({
+  const revealed: Array<{ id: string; text: string }> = [];
+  const model = createModel({
     async search() {
       throw new Error("Landing never searches");
     },
@@ -459,22 +943,17 @@ it("lands on a known match without opening find, loading the message first", asy
       loaded.push(seq);
       model.updateHistory("epoch", [message(4), message(9)], null);
     },
-    async reveal(id, query) {
-      revealed.push({ id, query });
+    async reveal(id, { text }) {
+      revealed.push({ id, text });
       return { count: 1, occurrence: 0 };
     },
-    clear() {},
   });
-  try {
-    model.updateHistory("epoch", [message(9)], null);
-    model.land({ query: "Đặng", epoch: "epoch", seq: 4, role: "assistant" });
-    await expect.poll(() => model.getSnapshot().selectedItemId).toBe("row-4");
-    expect(loaded).toEqual([4]);
-    expect(revealed).toEqual([{ id: "row-4", query: "Đặng" }]);
-    expect(model.getSnapshot()).toMatchObject({ open: false, phase: "ready" });
-    model.close();
-    expect(model.getSnapshot().selectedItemId).toBeNull();
-  } finally {
-    model.close();
-  }
+  model.updateHistory("epoch", [message(9)], null);
+  model.land({ query: "Đặng", epoch: "epoch", seq: 4, role: "assistant" });
+  await expect.poll(() => model.getSnapshot().phase).toBe("ready");
+  expect(loaded).toEqual([4]);
+  expect(revealed).toEqual([{ id: "row-4", text: "Đặng" }]);
+  expect(model.getSnapshot()).toMatchObject({ open: false, selectedItemId: "row-4" });
+  model.close();
+  expect(model.getSnapshot().selectedItemId).toBeNull();
 });

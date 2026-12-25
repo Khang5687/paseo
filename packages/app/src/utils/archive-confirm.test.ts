@@ -5,7 +5,7 @@ describe("buildArchiveConfirmDialog", () => {
   it("names the agent and points at Archived", () => {
     expect(buildArchiveConfirmDialog({ subject: "agent", name: "  Fix login  " })).toEqual({
       title: "Archive “Fix login”?",
-      message: "You can restore it from Archived.",
+      message: "You can bring it back from Archived with Unarchive.",
       confirmLabel: "Archive",
       cancelLabel: "Cancel",
       destructive: true,

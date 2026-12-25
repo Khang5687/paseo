@@ -5,18 +5,19 @@ import { useFlagPerKey } from "@/hooks/use-flag-per-key";
 import { useKeyedState } from "@/hooks/use-keyed-state";
 
 /**
- * The chats whose draft is a queued message taken back with Edit. Kept outside the composer, like
+ * The chats whose draft is a queued message taken back with Edit, with the messages it stood
+ * behind in the queue. Kept outside the composer, like
  * the draft itself: crossing between phone and desktop width mounts the composer again.
  */
-const useQueuedMessageEdits = create<{ chats: ReadonlySet<string> }>(() => ({
-  chats: new Set(),
+const useQueuedMessageEdits = create<{ chats: ReadonlyMap<string, readonly string[]> }>(() => ({
+  chats: new Map(),
 }));
 
-function markQueuedMessageEdit(targetKey: string, editing: boolean): void {
+function markQueuedMessageEdit(targetKey: string, ahead: readonly string[] | null): void {
   useQueuedMessageEdits.setState((state) => {
-    if (state.chats.has(targetKey) === editing) return state;
-    const chats = new Set(state.chats);
-    if (editing) chats.add(targetKey);
+    if (ahead === null && !state.chats.has(targetKey)) return state;
+    const chats = new Map(state.chats);
+    if (ahead) chats.set(targetKey, ahead);
     else chats.delete(targetKey);
     return { chats };
   });
@@ -33,10 +34,11 @@ export function useChatChoices(targetKey: string) {
   // then turns itself off. Off by default and never remembered across restarts.
   const [sendOriginalImages, setSendOriginalImages] = useFlagPerKey(targetKey);
   // A queued message taken back with Edit goes back to the queue on Enter while the turn runs,
-  // whatever the send setting says: the user already chose to queue it.
-  const isEditingQueuedMessage = useQueuedMessageEdits((state) => state.chats.has(targetKey));
-  const setIsEditingQueuedMessage = useCallback(
-    (editing: boolean) => markQueuedMessageEdit(targetKey, editing),
+  // whatever the send setting says: the user already chose to queue it. Null when the draft is
+  // not such a message.
+  const editedMessageAhead = useQueuedMessageEdits((state) => state.chats.get(targetKey) ?? null);
+  const setEditedMessageAhead = useCallback(
+    (ahead: readonly string[] | null) => markQueuedMessageEdit(targetKey, ahead),
     [targetKey],
   );
   return {
@@ -44,7 +46,7 @@ export function useChatChoices(targetKey: string) {
     setEditingPhoto,
     sendOriginalImages,
     setSendOriginalImages,
-    isEditingQueuedMessage,
-    setIsEditingQueuedMessage,
+    editedMessageAhead,
+    setEditedMessageAhead,
   };
 }

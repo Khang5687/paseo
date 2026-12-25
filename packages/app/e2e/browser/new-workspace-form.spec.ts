@@ -3,13 +3,16 @@ import { gotoAppShell, openSettings } from "../support/helpers/app";
 import { runCommandCenterItem } from "../support/helpers/command-center";
 import {
   composerLocator,
+  dropFileOnComposer,
   enterComposerFullscreen,
   exitComposerFullscreen,
+  expectAttachmentPill,
   expectComposerText,
   resizeComposerViewport,
   typeInComposerAndClickBeforeRender,
 } from "../support/helpers/composer";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { holdFileUploadResponse } from "../support/helpers/file-upload-gate";
 import { addConnectedHostsAndReload } from "../support/helpers/hosts";
 import {
   type IsolatedHostDaemon,
@@ -399,6 +402,23 @@ test.describe("New workspace form", () => {
         await expectNewWorkspaceDraft(page, DRAFT);
       });
 
+      await test.step("the words wait under the project picked for them, over a reload too", async () => {
+        await openNewWorkspaceComposer(page, projectB);
+        await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
+        await expectNewWorkspaceDraft(page, DRAFT);
+        await selectNewWorkspaceProject(page, projectC);
+        await page.reload();
+        await expectNewWorkspaceProjectSelected(page, projectC.projectDisplayName);
+        await expectNewWorkspaceDraft(page, DRAFT);
+        // B's own button opens B's form again, although the form on screen was opened for B.
+        await openNewWorkspaceComposer(page, projectB);
+        await expectNewWorkspaceProjectSelected(page, projectB.projectDisplayName);
+        await expectNewWorkspaceDraft(page, "");
+        await openNewWorkspaceComposer(page, projectC);
+        await expectNewWorkspaceDraft(page, DRAFT);
+        await selectNewWorkspaceProject(page, projectA);
+      });
+
       await test.step("each project's own button keeps a separate draft", async () => {
         await openNewWorkspaceComposer(page, projectA);
         await expectNewWorkspaceProjectSelected(page, projectA.projectDisplayName);
@@ -491,6 +511,42 @@ test.describe("New workspace form", () => {
     } finally {
       await plainDirectory.cleanup();
       await projectC.cleanup();
+      await projectB.cleanup();
+      await projectA.cleanup();
+    }
+  });
+
+  test("rule: a file still uploading goes with the words to the project picked meanwhile", async ({
+    page,
+  }) => {
+    const upload = await holdFileUploadResponse(page);
+    const projectA = await seedWorkspace({ repoPrefix: "form-upload-a-" });
+    const projectB = await seedWorkspace({ repoPrefix: "form-upload-b-" });
+    try {
+      await gotoAppShell(page);
+      await waitForSidebarHydration(page);
+      await openNewWorkspaceComposer(page, projectA);
+      await fillNewWorkspaceDraft(page, DRAFT);
+      await dropFileOnComposer(page, {
+        name: "notes.txt",
+        mimeType: "text/plain",
+        buffer: Buffer.from("Read these first"),
+      });
+      await upload.waitUntilHeld();
+      await selectNewWorkspaceProject(page, projectB);
+      upload.release();
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+
+      await openNewWorkspaceComposer(page, projectA);
+      await expectNewWorkspaceDraft(page, "");
+      await expect(page.getByTestId("composer-file-attachment-pill")).toHaveCount(0);
+      await openNewWorkspaceComposer(page, projectB);
+      await expectNewWorkspaceDraft(
+        page,
+        new RegExp(`^${escapeRegex(DRAFT)}\\s*\\[File #1\\]\\s*$`),
+      );
+      await expectAttachmentPill(page, "composer-file-attachment-pill");
+    } finally {
       await projectB.cleanup();
       await projectA.cleanup();
     }

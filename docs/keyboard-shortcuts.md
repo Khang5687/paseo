@@ -100,6 +100,19 @@ Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl
 
 The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
 
+Find in the open chat (`paseo/agent.find`) is Cmd+F on Apple devices and Ctrl+F elsewhere, on a
+hardware keyboard too. It runs in the chat of the focused pane. A focused terminal, a browser pane
+and a file tab have their own Find on that key, so its binding leaves out the `terminal` and
+`browser` focus scopes and its handler is off while another tab of the main panes has the focus.
+Ctrl+F on a Mac or an iPad moves the text caret, so nothing binds it there.
+
+The tab docked in the Explorer sidebar counts as focused together with the main pane's. With a chat
+in both, the one that mounted first opens Find, wherever you clicked last. With a chat in one and a
+file in the other, the chat takes the key.
+
+The control board runs no shortcuts. In a browser and in the desktop app its chat listens for the
+default key itself (`useChatFindShortcutOutsideShell`), so a changed key does not apply there.
+
 Screenshot with plain background (Cmd+Shift+2) exists only in the Mac desktop app; see
 [Screenshots with a plain background](skins.md#screenshots-with-a-plain-background).
 

@@ -13,6 +13,8 @@ import { useTranslation } from "react-i18next";
 import { SafeAreaInsetsContext, type EdgeInsets } from "react-native-safe-area-context";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { EmbeddedComposer } from "@/agent-embed";
+import { useEmbedSurfaceActive } from "@/agent-embed/focus";
+import { useChatFindShortcutOutsideShell } from "@/agent-stream/chat-find/shortcut-outside-shell";
 import { PictureStage, useAndroidBack } from "@/components/picture-stage";
 import { KeyboardStillRegion } from "@/keyboard/shift";
 import { MarkUpHost } from "@/markup/host";
@@ -33,6 +35,7 @@ import { Key } from "./keycap";
 import { openFullChat } from "./open";
 import { Engraved } from "./parts";
 import { closeBoardChat } from "./place-store";
+import { boardText } from "./text-size";
 
 // The chat side (docs/control-board.md, "Chat beside the question"): the app's own conversation
 // and composer, with everything it opens (pictures, files, code changes) kept inside this half.
@@ -149,6 +152,8 @@ export function BoardConversation({
   timelineOnly?: boolean;
 }): ReactElement {
   const { serverId, workspaceId, agentId } = target;
+  // A file opened over the chat has its own find.
+  useChatFindShortcutOutsideShell(useEmbedSurfaceActive() && details.detail === null);
   return (
     <View style={styles.conversation}>
       <SafeAreaInsetsContext.Provider value={NO_INSETS}>
@@ -253,7 +258,7 @@ export function BoardChatSide({
           label={t("board.close")}
           accessibilityLabel={t("board.closeChat")}
           small
-          tone="dark"
+          tone="quiet"
           onPress={closeBoardChat}
           testID="board-chat-close"
         />
@@ -333,7 +338,7 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     color: BOARD.text,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
   },
   body: {

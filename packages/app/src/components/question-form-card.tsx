@@ -64,6 +64,8 @@ interface QuestionFormCardProps {
   client?: DaemonClient | null;
   /** Saves the box's picks for every device; absent where the host cannot keep them. */
   onDraftChange?: (draft: AgentPermissionDraft) => void;
+  /** The screen around the card scrolls it, so the card is as high as its words. */
+  isUncapped?: boolean;
 }
 
 const NO_FILES: readonly AgentPermissionDraftFile[] = [];
@@ -407,11 +409,14 @@ function QuestionText({ text }: { text: string }) {
 }
 
 /** The card's frame, capped to a share of the window so its buttons never leave the screen. */
-function useCardContainerStyle() {
+function useCardContainerStyle(isUncapped = false) {
   const { height: windowHeight } = useWindowDimensions();
   return useMemo(
-    () => [styles.container, { maxHeight: windowHeight * CARD_MAX_HEIGHT_FRACTION }],
-    [windowHeight],
+    () => [
+      styles.container,
+      isUncapped ? null : { maxHeight: windowHeight * CARD_MAX_HEIGHT_FRACTION },
+    ],
+    [isUncapped, windowHeight],
   );
 }
 
@@ -426,10 +431,11 @@ function OneTapQuestionCard({
   onRespond,
   isResponding,
   responseError,
+  isUncapped,
 }: QuestionCardBodyProps) {
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
-  const containerStyle = useCardContainerStyle();
+  const containerStyle = useCardContainerStyle(isUncapped);
   const [respondingOption, setRespondingOption] = useState<number | null>(null);
   const [isDismissing, setIsDismissing] = useState(false);
   const [question] = questions;
@@ -548,11 +554,12 @@ function QuestionForm({
   responseError,
   client,
   onDraftChange,
+  isUncapped,
 }: QuestionCardBodyProps) {
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const isMobile = useIsCompactFormFactor();
-  const containerStyle = useCardContainerStyle();
+  const containerStyle = useCardContainerStyle(isUncapped);
 
   // Picks start from the host's draft, so a box half filled on another device opens the same.
   const [initial] = useState(() => questionFormFromDraft(permission.request.draftAnswers));

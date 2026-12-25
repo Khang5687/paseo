@@ -41,6 +41,7 @@ export const PROTECTED_ROOT_SCREENS = [
 ] as const;
 
 export const UNPROTECTED_ROOT_SCREENS = [
+  "+not-found",
   "h/[serverId]",
   "plugins/hosts/[serverId]/[pluginId]/index",
   "plugins/hosts/[serverId]/[pluginId]/[screenId]",

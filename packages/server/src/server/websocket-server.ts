@@ -302,7 +302,6 @@ import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
   MistralVoiceCleanup,
-  MISTRAL_API_KEY_ENV,
 } from "./session/voice/voice-cleanup.js";
 import { buildSttKeyterms } from "./speech/providers/cloud/keyterms.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
@@ -1511,7 +1510,7 @@ export class VoiceAssistantWebSocketServer {
           model: DEFAULT_VOICE_CLEANUP_MODEL,
           timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
         },
-      apiKey: () => process.env[MISTRAL_API_KEY_ENV],
+      apiKey: () => daemonConfigStore.voiceCleanupApiKey(),
       // The words speech-to-text is told to expect are the names cleanup must spell right.
       keyterms: () => {
         const stt = daemonConfigStore.get().features?.voiceMode.stt;
@@ -2309,6 +2308,8 @@ export class VoiceAssistantWebSocketServer {
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
     transport.background =
       transport.enabled && hello.capabilities?.[CLIENT_CAPS.backgroundOutput] === true;
+    transport.reportsProgress =
+      transport.enabled && hello.capabilities?.[CLIENT_CAPS.messageProgress] === true;
     // COMPAT(frameCodecs): added in v0.20.0; older clients omit frame_codecs and stay uncompressed.
     const clientCodecs = hello.capabilities?.[CLIENT_CAPS.frameCodecs];
     transport.codec = Array.isArray(clientCodecs)
@@ -2348,6 +2349,8 @@ export class VoiceAssistantWebSocketServer {
           if (!sendBoundedPhysicalFrame(params)) throw new Error("Source is closed");
           return undefined;
         },
+        // A big message arrives in pieces for minutes on a slow link before there is one to handle.
+        onActivity: () => this.applicationSocketLease.renew(ws),
         deliver: (frame) =>
           this.handleRawMessage(ws, typeof frame === "string" ? frame : Buffer.from(frame)),
       });
@@ -4281,6 +4284,9 @@ export class VoiceAssistantWebSocketServer {
         idleRuntimeCleanupSetting: true,
         // COMPAT(messageSearch): added in v0.21.2, remove gate after 2027-06-11.
         ...(this.messageSearch ? { messageSearch: true, messageSearchCopies: true } : {}),
+        // COMPAT(timelineSearchAnyAccent): fork. Off without the message index: the app reads it
+        // as "answers at once" and asks for every letter typed.
+        ...(this.messageSearch ? { timelineSearchAnyAccent: true } : {}),
         // COMPAT(saveBeforeArchive): fork, archive asks "save it first?" for chats with open work.
         ...(this.saveBeforeArchive ? { saveBeforeArchive: true } : {}),
         resumeOnStartupSetting: true,
@@ -4431,6 +4437,8 @@ export class VoiceAssistantWebSocketServer {
         agentMessageQueue: true,
         // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
         agentQueueControls: true,
+        // COMPAT(workspaceTitleFollowsChat): added in v0.23.0, remove gate after 2027-06-25.
+        workspaceTitleFollowsChat: true,
         // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
         stableProjectIdentity: true,
         // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
@@ -5596,8 +5604,6 @@ export class VoiceAssistantWebSocketServer {
     ) {
       return;
     }
-
-    this.applicationSocketLease.renew(ws);
 
     const activeConnection = this.sessions.get(ws);
     const pendingConnection = this.pendingConnections.get(ws);

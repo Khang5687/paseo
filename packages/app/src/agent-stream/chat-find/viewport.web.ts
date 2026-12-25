@@ -22,7 +22,7 @@ export function createFindViewport({
       CSS.highlights.delete(highlightName);
     },
     // The source message owns navigation; the rendered occurrence owns its position.
-    reveal(messageId, query, occurrence, signal) {
+    reveal(messageId, terms, occurrence, signal) {
       return new Promise((resolve, reject) => {
         let frame = 0;
         let started = false;
@@ -64,7 +64,7 @@ export function createFindViewport({
             frame = requestAnimationFrame(poll);
             return;
           }
-          const ranges = findMessageMatches(getRoot(), messageId, query);
+          const ranges = findMessageMatches(getRoot(), messageId, terms.text, terms);
           const index =
             occurrence < 0 ? ranges.length - 1 : Math.min(occurrence, ranges.length - 1);
           const range = ranges[index];
@@ -84,7 +84,9 @@ export function createFindViewport({
           current.viewportRef.current?.scrollToMessage?.(messageId, {
             signal,
             targetTop() {
-              const selected = row ? findRenderedMatches(row, query)[indexInRow] : undefined;
+              const selected = row
+                ? findRenderedMatches(row, terms.text, terms)[indexInRow]
+                : undefined;
               if (!selected) return null;
               CSS.highlights.set(highlightName, new Highlight(selected));
               const widget = getRoot()?.querySelector<HTMLElement>(

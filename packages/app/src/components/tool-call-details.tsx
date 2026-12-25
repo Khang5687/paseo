@@ -66,6 +66,8 @@ interface ToolCallDetailsContentProps {
   maxHeight?: number;
   fillAvailableHeight?: boolean;
   showLoadingSkeleton?: boolean;
+  /** Draws nothing, not "No additional details", when there is nothing to show. */
+  hideWhenEmpty?: boolean;
 }
 
 interface DetailStyles {
@@ -576,6 +578,7 @@ export function ToolCallDetailsContent({
   borderless = false,
   fillAvailableHeight = false,
   showLoadingSkeleton = false,
+  hideWhenEmpty = false,
 }: ToolCallDetailsContentProps) {
   const { t } = useTranslation();
   const resolvedMaxHeight = fillAvailableHeight ? undefined : (maxHeight ?? 300);
@@ -592,6 +595,7 @@ export function ToolCallDetailsContent({
     if (showLoadingSkeleton) {
       return <LoadingSkeleton containerStyle={ds.loadingContainerStyle} />;
     }
+    if (hideWhenEmpty) return null;
     return <Text style={styles.emptyStateText}>{t("toolCallDetails.empty")}</Text>;
   }
 

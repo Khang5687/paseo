@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { describe, expect, it } from "vitest";
 import pino from "pino";
 import {
@@ -244,6 +246,66 @@ function createGitSnapshot(
     forge: { featuresEnabled: false, pullRequest: null, error: null },
   };
 }
+
+test("rule: Refresh shows my files as they are now, also while an older look at them still runs", async () => {
+  const step = constantFrom("a file changes", "Git is read", "the read ends", "I press Refresh");
+  await assertProperty(
+    asyncProperty(array(step, { minLength: 1, maxLength: 12 }), async (steps) => {
+      let files = 0;
+      let shown = 0;
+      let running: { ended: Promise<void>; end: () => void } | null = null;
+      // The Git service reads a folder once at a time, and a read shows what it saw at its start.
+      const read = (): Promise<void> => {
+        const seen = files;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const ended = promise.then(() => {
+          shown = seen;
+          running = null;
+          return undefined;
+        });
+        running = { ended, end: resolve };
+        return ended;
+      };
+      const { checkout } = makeCheckoutSession({
+        git: {
+          getSnapshot: async (cwd, options) => {
+            if (running && options?.afterInFlight) await running.ended;
+            await (running?.ended ?? read());
+            return createNoGitWorkspaceRuntimeSnapshot(cwd);
+          },
+        },
+      });
+      const refreshes: Array<Promise<{ pressedAt: number; showed: number }>> = [];
+      const refresh = async () => {
+        const pressedAt = files;
+        await checkout.handleRefreshRequest({
+          type: "checkout.refresh.request",
+          cwd: "/repo",
+          requestId: "refresh",
+        });
+        return { pressedAt, showed: shown };
+      };
+      const act = {
+        "a file changes": () => (files += 1),
+        "Git is read": () => running ?? read(),
+        "the read ends": () => running?.end(),
+        "I press Refresh": () => refreshes.push(refresh()),
+      };
+      for (const name of steps) {
+        act[name]();
+        await waitForImmediate();
+      }
+      // At most the read that runs now and the one a refresh waits for are left.
+      for (let left = 0; left < 3; left += 1) {
+        running?.end();
+        await waitForImmediate();
+      }
+      for (const { pressedAt, showed } of await Promise.all(refreshes)) {
+        expect(showed).toBeGreaterThanOrEqual(pressedAt);
+      }
+    }),
+  );
+});
 
 describe("CheckoutSession", () => {
   describe("status", () => {

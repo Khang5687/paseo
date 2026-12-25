@@ -3,7 +3,7 @@ import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { saveQuestionAnswer } from "@/questions/answer-store";
 import { listBoardQuestions } from "./model";
-import type { BoardReply } from "./place-store";
+import type { BoardReply } from "./reply-store";
 
 // The review behind SEND's count (docs/control-board.md): everything the next SEND sends, by chat,
 // so the owner reads each answer once more before it goes.
@@ -23,7 +23,8 @@ export interface ReviewGroup {
   projectName: string | null;
   title: string;
   answers: ReviewAnswer[];
-  reply: BoardReply | null;
+  /** One per agent he wrote to: after /clear a chat can have two. */
+  replies: BoardReply[];
 }
 
 /**
@@ -35,7 +36,11 @@ export function listReviewGroups(
   answerFor: AnswerFor,
   replies: readonly BoardReply[],
 ): ReviewGroup[] {
-  const replyByKey = new Map(replies.map((reply) => [reply.key, reply]));
+  const repliesByChat = new Map<string, BoardReply[]>();
+  for (const reply of replies) {
+    const chatKey = `${reply.serverId}:${reply.workspaceId}`;
+    repliesByChat.set(chatKey, [...(repliesByChat.get(chatKey) ?? []), reply]);
+  }
   const groups: ReviewGroup[] = [];
   for (const chat of chats) {
     const answers = listBoardQuestions(chat).flatMap((entry): ReviewAnswer[] => {
@@ -43,9 +48,9 @@ export function listReviewGroups(
       if (!answer || !isQuestionAnswered(answer)) return [];
       return [{ key: entry.key, agentId: entry.agentId, question: entry.question, answer }];
     });
-    const reply = replyByKey.get(chat.key) ?? null;
-    replyByKey.delete(chat.key);
-    if (answers.length === 0 && !reply) continue;
+    const chatReplies = repliesByChat.get(chat.key) ?? [];
+    repliesByChat.delete(chat.key);
+    if (answers.length === 0 && chatReplies.length === 0) continue;
     groups.push({
       key: chat.key,
       serverId: chat.serverId,
@@ -53,18 +58,19 @@ export function listReviewGroups(
       projectName: chat.projectName,
       title: chat.title,
       answers,
-      reply,
+      replies: chatReplies,
     });
   }
-  for (const reply of replyByKey.values()) {
+  for (const [key, chatReplies] of repliesByChat) {
+    const { serverId, workspaceId, projectName, title } = chatReplies[0]!;
     groups.push({
-      key: reply.key,
-      serverId: reply.serverId,
-      workspaceId: reply.workspaceId,
-      projectName: reply.projectName,
-      title: reply.title,
+      key,
+      serverId,
+      workspaceId,
+      projectName,
+      title,
       answers: [],
-      reply,
+      replies: chatReplies,
     });
   }
   return groups;

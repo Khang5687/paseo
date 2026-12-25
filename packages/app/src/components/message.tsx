@@ -117,7 +117,7 @@ import {
   type TextStyle,
 } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import { capAssistantMessageForRender, getUtf8ByteLength } from "./assistant-message-render-limit";
+import { capAssistantMessageForRender } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
 import { PlanCard } from "./plan-card";
 import { ToolCallDetailsContent } from "./tool-call-details";
@@ -465,7 +465,7 @@ function InlineImageRef({
 
 function renderFindMarks(text: string, mark: ChatFindMark | null, keyAt: number): ReactNode {
   if (!mark) return text;
-  const ranges = findTextMarks(text, mark.text);
+  const ranges = findTextMarks(text, mark.text, mark);
   if (ranges.length === 0) return text;
   const parts: ReactNode[] = [];
   let at = 0;
@@ -1258,10 +1258,6 @@ export const AssistantMessage = memo(function AssistantMessage({
   );
   const revealedText = useRevealedText(renderedMessage.text, phase);
   const revealedMessage = renderFullContent ? renderedMessage.text : revealedText;
-  const fullMessageByteLength = useMemo(
-    () => (renderedMessage.capped && phase === "complete" ? getUtf8ByteLength(message) : null),
-    [message, phase, renderedMessage.capped],
-  );
 
   const assistantContainerStyle = useMemo(
     () => [
@@ -1381,12 +1377,12 @@ export const AssistantMessage = memo(function AssistantMessage({
       ) : (
         renderMarkdown(revealedMessage)
       )}
-      {fullMessageByteLength !== null ? (
+      {renderedMessage.capped && phase === "complete" ? (
         <Text
           testID="assistant-message-capped-notice"
           style={assistantMessageStylesheet.cappedNotice}
         >
-          {t("agentStream.messageCapped", { bytes: fullMessageByteLength })}
+          {t("agentStream.messageCapped")}
         </Text>
       ) : null}
     </View>
