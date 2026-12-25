@@ -32,6 +32,8 @@ const LandedMessage = createContext<Landed>(NOTHING_LANDED);
 const BAR_HEIGHT = 60;
 /** Between a message and the bar under it. */
 const BAR_GAP = 8;
+/** How far the cover reaches behind the message box, or a line of letters shows on its edge. */
+const COVER_OVERLAP = 2;
 
 /**
  * Native text has no ranges, so each matched message is one stop: find loads and scrolls to it,
@@ -86,7 +88,10 @@ export function ChatFind({
   const barStyle = useMemo(() => [styles.bar, { bottom: bottomInset }], [bottomInset]);
   // The chat fades out over the gap above the bar and stays covered down to the message box.
   const coverHeight = bottomInset + barHeight + BAR_GAP;
-  const coverStyle = useMemo(() => [styles.cover, { height: coverHeight }], [coverHeight]);
+  const coverStyle = useMemo(
+    () => [styles.cover, { height: coverHeight + COVER_OVERLAP }],
+    [coverHeight],
+  );
   const opacity = useLandedMark({ model, state, serverId, agentId, active });
   const messageId = state.selectedItemId;
   const { query, anyAccent } = state;
@@ -105,7 +110,7 @@ export function ChatFind({
       {state.open ? (
         <EdgeFade
           edge="bottom"
-          solidFraction={1 - BAR_GAP / coverHeight}
+          solidFraction={1 - BAR_GAP / (coverHeight + COVER_OVERLAP)}
           backdrop="surface0"
           style={coverStyle}
           testID="chat-find-cover"
@@ -144,7 +149,7 @@ export function useChatFindSearch(): ((query: string) => void) | null {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  cover: { position: "absolute", right: 0, bottom: 0, left: 0, zIndex: 10 },
+  cover: { position: "absolute", right: 0, bottom: -COVER_OVERLAP, left: 0, zIndex: 10 },
   bar: {
     position: "absolute",
     right: theme.spacing[3],
