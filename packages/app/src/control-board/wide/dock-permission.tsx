@@ -88,7 +88,11 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
           <PlanCard title={answer.title} text={answer.planMarkdown} disableOuterSpacing />
         ) : (
           <View style={styles.detail}>
-            <ToolCallDetailsContent detail={answer.detail} maxHeight={DETAIL_HEIGHT} />
+            <ToolCallDetailsContent
+              detail={answer.detail}
+              maxHeight={DETAIL_HEIGHT}
+              hideWhenEmpty
+            />
           </View>
         )}
       </ScopedTheme>
