@@ -15,6 +15,11 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
+import com.facebook.react.ReactInstanceEventListener
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import com.facebook.react.jstasks.HeadlessJsTaskContext
 import com.facebook.react.ReactPackage
 import com.facebook.react.common.annotations.UnstableReactNativeAPI
 import com.facebook.react.interfaces.fabric.ReactSurface
@@ -61,6 +66,15 @@ class LabWake : BroadcastReceiver() {
     val app = context.applicationContext
     val host = (app as ReactApplication).reactHost as LabHost
     Log.i("SPEEDWAKE", "mode $mode")
+    // Timers stand still without a window, except while a task runs. A push that has work to do starts one too.
+    host.addReactInstanceEventListener(object : ReactInstanceEventListener {
+      override fun onReactContextInitialized(context: ReactContext) {
+        Handler(Looper.getMainLooper()).post {
+          HeadlessJsTaskContext.getInstance(context)
+            .startTask(HeadlessJsTaskConfig("LabWake", Arguments.createMap(), 60_000, true))
+        }
+      }
+    })
     if (mode == "load") host.start()
     if (mode == "build") host.build(app)
     val pending = goAsync()
