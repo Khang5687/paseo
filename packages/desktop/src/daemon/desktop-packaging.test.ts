@@ -13,10 +13,52 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  option,
+  property,
+  stringMatching,
+  tuple,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 
 const packageRoot = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const requireFromTest = createRequire(import.meta.url);
+
+it("rule: a Mac app signed without an Apple team passes the signing check, and one with a team still needs Hardened Runtime", () => {
+  const smoke = requireFromTest(join(packageRoot, "e2e", "packaged-app-smoke.js")) as {
+    assertDarwinSigningAndLibraryValidation: (appPath: string, deps: object) => void;
+  };
+  const team = option(stringMatching(/^[A-Z0-9]{10}$/));
+  // How codesign writes the flags of a signature without Hardened Runtime.
+  const flags = constantFrom("0x0(none)", "0x2(adhoc)", "0x20002(adhoc,linker-signed)");
+  const kind = tuple(flags, constantFrom("stdout", "stderr"), integer({ min: 1, max: 9_999 }));
+  assertProperty(
+    property(team, kind, constantFrom("arm64", "x64"), (teamId, [flag, stream, size], arch) => {
+      const written = [
+        `CodeDirectory v=20500 size=${size} flags=${flag} hashes=${size}+7`,
+        "Signature=adhoc",
+        `TeamIdentifier=${teamId ?? "not set"}`,
+        "",
+      ].join("\n");
+      let said = "passed";
+      try {
+        smoke.assertDarwinSigningAndLibraryValidation("/Applications/Paseo.app", {
+          platform: "darwin",
+          arch,
+          log: () => {},
+          spawnSync: () => ({ status: 0, stdout: "", stderr: "", [stream]: written }),
+        });
+      } catch (error) {
+        said = error instanceof Error ? error.message : String(error);
+      }
+      if (teamId === null) expect(said).toBe("passed");
+      else expect(said).toContain("Expected Hardened Runtime flag on Paseo.app");
+    }),
+  );
+});
 
 function parseBooleanEntitlementKeys(plistPath: string): string[] {
   const xml = readFileSync(plistPath, "utf8");

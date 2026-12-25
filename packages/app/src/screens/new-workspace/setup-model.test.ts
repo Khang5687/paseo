@@ -1,10 +1,24 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  option,
+  property,
+  record,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { CheckoutWorktree } from "@getpaseo/protocol/messages";
+import {
+  DEFAULT_FORM_PREFERENCES,
+  type FormPreferences,
+} from "@/create-agent-preferences/preferences";
 import type { PickerItem } from "../new-workspace-picker-item";
 import {
   BranchInWorktreeError,
   createNewWorkspaceSetup,
+  rememberedIsolation,
   setupTargetOf,
+  withRememberedIsolation,
   type NewWorkspaceSetup,
   type SetupEffects,
   type SetupInputs,
@@ -65,6 +79,65 @@ function recordingEffects() {
   };
   return { effects, chosen, isolations };
 }
+
+type Isolation = "local" | "worktree";
+interface Visit {
+  project: string;
+  picks: Isolation | null;
+}
+
+/** Shows each project in turn on one New chat page; returns what Isolation said on arrival. */
+function isolationsOnArrival(visits: readonly Visit[]): Isolation[] {
+  const targetOf = ({ project }: Visit): SetupInputs => ({
+    ...READY,
+    placement: { kind: "project", id: project, name: project },
+  });
+  let preferences: FormPreferences = DEFAULT_FORM_PREFERENCES;
+  const setup = createNewWorkspaceSetup(targetOf(visits[0]!), {
+    persistIsolation: (isolation, target) => {
+      preferences = withRememberedIsolation(preferences, target, isolation);
+    },
+    syncBaseAttachment: () => {},
+  });
+  return visits.map((visit) => {
+    const target = targetOf(visit);
+    setup.syncInputs(target);
+    const shown = setup.getSnapshot().manualIsolation ?? rememberedIsolation(preferences, target);
+    if (visit.picks) setup.chooseIsolation(visit.picks);
+    return shown;
+  });
+}
+
+const visits = array(
+  record({
+    project: constantFrom("shop", "site", "notes"),
+    picks: option(constantFrom<Isolation>("local", "worktree")),
+  }),
+  { minLength: 1, maxLength: 8 },
+);
+
+it("rule: New worktree picked for one project never turns on in another", () => {
+  assertProperty(
+    property(visits, (steps) => {
+      const lastPicks = new Map<string, Isolation>();
+      const expected: Isolation[] = [];
+      for (const { project, picks } of steps) {
+        expected.push(lastPicks.get(project) ?? "local");
+        if (picks) lastPicks.set(project, picks);
+      }
+      expect(isolationsOnArrival(steps)).toEqual(expected);
+    }),
+  );
+});
+
+it("starts notes on Project directory after shop got a worktree, and remembers shop's", () => {
+  const visit = (project: string, picks: Isolation | null = null): Visit => ({ project, picks });
+  expect(isolationsOnArrival([visit("shop", "worktree"), visit("notes"), visit("shop")])).toEqual([
+    "local",
+    "local",
+    "worktree",
+  ]);
+});
 
 describe("New workspace setup commands", () => {
   it("accepts commands from the first moment, before the screen has committed", async () => {

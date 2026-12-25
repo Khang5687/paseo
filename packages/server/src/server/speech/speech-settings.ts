@@ -39,6 +39,11 @@ const DEFAULT_WAKE_WORD_THRESHOLD = 0.3;
 
 type PersistedVoiceMode = NonNullable<NonNullable<PersistedConfig["features"]>["voiceMode"]>;
 
+/** The key word cleanup sends; the app is told there is one only when this finds it. */
+function voiceCleanupApiKey(env: NodeJS.ProcessEnv): string | undefined {
+  return firstString(env[MISTRAL_API_KEY_ENV]);
+}
+
 /** "Clean up my words", stored or its default; on unless turned off. */
 function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS.ProcessEnv) {
   const cleanup = voiceMode?.cleanup;
@@ -47,7 +52,7 @@ function readVoiceCleanup(voiceMode: PersistedVoiceMode | undefined, env: NodeJS
     provider: cleanup?.provider ?? "mistral",
     model: cleanup?.model ?? DEFAULT_VOICE_CLEANUP_MODEL,
     timeoutMs: cleanup?.timeoutMs ?? DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
-    hasApiKey: Boolean(firstString(env[MISTRAL_API_KEY_ENV])),
+    hasApiKey: voiceCleanupApiKey(env) !== undefined,
   };
 }
 
@@ -84,6 +89,7 @@ interface SpeechRead {
 export interface SpeechSettingsOwner {
   read(persisted: PersistedConfig): SpeechRead;
   apply(persisted: PersistedConfig): void;
+  cleanupApiKey(): string | undefined;
 }
 
 export function createSpeechSettingsOwner(params: {
@@ -98,6 +104,7 @@ export function createSpeechSettingsOwner(params: {
       const resolved = resolveSpeechConfig({ paseoHome, env, persisted });
       speechService.reconfigure({ openaiConfig: resolved.openai, speechConfig: resolved.speech });
     },
+    cleanupApiKey: () => voiceCleanupApiKey(env),
   };
 }
 

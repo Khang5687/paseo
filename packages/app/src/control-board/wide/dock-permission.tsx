@@ -1,6 +1,6 @@
 import { useCallback, useMemo, type ReactElement } from "react";
 import { Text, View } from "react-native";
-import { ScopedTheme, StyleSheet } from "react-native-unistyles";
+import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
@@ -31,7 +31,8 @@ export function PermissionDock(props: PermissionDockProps): ReactElement {
 }
 
 /**
- * A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view.
+ * A box of questions has its own fields and keys: the chat's own card, which keeps its keys in view,
+ * in the app's own theme, since its fields redraw alone and would lose a dark one.
  * With the keyboard up there is no room for that: the dock scrolls the whole card to the box he
  * types in.
  */
@@ -41,9 +42,7 @@ function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactEl
   return (
     <DockAsk keys={null}>
       <CardWithBoxes>
-        <ScopedTheme name="dark">
-          <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
-        </ScopedTheme>
+        <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
       </CardWithBoxes>
     </DockAsk>
   );
@@ -82,20 +81,19 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
           {t("board.wide.okNotSent")}
         </Text>
       ) : null}
-      {/* On web the dark theme reaches only what renders with its parent, so it is right here. */}
-      <ScopedTheme name="dark">
-        {answer.planMarkdown ? (
-          <PlanCard title={answer.title} text={answer.planMarkdown} disableOuterSpacing />
-        ) : (
-          <View style={styles.detail}>
-            <ToolCallDetailsContent
-              detail={answer.detail}
-              maxHeight={DETAIL_HEIGHT}
-              hideWhenEmpty
-            />
-          </View>
-        )}
-      </ScopedTheme>
+      {/* In the app's own theme, as in the chat: a dark one is lost where a part redraws alone. */}
+      {answer.planMarkdown ? (
+        <PlanCard
+          title={answer.title}
+          text={answer.planMarkdown}
+          disableOuterSpacing
+          testID="permission-plan-card"
+        />
+      ) : (
+        <View style={styles.detail}>
+          <ToolCallDetailsContent detail={answer.detail} maxHeight={DETAIL_HEIGHT} hideWhenEmpty />
+        </View>
+      )}
       {choices.map(draw)}
     </DockAsk>
   );
@@ -153,7 +151,7 @@ const styles = StyleSheet.create((theme) => ({
   detail: {
     overflow: "hidden",
     borderRadius: 10,
-    backgroundColor: BOARD.window,
+    backgroundColor: theme.colors.surface1,
   },
   failed: {
     color: BOARD.red,

@@ -501,6 +501,23 @@ test("a new script with its types beside it is read by those types", (t) => {
   assert.equal(ok, true, output);
 });
 
+test("a new script is found beside a new source of the same name that imports it", (t) => {
+  const { root, write, check } = createRepo(t);
+  const config = path.join(root, "packages/app/tsconfig.json");
+  const { compilerOptions } = JSON.parse(readFileSync(config, "utf8"));
+  const options = { ...compilerOptions, allowJs: true };
+  write("packages/app/tsconfig.json", { include: ["src/**/*.ts"], compilerOptions: options });
+  assert.equal(check().ok, true);
+  write("packages/app/src/serve.mjs", "export const port = 1;\n");
+  const source = (type) =>
+    `import { port } from "./serve.mjs";\nexport const own: ${type} = port;\n`;
+  write("packages/app/src/serve.ts", source("number"));
+  const { ok, output } = check();
+  assert.equal(ok, true, output);
+  write("packages/app/src/serve.ts", source("string"));
+  assert.match(check().output, /src\/serve\.ts\(2,14\): error TS2322/);
+});
+
 test("--bail stops after the first errors and the next check finds the others", (t) => {
   const { write, check } = createRepo(t);
   assert.equal(check().ok, true);

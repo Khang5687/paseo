@@ -645,26 +645,37 @@ export interface TimelineMessage {
   timestamp: string;
 }
 
+interface MessageHeadRecord {
+  id: number;
+  agent_id: string;
+  epoch: string;
+  next_seq: number;
+  retirement_count: number;
+}
+
+const MESSAGE_HEADS =
+  "SELECT id, agent_id, epoch, next_seq, retirement_count FROM timeline_scopes " +
+  "WHERE subagent_id IS NULL";
+
+function toMessageHead(record: MessageHeadRecord): TimelineMessageHead {
+  return {
+    agentId: record.agent_id,
+    scopeId: record.id,
+    epoch: record.epoch,
+    nextSeq: record.next_seq,
+    retirementCount: record.retirement_count,
+  };
+}
+
 /** Every agent's root history head, without reading any row. */
 export function readTimelineMessageHeads(sql: ReadSql): TimelineMessageHead[] {
-  return sql
-    .all<{
-      id: number;
-      agent_id: string;
-      epoch: string;
-      next_seq: number;
-      retirement_count: number;
-    }>(
-      "SELECT id, agent_id, epoch, next_seq, retirement_count FROM timeline_scopes " +
-        "WHERE subagent_id IS NULL",
-    )
-    .map((record) => ({
-      agentId: record.agent_id,
-      scopeId: record.id,
-      epoch: record.epoch,
-      nextSeq: record.next_seq,
-      retirementCount: record.retirement_count,
-    }));
+  return sql.all<MessageHeadRecord>(MESSAGE_HEADS).map(toMessageHead);
+}
+
+/** One agent's root history head, or null when the timeline holds none. */
+export function readTimelineMessageHead(sql: ReadSql, agentId: string): TimelineMessageHead | null {
+  const record = sql.get<MessageHeadRecord>(`${MESSAGE_HEADS} AND agent_id = ?`, agentId);
+  return record ? toMessageHead(record) : null;
 }
 
 /**

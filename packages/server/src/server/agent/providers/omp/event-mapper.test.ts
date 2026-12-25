@@ -1,7 +1,16 @@
+import {
+  assert as assertProperty,
+  array,
+  constantFrom,
+  integer,
+  property,
+  tuple,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { mapOmpRuntimeEventToTimelineItem } from "./event-mapper.js";
-import { OmpXdevMountNotices } from "./xdev-mount-notice.js";
+import { type McpMountGroup, OmpXdevMountNotices } from "./xdev-mount-notice.js";
 
 const GMAIL_TOOLS = ["download_attachment", "read_email", "search_emails"];
 const gmailNames = (account: string) =>
@@ -20,6 +29,45 @@ function mountRow(message: string, notices = new OmpXdevMountNotices(), source?:
   if (detail.type !== "plain_text") throw new Error("Expected plain_text detail");
   return { item: mapped.item, label: detail.label, text: detail.text, metadata };
 }
+
+const fullNames = (group: McpMountGroup) =>
+  group.tools.map((tool) => `mcp__${group.server}_${tool}`);
+
+test("rule: MCP servers coming and going is one row that counts and names every tool, without code names", () => {
+  const server = constantFrom("gmail_usa", "gmail_vn", "github", "chrome_devtools", "context7");
+  const verb = constantFrom("read", "list", "create", "usa", "x2");
+  // Each tool ends in its own number. The row may lift words all of a server's tools share.
+  const tool = tuple(server, array(verb, { minLength: 1, maxLength: 3 }), integer({ min: 0 }));
+  const tools = uniqueArray(tool, { selector: ([, , id]) => id, minLength: 1, maxLength: 30 });
+  assertProperty(
+    property(tools, integer({ min: 0, max: 30 }), (all, split) => {
+      const parts: string[] = [];
+      const counts: string[] = [];
+      const given: { added: string[]; removed: string[] } = { added: [], removed: [] };
+      for (const [side, says, key, list] of [
+        ["mounted", "connected", "added", all.slice(0, split)],
+        ["unmounted", "disconnected", "removed", all.slice(split)],
+      ] as const) {
+        if (list.length === 0) continue;
+        const names = list.map(([owner, verbs, id]) => `mcp__${owner}_${verbs.join("_")}_${id}`);
+        given[key] = names.toSorted();
+        parts.push(`${side} ${names.join(", ")}`);
+        counts.push(`${says} (${list.length} ${list.length === 1 ? "tool" : "tools"})`);
+      }
+      const row = mountRow(`xd://: ${parts.join("; ")}`);
+
+      expect(`${row.label}\n${row.text}`).not.toMatch(/mcp__|xd:\/\//);
+      for (const [, , id] of all) expect(row.text).toMatch(new RegExp(`[ _]${id}$`, "m"));
+      expect(row.label?.match(/\w+ \(\d+ tools?\)/g)).toEqual(counts);
+      // Server and tool together are the whole name: no word of it gets lost.
+      const { added, removed } = row.metadata as Record<string, McpMountGroup[]>;
+      expect({
+        added: added.flatMap(fullNames).toSorted(),
+        removed: removed.flatMap(fullNames).toSorted(),
+      }).toEqual(given);
+    }),
+  );
+});
 
 describe("OMP xd:// mount notices", () => {
   test("collapses a mount of two servers with underscored names into one row", () => {

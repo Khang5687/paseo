@@ -313,6 +313,7 @@ export const zhCN: TranslationResources = {
       moveUp: "上移",
       moveDown: "下移",
       reorder: "拖动以重新排序",
+      show: "显示",
       showMore: "再显示 {{count}} 条",
       showLess: "收起",
       updateFailed: "无法更新队列",
@@ -388,6 +389,7 @@ export const zhCN: TranslationResources = {
     },
     sendingPhotos_one: "正在发送 {{count}} 张照片…",
     sendingPhotos_other: "正在发送第 {{current}} 张，共 {{count}} 张照片…",
+    messageDeclinesRequest: "发送消息会拒绝上面的请求。",
     sendInBackground: {
       notice_one: "正在向 {{chat}} 发送 {{count}} 张照片",
       notice_other: "正在向 {{chat}} 发送 {{count}} 张照片",
@@ -409,6 +411,7 @@ export const zhCN: TranslationResources = {
       pasteImageFailed: "无法粘贴图片",
       fileTooLarge: "{{fileName}} 太大（最大 {{size}}）",
       attachmentsTooLarge: "附件共 {{size}} MB，上限为 {{limit}} MB；请移除一些。",
+      sendFailedInOtherChat: "发送到 {{chat}} 失败。你写的内容已回到该聊天的输入框。",
     },
     providerSwitch: {
       switchingNextMessage: "下一条消息将切换到 {{provider}}",
@@ -2043,6 +2046,11 @@ export const zhCN: TranslationResources = {
       chooseProject: "选择项目",
     },
     titlePlaceholder: "标题（可选）",
+    createNotice: {
+      waitsForHost: "无法连接 {{host}}。恢复连接后聊天就会开始。",
+      providerGone: "{{provider}} 在 {{host}} 上不可用。请选择其他模型。",
+      modelGone: "{{model}} 已不再提供。此聊天使用 {{used}}。",
+    },
     errors: {
       hostDisconnected: "主机未连接",
       createWorktreeFailed: "创建 worktree 失败",

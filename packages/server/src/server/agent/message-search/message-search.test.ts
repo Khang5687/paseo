@@ -1,10 +1,23 @@
 import { rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  nat,
+  oneof,
+  record as recordOf,
+  constant,
+  uniqueArray,
+} from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTempDirSync, removeTempDirSync } from "../../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import type { DaemonDatabase } from "../../database/index.js";
 import type { AgentTimelineItem } from "../agent-sdk-types.js";
+import { searchTimeline } from "../chat-search/index.js";
 import type { StoredAgentRecord } from "../agent-storage.js";
 import { AgentTimeline, createStoredAgentTimeline, type TimelineEntry } from "../timeline/index.js";
 import { openTestTimelineDatabase } from "../timeline/testing.js";
@@ -270,6 +283,214 @@ describe("MessageSearch", () => {
     const second = await f.open();
     expect((await second.search({ requestId: "r", query: "rebuild" })).results).toHaveLength(1);
   });
+});
+
+describe("MessageSearch find in one chat", () => {
+  const scope = { agentId: "a1" };
+
+  /** What the slow road says: every row read, every reply parsed. */
+  async function wholeTimeline(f: Fixture, query: string, anyAccent: boolean, cursor?: number) {
+    const rows = await f.timeline.readRows(scope);
+    return await searchTimeline({ rows, query, anyAccent, cursor });
+  }
+
+  // Pieces of real replies, cut where a stream could cut them.
+  const PIECES = [
+    "one target",
+    "\n",
+    "\n\n",
+    "\r\n",
+    " ",
+    "**bold** target",
+    "[target &amp; link](https://target.example)",
+    "- target\n- one\n",
+    "```ts\none target\n\ntarget\n```\n",
+    "`one`",
+    "| one | target |\n| - | - |\n| target | one |\n",
+    "Đường được đi",
+    "e\u0302\u0301 duoc",
+    "İSTANBUL ſ K ß",
+    "😀target",
+    "\0",
+    "<b>one</b>",
+  ] as const;
+  const QUERIES = [
+    "target",
+    "one target",
+    "target target",
+    "target one",
+    "TARGET   ONE",
+    "duoc",
+    "được",
+    "duong duoc",
+    "e",
+    "s",
+    "i",
+    "link",
+    "& link",
+    "**",
+    "<b>",
+    "😀",
+    "  ",
+    "nowhere",
+  ] as const;
+
+  const steps = array(
+    oneof(
+      recordOf({ kind: constant("prompt" as const), text: constantFrom(...PIECES) }),
+      recordOf({
+        kind: constant("reply" as const),
+        chunks: array(constantFrom(...PIECES), { minLength: 1, maxLength: 5 }),
+        newMessage: boolean(),
+        interruptedBy: constantFrom("nothing", "tool_call", "reasoning", "notification"),
+      }),
+      recordOf({ kind: constant("rewind" as const), to: nat() }),
+      recordOf({ kind: constant("switchProvider" as const) }),
+      recordOf({ kind: constant("replaceHistory" as const) }),
+      recordOf({ kind: constant("find" as const) }),
+    ),
+    { minLength: 1, maxLength: 14 },
+  );
+
+  it("lists exactly what reading the whole chat lists, whatever happened to its history", async () => {
+    await assertProperty(
+      asyncProperty(
+        steps,
+        uniqueArray(constantFrom(...QUERIES), { minLength: 1, maxLength: 4 }),
+        boolean(),
+        async (history, queries, anyAccent) => {
+          const f = fixture();
+          await f.timeline.create(scope);
+          const search = await f.open();
+          let prompts: string[] = [];
+          let serial = 0;
+
+          const compare = async () => {
+            for (const query of queries) {
+              const found = await search.findInChat({ ...scope, query, anyAccent });
+              const head = (await f.timeline.describe(scope))!;
+              expect(found).toEqual({
+                head: { epoch: head.epoch, retirementCount: head.retirementCount },
+                page: await wholeTimeline(f, query, anyAccent),
+              });
+            }
+          };
+
+          for (const step of history) {
+            serial += 1;
+            if (step.kind === "prompt") {
+              prompts.push(`m${serial}`);
+              await f.timeline.append(scope, [
+                {
+                  item: { type: "user_message", text: step.text, messageId: `m${serial}` },
+                  turnId: `t${serial}`,
+                },
+              ]);
+            } else if (step.kind === "reply") {
+              const messageId = step.newMessage ? { messageId: `r${serial}` } : {};
+              for (const [index, text] of step.chunks.entries()) {
+                await f.timeline.append(scope, [
+                  entry({ type: "assistant_message", text, ...messageId }),
+                ]);
+                if (index === 0 && step.interruptedBy !== "nothing") {
+                  await f.timeline.append(scope, [entry(interruption(step.interruptedBy, serial))]);
+                }
+              }
+            } else if (step.kind === "rewind") {
+              if (prompts.length === 0) continue;
+              const target = step.to % prompts.length;
+              const intent = await f.timeline.beginRewind(scope, prompts[target]);
+              await f.timeline.recordRewindCut(scope, intent.id, { kind: "at_target" });
+              await f.timeline.completeRewind(scope, intent.id);
+              prompts = prompts.slice(0, target);
+            } else if (step.kind === "switchProvider") {
+              await switchProvider(f, `s${serial}`);
+              prompts = [];
+            } else if (step.kind === "replaceHistory") {
+              const entries: TimelineEntry[] = [];
+              for (const { item } of await f.timeline.readRows(scope)) entries.push(entry(item));
+              await f.timeline.create(scope, { entries: entries.slice(1) });
+              prompts = [];
+            } else {
+              await compare();
+            }
+          }
+          await compare();
+          await search.close();
+          searches.splice(searches.indexOf(search), 1);
+        },
+      ),
+      { numRuns: 60 },
+    );
+  });
+
+  it("indexes a chat it does not hold yet before it answers, for every search that waits", async () => {
+    const f = fixture();
+    const long = `${"filler ".repeat(200)}\n\n- one\n- needle\n`;
+    await chat(
+      f,
+      "a1",
+      Array.from({ length: 1200 }, (_, index) => [
+        entry({ type: "user_message", text: `question ${index}`, messageId: `m${index}` }),
+        entry({ type: "assistant_message", text: long, messageId: `r${index}` }),
+      ]).flat(),
+    );
+    const search = await f.open();
+    const found = await Promise.all(
+      ["n", "ne", "needle"].map((query) => search.findInChat({ ...scope, query })),
+    );
+    expect(found[2]!.page).toEqual(await wholeTimeline(f, "needle", false));
+    expect(found[2]!.page.locations).toHaveLength(1200);
+  });
+
+  it("says so when the timeline has no history of the chat", async () => {
+    const search = await fixture().open();
+    expect(await search.findInChat({ agentId: "unknown", query: "x" })).toBeNull();
+  });
+
+  function interruption(kind: string, serial: number): AgentTimelineItem {
+    if (kind === "reasoning") return { type: "reasoning", text: "one target" };
+    if (kind === "notification") {
+      return { type: "notification", level: "info", message: "one target" };
+    }
+    return {
+      type: "tool_call",
+      callId: `c${serial}`,
+      name: "shell",
+      status: "completed",
+      error: null,
+      detail: { type: "plain_text", label: "one target" },
+    };
+  }
+
+  async function switchProvider(f: Fixture, messageId: string): Promise<void> {
+    const context = { includedItems: 0, truncated: false, charCount: 0, budgetChars: 1 };
+    const intent = await f.timeline.beginProviderSwitch(scope, {
+      messageId,
+      fromProvider: "claude",
+      fromPersistence: null,
+      fromModel: null,
+      toProvider: "codex",
+      toConfig: {},
+      targetPersistence: null,
+      context,
+    });
+    await f.timeline.commitProviderSwitch(scope, intent.id, {
+      markerEntry: {
+        item: {
+          type: "provider_switch",
+          fromProvider: "claude",
+          toProvider: "codex",
+          fromModel: null,
+          toModel: null,
+          fromSessionId: null,
+          toSessionId: null,
+          context,
+        },
+      },
+    });
+    await f.timeline.completeProviderSwitch(scope, intent.id);
+  }
 });
 
 describe("MessageSearch copies", () => {

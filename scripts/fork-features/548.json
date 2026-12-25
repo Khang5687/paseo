@@ -1,0 +1,9 @@
+{
+  "pr": 548,
+  "title": "fix(scripts): a check that was stopped is started again, not called failed",
+  "tests": [
+    "scripts/fork-build-lib.test.mjs",
+    "scripts/fork-check-github.test.mjs",
+    "scripts/fork-ready.test.mjs"
+  ]
+}

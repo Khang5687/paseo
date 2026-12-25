@@ -314,6 +314,7 @@ export const ptBR: TranslationResources = {
       moveUp: "Mover para cima",
       moveDown: "Mover para baixo",
       reorder: "Arraste para reordenar",
+      show: "Mostrar",
       showMore: "Mostrar mais {{count}}",
       showLess: "Mostrar menos",
       updateFailed: "Não foi possível atualizar a fila",
@@ -389,6 +390,7 @@ export const ptBR: TranslationResources = {
     },
     sendingPhotos_one: "Enviando {{count}} foto…",
     sendingPhotos_other: "Enviando foto {{current}} de {{count}}…",
+    messageDeclinesRequest: "Enviar uma mensagem nega o pedido acima.",
     sendInBackground: {
       notice_one: "Enviando {{count}} foto para {{chat}}",
       notice_other: "Enviando {{count}} fotos para {{chat}}",
@@ -412,6 +414,8 @@ export const ptBR: TranslationResources = {
       pasteImageFailed: "Falha ao colar a imagem",
       fileTooLarge: "{{fileName}} é grande demais (máximo {{size}})",
       attachmentsTooLarge: "Os anexos têm {{size}} MB e o limite é {{limit}} MB; remova alguns.",
+      sendFailedInOtherChat:
+        "Falha ao enviar para {{chat}}. Suas palavras voltaram para a caixa de mensagem dele.",
     },
     providerSwitch: {
       switchingNextMessage: "Trocando para {{provider}} na próxima mensagem",
@@ -2087,6 +2091,11 @@ export const ptBR: TranslationResources = {
       chooseProject: "Escolher projeto",
     },
     titlePlaceholder: "Título (opcional)",
+    createNotice: {
+      waitsForHost: "Sem conexão com {{host}}. O chat começa quando ela voltar.",
+      providerGone: "{{provider}} não está disponível em {{host}}. Escolha outro modelo.",
+      modelGone: "{{model}} não é mais oferecido. Este chat usa {{used}}.",
+    },
     errors: {
       hostDisconnected: "Host não está conectado",
       createWorktreeFailed: "Falha ao criar worktree",

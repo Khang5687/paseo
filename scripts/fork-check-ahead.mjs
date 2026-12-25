@@ -69,6 +69,8 @@ async function collect({ root, running, dryRun }) {
       features: featuresOf({ root, sha: running.sha, dir: logDir }),
       logDir,
       head: `main with ${running.prs.map((pr) => `#${pr}`).join(", ")}`,
+      // A pass never waits for the request limit; the timer starts the next one.
+      runGh: gh,
     },
   );
   rmSync(STATE, { force: true });
@@ -191,7 +193,8 @@ async function pass({ root, dryRun, workflowRef }) {
     if (!dryRun) await buildAhead({ root, next, open, workflowRef });
     return;
   }
-  const known = next.tree && findTreeRuns({ repo: REPO, tree: next.tree, log, workflowRef });
+  const known =
+    next.tree && (await findTreeRuns({ repo: REPO, tree: next.tree, log, workflowRef }));
   const seen = known && (known.passed ?? known.going ?? known.failed);
   if (dryRun) {
     const fate = seen ? `${seen.conclusion || seen.status}, ${seen.url}` : "would be checked";

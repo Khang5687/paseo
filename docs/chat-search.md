@@ -1,6 +1,6 @@
 # Chat search
 
-Chat search finds any word in any chat on a host, archived chats included. The daemon owns a word index of its own chats and answers `agent.messages.search.request`; the app asks every connected host and merges what comes back. Chat find (the find bar inside one open chat) is a separate feature: it searches one history on demand and needs no index.
+Chat search finds any word in any chat on a host, archived chats included. The daemon owns a word index of its own chats and answers `agent.messages.search.request`; the app asks every connected host and merges what comes back. Chat find (the find bar inside one open chat) reads the same index: see [Find in the open chat](#find-in-the-open-chat).
 
 ## What is indexed
 
@@ -16,6 +16,7 @@ Chat search finds any word in any chat on a host, archived chats included. The d
 - Folding lowercases, strips accents and maps đ to d, one code point at a time, keeping each folded character the same UTF-16 length as the original so match offsets in folded text mark the original text. See `internal/fold.ts`.
 - When nothing matches exactly, terms of four or more characters also match indexed words within a small edit distance (`fuzzyPolicyForToken` in `@getpaseo/protocol/search/text-match`), so "libredsk" finds "libredesk". The word list only grows; a stale word matches nothing.
 - Rows carry a `host` column: empty for the daemon's own chats, the source's serverId for a copy another host pushed (see Copies of a sleeping host).
+- A NUL in a prompt is stored as U+FFFD, because `node:sqlite` reads a text only up to its first NUL.
 
 ## How the index follows the timeline
 
@@ -74,7 +75,16 @@ A host that is offline or not answering is also searched through any copy of it 
 
 ## Find in the open chat
 
-The find bar searches one chat's whole history on demand. Cmd+F or Ctrl+F opens it on web and the Mac app; **Find in this chat** in the chat menu opens it everywhere, and is the only way on a phone or iPad (`agent-stream/chat-find/request.ts`).
+The find bar searches one chat's whole history. The host answers `agent.timeline.search` from the word index, not from the timeline:
+
+- `MessageSearch.findInChat` brings that one chat's index up to date, then lists every matching message with its count. A chat the index does not hold yet is indexed first; every search that waits for it shares that work.
+- It scans the chat's text with `findPattern` (`packages/protocol/src/search/find-text.ts`) and does not use the trigram table, so any query matches exactly as it does in the app, one letter or punctuation included. The text of the last chat searched stays in the daemon's memory for a minute (`internal/chat-text.ts`): reading it from the index costs many times more than scanning it.
+- The index joins a reply's blocks with a line break, so a match that crosses a line break is counted again on the parsed reply.
+- An empty query matches nothing and gets the text ready, for the moment the find bar opens.
+- With `anyAccent` (gate: `server_info.features.timelineSearchAnyAccent`), words typed without accents also find accented ones: "duoc" finds "được". Words typed with an accent match as typed. The client must mark with the same setting.
+- Without an index (`messages.db` did not open), `searchTimeline` reads every row and parses every reply. It takes over a second on a long chat. The property in `message-search.test.ts` holds the two to the same answer.
+
+Cmd+F or Ctrl+F opens it on web and the Mac app; **Find in this chat** in the chat menu opens it everywhere, and is the only way on a phone or iPad (`agent-stream/chat-find/request.ts`).
 
 - Web puts the bar at the top right. Native puts it at the bottom, above the message box: the chat moves up with the keyboard, so a bar at the top would leave the screen while you type in it.
 - On native a match is scrolled to the top of the chat, which the open keyboard pushes off the screen. While the keyboard is up, the arrows and the Search key put it away and show the match it hid; the next press steps on.

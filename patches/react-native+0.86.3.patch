@@ -1,3 +1,57 @@
+diff --git a/node_modules/react-native/Libraries/ReactNative/BridgelessUIManager.js b/node_modules/react-native/Libraries/ReactNative/BridgelessUIManager.js
+index 0db6d34..2f5b67b 100644
+--- a/node_modules/react-native/Libraries/ReactNative/BridgelessUIManager.js
++++ b/node_modules/react-native/Libraries/ReactNative/BridgelessUIManager.js
+@@ -397,18 +397,25 @@ const UIManagerJS: UIManagerJSInterface & {[string]: any} = {
+ };
+ 
+ if (getUIManagerConstants) {
+-  Object.keys(getUIManagerConstantsCached()).forEach(viewConfigName => {
+-    UIManagerJS[viewConfigName] = getUIManagerConstantsCached()[viewConfigName];
+-  });
+-
+-  if (UIManagerJS.getConstants().ViewManagerNames) {
+-    UIManagerJS.getConstants().ViewManagerNames.forEach(viewManagerName => {
+-      defineLazyObjectProperty(UIManagerJS, viewManagerName, {
+-        get: () =>
+-          nullthrows(UIManagerJS.getConstantsForViewManager)(viewManagerName),
+-      });
+-    });
+-  }
++  // The table below holds every native view's properties and takes long to build, so it waits
++  // until something reads a name this object does not have, like UIManager.AndroidTextInput.
++  Object.setPrototypeOf(
++    UIManagerJS,
++    new Proxy(Object.prototype, {
++      get(target: Object, name: string | symbol) {
++        if (typeof name !== 'string' || name in target) {
++          return target[name];
++        }
++        const constants = getUIManagerConstantsCached();
++        if (name in constants) {
++          return constants[name];
++        }
++        return constants.ViewManagerNames?.includes(name)
++          ? nullthrows(getConstantsForViewManager)(name)
++          : undefined;
++      },
++    }),
++  );
+ }
+ 
+ export default UIManagerJS;
+diff --git a/node_modules/react-native/Libraries/ReactNative/UIManager.js b/node_modules/react-native/Libraries/ReactNative/UIManager.js
+index 3d27295..872ee6f 100644
+--- a/node_modules/react-native/Libraries/ReactNative/UIManager.js
++++ b/node_modules/react-native/Libraries/ReactNative/UIManager.js
+@@ -190,4 +190,7 @@ const UIManager: UIManagerJSInterface = {
+   },
+ };
+ 
++// The names a spread does not copy: see the end of BridgelessUIManager.
++Object.setPrototypeOf(UIManager, Object.getPrototypeOf(UIManagerImpl));
++
+ export default UIManager;
 diff --git a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js b/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js
 index daab0e3..d3a629c 100644
 --- a/node_modules/react-native/Libraries/Renderer/implementations/ReactFabric-dev.js
