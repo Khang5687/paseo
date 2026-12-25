@@ -126,6 +126,8 @@ const patchedPackages = [
   // the portal of a modal that unmounts before its opening animation starts.
   // Uses overflow: "clip" on web so browser/Playwright scrollIntoView cannot scroll the hosting
   // container and shift a bottom sheet's drag handle up over its backdrop.
+  // Leaves the list unlocked while the keyboard or its own length moves the sheet: a locked list
+  // jumps to its top (useScrollable).
   // Dimensions subscription cleanup: https://github.com/gorhom/react-native-bottom-sheet/issues/2734
   // and https://github.com/gorhom/react-native-bottom-sheet/pull/2751. Remove the useAnimatedLayout
   // hunks once an installed release includes the cleanup; retain the other local hunks.
