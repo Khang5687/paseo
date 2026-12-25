@@ -1,3 +1,12 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
@@ -10,6 +19,7 @@ import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
 import type { UserComposerAttachment } from "@/attachments/types";
 import { submitAgentInput, SubmitErrorShownByCaller } from "./submit";
+import { i18n } from "@/i18n/i18next";
 
 function createDeferredPromise<T>() {
   let resolve!: (value: T | PromiseLike<T>) => void;
@@ -24,6 +34,54 @@ function createDeferredPromise<T>() {
     reject,
   };
 }
+
+const lostConnections = record({
+  message: oneof(
+    integer({ min: 1000, max: 4999 }).map((code) => `Transport closed (code ${code})`),
+    constantFrom("Connection lost", "WebSocket is not connected", ""),
+    string(),
+  ),
+  left: constantFrom("no", "maybe"),
+});
+
+it("rule: a message a lost connection held up says so in plain words, and his words come back", async () => {
+  const words = {
+    no: "Not sent: the host is reconnecting. Try again in a moment.",
+    maybe: i18n.t("composer.errors.sendConnectionLost"),
+  };
+  await assertProperty(
+    asyncProperty(lostConnections, async ({ message, left }) => {
+      const says: (string | null)[] = [];
+      let box = "";
+      const error = new DaemonConnectionError(
+        message,
+        "DAEMON_CONNECTION_LOST",
+        left === "maybe" ? { outcome: "unknown" } : undefined,
+      );
+      const result = await submitAgentInput({
+        message: "Fix the login",
+        attachments: [],
+        isAgentRunning: false,
+        canSubmit: true,
+        queueMessage: vi.fn(),
+        submitMessage: () => Promise.reject(error),
+        getDraftRevision: () => 0,
+        clearDraft: vi.fn(),
+        clearInput: () => {
+          box = "";
+        },
+        returnToInput: (input) => {
+          box = input.message;
+        },
+        setSendError: (next) => says.push(next),
+        setIsProcessing: vi.fn(),
+      });
+      expect(result).toBe("failed");
+      expect(box).toBe("Fix the login");
+      expect(says.at(-1)).toBe(words[left as "no" | "maybe"]);
+    }),
+  );
+});
 
 describe("submitAgentInput", () => {
   it("explains an interrupted send and restores the draft", async () => {
