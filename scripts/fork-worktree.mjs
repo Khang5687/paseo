@@ -76,6 +76,8 @@ import { isMainModule } from "./is-main-module.mjs";
 
 const INSTALL_STAMP = "node_modules/.fork-install-stamp";
 const PACKAGES_STAMP = "node_modules/.fork-packages-stamp";
+// What fork-prepare.mjs needs to go on from an install.
+const INSTALLED_WITH = "node_modules/.fork-install-patches.json";
 // Tools write these in place, so a worktree starts without them.
 const TOOL_CACHES = [".cache", ".vite", ".vite-temp", ".vitest"];
 const KEEP = { modules: 2, outputs: 6 };
@@ -514,25 +516,45 @@ function takeFromStore(root, worktree, keys, timer) {
     // Another lockfile's install, for fork-prepare to go on from. Its stamp says so.
     const install = existsSync(modules) ? modules : isMissing && newestIn(path.dirname(modules));
     if (install && readStamp(path.join(worktree, INSTALL_STAMP)) !== keys.install) {
-      timer.run("link node_modules", () => {
-        for (const dir of moduleDirs(worktree)) {
-          rmSync(path.join(worktree, dir), { recursive: true, force: true });
-        }
-        linkModules(install, worktree, moduleDirsOf(install));
-      });
+      timer.run("link node_modules", () => placeModules(install, worktree));
     }
     const built = readStamp(path.join(worktree, PACKAGES_STAMP));
     // An older build, until this one's is there. Its stamp says so.
     const from = existsSync(outputs) ? outputs : built === "" && newestIn(path.dirname(outputs));
     if (from && built !== keys.packages && existsSync(path.join(worktree, "node_modules"))) {
-      // Forced: a stamp that an earlier version of this script stored is read-only.
-      timer.run("copy built packages", () =>
-        run("cp", ["-af", "--reflink=auto", `${from}/.`, worktree]),
-      );
+      timer.run("copy built packages", () => {
+        // The stamp last: a copy that is stopped halfway does not count as built.
+        rmSync(path.join(worktree, PACKAGES_STAMP), { force: true });
+        run("cp", ["-af", "--reflink=auto", path.join(from, "packages"), worktree]);
+        copyTree(from, worktree, [PACKAGES_STAMP]);
+      });
     }
     if (existsSync(modules)) touchAndPrune(modules, KEEP.modules);
     if (existsSync(outputs)) touchAndPrune(outputs, KEEP.outputs);
   });
+}
+
+/**
+ * Gives a checkout the install of a store entry. The links are made beside it and moved in with the
+ * root folder last: that one has the stamp, and `cp` can write a stamp before most packages.
+ */
+function placeModules(entry, worktree) {
+  const partial = path.join(worktree, ".dev/node_modules-partial");
+  rmSync(partial, { recursive: true, force: true });
+  const dirs = moduleDirsOf(entry);
+  linkModules(entry, partial, dirs);
+  for (const stamp of [INSTALL_STAMP, INSTALLED_WITH]) {
+    rmSync(path.join(worktree, stamp), { force: true });
+  }
+  for (const dir of moduleDirs(worktree)) {
+    rmSync(path.join(worktree, dir), { recursive: true, force: true });
+  }
+  for (const dir of dirs.toSorted((a, b) => b.length - a.length)) {
+    // The last install can be of a base with another set of packages.
+    mkdirSync(path.dirname(path.join(worktree, dir)), { recursive: true });
+    renameSync(path.join(partial, dir), path.join(worktree, dir));
+  }
+  rmSync(partial, { recursive: true });
 }
 
 /** The entry of a store folder that was used last. */
