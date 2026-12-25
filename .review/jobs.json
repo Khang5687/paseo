@@ -1,0 +1,1 @@
+[{"name":"types","args":["tsgo","--noEmit"]},{"name":"clean","args":["vitest","run","src/control-board/reply-box.browser.test.tsx"]}]

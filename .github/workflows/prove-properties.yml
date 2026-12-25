@@ -1,0 +1,60 @@
+# Throwaway: proofs for the property tests. Never merged.
+name: Prove properties
+on:
+  push:
+    branches: ["scratch/prove-**"]
+permissions:
+  contents: read
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  prove:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{"name":"types","args":"0","browser":true,"spec":true},{"name":"clean","args":"1","browser":true,"spec":true}]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - id: modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+      - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+      - if: matrix.browser
+        run: cd packages/app && npx playwright install chromium
+      - if: matrix.spec
+        run: node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0
+      - run: |
+          unset CI GITHUB_ACTIONS
+          # A browser test that fails leaves its screenshot there, and prove.mjs wants a clean tree.
+          echo .vitest-attachments/ >> .git/info/exclude
+          node .review/prove.mjs ${{ matrix.args }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: .review/results/
+          include-hidden-files: true
+          retention-days: 7
