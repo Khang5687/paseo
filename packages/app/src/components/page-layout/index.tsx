@@ -33,6 +33,8 @@ interface PageLayoutProps {
   actions?: ReactNode;
   /** `wide` for pages that lay content out in a grid, such as a gallery. Defaults to a reading column. */
   width?: "default" | "wide";
+  /** Controls that stay in view under the scrolling content, such as Save. */
+  footer?: ReactNode;
   children: ReactNode;
 }
 
@@ -50,11 +52,14 @@ export function PageLayout({
   descriptionTestID,
   actions,
   width = "default",
+  footer,
   children,
 }: PageLayoutProps) {
   const isCompact = useIsCompactFormFactor();
   const insets = useSafeAreaInsets();
-  const scrollContentStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
+  const scrollInset = footer ? 0 : insets.bottom;
+  const scrollContentStyle = useMemo(() => ({ paddingBottom: scrollInset }), [scrollInset]);
+  const footerInsetStyle = useMemo(() => ({ paddingBottom: insets.bottom }), [insets.bottom]);
   const showTitle = !isCompact && title !== undefined;
   let pageHeader: ReactNode = null;
   if (showTitle) {
@@ -94,6 +99,11 @@ export function PageLayout({
           {children}
         </View>
       </PageScrollView>
+      {footer ? (
+        <View style={[styles.footer, footerInsetStyle]}>
+          <View style={styles.footerContent}>{footer}</View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -192,6 +202,17 @@ const styles = StyleSheet.create((theme) => ({
   content: {
     padding: theme.spacing[4],
     paddingTop: theme.spacing[6],
+    width: "100%",
+    maxWidth: 720,
+    alignSelf: "center",
+  },
+  footer: {
+    borderTopWidth: theme.borderWidth[1],
+    borderTopColor: theme.colors.border,
+  },
+  footerContent: {
+    paddingHorizontal: theme.spacing[4],
+    paddingVertical: theme.spacing[3],
     width: "100%",
     maxWidth: 720,
     alignSelf: "center",

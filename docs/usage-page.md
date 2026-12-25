@@ -10,6 +10,10 @@ Code: `packages/server/src/server/usage-store/` (reader, tap writer, RPC session
 `packages/protocol/src/usage-store/schemas.ts`. The Spend page (`docs/spend.md`) is a separate
 feature and is unchanged.
 
+Without numbers the page says why: loading while any host still connects, the names of hosts that
+are away, and "No usage to show yet." with how to fill the store only once every host has answered
+without one (`usageStoreStatus`).
+
 ## What it shows
 
 Agents tab:

@@ -47,6 +47,19 @@ state.
 This split is deliberate. The host layout must mount first so native local
 dynamic params exist before any nested workspace leaf is selected.
 
+## Dead links
+
+A link that leads nowhere says so on its own page (`src/navigation/dead-link-view.tsx`), with a
+Back button. It never opens New chat instead: you would type into the wrong chat. Four cases use it: a host this device does not have (the host layout, `unknownHost` in
+`host-runtime-bootstrap.ts`), a chat that is not on its host (`agent/[agentId].tsx`), a workspace id
+that does not decode (`readWorkspaceLink`), and any other address (`app/+not-found.tsx`).
+
+Removing a host while its page shows is not a dead link. The host layout remembers the host it
+showed and goes to `/new`.
+
+A `/new` link with a folder or project this host does not know leaves Project empty
+(`resolveRouteProject`). Filling in another project would start the chat in the wrong place.
+
 ## Error Recovery
 
 The root error boundary lives above `ExpoRoot` in `src/root-app.tsx`. Reload
