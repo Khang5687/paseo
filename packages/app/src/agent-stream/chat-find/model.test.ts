@@ -2,6 +2,7 @@ import type { AgentTimelineSearchPayload } from "@getpaseo/client/internal/daemo
 import { afterEach, expect, it, vi } from "vitest";
 import { hydrateStreamState, type StreamItem } from "@/types/stream";
 import { ChatFindModel, type ChatFindOperations } from "./model";
+import type { ChatFindTerms } from "./types";
 
 type Locations = Array<{ seq: number; role: "user" | "assistant"; count?: number }>;
 
@@ -32,8 +33,9 @@ let open: ChatFindModel | null = null;
 afterEach(() => {
   open?.close();
   open = null;
-  vi.useRealTimers();
+  // Mocks first: one may stand on the fake clock.
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 /** A model on a host that finds nothing and shows every match it is asked for. */
 function createModel(operations: Partial<ChatFindOperations>): ChatFindModel {
@@ -408,6 +410,104 @@ it.each([
   model.next();
   await vi.advanceTimersByTimeAsync(0);
   expect(calls).toEqual(["read 1", "load 1"]);
+});
+
+/** Rows 90 and 91 are loaded; the host also knows matches far up. */
+function withFarMatches(answers: (terms: ChatFindTerms) => Promise<AgentTimelineSearchPayload>) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const calls: string[] = [];
+  const model = createModel({
+    search: (terms) => (terms.text ? answers(terms) : Promise.resolve(response([]))),
+    async readAhead(_epoch, seq) {
+      calls.push(`read ${seq}`);
+      return async () => {
+        calls.push(`show ${seq}`);
+        model.updateHistory("epoch", [message(seq), message(90), message(91)], null);
+      };
+    },
+    async load(_epoch, seq) {
+      calls.push(`load ${seq}`);
+    },
+  });
+  model.updateHistory("epoch", [message(90), message(91)], null);
+  return { model, calls };
+}
+const far = async () => response(inReplies(1, 30, 40, 50, 90, 91));
+
+it("reads the oldest page ahead at the newest match, and shows it on the press down", async () => {
+  const { model, calls } = withFarMatches(far);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(calls).toEqual([]);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(500);
+  // The reader's own next match comes first.
+  expect(calls).toEqual(["read 50"]);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(calls).toEqual(["read 50", "read 1"]);
+  model.previous();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual(["read 50", "read 1", "show 1"]);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: "row-1" });
+});
+
+it("reads the oldest page one time for a search, not for each letter or step", async () => {
+  const { model, calls } = withFarMatches(far);
+  model.open();
+  for (const query of ["t", "ta", "tar", "targ", "targe", "target"]) {
+    model.setQuery(query);
+    await vi.advanceTimersByTimeAsync(600);
+  }
+  expect(calls).not.toContain("read 1");
+  await vi.advanceTimersByTimeAsync(1000);
+  for (const step of [model.next, model.previous, model.next, model.previous]) {
+    step();
+    await vi.advanceTimersByTimeAsync(2000);
+  }
+  expect(calls.filter((call) => call === "read 1")).toHaveLength(1);
+  expect(calls).not.toContain("load 1");
+});
+
+it("does not read the oldest page away from the newest match", async () => {
+  const { model, calls } = withFarMatches(far);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(100);
+  model.next();
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(calls).toEqual(["read 50"]);
+});
+
+it("reads the oldest page ahead once a slow host has named every match", async () => {
+  let answer!: (value: AgentTimelineSearchPayload) => void;
+  const { model, calls } = withFarMatches(() => new Promise((resolve) => (answer = resolve)));
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(3000);
+  answer(response(inReplies(1, 30), 30));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(calls).toEqual([]);
+  answer(response(inReplies(40, 50, 90, 91)));
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(calls).toEqual(["read 50", "read 1"]);
+});
+
+it("reads ahead when the loaded messages are counted after the host has answered", async () => {
+  const { model, calls } = withFarMatches(far);
+  // One message a turn, and every turn takes long.
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const texts = Array.from({ length: 80 }, (_, index) => message(index + 100, "none"));
+  model.updateHistory("epoch", [message(90), ...texts, message(200)], null);
+  const { setTimeout: soon } = globalThis;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void, ms?: number) =>
+    soon(run, ms === 0 ? 50 : ms)) as typeof setTimeout);
+  model.open();
+  model.setQuery("target");
+  await vi.advanceTimersByTimeAsync(3500);
+  expect(calls).not.toContain("read 1");
+  await vi.advanceTimersByTimeAsync(3000);
+  expect(calls).toContain("read 1");
 });
 
 it("keeps searching when a page of old history brings an old rewind", async () => {

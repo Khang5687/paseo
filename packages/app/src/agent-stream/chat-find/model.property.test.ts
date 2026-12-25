@@ -416,6 +416,17 @@ it("rule: stepping visits every match once, newest first, whatever is loaded and
           return;
         }
         let at = all.indexOf(chat.at()!);
+        if (at === 0) {
+          // The reader rests at the newest match, so the page of the oldest was read already.
+          await vi.advanceTimersByTimeAsync(1000);
+          await chat.settle();
+          const { loads } = chat;
+          chat.step(false);
+          await chat.settle();
+          expect(chat.loads).toBe(loads);
+          at = all.length - 1;
+          expect(chat.at()).toBe(all[at]);
+        }
         for (let step = 0; step <= all.length; step += 1) {
           const { loads } = chat;
           chat.step(true);

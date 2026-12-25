@@ -33,6 +33,10 @@ export class LookAhead {
     }
     this.reading = false;
   }
+  /** Whether this message's page is here or on its way. */
+  has(seq: number): boolean {
+    return this.wanted.includes(seq);
+  }
   private missing(): number | undefined {
     return this.wanted.find((seq) => !this.pages.has(seq));
   }
