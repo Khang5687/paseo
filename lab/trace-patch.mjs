@@ -9,7 +9,7 @@ const replace = (from, to) => {
     throw new Error(`not exactly once: ${from} (${source.split(from).length - 1})`);
   source = source.replace(from, () => to);
 };
-replace(`    json: { type: "string" },`, `    json: { type: "string" },\n    trace: { type: "string" },`);
+replace(`    json: { type: "string" },`, `    json: { type: "string" },\n    trace: { type: "string" },\n    why: { type: "boolean", default: false },`);
 replace(
   `addEventListener(type, () => (meter.start ??= performance.now()), true);`,
   `addEventListener(type, () => {
@@ -17,6 +17,31 @@ replace(
       meter.start = performance.now();
       performance.mark("lab-tap");
     }, true);`,
+);
+replace(
+  `  globalThis.__speed = meter;`,
+  `  globalThis.__speed = meter;
+  // Every change to a style sheet, and to the page's outer elements, with who made it.
+  const changes = (globalThis.__styleChanges = []);
+  const note = (what, text) =>
+    changes.push([Math.round(performance.now() - (meter.start ?? 0)), what, String(text).slice(0, 160), new Error().stack.split("\\n").slice(3, 7).map((line) => line.trim().slice(0, 90))]);
+  for (const Sheet of [CSSStyleSheet, CSSGroupingRule]) {
+    for (const name of ["insertRule", "deleteRule"]) {
+      const real = Sheet.prototype[name];
+      Sheet.prototype[name] = function (...rest) {
+        note(Sheet.name + "." + name, rest[0]);
+        return real.apply(this, rest);
+      };
+    }
+  }
+  const outer = (element) => element === document.documentElement || element === document.body || element?.id === "root" || element?.tagName === "STYLE";
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === "attributes" && outer(record.target)) note("attribute", record.target.tagName + " " + record.attributeName + "=" + record.target.getAttribute(record.attributeName));
+      if (record.type === "childList" && [...record.addedNodes, ...record.removedNodes].some((node) => node.tagName === "STYLE" || node.tagName === "LINK")) note("style tag", [...record.addedNodes, ...record.removedNodes].map((node) => (node.outerHTML ?? "").slice(0, 100)));
+    }
+  }).observe(document, { subtree: true, childList: true, attributes: true });
+  document.fonts?.addEventListener?.("loadingdone", (event) => note("font", event.fontfaces.map((face) => face.family + " " + face.weight)));`,
 );
 replace(
   `        meter.seen = performance.now();
@@ -33,15 +58,29 @@ replace(
   `    const before = await work(cdp);
     if (args.trace) {
       mkdirSync(args.trace, { recursive: true });
-      await browser.startTracing(page, {
-        path: \`\${args.trace}/\${part}-\${Date.now()}.json\`,
-        categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "v8.execute", "v8", "blink.user_timing", "cc", "disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline.invalidationTracking"],
+      const included = ["devtools.timeline", "disabled-by-default-devtools.timeline", "v8.execute", "v8", "blink.user_timing", "cc", "disabled-by-default-devtools.timeline.stack", ...(args.why ? ["disabled-by-default-devtools.timeline.invalidationTracking"] : [])];
+      device.tracer ??= await browser.newBrowserCDPSession();
+      await device.tracer.send("Tracing.start", {
+        transferMode: "ReturnAsStream",
+        traceConfig: { recordMode: "recordUntilFull", traceBufferSizeInKb: 1_500_000, includedCategories: included },
       });
     }
     await act();
     await page.waitForFunction(() => globalThis.__speed.seen !== null, null, { polling: 50 });
     await settle(page);
-    if (args.trace) await browser.stopTracing();
+    if (args.trace) {
+      const complete = new Promise((resolve) => device.tracer.once("Tracing.tracingComplete", resolve));
+      await device.tracer.send("Tracing.end");
+      const { stream } = await complete;
+      const chunks = [];
+      for (;;) {
+        const { data, eof, base64Encoded } = await device.tracer.send("IO.read", { handle: stream });
+        chunks.push(base64Encoded ? Buffer.from(data, "base64").toString("utf8") : data);
+        if (eof) break;
+      }
+      writeFileSync(\`\${args.trace}/\${part}-\${Date.now()}.json\`, chunks.join(""));
+      console.log(part, JSON.stringify(await page.evaluate(() => globalThis.__styleChanges.splice(0))));
+    }
     if (args.trace)
       console.log(part, await page.evaluate(() => {
         const count = (root) => root.querySelectorAll("*").length;
