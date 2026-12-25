@@ -1268,6 +1268,7 @@ function useDraftHistoryControl({
   composerActive,
   isPaneFocused,
   draft,
+  toast,
 }: {
   serverId: string;
   agentId: string;
@@ -1275,6 +1276,7 @@ function useDraftHistoryControl({
   composerActive: boolean;
   isPaneFocused: boolean;
   draft: Pick<AgentInputDraftWithSync, "isHydrated" | "showRemoteText">;
+  toast: ToastApi;
 }) {
   const draftSync = useAgentDraftSync({
     serverId,
@@ -1286,18 +1288,26 @@ function useDraftHistoryControl({
   const hasHistory = draftSync.history.length > 0;
   // The chat is drawn by now, so a button that comes later may not push its last lines up.
   const [wasThereAtOpening] = useKeyedState(draftKey, hasHistory);
+  const isLate = hasHistory && !wasThereAtOpening;
+  const { restore } = draftSync;
+  const handleRestore = useCallback(
+    (snapshotId: string) =>
+      void restore(snapshotId).catch((error) => toast.error(toErrorMessage(error))),
+    [restore, toast],
+  );
   const control = useMemo(
     () =>
       hasHistory ? (
         <DraftHistoryControl
           key={draftKey}
           history={draftSync.history}
-          onRestore={draftSync.restore}
+          onRestore={handleRestore}
+          isOverChat={isLate}
         />
       ) : null,
-    [draftKey, draftSync.history, draftSync.restore, hasHistory],
+    [draftKey, draftSync.history, handleRestore, hasHistory, isLate],
   );
-  return { control, isLate: hasHistory && !wasThereAtOpening };
+  return { control, isLate };
 }
 
 // oxlint-disable-next-line complexity
@@ -1410,6 +1420,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     composerActive: hasAgentComposer,
     isPaneFocused,
     draft: rawAgentInputDraft,
+    toast: toastApi,
   });
   // On the phone the tracks and the draft history share one line on the composer's top edge
   // instead of floating over the transcript in two rows.

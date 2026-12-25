@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef } from "react";
+import { useTranslation } from "react-i18next";
 import type { AgentDraftSnapshotSummary } from "@getpaseo/protocol/messages";
 import { base64ToUint8Array } from "@/attachments/selected-file";
 import { encodeAttachmentsForSend, persistAttachmentFromBytes } from "@/attachments/service";
@@ -78,7 +79,8 @@ export interface AgentDraftSync {
    * until the host answers, so its button is there when the chat is drawn.
    */
   history: AgentDraftSnapshotSummary[];
-  restore: (snapshotId: string) => void;
+  /** Rejects while the host is away, since the words of a draft are only there. */
+  restore: (snapshotId: string) => Promise<void>;
 }
 
 /**
@@ -93,6 +95,7 @@ export function useAgentDraftSync(input: {
   showRemoteText: (text: string) => void;
 }): AgentDraftSync {
   const { serverId, agentId, draftKey, enabled, showRemoteText } = input;
+  const { t } = useTranslation();
   const client = useHostRuntimeClient(serverId);
   // Null until the host says what it can.
   const isSupported = useHostFeatureAvailability(serverId, "agentDraftSync");
@@ -119,11 +122,14 @@ export function useAgentDraftSync(input: {
     };
   }, [agentId, chatKey, client, draftKey, isActive, showRemoteText]);
 
-  const restore = useCallback((snapshotId: string) => {
-    void controllerRef.current
-      ?.restore(snapshotId)
-      .catch((error) => console.warn("[DraftSync] Failed to restore draft", error));
-  }, []);
+  const restore = useCallback(
+    async (snapshotId: string) => {
+      const controller = controllerRef.current;
+      if (!controller) throw new Error(t("workspace.terminal.hostDisconnected"));
+      await controller.restore(snapshotId);
+    },
+    [t],
+  );
 
   return { history: isSupported === false ? EMPTY_HISTORY : history, restore };
 }

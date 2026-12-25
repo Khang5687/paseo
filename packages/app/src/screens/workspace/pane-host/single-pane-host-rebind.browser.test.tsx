@@ -345,7 +345,7 @@ const REWINDABLE: Agent["capabilities"] = {
 };
 
 /** A history long enough to scroll, ending in the agent's usual message. */
-function seedHistory(agentId: string, earlier: number) {
+function seedHistory(agentId: string, earlier: number, last = userMessage(agentId)) {
   const items = Array.from({ length: earlier }, (_, index) => ({
     ...userMessage(agentId),
     id: `earlier-${index}-${agentId}`,
@@ -353,7 +353,7 @@ function seedHistory(agentId: string, earlier: number) {
     text: `earlier message ${index}`,
   }));
   useSessionStore.getState().applyAgentTimelineResponseState(SERVER_ID, agentId, {
-    items: [...items, userMessage(agentId)],
+    items: [...items, last],
     head: [],
     range: null,
     older: "none",
@@ -1733,6 +1733,40 @@ test.each([390, 1180])(
     expect(button.contains(pressed)).toBe(true);
   },
 );
+
+test("leaves the Copy button of the last answer its press room beside a late old drafts button", async () => {
+  const host = lateHost();
+  await connect(host.answers, host.features);
+  await page.viewport(390, 844);
+  container.style.width = "390px";
+  host.above.set(A.agentId, ONLY_DRAFTS);
+  seedChat(A, NOTHING_ABOVE);
+  seedHistory(A.agentId, 30, { ...userMessage(A.agentId), kind: "assistant_message" });
+  await filmOpening(A, host.answer);
+  expect(onScreen("draft-history-trigger")).toBe(true);
+  const copy = page.getByRole("button", { name: "Copy turn" }).elements().at(-1)!;
+  const { left, bottom, width } = copy.getBoundingClientRect();
+  // Its room reaches 13 down. The old drafts button may reach up into none of it.
+  const underCopy = document.elementFromPoint(left + width / 2, bottom + 12.5);
+  expect(copy.contains(underCopy)).toBe(true);
+  const button = visible("draft-history-trigger");
+  const { top, left: start, width: wide } = button.getBoundingClientRect();
+  expect(button.contains(document.elementFromPoint(start + wide / 2, top - 2))).toBe(false);
+});
+
+test("says why an old draft does not come back while the host is away", async () => {
+  await page.viewport(1180, 844);
+  await connect();
+  setHostInfo(null);
+  const drafts = [{ id: "earlier", createdAt: 1, preview: "a thought", attachmentCount: 0 }];
+  useLastSeenStore.getState().save(lastSeenKey(SERVER_ID, A.agentId), { drafts });
+  await show(onlyTabOf(A));
+  await userEvent.click(visible("draft-history-trigger"));
+  await expect.poll(() => onScreen("draft-history-item-0")).toBe(true);
+  await userEvent.click(visible("draft-history-item-0"));
+  await expect.poll(() => onScreen("app-toast-message")).toBe(true);
+  expect(visible("app-toast-message").textContent).toBe("Host is not connected");
+});
 
 test("keeps the line's room on the phone while the host has not sent what stood in it", async () => {
   await connect();
