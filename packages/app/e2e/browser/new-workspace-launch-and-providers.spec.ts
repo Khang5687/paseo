@@ -188,19 +188,25 @@ async function savePreferencesForNextLoad(
   await keepStorageOnNextLoad(page);
 }
 
-/** Keeps the app from reaching its host until the returned function is called. */
-async function holdHostConnection(page: Page): Promise<() => void> {
+/** The app reaches its host at `connect`, and knows its projects at `listProjects`. */
+async function holdHostConnection(page: Page) {
   let connect = () => {};
   const mayConnect = new Promise<void>((resolve) => {
     connect = resolve;
   });
+  let listProjects = () => {};
+  const mayListProjects = new Promise<void>((resolve) => {
+    listProjects = resolve;
+  });
   await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
     let server: ReturnType<typeof browser.connectToServer> | null = null;
     const waiting: Array<string | Buffer> = [];
-    browser.onMessage((message) => {
+    const send = async (message: string | Buffer) => {
+      if (message.toString().includes('"fetch_workspaces_request"')) await mayListProjects;
       if (server) server.send(message);
       else waiting.push(message);
-    });
+    };
+    browser.onMessage((message) => void send(message));
     const connectToServer = async () => {
       await mayConnect;
       server = browser.connectToServer();
@@ -209,7 +215,7 @@ async function holdHostConnection(page: Page): Promise<() => void> {
     };
     void connectToServer();
   });
-  return connect;
+  return { connect, listProjects };
 }
 
 function createNotice(page: Page, kind: "waitsForHost" | "providerGone" | "modelGone") {
@@ -724,13 +730,17 @@ test.describe("New workspace provider defaults", () => {
   }) => {
     const workspace = await seedWorkspace({ repoPrefix: "create-waits-" });
     try {
-      const connect = await holdHostConnection(page);
+      const host = await holdHostConnection(page);
       const { projectId } = workspace;
       await page.goto(buildNewWorkspaceRoute({ serverId: getServerId(), projectId }));
       await submitNewWorkspacePrompt(page, "Start when you can");
       await expect(createNotice(page, "waitsForHost")).toBeVisible();
 
-      connect();
+      host.connect();
+      await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
+        timeout: 30_000,
+      });
+      host.listProjects();
       await expect(page).toHaveURL(/\/workspace\//, { timeout: 60_000 });
       await expect(page.getByTestId("user-message").last()).toContainText("Start when you can");
       const { entries } = await workspace.client.fetchAgents();
