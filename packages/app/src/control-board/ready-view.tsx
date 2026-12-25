@@ -273,12 +273,10 @@ function ReplyBox({
   field: ReturnType<typeof useAnswerField>;
 }): ReactElement {
   const { t } = useTranslation();
-  const replyKey = boardReplyKey({
-    serverId: chat.serverId,
-    workspaceId: chat.workspaceId,
-    agentId,
-  });
-  const { text, fieldKey, typed } = useReplyWords(replyKey);
+  const { serverId, workspaceId } = chat;
+  const { text, fieldKey, typed } = useReplyWords(
+    boardReplyKey({ serverId, workspaceId, agentId }),
+  );
   const handleChange = useCallback(
     (value: string) => {
       typed.current = value;
@@ -298,7 +296,7 @@ function ReplyBox({
       <ScopedTheme name="dark">
         <FormTextInput
           ref={field.box}
-          resetKey={`${replyKey}:${fieldKey}`}
+          resetKey={`${chat.key}:${fieldKey}`}
           initialValue={text}
           onChangeText={handleChange}
           onFocus={field.onFocus}
