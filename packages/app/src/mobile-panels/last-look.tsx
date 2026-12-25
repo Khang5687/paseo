@@ -31,6 +31,9 @@ export function showLook(key: string, begin: () => void): boolean {
   noteLook("show");
   isShowing = true;
   show(look);
+  const now = onShown;
+  onShown = null;
+  now();
   return true;
 }
 
