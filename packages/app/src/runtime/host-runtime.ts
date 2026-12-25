@@ -1,3 +1,4 @@
+import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { createHostPluginClientBundleStore } from "@/plugins/client-bundles";
 import { pluginExecutionApprovals } from "@/plugins/execution-approval";
 import { watchdog } from "@/watchdog";
@@ -4135,6 +4136,10 @@ export class HostRuntimeStore {
 
 let singletonHostRuntimeStore: HostRuntimeStore | null = null;
 const HOST_RUNTIME_STORE_GLOBAL_KEY = "__paseoHostRuntimeStore";
+
+// Lab: what a mouse over a chat's row could do.
+(globalThis as { __readAhead?: unknown }).__readAhead = (serverId: string, agentId: string) =>
+  getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch());
 
 export function getHostRuntimeStore(): HostRuntimeStore {
   if (singletonHostRuntimeStore) {
