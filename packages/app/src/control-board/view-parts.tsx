@@ -179,7 +179,7 @@ export function ProjectLink({
   if (!name) return null;
   if (!viewKey) {
     return (
-      <View style={[styles.projectWords, style]} pointerEvents="none">
+      <View style={style} pointerEvents="none">
         <Text style={[styles.projectPlain, textStyle]} numberOfLines={1}>
           {name}
         </Text>

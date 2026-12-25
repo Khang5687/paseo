@@ -346,7 +346,11 @@ const styles = StyleSheet.create((theme) => ({
     boxShadow:
       "inset 0 0 0 1px #2c2c33, 0 1px 0 rgba(255,255,255,0.06), 0 3px 0 #040405, 0 5px 8px rgba(0,0,0,0.55)",
   },
+  // A lamp takes the room its name needs, so "Done or failed" is whole on a narrow phone.
   annunciatorCompact: {
+    flexGrow: 1,
+    flexShrink: 1,
+    flexBasis: "auto",
     height: boardText(theme, 58),
   },
   annunciatorAskHalo: {
@@ -415,7 +419,8 @@ const styles = StyleSheet.create((theme) => ({
     color: BOARD.annunciatorLabelDark,
   },
   annunciatorLabelCompact: {
-    fontSize: boardText(theme, 9),
+    // Larger, and the three names do not fit beside each other.
+    fontSize: Math.min(boardText(theme, 9), 11),
     letterSpacing: 1,
   },
   litAskText: {

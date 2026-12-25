@@ -11,14 +11,14 @@ import { BOARD } from "../board-colors";
 import type { BoardGauge } from "../gauges";
 import { Key } from "../keycap";
 import { findSendFailure, type WorkingChat } from "../model";
-import { openChatOnBoard } from "../open";
+import { openChatOnBoard, type ListedChat } from "../open";
 import { focusBoardChat, setWideTab, useBoardPlace } from "../place-store";
 import type { ReadyChat } from "../ready";
 import { ScriptJobReadout, type BoardScriptJob } from "../script-jobs";
 import type { BoardTodo } from "../todos";
 import { ChatList, TabLamp, type ListRow } from "./chat-list";
 import { LimitsKey } from "./limits";
-import { countNeedYou, describeWaiting, listTodoChats, type TodoChat } from "./model";
+import { countNeedYou, describeWaiting, listTodoChats, type TodoChat, type WideTab } from "./model";
 import { boardText } from "../text-size";
 
 // The left of the wide board: what needs him, what finished, what works, and SEND.

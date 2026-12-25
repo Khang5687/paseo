@@ -27,7 +27,7 @@ export function openFullChat(chat: { serverId: string; workspaceId: string }): v
   navigateToWorkspace({ serverId, workspaceId });
 }
 
-type ListedChat = Pick<
+export type ListedChat = Pick<
   ReadyChat,
   "key" | "serverId" | "workspaceId" | "projectId" | "projectName" | "title"
 >;
