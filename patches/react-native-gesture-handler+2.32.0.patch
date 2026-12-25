@@ -749,6 +749,22 @@ index 6ce3b8f..65cc6c8 100644
        target.setPointerCapture(event.pointerId);
      }
      const inBounds = isPointerInBounds(this.view, {
+diff --git a/node_modules/react-native-gesture-handler/src/handlers/createHandler.tsx b/node_modules/react-native-gesture-handler/src/handlers/createHandler.tsx
+index 19831a8..6abfc36 100644
+--- a/node_modules/react-native-gesture-handler/src/handlers/createHandler.tsx
++++ b/node_modules/react-native-gesture-handler/src/handlers/createHandler.tsx
+@@ -78,7 +78,10 @@ UIManagerAny.genericDirectEventTypes = {
+   ...customGHEventsConfig,
+ };
+ 
+-const UIManagerConstants = UIManagerAny.getViewManagerConfig?.('getConstants');
++// On Fabric this asks Android to describe every view manager there is, for an answer nothing reads.
++const UIManagerConstants = isFabric()
++  ? undefined
++  : UIManagerAny.getViewManagerConfig?.('getConstants');
+ 
+ if (UIManagerConstants) {
+   UIManagerConstants.genericDirectEventTypes = {
 diff --git a/node_modules/react-native-gesture-handler/src/web/handlers/GestureHandler.ts b/node_modules/react-native-gesture-handler/src/web/handlers/GestureHandler.ts
 index ddb79a3..4e1274c 100644
 --- a/node_modules/react-native-gesture-handler/src/web/handlers/GestureHandler.ts
