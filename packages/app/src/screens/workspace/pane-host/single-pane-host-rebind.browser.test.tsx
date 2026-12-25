@@ -650,8 +650,7 @@ it("shortens the hint of the empty message box on a small phone with large text"
   onTestFinished(() => spy.mockRestore());
   await connect();
   await showAgent(A);
-  const hint = () => composerTextbox().querySelector(".cm-placeholder")?.textContent;
-  await expect.poll(hint).toBe("Message, @ or /");
+  expect(composerTextbox().getAttribute("aria-placeholder")).toBe("Message, @ or /");
 });
 
 describe("a pane host that takes the next workspace in place", () => {
