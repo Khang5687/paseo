@@ -165,14 +165,21 @@ it("rule: the rail and the phone's chips mark Needs you or All, whichever he is 
   );
 }, 60_000);
 
+/** New chats for each run: the app keeps what it knows of a chat it has seen. */
+let run = 0;
+
 it("rule: the number on Needs you is purple, like the mark of every chat that asks him something", async () => {
   await assertProperty(
     asyncProperty(
       constantFrom<Picker>("rail", "chips"),
       array(boolean(), { minLength: 1, maxLength: 12 }).filter((asks) => asks.includes(true)),
       async (picker, asks) => {
+        run += 1;
         const workspaces = asks.map((isAsking, index) =>
-          makeWorkspace(`prj-${index}`, { status: isAsking ? "needs_input" : "done" }),
+          makeWorkspace(`prj-${run}-${index}`, {
+            id: `ws-${run}-${index}`,
+            status: isAsking ? "needs_input" : "done",
+          }),
         );
         // One more, because there is no strip with only one project.
         await openPicker(picker, "/", [...workspaces, makeWorkspace("prj-paseo")]);
@@ -188,8 +195,8 @@ it("rule: the number on Needs you is purple, like the mark of every chat that as
 
 const chatsOfProject = (chats: { daysAgo: number; background: boolean }[], project: number) =>
   chats.map(({ daysAgo, background }, index) =>
-    makeWorkspace(`prj-${project}`, {
-      id: `ws-${project}-${index}`,
+    makeWorkspace(`prj-${run}-${project}`, {
+      id: `ws-${run}-${project}-${index}`,
       background,
       lastUserMessageAt: new Date(Date.now() - daysAgo * 24 * 60 * 60 * 1000 - 60_000),
     }),
@@ -203,6 +210,7 @@ it("rule: More counts the same quiet projects over the chips as under the chat l
       boolean(),
       async (projects, showBackground) => {
         useSidebarViewStore.setState({ showBackground, groupMode: "project" });
+        run += 1;
         const workspaces = projects.flatMap(chatsOfProject);
         // Two busy ones, so there is a row of chips whatever the others are.
         await openPicker("chips", "/", [

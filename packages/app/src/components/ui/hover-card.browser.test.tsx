@@ -64,8 +64,11 @@ function Block({ width, height, testID }: { width: number; height: number; testI
 const TOOLBAR_STYLE: CSSProperties = {
   display: "flex",
   justifyContent: "flex-end",
-  padding: "0 160px",
+  // Room for a card on either side of the ring.
+  padding: "0 220px",
 };
+
+const GROUP_STYLE: CSSProperties = { display: "flex" };
 
 /** The upright line a card and its ring share. */
 const LINE = {
@@ -86,17 +89,19 @@ function Toolbar({
 }) {
   return (
     <div style={TOOLBAR_STYLE}>
-      <HoverCard>
-        <HoverCardTrigger>
-          <Block testID="ring" width={ring} height={ring} />
-        </HoverCardTrigger>
-        {children}
-      </HoverCard>
-      {buttons.map((width, index) => (
-        // The buttons have nothing but their place.
-        // eslint-disable-next-line react/no-array-index-key
-        <Block key={index} width={width} height={10} />
-      ))}
+      <div style={GROUP_STYLE}>
+        <HoverCard>
+          <HoverCardTrigger>
+            <Block testID="ring" width={ring} height={ring} />
+          </HoverCardTrigger>
+          {children}
+        </HoverCard>
+        {buttons.map((width, index) => (
+          // The buttons have nothing but their place.
+          // eslint-disable-next-line react/no-array-index-key
+          <Block key={index} width={width} height={10} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -105,14 +110,15 @@ test("rule: a card stays at the thing his mouse is on, also when that thing move
   await assertProperty(
     asyncProperty(
       record({
-        top: integer({ min: 0, max: 640 }),
+        // Room for a card over it and under it.
+        top: integer({ min: 240, max: 400 }),
         ring: integer({ min: 12, max: 48 }),
-        width: integer({ min: 40, max: 300 }),
+        width: integer({ min: 40, max: 200 }),
         height: integer({ min: 20, max: 220 }),
         placement: constantFrom("top" as const, "bottom" as const),
         alignment: constantFrom("start" as const, "center" as const, "end" as const),
       }),
-      array(array(integer({ min: 20, max: 90 }), { maxLength: 5 }), {
+      array(array(integer({ min: 20, max: 90 }), { maxLength: 4 }), {
         minLength: 2,
         maxLength: 4,
       }),

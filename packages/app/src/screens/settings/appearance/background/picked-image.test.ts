@@ -7,6 +7,7 @@ import {
   asyncProperty,
   boolean,
   constantFrom,
+  integer,
   oneof,
   uint8Array,
 } from "fast-check";
