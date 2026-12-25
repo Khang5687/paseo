@@ -7,7 +7,7 @@ import {
   saveQuestionAnswer,
   useQuestionAnswerStore,
 } from "@/questions/answer-store";
-import type { BoardReply } from "./place-store";
+import type { BoardReply } from "./reply-store";
 import { listReviewGroups, takeOutAnswer } from "./review";
 
 const serverId = "review-host";

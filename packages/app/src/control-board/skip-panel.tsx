@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { FormTextInput } from "@/components/ui/form-field";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useSkipPanel, type TodoSkip } from "@/needs-you/skip-todo";
+import { useAnswerField } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 
@@ -47,9 +48,13 @@ export function SkipField({ skip, testID }: { skip: TodoSkip; testID: string }):
   const { autoFocus, onChangeText, onSkip } = useSkipPanel(skip);
   const busy = skip.disabled || skip.sending;
   const placeholder = t("needsYou.todos.skipReason");
+  const { row, box, onFocus, onBlur } = useAnswerField(true);
   return (
-    <View style={styles.own}>
+    <View ref={row} style={styles.own} collapsable={false}>
       <FormTextInput
+        ref={box}
+        onFocus={onFocus}
+        onBlur={onBlur}
         size="md"
         autoFocus={autoFocus}
         onChangeText={onChangeText}

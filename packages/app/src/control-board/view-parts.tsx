@@ -21,7 +21,7 @@ import {
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { afterTyping } from "./answer-typing";
+import { afterTyping, useTypedCardInView } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Engraved } from "./parts";
@@ -61,25 +61,41 @@ export function BigViewHead({
 
 /**
  * A scroll that puts itself back where the owner left it: its offset lives in the place store
- * under `area`, and it scrolls there once the content is tall enough.
+ * under `area`, and it scrolls there once the content is tall enough. It also brings the box typed
+ * in over the keyboard, in an `AnswerTypingArea`.
  */
 export function KeptScrollView({
   area,
   scrollRef,
   style,
-  contentContainerStyle,
+  contentStyle,
+  covered,
   onLayout,
   children,
 }: {
   area: string;
   scrollRef?: RefObject<ScrollView | null>;
   style?: StyleProp<ViewStyle>;
-  contentContainerStyle?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  /** How much of its foot stays under the keyboard. */
+  covered?: number;
   onLayout?: (event: LayoutChangeEvent) => void;
   children: ReactNode;
 }): ReactElement {
   const ownRef = useRef<ScrollView>(null);
   const ref = scrollRef ?? ownRef;
+  const {
+    contentRef,
+    onLayout: onTypingLayout,
+    onContentLayout,
+  } = useTypedCardInView(ref, covered);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      onTypingLayout(event);
+      onLayout?.(event);
+    },
+    [onLayout, onTypingLayout],
+  );
   const restored = useRef(false);
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) =>
@@ -107,15 +123,16 @@ export function KeptScrollView({
     <ScrollView
       ref={ref}
       style={style}
-      contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
-      onLayout={onLayout}
+      onLayout={handleLayout}
       onScroll={handleScroll}
       onScrollBeginDrag={handleDrag}
       onContentSizeChange={handleContentSize}
       scrollEventThrottle={32}
     >
-      {children}
+      <View ref={contentRef} onLayout={onContentLayout} style={contentStyle} collapsable={false}>
+        {children}
+      </View>
     </ScrollView>
   );
 }

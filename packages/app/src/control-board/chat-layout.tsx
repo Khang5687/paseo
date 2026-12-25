@@ -146,11 +146,11 @@ export function BoardChatPhone({
         }),
     [barHeight, dragFrom, fullHeight, settle, sheetHeight],
   );
-  const sheetStyle = useAnimatedStyle(() => ({ height: sheetHeight.value }));
+  const sheetStyle = useAnimatedStyle(() => ({ height: sheetHeight.value }), [sheetHeight]);
   // Down, the bottom safe area would show the question's top edge under the bar.
   const questionStyle = useAnimatedStyle(
     () => ({ opacity: sheetHeight.value > barHeight ? 1 : 0 }),
-    [barHeight],
+    [barHeight, sheetHeight],
   );
   const accessibilityState = useMemo(() => ({ expanded: raised }), [raised]);
 

@@ -10,6 +10,7 @@ import {
 import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
 import { StyleSheet } from "react-native-unistyles";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useTypedCardInView } from "../answer-typing";
 import { BOARD } from "../board-colors";
 import { DOCK_SHARE } from "./layout";
 
@@ -82,9 +83,13 @@ function DockBody({
     const { view, content, y } = size.current;
     setMore(view > 0 && content - view - y > 4);
   }, []);
+  const { contentRef, onLayout, onContentLayout } = useTypedCardInView(ref);
   const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => update({ view: event.nativeEvent.layout.height }),
-    [update],
+    (event: LayoutChangeEvent) => {
+      update({ view: event.nativeEvent.layout.height });
+      onLayout(event);
+    },
+    [onLayout, update],
   );
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) =>
@@ -103,7 +108,6 @@ function DockBody({
       <ScrollView
         ref={ref}
         style={styles.body}
-        contentContainerStyle={styles.bodyContent}
         onLayout={handleLayout}
         onScroll={handleScroll}
         onContentSizeChange={handleContentSize}
@@ -111,7 +115,14 @@ function DockBody({
         keyboardShouldPersistTaps="handled"
         testID={testID}
       >
-        {children}
+        <View
+          ref={contentRef}
+          onLayout={onContentLayout}
+          style={styles.bodyContent}
+          collapsable={false}
+        >
+          {children}
+        </View>
       </ScrollView>
       {more ? <BodyFade /> : null}
     </View>
