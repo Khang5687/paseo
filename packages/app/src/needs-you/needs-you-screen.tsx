@@ -14,6 +14,7 @@ import { OwnerTodosSection } from "./owner-todos";
 import { countAnswers, useAnswerFor } from "./send-every-chat";
 import { useAnswerableChats, useHeldQuestionChats, useOwnerTodos } from "./use-needs-you";
 import { WatchColumnShowButton } from "./watch-column";
+import { useFirstPage } from "./use-first-page";
 
 const watchColumnShowButton = <WatchColumnShowButton />;
 
@@ -33,6 +34,7 @@ function NeedsYouScreenContent(): ReactElement {
   const todos = useOwnerTodos();
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
+  const shown = useFirstPage(chats.length, 3);
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
   // Only old to-dos: nothing waits, and their folded line stays under the notice.
   const empty = chats.length === 0 && todos.every((row) => row.todo.old) && pluginCount === 0;
@@ -49,7 +51,7 @@ function NeedsYouScreenContent(): ReactElement {
         <View style={empty ? styles.emptyNotice : null}>
           <ChatListNotice empty={empty} />
         </View>
-        {chats.map((chat) => (
+        {chats.slice(0, shown).map((chat) => (
           <NeedsYouChatSection key={chat.key} chat={chat} answerFor={answerFor} />
         ))}
         {todos.length > 0 ? <OwnerTodosSection rows={todos} /> : null}

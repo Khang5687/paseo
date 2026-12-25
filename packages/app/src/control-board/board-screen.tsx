@@ -127,6 +127,7 @@ import { useBoardRound, waitingChatTarget } from "./use-board-round";
 import { MINUTE_MS, useBoardKeepAwake, useNow } from "./use-now";
 import { BoardMarkUpPad } from "./markup-pad";
 import { BigViewHead, KeptScrollView, ProjectLink, ProjectLinksContext } from "./view-parts";
+import { useFirstPage } from "@/needs-you/use-first-page";
 import { WideBoard } from "./wide/board-wide";
 import { WIDE_GAP } from "./wide/layout";
 import { boardText } from "./text-size";
@@ -1585,6 +1586,7 @@ function NextUpBlock({
   hostLabels: ReadonlyMap<string, string>;
 }): ReactElement {
   const { t } = useTranslation();
+  const shown = useFirstPage(chats.length, 1);
   return (
     <RailBlock
       title={t("board.nextUp")}
@@ -1592,7 +1594,7 @@ function NextUpBlock({
       empty={t("board.nothingElse")}
       testID="board-next-up"
     >
-      {chats.map((chat) => (
+      {chats.slice(0, shown).map((chat) => (
         <NextUpRow
           key={chat.key}
           chat={chat}
