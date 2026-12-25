@@ -162,6 +162,14 @@ const patchedPackages = [
     patchPrefix: "lucide-react-native+",
     cwd: "packages/app",
   },
+  // The Markdown editor crashed on every file that starts with a `---` properties block: its widget
+  // declares a field over a getter of CodeMirror's WidgetType, and Metro assigns to fields. Remove
+  // when an @openmarkdown-dev/editor release has no `editable` field on PropertiesWidget.
+  {
+    nodeModulesPath: "packages/app/node_modules/@openmarkdown-dev/editor",
+    patchPrefix: "@openmarkdown-dev+editor+",
+    cwd: "packages/app",
+  },
   // Reconcile ResponderEventPlugin trackedTouchCount and ResponderTouchHistoryStore touchBank with
   // nativeEvent.touches.length so an unmatched touch start or single-pointer synthetic cancel
   // (e.g. Modal dismiss while touching, RNGH pinch takeover, or double ACTION_DOWN in
