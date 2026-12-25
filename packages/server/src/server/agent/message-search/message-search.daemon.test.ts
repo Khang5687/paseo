@@ -29,6 +29,13 @@ test("searches every chat on the host over the WebSocket API", async () => {
     const timeline = await ctx.client.fetchAgentTimeline(agent.id);
     expect(result.hit.epoch).toBe(timeline.epoch);
 
+    const inChat = await ctx.client.searchAgentTimeline({ agentId: agent.id, query: "desk" });
+    expect(inChat).toMatchObject({
+      epoch: timeline.epoch,
+      locations: [{ seq: result.hit.seq, role: "user", count: 1 }],
+      nextCursor: null,
+    });
+
     await ctx.daemon.daemon.agentManager.archiveAgent(agent.id);
     const hidden = await ctx.client.searchAgentMessages({
       query: "desk",

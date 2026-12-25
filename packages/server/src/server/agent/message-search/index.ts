@@ -1,13 +1,16 @@
 import { createHash } from "node:crypto";
 import { mkdir, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setImmediate as nextTurn } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { AgentMessagesCopyPut } from "@getpaseo/client/internal/daemon-client";
 import type {
   AgentMessagesSearchRequestMessageSchema,
   AgentMessagesSearchResponseMessageSchema,
 } from "@getpaseo/protocol/messages";
+import { findPattern } from "@getpaseo/protocol/search/find-text";
 import type { z } from "zod";
+import { countBlockMatches, SearchPageBuilder, type SearchPage } from "../chat-search/index.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentStorage, ChatFacts } from "../agent-storage.js";
@@ -28,6 +31,7 @@ import {
   type MessageCopyState,
   type MessageCopyTarget,
 } from "./internal/copies.js";
+import { ChatText } from "./internal/chat-text.js";
 import { queryTerms } from "./internal/fold.js";
 import { MessageIndexer } from "./internal/indexer.js";
 import { buildSnippet, compileQuery, typoAlternatives, type Snippet } from "./internal/query.js";
@@ -37,6 +41,7 @@ import {
   messageSearchSchema,
   type CompiledQuery,
   type DocFilter,
+  type IndexedMessage,
   type MatchedDoc,
 } from "./internal/store.js";
 
@@ -117,6 +122,7 @@ export type MessageSearchPage = Omit<SearchPayload, "requestId" | "error" | "res
  */
 export class MessageSearch {
   private readonly indexer: MessageIndexer;
+  private readonly chatText: ChatText;
   private readonly backfill: HistoryBackfill;
   private timer: ReturnType<typeof setTimeout> | undefined;
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
@@ -133,6 +139,7 @@ export class MessageSearch {
     private readonly store: MessageSearchStore,
   ) {
     this.indexer = new MessageIndexer(deps.timelineDatabase, store);
+    this.chatText = new ChatText(store);
     this.backfill = new HistoryBackfill({
       listRecords: () => deps.agentStorage.listAll(),
       attempted: () => store.backfilled(),
@@ -182,6 +189,7 @@ export class MessageSearch {
     clearTimeout(this.copyTimer);
     this.timer = undefined;
     this.copyTimer = undefined;
+    this.chatText.release();
     this.database.close();
   }
 
@@ -253,6 +261,55 @@ export class MessageSearch {
     });
     const next = offset + limit;
     return { results, nextCursor: next < matches.length ? next : null, indexing };
+  }
+
+  /**
+   * Find in one chat: every message that matches, in history order, as `searchTimeline` lists them
+   * but from the index, which holds the text of the chat's messages ready to search. A chat the
+   * index does not hold yet is indexed first. An empty query matches nothing and gets the chat
+   * ready. Null when the timeline has no history of it.
+   */
+  async findInChat(request: {
+    agentId: string;
+    query: string;
+    cursor?: number;
+    anyAccent?: boolean;
+  }): Promise<{ head: MessageSearchHead; page: SearchPage } | null> {
+    const { agentId, cursor = 0 } = request;
+    for (;;) {
+      const state = this.indexer.syncAgent(agentId, SLICE_BUDGET_MS);
+      if (state === "missing") return null;
+      if (state === "current") break;
+      await nextTurn();
+      if (this.closed) throw new Error("Search is not available on this host");
+    }
+    // No await from here on, so the page and its head are one state of the history.
+    const scope = this.indexer.scope(agentId)!;
+    const head = { epoch: scope.epoch, retirementCount: scope.retirementCount };
+    const messages = this.chatText.read(scope);
+    const builder = new SearchPageBuilder(cursor);
+    const pattern = findPattern(request.query, { anyAccent: request.anyAccent });
+    if (!pattern) return { head, page: builder.page(false) };
+    for (const message of messages) {
+      const count = this.countInMessage(agentId, message, pattern);
+      if (!builder.add(message.seqEnd, message.role, count)) {
+        return { head, page: builder.page(true) };
+      }
+    }
+    return { head, page: builder.page(false) };
+  }
+
+  /** Matches in one indexed message, never across two blocks of a reply. */
+  private countInMessage(agentId: string, message: IndexedMessage, pattern: RegExp): number {
+    let count = 0;
+    pattern.lastIndex = 0;
+    for (let match = pattern.exec(message.text); match; match = pattern.exec(message.text)) {
+      if (message.role === "assistant" && match[0].includes("\n")) {
+        return countBlockMatches(this.indexer.readBlocks(agentId, message.seqStart), pattern);
+      }
+      count += 1;
+    }
+    return count;
   }
 
   /** Target side: how far the copy `sourceServerId` pushed here goes. */

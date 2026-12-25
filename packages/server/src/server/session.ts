@@ -24,7 +24,7 @@ import {
   type AgentPromptSource,
 } from "./agent/agent-messages/index.js";
 import { AGENT_TOOLS_SOURCE_ID } from "./agent/host-operations/index.js";
-import type { MessageSearch } from "./agent/message-search/index.js";
+import type { MessageSearch, MessageSearchHead } from "./agent/message-search/index.js";
 import type { SaveBeforeArchive } from "./save-before-archive/index.js";
 import {
   AgentDirectory,
@@ -61,7 +61,7 @@ import {
   createAuthenticationSession,
   isAuthenticationRequest,
 } from "./authentication/index.js";
-import { searchTimeline } from "./agent/chat-search/index.js";
+import { searchTimeline, type SearchPage } from "./agent/chat-search/index.js";
 import type { BrowserToolsBroker } from "./browser-tools/broker.js";
 import { BrowserAutomationHostCapabilitySchema } from "@getpaseo/protocol/browser-automation/capabilities";
 import type {
@@ -12472,21 +12472,10 @@ export class Session {
     source?: object,
   ): Promise<void> {
     try {
-      await this.loadAgentHistoryPayload(msg.agentId);
-      const rows = await this.agentManager.getTimelineRows(msg.agentId);
-      const before = await this.agentManager.fetchTimeline(msg.agentId, {
-        direction: "tail",
-        limit: 1,
-      });
-      const result = await searchTimeline({ rows, query: msg.query, cursor: msg.cursor });
-      const after = await this.agentManager.fetchTimeline(msg.agentId, {
-        direction: "tail",
-        limit: 1,
-      });
-      if (after.epoch !== before.epoch || after.retirementCount !== before.retirementCount) {
-        throw new Error("History changed; search again");
-      }
-      const epoch = this.wireEpoch(before.epoch, before.retirementCount, source);
+      await this.resolveAgentHistorySource(msg.agentId);
+      const { head, page } =
+        (await this.messageSearch?.findInChat(msg)) ?? (await this.searchWholeTimeline(msg));
+      const epoch = this.wireEpoch(head.epoch, head.retirementCount, source);
       this.emitForSource(
         {
           type: "agent.timeline.search.response",
@@ -12494,7 +12483,7 @@ export class Session {
             requestId: msg.requestId,
             agentId: msg.agentId,
             epoch,
-            ...result,
+            ...page,
             error: null,
           },
         },
@@ -12516,6 +12505,21 @@ export class Session {
         source,
       );
     }
+  }
+
+  /** Find in one chat without the message index: every row is read and every reply parsed. */
+  private async searchWholeTimeline(
+    msg: Extract<SessionInboundMessage, { type: "agent.timeline.search.request" }>,
+  ): Promise<{ head: MessageSearchHead; page: SearchPage }> {
+    const tail = { direction: "tail", limit: 1 } as const;
+    const rows = await this.agentManager.getTimelineRows(msg.agentId);
+    const head = await this.agentManager.fetchTimeline(msg.agentId, tail);
+    const page = await searchTimeline({ ...msg, rows });
+    const after = await this.agentManager.fetchTimeline(msg.agentId, tail);
+    if (after.epoch !== head.epoch || after.retirementCount !== head.retirementCount) {
+      throw new Error("History changed; search again");
+    }
+    return { head, page };
   }
 
   private async handleAgentTimelineListPromptsRequest(

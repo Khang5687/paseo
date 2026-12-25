@@ -311,6 +311,7 @@ export const en = {
       moveUp: "Move up",
       moveDown: "Move down",
       reorder: "Drag to reorder",
+      show: "Show",
       showMore: "Show {{count}} more",
       showLess: "Show less",
       updateFailed: "Unable to update queue",
@@ -386,6 +387,7 @@ export const en = {
     },
     sendingPhotos_one: "Sending {{count}} photo…",
     sendingPhotos_other: "Sending {{current}} of {{count}} photos…",
+    messageDeclinesRequest: "Sending a message says no to the request above.",
     sendInBackground: {
       notice_one: "Sending {{count}} photo to {{chat}}",
       notice_other: "Sending {{count}} photos to {{chat}}",
@@ -407,6 +409,7 @@ export const en = {
       pasteImageFailed: "Failed to paste image",
       fileTooLarge: "{{fileName}} is too large (max {{size}})",
       attachmentsTooLarge: "Attachments are {{size}} MB, limit is {{limit}} MB; remove some.",
+      sendFailedInOtherChat: "Sending to {{chat}} failed. Your words are back in its message box.",
     },
     providerSwitch: {
       switchingNextMessage: "Switching to {{provider}} on next message",
@@ -2066,6 +2069,11 @@ export const en = {
       chooseProject: "Choose project",
     },
     titlePlaceholder: "Title (optional)",
+    createNotice: {
+      waitsForHost: "No connection to {{host}}. The chat starts when it is back.",
+      providerGone: "{{provider}} is not available on {{host}}. Pick another model.",
+      modelGone: "{{model}} is no longer offered. This chat uses {{used}}.",
+    },
     errors: {
       hostDisconnected: "Host is not connected",
       createWorktreeFailed: "Failed to create worktree",

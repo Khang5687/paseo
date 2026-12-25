@@ -39,7 +39,7 @@ A steer the agent process took counts as sent even when the turn ended while it 
 
 While the list sends, the composer shows "Sending 2 of 4 photos…" (`composer-send-progress`) instead of an error.
 
-A send cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). It does not re-add the optimistic row; the progress line and the host's echo show it. If it then fails for real, the entry keeps its `failure`; that chat's composer, once idle and empty, puts the text and photos back with the error and Retry. Its photos stay out of attachment GC while the entry exists (`collectOutboxAttachmentIds`).
+A send cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). It does not re-add the optimistic row; the progress line and the host's echo show it. If it then fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. Its photos stay out of attachment GC while the entry exists (`collectOutboxAttachmentIds`).
 
 ## Keeping the process alive
 

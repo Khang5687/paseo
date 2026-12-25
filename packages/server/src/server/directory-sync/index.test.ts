@@ -1,3 +1,12 @@
+import type { WorkspaceDescriptorPayload } from "@getpaseo/protocol/messages";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import { DirectorySyncService } from "./index.js";
 
@@ -9,6 +18,72 @@ function project(projectId: string, name: string) {
     projectKind: "git" as const,
   };
 }
+
+interface Entry {
+  id: string;
+  name: string;
+}
+
+type AgentDirectoryEntry =
+  Parameters<DirectorySyncService["synchronizeAgents"]>[0] extends Iterable<infer Item>
+    ? Item
+    : never;
+
+function list(
+  service: DirectorySyncService,
+  collection: "projects" | "workspaces" | "agents",
+  entries: Entry[],
+  device: object,
+): void {
+  if (collection === "projects") {
+    const projects = entries.map(({ id, name }) => project(id, name));
+    service.synchronizeProjects(projects, {}, device);
+  } else if (collection === "workspaces") {
+    service.synchronizeWorkspaces(entries as WorkspaceDescriptorPayload[], {}, true, device);
+  } else {
+    const agents = entries.map((agent) => ({ agent }) as unknown as AgentDirectoryEntry);
+    service.synchronizeAgents(agents, {}, true, device);
+  }
+}
+
+function changedIds(before: Entry[], after: Entry[]): string[] {
+  const names = (entries: Entry[]) => new Map(entries.map(({ id, name }) => [id, name]));
+  const [was, is] = [names(before), names(after)];
+  return [...new Set([...was.keys(), ...is.keys()])]
+    .filter((id) => was.get(id) !== is.get(id))
+    .sort();
+}
+
+test("rule: every project, workspace and chat one device finds changed is told to the other devices", () => {
+  const listing = record({
+    collection: constantFrom("projects", "workspaces", "agents"),
+    entries: uniqueArray(
+      record({ id: constantFrom("a", "b", "c"), name: constantFrom("Old", "New") }),
+      { selector: ({ id }) => id },
+    ),
+    device: constantFrom({ name: "phone" }, { name: "laptop" }),
+  });
+  assertProperty(
+    property(array(listing, { maxLength: 12 }), (listings) => {
+      const service = new DirectorySyncService("generation");
+      const told: unknown[] = [];
+      service.observeSnapshotChanges((change, foundBy) => {
+        told.push({ ...change, ids: [...change.ids].sort(), foundBy });
+      });
+      const last = new Map<string, Entry[]>();
+      const expected: unknown[] = [];
+      for (const { collection, entries, device } of listings) {
+        const before = last.get(collection);
+        // Nobody has listed before the first time, so nobody can have missed a change.
+        const ids = before ? changedIds(before, entries) : [];
+        if (ids.length > 0) expected.push({ collection, ids, foundBy: device });
+        last.set(collection, entries);
+        list(service, collection, entries, device);
+      }
+      expect(told).toEqual(expected);
+    }),
+  );
+});
 
 describe("DirectorySyncService", () => {
   test("owns sequencing and returns wire-ready latest project changes", () => {
