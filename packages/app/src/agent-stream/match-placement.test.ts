@@ -49,6 +49,13 @@ it("knows when the match is in view already", () => {
   expect(at(320, 600)).toBe(false);
 });
 
+it("does not aim again at words that the end of the chat keeps out of the free area", () => {
+  const newest = { ...PHONE, rowTop: 9000, rowHeight: 1000, depth: 1 };
+  const end = PHONE.contentHeight - PHONE.viewportHeight;
+  expect(placeMatch({ ...newest, scrollOffset: end }).inView).toBe(true);
+  expect(placeMatch({ ...newest, scrollOffset: end - 50 }).inView).toBe(false);
+});
+
 it("adds room above the oldest message, once", () => {
   const oldest = { ...PHONE, rowTop: 80 };
   expect(landed(oldest)).toMatchObject({ top: 400, topRoom: 320 });
