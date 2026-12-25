@@ -3,13 +3,14 @@ import { PortalHost, PortalProvider } from "@gorhom/portal";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
-import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
+import type { SessionOutboundMessage, UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import { MutableDaemonConfigSchema } from "@getpaseo/protocol/messages";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   array,
   assert as assertProperty,
   asyncProperty,
+  boolean,
   constantFrom,
   nat,
   option,
@@ -24,7 +25,9 @@ import { page, userEvent } from "vitest/browser";
 import type { AgentQueueModel } from "@/agent-queue";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { agentComposer } from "@/composer/agent-composer";
-import { useDraftStore } from "@/stores/draft-store";
+import type { OutboxEntry } from "@/composer/outbox/model";
+import { useOutboxStore } from "@/composer/outbox/store";
+import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
@@ -74,6 +77,35 @@ vi.mock("@/agent-queue", async (importOriginal) => {
   };
   return { ...real, useAgentQueue };
 });
+// Voice mode, for a test that presses its button.
+const fakeVoice = vi.hoisted(() => ({ current: null as VoiceContextValue | null }));
+vi.mock("@/contexts/voice-context", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/contexts/voice-context")>();
+  const useVoiceOptional: typeof real.useVoiceOptional = () => {
+    const voice = real.useVoiceOptional();
+    return fakeVoice.current ?? voice;
+  };
+  return { ...real, useVoiceOptional };
+});
+type VoiceContextValue = NonNullable<
+  ReturnType<typeof import("@/contexts/voice-context").useVoiceOptional>
+>;
+const IDLE_VOICE: VoiceContextValue = {
+  phase: "disabled",
+  isVoiceMode: false,
+  isVoiceSwitching: false,
+  isMuted: false,
+  activeServerId: null,
+  activeAgentId: null,
+  listenState: null,
+  liveText: "",
+  waitingForOver: false,
+  startVoice: async () => {},
+  stopVoice: async () => {},
+  isVoiceModeForAgent: () => false,
+  toggleMute: () => {},
+  wake: () => {},
+};
 ensurePanelsRegistered();
 
 const SERVER_ID = "srv-rebind";
@@ -992,7 +1024,8 @@ function toolbarButton(name: string): HTMLElement {
 /** What a finger at the middle of `spot` presses now. */
 async function pressAt(spot: DOMRect) {
   const target = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
-  await act(async () => (target as HTMLElement).click());
+  // The spinner inside a button is an SVG, which has no click() of its own.
+  await act(async () => target?.dispatchEvent(new MouseEvent("click", { bubbles: true })));
 }
 
 /** Puts words in the box the way a plugin command or a recalled message does. */
@@ -1041,6 +1074,44 @@ function queuedMessage(text: string): PaseoAgentQueueItem {
   };
 }
 
+const NOTES: UploadedFileAttachment = {
+  type: "uploaded_file",
+  id: "notes",
+  fileName: "notes.txt",
+  mimeType: "text/plain",
+  size: 1,
+  path: "/tmp/notes.txt",
+};
+
+const draftKeyOfA = () => buildDraftStoreKey({ serverId: SERVER_ID, agentId: A.agentId });
+const savedDraft = () => useDraftStore.getState().getDraftInput(draftKeyOfA());
+
+function dropAttachments() {
+  const update = (draft: DraftInput) => ({ ...draft, attachments: [] });
+  return act(async () =>
+    useDraftStore.getState().updateDraftInput({ draftKey: draftKeyOfA(), update }),
+  );
+}
+
+/** A message with a file that its host would not take, as the to-send list hands it back. */
+function failedEntry(text: string): OutboxEntry {
+  return {
+    id: `entry-${text}`,
+    serverId: SERVER_ID,
+    agentId: A.agentId,
+    text,
+    spoken: false,
+    attachments: [{ kind: "file", attachment: NOTES }],
+    attachmentSubmitFormat: "forge",
+    activeTurnBehavior: null,
+    uploads: [],
+    sendStarted: true,
+    since: null,
+    createdAt: 0,
+    failure: "The host is offline",
+  };
+}
+
 const typedWords = array(constantFrom("fix", "xin", "chào", "😀", "why?", "x".repeat(60)), {
   minLength: 1,
   maxLength: 6,
@@ -1086,25 +1157,49 @@ test("rule: words that were not sent are back in their chat, with the ones typed
       typedWords,
       option(typedWords, { nil: "" }),
       constantFrom("his chat", "another tab", "another workspace"),
-      async (words, typedSince, place) => {
+      boolean(),
+      async (words, typedSince, place, hasPhoto) => {
         await read["his chat"]();
+        await dropAttachments();
         await setComposerText(words);
-        await act(async () => toolbarButton("Send message").click());
+        // The to-send list has the message with photos; it says when that one failed.
+        if (!hasPhoto) await act(async () => toolbarButton("Send message").click());
         await setComposerText(typedSince);
         await read[place]();
-        await sends.lose();
+        if (hasPhoto) {
+          await act(async () => useOutboxStore.getState().put(failedEntry(words)));
+        } else {
+          await sends.lose();
+        }
         await read["his chat"]();
 
         const all = typedSince ? `${words}\n\n${typedSince}` : words;
-        const saved = useDraftStore
-          .getState()
-          .getDraftInput(buildDraftStoreKey({ serverId: SERVER_ID, agentId: A.agentId }));
-        expect(saved?.text).toBe(all);
+        expect(savedDraft()).toEqual({
+          text: all,
+          attachments: hasPhoto ? [{ kind: "file", attachment: NOTES }] : [],
+        });
         expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
       },
     ),
     { numRuns: 25 },
   );
+});
+
+test("the next message, begun just as the last one comes back, gets a line of its own", async () => {
+  const sends = heldSends();
+  await connect({ sendAgentMessage: sends.sendAgentMessage });
+  await switchTo(A);
+  await typeInComposer("clean up the logs");
+  await userEvent.keyboard("{Enter}");
+  await sends.lose();
+  await userEvent.keyboard("and then ship");
+
+  expect(composerTextbox().innerText.split("\n").filter(Boolean)).toEqual([
+    "clean up the logs",
+    "and then ship",
+  ]);
+  await userEvent.keyboard("{Enter}");
+  expect(await sends.lose()).toBe("clean up the logs\n\nand then ship");
 });
 
 test("says which chat a failed message was for when another chat is on screen", async () => {
@@ -1120,71 +1215,132 @@ test("says which chat a failed message was for when another chat is on screen", 
     .toBeVisible();
 });
 
+const PRESSES = {
+  tap: (send: HTMLElement) => act(async () => send.click()),
+  // A real pointer: its release lands on the button that took the place of Send.
+  "long press": (send: HTMLElement) => userEvent.click(send, { delay: 700 }),
+};
+
 test("rule: a second tap where Send was does not stop the chat, and a later tap does", async () => {
-  let stops = 0;
+  const sends = heldSends();
+  let takesAtOnce = true;
+  let acted = 0;
+  const countAct = async () => {
+    acted += 1;
+  };
   await connect({
-    sendAgentMessage: (async () => {}) as unknown as DaemonClient["sendAgentMessage"],
-    cancelAgent: (async () => {
-      stops += 1;
-    }) as unknown as DaemonClient["cancelAgent"],
+    sendAgentMessage: (...send) =>
+      takesAtOnce
+        ? (Promise.resolve() as unknown as ReturnType<DaemonClient["sendAgentMessage"]>)
+        : sends.sendAgentMessage(...send),
+    cancelAgent: countAct as unknown as DaemonClient["cancelAgent"],
   });
-  seedAgent(A, {
-    status: "running",
-    turn: { phase: "open", turnId: "turn-1", startedAt: new Date(), cancellationRequestId: null },
+  fakeVoice.current = { ...IDLE_VOICE, startVoice: countAct };
+  onTestFinished(() => {
+    fakeVoice.current = null;
   });
   await switchTo(A);
   let now = performance.now();
   const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
   onTestFinished(() => clock.mockRestore());
-  await assertProperty(
-    asyncProperty(typedWords, array(nat(250), { maxLength: 2 }), async (words, gaps) => {
-      stops = 0;
-      await setComposerText(words);
-      const send = toolbarButton("Send and steer");
-      const spot = send.getBoundingClientRect();
-      await act(async () => send.click());
-      expect(composerText()).toBe("");
-      expect(toolbarButton("Stop agent").getBoundingClientRect().x).toBeCloseTo(spot.x, 0);
-      for (const gap of gaps) {
-        now += gap;
-        await pressAt(spot);
-      }
-      expect(stops).toBe(0);
-      now += 600;
-      await pressAt(spot);
-      expect(stops).toBe(1);
-      await expect.poll(() => composer().querySelector('[aria-label="Stop agent"]')).not.toBeNull();
-    }),
-    { numRuns: 25 },
-  );
-});
+
+  // What takes the place of Send once the message has left the box.
+  const PLACES = {
+    Stop: { runs: true, atOnce: true, send: "Send and steer", next: "", label: "Stop agent" },
+    // With the next words in the box, Send spins there and stops the chat.
+    "Send, still sending": {
+      runs: true,
+      atOnce: false,
+      send: "Send and steer",
+      next: "next",
+      label: "Interrupt agent",
+    },
+    "Voice mode": {
+      runs: false,
+      atOnce: true,
+      send: "Send message",
+      next: "",
+      label: "Enable Voice mode",
+    },
+  };
+  for (const { runs, atOnce, send: sendLabel, next, label } of Object.values(PLACES)) {
+    takesAtOnce = atOnce;
+    await act(async () =>
+      seedAgent(A, {
+        status: runs ? "running" : "idle",
+        ...(runs && {
+          turn: {
+            phase: "open",
+            turnId: "turn-1",
+            startedAt: new Date(),
+            cancellationRequestId: null,
+          },
+        }),
+      }),
+    );
+    for (const press of Object.values(PRESSES)) {
+      await assertProperty(
+        asyncProperty(typedWords, array(nat(250), { maxLength: 2 }), async (words, gaps) => {
+          await setComposerText(words);
+          acted = 0;
+          const send = toolbarButton(sendLabel);
+          const sendAt = send.getBoundingClientRect();
+          await press(send);
+          expect(composerText()).toBe("");
+          if (next) await setComposerText(next);
+          const spot = toolbarButton(label).getBoundingClientRect();
+          expect(spot.x).toBeCloseTo(sendAt.x, 0);
+          for (const gap of gaps) {
+            now += gap;
+            await pressAt(spot);
+          }
+          expect(acted).toBe(0);
+          now += 600;
+          await pressAt(spot);
+          expect(acted).toBe(1);
+          if (!atOnce) await sends.take();
+        }),
+        { numRuns: 5 },
+      );
+    }
+  }
+}, 60_000);
 
 test("rule: taking a queued message back to edit keeps the words he was typing", async () => {
   await connect({}, { agentMessageQueue: true });
-  let queued = "";
+  let queued = queuedMessage("");
   heldQueue.current = {
     getSnapshot: () => ({
       status: "ready",
       held: false,
-      items: [queuedMessage(queued)],
+      items: [queued],
       busy: new Set(),
     }),
-    withdraw: async () => ({ withdrawn: true, item: queuedMessage(queued) }),
+    withdraw: async () => ({ withdrawn: true, item: queued }),
   };
   onTestFinished(() => {
     heldQueue.current = null;
   });
   await switchTo(A);
   await assertProperty(
-    asyncProperty(typedWords, option(typedWords, { nil: "" }), async (message, typing) => {
-      queued = message;
-      await setComposerText(typing);
-      await act(async () =>
-        document.querySelector<HTMLElement>('[aria-label="Edit queued message"]')!.click(),
-      );
-      const all = typing ? `${message}\n\n${typing}` : message;
-      expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
-    }),
+    asyncProperty(
+      typedWords,
+      option(typedWords, { nil: "" }),
+      boolean(),
+      async (message, typing, hasFile) => {
+        queued = { ...queuedMessage(message), attachments: hasFile ? [NOTES] : [] };
+        await setComposerText(typing);
+        await dropAttachments();
+        await act(async () =>
+          document.querySelector<HTMLElement>('[aria-label="Edit queued message"]')!.click(),
+        );
+        const all = typing ? `${message}\n\n${typing}` : message;
+        expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
+        expect(savedDraft()?.attachments).toEqual(
+          hasFile ? [{ kind: "file", attachment: NOTES }] : [],
+        );
+      },
+    ),
     { numRuns: 25 },
   );
 });

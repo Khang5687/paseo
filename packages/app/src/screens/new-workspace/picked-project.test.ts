@@ -44,17 +44,26 @@ const wordsFor = (picked: PickedProject) => wordsIn(buildNewWorkspaceDraftKey(pi
 /** The form's address, as the route reads it: a "+" opens it for a project, a pick changes it. */
 function openForm(entry: PickedProject) {
   let draftKey = buildNewWorkspaceDraftKey(entry);
+  let box = wordsIn(draftKey);
   return {
     words: () => wordsIn(draftKey),
-    type(words: string) {
-      const before = wordsIn(draftKey);
-      drafts().editDraftText({ draftKey, text: before ? `${before} ${words}` : words });
+    /** The web saves what he types a moment later, `unsaved` until then. */
+    type(words: string, { unsaved = false } = {}) {
+      box = box ? `${box} ${words}` : words;
+      drafts().stageDraftText({ draftKey, text: box });
+      if (!unsaved) drafts().flushDraftText(draftKey);
     },
     pick(picked: PickedProject) {
-      if (moveDraftToProject({ from: draftKey, project: picked }))
+      const from = draftKey;
+      if (moveDraftToProject({ from, project: picked }))
         draftKey = buildNewWorkspaceDraftKey(picked);
+      if (draftKey !== from) box = wordsIn(draftKey);
     },
   };
+}
+
+function saveAllWords() {
+  for (const each of PROJECTS) drafts().flushDraftText(buildNewWorkspaceDraftKey(each));
 }
 
 afterEach(() => {
@@ -65,11 +74,13 @@ const step = oneof(
   record({ does: constant("open" as const), project: constantFrom(...PROJECTS) }),
   record({ does: constant("pick" as const), project: constantFrom(...PROJECTS) }),
   record({ does: constant("type" as const), project: constantFrom(...PROJECTS) }),
+  record({ does: constant("type fast" as const), project: constantFrom(...PROJECTS) }),
 );
 
 test("rule: the words in the new chat form go to the project he picked for them, and are never lost", () => {
   assertProperty(
     property(constantFrom(...PROJECTS), array(step, { maxLength: 14 }), (entry, steps) => {
+      saveAllWords();
       useDraftStore.setState({ drafts: {}, metadataByDraftKey: {} });
       // Which project each word was last written for.
       const projectOf = new Map<string, PickedProject>();
@@ -77,6 +88,7 @@ test("rule: the words in the new chat form go to the project he picked for them,
       let form = openForm(entry);
       for (const [index, { does, project: target }] of steps.entries()) {
         if (does === "open") {
+          saveAllWords();
           form = openForm(target);
           shown = target;
         } else if (does === "pick") {
@@ -85,9 +97,11 @@ test("rule: the words in the new chat form go to the project he picked for them,
             if (written === shown) projectOf.set(word, target);
           shown = target;
         } else {
-          form.type(`word${index}`);
+          form.type(`word${index}`, { unsaved: does === "type fast" });
           projectOf.set(`word${index}`, shown);
+          if (does === "type fast") continue;
         }
+        saveAllWords();
         // The box shows them, and so does the project's "+" the next time.
         for (const candidate of PROJECTS) {
           const expected = [...projectOf].filter(([, written]) => written === candidate);

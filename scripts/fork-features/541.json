@@ -3,6 +3,7 @@
   "title": "fix(app): keep your words when a send fails, a message comes back or you pick a project",
   "tests": [
     "packages/app/src/composer/draft/join-drafts.test.ts",
+    "packages/app/src/composer/draft/returned-words.test.ts",
     "packages/app/src/composer/input/send-tap-guard.test.ts",
     "packages/app/src/composer/submit.test.ts",
     "packages/app/src/screens/new-workspace/picked-project.test.ts",
