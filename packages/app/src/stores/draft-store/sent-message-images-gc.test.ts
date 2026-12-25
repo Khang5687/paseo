@@ -49,7 +49,8 @@ const { useDraftStore } = await import("@/stores/draft-store");
 const { useSessionStore } = await import("@/stores/session-store");
 const { selectSentMessageImages, useSentMessageImagesStore } =
   await import("@/stores/sent-message-images-store");
-const { createMessageSubmissionWriter } = await import("@/composer/submission/writer");
+const { createMessageSubmissionWriter, handoffCreatedAgentMessageSubmission } =
+  await import("@/composer/submission/writer");
 
 const SERVER_ID = "server-1";
 const AGENT_ID = "agent-1";
@@ -80,61 +81,86 @@ const photoMessages = array(
   record({
     photos: integer({ min: 1, max: 3 }),
     outcome: constantFrom("sent", "not sent"),
-    hostKnowsItAs: constantFrom("its own id", "the id he sent it with"),
+    // A host that names only its own id gave it to the app while the sent row was on screen.
+    hostKnowsItAs: constantFrom("its own id", "the id he sent it with", "both ids"),
   }),
   { minLength: 1, maxLength: 5 },
 );
 
 it("rule: the pictures of a message he sent stay on it after the chat is read from the host again", async () => {
   await assertProperty(
-    asyncProperty(photoMessages, boolean(), async (messages, tracksSends) => {
-      useSentMessageImagesStore.setState({ byAgent: {} });
-      const store = useSessionStore.getState();
-      store.clearSession(SERVER_ID);
-      store.initializeSession(SERVER_ID, null as unknown as DaemonClient);
-      store.updateSessionServerInfo(SERVER_ID, {
-        serverId: SERVER_ID,
-        hostname: "devbox",
-        version: "0.23.0",
-        features: { canonicalSubmittedPrompts: tracksSends },
-      });
-      const writer = createMessageSubmissionWriter(SERVER_ID);
-      const sent = messages.map(({ photos, outcome, hostKnowsItAs }, index) => {
-        const id = `client-${index}`;
-        const images = pictures(index, photos);
-        writer.begin(
-          AGENT_ID,
-          createUserMessage({ clientMessageId: id, text: "look", timestamp: new Date(1), images }),
-        );
-        if (outcome === "sent") writer.accept(AGENT_ID, id);
-        else writer.reject(AGENT_ID, id);
-        const messageId = hostKnowsItAs === "its own id" ? `daemon-${index}` : id;
-        return { id, images: outcome === "sent" ? images : [], messageId };
-      });
-      // A rewind or a new start of the app: the host's rows carry no pictures.
-      useSessionStore.getState().setAgentStreamState(SERVER_ID, AGENT_ID, {
-        tail: sent.map(({ id, messageId }) =>
-          createUserMessage({
-            messageId,
+    asyncProperty(
+      photoMessages,
+      boolean(),
+      boolean(),
+      async (messages, tracksSends, startsChat) => {
+        useSentMessageImagesStore.setState({ byAgent: {} });
+        const store = useSessionStore.getState();
+        store.clearSession(SERVER_ID);
+        store.initializeSession(SERVER_ID, null as unknown as DaemonClient);
+        store.updateSessionServerInfo(SERVER_ID, {
+          serverId: SERVER_ID,
+          hostname: "devbox",
+          version: "0.23.0",
+          features: { canonicalSubmittedPrompts: tracksSends },
+        });
+        const writer = createMessageSubmissionWriter(SERVER_ID);
+        const sent = messages.map(({ photos, outcome, hostKnowsItAs }, index) => {
+          const id = `client-${index}`;
+          const images = pictures(index, photos);
+          const message = createUserMessage({
             clientMessageId: id,
             text: "look",
             timestamp: new Date(1),
-          }),
-        ),
-        head: [],
-      });
-
-      const keptFiles = await runGc();
-      for (const { id, images, messageId } of sent) {
-        const shown = selectSentMessageImages(useSentMessageImagesStore.getState(), {
-          serverId: SERVER_ID,
-          agentId: AGENT_ID,
-          messageIds: [id, messageId],
+            images,
+          });
+          // The first message of a new chat went out with the request that made the chat.
+          const isFirst = startsChat && index === 0;
+          const isSent = isFirst || outcome === "sent";
+          if (isFirst) {
+            handoffCreatedAgentMessageSubmission(SERVER_ID, AGENT_ID, message);
+          } else {
+            writer.begin(AGENT_ID, message);
+            if (isSent) writer.accept(AGENT_ID, id);
+            else writer.reject(AGENT_ID, id);
+          }
+          const messageId = hostKnowsItAs === "the id he sent it with" ? id : `daemon-${index}`;
+          if (hostKnowsItAs === "its own id") {
+            useSentMessageImagesStore.getState().alias({
+              serverId: SERVER_ID,
+              agentId: AGENT_ID,
+              fromMessageId: id,
+              toMessageId: messageId,
+            });
+          }
+          const clientMessageId = hostKnowsItAs === "its own id" ? undefined : id;
+          return { clientMessageId, images: isSent ? images : [], messageId };
         });
-        expect(shown).toEqual(images);
-        for (const picture of images) expect(keptFiles.has(picture.id)).toBe(true);
-      }
-    }),
+        // A rewind or a new start of the app: the host's rows carry no pictures.
+        useSessionStore.getState().setAgentStreamState(SERVER_ID, AGENT_ID, {
+          tail: sent.map(({ clientMessageId, messageId }) =>
+            createUserMessage({
+              messageId,
+              clientMessageId,
+              text: "look",
+              timestamp: new Date(1),
+            }),
+          ),
+          head: [],
+        });
+
+        const keptFiles = await runGc();
+        for (const { clientMessageId, images, messageId } of sent) {
+          const shown = selectSentMessageImages(useSentMessageImagesStore.getState(), {
+            serverId: SERVER_ID,
+            agentId: AGENT_ID,
+            messageIds: [clientMessageId, messageId],
+          });
+          expect(shown).toEqual(images);
+          for (const picture of images) expect(keptFiles.has(picture.id)).toBe(true);
+        }
+      },
+    ),
     // Each run waits for a real clean-up of the files.
     { numRuns: 25 },
   );

@@ -345,10 +345,13 @@ const passthroughUploadImages = async (
     role: "image",
   }));
 
-/** What a host does with a message, and how much of the chat follows it by the time it is asked. */
+/** What a host does with a message, and how much of the chat is around it by the time it is asked. */
 const lostSends = record({
   how: constantFrom("ran it", "queued it", "never got it"),
+  givesItsOwnId: boolean(),
   earlier: nat(12),
+  /** Rows the chat added after the app last read it and before the message arrived. */
+  between: nat(12),
   later: nat(12),
   pageSize: integer({ min: 1, max: 6 }),
   whileWorking: boolean(),
@@ -357,10 +360,16 @@ const lostSends = record({
 it("rule: a message whose answer was lost comes back to him only when the host never got it", async () => {
   let runs = 0;
   await assertProperty(
-    asyncProperty(lostSends, async ({ how, earlier, later, pageSize, whileWorking }) => {
+    asyncProperty(lostSends, async (lost) => {
+      const { how, givesItsOwnId, earlier, between, later, pageSize, whileWorking } = lost;
       runs += 1;
       const agentId = `agent-${runs}`;
-      const history: string[] = Array.from({ length: earlier }, (_, index) => `before-${index}`);
+      const history: { messageId: string; clientMessageId?: string }[] = [];
+      const addRows = (name: string, count: number) => {
+        for (let index = 0; index < count; index += 1)
+          history.push({ messageId: `${name}-${index}` });
+      };
+      addRows("before", earlier);
       const queued = new Set<string>();
       const host: DeliveryCheckClient = {
         queueHolds: async (_agentId, messageId) => queued.has(messageId),
@@ -369,9 +378,9 @@ it("rule: a message whose answer was lost comes back to him only when the host n
           const rows = history.slice(from, from + pageSize);
           const end = from + rows.length;
           return {
-            entries: rows.map((messageId, index) => ({
+            entries: rows.map((ids, index) => ({
               provider: "claude",
-              item: { type: "user_message", text: messageId, messageId },
+              item: Object.assign({ type: "user_message" as const, text: ids.messageId }, ids),
               timestamp: "2026-12-12T00:00:00.000Z",
               seqStart: from + index + 1,
               seqEnd: from + index + 1,
@@ -386,9 +395,14 @@ it("rule: a message whose answer was lost comes back to him only when the host n
       const client = createFakeSendClient({
         rejection: Object.assign(new Error("Transport closed"), { outcome: "unknown" as const }),
         beforeRejection: ({ options }) => {
-          if (how === "ran it") history.push(options.messageId!);
-          if (how === "queued it") queued.add(options.messageId!);
-          for (let index = 0; index < later; index += 1) history.push(`after-${index}`);
+          const id = options.messageId!;
+          addRows("between", between);
+          if (how === "ran it")
+            history.push(
+              givesItsOwnId ? { messageId: "host-1", clientMessageId: id } : { messageId: id },
+            );
+          if (how === "queued it") queued.add(id);
+          addRows("after", later);
         },
       });
       const message = {
