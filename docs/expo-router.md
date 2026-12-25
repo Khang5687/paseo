@@ -153,7 +153,8 @@ hydrated. A workspace restored from the replica cache counts: its tabs are
 already clickable, and waiting for the host's list would let the pending open
 override a tab the user picked in the meantime. The record stays until the host
 confirms the workspace, because archived-workspace recovery reads the same
-target when the cached workspace turns out to be archived. Startup redirects
+target when the cached workspace turns out to be archived, and
+[shows the chat it names](agent-lifecycle.md#reading-an-archived-chat). Startup redirects
 cannot discard it, and a retained screen cannot consume another workspace's
 request.
 

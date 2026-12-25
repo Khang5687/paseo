@@ -526,6 +526,9 @@ export const en = {
       callout: "This agent is archived",
       unarchive: "Unarchive",
       unarchiving: "Unarchiving...",
+      folderGone: "Its folder is gone, so you can only read it.",
+      noMessages: "This chat has no saved messages.",
+      otherChats: "Other chats here",
     },
   },
   terminalDrawer: {

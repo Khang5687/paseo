@@ -231,6 +231,7 @@ describe("resolveWorkspaceRouteState", () => {
     ).toEqual({
       kind: "recoveryUnavailable",
       hostName: "Laptop",
+      reason: "workspace_directory_missing",
       message: "The workspace directory cannot be recreated.",
     });
 
@@ -244,6 +245,7 @@ describe("resolveWorkspaceRouteState", () => {
     ).toEqual({
       kind: "recoveryUnavailable",
       hostName: "Laptop",
+      reason: "unsupported_action",
       message: "Update Paseo to unarchive this workspace.",
     });
   });
@@ -507,7 +509,7 @@ describe("post-unarchive handoff state machine", () => {
       },
       { kind: "loading", hostName: "Laptop", waitingFor: "workspace" },
       { kind: "missing", hostName: "Laptop" },
-      { kind: "recoveryUnavailable", hostName: "Laptop", message: "missing" },
+      { kind: "recoveryUnavailable", hostName: "Laptop", reason: "gone", message: "missing" },
       { kind: "recoveryInspectionFailed", hostName: "Laptop", error: "boom" },
       {
         kind: "archived",

@@ -100,6 +100,8 @@ export interface ChatMenuItemsProps {
    * Rename, Copy agent ID, Hide.
    */
   chat: ChatMenuChat | null;
+  /** The chat is archived and only being read: leaves out the rows that act on it. */
+  readOnly?: boolean;
   /** What Hide from agents' confirm calls the chat; its title when absent. */
   chatName?: string | null;
   /** Builds each row's testID from its slug, so each surface keeps its own ids. */
@@ -133,15 +135,17 @@ export interface ChatMenuItemsProps {
  */
 export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   const { t } = useTranslation();
-  const { chat, testID } = props;
+  const { chat, testID, readOnly = false } = props;
   const pauseSupported = useChatSpendMenuSupported(chat);
   const sideTopicsSupported = useHostSupportsSideTopics(chat?.serverId);
   const ownMessagesSupported = useHostFeature(chat?.serverId, "agentTimelinePromptIndex");
-  const taskUrl = useSessionStore((state) =>
-    chat
-      ? resolveAgentTaskUrl(state.sessions[chat.serverId]?.agents.get(chat.agentId)?.labels)
-      : null,
-  );
+  const taskUrl = useSessionStore((state) => {
+    const session = chat ? state.sessions[chat.serverId] : undefined;
+    if (!chat || !session) return null;
+    // The host's agent list leaves out an archived chat; its details are kept apart.
+    const agent = session.agents.get(chat.agentId) ?? session.agentDetails.get(chat.agentId);
+    return resolveAgentTaskUrl(agent?.labels);
+  });
   const hiddenChat = useHiddenChatToggle(chat, props.chatName);
   const copyAgentId = useCopyAgentId();
   const handleCopyAgentId = useCallback(() => {
@@ -167,8 +171,8 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
   );
 
   const offered: Record<ChatMenuItemId, boolean> = {
-    pause: pauseSupported,
-    sideTopics: sideTopicsSupported,
+    pause: pauseSupported && !readOnly,
+    sideTopics: sideTopicsSupported && !readOnly,
     openTask: taskUrl !== null,
     find: chat !== null,
     ownMessages: ownMessagesSupported,
@@ -177,7 +181,7 @@ export function ChatMenuItems(props: ChatMenuItemsProps): ReactElement {
     labels: Boolean(props.labels),
     renameChat: Boolean(chat && props.onRenameChat),
     copyAgentId: Boolean(chat || props.onCopyAgentId),
-    hideFromAgents: hiddenChat !== null,
+    hideFromAgents: hiddenChat !== null && !readOnly,
     select: Boolean(props.onSelectChats),
     archive: Boolean(props.archive),
     copyPath: Boolean(props.copyPath),

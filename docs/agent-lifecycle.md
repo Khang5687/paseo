@@ -506,7 +506,8 @@ Workspace archive is a separate lifecycle. Archiving or removing a worktree can 
 agent record without setting the agent's `archivedAt`, while its `workspaceId` still points at the
 archived workspace. Agent navigation must not infer workspace lifecycle from `agent.archivedAt`
 or mutate either lifecycle. The workspace route asks the daemon for authoritative recovery state;
-the route exposes explicit Unarchive and Restore actions.
+the route exposes explicit Unarchive and Restore actions under the archived chat, see
+[Reading an archived chat](#reading-an-archived-chat).
 
 Workspace archive is undoable from the archived toast, or with Cmd/Ctrl+Z, while the toast is up.
 The daemon runs one archive lane per workspace, shared by every connection
@@ -561,6 +562,33 @@ latest assistant message. The daemon keeps timelines only in memory, so the agen
 truncated copies of those two messages (`firstUserMessage`, `lastAssistantMessage`), refreshed on
 every snapshot write. Agents last written before those fields existed match on title and labels
 only. Search reads records and loaded timelines; it never resumes a provider session.
+
+### Reading an archived chat
+
+An archived workspace has no tabs, so its route shows one chat instead of the workspace:
+`packages/app/src/archived-chat/`, drawn by the workspace gate while the route state is `archived`,
+or `recoveryUnavailable` for a workspace the host still lists as archived. It is the chat view every
+other screen uses, with the archived line where the message box is. Every door already names its chat
+as the workspace's pending open target, so the gate shows that one, and the chat used last when the
+workspace itself was opened.
+
+- Looking sends the host nothing but reads. The workspace's keyboard actions are off, and rewind,
+  permission answers and the chat menu's acting rows are not drawn.
+- An agent inside an archived workspace can have no `archivedAt` of its own. The chat is read-only
+  because of where it is shown, not because of that field.
+- Unarchive names the chat being read as the target of the live workspace, so it comes back on the
+  same chat. The screen keeps its chat until then, although the host lists it as archived no more.
+- A folder that cannot come back leaves the chat readable, with no Unarchive. The host reads history
+  it already holds without the provider; when it cannot, the chat says so and offers Retry.
+- Files the chat links to open over it, since there is no tab to open them in.
+- Back shows the search or Archived list the chat was picked from, on its tab and with its words
+  (`list-behind.ts`). It works once: the list then lies over the chat, and closing it closes the list.
+
+To check it, on a phone or at 390 px wide: archive a workspace, open Archived and tap it. The chat
+opens at its end with "This agent is archived" and no message box. Tap Back: Archived is there again.
+Search for a word from the middle of that chat and tap the hit: it lands on the word. Reload, look at
+Archived: the row is still there. Tap Unarchive: the same chat has its message box.
+`e2e/browser/read-archived-chat.spec.ts` does the same.
 
 ### Archive heads
 

@@ -423,6 +423,11 @@ export type ConversationSurface =
        * conversation is the timeline alone: no permission cards, and nothing in place of a composer.
        */
       timelineOnly: boolean;
+      /**
+       * Set while the chat is archived with its workspace and is only being read: it stands where the
+       * composer would, and nothing in the chat acts on the agent.
+       */
+      archivedNotice: ReactNode;
     };
 
 export interface EmbeddedComposer {
@@ -456,9 +461,15 @@ function surfaceIsTimelineOnly(surface: ConversationSurface): boolean {
   return surface.kind === "embed" && surface.timelineOnly;
 }
 
+function surfaceArchivedNotice(surface: ConversationSurface): ReactNode {
+  return surface.kind === "embed" ? surface.archivedNotice : null;
+}
+
+/** Whether the surface has a composer, or the archived line in its place. */
 function surfaceShowsComposer(surface: ConversationSurface): boolean {
   // The workspace sheet is for looking; Open as tab brings the agent back with its composer.
-  return surface.kind === "pane" ? surface.host !== "sheet" : surface.composer !== null;
+  if (surface.kind === "pane") return surface.host !== "sheet";
+  return surface.composer !== null || surface.archivedNotice !== null;
 }
 
 /**
@@ -1361,6 +1372,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const { t } = useTranslation();
   const showsComposer = draft !== null || surfaceShowsComposer(surface);
   const timelineOnly = surfaceIsTimelineOnly(surface);
+  const archivedNotice = surfaceArchivedNotice(surface);
+  const isReadingArchived = archivedNotice !== null;
   // The dock lays out fullscreen for the same session the composer edits in.
   const composerEditingSession = useComposerEditingSession("chat");
   const isComposerFullscreen = useComposerFullscreen(composerEditingSession);
@@ -1368,7 +1381,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     workspace,
     agentId,
   });
-  const hasActiveComposer = !agentState.archivedAt && !isArchivingCurrentAgent;
+  const hasActiveComposer =
+    !agentState.archivedAt && !isArchivingCurrentAgent && !isReadingArchived;
   const showsTrack = surfaceShowsTrack(surface, hasActiveComposer);
   const focusRestoredComposer = useStableEvent(() => {
     if (isPaneFocused && showsComposer && hasActiveComposer) {
@@ -1497,6 +1511,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   ) : (
     parentCallout
   );
+  const conversationComposerSection = isReadingArchived ? archivedNotice : agentComposerSection;
   const composerSection = draft ? (
     <DraftComposerSection
       // A draft's form and composer belong to that draft alone.
@@ -1507,7 +1522,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       editingSession={composerEditingSession}
     />
   ) : (
-    agentComposerSection
+    conversationComposerSection
   );
   const historyPresentation = useHistoryPresentation({
     serverId,
@@ -1555,7 +1570,9 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
             revealInitialHistory={historyPresentation.revealInitialHistory}
             suppressInitialHide={historyPresentation.suppressInitialHide}
             reservesTrack={showsTrack && !tracksInStatusLine}
-            hidesPermissionCards={timelineOnly}
+            hidesPermissionCards={timelineOnly || isReadingArchived}
+            readOnly={isReadingArchived}
+            isArchived={isReadingArchived || agentState.archivedAt !== null}
             onInitialHistoryVisibilityChange={historyPresentation.onInitialHistoryVisibilityChange}
             toast={toastApi}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
@@ -1602,7 +1619,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const dock = (
     <ChatSurface
       serverId={serverId}
-      disabled={isArchivingCurrentAgent}
+      disabled={isArchivingCurrentAgent || isReadingArchived}
       fullscreen={isComposerFullscreen}
     >
       {dockContent}
@@ -1976,6 +1993,8 @@ const AgentStreamSection = memo(function AgentStreamSection({
   suppressInitialHide,
   reservesTrack,
   hidesPermissionCards,
+  readOnly,
+  isArchived,
   onInitialHistoryVisibilityChange,
   toast,
   onOpenWorkspaceFile,
@@ -1995,11 +2014,14 @@ const AgentStreamSection = memo(function AgentStreamSection({
   /** Whether the composer's track bar sits over the bottom of the stream. */
   reservesTrack: boolean;
   hidesPermissionCards: boolean;
+  readOnly: boolean;
+  isArchived: boolean;
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   toast: ReturnType<typeof useToastHost>["api"];
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
 }) {
+  const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
   // The track bar's space is reserved whenever the bar is mounted, pills or not: pills come and go
   // every turn, and the transcript must not jump with them.
@@ -2088,6 +2110,8 @@ const AgentStreamSection = memo(function AgentStreamSection({
       streamItems={streamItems}
       pendingPermissions={pendingPermissions}
       hidesPermissionCards={hidesPermissionCards}
+      readOnly={readOnly}
+      emptyText={isArchived ? t("agentPanel.archived.noMessages") : undefined}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
       isInitialHistoryLoading={isInitialHistoryLoading}

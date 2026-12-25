@@ -15,6 +15,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 export interface WorkspaceHeaderBarProps {
   isLoading: boolean;
   title: string;
+  titleTestID?: string;
   /** Sits beside the title, or under it on compact. Hidden while loading. */
   subtitle: ReactNode;
   /** Runs from anywhere on the title and subtitle. */
@@ -31,6 +32,7 @@ export interface WorkspaceHeaderBarProps {
 export function WorkspaceHeaderBar({
   isLoading,
   title,
+  titleTestID = "workspace-header-title",
   subtitle,
   titleAction = null,
   leading,
@@ -59,7 +61,7 @@ export function WorkspaceHeaderBar({
           ) : (
             <View style={[textGroupStyle, titleAction && styles.titleTextGroupTarget]}>
               <TitleActionLine action={isCompact ? titleAction : null}>
-                <ScreenTitle testID="workspace-header-title">{title}</ScreenTitle>
+                <ScreenTitle testID={titleTestID}>{title}</ScreenTitle>
               </TitleActionLine>
               {subtitle}
               {titleAction && !isCompact ? <TitleActionGlyph action={titleAction} /> : null}
@@ -79,7 +81,7 @@ export function WorkspaceHeaderBar({
         </View>
       </>
     );
-  }, [isCompact, leading, isLoading, title, subtitle, titleAction, menu]);
+  }, [isCompact, leading, isLoading, title, titleTestID, subtitle, titleAction, menu]);
   const right = useMemo(
     () => (
       <View style={[styles.trailing, isCompact ? styles.trailingCompact : styles.trailingWide]}>

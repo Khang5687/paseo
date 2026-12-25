@@ -310,6 +310,8 @@ export interface AgentStreamViewProps {
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
   readOnly?: boolean;
+  /** Said where the messages would be when there are none; a chat to start is the default. */
+  emptyText?: string;
   /** The pending permissions have their keys outside the timeline, so it draws no cards for them. */
   hidesPermissionCards?: boolean;
   historyPagination?: {
@@ -515,6 +517,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       onOpenWorkspaceFile,
       onOpenWorkspaceDirectory,
       readOnly = false,
+      emptyText,
       hidesPermissionCards,
       historyPagination,
     },
@@ -959,7 +962,8 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
     const renderUserMessageItem = useCallback(
       (layoutItem: StreamLayoutItem, item: Extract<StreamItem, { kind: "user_message" }>) => {
-        const canRewindPrompt = isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq);
+        const canRewindPrompt =
+          !readOnly && isPromptInActiveSegment(item.timelineCursor, activeSegmentStartSeq);
         const attribution = userAttribution.describe(
           item,
           layoutItem.aboveItem?.kind === "user_message" ? layoutItem.aboveItem : null,
@@ -1008,6 +1012,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         agentId,
         client,
         pendingClientMessageIds,
+        readOnly,
         resolvedServerId,
         userAttribution,
       ],
@@ -1388,9 +1393,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         renderListEmptyComponent({
           renderModel,
           emptyStateStyle,
-          emptyText: t("agentStream.empty"),
+          emptyText: emptyText ?? t("agentStream.empty"),
         }),
-      [renderModel, emptyStateStyle, t],
+      [renderModel, emptyStateStyle, emptyText, t],
     );
 
     const { boundary, auxiliary } = renderModel;
@@ -1815,6 +1820,7 @@ const STREAM_VIEW_SHALLOW_PROPS = [
   "onOpenWorkspaceFile",
   "onOpenWorkspaceDirectory",
   "readOnly",
+  "emptyText",
   "hidesPermissionCards",
 ] as const satisfies ReadonlyArray<keyof AgentStreamViewProps>;
 

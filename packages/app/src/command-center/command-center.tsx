@@ -60,6 +60,7 @@ import {
   type ArchivedAgent,
   type WorkspaceRef,
 } from "@/archived-agents";
+import { rememberListBehind } from "@/archived-chat/list-behind";
 import { ArchivedBadge } from "@/components/archived-mark";
 import type { PlacedRow } from "@/search";
 import { StatusIcon } from "@/components/status-icon";
@@ -656,6 +657,7 @@ function useCommandCenterNavigation(input: {
   tab: CommandCenterTab;
   tabs: readonly CommandCenterTab[];
   query: string;
+  archivedAgentsExpanded: boolean;
   listDirection: CommandCenterListDirection;
   interaction: CommandCenterInteraction;
   getInputHandle: () => EditingTextInputHandle | null;
@@ -670,6 +672,7 @@ function useCommandCenterNavigation(input: {
     tab,
     tabs,
     query,
+    archivedAgentsExpanded,
     listDirection,
     interaction,
     getInputHandle,
@@ -727,10 +730,18 @@ function useCommandCenterNavigation(input: {
         getInputHandle()?.focus();
         return;
       }
+      if (result.kind === "workspace" && result.archived) {
+        rememberListBehind(result, {
+          tab,
+          sublist: requestedSublist,
+          query,
+          archivedAgentsExpanded,
+        });
+      }
       setOpen(false);
       void result.run?.();
     },
-    [enterSublist, getInputHandle, setOpen],
+    [archivedAgentsExpanded, enterSublist, getInputHandle, query, requestedSublist, setOpen, tab],
   );
 
   const selectTab = useCallback(
@@ -1070,6 +1081,7 @@ function useCommandCenterState(
     tab,
     tabs,
     query,
+    archivedAgentsExpanded,
     listDirection,
     interaction,
     getInputHandle,
@@ -2049,7 +2061,7 @@ function CommandCenterOpen({
   const [interaction] = useState(() =>
     createCommandCenterInteraction((offset) => {
       listRef.current?.scrollToOffset({ offset, animated: false });
-    }),
+    }, useKeyboardShortcutsStore.getState().commandCenterInitialQuery),
   );
   const listMetrics = useMemo(
     () => getCommandCenterListMetrics(baseFontSize, isCompact),
