@@ -2309,6 +2309,8 @@ export class VoiceAssistantWebSocketServer {
     transport.enabled = hello.capabilities?.[CLIENT_CAPS.binaryChunkingV1] === true;
     transport.background =
       transport.enabled && hello.capabilities?.[CLIENT_CAPS.backgroundOutput] === true;
+    transport.reportsProgress =
+      transport.enabled && hello.capabilities?.[CLIENT_CAPS.messageProgress] === true;
     // COMPAT(frameCodecs): added in v0.20.0; older clients omit frame_codecs and stay uncompressed.
     const clientCodecs = hello.capabilities?.[CLIENT_CAPS.frameCodecs];
     transport.codec = Array.isArray(clientCodecs)

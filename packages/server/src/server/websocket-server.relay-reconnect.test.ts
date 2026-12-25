@@ -813,35 +813,52 @@ describe("relay external socket reconnect behavior", () => {
     await server.close();
   });
 
-  test("keeps a socket while the pieces of a big message still arrive", async () => {
-    const server = createServer();
-    const socket = new MockSocket();
-    await server.attachExternalSocket(socket, { transport: "relay" });
-    const capabilities = { [CLIENT_CAPS.binaryChunkingV1]: true };
-    socket.emit("message", JSON.stringify(createHelloMessage("cid-slow-uplink", { capabilities })));
-    await vi.waitFor(() => expect(sentServerInfoEnvelopes(socket)).toHaveLength(1));
-    socket.emit("message", JSON.stringify({ type: "ping" }));
-    const pieces: Uint8Array[] = [];
-    const sender = new FrameTransport({
-      frameBytes: 1024,
-      send: (piece) => void pieces.push(asUint8Array(piece)!),
-      deliver: () => {},
-    });
-    sender.enabled = true;
-    await sender.send(JSON.stringify({ type: "session", message: { text: "x".repeat(8 * 1024) } }));
+  test.each([
+    { client: "current", messageProgress: true },
+    { client: "older", messageProgress: undefined },
+  ])(
+    "keeps a socket while the pieces of a big message still arrive ($client client)",
+    async ({ messageProgress }) => {
+      const server = createServer();
+      const socket = new MockSocket();
+      await server.attachExternalSocket(socket, { transport: "relay" });
+      const capabilities = {
+        [CLIENT_CAPS.binaryChunkingV1]: true,
+        [CLIENT_CAPS.messageProgress]: messageProgress,
+      };
+      socket.emit(
+        "message",
+        JSON.stringify(createHelloMessage("cid-slow-uplink", { capabilities })),
+      );
+      await vi.waitFor(() => expect(sentServerInfoEnvelopes(socket)).toHaveLength(1));
+      socket.emit("message", JSON.stringify({ type: "ping" }));
+      const pieces: Uint8Array[] = [];
+      const sender = new FrameTransport({
+        frameBytes: 1024,
+        send: (piece) => void pieces.push(asUint8Array(piece)!),
+        deliver: () => {},
+      });
+      sender.enabled = true;
+      await sender.send(
+        JSON.stringify({ type: "session", message: { text: "x".repeat(8 * 1024) } }),
+      );
 
-    // The last piece stays on its way, so no whole message ever arrives.
-    for (const piece of pieces.slice(0, -1)) {
-      await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS / 2);
-      socket.emit("message", piece);
-    }
-    expect(pieces.length).toBeGreaterThan(5);
-    expect(socket.readyState).toBe(1);
+      // The last piece stays on its way, so no whole message ever arrives.
+      for (const piece of pieces.slice(0, -1)) {
+        await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS / 2);
+        socket.emit("message", piece);
+      }
+      expect(pieces.length).toBeGreaterThan(5);
+      expect(socket.readyState).toBe(1);
+      // An older client would close the connection over a note it does not know.
+      const notes = socket.sent.filter((frame) => asUint8Array(frame)?.[2] === 3);
+      expect(notes).toHaveLength(messageProgress ? pieces.length - 1 : 0);
 
-    await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS * 2);
-    expect(socket.readyState).toBe(3);
-    await server.close();
-  });
+      await vi.advanceTimersByTimeAsync(APPLICATION_SOCKET_LEASE_MS * 2);
+      expect(socket.readyState).toBe(3);
+      await server.close();
+    },
+  );
 
   test("rejects ordinary sockets that claim the reserved plugin client id", async () => {
     const server = createServer();

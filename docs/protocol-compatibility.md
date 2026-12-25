@@ -106,9 +106,11 @@ decodes UTF-8 only after END and decode complete. Transfers cannot interleave, e
 
 The daemon caps a frame at `PROGRESS_FRAME_BYTES` on direct and relay sockets. A client learns that
 a link is alive only from a whole frame, and closes it after two silent liveness checks, so one
-large frame on a slow link reads as a dead daemon. The client caps a frame at 256 KiB for the same
-reason: the daemon's lease on a socket is renewed by whole frames, and Node's `ws` counts a frame as
-buffered until its last byte has left.
+large frame on a slow link reads as a dead daemon. The client caps a frame at 128 KiB for the same
+reason: whole frames renew the daemon's lease on a socket. `message_progress` in `hello` lets the
+daemon answer every piece of a message that is not whole yet with a bare header of kind 3. The client
+needs that answer: its ping waits behind the message, and `bufferedAmount` does not count the
+megabytes the kernel, an SSH tunnel or a relay hold (React Native never fills it at all).
 
 Codecs are host-supplied (`DaemonClientConfig.frameCodecs`), not sniffed in client core:
 Node entry points supply `node:zlib` (sync up to 256 KiB: encode when the raw frame is at

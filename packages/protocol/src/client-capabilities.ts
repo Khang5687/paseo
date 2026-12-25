@@ -8,6 +8,10 @@ export const CLIENT_CAPS = {
   // Clients with it read bulky output in confirmed pieces that chat frames may overtake; others
   // get every frame in the order it was sent.
   backgroundOutput: "background_output",
+  // COMPAT(messageProgress): added in v0.23.0, remove gate after 2027-06-25 once client floor >= v0.23.0.
+  // Clients with it accept a note for every piece of a message that is not whole yet; others would
+  // close the connection over it.
+  messageProgress: "message_progress",
   helloRejection: "hello_rejection",
   // COMPAT(evolvableHelloRejection): added in v0.20.0, remove after 2027-06-03 once client floor >= v0.20.0.
   // Clients advertising this accept open hello.rejected reason/accepts/message payloads; older

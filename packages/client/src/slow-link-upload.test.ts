@@ -49,7 +49,7 @@ class SlowUplink extends EventEmitter {
   private readonly network = setInterval(() => this.tick(), TICK_MS);
   private readonly daemon = new FrameTransport({
     frameBytes: 64 * KIB,
-    send: () => {},
+    send: (note) => void this.emit("message", note, true),
     deliver: (frame) => this.answer(frame),
   });
 
@@ -57,6 +57,7 @@ class SlowUplink extends EventEmitter {
     super();
     this.bytesPerSecond = link.kibPerSecond * KIB;
     this.daemon.enabled = true;
+    this.daemon.reportsProgress = true;
   }
 
   /** Like Node's socket: a frame counts until the last byte of it has left. */
@@ -233,17 +234,11 @@ test("rule: a file arrives whole over a slow link, from a computer and from a ph
   );
 });
 
-test("rule: a big message arrives whole over a slow link", async () => {
+test("rule: a big message arrives whole over a slow link, from a computer and from a phone", async () => {
   useSlowLinkClock();
   await assertProperty(
     asyncProperty(anyLink, anySizeKib, anyStall, async (link, sizeKib, stall) => {
-      // Unlike a file, one message gets no answers on its way, so only bytes the socket still
-      // counts prove the link alive: a phone's socket counts none, and the kernel takes a few.
-      const { client, uplink } = await connectOver({
-        ...link,
-        phone: false,
-        hiddenKib: link.hiddenKib % 128,
-      });
+      const { client, uplink } = await connectOver(link);
       const text = "x".repeat(sizeKib * KIB);
       void client.sendAgentMessage("agent", text).catch(() => {});
 

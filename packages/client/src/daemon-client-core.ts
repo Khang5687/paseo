@@ -1875,8 +1875,10 @@ const RECENT_PROVIDER_SESSIONS_TIMEOUT_MS = 100_000;
 const PUSH_TOKEN_REVOCATION_TIMEOUT_MS = 2_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 15_000;
 // Largest frame of a chunked message. The daemon keeps a connection only while whole frames arrive,
-// and Node's socket reports a frame as sent only when all of it left, so a big one looks silent.
-const PROGRESS_FRAME_BYTES = 256 * 1024;
+// and answers each one, so a 20 KB/s link shows life every 6 s.
+const PROGRESS_FRAME_BYTES = 128 * 1024;
+// Android's OkHttp closes a socket that holds 16 MiB, so without drain only this much is split.
+const UNPACED_CHUNK_BYTES = 8 * 1024 * 1024;
 const DEFAULT_LIVENESS_TIMEOUT_MS = 5000;
 const LIVENESS_HEARTBEAT_INTERVAL_MS = 10_000;
 const LIVENESS_HEARTBEAT_TIMEOUT_MS = 15_000;
@@ -2523,6 +2525,7 @@ export class DaemonClientCore {
         get frameBytes() {
           return Math.min(transport.maxFrameBytes ?? Infinity, PROGRESS_FRAME_BYTES);
         },
+        unpacedChunkBytes: UNPACED_CHUNK_BYTES,
         send: (frame) => transport.send(frame),
         onFailure: () => transport.close(4003, "Transport send failed"),
         onProtocolError: () => transport.close(4003, "Invalid frame transport"),
