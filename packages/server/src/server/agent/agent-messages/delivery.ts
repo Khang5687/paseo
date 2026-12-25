@@ -78,7 +78,7 @@ interface Message {
   text: string;
   /** Uploaded images are references, read when the message is dispatched. */
   attachments?: readonly AgentAttachment[];
-  /** Fork: inline labels on `attachments`. Kept in memory only: a restart drops them. */
+  /** Fork: inline labels on `attachments`. */
   attachmentRefs?: readonly InlineAttachmentRef[];
   sessionMode?: string;
   /** The recipient moves to this provider before the message runs there, alone. */
@@ -193,8 +193,6 @@ interface Admitted extends QueuedContent {
   reject(error: unknown): void;
   beforeDispatch?: () => void;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
-  /** Fork: inline labels on `attachments`, replayed at dispatch. Not saved in the store. */
-  attachmentRefs?: readonly InlineAttachmentRef[];
 }
 /** A queued message with the provider prompt it becomes. */
 interface Ready {
@@ -1768,6 +1766,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         enqueuedAt: item.enqueuedAt,
         text: item.text,
         attachments: item.attachments,
+        ...(item.attachmentRefs ? { attachmentRefs: item.attachmentRefs } : {}),
         source: item.source,
         ...(item.author ? { author: item.author } : {}),
         sessionMode: item.sessionMode,
@@ -2107,6 +2106,7 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         enqueuedAt: new Date().toISOString(),
         text: message.text,
         attachments,
+        ...(message.attachmentRefs ? { attachmentRefs: message.attachmentRefs } : {}),
         source,
         ...(message.author ? { author: message.author } : {}),
         sessionMode: message.sessionMode,
@@ -2120,7 +2120,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     );
     item.beforeDispatch = message.beforeDispatch;
     item.onDispatch = message.onDispatch;
-    item.attachmentRefs = message.attachmentRefs;
     if (activeTurnBehavior !== requestedBehavior)
       reportDeferred(message.recipientId, [item], CANNOT_STEER);
     return item;
