@@ -15,6 +15,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { InstalledGlobals, packagesAddedTo } from "./fork-typecheck-globals.mjs";
+import { changedPackages } from "./fork-typecheck-installs.mjs";
 import { ALL, changedParts, Declaration, shortened, usesChanged } from "./fork-typecheck-names.mjs";
 import { mentionedFiles, surfaceOf } from "./fork-typecheck-program.mjs";
 import { exportedTypes, outsideInputs, typecheckSteps } from "./fork-typecheck.mjs";
@@ -398,6 +399,8 @@ test("the first check in another worktree starts from this one's state", (t) => 
 
 test("deleting a file and adding one are both noticed", (t) => {
   const { root, write, check } = createRepo(t);
+  // A package without any file is an error of its own.
+  write("packages/protocol/src/kept.ts", "export const kept = 1;\n");
   assert.equal(check().ok, true);
   write("packages/app/src/new.ts", "export const wrong: string = 1;\n");
   assert.match(check().output, /src\/new\.ts\(1,\d+\): error TS2322/);
@@ -453,6 +456,27 @@ test("another version of an installed package is checked where its types arrive"
   assert.match(check().output, /src\/far\.ts\(2,\d+\): error TS2339/);
   install("3", "x: number");
   assert.equal(check().ok, true);
+});
+
+test("another version of the compiler checks every file again, another package does not", (t) => {
+  const { root, write } = createRepo(t);
+  const lock = (name, version) => {
+    // Nothing is installed in this place, so only the name can decide.
+    const at = `packages/app/node_modules/${name}`;
+    write("package-lock.json", { packages: { [at]: { version } } });
+    const args = ["hash-object", "-w", "package-lock.json"];
+    const id = spawnSync("git", args, { cwd: root, encoding: "utf8" }).stdout.trim();
+    return { lock: id, patches: {} };
+  };
+  const changed = (name) => changedPackages(root, lock(name, "7.1.2"), lock(name, "7.1.3"));
+  for (const compiler of [
+    "@typescript/typescript-linux-x64",
+    "@typescript/native-preview",
+    "typescript",
+  ]) {
+    assert.equal(changed(compiler), null, compiler);
+  }
+  assert.deepEqual([...changed("no-compiler")], ["no-compiler"]);
 });
 
 test("a path a package newly exports is found, and one it no longer exports is missed", (t) => {

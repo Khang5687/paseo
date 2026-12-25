@@ -55,6 +55,8 @@ Without `--apply` it only rehearses. A user systemd timer on the build host (`pa
 
 fork-sync never resets hand-made work in `../paseo-sync`: commits beyond the merge it left there itself (`~/.paseo-fork-sync/own-head.json`), or uncommitted changes, make it stop with exit 3; `fork-build` then builds without the sync. Finish the work with `--apply --resume`, or rerun with `--discard-local` to throw it away.
 
+A sync that conflicts on `@typescript/native-preview` in `package.json` or the lockfile: keep ours, `@getpaseo/tsgo` from `scripts/tsgo`, and drop the preview package. Both own the `tsgo` command.
+
 Only the owner, the nightly timer, or an agent the owner asked syncs. `../paseo-sync` is long-lived: it keeps its `node_modules` between runs, and `fork-prepare` reinstalls and rebuilds there only what changed. Open work branches do not need rebasing; they are still based on an older `upstream/main`, which is fine until their PR conflicts.
 
 ## Running the fork

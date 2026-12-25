@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PUBLISH_WORKSPACES } from "./publish-release-packages.mjs";
@@ -304,6 +305,17 @@ function isAllowedDependencySpec({
     }
   }
 
+  // The root uses a private folder of this repo that is no workspace: scripts/tsgo.
+  if (relativePath === "package.json" && version.startsWith("file:")) {
+    const targetDir = path.resolve(repoRoot, version.slice("file:".length));
+    const targetManifest = path.join(targetDir, "package.json");
+    if (!targetDir.startsWith(repoRoot + path.sep) || !existsSync(targetManifest)) {
+      return false;
+    }
+    const target = JSON.parse(readFileSync(targetManifest, "utf8"));
+    return target.private === true && target.name === name;
+  }
+
   // packages/app/gpui consumes exact immutable release tarballs for react-native-gpui/reanimated forks.
   if (relativePath === "packages/app/gpui/package.json" && pinnedReleaseTarballUrl.test(version)) {
     return true;
@@ -399,7 +411,7 @@ test("all root, workspace, and package dependencies use exact pinned versions", 
   assert.deepEqual(violations, []);
 });
 
-test("exact pin policy rejects floating ranges and external wildcards while allowing internal workspace links", () => {
+test("exact pin policy rejects floating ranges and external wildcards while allowing internal workspace links", (t) => {
   const workspacePackagesByName = new Map([
     ["@getpaseo/plugin", path.join(repoRoot, "packages/plugin")],
     [
@@ -438,6 +450,35 @@ test("exact pin policy rejects floating ranges and external wildcards while allo
     }),
     false,
   );
+  const isAllowedFolder = (relativePath, name, version) =>
+    isAllowedDependencySpec({
+      relativePath,
+      section: "devDependencies",
+      manifest: { name: "paseo", private: true },
+      name,
+      version,
+      workspacePackagesByName,
+    });
+  assert.equal(isAllowedFolder("package.json", "@getpaseo/tsgo", "file:scripts/tsgo"), true);
+  const outside = mkdtempSync(path.join(os.tmpdir(), "release-version-utils-"));
+  t.after(() => rmSync(outside, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(outside, "package.json"),
+    JSON.stringify({ name: "@getpaseo/tsgo", private: true }),
+  );
+  for (const [relativePath, name, version] of [
+    ["packages/app/package.json", "@getpaseo/tsgo", "file:scripts/tsgo"],
+    ["package.json", "tsgo", "file:scripts/tsgo"],
+    ["package.json", "@getpaseo/tsgo", "file:scripts/no-such-folder"],
+    ["package.json", "@getpaseo/tsgo", `file:${path.relative(repoRoot, outside)}`],
+    ["package.json", "@getpaseo/protocol", "file:packages/protocol"],
+  ]) {
+    assert.equal(
+      isAllowedFolder(relativePath, name, version),
+      false,
+      `${relativePath}: ${name}@${version}`,
+    );
+  }
   for (const badVersion of ["^1.2.3", "~1.2.3", "*", ">=1.2.3", "latest", "github:foo/bar#main"]) {
     assert.equal(
       isAllowedDependencySpec({

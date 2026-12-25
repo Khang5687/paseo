@@ -11,7 +11,7 @@ const LOCKFILE = "package-lock.json";
 const DEPENDENCIES = ["dependencies", "peerDependencies", "optionalDependencies"];
 /** What decides an installed package's files and where its own imports lead. */
 const DECIDING = ["version", "resolved", "integrity", "link", ...DEPENDENCIES];
-const COMPILER = /^(?:typescript|@typescript\/native-preview)/;
+const COMPILER = /^(?:typescript|@typescript\/(?:native-preview|typescript-))/;
 const TYPES = /(?:^|\/)node_modules\/@types\/[^/]+$/;
 // With more changed packages than this, reading their declarations takes longer than it saves.
 const MANY = 60;
