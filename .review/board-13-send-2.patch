@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/wide/answer-dock.tsx b/packages/app/src/control-board/wide/answer-dock.tsx
+index f14ec0484e..12c37a3ee7 100644
+--- a/packages/app/src/control-board/wide/answer-dock.tsx
++++ b/packages/app/src/control-board/wide/answer-dock.tsx
+@@ -365,7 +365,7 @@ function AnswersDock({
+     <>
+       <Key
+         label={
+-          sending ? t("settings.notifications.sending") : t("needsYou.send", { count: toSend })
++          t("needsYou.send", { count: toSend })
+         }
+         tone="lit"
+         disabled={sending || toSend === 0}

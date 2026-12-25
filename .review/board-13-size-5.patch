@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/parts.tsx b/packages/app/src/control-board/parts.tsx
+index d8149d8e21..8e3a7400bc 100644
+--- a/packages/app/src/control-board/parts.tsx
++++ b/packages/app/src/control-board/parts.tsx
+@@ -350,7 +350,7 @@ const styles = StyleSheet.create((theme) => ({
+   annunciatorCompact: {
+     flexGrow: 1,
+     flexShrink: 1,
+-    flexBasis: "auto",
++    flexBasis: 0,
+     height: boardText(theme, 58),
+   },
+   annunciatorAskHalo: {

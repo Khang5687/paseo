@@ -1,0 +1,15 @@
+diff --git a/packages/app/src/control-board/board-screen.tsx b/packages/app/src/control-board/board-screen.tsx
+index 0c48422e21..7f8f9e5040 100644
+--- a/packages/app/src/control-board/board-screen.tsx
++++ b/packages/app/src/control-board/board-screen.tsx
+@@ -2050,9 +2050,7 @@ const styles = StyleSheet.create((theme) => ({
+     flexGrow: 1,
+   },
+   // A row of its own above the note, so neither the note nor its own words ever move it.
+-  footNext: {
+-    flexBasis: "100%",
+-  },
++  footNext: {},
+   othersLabel: {
+     // Its own words' width, so with too little room beside the keys it takes the next line whole.
+     // It may not shrink: Android would squeeze it to a letter per line instead of moving it down.

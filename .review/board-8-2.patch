@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/keycap.tsx b/packages/app/src/control-board/keycap.tsx
+index c426cfcfb4..9ad8c9e432 100644
+--- a/packages/app/src/control-board/keycap.tsx
++++ b/packages/app/src/control-board/keycap.tsx
+@@ -71,7 +71,7 @@ export function Key({
+ }): ReactElement {
+   const isCompact = useIsCompactFormFactor();
+   const words = useContext(KeyLegendContext) === "words";
+-  const shown = disabled ? "dead" : tone;
++  const shown: string = tone;
+   const lit = shown === "lit";
+   const accessibilityState = useMemo(() => ({ disabled }), [disabled]);
+   const pressedStyle = lit ? styles.keyLitPressed : styles.keyPressed;

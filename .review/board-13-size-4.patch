@@ -1,0 +1,12 @@
+diff --git a/packages/app/src/control-board/wide/list-panel.tsx b/packages/app/src/control-board/wide/list-panel.tsx
+index 95bc515e71..181b4d0259 100644
+--- a/packages/app/src/control-board/wide/list-panel.tsx
++++ b/packages/app/src/control-board/wide/list-panel.tsx
+@@ -354,7 +354,6 @@ const styles = StyleSheet.create((theme) => ({
+   },
+   footRow: {
+     flexDirection: "row",
+-    flexWrap: "wrap",
+     alignItems: "stretch",
+     gap: 8,
+   },

@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/question-bar.ts b/packages/app/src/control-board/question-bar.ts
+index 20f1103e09..ea85a5ae25 100644
+--- a/packages/app/src/control-board/question-bar.ts
++++ b/packages/app/src/control-board/question-bar.ts
+@@ -52,7 +52,7 @@ export function describeQuestionBar({
+   if (!open) return { waiting: true, barTitle: ask, barText: pullUp };
+   return {
+     waiting: true,
+-    barTitle: stripMarkdownToText(open.question.title) || ask,
++    barTitle: open.question.title || ask,
+     barText: `${ask}  ·  ${pullUp}`,
+   };
+ }

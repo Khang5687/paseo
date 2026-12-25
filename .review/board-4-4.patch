@@ -1,0 +1,12 @@
+diff --git a/packages/app/src/control-board/question-card.tsx b/packages/app/src/control-board/question-card.tsx
+index a2f98342d5..a2859a370a 100644
+--- a/packages/app/src/control-board/question-card.tsx
++++ b/packages/app/src/control-board/question-card.tsx
+@@ -96,7 +96,6 @@ function useAnswerWords({
+     clearTypedIn(boxKey);
+     if (closed || words.current === shownText) return;
+     if (typed && words.current.trim()) {
+-      wasFinished.current = true;
+       onKeepWords(words.current);
+       return;
+     }

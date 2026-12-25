@@ -1,0 +1,12 @@
+diff --git a/packages/app/src/control-board/ready-view.tsx b/packages/app/src/control-board/ready-view.tsx
+index a1eeba25c5..f5d7f2fb50 100644
+--- a/packages/app/src/control-board/ready-view.tsx
++++ b/packages/app/src/control-board/ready-view.tsx
+@@ -214,7 +214,6 @@ function ReplyWords({
+   return (
+     <PressHighlight
+       onPress={handleToggle}
+-      disabled={!isCut}
+       accessibilityRole={isCut ? "button" : undefined}
+       accessibilityState={isCut ? COLLAPSED : undefined}
+       accessibilityLabel={isCut ? t("board.showMore") : undefined}

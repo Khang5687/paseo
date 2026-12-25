@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/wide/answer-dock.tsx b/packages/app/src/control-board/wide/answer-dock.tsx
+index f14ec0484e..927eb883bb 100644
+--- a/packages/app/src/control-board/wide/answer-dock.tsx
++++ b/packages/app/src/control-board/wide/answer-dock.tsx
+@@ -60,7 +60,7 @@ function askLabel(ask: WideAsk, t: TFunction): string {
+ }
+ 
+ function askTitle(ask: WideAsk, t: TFunction): string {
+-  if (ask.kind === "question") return stripMarkdownToText(ask.entry.question.title);
++  if (ask.kind === "question") return ask.entry.question.title;
+   if (ask.kind === "todo") return ask.todo.row.todo.text;
+   return permissionRequestTitle(ask.permission.request) ?? t("board.permissionShort");
+ }

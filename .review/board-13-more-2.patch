@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/ready-view.tsx b/packages/app/src/control-board/ready-view.tsx
+index a1eeba25c5..17ec7e6774 100644
+--- a/packages/app/src/control-board/ready-view.tsx
++++ b/packages/app/src/control-board/ready-view.tsx
+@@ -205,7 +205,7 @@ function ReplyWords({
+         highlightStyle={styles.replyBoxPressed}
+       >
+         <Text style={styles.replyText} testID={testID}>
+-          {words}
++          {words.slice(0, PREVIEW_LENGTH)}
+         </Text>
+         <Text style={styles.more}>{t("board.showLess")}</Text>
+       </PressHighlight>

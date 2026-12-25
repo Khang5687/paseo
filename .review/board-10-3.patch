@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/question-card.tsx b/packages/app/src/control-board/question-card.tsx
+index a2f98342d5..a777667be2 100644
+--- a/packages/app/src/control-board/question-card.tsx
++++ b/packages/app/src/control-board/question-card.tsx
+@@ -239,7 +239,7 @@ export function useQuestionAnswer({
+ type QuestionAnswering = ReturnType<typeof useQuestionAnswer>;
+ 
+ /** Lines of his own words the box shows before it scrolls. */
+-const MAX_LINES = 4;
++const MAX_LINES = 40;
+ const FIELD_LINE = 23;
+ 
+ /** The box for his own words. It grows with them, so he can read all of an answer back. */

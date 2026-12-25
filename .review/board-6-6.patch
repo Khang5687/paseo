@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/review-view.tsx b/packages/app/src/control-board/review-view.tsx
+index 18d85eed49..7182996b56 100644
+--- a/packages/app/src/control-board/review-view.tsx
++++ b/packages/app/src/control-board/review-view.tsx
+@@ -52,7 +52,7 @@ function AnswerLine({
+       <View style={styles.lineText}>
+         <Text style={styles.lineTitle} numberOfLines={2}>
+           {label ? <Text style={styles.label}>{`${label}  `}</Text> : null}
+-          {stripMarkdownToText(entry.question.title)}
++          {entry.question.title}
+         </Text>
+         <Text style={styles.answer} numberOfLines={3}>
+           {words}

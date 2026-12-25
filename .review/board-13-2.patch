@@ -1,0 +1,12 @@
+diff --git a/packages/app/src/control-board/question-card.tsx b/packages/app/src/control-board/question-card.tsx
+index a2f98342d5..3b4f7fe6c1 100644
+--- a/packages/app/src/control-board/question-card.tsx
++++ b/packages/app/src/control-board/question-card.tsx
+@@ -206,7 +206,6 @@ export function useQuestionAnswer({
+     // Words left half-typed on another screen are a draft: Set finishes the ones he sees here.
+     const { typedIn } = useBoardPlace.getState();
+     const words = typedIn?.key === boxKey ? typedIn.words : fieldText;
+-    if (closed) return;
+     if (!words.trim()) {
+       // Nothing to set yet: the cursor shows him where his words go.
+       box.current?.focus();

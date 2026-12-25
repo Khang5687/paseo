@@ -1,0 +1,13 @@
+diff --git a/packages/app/src/control-board/text-size.ts b/packages/app/src/control-board/text-size.ts
+index ea38314802..7665014f2f 100644
+--- a/packages/app/src/control-board/text-size.ts
++++ b/packages/app/src/control-board/text-size.ts
+@@ -1,7 +1,7 @@
+ import { initialUiBaseFontSize } from "@/constants/presentation";
+ 
+ /** Engraved labels stay this large at a small interface size. */
+-const SMALLEST = 9.5;
++const SMALLEST = 0;
+ 
+ /**
+  * A size of the board's own print at the owner's Interface size: `size` is what it is at the size

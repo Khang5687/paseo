@@ -1,0 +1,12 @@
+diff --git a/packages/app/src/control-board/ready-view.tsx b/packages/app/src/control-board/ready-view.tsx
+index e9e2d0574f..c9e6932f35 100644
+--- a/packages/app/src/control-board/ready-view.tsx
++++ b/packages/app/src/control-board/ready-view.tsx
+@@ -280,7 +280,6 @@ export function ReadyRow({
+   const field = useAnswerField(replyTo !== null);
+   return (
+     <View
+-      ref={field.card}
+       collapsable={false}
+       style={[styles.row, failed ? styles.rowFailed : null]}
+       testID={`board-ready-${chat.workspaceId}`}
