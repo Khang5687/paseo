@@ -16,6 +16,7 @@
     "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
     "packages/app/e2e/browser/composer.spec.ts",
     "packages/app/e2e/browser/new-workspace-form.spec.ts",
+    "packages/app/e2e/browser/new-workspace-launch-and-providers.spec.ts",
     "packages/app/e2e/browser/queue-controls.spec.ts"
   ]
 }
