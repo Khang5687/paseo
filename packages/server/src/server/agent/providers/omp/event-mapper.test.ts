@@ -43,26 +43,28 @@ test("rule: MCP servers coming and going is one row that counts and names every 
     property(tools, integer({ min: 0, max: 30 }), (all, split) => {
       const parts: string[] = [];
       const counts: string[] = [];
-      const given: string[] = [];
-      for (const [side, list] of [
-        ["mounted", all.slice(0, split)],
-        ["unmounted", all.slice(split)],
+      const given: { added: string[]; removed: string[] } = { added: [], removed: [] };
+      for (const [side, says, key, list] of [
+        ["mounted", "connected", "added", all.slice(0, split)],
+        ["unmounted", "disconnected", "removed", all.slice(split)],
       ] as const) {
         if (list.length === 0) continue;
         const names = list.map(([owner, verbs, id]) => `mcp__${owner}_${verbs.join("_")}_${id}`);
-        given.push(...names);
+        given[key] = names.toSorted();
         parts.push(`${side} ${names.join(", ")}`);
-        counts.push(list.length === 1 ? "(1 tool)" : `(${list.length} tools)`);
+        counts.push(`${says} (${list.length} ${list.length === 1 ? "tool" : "tools"})`);
       }
       const row = mountRow(`xd://: ${parts.join("; ")}`);
 
       expect(`${row.label}\n${row.text}`).not.toMatch(/mcp__|xd:\/\//);
       for (const [, , id] of all) expect(row.text).toMatch(new RegExp(`[ _]${id}$`, "m"));
-      expect(row.label?.match(/\(\d+ tools?\)/g)).toEqual(counts);
+      expect(row.label?.match(/\w+ \(\d+ tools?\)/g)).toEqual(counts);
       // Server and tool together are the whole name: no word of it gets lost.
       const { added, removed } = row.metadata as Record<string, McpMountGroup[]>;
-      const shown = [...added, ...removed].flatMap(fullNames);
-      expect(shown.toSorted()).toEqual(given.toSorted());
+      expect({
+        added: added.flatMap(fullNames).toSorted(),
+        removed: removed.flatMap(fullNames).toSorted(),
+      }).toEqual(given);
     }),
   );
 });

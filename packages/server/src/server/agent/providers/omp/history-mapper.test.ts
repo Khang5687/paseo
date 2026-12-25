@@ -47,8 +47,11 @@ async function collectHistory(
 // Records OMP keeps for itself between the messages. OMP adds kinds over time, so some are made up.
 const metadataRecord = record({
   type: oneof(
-    constantFrom("session", "title", "model_change", "mode_change", "label", "custom", "system"),
-    constantFrom("branch_summary", "tool_execution_start", "credential_pin", "new_kind_2027"),
+    constantFrom("session", "session_init", "title", "title_change", "system", "system_prompt"),
+    constantFrom("model_change", "mode_change", "thinking_level_change", "service_tier_change"),
+    constantFrom("model_usage", "credential_pin", "label", "custom", "ttsr_injection"),
+    constantFrom("reset_boundary", "branch_summary", "tool_execution", "tool_execution_start"),
+    constantFrom("new_kind_2027"),
   ),
   data: dictionary(string(), jsonValue()),
   // A kind Paseo knows stays hidden with text in it too; one it does not know is shown then.

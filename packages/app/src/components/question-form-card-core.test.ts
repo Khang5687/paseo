@@ -2,6 +2,7 @@ import {
   assert as assertProperty,
   boolean,
   constantFrom,
+  oneof,
   property,
   string,
   tuple,
@@ -27,25 +28,29 @@ test("rule: the app sends each option I tick and each answer I type as one answe
   const option = tuple(words, boolean());
   const options = uniqueArray(option, { selector: ([label]) => label, minLength: 1 });
   assertProperty(
-    property(options, string(), (choices, typed) => {
+    property(options, oneof(words, string()), boolean(), (choices, typed, multiSelect) => {
       const questions = parseQuestionFormQuestions({
         questions: [
           {
             question: "Which colors?",
             header: "Colors",
-            multiSelect: true,
+            multiSelect,
             allowOther: true,
             options: choices.map(([label]) => ({ label })),
           },
         ],
       });
       if (!questions) throw new Error("questions did not parse");
-      const ticked = new Set(choices.flatMap(([, isTicked], index) => (isTicked ? [index] : [])));
-      const mine: string[] = choices.flatMap(([label, isTicked]) => (isTicked ? [label] : []));
-      if (typed.trim() !== "") mine.push(typed.trim());
+      const all = choices.flatMap(([, isTicked], index) => (isTicked ? [index] : []));
+      // A question with one answer holds one tick, and what I type takes its place.
+      const ticked = multiSelect ? all : all.slice(0, 1);
+      const typedAnswer = typed.trim() === "" ? [] : [typed.trim()];
+      const mine = ticked.map((index) => choices[index][0] as string);
+      const answers =
+        multiSelect || typedAnswer.length === 0 ? [...mine, ...typedAnswer] : typedAnswer;
 
-      const sent = buildQuestionFormAnswerLists(questions, { 0: ticked }, { 0: typed });
-      expect(sent.Colors ?? []).toEqual(mine);
+      const sent = buildQuestionFormAnswerLists(questions, { 0: new Set(ticked) }, { 0: typed });
+      expect(sent.Colors ?? []).toEqual(answers);
     }),
   );
 });

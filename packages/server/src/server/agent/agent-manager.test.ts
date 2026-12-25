@@ -3517,7 +3517,12 @@ test("rule: a skill I install is in the / menu of a new chat five seconds later"
   const step = oneof(
     recordOf({ do: constant("install" as const) }),
     recordOf({ do: constant("wait" as const), ms: integer({ min: 0, max: 8_000 }) }),
-    recordOf({ do: constant("open menu" as const) }),
+    // Typing / again and again to see if it is there yet, faster than the list may be reused.
+    recordOf({
+      do: constant("keep looking" as const),
+      times: integer({ min: 1, max: 8 }),
+      ms: integer({ min: 0, max: 1_900 }),
+    }),
   );
   await assertProperty(
     asyncProperty(array(step, { maxLength: 12 }), async (steps) => {
@@ -3538,16 +3543,20 @@ test("rule: a skill I install is in the / menu of a new chat five seconds later"
         }
       }
       const manager = new AgentManager({ clients: { codex: new SkillClient() }, logger });
-      for (const action of [...steps, { do: "open menu" as const }]) {
+      const lastLook = { do: "keep looking" as const, times: 1, ms: 0 };
+      for (const action of [...steps, lastLook]) {
         if (action.do === "install") {
           installed.push({ name: `skill-${installed.length}`, at: Date.now() });
         } else if (action.do === "wait") {
           await vi.advanceTimersByTimeAsync(action.ms);
         } else {
           const config = { provider: "codex", cwd: tmpdir(), model: "gpt-5.4" };
-          const names = (await manager.listDraftCommands(config)).map(({ name }) => name);
-          const due = installed.filter(({ at }) => Date.now() - at >= 5_000);
-          expect(names).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+          for (let look = 0; look < action.times; look += 1) {
+            const names = (await manager.listDraftCommands(config)).map(({ name }) => name);
+            const due = installed.filter(({ at }) => Date.now() - at >= 5_000);
+            expect(names).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+            await vi.advanceTimersByTimeAsync(action.ms);
+          }
         }
       }
     }),

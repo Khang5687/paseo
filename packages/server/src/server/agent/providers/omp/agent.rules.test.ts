@@ -136,7 +136,12 @@ test("rule: a skill installed while a chat runs is in its / menu five seconds la
   const step = oneof(
     record({ do: constant("install" as const) }),
     record({ do: constant("wait" as const), ms: integer({ min: 0, max: 8_000 }) }),
-    record({ do: constant("open menu" as const) }),
+    // Typing / again and again to see if it is there yet, faster than the list may be reused.
+    record({
+      do: constant("keep looking" as const),
+      times: integer({ min: 1, max: 8 }),
+      ms: integer({ min: 0, max: 4_900 }),
+    }),
   );
   await assertProperty(
     asyncProperty(array(step, { maxLength: 12 }), async (steps) => {
@@ -144,7 +149,8 @@ test("rule: a skill installed while a chat runs is in its / menu five seconds la
       omp.queueCommands([]);
       await omp.start();
       const installed: Array<{ name: string; at: number }> = [];
-      for (const action of [...steps, { do: "open menu" as const }]) {
+      const lastLook = { do: "keep looking" as const, times: 1, ms: 0 };
+      for (const action of [...steps, lastLook]) {
         if (action.do === "install") {
           const name = `skill-${installed.length}`;
           installed.push({ name, at: Date.now() });
@@ -155,9 +161,12 @@ test("rule: a skill installed while a chat runs is in its / menu five seconds la
         } else if (action.do === "wait") {
           vi.setSystemTime(Date.now() + action.ms);
         } else {
-          const names = (await omp.commands()).map((command) => command.name);
-          const due = installed.filter(({ at }) => Date.now() - at >= 5_000);
-          expect(names).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+          for (let look = 0; look < action.times; look += 1) {
+            const names = (await omp.commands()).map((command) => command.name);
+            const due = installed.filter(({ at }) => Date.now() - at >= 5_000);
+            expect(names).toEqual(expect.arrayContaining(due.map(({ name }) => name)));
+            vi.setSystemTime(Date.now() + action.ms);
+          }
         }
       }
       await omp.close();
