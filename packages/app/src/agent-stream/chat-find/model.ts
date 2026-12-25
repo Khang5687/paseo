@@ -93,9 +93,6 @@ const RESCAN_DELAY_MS = 300;
 const RESCAN_REST = 20;
 /** An older host reads the whole chat for every question. */
 const SLOW_HOST_DELAY_MS = 250;
-/** One or two letters match nearly everywhere, and mostly more are coming that need the host's room. */
-const SHORT_QUERY_DELAY_MS = 150;
-const SHORT_QUERY_LETTERS = 2;
 /** Questions one host answers at a time. A fast one gets a second, so a far host is not waited for. */
 const OPEN_QUESTIONS = { fast: 2, slow: 1 };
 const LOAD_DEADLINE_MS = 5000;
@@ -234,14 +231,8 @@ export class ChatFindModel {
     });
     if (!this.pattern) return;
     const { signal } = this.searching;
-    const isShort = [...query.trim()].length <= SHORT_QUERY_LETTERS;
-    if (anyAccent && !isShort) void this.askHost(signal);
-    else {
-      this.askTimer = setTimeout(
-        this.askNow,
-        anyAccent ? SHORT_QUERY_DELAY_MS : SLOW_HOST_DELAY_MS,
-      );
-    }
+    if (anyAccent) void this.askHost(signal);
+    else this.askTimer = setTimeout(() => void this.askHost(signal), SLOW_HOST_DELAY_MS);
     if (kept?.id) this.stayOn(kept.id, kept.occurrence);
     this.scan();
   };
@@ -256,7 +247,6 @@ export class ChatFindModel {
     this.searching = new AbortController();
     this.step.abort();
     clearTimeout(this.askTimer);
-    this.askTimer = undefined;
     clearTimeout(this.scanTimer);
     clearTimeout(this.lookAheadTimer);
     this.lookAhead.drop();
@@ -330,13 +320,6 @@ export class ChatFindModel {
     }
   }
 
-  /** Sends a question that still rests. */
-  private readonly askNow = () => {
-    if (this.askTimer === undefined) return;
-    clearTimeout(this.askTimer);
-    this.askTimer = undefined;
-    void this.askHost(this.searching.signal);
-  };
   private async askHost(signal: AbortSignal) {
     const terms = this.terms();
     try {
@@ -515,7 +498,6 @@ export class ChatFindModel {
 
   private move(direction: Direction) {
     if (!this.pattern) return;
-    this.askNow();
     const { current } = this;
     if (!current) {
       const match = direction === "older" ? this.matches[0] : this.matches.at(-1);
