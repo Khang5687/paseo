@@ -196,6 +196,12 @@ const patchedPackages = [
     nodeModulesPath: "node_modules/react-i18next",
     patchPrefix: "react-i18next+",
   },
+  // Browser tests: a run died with "Route is already handled!" when a file's mocks were cleared
+  // while the next file was importing. Backport of vitest-dev/vitest#11083. Remove with vitest 5.
+  {
+    nodeModulesPath: "node_modules/@vitest/browser-playwright",
+    patchPrefix: "@vitest+browser-playwright+",
+  },
   // Windows installer: the NSIS check for a running app counted a single matching process as none
   // in Windows PowerShell 5.1, so a silent update installed over the running app and failed
   // (getpaseo/paseo#13138). Wraps the process query in @(...).
