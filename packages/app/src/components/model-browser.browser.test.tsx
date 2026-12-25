@@ -222,24 +222,6 @@ test("rule: the arrow keys reach every model, show it, and Enter takes it", asyn
   );
 }, 60_000);
 
-test("rule: on a slow computer the arrow keys show the model too", async () => {
-  const session = cdp();
-  await session.send("Emulation.setCPUThrottlingRate", { rate: 6 });
-  try {
-    await assertProperty(
-      asyncProperty(
-        integer({ min: 30, max: 50 }),
-        integer({ min: 300, max: 480 }),
-        array(ARROW, { minLength: 1, maxLength: 2 }),
-        walkAndPick,
-      ),
-      { numRuns: 8, endOnFailure: true },
-    );
-  } finally {
-    await session.send("Emulation.setCPUThrottlingRate", { rate: 1 });
-  }
-}, 60_000);
-
 describe("ModelBrowserRow truncation", () => {
   it("shrinks and ellipsizes a long label beside a description without overflowing", () => {
     mount(

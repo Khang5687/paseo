@@ -10,6 +10,7 @@
     "packages/app/src/components/sidebar/project-chip-row-gesture.browser.test.tsx",
     "packages/app/src/components/sidebar/project-rail.browser.test.tsx",
     "packages/app/src/components/ui/hover-card.browser.test.tsx",
+    "packages/app/src/components/ui/scroll-reveal.test.ts",
     "packages/app/src/components/voice-black-screen.browser.test.tsx",
     "packages/app/src/fork-updates/model.test.ts",
     "packages/app/src/hooks/sidebar-workspaces-view-model.test.ts",
