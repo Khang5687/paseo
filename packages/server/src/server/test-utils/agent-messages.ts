@@ -35,6 +35,7 @@ export function createTestAgentMessages(params: {
         onAccepted,
       ),
     isRunning: (agentId) => params.agentManager.hasInFlightRun(agentId),
+    isCompacting: (agentId) => params.agentManager.isCompacting(agentId),
     canSteer: (agentId) => params.agentManager.canSteer(agentId),
     hasPendingPermission: (agentId) => params.agentManager.hasPendingPermissions(agentId),
     isPaused: (agentId) => Boolean(params.agentManager.getAgent(agentId)?.pausedAt),

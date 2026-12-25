@@ -1,5 +1,6 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
@@ -31,6 +32,8 @@ interface PresentQueueContext {
   providerLabel: (provider: string) => string;
   /** Accepted message ids already committed to the live timeline (only hides `dispatching` rows). */
   deliveredIds?: ReadonlySet<string>;
+  /** The running compaction is all that holds the queue. */
+  waitsForCompaction?: boolean;
 }
 
 export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueContext): QueueView {
@@ -59,11 +62,16 @@ export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueCon
       canEdit: item.sender.kind === "user",
       disabled: item.state === "dispatching" || queue.busy.has(item.id),
     })),
-    notice:
-      queue.held && visibleItems.length > 0 && !anyDelivered
-        ? context.t("composer.queue.paused")
-        : null,
+    notice: visibleItems.length > 0 && !anyDelivered ? presentNotice(queue, context) : null,
   };
+}
+
+function presentNotice(
+  { held }: AgentQueueSnapshot,
+  { t, waitsForCompaction }: PresentQueueContext,
+): string | null {
+  if (held) return t("composer.queue.paused");
+  return waitsForCompaction ? t("composer.queue.compacting") : null;
 }
 
 function presentSender(
@@ -73,7 +81,7 @@ function presentSender(
   const { sender } = item;
   if (sender.kind === "user") {
     const { text, runs } = splitTodoRunResults(item.text);
-    const words = unwrapSpokenInput(text) ?? text;
+    const words = unwrapSpokenInput(text) ?? unwrapScriptMessage(text) ?? text;
     const preview = [words, ...runs.map((run) => runTitle(run, t))].filter(Boolean).join("\n");
     return { icon: null, label: null, preview };
   }

@@ -194,12 +194,44 @@ older cancellation from settling a newer turn. If interruption is rejected or ti
 keeps its active foreground turn and replacement, reload, rewind, and Stop report the failure.
 Accepting new work after an ambiguous interruption would create a split-brain session.
 
+### Compaction
+
+An agent that compacts is `running`, and its snapshot carries `compactingSince`. A `/compact` on an
+idle chat is a turn of its own (Codex runs it beside the turn). A provider can also compact in the
+middle of an answer, which then goes on.
+
+Nothing cuts a compaction silently. Queued, steered, interrupting and direct prompts all go to the
+queue with the reason `compacting`, and keep their behavior: when a compaction in the middle of an
+answer ends, a `steer` still enters that answer. Only Stop and Send now end a compaction early. Both
+abort it before the provider writes anything, so the conversation stays as it was; if the summary
+was already written, the row says so.
+
+A chat that is [paused or put on hold](pause.md) while it compacts finishes the compaction, and its
+waiting messages stay until Resume. `compactingSince` is never stored, so no restart leaves a chat
+compacting. The record notes `compactTurn` for the running turn: restart recovery sends no resume
+prompt after a cut `/compact`.
+
+The timeline holds two entries, `loading` and `completed`, that a client shows as one line. The
+manager closes a row its provider left open when the turn ends, and drops the provider's own late
+end. A daemon that dies takes `compactingSince` with it, and that is how a client knows that an open
+row from before is dead: it says "Compacting didn't finish" instead of spinning. A host that sends no
+`compactingSince` at all is older, and there an open row counts as running.
+
+To check it again:
+
+- `npm run test:e2e --workspace=@getpaseo/app -- agent-compaction` covers done, failed, stopped,
+  Send now and a compaction inside an answer at phone and desktop width, on the mock provider. Set
+  `COMPACT_SHOTS_DIR` to keep a picture of each state, dark and light.
+- `omp.real.e2e.test.ts` runs the same against a real OMP. Point it at a cheap model:
+  `OMP_REAL_TEST_MODEL=anthropic/claude-haiku-5-5 npx vitest run src/server/daemon-e2e/omp.real.e2e.test.ts -t compact`
+  in `packages/server`.
+
 ### Paused chats
 
 `pausedAt` on the agent record pauses the whole chat. The chat finishes its turn and then starts
 nothing (no queue delivery, no agent messages, no schedules, no restart resume) until the owner sends
-a message or taps Resume. It comes from the spend warning's Pause it button and the chat's ⋯ menu;
-see [spend.md](spend.md#pause). The message queue is described under [Relationships](#relationships)
+a message or taps Resume. A paused main agent is on hold: its subagents pause with it, marked by
+`pausedBy`. See [pause.md](pause.md). The message queue is described under [Relationships](#relationships)
 and [The queue track](#the-queue-track).
 
 ## Relationships
@@ -246,6 +278,7 @@ Any sender picks `queue`, `steer`, or `interrupt` with `activeTurnBehavior`. Age
 - **`interrupt`** is dispatched at admission the same way, replacing the running turn and carrying earlier non-human-queued messages ahead of it.
 - **A person's direct prompt** (`steer` or `interrupt` from app, CLI, plugins, Hub, or top-level MCP) runs immediately by itself and does **not** sweep queued messages. Queued messages stay intact in the queue track and dispatch once the turn settles, unless the queue is behind a staged provider switch (where the switch queues behind items meant for the current provider). When a non-command, non-resume direct human prompt succeeds on a held queue (after Stop or a refused start), it reopens the held queue so remaining queued items resume after the turn ends.
 - **Stop** (the stop button, Escape, `cancel_agent`, a Hub interrupt) starts nothing. Messages admitted before the Stop are held, not dropped, including an interrupt whose turn had not started yet. Held items wait until reopened by a direct non-command prompt, a newly admitted message, or explicit Send now (`promote`). A queue step or dispatch decided before the Stop is void, and the queue is held again when the message that reopened it is withdrawn. A replacing prompt, a reload, and a rewind are not a Stop. Neither is `cancel_agent` on a recipient with no running or starting turn: it stops nothing, reports that it canceled no run, and a queued message keeps its quiet window.
+- **A compaction** makes every prompt above wait, a person's direct prompt included; see [Compaction](#compaction).
 
 The queued receipt carries the applied behavior and guidance text for the sender. The text comes from two facts known at admission: whether the recipient has a running turn, and whether its provider can steer (`AgentManager.canSteer`, which is true when the session offers `steerActiveTurn`). It does not wait for the outcome. Guidance for a message queued behind a running turn tells the sender to send a short `steer` or `interrupt` follow-up instead of resending, because an agent follow-up carries earlier agent-queued messages ahead of it. On non-steering providers, queued `steer` reports as `queue` and notes that `steer` waits until the turn ends. The MCP tool, the WebSocket `send_agent_message_response`, the CLI, and the connected-host path all relay this one text.
 
@@ -741,8 +774,9 @@ Rows take these commands:
 
 - **Send now** promotes the row as `interrupt` when your send behavior setting is `interrupt`, and as `steer` otherwise (including `queue`, where the row is already waiting and Send now should not cancel the turn).
 - **Edit** is offered on your own messages only. It withdraws the row, then replaces the composer
-  draft with its text and attachments, and stages the row's provider switch again. If the host
-  already started sending the row, the draft stays as it is.
+  draft with its text and attachments, and stages the row's provider switch again. The queue holds
+  files ahead of images, so the app puts them back in the order their `[Image #1]` and `[File #2]`
+  tokens number them. If the host already started sending the row, the draft stays as it is.
 - **Cancel** withdraws the row.
 
 A message you send directly (`steer` or `interrupt`) runs right away without sweeping the queue track;

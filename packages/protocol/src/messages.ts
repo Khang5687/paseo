@@ -1084,6 +1084,8 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
   z.object({
     type: z.literal("error"),
     message: z.string(),
+    // COMPAT(compactionOutcomes): sent only to clients without the capability.
+    compaction: z.boolean().optional(),
   }),
   z.object({
     type: z.literal("notification"),
@@ -1095,6 +1097,11 @@ export const AgentTimelineItemPayloadSchema: z.ZodType<AgentTimelineItem, unknow
     status: z.enum(["loading", "completed"]),
     trigger: z.enum(["auto", "manual"]).optional(),
     preTokens: z.number().optional(),
+    // Set on a "completed" marker when the compaction ended without compacting. A new status
+    // value would break older apps' parsing; they read this marker as a finished compaction.
+    outcome: z.enum(["failed", "canceled"]).optional(),
+    postTokens: z.number().optional(),
+    reason: z.string().optional(),
   }),
   z.object({
     type: z.literal("plugin"),
@@ -1331,6 +1338,18 @@ export const AgentOpenQuestionSchema = z.object({
 
 export type AgentOpenQuestion = z.infer<typeof AgentOpenQuestionSchema>;
 
+/** A ❓ question this chat asked while another chat on the host had it open (docs/questions.md). */
+export const AgentElsewhereQuestionSchema = z.object({
+  label: z.string(),
+  /** The ❓ line as the reply wrote it; empty when there is no line to mark. */
+  line: z.string(),
+  /** The chat that has the question open. */
+  agentId: z.string(),
+  title: z.string(),
+});
+
+export type AgentElsewhereQuestion = z.infer<typeof AgentElsewhereQuestionSchema>;
+
 /**
  * A numbered command the agent gave the owner: a `C19: what it does` line with the command in a
  * fenced block right under it (or inline in backticks).
@@ -1365,6 +1384,9 @@ export const AgentOwnerTodoSchema = z.object({
   text: z.string(),
   /** The commands the item names (`run C19 and C20`), in the order it names them. */
   commands: z.array(AgentOwnerTodoCommandSchema).optional(),
+  // COMPAT(ownerTodoSkip): fork; absent on older daemons. C-numbers the owner skipped while the
+  // item's other job ("send the email, and run C21") stayed open. They are not in `commands`.
+  skipped: z.array(z.string()).optional(),
   /** When a reply first listed it. */
   listedAt: z.string(),
   // COMPAT(ownerTodoOld): fork; absent on older daemons and on to-dos listed before one. When a
@@ -1474,6 +1496,9 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(openQuestions): added in v0.17.x (fork), remove gate after 2027-11-27. Questions from
   // the agent's replies that no user message has answered yet, oldest first. Absent when none.
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  // COMPAT(elsewhereQuestions): fork, added 2026-12-24. Questions this chat asked that another chat
+  // had open, so they did not open here. Absent on older daemons and when there are none.
+  elsewhereQuestions: z.array(AgentElsewhereQuestionSchema).optional(),
   // COMPAT(ownerTodos): fork, gated on `features.ownerTodos`. The owner's own to-dos from the
   // `Left to do` section of the agent's newest reply that has one. Absent when none.
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
@@ -1493,6 +1518,12 @@ export const AgentSnapshotPayloadSchema = z.object({
   // COMPAT(spend): fork, gated on `features.spend`. When the owner paused the chat (Pause it on
   // the spend warning): nothing new starts on it until the owner sends a message or resumes it.
   pausedAt: z.string().optional(),
+  // When the running compaction started; null when none runs. Hosts before v0.23.0 leave it out,
+  // and an app then shows the marker as it did before.
+  compactingSince: z.string().nullable().optional(),
+  // COMPAT(chatHold): fork, gated on `features.chatHold`. The main agent whose hold paused the
+  // chat: its own id, or that of the one above it (docs/pause.md). Absent = paused on its own.
+  pausedBy: z.string().optional(),
   // COMPAT(hiddenChats): fork, gated on `features.hiddenChats`. The owner hid this chat from every
   // agent (docs/hidden-chats.md). Absent = visible.
   hiddenFromAgents: z.boolean().optional(),
@@ -1846,6 +1877,9 @@ export const WorkspaceArchiveSaveSchema = z.object({
   startedAt: z.string(),
   // Why the save failed, in words for the owner. Null while saving.
   reason: z.string().nullable(),
+  // COMPAT(archiveHandover): fork. Present when a chat hands its open work to another chat first.
+  // `done` with status `failed`: every handover finished, but the workspace stays (`reason`).
+  handover: z.object({ done: z.boolean() }).optional(),
 });
 
 export const WorkspaceOpenWorkChatSchema = z.object({
@@ -1853,6 +1887,16 @@ export const WorkspaceOpenWorkChatSchema = z.object({
   title: z.string().nullable(),
   // The open lines of the reply's last "Left to do" section.
   items: z.array(z.string()),
+  // COMPAT(archiveHandover): fork. A main agent with open work: another chat takes it over before
+  // the archive. `suggest` is best first. `error`: the host could not check who fits. `onHold`: the
+  // chat is on hold or paused, and handing over resumes it first.
+  handover: z
+    .object({
+      suggest: z.array(z.object({ id: z.string(), title: z.string(), why: z.string() })),
+      error: z.string().nullable(),
+      onHold: z.boolean().optional(),
+    })
+    .optional(),
 });
 
 export const WorkspaceArchiveGetOpenWorkRequestSchema = z.object({
@@ -1867,6 +1911,9 @@ export const WorkspaceArchiveSaveAndArchiveRequestSchema = z.object({
   type: z.literal("workspace.archive.save_and_archive.request"),
   requestId: z.string(),
   workspaceIds: z.array(z.string()),
+  // COMPAT(archiveHandover): fork. Who takes over each main agent: an agent id, or `fresh` for a
+  // new chat. The host archives only after the taker confirmed every open item.
+  handovers: z.array(z.object({ agentId: z.string(), to: z.string() })).optional(),
 });
 
 // COMPAT(voiceNavigateHosts): added after v0.18.1. Where voice came from when the app moved it
@@ -3191,6 +3238,10 @@ export const AgentQueueWithdrawRequestMessageSchema = z.object({
   type: z.literal("agent.queue.withdraw.request"),
   agentId: z.string(),
   messageId: z.string(),
+  // COMPAT(queueEditRunResults): fork, optional. The message goes back to the composer, so the
+  // host makes the run results it carried wait on the chat again and leaves them out of the
+  // returned text. A host from before this field returns the text with the results written out.
+  restoreRunResults: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -3539,6 +3590,9 @@ export const AgentProviderSwitchRequestSchema = z.object({
   messageId: z.string().min(1),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
+  // The `[Image #N]` and `[File #N]` numbers in the text. An older host ignores them and numbers
+  // the pictures by their order.
+  attachmentRefs: z.array(InlineAttachmentRefSchema).optional(),
   // Switch when the running turn ends instead of now. Hosts before `features.agentMessageQueue`
   // ignore it and refuse a running agent, so check the feature before sending it.
   activeTurnBehavior: z.literal("queue").optional(),
@@ -4577,7 +4631,8 @@ export const AgentTodoDoneRequestSchema = z.object({
 });
 
 // COMPAT(ownerTodoSkip): fork, gated on `features.ownerTodoSkip`. The owner will not run a to-do's
-// commands: it leaves the list like Done, and the chat gets `skipped C19: <reason>`.
+// commands: it leaves the list like Done, unless it holds another job too, and the chat gets
+// `skipped C19: <reason>`.
 export const AgentTodoSkipRequestSchema = z.object({
   type: z.literal("agent.todo.skip.request"),
   requestId: z.string(),
@@ -6419,6 +6474,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(spend): fork. Daemon records each chat's spend (spend.get_report), warns once when
         // a chat spends fast (spendWarning config), and pauses a chat (agent.pause.set, pausedAt).
         spend: z.boolean().optional(),
+        // COMPAT(chatHold): fork. Pausing a main agent puts its subagents on hold with it and keeps
+        // it quiet (pausedBy). Without it, Pause stops that one chat only.
+        chatHold: z.boolean().optional(),
         // COMPAT(hiddenChats): fork. Chats hidden from agents (agent.hidden.set,
         // hiddenFromAgents) and old owner drafts (agent.owner_drafts.take).
         hiddenChats: z.boolean().optional(),
@@ -7993,7 +8051,8 @@ export const AgentAttentionRequiredMessageSchema = z.object({
         title: z.string(),
         body: z.string(),
         // COMPAT(spend): fork. The notification's action buttons, e.g. "spend_warning" (Open,
-        // Pause it). Absent = a plain notification.
+        // Pause it) and "spend_warning_main" (Open, Put on hold). Absent, or one the app does not
+        // know = a plain notification.
         categoryId: z.string().optional(),
         data: z.object({
           serverId: z.string(),
@@ -11244,6 +11303,9 @@ export type WorkspaceArchiveSaveAndArchiveResponse = z.infer<
   typeof WorkspaceArchiveSaveAndArchiveResponseSchema
 >;
 export type WorkspaceArchiveSave = z.infer<typeof WorkspaceArchiveSaveSchema>;
+export type WorkspaceArchiveHandoverChoice = NonNullable<
+  z.infer<typeof WorkspaceArchiveSaveAndArchiveRequestSchema>["handovers"]
+>[number];
 export type WorkspaceOpenWorkChat = z.infer<typeof WorkspaceOpenWorkChatSchema>;
 export type WorkspaceArchiveInspectResponse = z.infer<typeof WorkspaceArchiveInspectResponseSchema>;
 export type WorkspaceCreateRequest = z.infer<typeof WorkspaceCreateRequestSchema>;
@@ -11761,6 +11823,7 @@ export const WSHelloMessageSchema = z.object({
       [CLIENT_CAPS.timelineNotifications]: z.boolean().optional(),
       [CLIENT_CAPS.pluginTimelineItems]: z.boolean().optional(),
       [CLIENT_CAPS.timelineProviderSwitches]: z.boolean().optional(),
+      [CLIENT_CAPS.compactionOutcomes]: z.boolean().optional(),
       [CLIENT_CAPS.backgroundAgents]: z.boolean().optional(),
       [CLIENT_CAPS.projectlessWorkspaces]: z.boolean().optional(),
       [CLIENT_CAPS.workspaceArchiveWarnings]: z.boolean().optional(),

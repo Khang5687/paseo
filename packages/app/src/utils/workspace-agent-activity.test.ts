@@ -20,6 +20,7 @@ function agent(input: {
   nextRunAt?: string;
   waitingOnJob?: string;
   pausedAt?: string;
+  pausedBy?: string;
   waitingOn?: number;
 }): Agent {
   return {
@@ -77,6 +78,7 @@ function agent(input: {
       ? { backgroundWork: { count: 1, waitingOn: { itemId: "bg_1", title: input.waitingOnJob } } }
       : {}),
     ...(input.pausedAt ? { pausedAt: input.pausedAt } : {}),
+    ...(input.pausedBy ? { pausedBy: input.pausedBy } : {}),
     waitingOn: input.waitingOn,
   };
 }
@@ -111,6 +113,30 @@ describe("workspace agent activity index", () => {
     );
     expect(index.get("workspace-a")).toMatchObject({ agentId: "newer", paused: true });
     expect(index.get("workspace-b")?.paused).toBeUndefined();
+  });
+
+  it("says On hold for a held main agent only, and drops its unread mark and next run", () => {
+    const held = {
+      pausedAt: "2026-06-01T10:30:00.000Z",
+      pausedBy: "main",
+      updatedAt: "2026-06-01T10:00:00.000Z",
+      requiresAttention: true,
+      attentionReason: "finished",
+      nextRunAt: "2026-06-01T10:40:00.000Z",
+    } as const;
+    const index = buildWorkspaceAgentActivityIndex(
+      new Map([
+        [
+          "main",
+          agent({ ...held, id: "main", workspaceId: "workspace-main", labels: { role: "main" } }),
+        ],
+        ["helper", agent({ ...held, id: "helper", workspaceId: "workspace-helper" })],
+      ]),
+    );
+    const quiet = { paused: true, status: "done", nextRunAt: null };
+    expect(index.get("workspace-main")).toMatchObject({ ...quiet, onHold: true });
+    expect(index.get("workspace-helper")).toMatchObject(quiet);
+    expect(index.get("workspace-helper")?.onHold).toBeUndefined();
   });
 
   it("uses turn liveness for running while preserving protocol lifecycle states", () => {

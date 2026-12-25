@@ -139,7 +139,7 @@ export function listOwnerTodos(
     if (!hostSupportsFeature(session.serverInfo, "ownerTodos")) continue;
     for (const [workspaceId, workspace] of session.workspaces) {
       if (workspace.background || workspace.archivingAt) continue;
-      for (const agentId of session.threadAgents.get(workspaceId)?.agentIds ?? []) {
+      for (const agentId of askingAgentIds(session, workspaceId)) {
         const agent = session.agents.get(agentId);
         for (const todo of agent?.ownerTodos ?? []) {
           rows.push(toOwnerTodoRow({ serverId, workspaceId, agentId, workspace, agent, todo }));
@@ -208,6 +208,19 @@ function toOwnerTodoRow(input: {
   };
 }
 
+/**
+ * The chat's agents that may ask the owner for something. One on hold asks for nothing until it is
+ * resumed (docs/pause.md); its questions and to-dos stay readable in the chat itself.
+ */
+function askingAgentIds(
+  session: Pick<SessionState, "agents" | "threadAgents">,
+  workspaceId: string,
+): string[] {
+  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).filter(
+    (agentId) => !session.agents.get(agentId)?.pausedBy,
+  );
+}
+
 function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
   const workspace = session.workspaces.get(workspaceId);
   if (!workspace || workspace.background || workspace.archivingAt) return false;
@@ -230,7 +243,7 @@ function openQuestionGroups(
   session: NeedsYouSessionInput,
   workspaceId: string,
 ): NeedsYouQuestionGroup[] {
-  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) => {
+  return askingAgentIds(session, workspaceId).flatMap((agentId) => {
     const questions = (session.agents.get(agentId)?.openQuestions ?? []).filter(
       (question) => !isQuestionHeld(question),
     );
@@ -244,7 +257,7 @@ function waitingCommandsOf(
 ): AgentOwnerTodoCommand[] {
   if (!hostSupportsFeature(session.serverInfo, "ownerTodoCommands")) return [];
   return pendingCommands(
-    (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap(
+    askingAgentIds(session, workspaceId).flatMap(
       (agentId) => session.agents.get(agentId)?.ownerTodos ?? [],
     ),
   );
@@ -297,7 +310,7 @@ export function listNeedsYouChats(
         group.questions.some((question) => isInHand?.(serverId, group.agentId, question)),
       );
       if (!waiting && !inHand) continue;
-      const inChat = new Set(session.threadAgents.get(workspaceId)?.agentIds ?? []);
+      const inChat = new Set(askingAgentIds(session, workspaceId));
       const commands = waitingCommandsOf(session, workspaceId);
       chats.push({
         key: `${serverId}:${workspaceId}`,
@@ -389,7 +402,7 @@ export function listHeldQuestionChats(
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const [workspaceId, workspace] of session.workspaces) {
       if (workspace.background || workspace.archivingAt) continue;
-      const held = (session.threadAgents.get(workspaceId)?.agentIds ?? []).flatMap((agentId) =>
+      const held = askingAgentIds(session, workspaceId).flatMap((agentId) =>
         (session.agents.get(agentId)?.openQuestions ?? []).filter(isQuestionHeld),
       );
       if (held.length === 0) continue;

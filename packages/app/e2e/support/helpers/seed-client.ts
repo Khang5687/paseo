@@ -187,7 +187,10 @@ export interface SeedDaemonClient {
       firstPromptPreview?: string | null;
     }>;
   }>;
-  updateAgent(agentId: string, updates: { name?: string }): Promise<void>;
+  updateAgent(
+    agentId: string,
+    updates: { name?: string; labels?: Record<string, string> },
+  ): Promise<void>;
   setAgentMode(agentId: string, modeId: string): Promise<unknown>;
   waitForAgentUpsert(
     agentId: string,
@@ -236,6 +239,7 @@ export interface SeedDaemonClient {
     timeout?: number,
   ): Promise<{ status: string; final?: { lastError?: string | null } | null }>;
   archiveAgent(agentId: string): Promise<{ archivedAt: string }>;
+  setAgentPaused(agentId: string, paused: boolean): Promise<void>;
   refreshAgent(agentId: string): Promise<unknown>;
   fetchAgent(options: { agentId: string }): Promise<{
     agent: {

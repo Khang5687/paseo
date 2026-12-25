@@ -6,11 +6,13 @@ import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import {
   agentStopButton,
+  attachComposerTestImage,
   composerLocator,
   expectComposerText,
   fillComposerDraft,
   startRunningMockAgent,
 } from "../support/helpers/composer";
+import { editQueuedMessage, expectHostHasQueued } from "../support/helpers/composer-queue";
 import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
@@ -696,6 +698,29 @@ test.describe("send output to agent", () => {
       await expect(chipOf(page, "uptime")).toHaveCount(0, { timeout: 30_000 });
       await expect(page.getByText("uptime · exit 0", { exact: true })).toBeVisible();
       await page.screenshot({ path: test.info().outputPath("run-output-queued.png") });
+
+      // Edit gives the chip back, and a picture keeps its number and its place in the text.
+      const picture = page.getByTestId("composer-image-attachment-pill");
+      await expectHostHasQueued(page, "uptime · exit 0");
+      await editQueuedMessage(page, "uptime · exit 0");
+      await expect(chipOf(page, "uptime")).toBeVisible({ timeout: 30_000 });
+      await expectComposerText(page, "");
+      await attachComposerTestImage(page);
+      await expect(picture).toContainText("#1");
+      // Editing a queued message makes plain Enter put it back in the queue.
+      await composerLocator(page).press("Enter");
+      await expect(picture).toHaveCount(0);
+      await expect(chipOf(page, "uptime")).toHaveCount(0, { timeout: 30_000 });
+      await expectHostHasQueued(page, "uptime · exit 0");
+      await editQueuedMessage(page, "uptime · exit 0");
+      await expect(chipOf(page, "uptime")).toBeVisible({ timeout: 30_000 });
+      await expect(picture).toContainText("#1");
+      await expectComposerText(page, /^\[Image #1\]\s*$/);
+      await shotEverySize(page, "queued-edit-chips");
+      // The edit outlives every new layout: Enter still means the queue, not the running turn.
+      await composerLocator(page).press("Enter");
+      await expect(chipOf(page, "uptime")).toHaveCount(0, { timeout: 30_000 });
+      await expectHostHasQueued(page, "uptime · exit 0");
       await add("whoami");
       await expect(chipOf(page, "whoami")).toBeVisible({ timeout: 30_000 });
       await send.click();

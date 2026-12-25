@@ -293,6 +293,7 @@ function buildAgentManagerSpies() {
     ensureInteractiveSession: vi.fn(async (agentId: string) => getAgent(agentId)),
     reloadStalePluginSession: async () => {},
     hasInFlightRun: vi.fn().mockReturnValue(false),
+    isCompacting: vi.fn().mockReturnValue(false),
     hasPendingTurnWork: vi.fn().mockReturnValue(false),
     hasPendingWakeup: vi.fn().mockReturnValue(false),
     wasTurnNotificationOnly: vi.fn().mockReturnValue(false),

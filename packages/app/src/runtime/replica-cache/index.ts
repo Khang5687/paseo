@@ -29,6 +29,7 @@ import {
   createUserMessage,
   isUnreconciledLocalUserMessage,
   type AgentToolCallData,
+  type CompactionItem,
   type StreamItem,
   type TimelinePosition,
 } from "@/types/stream";
@@ -188,6 +189,10 @@ const StoredTimelineItemSchema = z.discriminatedUnion("kind", [
     status: z.enum(["loading", "completed"]),
     trigger: z.enum(["auto", "manual"]).optional(),
     preTokens: z.number().nonnegative().optional(),
+    postTokens: z.number().nonnegative().optional(),
+    outcome: z.enum(["failed", "canceled"]).optional(),
+    reason: z.string().optional(),
+    durationMs: z.number().nonnegative().optional(),
   }),
   z.strictObject({
     ...TimelineItemBaseShape,
@@ -318,10 +323,13 @@ const StoredAgentSnapshotSchema = z.strictObject({
   // What the board, Needs you and the sidebar show for a chat nobody opened. The daemon sends
   // only changed chats to a current cursor, so what is not saved here stays gone after a restart.
   openQuestions: AgentSnapshotPayloadSchema.shape.openQuestions,
+  elsewhereQuestions: AgentSnapshotPayloadSchema.shape.elsewhereQuestions,
   ownerTodos: AgentSnapshotPayloadSchema.shape.ownerTodos,
   runResults: AgentSnapshotPayloadSchema.shape.runResults,
   todoProgress: AgentSnapshotPayloadSchema.shape.todoProgress,
   pausedAt: AgentSnapshotPayloadSchema.shape.pausedAt,
+  compactingSince: AgentSnapshotPayloadSchema.shape.compactingSince,
+  pausedBy: AgentSnapshotPayloadSchema.shape.pausedBy,
   hiddenFromAgents: AgentSnapshotPayloadSchema.shape.hiddenFromAgents,
   ownerDrafts: AgentSnapshotPayloadSchema.shape.ownerDrafts,
 });
@@ -641,13 +649,7 @@ function serializeTimelineItem(item: StreamItem): StoredTimelineItem | null {
         message: item.message,
       };
     case "compaction":
-      return {
-        ...base,
-        kind: item.kind,
-        status: item.status,
-        ...(item.trigger ? { trigger: item.trigger } : {}),
-        ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
-      };
+      return { ...base, kind: item.kind, ...copyCompactionFields(item) };
     case "provider_switch":
       return serializeProviderSwitchItem(base, item);
     case "tool_call":
@@ -680,6 +682,23 @@ function anchoredPosition(position: StoredTimelinePosition | undefined): {
   if (!position || position.anchorSeq === undefined) return {};
   return {
     timelineCursor: { epoch: position.epoch, seq: position.seq, anchorSeq: position.anchorSeq },
+  };
+}
+
+type CompactionFields = Pick<
+  CompactionItem,
+  "status" | "trigger" | "preTokens" | "postTokens" | "outcome" | "reason" | "durationMs"
+>;
+
+function copyCompactionFields(item: CompactionFields): CompactionFields {
+  return {
+    status: item.status,
+    ...(item.trigger ? { trigger: item.trigger } : {}),
+    ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
+    ...(item.postTokens !== undefined ? { postTokens: item.postTokens } : {}),
+    ...(item.outcome ? { outcome: item.outcome } : {}),
+    ...(item.reason ? { reason: item.reason } : {}),
+    ...(item.durationMs !== undefined ? { durationMs: item.durationMs } : {}),
   };
 }
 
@@ -774,13 +793,7 @@ function deserializeBuiltinTimelineItem(
         message: item.message,
       };
     case "compaction":
-      return {
-        ...base,
-        kind: item.kind,
-        status: item.status,
-        ...(item.trigger ? { trigger: item.trigger } : {}),
-        ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
-      };
+      return { ...base, kind: item.kind, ...copyCompactionFields(item) };
     case "provider_switch":
       return deserializeProviderSwitchItem(base, item);
     case "tool_call":
@@ -880,6 +893,8 @@ function serializeAgent(agent: Agent): StoredAgent {
     ...(agent.runtimeInfo !== undefined ? { runtimeInfo: agent.runtimeInfo } : {}),
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
     ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...(agent.compactingSince !== undefined ? { compactingSince: agent.compactingSince } : {}),
+    ...(agent.pausedBy ? { pausedBy: agent.pausedBy } : {}),
     ...projectHiddenChat(agent),
     ...projectReplyLists(agent),
     title: agent.title,

@@ -35,7 +35,7 @@ export function TodoDock({
   const skip = useTodoSkip(row);
   const skipping = skip.available && skip.open;
   // Skip takes the place of the steps, so then only the sentence says what he skips.
-  const sentence = skipping ? sentenceCase(text) : todoSentence(text, steps);
+  const sentence = skipping ? sentenceCase(text) : todoSentence(row.todo, steps);
   const next = steps.find((step) => step.current);
   // With no words from the agent he first finds out what it does, so Run is not the lit key.
   const unsaid = waits && next && next.title.kind !== "said" ? next.command.label : null;
@@ -99,9 +99,7 @@ export function TodoDock({
       {skipping ? (
         // In place of the steps, so it opens in sight and not under them.
         <View style={styles.skip} testID="board-big-skip-panel">
-          <Text style={dockText.title}>
-            {t("needsYou.todos.skipTitle", { commands: skip.labels })}
-          </Text>
+          <Text style={dockText.title}>{skip.title}</Text>
           <SkipReasons skip={skip} testID="board-big-skip-panel" />
         </View>
       ) : (

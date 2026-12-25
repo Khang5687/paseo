@@ -235,6 +235,28 @@ describe("layoutStream", () => {
     expect(footerOwners(layout)).toEqual(["answer"]);
   });
 
+  it("gives no footer to a turn that only compacted, and one to an answer around a compaction", () => {
+    const compaction: StreamItem = {
+      kind: "compaction",
+      id: "compaction",
+      timestamp: timestamp(2),
+      status: "completed",
+    };
+    const compactOnly = [userMessage("one", 1), compaction];
+    expect(
+      footerOwners(layoutFor({ platform: "web", tail: compactOnly, timingIds: ["compaction"] })),
+    ).toEqual([]);
+    expect(
+      footerOwners(
+        layoutFor({
+          platform: "web",
+          tail: [...compactOnly, assistantMessage("answer", 3)],
+          timingIds: ["answer"],
+        }),
+      ),
+    ).toEqual(["answer"]);
+  });
+
   it("leaves consecutive prompts without footers", () => {
     expect(
       footerOwners(

@@ -10,6 +10,7 @@ import ArrowUpToLine from "lucide-react-native/icons/arrow-up-to-line";
 import Bot from "lucide-react-native/icons/bot";
 import GitPullRequest from "lucide-react-native/icons/git-pull-request";
 import GripVertical from "lucide-react-native/icons/grip-vertical";
+import Hourglass from "lucide-react-native/icons/hourglass";
 import ListX from "lucide-react-native/icons/list-x";
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
 import Paperclip from "lucide-react-native/icons/paperclip";
@@ -19,6 +20,7 @@ import Play from "lucide-react-native/icons/play";
 import X from "lucide-react-native/icons/x";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
 import { useAgentQueue } from "@/agent-queue";
+import { selectQueueWaitsForCompaction } from "@/agent-stream/compaction/model";
 import { DraggableList, DraggableListHandle } from "@/components/draggable-list";
 import type { DraggableRenderItemInfo } from "@/components/draggable-list.types";
 import { Button } from "@/components/ui/button";
@@ -58,6 +60,7 @@ const ThemedArrowUpToLine = withUnistyles(ArrowUpToLine);
 const ThemedBot = withUnistyles(Bot);
 const ThemedGitPullRequest = withUnistyles(GitPullRequest);
 const ThemedGripVertical = withUnistyles(GripVertical);
+const ThemedHourglass = withUnistyles(Hourglass);
 const ThemedListX = withUnistyles(ListX);
 const ThemedMoreVertical = withUnistyles(MoreVertical);
 const ThemedPaperclip = withUnistyles(Paperclip);
@@ -122,6 +125,9 @@ export function ComposerQueueTrack({
       ? state.sessions[serverId]?.observedDeliveredQueueIds.get(agentId)
       : undefined,
   );
+  const waitsForCompaction = useSessionStore((state) =>
+    selectQueueWaitsForCompaction(state.sessions[serverId], agentId, sendBehavior === "queue"),
+  );
   const view = useMemo(
     () =>
       presentQueue(queue, {
@@ -129,8 +135,9 @@ export function ComposerQueueTrack({
         agentTitle: (senderId) => titles[senderId] ?? null,
         providerLabel,
         deliveredIds,
+        waitsForCompaction,
       }),
-    [deliveredIds, providerLabel, queue, t, titles],
+    [deliveredIds, providerLabel, queue, t, titles, waitsForCompaction],
   );
 
   const handleEdit = useCallback(
@@ -276,7 +283,11 @@ export function ComposerQueueTrack({
       {view.notice ? (
         <View style={styles.status}>
           <LineIcon>
-            <ThemedPause size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+            {queue.held ? (
+              <ThemedPause size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+            ) : (
+              <ThemedHourglass size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+            )}
           </LineIcon>
           <Text style={styles.muted}>{view.notice}</Text>
         </View>

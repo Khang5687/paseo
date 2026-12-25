@@ -8,7 +8,8 @@ export type ReplySegment =
   | { kind: "withdrawn"; questions: WithdrawnQuestion[] }
   | { kind: "held"; holds: QuestionHoldLine[] }
   | { kind: "answered"; labels: string[] }
-  | { kind: "heldTag"; label: string };
+  | { kind: "heldTag"; label: string }
+  | { kind: "elsewhere"; line: string };
 
 /** Which question lines the host acts on, so the chat never shows a state the host lacks. */
 export interface QuestionLineOptions {
@@ -20,6 +21,8 @@ export interface QuestionLineOptions {
   answered: boolean;
   /** Labels the agent has on hold now: the ❓ lines that ask them get an "on hold" tag. */
   heldLabels?: ReadonlySet<string> | null;
+  /** ❓ lines, as written, whose question another chat has open: each gets "Asked in …". */
+  elsewhereLines?: { has(line: string): boolean; readonly size: number } | null;
 }
 
 const FENCE = /^\s{0,3}(```|~~~)/;
@@ -30,14 +33,16 @@ function mayHaveQuestionLines(text: string, options: QuestionLineOptions): boole
     (options.withdraw && text.includes("\u2716")) ||
     (options.hold && text.includes("\u23F8")) ||
     (options.answered && text.includes("\u2705")) ||
-    ((options.heldLabels?.size ?? 0) > 0 && text.includes("❓"))
+    ((options.heldLabels?.size ?? 0) + (options.elsewhereLines?.size ?? 0) > 0 &&
+      text.includes("❓"))
   );
 }
 
 /**
  * Splits a reply into Markdown and the question lines the chat shows its own way: ✖️ lines as
- * small gray "Q630 withdrawn → Q653" lines, ⏸️ lines as "Q742 · Q743 on hold: reason" lines, ✅ lines as "Q818 answered" lines, and
- * an "on hold" tag before each ❓ line whose question is held now. A line inside a code fence
+ * small gray "Q630 withdrawn → Q653" lines, ⏸️ lines as "Q742 · Q743 on hold: reason" lines, ✅ lines as "Q818 answered" lines,
+ * an "on hold" tag before each ❓ line whose question is held now, and "Asked in …" before each
+ * ❓ line whose question another chat has open. A line inside a code fence
  * stays code. While the reply streams, its last line may still be growing ("✖️ Q6"), so it stays
  * Markdown until the next line starts. Returns one Markdown segment when nothing applies.
  */
@@ -68,8 +73,8 @@ export function splitQuestionLines(
       flushMarkdown();
       addQuestionLine(segments, parsed);
     }
-    // The tag sits above its ❓ line, which stays Markdown.
-    if (!parsed || parsed.kind === "heldTag") markdown.push(line);
+    // The tag and the "Asked in" line sit above their ❓ line, which stays Markdown.
+    if (!parsed || parsed.kind === "heldTag" || parsed.kind === "elsewhere") markdown.push(line);
   });
   flushMarkdown();
   return segments.length > 0 ? segments : [{ kind: "markdown", text }];
@@ -79,7 +84,8 @@ type QuestionLine =
   | { kind: "withdrawn"; question: WithdrawnQuestion }
   | { kind: "held"; hold: QuestionHoldLine }
   | { kind: "answered"; line: QuestionAnsweredLine }
-  | { kind: "heldTag"; label: string };
+  | { kind: "heldTag"; label: string }
+  | { kind: "elsewhere"; line: string };
 
 function parseQuestionLine(line: string, options: QuestionLineOptions): QuestionLine | null {
   const withdrawn = options.withdraw ? parseWithdrawLine(line) : null;
@@ -88,6 +94,8 @@ function parseQuestionLine(line: string, options: QuestionLineOptions): Question
   if (hold) return { kind: "held", hold };
   const answered = options.answered ? parseAnsweredLine(line) : null;
   if (answered) return { kind: "answered", line: answered };
+  const written = line.trimEnd();
+  if (options.elsewhereLines?.has(written)) return { kind: "elsewhere", line: written };
   const label = options.heldLabels ? ASKED_LABEL.exec(line)?.[1].toUpperCase() : undefined;
   return label && options.heldLabels?.has(label) ? { kind: "heldTag", label } : null;
 }

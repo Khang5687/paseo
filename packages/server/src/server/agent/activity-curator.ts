@@ -1,4 +1,8 @@
-import type { AgentTimelineItem, ToolCallTimelineItem } from "./agent-sdk-types.js";
+import type {
+  AgentTimelineItem,
+  CompactionTimelineItem,
+  ToolCallTimelineItem,
+} from "./agent-sdk-types.js";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { AgentTimelineRow } from "./agent-timeline-store-types.js";
 import { isLikelyExternalToolName } from "@getpaseo/protocol/tool-name-normalization";
@@ -204,7 +208,7 @@ export function curateProjectedActivityEntries(
         break;
       case "compaction":
         // A compaction opens a marker when it starts and closes it when it ends.
-        if (item.status === "completed") entries.push(activityEntry("[Compacted]"));
+        if (item.status === "completed") entries.push(activityEntry(describeCompaction(item)));
         break;
       case "provider_switch":
         entries.push(
@@ -356,10 +360,20 @@ export function resolveForkCutPoint(input: {
     (row) =>
       row.item.type === "compaction" &&
       row.item.status === "completed" &&
+      // One that failed or was stopped folded nothing away.
+      !row.item.outcome &&
       (boundarySeq === null || row.seqEnd <= boundarySeq),
   );
   const compactedRows = compaction ? input.rows.filter((row) => row.seq < compaction.seqStart) : [];
   return { cutBeforeMessageId, compactedRows };
+}
+
+function describeCompaction(item: CompactionTimelineItem): string {
+  if (item.outcome === "canceled") return "[Compaction canceled]";
+  if (item.outcome === "failed") {
+    return item.reason ? `[Compaction failed: ${item.reason}]` : "[Compaction failed]";
+  }
+  return "[Compacted]";
 }
 
 function trimContextMetadata(value: string | null | undefined): string | null {

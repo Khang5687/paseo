@@ -24705,6 +24705,109 @@ async function createPersistenceHarness(options?: { timeline?: AgentTimeline }) 
   };
 }
 
+describe("a compaction's row and the agent's own state", () => {
+  const loading = { type: "compaction", status: "loading", trigger: "auto" } as const;
+  const done = { type: "compaction", status: "completed", preTokens: 248_000 } as const;
+
+  async function compactingHarness() {
+    const harness = await createPersistenceHarness();
+    const { manager, session, agentId } = harness;
+    const push = (item: AgentTimelineItem) =>
+      session.pushEvent({ type: "timeline", provider: "codex", turnId: "own-turn", item });
+    const compactions = async () =>
+      (await manager.getTimeline(agentId)).filter((item) => item.type === "compaction");
+    const running = waitForAgentLifecycle(manager, agentId, "running");
+    session.pushEvent({ type: "turn_started", provider: "codex", turnId: "own-turn" });
+    await running;
+    return { ...harness, push, compactions };
+  }
+
+  test("clients hear that the agent compacts before they get the row, and again once it ended", async () => {
+    const { manager, agentId, push } = await compactingHarness();
+    const seen: string[] = [];
+    let compacting = false;
+    manager.subscribe((event) => {
+      if (event.type === "agent_state" && event.agent.id === agentId) {
+        const now = Boolean(event.agent.compactingSince);
+        if (now !== compacting) seen.push(now ? "compacting" : "not compacting");
+        compacting = now;
+      }
+      if (event.type === "agent_stream" && event.event.type === "timeline") {
+        const { item } = event.event;
+        if (item.type === "compaction") seen.push(`row ${item.status}`);
+      }
+    });
+
+    push(loading);
+    await vi.waitFor(() => expect(seen).toEqual(["compacting", "row loading"]));
+    expect(manager.isCompacting(agentId)).toBe(true);
+    push(done);
+    await vi.waitFor(() =>
+      expect(seen).toEqual(["compacting", "row loading", "row completed", "not compacting"]),
+    );
+    expect(manager.isCompacting(agentId)).toBe(false);
+  });
+
+  test.each([
+    { type: "turn_canceled", reason: "Interrupted", outcome: "canceled" },
+    { type: "turn_failed", error: "The process died", outcome: "failed" },
+  ] as const)(
+    "$type ends the row a provider left open, and its late word adds no second one",
+    async ({ outcome, ...end }) => {
+      const { session, manager, agentId, push, compactions } = await compactingHarness();
+      push(loading);
+      session.pushEvent({ ...end, provider: "codex", turnId: "own-turn" });
+      push({ type: "compaction", status: "completed", outcome: "canceled" });
+
+      await vi.waitFor(async () =>
+        expect(await compactions()).toEqual([
+          loading,
+          { type: "compaction", status: "completed", outcome },
+        ]),
+      );
+      await manager.flush();
+      expect(await compactions()).toHaveLength(2);
+      expect(manager.isCompacting(agentId)).toBe(false);
+    },
+  );
+
+  test("a /compact turn's row says the user asked for it when the provider does not", async () => {
+    const { manager, session, agentId } = await createPersistenceHarness();
+    const run = manager.streamAgent(agentId, "/compact");
+    const started = run.next();
+    await vi.waitFor(() => expect(manager.isCompacting(agentId)).toBe(true));
+    session.pushEvent({
+      type: "timeline",
+      provider: "codex",
+      item: { type: "compaction", status: "loading" },
+    });
+
+    await vi.waitFor(async () =>
+      expect(await manager.getTimeline(agentId)).toContainEqual({
+        type: "compaction",
+        status: "loading",
+        trigger: "manual",
+      }),
+    );
+    await started;
+    await manager.cancelAgentRun(agentId);
+    await run.return(undefined);
+  });
+
+  test("closing the agent in the middle ends its row", async () => {
+    const { manager, agentId, push, compactions } = await compactingHarness();
+    push(loading);
+    await vi.waitFor(() => expect(manager.isCompacting(agentId)).toBe(true));
+
+    await manager.closeAgent(agentId);
+
+    expect(await compactions()).toEqual([
+      loading,
+      { type: "compaction", status: "completed", outcome: "canceled" },
+    ]);
+  });
+});
+
 test("answering a permission stores the agent once", async () => {
   const { manager, storage, agentId, session, writesDuring } = await createPersistenceHarness();
   const request: AgentPermissionRequest = {

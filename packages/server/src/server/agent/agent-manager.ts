@@ -90,6 +90,7 @@ import {
   type SteerResult,
   type AgentStreamEvent,
   type AgentTimelineItem,
+  type CompactionTimelineItem,
   type TimelineDelivery,
   type AgentMetric,
   type AgentUsage,
@@ -131,6 +132,17 @@ import {
 } from "./option-controls.js";
 import { replyAwaitsAnswer } from "./awaiting-answer.js";
 import {
+  askedQuestionLines,
+  handOver,
+  isSameQuestion,
+  loadQuestionProjects,
+  movedQuestionLines,
+  pickHeir,
+  settleElsewhere,
+  type ElsewhereQuestion,
+  type QuestionState,
+} from "./question-elsewhere.js";
+import {
   answerTextQuestions,
   applyChatQuestions,
   closeLabelledQuestions,
@@ -144,6 +156,7 @@ import {
   isTodoSkipMessage,
   markTodoDone,
   recordTodoRun,
+  skipTodo,
   type TodoRunResult,
 } from "./owner-todos.js";
 import type {
@@ -155,6 +168,7 @@ import type {
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import { answerFromToolPolicy, inheritToolPolicy, preapprovedMcpTools } from "./tool-policy.js";
 import { startAgentRun } from "./agent-prompt.js";
+import { parseCompactCommand } from "./providers/compact-command.js";
 import {
   appendUniquePreviousSession,
   toSearchableMessage,
@@ -242,6 +256,7 @@ import {
   type DaemonBackgroundWorkKey,
 } from "./background-work/index.js";
 import { countedBackgroundWork } from "@getpaseo/protocol/agent-state-bucket";
+import { ChatPauses, type PausableChat, type PauseChange } from "./chat-pause.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { startStallTolerantTimer } from "../../utils/stall-tolerant-timer.js";
 import {
@@ -293,9 +308,10 @@ function applyHiddenChatPatch<
   return target;
 }
 
-// How the owner's scripts (agent-home's watchdog and wake-last hook) open what they send with
-// `paseo send`. It reaches the daemon as the user's own message.
-const SCRIPT_MESSAGE = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b)/;
+// How the owner's scripts (the fork's build scripts, agent-home's watchdog and hooks) open what they
+// send with `paseo send`. No sender comes with it, and it is not the owner's: it answers no
+// question, and it takes an agent message's way in (session.ts).
+export const SCRIPT_MESSAGE = /^\s*(?:\[agent-watchdog\]|<system-agent-home\b)/;
 
 // Messages other agents send arrive as user messages too; only the user's own words answer. A
 // skipped command's message can carry the agent's own reason, so it answers nothing either, and
@@ -313,6 +329,29 @@ function questionSteps(message: ChatMessage, now: string): QuestionChatStep[] {
   }
   const words = ownerWords(message.text);
   return words === null ? [] : [{ kind: "owner", text: words }];
+}
+
+interface QuestionChat {
+  id: string;
+  cwd: string;
+  title: string;
+  open: AgentOpenQuestion[];
+  elsewhere: ElsewhereQuestion[];
+  // On hold (docs/pause.md): it asks the owner for nothing, so it keeps no question.
+  onHold: boolean;
+}
+
+function assignQuestions(
+  agent: Pick<ManagedAgent, "openQuestions" | "elsewhereQuestions">,
+  state: QuestionState,
+): void {
+  agent.openQuestions = state.open.length > 0 ? state.open : undefined;
+  agent.elsewhereQuestions = state.elsewhere.length > 0 ? state.elsewhere : undefined;
+}
+
+// The ❓ lines whose question another chat still has open.
+function linesAskedElsewhere(entries: readonly ElsewhereQuestion[] | undefined): Set<string> {
+  return new Set(entries?.flatMap((entry) => (entry.waiting ? [entry.line] : [])));
 }
 
 type TimeoutResult = "completed" | "timed_out";
@@ -502,9 +541,12 @@ interface ResumeAgentOptions {
   background?: boolean;
   attention?: AttentionState;
   pausedAt?: string;
+  pausedBy?: string;
   /** Fork (docs/hidden-chats.md): a new agent made from a hidden chat starts hidden. */
   hiddenFromAgents?: boolean;
   openQuestions?: AgentOpenQuestion[];
+  /** Questions this chat asked that another chat has open (question-elsewhere.ts). */
+  elsewhereQuestions?: ElsewhereQuestion[];
   ownerTodos?: AgentOwnerTodo[];
   ownerTodosDone?: string[];
   runResults?: AgentTodoRunResult[];
@@ -960,6 +1002,11 @@ export interface CreateAgentOptions {
   background?: boolean;
   /** Fork (docs/hidden-chats.md): the chat starts hidden from every agent. */
   hiddenFromAgents?: boolean;
+  /**
+   * Fork (docs/pause.md): an agent creates this one, so it is on hold from the start when its
+   * parent is. Left unset for a chat the owner starts.
+   */
+  followsParentHold?: boolean;
   /** Run as a one-shot answer with no tools; see `AgentCreateSessionOptions.toolless`. */
   toolless?: boolean;
   /** Initiating caller context for create/open hooks; never pollutes active turn caller. */
@@ -967,8 +1014,12 @@ export interface CreateAgentOptions {
 }
 
 interface CreateAgentRegistrationOptions {
-  history: "discard" | "keep";
   publishWhenReady?: boolean;
+  /**
+   * A stored chat brought back in a new provider session, for one that has none to resume. It keeps
+   * its history and everything on its record. Absent for a new agent.
+   */
+  stored?: StoredAgentRecord;
 }
 
 export interface AgentManagerOptions {
@@ -1243,11 +1294,20 @@ interface ManagedAgentBase {
    */
   labels: Record<string, string>;
   /**
-   * Fork (docs/spend.md): when the owner paused the chat. While set, nothing but the owner's own
+   * Fork (docs/pause.md): when the owner paused the chat. While set, nothing but the owner's own
    * message starts a turn: the queue does not drain, agent messages wait, and `startAgentRun`
    * refuses. Persisted with the record; absent when not paused.
    */
   pausedAt?: string;
+  /** When the compaction that is running now started. */
+  compactingSince?: string;
+  /** The running turn is a `/compact` and nothing else. */
+  compactTurn?: boolean;
+  /**
+   * Fork (docs/pause.md): the main agent whose hold paused the chat, itself or one above it. The
+   * chat then asks the owner for nothing. Absent for a chat paused on its own.
+   */
+  pausedBy?: string;
   /**
    * Fork (docs/hidden-chats.md): the owner hid this chat from every agent. A filter only: the
    * id, parent and labels never change, so showing it again restores everything. Persisted.
@@ -1263,6 +1323,8 @@ interface ManagedAgentBase {
    * (see text-questions.ts). Persisted with the record; absent means none.
    */
   openQuestions?: AgentOpenQuestion[];
+  /** Questions this chat asked that another chat has open (question-elsewhere.ts). */
+  elsewhereQuestions?: ElsewhereQuestion[];
   /**
    * The owner's own to-dos from the `Left to do` section of the agent's newest reply that has one
    * (see owner-todos.ts). Persisted with the record; absent means none.
@@ -1729,6 +1791,73 @@ function toResumeOptionsFromStored(storedRecord: StoredAgentRecord) {
   };
 }
 
+/**
+ * What a stored chat keeps when it opens again, whether its provider session resumes or a new one
+ * starts. A new field of the record that a live agent holds belongs here;
+ * `stored-record-restore.test.ts` fails until it does.
+ */
+function toOpenedChatState(record: StoredAgentRecord) {
+  return {
+    metadata: record.metadata,
+    // Shown until the reopened session reports its own.
+    sessionMetrics: record.sessionMetrics,
+    storedRuntimeInfo: record.runtimeInfo,
+    ...chatMarks({ ...record, attention: extractAttention(record) }),
+  };
+}
+
+type ChatMarks = Pick<
+  ActiveManagedAgent,
+  | "attention"
+  | "pausedAt"
+  | "pausedBy"
+  | "openQuestions"
+  | "elsewhereQuestions"
+  | "ownerTodos"
+  | "ownerTodosDone"
+  | "runResults"
+  | "hiddenFromAgents"
+  | "ownerDrafts"
+>;
+
+/**
+ * What belongs to the chat and not to its provider session. Each path that gives a chat another
+ * session takes these from here: reopening a stored chat, a reload, a provider switch.
+ */
+function chatMarks(chat: ChatMarks): ChatMarks {
+  return {
+    attention: chat.attention,
+    pausedAt: chat.pausedAt,
+    pausedBy: chat.pausedBy,
+    openQuestions: chat.openQuestions,
+    elsewhereQuestions: chat.elsewhereQuestions,
+    ownerTodos: chat.ownerTodos,
+    ownerTodosDone: chat.ownerTodosDone,
+    runResults: chat.runResults,
+    hiddenFromAgents: chat.hiddenFromAgents,
+    ownerDrafts: chat.ownerDrafts,
+  };
+}
+
+/** What a chat has when its first provider session registers: a new one, or a stored one's own. */
+function toCreatedChatState(
+  { labels, internal }: { labels?: Record<string, string>; internal?: boolean },
+  stored: StoredAgentRecord | undefined,
+) {
+  if (!stored) return { labels: internal ? labels : stampUnseenMainAgentLabel(labels) };
+  const { createdAt, updatedAt, lastUserMessageAt, lastSettledTurnId } =
+    toResumeOptionsFromStored(stored);
+  return {
+    labels,
+    createdAt,
+    updatedAt,
+    lastUserMessageAt,
+    lastSettledTurnId,
+    ...toOpenedChatState(stored),
+    restoring: true,
+  };
+}
+
 function buildSwitchTargetSessionConfig(
   input: SwitchAgentProviderInput,
   source: {
@@ -1844,6 +1973,15 @@ export class AgentManager {
   private readonly pendingProviderStarts = new Set<Promise<unknown>>();
   private readonly runningProviderSubagents = new Map<string, Set<string>>();
   private readonly backgroundWork = new AgentBackgroundWorkStore();
+  private readonly chatPauses = new ChatPauses({
+    read: (agentId) => this.readPausableChat(agentId),
+    list: () => this.listPausableChats(),
+    write: (agentId, change) => this.writeChatPause(agentId, change),
+    inLane: (agentId, task) => this.runLifecycleMutation(agentId, task),
+    inBackground: (task) => this.trackBackgroundTask(task),
+    onChildError: (agentId, err) =>
+      this.logger.warn({ err, agentId }, "Failed to change a subagent's pause"),
+  });
   private awaitedAgents?: AwaitedAgents;
   private readonly agentsAwaitingInitialSnapshotPersist = new Set<string>();
   private readonly sessionEventTails = new Map<string, Promise<void>>();
@@ -1866,6 +2004,8 @@ export class AgentManager {
   // Per agent, where the next finished turn starts reading replies: each settle chains on the one
   // before and hands on the timeline head it read through.
   private readonly replyReadThrough = new Map<string, Promise<ReplyCursor | null>>();
+  // The queue of question claims (inQuestionTurn).
+  private questionTurns: Promise<unknown> = Promise.resolve();
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -2433,6 +2573,11 @@ export class AgentManager {
    */
   canSteer(agentId: string): boolean {
     return Boolean(this.agents.get(agentId)?.session?.steerActiveTurn);
+  }
+
+  /** A compaction runs, or a `/compact` was accepted and is about to. */
+  isCompacting(agentId: string): boolean {
+    return Boolean(this.agents.get(agentId)?.compactingSince) || this.runs.isCompactRun(agentId);
   }
 
   private reserveProviderSwitch(
@@ -3337,9 +3482,12 @@ export class AgentManager {
   ): Promise<ManagedAgent> {
     const resolvedAgentId = validateAgentId(agentId ?? this.idFactory(), "createAgent");
     return this.trackAgentRegistrationOperation(
-      this.runLifecycleMutation(resolvedAgentId, () =>
-        this.createAgentInternal(config, resolvedAgentId, options),
-      ),
+      this.runLifecycleMutation(resolvedAgentId, async () => {
+        const agent = await this.createAgentInternal(config, resolvedAgentId, options);
+        if (!options.followsParentHold || agent.internal) return agent;
+        await this.chatPauses.holdNewSubagent(resolvedAgentId);
+        return this.getAgent(resolvedAgentId) ?? agent;
+      }),
     );
   }
 
@@ -3374,8 +3522,7 @@ export class AgentManager {
         env: record.launchEnv,
         ...(options?.caller ? { caller: options.caller } : {}),
       },
-      // The stored agent's history is still its own; registration keeps it.
-      { history: "keep", publishWhenReady: options?.publishWhenReady },
+      { publishWhenReady: options?.publishWhenReady, stored: record },
     );
   }
 
@@ -3383,7 +3530,7 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    registration: CreateAgentRegistrationOptions = { history: "discard" },
+    registration: CreateAgentRegistrationOptions = {},
   ): Promise<ManagedAgent> {
     return this.warnWhenSlow(
       resolvedAgentId,
@@ -3397,7 +3544,7 @@ export class AgentManager {
     config: AgentSessionConfig,
     resolvedAgentId: string,
     options: CreateAgentOptions,
-    { history, publishWhenReady }: CreateAgentRegistrationOptions,
+    { publishWhenReady, stored }: CreateAgentRegistrationOptions,
   ): Promise<ManagedAgent> {
     this.assertAcceptingAgentRegistrations();
     config = this.withConvertedOptions(config);
@@ -3427,7 +3574,7 @@ export class AgentManager {
     }
     this.launchSteps.set(resolvedAgentId, "preparing the settings");
     config = await this.withInheritedToolPolicy(config, options.labels);
-    if (history === "keep") this.discardRuntimeState(resolvedAgentId);
+    if (stored) this.discardRuntimeState(resolvedAgentId);
     else await this.deleteAgentState(resolvedAgentId);
     const { storedConfig, launchConfig, paseoToolPolicy } = await this.prepareSessionConfig(
       config,
@@ -3478,8 +3625,8 @@ export class AgentManager {
     await this.requireExternalMcpSupport(session, providerLaunchConfig, launchContext);
     this.launchSteps.set(resolvedAgentId, "registering the session");
     const agent = await this.registerSession(session, storedConfig, resolvedAgentId, {
+      ...toCreatedChatState({ labels: options.labels, internal: config.internal }, stored),
       launchedOptions,
-      labels: config.internal ? options.labels : stampUnseenMainAgentLabel(options.labels),
       metadata: options.metadata,
       initialTitle: options.initialTitle,
       workspaceId: options.workspaceId,
@@ -3710,22 +3857,7 @@ export class AgentManager {
       ...options,
       // Stored loads pass the single in-lane snapshot here; explicit-handle callers may have
       // read metadata and attention before a queued write updated the stored record.
-      ...(record
-        ? {
-            metadata: record.metadata,
-            attention: extractAttention(record),
-            pausedAt: record.pausedAt,
-            // Shown until the reopened session reports its own.
-            sessionMetrics: record.sessionMetrics,
-            openQuestions: record.openQuestions,
-            ownerTodos: record.ownerTodos,
-            ownerTodosDone: record.ownerTodosDone,
-            runResults: record.runResults,
-            hiddenFromAgents: record.hiddenFromAgents,
-            ownerDrafts: record.ownerDrafts,
-            storedRuntimeInfo: record.runtimeInfo,
-          }
-        : {}),
+      ...(record ? toOpenedChatState(record) : {}),
       workspaceId,
       launchEnv,
       persistence:
@@ -4123,14 +4255,17 @@ export class AgentManager {
       },
       raw.storedTitle,
     );
-    // Fork (docs/hidden-chats.md): a provider switch keeps the chat hidden and its drafts.
-    const hiddenSource = existingLive ?? storedRecord;
-    return {
-      ...raw,
-      persistedTitle,
-      hiddenFromAgents: hiddenSource?.hiddenFromAgents,
-      ownerDrafts: hiddenSource?.ownerDrafts,
-    };
+    return { ...raw, persistedTitle };
+  }
+
+  /** The chat's marks as they are now: the owner can change them while the target opens. */
+  private async currentChatMarks(
+    agentId: string,
+    existingLive: ActiveManagedAgent | null,
+  ): Promise<Partial<ChatMarks>> {
+    if (existingLive) return chatMarks(existingLive);
+    const record = await this.registry?.get(agentId);
+    return record ? chatMarks({ ...record, attention: extractAttention(record) }) : {};
   }
 
   private async closeLiveSessionForSwitch(
@@ -4420,6 +4555,7 @@ export class AgentManager {
         storedRecord?.previousSessions,
         source.fromPersistence,
       );
+      const marks = await this.currentChatMarks(agentId, existingLive);
       handedToRegistration = true;
       const switchedAgent = await this.registerSession(targetSession, storedConfig, agentId, {
         launchedOptions,
@@ -4434,8 +4570,7 @@ export class AgentManager {
         lastUserMessageAt: source.lastUserMessageAt,
         initialTitle: source.persistedTitle,
         previousSessions,
-        hiddenFromAgents: source.hiddenFromAgents,
-        ownerDrafts: source.ownerDrafts,
+        ...marks,
         restoring: true,
       });
       this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -4641,14 +4776,8 @@ export class AgentManager {
         sessionMetrics: preservedSessionMetrics,
         lastError: preservedLastError,
         lastSettledTurnId: existing.lastSettledTurnId ?? null,
+        ...chatMarks(existing),
         attention: preservedAttention,
-        pausedAt: existing.pausedAt,
-        hiddenFromAgents: existing.hiddenFromAgents,
-        ownerDrafts: existing.ownerDrafts,
-        openQuestions: existing.openQuestions,
-        ownerTodos: existing.ownerTodos,
-        ownerTodosDone: existing.ownerTodosDone,
-        runResults: existing.runResults,
         restoring: true,
       }).then((snapshot) => {
         this.syncAgentMcpTokenAfterLaunch(agentId, providerLaunchConfig);
@@ -4905,6 +5034,7 @@ export class AgentManager {
       !this.runs.hasRun(agent.id) &&
       !this.providerSwitchReservations.has(agent.id) &&
       !agent.pendingTurnClaim &&
+      !agent.compactingSince &&
       agent.pendingPermissions.size === 0 &&
       agent.inFlightPermissionResponses.size === 0 &&
       (this.collectingRuntimes.has(agent.id) || !this.lifecycleMutationTails.has(agent.id)) &&
@@ -5232,7 +5362,7 @@ export class AgentManager {
   // children so subagent fleets don't outlive their orchestrator. Detached
   // handoff agents omit this label, so they stand outside the cascade.
   private async cascadeArchiveChildren(
-    parent: Pick<ArchivedStoredAgentRecord, "id" | "workspaceId" | "archivedAt">,
+    parent: Pick<ArchivedStoredAgentRecord, "id" | "workspaceId" | "archivedAt" | "pausedBy">,
     caller?: DaemonCaller,
   ): Promise<void> {
     const registry = this.registry;
@@ -5289,6 +5419,7 @@ export class AgentManager {
         await this.archiveAgentUnlocked(current.id, parent.archivedAt, childOptions);
       });
     }
+    if (parent.pausedBy === parentAgentId) this.chatPauses.holderArchived(parentAgentId);
   }
 
   private async markRecordArchived(
@@ -5334,6 +5465,7 @@ export class AgentManager {
     });
     await this.requireRegistry().upsert(archivedRecord);
     if (!record.archivedAt && !record.internal) {
+      await this.releaseQuestions(record.id, record.openQuestions);
       this.pluginLifecycle?.emit(
         "agent.archive.after",
         {
@@ -5841,34 +5973,63 @@ export class AgentManager {
   }
 
   /**
-   * Pauses the chat after its current turn, or resumes it (docs/spend.md). The current turn is
-   * left alone. Works on a stored-only agent too, so a chat can be resumed before it loads.
-   * Returns false when nothing changed.
+   * Pauses the chat after its current turn, or resumes it (docs/pause.md). The current turn is
+   * left alone. A main agent takes its subagents with it. Works on a stored-only agent too, so a
+   * chat can be resumed before it loads. Returns false when nothing changed.
    */
   async setPaused(agentId: string, paused: boolean): Promise<boolean> {
-    return await this.runLifecycleMutation(agentId, async () => {
-      const pausedAt = paused ? new Date().toISOString() : undefined;
-      const agent = this.agents.get(agentId);
-      if (!agent) {
-        const registry = this.requireRegistry();
-        const record = await registry.get(agentId);
-        if (!record) throw new Error(`Agent not found: ${agentId}`);
-        if (Boolean(record.pausedAt) === paused) return false;
-        const { pausedAt: _previous, ...rest } = record;
-        const nextRecord: StoredAgentRecord = {
-          ...rest,
-          updatedAt: this.nextStoredUpdatedAt(record),
-          ...(pausedAt ? { pausedAt } : {}),
-        };
-        await registry.upsert(nextRecord);
-        this.dispatchStoredAgentUpdated(nextRecord);
-        return true;
-      }
-      if (Boolean(agent.pausedAt) === paused) return false;
-      agent.pausedAt = pausedAt;
+    return await this.chatPauses.set(agentId, paused);
+  }
+
+  private async readPausableChat(agentId: string): Promise<PausableChat | null> {
+    const record = await this.registry?.get(agentId);
+    if (record?.archivedAt) return null;
+    return this.agents.get(agentId) ?? record ?? null;
+  }
+
+  private async listPausableChats(): Promise<PausableChat[]> {
+    const chats = new Map<string, PausableChat>();
+    for (const record of (await this.registry?.listActive()) ?? []) {
+      if (!record.archivedAt && !record.internal) chats.set(record.id, record);
+    }
+    for (const agent of this.agents.values()) {
+      if (!agent.internal) chats.set(agent.id, agent);
+    }
+    return [...chats.values()];
+  }
+
+  /** The caller is in the chat's lifecycle lane. */
+  private async writeChatPause(agentId: string, change: PauseChange): Promise<boolean> {
+    const agent = this.agents.get(agentId);
+    if (agent) {
+      const pause = change(agent);
+      if (!pause) return false;
+      const wasHeld = Boolean(agent.pausedBy);
+      agent.pausedAt = pause.pausedAt;
+      agent.pausedBy = pause.pausedBy;
       await this.persistAndEmitState(agent);
+      if (wasHeld !== Boolean(agent.pausedBy)) {
+        await this.moveQuestionsForHold(agentId, agent.openQuestions, !wasHeld);
+      }
       return true;
-    });
+    }
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record) throw new Error(`Agent not found: ${agentId}`);
+    const pause = change(record);
+    if (!pause) return false;
+    const { pausedAt: _pausedAt, pausedBy: _pausedBy, ...rest } = record;
+    const nextRecord: StoredAgentRecord = {
+      ...rest,
+      updatedAt: this.nextStoredUpdatedAt(record),
+      ...pause,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentUpdated(nextRecord);
+    if (Boolean(record.pausedBy) !== Boolean(nextRecord.pausedBy)) {
+      await this.moveQuestionsForHold(agentId, nextRecord.openQuestions, !record.pausedBy);
+    }
+    return true;
   }
 
   /**
@@ -6201,6 +6362,17 @@ export class AgentManager {
   }
 
   /**
+   * Skips a to-do's commands on every device; a job beside them stays listed. Returns the to-do as
+   * it was, or null when it is no longer listed.
+   */
+  async skipOwnerTodo(agentId: string, todoId: string): Promise<AgentOwnerTodo | null> {
+    const skipped = await this.changeOwnerTodos(agentId, (todos, done) =>
+      skipTodo(todos, done, todoId),
+    );
+    return skipped?.todo ?? null;
+  }
+
+  /**
    * A Run of one of a to-do's commands ended (`features.ownerTodoCommands`). Exit 0 ticks it off
    * on every device, like Done; another code stays on the row. Null when the to-do or command is
    * no longer listed, or this run was already reported.
@@ -6371,7 +6543,11 @@ export class AgentManager {
       }
       liveAgent.attention =
         attentionReason === "finished"
-          ? this.finishedAttention(lastReply)
+          ? this.finishedAttention(
+              lastReply,
+              new Date(),
+              linesAskedElsewhere(liveAgent.elsewhereQuestions),
+            )
           : { requiresAttention: true, attentionReason, attentionTimestamp: new Date() };
       await this.persistAndEmitState(liveAgent);
       return;
@@ -6497,7 +6673,11 @@ export class AgentManager {
         archivedAt: null,
         updatedAt: new Date().toISOString(),
       };
-      await registry.upsert(nextRecord);
+      // In one turn with the look at the other chats, so none opens them in between.
+      await this.inQuestionTurn(async () => {
+        nextRecord = await this.withoutQuestionsOpenElsewhere(nextRecord);
+        await registry.upsert(nextRecord);
+      });
     } catch (error) {
       if (closedAgent) {
         this.emitState(closedAgent, { persist: "changes" });
@@ -6828,7 +7008,8 @@ export class AgentManager {
     agent: ActiveManagedAgent,
     prompt: AgentPromptInput,
   ): Promise<AgentPromptInput> {
-    if (promptHasChatHistoryAttachment(prompt)) return prompt;
+    // An attachment would hide the command from the provider; the next prompt carries it.
+    if (promptHasChatHistoryAttachment(prompt) || parseCompactCommand(prompt)) return prompt;
     const scope: TimelineScope = { agentId: agent.id };
     const head = await this.timeline.describe(scope);
     if (!head || head.activeSegmentStartSeq <= 0) return prompt;
@@ -7139,6 +7320,7 @@ export class AgentManager {
     const pendingRun = this.runs.createPendingRun(agentId, {
       notificationOnly: notificationSources !== null,
       notificationOnlySources: notificationSources,
+      compacts: parseCompactCommand(prompt) !== null,
     });
     promptStart?.bind(pendingRun);
     if (switchReservationToken) {
@@ -7169,6 +7351,7 @@ export class AgentManager {
       agent.pendingTurnClaim = null;
       const turnStartedAt = new Date();
       agent.activeForegroundTurnId = turnId;
+      agent.compactTurn = pendingRun.compacts;
       this.openActiveTurn(agent, turnId, turnStartedAt, options?.caller);
       agent.attention = { requiresAttention: false };
       agent.lifecycle = "running";
@@ -7354,6 +7537,7 @@ export class AgentManager {
       this.runs.rememberFinalizedTurn(mutableAgent, turnId);
     }
     mutableAgent.activeForegroundTurnId = null;
+    mutableAgent.compactTurn = false;
     this.applyActiveTurnTerminal(mutableAgent, turnId);
     const terminalError = mutableAgent.lastError;
     const hasReplacementClaim = mutableAgent.pendingTurnClaim === "replacement" && !terminalError;
@@ -8597,7 +8781,7 @@ export class AgentManager {
   }
 
   async notifyAgentRemoved(
-    agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal" | "title">,
+    agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal" | "title" | "openQuestions">,
     context?: {
       wasActive?: boolean;
       hasQueuedMessageFrom?: (subscriberAgentId: string) => boolean;
@@ -8615,6 +8799,7 @@ export class AgentManager {
         ? { hasQueuedMessageFrom: context.hasQueuedMessageFrom }
         : {}),
     });
+    await this.releaseQuestions(agent.id, agent.openQuestions);
     const callback = this.onAgentRemoved;
     if (!callback) return;
     try {
@@ -8930,9 +9115,11 @@ export class AgentManager {
       lastSettledTurnId?: string | null;
       attention?: AttentionState;
       pausedAt?: string;
+      pausedBy?: string;
       hiddenFromAgents?: boolean;
       ownerDrafts?: AgentOwnerDraft[];
       openQuestions?: AgentOpenQuestion[];
+      elsewhereQuestions?: ElsewhereQuestion[];
       ownerTodos?: AgentOwnerTodo[];
       ownerTodosDone?: string[];
       runResults?: AgentTodoRunResult[];
@@ -9267,9 +9454,11 @@ export class AgentManager {
           workspaceId?: string;
           owner?: AgentOwner;
           pausedAt?: string;
+          pausedBy?: string;
           hiddenFromAgents?: boolean;
           ownerDrafts?: AgentOwnerDraft[];
           openQuestions?: AgentOpenQuestion[];
+          elsewhereQuestions?: ElsewhereQuestion[];
           ownerTodos?: AgentOwnerTodo[];
           ownerTodosDone?: string[];
           runResults?: AgentTodoRunResult[];
@@ -9327,9 +9516,11 @@ export class AgentManager {
       background: params.background,
       ...agentEntityData(options),
       pausedAt: options.pausedAt,
+      pausedBy: options.pausedBy,
       hiddenFromAgents: options.hiddenFromAgents,
       ownerDrafts: options.ownerDrafts,
       openQuestions: options.openQuestions,
+      elsewhereQuestions: options.elsewhereQuestions,
       ownerTodos: options.ownerTodos,
       ownerTodosDone: options.ownerTodosDone,
       runResults: options.runResults,
@@ -9343,6 +9534,7 @@ export class AgentManager {
     this.agentStreamCoalescer.flushAndDiscard(agent.id);
     // The flushed output belongs before the closed state.
     await this.timeline.settled({ agentId: agent.id });
+    await this.closeOpenCompaction(agent, "canceled");
     this.agents.delete(agent.id);
     this.timeline.forgetResidentSizes(agent.id);
     this.previousStatuses.delete(agent.id);
@@ -9881,6 +10073,15 @@ export class AgentManager {
         eventTurnId,
         options?.fromHistory === true,
       );
+      // Claude can end a turn of its own while its compaction goes on, and closes the row itself.
+      const compactionGoesOn = event.type === "turn_completed" && !isForegroundEvent;
+      if (terminalDisposition !== "stale" && !compactionGoesOn) {
+        await this.closeOpenCompaction(
+          agent,
+          event.type === "turn_canceled" ? "canceled" : "failed",
+          eventTurnId,
+        );
+      }
     }
 
     const flags: StreamEventFlags = { shouldDispatchEvent: true, shouldNotifyWaiters: true };
@@ -9909,6 +10110,22 @@ export class AgentManager {
     this.traceHandleStreamEventEnd(agent, event, eventTurnId, flags);
 
     return flags.shouldNotifyWaiters;
+  }
+
+  /** Ends the row of a compaction that its provider left open. */
+  private async closeOpenCompaction(
+    agent: LiveManagedAgent,
+    outcome: "failed" | "canceled",
+    turnId?: string,
+  ): Promise<void> {
+    if (!agent.compactingSince) return;
+    agent.compactingSince = undefined;
+    await this.recordAndDispatchTimelineItem(
+      agent.id,
+      { type: "compaction", status: "completed", outcome },
+      agent.provider,
+      turnId,
+    );
   }
 
   private finishStreamEvent(
@@ -10239,7 +10456,8 @@ export class AgentManager {
 
     flags.shouldDispatchEvent = false;
     flags.shouldNotifyWaiters = false;
-    for (const item of projectAgentMessages(event.item)) {
+    for (const projected of projectAgentMessages(event.item)) {
+      const item = this.nameCompactionTrigger(agent, projected);
       if (
         item.type === "user_message" &&
         item.clientMessageId &&
@@ -10257,13 +10475,38 @@ export class AgentManager {
         continue;
       }
 
+      if (item.type === "compaction" && !this.admitCompactionRow(agent, item)) continue;
+
       await this.recordAndDispatchTimelineItem(agent.id, item, event.provider, event.turnId, {
         delivery: options?.delivery,
         onRecorded: () => {
           flags.shouldNotifyWaiters = true;
         },
       });
+
+      if (item.type === "compaction" && item.status === "completed") {
+        agent.compactingSince = undefined;
+        this.emitState(agent);
+      }
     }
+  }
+
+  /** Claude says only at the end who asked for a compaction. In a `/compact` turn the user did. */
+  private nameCompactionTrigger(agent: ActiveManagedAgent, item: AgentTimelineItem) {
+    if (item.type !== "compaction" || item.trigger || !agent.compactTurn) return item;
+    return { ...item, trigger: "manual" as const };
+  }
+
+  /** Notes that a compaction starts. False for an end that comes after the row was closed. */
+  private admitCompactionRow(agent: ActiveManagedAgent, item: CompactionTimelineItem): boolean {
+    // The turn end already closed this row, so the provider's own late word would add a second.
+    if (item.status === "completed") return !item.outcome || Boolean(agent.compactingSince);
+    if (!agent.compactingSince) {
+      // Told before the row goes out, so no client shows the row as a compaction that died.
+      agent.compactingSince = new Date().toISOString();
+      this.emitState(agent);
+    }
+    return true;
   }
 
   /**
@@ -11120,8 +11363,7 @@ export class AgentManager {
     if (replies.length > 0) {
       const now = new Date().toISOString();
       const steps = messages.flatMap((message) => questionSteps(message, now));
-      const open = applyChatQuestions(target.openQuestions ?? [], steps);
-      target.openQuestions = open.length > 0 ? open : undefined;
+      await this.settleQuestions(target, steps);
       for (const reply of replies) {
         const todos = await this.readOwnerTodos(target, scope, reply.text, now);
         if (todos) target.ownerTodos = todos.length > 0 ? todos : undefined;
@@ -11130,14 +11372,274 @@ export class AgentManager {
     }
     const attention = target.attention;
     if (attention.requiresAttention && attention.attentionReason === "finished") {
-      const awaitingAnswer = replyAwaitsAnswer(lastReply);
+      const elsewhere = linesAskedElsewhere(target.elsewhereQuestions);
+      const awaitingAnswer = replyAwaitsAnswer(lastReply, elsewhere);
       if (awaitingAnswer !== Boolean(attention.awaitingAnswer)) {
-        target.attention = this.finishedAttention(lastReply, attention.attentionTimestamp);
+        target.attention = this.finishedAttention(
+          lastReply,
+          attention.attentionTimestamp,
+          elsewhere,
+        );
         changed = true;
       }
     }
     if (changed) this.emitState(target);
     return head;
+  }
+
+  /** Resolves once the replies of the agent's finished turns are read for questions. */
+  async whenRepliesSettled(agentId: string): Promise<void> {
+    await this.replyReadThrough.get(agentId);
+  }
+
+  // Questions are claimed one chat at a time, so two chats asking the same one at once make one box.
+  private inQuestionTurn<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.questionTurns.then(task);
+    this.questionTurns = result.catch(() => undefined);
+    return result;
+  }
+
+  // Every chat on this host that is not archived, with its questions: the live state of a loaded
+  // chat, else its record.
+  private async listQuestionChats(): Promise<QuestionChat[]> {
+    const records = this.registry ? await this.registry.listActive() : [];
+    return records
+      .filter((record) => !record.internal)
+      .map((record) => {
+        const live = this.agents.get(record.id);
+        const state = live ?? record;
+        return {
+          id: record.id,
+          cwd: record.cwd,
+          title: record.title ?? live?.config.title ?? "",
+          open: state.openQuestions ?? [],
+          elsewhere: state.elsewhereQuestions ?? [],
+          onHold: Boolean(state.pausedBy),
+        };
+      });
+  }
+
+  // The other chats that have these labels open, by label (question-elsewhere.ts).
+  private async findQuestionKeepers(
+    asker: { id: string; cwd: string },
+    labels: readonly string[],
+  ): Promise<Map<string, { agentId: string; title: string }>> {
+    const keepers = new Map<string, { agentId: string; title: string }>();
+    if (labels.length === 0) return keepers;
+    const chats = await this.listQuestionChats();
+    const projectOf = await loadQuestionProjects();
+    for (const label of labels) {
+      for (const chat of chats) {
+        if (
+          chat.id === asker.id ||
+          chat.onHold ||
+          !chat.open.some((question) => question.label === label)
+        ) {
+          continue;
+        }
+        if (isSameQuestion(await projectOf(asker, label), await projectOf(chat, label))) {
+          keepers.set(label, { agentId: chat.id, title: chat.title });
+          break;
+        }
+      }
+    }
+    return keepers;
+  }
+
+  // Applies a stretch of chat to the agent's questions. A question another chat has open does not
+  // open here, and one this chat moves away opens where it was asked meanwhile.
+  private async settleQuestions(agent: ManagedAgent, steps: QuestionChatStep[]): Promise<void> {
+    await this.inQuestionTurn(async () => {
+      let keepers = new Map<string, { agentId: string; title: string }>();
+      if (!agent.internal) {
+        const had = new Set(agent.openQuestions?.map((question) => question.id));
+        const asked = [...askedQuestionLines(steps).keys()].filter((label) => !had.has(label));
+        try {
+          keepers = await this.findQuestionKeepers(agent, asked);
+        } catch (err) {
+          // A double box is better than a question that opens nowhere.
+          this.logger.warn({ err, agentId: agent.id }, "agent.questions.keeper_read_failed");
+        }
+      }
+      // Read after the await, so an answer that came in meanwhile stands.
+      const before = agent.openQuestions ?? [];
+      const settled = settleElsewhere({
+        before,
+        after: applyChatQuestions(before, steps),
+        elsewhere: agent.elsewhereQuestions ?? [],
+        steps,
+        keepers,
+      });
+      assignQuestions(agent, settled);
+      const moved = movedQuestionLines(steps);
+      const gone = before
+        .flatMap((question) => question.label ?? [])
+        .filter((label) => !settled.open.some((question) => question.label === label));
+      for (const label of gone) {
+        const line = moved.get(label);
+        if (line) await this.handQuestionOver(agent.id, label, line);
+        else if (!agent.pausedBy) await this.closeOnHeldChats(agent, label);
+      }
+    });
+  }
+
+  // Answered or dropped in a chat that stood in for one on hold: the held copy closes too, or
+  // Resume would ask the owner again.
+  private async closeOnHeldChats(
+    closer: { id: string; cwd: string },
+    label: string,
+  ): Promise<void> {
+    const held = (await this.listQuestionChats()).filter(
+      (chat) => chat.onHold && chat.id !== closer.id,
+    );
+    if (held.length === 0) return;
+    const projectOf = await loadQuestionProjects();
+    for (const chat of held) {
+      const open = chat.open.filter((question) => question.label !== label);
+      if (open.length === chat.open.length) continue;
+      if (!isSameQuestion(await projectOf(closer, label), await projectOf(chat, label))) continue;
+      await this.storeQuestions(chat.id, { open, elsewhere: chat.elsewhere });
+    }
+  }
+
+  // A chat went on hold: a question another chat asked meanwhile opens there. Or it came back: of
+  // two boxes for one question, the chat that asked first keeps its own.
+  private async moveQuestionsForHold(
+    agentId: string,
+    questions: readonly AgentOpenQuestion[] | undefined,
+    onHold: boolean,
+  ): Promise<void> {
+    if (onHold) {
+      await this.releaseQuestions(agentId, questions);
+      return;
+    }
+    const labels = (questions ?? []).flatMap((question) => question.label ?? []);
+    if (labels.length === 0) return;
+    await this.inQuestionTurn(async () => {
+      for (const label of labels) await this.keepFirstAsked(agentId, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId }, "agent.questions.close_double_failed");
+    });
+  }
+
+  private async keepFirstAsked(resumedId: string, label: string): Promise<void> {
+    const chats = await this.listQuestionChats();
+    const resumed = chats.find((chat) => chat.id === resumedId);
+    if (!resumed) return;
+    const projectOf = await loadQuestionProjects();
+    const project = await projectOf(resumed, label);
+    const holders: { chat: QuestionChat; question: AgentOpenQuestion }[] = [];
+    for (const chat of chats) {
+      if (chat.onHold && chat !== resumed) continue;
+      const question = chat.open.find((open) => open.label === label);
+      if (!question) continue;
+      if (chat !== resumed && !isSameQuestion(project, await projectOf(chat, label))) continue;
+      holders.push({ chat, question });
+    }
+    const [first, ...others] = holders.sort((a, b) =>
+      a.question.askedAt.localeCompare(b.question.askedAt),
+    );
+    for (const { chat, question } of others) {
+      const settled = settleElsewhere({
+        before: chat.open.filter((open) => open !== question),
+        after: chat.open,
+        elsewhere: chat.elsewhere,
+        steps: [],
+        keepers: new Map([[label, { agentId: first.chat.id, title: first.chat.title }]]),
+      });
+      const reply = await this.getLastAssistantMessage(chat.id);
+      const line = askedQuestionLines([
+        { kind: "reply", text: reply ?? "", at: question.askedAt },
+      ]).get(label);
+      await this.storeQuestions(chat.id, {
+        open: settled.open,
+        elsewhere: settled.elsewhere.map((entry) =>
+          entry.label === label && !entry.line
+            ? Object.assign({}, entry, { line: line ?? "" })
+            : entry,
+        ),
+      });
+      // Marks that named this chat now name the one that keeps the box.
+      for (const other of chats) {
+        if (other === chat || other === first.chat) continue;
+        const next = handOver(other, chat.id, label, {
+          id: first.chat.id,
+          title: first.chat.title,
+          question: first.question,
+        });
+        if (next) await this.storeQuestions(other.id, next);
+      }
+    }
+  }
+
+  // The chat is gone without an answer: each of its questions opens where it was asked meanwhile.
+  private async releaseQuestions(
+    agentId: string,
+    questions: readonly AgentOpenQuestion[] | undefined,
+  ): Promise<void> {
+    const labels = (questions ?? []).flatMap((question) => question.label ?? []);
+    if (labels.length === 0) return;
+    await this.inQuestionTurn(async () => {
+      for (const label of labels) await this.handQuestionOver(agentId, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId }, "agent.questions.hand_over_failed");
+    });
+  }
+
+  private async handQuestionOver(from: string, label: string, moveLine?: string): Promise<void> {
+    const chats = await this.listQuestionChats();
+    // A chat on hold gets it only when no other waits.
+    const awake = chats.filter((chat) => !chat.onHold);
+    const picked = pickHeir(awake, from, label, moveLine) ?? pickHeir(chats, from, label, moveLine);
+    if (!picked) return;
+    const title = chats.find((chat) => chat.id === picked.id)?.title ?? "";
+    const heir = { ...picked, title };
+    for (const chat of chats) {
+      const next = chat.id === from ? null : handOver(chat, from, label, heir);
+      if (next) await this.storeQuestions(chat.id, next);
+    }
+  }
+
+  private async storeQuestions(agentId: string, state: QuestionState): Promise<void> {
+    const live = this.agents.get(agentId);
+    if (live) {
+      assignQuestions(live, state);
+      await this.persistAndEmitState(live);
+      return;
+    }
+    const registry = this.requireRegistry();
+    const record = await registry.get(agentId);
+    if (!record || record.archivedAt) return;
+    const nextRecord: StoredAgentRecord = {
+      ...record,
+      openQuestions: state.open.length > 0 ? state.open : undefined,
+      elsewhereQuestions: state.elsewhere.length > 0 ? state.elsewhere : undefined,
+    };
+    await registry.upsert(nextRecord);
+    this.dispatchStoredAgentUpdated(nextRecord);
+  }
+
+  // An unarchived chat brings its questions back; those another chat opened since stay there.
+  private async withoutQuestionsOpenElsewhere(
+    record: StoredAgentRecord,
+  ): Promise<StoredAgentRecord> {
+    const open = record.openQuestions;
+    if (!open?.length || record.internal) return record;
+    const labels = open.flatMap((question) => question.label ?? []);
+    const keepers = await this.findQuestionKeepers(record, labels);
+    if (keepers.size === 0) return record;
+    const settled = settleElsewhere({
+      before: [],
+      after: open,
+      elsewhere: record.elsewhereQuestions ?? [],
+      steps: [],
+      keepers,
+    });
+    return {
+      ...record,
+      openQuestions: settled.open.length > 0 ? settled.open : undefined,
+      elsewhereQuestions: settled.elsewhere,
+    };
   }
 
   // Null when the reply has no `Left to do` section or an older reply could not be read.
@@ -11167,7 +11669,17 @@ export class AgentManager {
     const words = ownerWords(text);
     if (words === null) return;
     const open = answerTextQuestions(agent.openQuestions, words);
+    const answered = agent.openQuestions.flatMap((question) =>
+      question.label && !open.some((left) => left.id === question.id) ? question.label : [],
+    );
     agent.openQuestions = open.length > 0 ? open : undefined;
+    if (answered.length === 0 || agent.pausedBy) return;
+    const closed = this.inQuestionTurn(async () => {
+      for (const label of answered) await this.closeOnHeldChats(agent, label);
+    }).catch((err: unknown) => {
+      this.logger.warn({ err, agentId: agent.id }, "agent.questions.close_held_failed");
+    });
+    this.trackBackgroundTask(closed);
   }
 
   // The failed state is only shown while error attention is unread, so every new failure raises
@@ -11195,12 +11707,13 @@ export class AgentManager {
   private finishedAttention(
     lastReply: string | null,
     attentionTimestamp = new Date(),
+    askedElsewhere?: ReadonlySet<string>,
   ): AttentionState {
     return {
       requiresAttention: true,
       attentionReason: "finished",
       attentionTimestamp,
-      ...(replyAwaitsAnswer(lastReply) ? { awaitingAnswer: true } : {}),
+      ...(replyAwaitsAnswer(lastReply, askedElsewhere) ? { awaitingAnswer: true } : {}),
     };
   }
 
@@ -11275,6 +11788,11 @@ export class AgentManager {
     finishedTurnId?: string,
   ): void {
     if (isDelegatedAgent(agent)) {
+      return;
+    }
+
+    // On hold (docs/pause.md): the unread mark is still saved, and shows again after Resume.
+    if (agent.pausedBy) {
       return;
     }
 

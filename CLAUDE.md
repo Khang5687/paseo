@@ -79,7 +79,7 @@ At the start of non-trivial work, list `docs/` and skim anything relevant to the
 | [docs/fork-docs.md](docs/fork-docs.md)                               | Docs about what only the fork has, one line each                                                                               |
 | [docs/fork-integrator.md](docs/fork-integrator.md)                   | "Build it", releases, upstream sync, how the fork is installed and rolled back                                                 |
 
-Fork features with their own doc, `docs/<name>.md`; open it before you touch the feature: comfort, skins, back-forward, notes, by-the-way, questions, needs-you, owner-todos, control-board, project-page, save-before-archive, script-jobs, spend, hidden-chats, offline-files, downloads, photo-edit, code-notes, fork-updates, fork-releases, send-in-background, markdown-editor, realtime-voice, voice-readback, voice-send, voice-navigate, voice-side-helper, voice-attach-media, sidebar-project-strip, terminal-drawer. [docs/fork-docs.md](docs/fork-docs.md) says what each holds.
+Fork features with their own doc, `docs/<name>.md`; open it before you touch the feature: comfort, skins, back-forward, notes, by-the-way, questions, needs-you, owner-todos, control-board, project-page, save-before-archive, script-jobs, spend, pause, hidden-chats, offline-files, downloads, photo-edit, code-notes, fork-updates, fork-releases, send-in-background, markdown-editor, realtime-voice, voice-readback, voice-send, voice-navigate, voice-side-helper, voice-attach-media, sidebar-project-strip, terminal-drawer. [docs/fork-docs.md](docs/fork-docs.md) says what each holds.
 
 ### Writing docs
 

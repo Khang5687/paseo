@@ -100,6 +100,7 @@ What the box shows:
 - **Under it:** the [catch-up line](#catch-up-line), three counts (Need you, READY, Working), the
   gauges and the running script, To do, Next up (tap a row to focus that chat) and Running now.
 - **Bars.** Back, Settings and the clock at the top; New chat, SEND's legend and SEND at the bottom.
+  With big text on a narrow phone each takes a second line; "Board" and SEND are never squeezed.
 - **A phone on its side** (wider than high, under 500 px high) has no room for side lists. The
   question starts right under one thin row (project, chat, wait timer, Open chat, Next chat), so
   its Take pick shows without scrolling. The counts, gauges, To do, Next up and Running now follow

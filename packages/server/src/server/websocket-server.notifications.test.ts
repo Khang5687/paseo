@@ -65,12 +65,14 @@ vi.mock("./session.js", () => ({
   },
 }));
 
+import type { SpendWarningEvent } from "./spend/tracker.js";
 import { createTestServerResources } from "./test-utils/session-stubs.js";
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 
 interface WebSocketServerInternals {
   sessions: Map<unknown, unknown>;
   broadcastAgentAttention(params: AgentAttentionEvent): Promise<void>;
+  broadcastSpendWarning(event: SpendWarningEvent): Promise<void>;
 }
 
 function createLogger() {
@@ -122,6 +124,7 @@ function createServer(
       lastUserMessageAt: new Date(),
     })),
     getLastAssistantMessage: vi.fn(async () => null),
+    whenRepliesSettled: vi.fn(async () => {}),
     getMetricsSnapshot: vi.fn(() => ({
       total: 0,
       byLifecycle: {},
@@ -291,6 +294,23 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
 
     expect(unsubscribed.send).not.toHaveBeenCalled();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["Pause it for a plain chat", {}, undefined, ["spend_warning"]],
+    ["Put on hold for a main agent", { role: "main" }, undefined, ["spend_warning_main"]],
+    ["nothing for a chat on hold", { role: "main" }, "agent-1", []],
+  ])("the spend warning offers %s", async (_name, labels, pausedBy, categories) => {
+    const { server, pushNotifications } = createServer({ getAgent: () => ({ labels, pausedBy }) });
+    await asInternals<WebSocketServerInternals>(server).broadcastSpendWarning({
+      agentId: "agent-1",
+      workspaceId: undefined,
+      title: "Chat",
+      spentUsd: 6,
+      windowMinutes: 60,
+      perTurnUsd: null,
+    });
+    expect(pushNotifications.sent.map((push) => push.categoryId)).toEqual(categories);
   });
 
   it("does not emit agent_attention_required when session suppresses the agent workspace", async () => {
@@ -504,6 +524,39 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+  it("does not alert a question another chat has open", async () => {
+    const reply = "Passing it on.\n\n❓ **Q12** - **Strip icons**: round or square?";
+    const { server, pushNotifications } = createServer({
+      getAgent: vi.fn(() => ({
+        workspaceId: WORKSPACE_ID,
+        pendingPermissions: new Map(),
+        config: { title: null },
+        lastUserMessageAt: new Date(),
+        elsewhereQuestions: [
+          {
+            label: "Q12",
+            line: "❓ **Q12** - **Strip icons**: round or square?",
+            agentId: "agent-2",
+            title: "Sidebar chat",
+            waiting: { id: "Q12", label: "Q12" },
+          },
+        ],
+      })),
+      getLastAssistantMessage: vi.fn(async () => reply),
+    });
+
+    await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      finishedTurnId: "turn-1",
+      attentionTimestamp: new Date(),
+    });
+
+    expect(pushNotifications.sent.map((payload) => payload.title)).toEqual(["Agent finished"]);
+    expect(pushNotifications.sent[0].data.question).toBeUndefined();
+  });
+
   it("alerts a question in the reply as a question, under the needs-input switch", async () => {
     const reply = [
       "Built it.",

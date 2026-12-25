@@ -991,6 +991,29 @@ describe("ReplicaCache", () => {
     expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([pluginItem]);
   });
 
+  it("round-trips the outcome of a compaction that did not finish", async () => {
+    const storage = new MemoryStorage();
+    const writer = createCache(storage);
+    const compaction: StreamItem = {
+      kind: "compaction",
+      id: "compaction-1",
+      status: "completed",
+      outcome: "canceled",
+      timestamp: new Date("2026-07-18T08:02:00.000Z"),
+      timelineCursor: { epoch: "epoch-1", seq: 12, anchorSeq: 12 },
+    };
+    writer.commitTimeline(SERVER_ID, "agent-1", {
+      agentId: "agent-1",
+      items: [compaction],
+      range: { epoch: "epoch-1", startSeq: 12, endSeq: 12 },
+      hasOlder: true,
+    });
+    await writer.flush();
+
+    const reader = createCache(storage);
+    expect((await reader.readTimeline(SERVER_ID, "agent-1"))?.items).toEqual([compaction]);
+  });
+
   it("drops cached plugin timeline items without a plugin-local id", async () => {
     const storage = new MemoryStorage();
     const writer = createCache(storage);
@@ -1825,6 +1848,7 @@ function agentWithEveryField(): Required<Agent> {
     id: "agent-full",
     provider: "codex",
     status: "running",
+    compactingSince: iso,
     backgroundWork: { count: 1 },
     waitingOn: 2,
     turn: { phase: "open", turnId: "turn-1", startedAt: at, cancellationRequestId: null },
@@ -1871,6 +1895,9 @@ function agentWithEveryField(): Required<Agent> {
     openQuestions: [
       { id: "Q1", label: "Q1", title: "Colors", body: "Which one?", pick: "blue", askedAt: iso },
     ],
+    elsewhereQuestions: [
+      { label: "Q2", line: "❓ Q2 - Port?", agentId: "agent-2", title: "Other" },
+    ],
     ownerTodos: [
       {
         id: "todo-1",
@@ -1882,6 +1909,7 @@ function agentWithEveryField(): Required<Agent> {
     runResults: [{ id: "run-1", label: "C1", exitCode: 0, lines: ["hello"], at: iso }],
     todoProgress: { completed: 3, total: 7 },
     pausedAt: iso,
+    pausedBy: "agent-main",
     hiddenFromAgents: true,
     ownerDrafts: [{ id: "draft-1", text: "From a hidden chat", createdAt: iso }],
   };

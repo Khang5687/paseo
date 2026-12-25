@@ -1434,9 +1434,11 @@ async function assemblePaseoDaemon({
       enabled: daemonConfigStore.get().resumeOnStartup === true,
       prompt: daemonConfigStore.get().resumePrompt ?? "Resume working.",
     }),
-    // A chat the owner paused (docs/spend.md) stays stopped across a restart.
+    // A chat the owner paused (docs/pause.md) stays stopped across a restart, and a cut
+    // `/compact` leaves no work that "Resume working." could mean.
     eligible: async (record) =>
       !record.pausedAt &&
+      !record.compactTurn &&
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
     noteStopped: (agentId, message) =>
       agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),
@@ -1737,6 +1739,7 @@ async function assemblePaseoDaemon({
     providerSnapshotManager,
     createPaseoWorktree: createPaseoWorktreeForTools,
     ensureWorkspaceForCreate: ensureWorkspaceForCreateAndBroadcastExternal,
+    agentMessages: () => wsServer?.agentMessages,
   };
   const createAgent = (input: Parameters<typeof createAgentCommand>[1]) =>
     createAgentCommand(createAgentCommandDependencies, input);
@@ -1779,6 +1782,8 @@ async function assemblePaseoDaemon({
             throw new Error(formatArchiveWarningsSummary(outcome.warnings));
           }
         },
+        isArchiving: (workspaceId) =>
+          workspaceArchiveOperations.getArchivingAt(workspaceId) !== null,
         publish: emitWorkspaceUpdatesExternal,
         logger,
       })
@@ -2770,6 +2775,7 @@ async function assemblePaseoDaemon({
               stopped: restartRecovery.crashStopped,
             });
             restartRecovery.resumePending();
+            await saveBeforeArchive?.resume();
             // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
             await agentSubscriptions.start();

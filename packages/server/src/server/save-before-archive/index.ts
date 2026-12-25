@@ -1,11 +1,13 @@
+import path from "node:path";
 import type { Logger } from "pino";
 import { getParentAgentIdFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AgentManager } from "../agent/agent-manager.js";
 import type { AgentTimelineItem } from "../agent/agent-sdk-types.js";
-import type { AgentStorage } from "../agent/agent-storage.js";
+import type { AgentStorage, StoredAgentRecord } from "../agent/agent-storage.js";
 import type { AgentMessageDelivery } from "../agent/agent-messages/delivery.js";
 import { ensureAgentLoaded } from "../agent/agent-loading.js";
-import { runRetireCheck } from "./agent-home.js";
+import { createHandoverCli, runRetireCheck } from "./agent-home.js";
+import { createHandoverStore } from "./handover.js";
 import { CHEAP_MODEL, READER_PROVIDER } from "./retire.js";
 import { SaveBeforeArchive, type WorkspaceChat } from "./service.js";
 
@@ -21,6 +23,8 @@ interface SaveBeforeArchiveHost {
   getAgentMessages: () => AgentMessageDelivery | null;
   /** Archives the workspace through the archive lane, like the app's Archive. */
   archive: (workspaceId: string) => Promise<void>;
+  /** An archive of the workspace is running, whoever started it. */
+  isArchiving: (workspaceId: string) => boolean;
   publish: (workspaceIds: string[]) => Promise<void>;
   logger: Logger;
 }
@@ -43,7 +47,7 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
   const { agentManager } = host;
   const load = (agentId: string) =>
     ensureAgentLoaded(agentId, { agentManager, agentStorage: host.agentStorage, logger });
-  return new SaveBeforeArchive({
+  const service = new SaveBeforeArchive({
     listChats: async (workspaceId) => {
       const records = (await host.agentStorage.listByWorkspaces([workspaceId])).filter(
         (record) => !record.internal,
@@ -55,6 +59,7 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
           agentId: record.id,
           title: record.title ?? null,
           parentId: parentId && ids.has(parentId) ? parentId : null,
+          main: record.labels.role === "main",
           cwd: record.cwd,
         };
       });
@@ -129,8 +134,36 @@ export function createSaveBeforeArchive(host: SaveBeforeArchiveHost): SaveBefore
       if (result.permission) return "permission";
       return result.status === "error" ? "error" : "idle";
     },
+    handover: createHandoverCli(host.paseoHome),
+    handoverStore: createHandoverStore(path.join(host.paseoHome, "archive-handovers.json")),
+    listSubagents: async (agentId) =>
+      (await host.agentStorage.listActive())
+        .filter(
+          (record) => !record.internal && getParentAgentIdFromLabels(record.labels) === agentId,
+        )
+        .map((record) => ({ agentId: record.id, title: record.title ?? null })),
+    pausedChat: async (agentId) => {
+      const record = await host.agentStorage.get(agentId);
+      const pausedAt = agentManager.getAgent(agentId)?.pausedAt ?? record?.pausedAt;
+      return record && pausedAt ? { agentId, title: record.title ?? null } : null;
+    },
+    endHold: async (agentId) => {
+      await agentManager.setPaused(agentId, false);
+    },
+    archiveChat: async (agentId) => {
+      await agentManager.archiveAgentForClient(agentId);
+    },
+    isArchiving: host.isArchiving,
     archive: host.archive,
     publish: host.publish,
     logger,
   });
+  const isLive = (record: StoredAgentRecord | null) => record !== null && !record.archivedAt;
+  host.agentStorage.onRecordChange(({ previous, next }) => {
+    if (!previous?.workspaceId || !isLive(previous) || isLive(next)) return;
+    void service.chatArchived(previous.workspaceId).catch((error: unknown) => {
+      logger.warn({ err: error, agentId: previous.id }, "archive_handover.last_chat_failed");
+    });
+  });
+  return service;
 }

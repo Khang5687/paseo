@@ -13,6 +13,7 @@ import { createTestPaseoDaemon, type TestPaseoDaemon } from "./test-utils/paseo-
 import type {
   AgentClient,
   AgentPersistenceHandle,
+  AgentPromptContentBlock,
   AgentPromptInput,
   AgentProvider,
   AgentRunOptions,
@@ -22,6 +23,9 @@ import type {
   AgentStreamEvent,
 } from "./agent/agent-sdk-types.js";
 import { renderProviderPromptText } from "./agent/provider-switch/index.js";
+
+const ONE_PIXEL_PNG =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
 const CAPS = {
   supportsStreaming: true,
@@ -993,6 +997,38 @@ describe("Provider switching with the daemon message queue", () => {
     await vi.waitFor(async () => expect(await queuedIds()).toEqual([]));
     const timeline = await client.fetchAgentTimeline(agentId, { direction: "tail", limit: 50 });
     expect(timeline.entries.filter((e) => e.item.type === "provider_switch")).toHaveLength(1);
+  });
+
+  it.each([
+    ["now", undefined],
+    ["from the queue", "queue" as const],
+  ])("gives pictures and files their own numbers when a switch is sent %s", async (_name, when) => {
+    const { client, agentId, codex, promptsOn } = await startClaudeChat();
+    const { file } = await client.uploadFile({
+      fileName: "notes.txt",
+      mimeType: "text/plain",
+      bytes: new TextEncoder().encode("notes"),
+    });
+
+    // Pictures and files share one count, so a picture added after a file is number 2.
+    await client.switchAgentProvider(agentId, {
+      provider: "codex",
+      text: "Compare [File #1] with [Image #2]",
+      messageId: "msg-numbers",
+      images: [{ data: ONE_PIXEL_PNG, mimeType: "image/png" }],
+      attachments: [file!],
+      attachmentRefs: [
+        { label: "Image #2", imageIndex: 0 },
+        { label: "File #1", attachmentIndex: 0 },
+      ],
+      ...(when ? { activeTurnBehavior: when } : {}),
+    });
+
+    await vi.waitFor(() => expect(promptsOn(codex)).toHaveLength(1), { timeout: 10_000 });
+    const prompt = codex.sessions[0]!.receivedPrompts[0] as AgentPromptContentBlock[];
+    const at = prompt.findIndex((block) => block.type === "image");
+    expect(prompt[at - 1]).toMatchObject({ text: expect.stringMatching(/^\[Image #2\]: \//) });
+    expect(prompt[at + 1]).toMatchObject({ text: expect.stringMatching(/^\[File #1\]: \//) });
   });
 
   it("cuts the running turn when a queued switch is sent now, and keeps the queue moving", async () => {

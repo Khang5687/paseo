@@ -682,8 +682,12 @@ function removeUserMessageAt(items: UserMessageItem[], index: number): UserMessa
   return [...items.slice(0, index), ...items.slice(index + 1)];
 }
 
-// Older starts can stay unmatched in history after an interrupted attempt.
-function newestLoadingCompactionIndex(items: StreamItem[]): number {
+/**
+ * A completed compaction closes the newest open marker. An older marker can stay open when
+ * its compaction never reported an end (daemons before the failed-compaction fix), and
+ * matching it first would leave the current one on "Compacting..." forever.
+ */
+function newestLoadingCompactionIndex(items: readonly StreamItem[]): number {
   return items.findLastIndex((item) => item.kind === "compaction" && item.status === "loading");
 }
 
@@ -736,11 +740,8 @@ function mergeRetainedLifecycleItem(tail: StreamItem[], retained: StreamItem): S
     }
     const next = [...tail];
     next[tailIndex] = {
-      ...existing,
+      ...closeCompaction(existing, retained, retained.timestamp),
       ...advanceTimelinePosition(existing.timelineCursor, retained.timelineCursor),
-      status: "completed",
-      trigger: retained.trigger ?? existing.trigger,
-      preTokens: retained.preTokens ?? existing.preTokens,
     };
     return next;
   }
@@ -1147,6 +1148,12 @@ export interface CompactionItem {
   status: "loading" | "completed";
   trigger?: "auto" | "manual";
   preTokens?: number;
+  postTokens?: number;
+  outcome?: "failed" | "canceled";
+  /** Why the compaction failed or was skipped, in the provider's words. */
+  reason?: string;
+  /** Set only when both the start and the end of the compaction were seen. */
+  durationMs?: number;
 }
 
 export interface PluginTimelineStreamItem {
@@ -1966,6 +1973,34 @@ function reduceTimelineToolCall(
   });
 }
 
+type CompactionResult = Pick<
+  CompactionItem,
+  "trigger" | "preTokens" | "postTokens" | "outcome" | "reason"
+>;
+
+export function pickCompactionResult(item: CompactionResult): CompactionResult {
+  return {
+    ...(item.trigger ? { trigger: item.trigger } : {}),
+    ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
+    ...(item.postTokens !== undefined ? { postTokens: item.postTokens } : {}),
+    ...(item.outcome ? { outcome: item.outcome } : {}),
+    ...(item.reason ? { reason: item.reason } : {}),
+  };
+}
+
+function closeCompaction(
+  loading: CompactionItem,
+  result: CompactionResult,
+  endedAt: Date,
+): CompactionItem {
+  return {
+    ...loading,
+    ...pickCompactionResult(result),
+    status: "completed",
+    durationMs: Math.max(0, endedAt.getTime() - loading.timestamp.getTime()),
+  };
+}
+
 function reduceTimelineCompaction(
   state: StreamItem[],
   item: Extract<
@@ -1980,11 +2015,8 @@ function reduceTimelineCompaction(
     const existing = loadingIdx >= 0 ? state[loadingIdx] : undefined;
     if (loadingIdx >= 0 && existing && existing.kind === "compaction") {
       const updated: CompactionItem = {
-        ...existing,
+        ...closeCompaction(existing, item, timestamp),
         ...advanceTimelinePosition(existing.timelineCursor, timelineCursor),
-        status: "completed",
-        trigger: item.trigger ?? existing.trigger,
-        preTokens: item.preTokens ?? existing.preTokens,
       };
       return [...state.slice(0, loadingIdx), updated, ...state.slice(loadingIdx + 1)];
     }
@@ -1998,8 +2030,7 @@ function reduceTimelineCompaction(
     ...(timelineCursor ? { timelineCursor } : {}),
     timestamp,
     status: item.status,
-    trigger: item.trigger,
-    preTokens: item.preTokens,
+    ...pickCompactionResult(item),
   };
   return [...state, compaction];
 }

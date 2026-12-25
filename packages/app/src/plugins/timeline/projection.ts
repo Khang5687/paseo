@@ -1,5 +1,10 @@
 import type { AgentTimelineItem, ToolCallTimelineItem } from "@getpaseo/protocol/agent-types";
-import type { AgentToolCallData, PluginTimelineStreamItem, StreamItem } from "@/types/stream";
+import {
+  type AgentToolCallData,
+  type PluginTimelineStreamItem,
+  pickCompactionResult,
+  type StreamItem,
+} from "@/types/stream";
 import { cloneAndFreeze } from "../freeze";
 import type { TimelineItemTransform } from "./model";
 
@@ -59,12 +64,7 @@ function sourceTimelineItem(item: StreamItem): AgentTimelineItem | null {
         ? { type: "error", message: item.message }
         : { type: "notification", level: item.level, message: item.message };
     case "compaction":
-      return {
-        type: "compaction",
-        status: item.status,
-        ...(item.trigger ? { trigger: item.trigger } : {}),
-        ...(item.preTokens !== undefined ? { preTokens: item.preTokens } : {}),
-      };
+      return { type: "compaction", status: item.status, ...pickCompactionResult(item) };
     case "plugin":
     case "provider_switch":
     case "turn_summary":
