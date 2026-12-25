@@ -1,7 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, render } from "@testing-library/react";
 import { Platform } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { i18n } from "@/i18n/i18next";
@@ -14,7 +14,28 @@ afterEach(() => {
   Platform.OS = web;
 });
 
-it.each(["web", "ios", "android"] as const)("steps once per Enter or Search key on %s", (os) => {
+// React Native Web turns an Enter it is not kept from into a submit, so the two are apart here.
+const field = vi.hoisted(() => ({
+  onKeyPress: null as ((event: unknown) => void) | null,
+  onSubmitEditing: undefined as (() => void) | undefined,
+}));
+vi.mock("@/components/ui/text-input", () => ({
+  EditingTextInput: (props: typeof field) => {
+    field.onKeyPress = props.onKeyPress;
+    field.onSubmitEditing = props.onSubmitEditing;
+    return null;
+  },
+}));
+
+const keyPress = () =>
+  field.onKeyPress?.({ nativeEvent: { key: "Enter" }, preventDefault() {}, stopPropagation() {} });
+const submit = () => field.onSubmitEditing?.();
+it.each([
+  ["a web Enter", "web", [keyPress]],
+  ["the Search key", "ios", [submit]],
+  ["the Search key", "android", [submit]],
+  ["a Search key that sends an Enter too", "android", [keyPress, submit]],
+] as const)("steps once for %s on %s", (_, os, events) => {
   Platform.OS = os;
   const onNext = vi.fn();
   render(
@@ -28,7 +49,6 @@ it.each(["web", "ios", "android"] as const)("steps once per Enter or Search key 
       onClose={vi.fn()}
     />,
   );
-  // One press reaches the field as a key press and as a submit, as some phone keyboards send it.
-  fireEvent.keyDown(screen.getByRole("textbox"), { key: "Enter" });
+  for (const send of events) send();
   expect(onNext).toHaveBeenCalledOnce();
 });

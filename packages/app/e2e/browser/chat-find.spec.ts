@@ -52,7 +52,7 @@ const TALL_RESPONSE = Array.from({ length: 30 }, (_, index) => {
 }).join("\n\n");
 
 function query(page: Page) {
-  return page.getByRole("textbox", { name: "Find in pane", exact: true });
+  return page.getByRole("textbox", { name: "Find in this chat", exact: true });
 }
 function status(page: Page) {
   return page.getByRole("status", { name: "Find matches" });

@@ -1,3 +1,4 @@
+import { array, double, integer, record as recordOf, sample, shuffledSubarray } from "fast-check";
 import React, { act, createRef, Profiler, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Platform, View } from "react-native";
@@ -18,6 +19,7 @@ import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import type { StreamItem } from "@/types/stream";
 import { EndPinnedScrollView, type EndPinMode } from "./native-end-pin";
 import { useIsNearBottom, useNearBottom } from "./near-bottom";
+import { estimateInitialStreamItemHeight } from "./initial-row-estimate";
 import type { StreamRenderInput, StreamViewportHandle } from "./strategy";
 import { computeEstimatedNativeListSize, createNativeStreamStrategy } from "./strategy-native";
 import { FindBarRoomProvider } from "./match-placement";
@@ -700,6 +702,25 @@ describe("NativeStreamViewport", () => {
   });
 });
 
+interface FiberLike {
+  return: FiberLike | null;
+  memoizedProps: { onScrollBeginDrag?: (event: unknown) => void } | null;
+}
+
+/** A finger on the list. A browser never sends the event, so this calls the chat's own handler. */
+function startDrag(list: Element) {
+  const key = Object.keys(list).find((name) => name.startsWith("__reactFiber$"));
+  let fiber = (list as unknown as Record<string, FiberLike | null>)[key ?? ""] ?? null;
+  // The outermost one: the scroll views inside have handlers that lead nowhere in a browser.
+  let drag: ((event: unknown) => void) | undefined;
+  for (; fiber; fiber = fiber.return) drag = fiber.memoizedProps?.onScrollBeginDrag ?? drag;
+  if (!drag) throw new Error("The chat does not listen for drags");
+  const contentOffset = { x: 0, y: list.scrollTop };
+  const contentSize = { width: list.scrollWidth, height: list.scrollHeight };
+  const layoutMeasurement = { width: list.clientWidth, height: list.clientHeight };
+  drag({ nativeEvent: { contentOffset, contentSize, layoutMeasurement } });
+}
+
 describe("jumps", () => {
   const HEADER = 40;
   const COUNT = 120;
@@ -842,24 +863,44 @@ const LIFTED: KeyboardTranslationScope = {
   measureAtRest: async () => null,
 };
 
+/**
+ * The list keeps a row in place by moving an empty view far below its content. A native scroll view
+ * scrolls along with that view, and here this does it.
+ */
+function followScrollAdjust(scroller: HTMLElement) {
+  scroller.style.overflowAnchor = "none";
+  const marker = [...scroller.querySelectorAll<HTMLElement>("div")].find(
+    (element) => element.offsetTop > 5_000_000,
+  );
+  if (!marker) throw new Error("The list has no view that carries its scroll adjustment");
+  let at = marker.offsetTop;
+  new MutationObserver(() => {
+    const moved = marker.offsetTop - at;
+    at += moved;
+    if (moved !== 0) scroller.scrollTop += moved;
+  }).observe(marker, { attributes: true });
+}
+
 describe("showMatch", () => {
   const HEADER = 40;
   const FADE = 48;
   const KEYBOARD = 150;
   const BAR = 60;
-  const TALL_ROW_STYLE = { height: 1000 };
-  /** Forty rows of a chat under a floating header, with the find bar open. */
-  async function openFind(tallRow?: number) {
+  /** A chat under a floating header, with the find bar open: forty short rows if not told else. */
+  async function openFind(tallRow?: number, first?: number[], instead?: StreamItem) {
     const strategy = createNativeStreamStrategy();
     const viewportRef = createRef<StreamViewportHandle | null>();
     const read: Array<string | null> = [];
-    const rows = makeRows(SHORT_ROW_COUNT);
-    const renderRow = (item: StreamItem) => (
-      <View
-        testID={`native-row-${item.id}`}
-        style={item.id === `msg-${tallRow}` ? TALL_ROW_STYLE : SHORT_ROW_STYLE}
-      />
+    let rows = makeRows(first?.length ?? SHORT_ROW_COUNT).map((row) =>
+      row.id === instead?.id ? instead : row,
     );
+    const last = rows.length - 1;
+    const styles = new Map(first?.map((height, index) => [`msg-${index}`, { height }]));
+    if (tallRow !== undefined) styles.set(`msg-${tallRow}`, { height: 1000 });
+    const renderRow = (item: StreamItem) => {
+      const style = styles.get(item.id) ?? SHORT_ROW_STYLE;
+      return <View testID={`native-row-${item.id}`} style={style} />;
+    };
     const renderers: StreamRenderInput["renderers"] = {
       renderHistoryVirtualizedRow: () => null,
       renderHistoryMountedRow: renderRow,
@@ -906,8 +947,12 @@ describe("showMatch", () => {
         );
       });
     await draw(0);
-    const row = (index: number) => host.querySelector(`[data-testid="native-row-msg-${index}"]`);
-    await expect.poll(() => row(SHORT_ROW_COUNT - 1)).not.toBeNull();
+    followScrollAdjust(host.querySelector<HTMLElement>('[data-testid="agent-chat-scroll"]')!);
+    /** A row of the first page by its number, and one of an older page by its name. */
+    const nameOf = (index: number | string) => (typeof index === "number" ? `msg-${index}` : index);
+    const row = (index: number | string) =>
+      host.querySelector<HTMLElement>(`[data-testid="native-row-${nameOf(index)}"]`);
+    await expect.poll(() => row(last)).not.toBeNull();
     await waitForCommitsToStop();
     // The reader is up in the chat: a browser drops an animated scroll that starts while the list
     // still lets go of its end.
@@ -915,15 +960,50 @@ describe("showMatch", () => {
       host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = 500;
     });
     await waitForCommitsToStop();
-    const show = (index: number, depth = 0) =>
-      act(async () => viewportRef.current?.showMatch?.({ messageId: `msg-${index}`, depth }));
+    const show = (index: number | string, depth = 0) =>
+      act(async () => viewportRef.current?.showMatch?.({ messageId: nameOf(index), depth }));
     /** The row's top in the list, which the keyboard lifts as a whole. */
-    const top = (index: number) => {
+    const top = (index: number | string) => {
       const element = row(index);
       if (!element) return null;
       return Math.round(element.getBoundingClientRect().top - host.getBoundingClientRect().top);
     };
-    return { draw, show, top, read };
+    const list = () => host.querySelector('[data-testid="agent-chat-scroll"]')!;
+    const offset = () => list().scrollTop;
+    const contentHeight = () => list().scrollHeight;
+    const dragTo = (y: number) =>
+      act(async () => {
+        startDrag(list());
+        list().scrollTop = y;
+      });
+    /** The row's own content grows, as a long message does once find lifts its cap. */
+    const grow = (index: number | string, height: number) =>
+      act(async () => setHeight(index, height));
+    /** A row that is not mounted has its height once it is. */
+    const setHeight = (index: number | string, height: number) => {
+      styles.set(nameOf(index), { height });
+      const element = row(index);
+      if (element) element.style.height = `${height}px`;
+    };
+    const loadOlder = (names: string[], keyboard: number) => {
+      const older = names.map((id) => ({ ...rows[0], id }) as StreamItem);
+      rows = [...older, ...rows];
+      return draw(keyboard);
+    };
+    const viewport = () => viewportRef.current!;
+    return {
+      viewport,
+      draw,
+      show,
+      top,
+      read,
+      offset,
+      contentHeight,
+      dragTo,
+      grow,
+      setHeight,
+      loadOlder,
+    };
   }
 
   const settled = { timeout: 5000 };
@@ -942,13 +1022,32 @@ describe("showMatch", () => {
     expect(chat.top(20)).toBe(HEADER + FADE + KEYBOARD);
   });
 
+  it("jumps to a match at once, and stays put for one already in view", async () => {
+    const chat = await openFind();
+    const passed = new Set<number>();
+    await chat.show(20);
+    while (chat.top(20) !== HEADER + FADE) {
+      passed.add(chat.offset());
+      await nextFrame();
+    }
+    // A glide shows the chat at a new place in every frame.
+    expect(passed.size).toBeLessThan(4);
+    const offset = chat.offset();
+    await chat.show(21);
+    await waitForCommitsToStop();
+    expect(chat.offset()).toBe(offset);
+  });
+
   it("gives the oldest message room above it, and takes it back when find closes", async () => {
     const chat = await openFind();
     await chat.draw(KEYBOARD);
     await chat.show(0);
     await expect.poll(() => chat.top(0), settled).toBe(HEADER + FADE + KEYBOARD);
+    const height = chat.contentHeight();
     await chat.draw(0, 0);
     await expect.poll(() => chat.top(0), settled).toBeLessThan(HEADER + FADE);
+    // The room itself goes too, and not only the bar's.
+    await expect.poll(chat.contentHeight, settled).toBeLessThan(height - BAR - KEYBOARD / 2);
   });
 
   it("keeps the newest message above the find bar", async () => {
@@ -958,6 +1057,217 @@ describe("showMatch", () => {
     await expect
       .poll(() => (chat.top(SHORT_ROW_COUNT - 1) ?? 0) + SHORT_ROW_STYLE.height, settled)
       .toBe(VIEWPORT_HEIGHT - BAR);
+  });
+
+  it("leaves the chat where the reader dragged it when a keyboard comes up", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    const away = chat.offset() + 100;
+    await chat.dragTo(away);
+    await waitForCommitsToStop();
+    await chat.draw(KEYBOARD);
+    await waitForCommitsToStop();
+    expect(chat.offset()).toBe(away);
+  });
+
+  it("follows the words of a message that grows once it is found", async () => {
+    const chat = await openFind();
+    await chat.show(20, 0.8);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    await chat.grow(20, 1000);
+    const words = () => (chat.top(20) ?? 0) + 0.8 * (1000 - 48);
+    await expect.poll(words, settled).toBeGreaterThan(HEADER + FADE);
+    await expect.poll(words, settled).toBeLessThan(VIEWPORT_HEIGHT - BAR);
+  });
+
+  /** Whether the words show between the header's fade and the find bar, with the keyboard up. */
+  function wordsAreFree(top: number | null, height: number, depth: number) {
+    const from = HEADER + FADE + KEYBOARD - 1;
+    const to = VIEWPORT_HEIGHT - BAR + 1;
+    if (top === null) return false;
+    if (height <= to - from) return top >= from && top + height <= to;
+    const words = top + depth * (height - 48);
+    return words >= from && words <= to;
+  }
+
+  it.each([70, 31, 5, 100])("lands on message %i, far away among unlike rows", async (index) => {
+    // Rows from 40 to 900 points: nothing like the list's guess.
+    const heights = Array.from({ length: 120 }, (_, at) => 40 + ((at * 337) % 860));
+    const chat = await openFind(undefined, heights);
+    await chat.draw(KEYBOARD);
+    await chat.show(index, 0.5);
+    await waitForCommitsToStop();
+    expect(wordsAreFree(chat.top(index), heights[index], 0.5)).toBe(true);
+  });
+
+  const OLDER = Array.from({ length: 40 }, (_, index) => `older-${index}`);
+  const pages = sample(
+    recordOf({
+      found: integer({ min: 0, max: OLDER.length - 1 }),
+      depth: double({ min: 0.1, max: 0.9, noNaN: true }),
+      heights: array(integer({ min: 20, max: 900 }), {
+        minLength: OLDER.length,
+        maxLength: OLDER.length,
+      }),
+      order: shuffledSubarray([...OLDER.keys()], { minLength: OLDER.length }),
+    }),
+    { seed: 559, numRuns: 8 },
+  );
+  it.each(pages)(
+    "keeps the words of message $found in view while its page gets its sizes",
+    async ({ found, depth, heights, order }) => {
+      const chat = await openFind();
+      await chat.draw(KEYBOARD);
+      await chat.loadOlder(OLDER, KEYBOARD);
+      const name = OLDER[found];
+      // On web only, the list still holds the row that was read for 300 ms after rows are added.
+      await waitForCommitsToStop();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+      await chat.show(name, depth);
+      let height = SHORT_ROW_STYLE.height;
+      const isInView = () => wordsAreFree(chat.top(name), height, depth);
+      await expect.poll(isInView, settled).toBe(true);
+      const drawn: boolean[] = [];
+      for (let next = 0; next < order.length; next += 8) {
+        await nextFrame();
+        for (const index of order.slice(next, next + 8)) {
+          chat.setHeight(OLDER[index], heights[index]);
+          if (index === found) height = heights[index];
+        }
+        // The list may first need more room above the match, or still have a scroll under way.
+        for (let frame = 0; frame < 20 && (frame < 3 || !isInView()); frame += 1) await nextFrame();
+        drawn.push(isInView());
+      }
+      await waitForCommitsToStop();
+      drawn.push(isInView());
+      expect(drawn).toEqual(drawn.map(() => true));
+
+      const away = chat.offset() + 200;
+      await chat.dragTo(away);
+      await waitForCommitsToStop();
+      expect(chat.offset()).toBe(away);
+    },
+  );
+
+  /** Rows near the match change height, as they do while a chat settles. */
+  async function settleRows(
+    chat: { grow: (row: number, height: number) => Promise<void> },
+    rows: number[],
+  ) {
+    for (let height = 50; height < 90; height += 10) {
+      for (const row of rows) await chat.grow(row, height);
+      await waitForCommitsToStop();
+    }
+  }
+
+  it("lets go of the match for the arrow to the end", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    await act(async () => chat.viewport().scrollToBottom("jump-to-bottom"));
+    await settleRows(chat, [19, 20, 21, 38]);
+    // The end pin is native, so how near the end this list stays says nothing.
+    expect(chat.top(20) ?? -1).toBeLessThan(0);
+  });
+
+  it("lets go of the match for a jump to another message", async () => {
+    const chat = await openFind();
+    await chat.show(5);
+    await expect.poll(() => chat.top(5), settled).toBe(HEADER + FADE);
+    await act(async () => chat.viewport().scrollToMessage?.("msg-25"));
+    await settleRows(chat, [5, 6, 26, 27]);
+    expect(chat.top(25)).toBe(HEADER + FADE);
+  });
+
+  it("holds the match still in every frame while a row above it grows", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    await waitForCommitsToStop();
+    const seen = new Set<number | null>();
+    // Row 19 is behind the header's fade, so the list counts it as the first row in view.
+    for (let height = 50; height < 90; height += 10) {
+      chat.setHeight(19, height);
+      for (let frame = 0; frame < 3; frame += 1) {
+        await nextFrame();
+        seen.add(chat.top(20));
+      }
+    }
+    expect([...seen]).toEqual([HEADER + FADE]);
+  });
+
+  it("glides the match along with a keyboard that comes up long after", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    // The match is at rest by then, and only the keyboard's own move brings it along.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
+    const passed = new Set<number>();
+    await chat.draw(KEYBOARD);
+    while (chat.top(20) !== HEADER + FADE + KEYBOARD) {
+      passed.add(chat.offset());
+      await nextFrame();
+    }
+    expect(passed.size).toBeGreaterThan(4);
+  });
+
+  it("stops holding the match after 5 seconds, also while a reply keeps growing", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await expect.poll(() => chat.top(20), settled).toBe(HEADER + FADE);
+    const now = Date.now.bind(Date);
+    let later = 0;
+    vi.spyOn(Date, "now").mockImplementation(() => now() + later);
+    try {
+      for (let step = 1; step <= 7; step += 1) {
+        later = step * 800;
+        await chat.grow(22, 40 + step * 10);
+        for (let frame = 0; frame < 3; frame += 1) await nextFrame();
+      }
+      const away = chat.offset() + 200;
+      // Not a drag, which would end it by itself.
+      host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = away;
+      await chat.grow(30, 60);
+      await waitForCommitsToStop();
+      expect(chat.offset()).toBe(away);
+    } finally {
+      vi.mocked(Date.now).mockRestore();
+    }
+  });
+
+  it("aims at the words of a long message before its height is known", async () => {
+    const text = "word ".repeat(400);
+    const message = { ...makeRows(1)[0], kind: "assistant_message", text } as StreamItem;
+    const guess = (item: StreamItem) => estimateInitialStreamItemHeight(item, VIEWPORT_WIDTH) ?? 0;
+    const height = guess(message);
+    const heights = makeRows(120).map(guess);
+    heights[90] = height;
+    const chat = await openFind(undefined, heights, { ...message, id: "msg-90" });
+    const offsets: number[] = [];
+    host
+      .querySelector('[data-testid="agent-chat-scroll"]')!
+      .addEventListener("scroll", () => offsets.push(chat.offset()));
+    await chat.show(90, 0.8);
+    await waitForCommitsToStop();
+    const words = (chat.top(90) ?? 0) + 0.8 * (height - 48);
+    expect(words).toBeGreaterThan(HEADER + FADE);
+    expect(words).toBeLessThan(VIEWPORT_HEIGHT - BAR);
+    // The first scroll already goes there, not to the top of the message.
+    expect(Math.abs(offsets[0] - chat.offset())).toBeLessThan(VIEWPORT_HEIGHT);
+  });
+
+  it("keeps an opened part of the found message under the finger", async () => {
+    vi.stubGlobal("requestAnimationFrame", window.requestAnimationFrame.bind(window));
+    vi.stubGlobal("cancelAnimationFrame", window.cancelAnimationFrame.bind(window));
+    const chat = await openFind(20);
+    await chat.show(20, 0.5);
+    await waitForCommitsToStop();
+    const before = chat.top(20);
+    const open = () => chat.setHeight(20, 2600);
+    await act(async () => chat.viewport().holdRow("msg-20", open, "top"));
+    await waitForCommitsToStop();
+    expect([before, chat.top(20)]).toEqual([before, before]);
   });
 
   it("shows the words far down a long message", async () => {
