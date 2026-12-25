@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -589,6 +597,50 @@ test("an edit during a check, undone after it, leaves no wrong answer", async (t
     assert.equal(check().ok, false, `${delay} ms`);
     write(file, good);
   }
+});
+
+test("a light check never starts the first check of a big package", (t) => {
+  const { root, write, check } = createRepo(t);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  const light = () => check(root, "--light");
+  const refused = light();
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /packages\/protocol: ok/);
+  assert.match(refused.output, /NOT CHECKED: too big for --light/);
+  assert.doesNotMatch(refused.output, /error TS/, "nothing read the app");
+  write("packages/app/src/other.ts", "export const other = 1;\n");
+  assert.equal(check().ok, true);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  assert.match(light().output, /other\.ts\(1,\d+\): error TS2322/, "a small one runs");
+});
+
+test("after an edit everything is checked, so the check the agent runs has nothing to do", async (t) => {
+  const { root, write, check, env } = createRepo(t);
+  assert.equal(check().ok, true);
+  env.HOME = mkdtempSync(path.join(os.tmpdir(), "fork-typecheck-home-"));
+  t.after(() => rmSync(env.HOME, { recursive: true, force: true }));
+  // Enough memory, whatever this machine has.
+  env.HEAVY_MEMINFO = path.join(env.HOME, "meminfo");
+  env.AGENT_ROOM_CG = env.HOME;
+  writeFileSync(env.HEAVY_MEMINFO, "MemAvailable: 8000000 kB\n");
+  const lock = path.join(env.HOME, ".paseo-fork-build/after-edit.lock");
+  const edited = () =>
+    spawn(process.execPath, [path.join(scripts, "fork-after-edit.mjs")], {
+      cwd: root,
+      env,
+      stdio: "ignore",
+    });
+  write("packages/app/src/other.ts", "export const other = 2;\n");
+  const worker = edited();
+  while (!existsSync(lock)) {
+    assert.equal(worker.exitCode, null, "it ended without a check");
+    await sleep(20);
+  }
+  write("packages/app/src/other.ts", "export const other = 3;\n");
+  await once(edited(), "exit");
+  await once(worker, "exit");
+  assert.equal(existsSync(lock), false);
+  assert.match(check().output, /passed: 0 checked, 2 unchanged/);
 });
 
 /** A line each of these settings finds a mistake in, and no other does. */

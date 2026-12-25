@@ -32,6 +32,7 @@ import path from "node:path";
 import { setImmediate } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { parseArgs, promisify } from "node:util";
+import { stopAfterEdit } from "./fork-after-edit.mjs";
 import { acquireLock, gitRoot, readStamp } from "./fork-build-lib.mjs";
 import { installInputs } from "./fork-typecheck-installs.mjs";
 import {
@@ -522,6 +523,8 @@ async function main() {
   }
   const started = Date.now();
   mkdirSync(path.join(root, STATE_DIR), { recursive: true });
+  // The check after an edit has the lowest priority. This one goes on where it is.
+  if (!process.env.PASEO_AFTER_EDIT) stopAfterEdit(root);
   const release = acquireLock(path.join(root, STATE_DIR, "lock"), console.log, { everyMs: 50 });
   const listed = Date.now();
   const listing = visibleFiles(root);
