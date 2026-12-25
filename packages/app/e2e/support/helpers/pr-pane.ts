@@ -26,7 +26,7 @@ export async function expectPrPaneChecks(
   const section = page.getByTestId("pr-pane-checks");
   const groups = [
     { status: "failure", label: /failing checks?$/, names: checks.failure },
-    { status: "pending", label: /in progress checks?$/, names: checks.pending },
+    { status: "pending", label: /checks? running$/, names: checks.pending },
     { status: "success", label: /successful checks?$/, names: checks.success },
   ];
 

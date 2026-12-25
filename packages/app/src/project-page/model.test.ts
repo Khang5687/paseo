@@ -1,12 +1,29 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  record,
+  type Arbitrary,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { parentAddressLabels } from "@getpaseo/protocol/agent-labels";
+import { i18n } from "@/i18n/i18next";
+import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
 import {
   buildProjectFiles,
+  chatState,
+  describeChatState,
   filterRowsToProject,
   findNewestProjectChat,
   listManagerSubagents,
   listProjectManagers,
   projectDecisionsPrefixes,
+  projectWaiting,
   resolveBriefLabel,
   selectEarlierManagers,
   type ProjectPageAgentInput,
@@ -19,6 +36,13 @@ const HOST: ProjectPageHost = {
   projectId: "p1",
   iconWorkingDir: "/home/k/git/paseo",
 };
+
+const IDLE_TURN = { phase: "idle", cancellationRequestId: null } as const;
+const OPEN_TURN = {
+  phase: "open",
+  turnId: "turn-1",
+  cancellationRequestId: null,
+} as unknown as ProjectPageAgentInput["turn"];
 
 function agent(
   id: string,
@@ -45,6 +69,8 @@ function agent(
     background: overrides.background,
     lastActivityAt: overrides.lastActivityAt ?? new Date("2026-12-20T10:00:00Z"),
     createdAt: new Date("2026-12-01T00:00:00Z"),
+    turn: overrides.status === "running" ? OPEN_TURN : IDLE_TURN,
+    pendingPermissions: [],
   };
 }
 
@@ -59,6 +85,118 @@ function session(
 }
 
 const MAIN = { role: "main" };
+
+const SERVER_INFO = {
+  serverId: "omen",
+  hostname: "omen",
+  version: "0.22.4",
+  features: { ownerTodoCommands: true },
+} as ProjectPageSessionInput["serverInfo"];
+
+const QUESTION = {
+  id: "q1",
+  label: "Q1",
+  title: "Ship it?",
+  groupId: "g1",
+} as unknown as NonNullable<ProjectPageAgentInput["openQuestions"]>[number];
+const COMMAND_TODO = {
+  id: "t1",
+  text: "C35: install the Mac app",
+  commands: [{ label: "C35", code: "make install", info: "bash" }],
+} as unknown as NonNullable<ProjectPageAgentInput["ownerTodos"]>[number];
+
+/** One thing a chat can be doing, and the word he must read for it. */
+interface Situation {
+  says: string;
+  fields: Partial<ProjectPageAgentInput>;
+}
+const SITUATIONS: Situation[] = [
+  { says: "Needs you", fields: { openQuestions: [QUESTION] } },
+  { says: "Needs you", fields: { ownerTodos: [COMMAND_TODO] } },
+  {
+    says: "Needs you",
+    fields: { requiresAttention: true, attentionReason: "permission" },
+  },
+  { says: "Failed", fields: { requiresAttention: true, attentionReason: "error" } },
+  {
+    says: "Done, not opened",
+    fields: { requiresAttention: true, attentionReason: "finished" },
+  },
+  { says: "Working", fields: { status: "running", turn: OPEN_TURN } },
+  { says: "Paused", fields: { pausedAt: "2026-12-24T09:00:00.000Z" } },
+  { says: "idle 4m", fields: {} },
+];
+const situations: Arbitrary<Situation> = oneof(
+  constantFrom(...SITUATIONS),
+  integer({ min: 1, max: 9 }).map((waitingOn) => ({
+    says: `Waiting on ${waitingOn}`,
+    fields: { waitingOn },
+  })),
+);
+
+it("rule: the project page says what each chat is really doing, as its sidebar row does", () => {
+  assertProperty(
+    property(situations, boolean(), ({ says, fields }, isSubagent) => {
+      const labels = isSubagent ? { role: "helper" } : MAIN;
+      const state = chatState({ ...agent("a", { labels }), ...fields }, SERVER_INFO);
+      expect(describeChatState(state, "4m", i18n.t)).toBe(says);
+      expect(state.kind === null).toBe(says === "Paused" || says === "idle 4m");
+    }),
+  );
+});
+
+const permission = {} as NeedsYouChat["permissions"][number];
+const questionGroup = {} as NeedsYouChat["questionGroups"][number];
+/** A chat of the project that waits on him, and the commands it lists among his to-dos. */
+const waitingChat = record({
+  asks: constantFrom("question", "permission", "nothing"),
+  commands: array(integer({ min: 1, max: 99 }), { maxLength: 3 }),
+}).filter(({ asks, commands }) => asks !== "nothing" || commands.length > 0);
+
+function toNeedsYouChat({ asks, commands }: { asks: string; commands: number[] }, index: number) {
+  return {
+    key: `chat-${index}`,
+    questionGroups: asks === "question" ? [questionGroup] : [],
+    permissions: asks === "permission" ? [permission] : [],
+    waitingCommands: commands.map((number) => `C${number}`),
+  } as unknown as NeedsYouChat;
+}
+
+const toTodoRow = (todo: { text: string; old?: true }) => ({ todo }) as unknown as OwnerTodoRow;
+
+it("rule: the Needs you card shows and counts each thing once", () => {
+  assertProperty(
+    property(
+      array(waitingChat, { maxLength: 6 }),
+      array(constant("Buy a drive"), { maxLength: 3 }),
+      integer({ min: 0, max: 3 }),
+      (waiting, plainTodos, oldTodos) => {
+        const commands = waiting.flatMap((chat) => chat.commands);
+        const todos = [
+          ...commands.map((number) => toTodoRow({ text: `C${number}` })),
+          ...plainTodos.map((text) => toTodoRow({ text })),
+          ...Array.from({ length: oldTodos }, () => toTodoRow({ text: "Old one", old: true })),
+        ];
+        const shown = projectWaiting(waiting.map(toNeedsYouChat), todos);
+
+        const asking = waiting.filter(({ asks }) => asks !== "nothing").length;
+        expect(shown.chats).toHaveLength(asking);
+        expect(shown.count).toBe(asking + commands.length + plainTodos.length);
+      },
+    ),
+  );
+});
+
+it("counts a chat that only waits on C35 once: as the command below it", () => {
+  const chat = {
+    key: "c",
+    questionGroups: [],
+    permissions: [],
+    waitingCommands: ["C35"],
+  } as unknown as NeedsYouChat;
+  const todo = { todo: COMMAND_TODO } as OwnerTodoRow;
+  expect(projectWaiting([chat], [todo])).toEqual({ chats: [], count: 1 });
+});
 
 describe("listProjectManagers", () => {
   it("keeps live main agents of the project, newest activity first", () => {

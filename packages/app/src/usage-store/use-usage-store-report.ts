@@ -3,9 +3,20 @@ import { useShallow } from "zustand/shallow";
 import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
 import { useFetchQuery } from "@/data/query";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostRegistryLoaded,
+  useHostRuntimeConnectionStatuses,
+  useHosts,
+  useHostsOnFirstConnection,
+} from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-import { usageStoreRangeStarts, type UsageStoreRangeStarts } from "./model";
+import {
+  usageStoreRangeStarts,
+  usageStoreStatus,
+  type UsageStoreRangeStarts,
+  type UsageStoreStatus,
+} from "./model";
 
 const REFRESH_MS = 60_000;
 
@@ -83,4 +94,28 @@ export function useUsageStoreReport(): UsageStoreReportState {
     loading: host !== null && query.isPending,
     failed: query.isError,
   };
+}
+
+/** What the page says when it has no numbers, or that they are old; null when they are fresh. */
+export function useUsageStoreStatus(report: UsageStoreReportState): UsageStoreStatus | null {
+  const hosts = useHosts();
+  const hostListLoaded = useHostRegistryLoaded();
+  const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
+  const statuses = useHostRuntimeConnectionStatuses(serverIds);
+  const connectingFirst = useHostsOnFirstConnection(serverIds);
+  const answered = useSessionStore(
+    useShallow((state) =>
+      serverIds.filter((serverId) => Boolean(state.sessions[serverId]?.serverInfo)),
+    ),
+  );
+  return usageStoreStatus({
+    report,
+    hostListLoaded,
+    hosts: hosts.map(({ serverId, label }) => ({
+      label,
+      status: statuses.get(serverId) ?? "connecting",
+      connectingFirst: connectingFirst.has(serverId),
+      listed: answered.includes(serverId),
+    })),
+  });
 }

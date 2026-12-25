@@ -42,6 +42,8 @@ interface NewWorkspaceProjectPickerInput {
   selectedServerId: string;
   projects: HostProjectListItem[];
   routeProject: HostProjectListItem | null;
+  /** The link named a folder or project that is not here, so no other one takes its place. */
+  routeProjectMissing: boolean;
   routeProjectContextViewKey: string | null;
   lastActiveProject: HostProjectListItem | null;
   allowAllProjects: boolean;
@@ -122,6 +124,7 @@ export function useNewWorkspaceProjectPicker({
   selectedServerId,
   projects,
   routeProject,
+  routeProjectMissing,
   routeProjectContextViewKey,
   lastActiveProject,
   allowAllProjects,
@@ -136,12 +139,20 @@ export function useNewWorkspaceProjectPicker({
     () =>
       resolveInitialWorkspaceProject({
         routeProject,
+        routeProjectMissing,
         lastActiveProject,
         projects: selectableProjects,
         serverId: selectedServerId,
         allowAllProjects,
       }),
-    [allowAllProjects, lastActiveProject, routeProject, selectableProjects, selectedServerId],
+    [
+      allowAllProjects,
+      lastActiveProject,
+      routeProject,
+      routeProjectMissing,
+      selectableProjects,
+      selectedServerId,
+    ],
   );
 
   const selectionContextKey = createProjectSelectionContextKey({

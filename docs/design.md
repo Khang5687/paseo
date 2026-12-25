@@ -265,21 +265,21 @@ There is exactly one token per status signal — `statusSuccess`, `statusDanger`
 
 Status **dots** are the one exception, and they are a family of their own — `statusDotSuccess`, `statusDotDanger`, `statusDotWarning`, `statusDotRunning`, read by `getStatusDotColor` (`packages/app/src/utils/status-dot-color.ts`). The asking (`needs_input`) dot is not from the band: it is `theme.colors.signature`, so everything that asks you is one color (see [sidebar-project-strip.md](sidebar-project-strip.md#status-dots)). The user can repaint every dot token; see Dot colours below. Same hues and the same generation rule, but their own band: 90% of gamut chroma against the status family's 55–60%. A dot is a few points of solid color with no shape to read and no label attached, and the running one pulses, so at the status band's chroma the dots read dimmer than the metadata beside them — backwards, since the dot is the row's state. Lightness is set by hue separation rather than by distance from the surface: at 6pt four dark hues on a light surface all read as one dark blob no matter how much contrast they have. So the light band runs as bright as the contrast floor allows at L=0.62, the last step where all four clear 3:1 against the sidebar's `surface2`; the dark band sits at L=0.72, where danger turns pink above. All four move together; regenerate the set, never one hue.
 
-Settings → Appearance → Dot colours picks the colour of each kind of dot, per device, like the theme. Each of its seven rows paints one token, and `applyAppearance` writes them into every registered theme, so they also survive a plugin theme:
+Settings → Appearance → Dot colors picks the color of each kind of dot, per device, like the theme. Each of its seven rows paints one token, and `applyAppearance` writes them into every registered theme, so they also survive a plugin theme:
 
 | Row                  | Token              | Default |
 | -------------------- | ------------------ | ------- |
-| Asks you             | `signature`        | purple  |
-| Command waiting      | `statusDotCommand` | teal    |
+| Needs you            | `signature`        | purple  |
+| Command to run       | `statusDotCommand` | teal    |
 | Working              | `statusDotRunning` | blue    |
 | Waiting on subagents | `statusDotWaiting` | blue    |
-| Done, not read       | `statusDotSuccess` | green   |
+| Done, not opened     | `statusDotSuccess` | green   |
 | Failed               | `statusDotDanger`  | red     |
 | New main chat        | `statusDotNewChat` | purple  |
 
 The choices are eight swatches, each with a light and a dark value (`DOT_COLOR_SWATCHES` in `styles/theme.ts`); `resolveDotColorTokens` turns the saved names into tokens. Every dot, ring, glyph and count of a kind reads its token, never `palette`, or it stops following the setting. Host connection dots reuse `statusDotSuccess` and `statusDotDanger`, so they follow Done and Failed. `statusDotWarning` has no row.
 
-`signature` is the asks-you colour, and it is more than a dot: the asking dots and alert icons, the Needs you count, the footer's open-questions pill dot, the control board lamps and the composer's feature highlight all read it. A chat that waits only on C-number commands (no question, no permission) still counts as asking you everywhere, but its dot takes `statusDotCommand`: the daemon marks such a workspace `commandsOnly`, and the app draws it as the `needs_command` dot bucket (`getStatusDotColor`). The old Highlight color setting (purple or orange) moved into the Asks you row. Terminal ANSI magenta is a terminal color, not a dot, and does not follow any of this.
+`signature` is the needs-you color, and it is more than a dot: the asking dots and alert icons, the Needs you count, the footer's open-questions pill dot, the control board lamps and the composer's feature highlight all read it. A chat that waits only on C-number commands (no question, no permission) still counts as asking you everywhere, but its dot takes `statusDotCommand`: the daemon marks such a workspace `commandsOnly`, and the app draws it as the `needs_command` dot bucket (`getStatusDotColor`). The old Highlight color setting (purple or orange) moved into the Asks you row. Terminal ANSI magenta is a terminal color, not a dot, and does not follow any of this.
 
 Status pills use the status token for text on the shared `surface3` and `border` shell. The neutral shell keeps the signal legible without manufacturing translucent colors outside the theme. The `<StatusBadge>` primitive (`packages/app/src/components/ui/status-badge.tsx`) is canonical; a pill never reaches into `palette`.
 

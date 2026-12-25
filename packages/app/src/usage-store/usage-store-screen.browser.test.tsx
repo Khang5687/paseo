@@ -52,11 +52,12 @@ it("rule: Agent usage without numbers offers him a way on that works", async () 
   );
 }, 60_000);
 
-it("says in plain words where the numbers come from", async () => {
+it("says what fills the page and where else to look", async () => {
   await openAgentUsage([true]);
   await expect
     .poll(() => find("usage-store-status")?.textContent)
     .toBe(
-      "No numbers yet. They come from a small program that saves what your agents use, and none of your connected computers runs it. Spend shows what your chats cost without it.",
+      "No usage to show yet.To fill this page, run “agent-home usage store” on one of your computers.",
     );
+  expect(find("usage-store-open-spend")?.textContent).toBe("Open Spend");
 });
