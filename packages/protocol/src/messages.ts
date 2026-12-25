@@ -1755,6 +1755,10 @@ export const WorkspaceTitleSetRequestSchema = z.object({
   workspaceId: z.string(),
   // Null or empty string clears the title and reverts to the derived name.
   title: z.string().nullable(),
+  // COMPAT(workspaceTitleFollowsChat): added in v0.23.0, remove gate after 2027-06-25.
+  // The title is the new name of the workspace's one chat, not a name for the workspace. The host
+  // drops it when the workspace has a name of its own, and answers with that name.
+  followsChat: z.boolean().optional(),
   requestId: z.string(),
 });
 
@@ -6522,6 +6526,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
         // Fork: daemon supports agent.queue.move/clear/set_paused on upstream's queue.
         agentQueueControls: z.boolean().optional(),
+        // COMPAT(workspaceTitleFollowsChat): added in v0.23.0, remove gate after 2027-06-25.
+        // Daemon keeps a workspace name the user chose when its chat is renamed.
+        workspaceTitleFollowsChat: z.boolean().optional(),
         // COMPAT(agentTurnIdentity): accept peers that observed pre-release v0.2.6 through 2027-01-31.
         agentTurnIdentity: z.boolean().optional(),
         // COMPAT(projectlessWorkspaces): added in v0.22.0, remove gate after 2027-06-10.

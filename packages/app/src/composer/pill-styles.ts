@@ -1,3 +1,4 @@
+import { createContext, useContext, useLayoutEffect } from "react";
 import { StyleSheet } from "react-native-unistyles";
 import { PILL_HEIGHT, pillStyles } from "@/components/ui/pill";
 import { SPACING } from "@/styles/theme";
@@ -39,7 +40,21 @@ const statusLineStyles = StyleSheet.create((theme) => ({
   },
 }));
 
+export interface ComposerPillRow {
+  /** Counts a pill in; returns how to count it out. */
+  addPill: () => () => void;
+  /** Whether the row holds one pill, which may then use all of it. */
+  hasOnePill: boolean;
+  /** How wide the row is; null until it is measured. */
+  width: number | null;
+}
+
+/** The row of pills above the message box; null for a pill that stands anywhere else. */
+export const ComposerPillRowContext = createContext<ComposerPillRow | null>(null);
+
 /** The pill body for where the pill draws: the bordered pill, or its status-line form. */
 export function useComposerPillBody() {
+  const addPill = useContext(ComposerPillRowContext)?.addPill;
+  useLayoutEffect(() => addPill?.(), [addPill]);
   return useComposerStatusLine() ? statusLineStyles.bodyLine : pillStyles.body;
 }

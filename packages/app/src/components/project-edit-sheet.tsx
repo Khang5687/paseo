@@ -7,6 +7,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ProjectIconSource } from "@getpaseo/protocol/messages";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { ProjectIconView } from "@/components/project-icon-view";
 import { Button } from "@/components/ui/button";
 import type { ControlSize } from "@/components/ui/control-geometry";
@@ -95,18 +96,12 @@ export function ProjectEditSheet({
 
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          variant="secondary"
-          style={styles.footerButton}
-          onPress={handleClose}
-          disabled={isSaving}
-        >
+      <SheetActions>
+        <Button variant="secondary" onPress={handleClose} disabled={isSaving}>
           {t("common.actions.cancel")}
         </Button>
         <Button
           variant="default"
-          style={styles.footerButton}
           onPress={handleSubmit}
           disabled={!state.canSubmit}
           loading={isSaving}
@@ -114,7 +109,7 @@ export function ProjectEditSheet({
         >
           {t("settings.project.edit.save")}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [handleClose, handleSubmit, isSaving, state.canSubmit, t],
   );
@@ -271,14 +266,5 @@ const styles = StyleSheet.create((theme) => ({
   previewText: {
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.medium,
-  },
-  footer: {
-    flex: 1,
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
-  },
-  footerButton: {
-    minWidth: 112,
   },
 }));

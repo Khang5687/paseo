@@ -282,7 +282,7 @@ async function collectAhead({ root, state, log, workflowRef }) {
     log(`not built ahead: ${state.runUrl} failed`);
     return "failed";
   }
-  const checked = findTreeRuns({ repo: REPO, tree: state.tree, log, workflowRef });
+  const checked = await findTreeRuns({ repo: REPO, tree: state.tree, log, workflowRef });
   if (!checked.passed && !checked.failed) return "going";
   if (!checked.passed) {
     log("not built ahead: its check failed");

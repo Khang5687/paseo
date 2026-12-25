@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, asyncProperty, integer } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -57,6 +58,7 @@ import type { HostConfirmationRequest } from "./host-confirmation";
 
 class FakeDaemonClient {
   signedInAnew = false;
+  isUploading = false;
   supportsBackgroundWorkspaces(): boolean {
     return false;
   }
@@ -823,6 +825,48 @@ class BrowserClientLifecycle {
     };
   }
 }
+
+it("rule: the password sheet opens only once every way to reach the machine refused me", async () => {
+  useHostRuntimeClock();
+  // How many tries a connection is down for, as in a restart, before it refuses me.
+  const triesDown = array(integer({ min: 0, max: 6 }), { minLength: 1, maxLength: 4 });
+  await assertProperty(
+    asyncProperty(triesDown, async (downs) => {
+      const connections = downs.map(
+        (_, index): HostConnection => ({
+          id: `direct:lan${index}:6767`,
+          type: "directTcp",
+          endpoint: `lan${index}:6767`,
+        }),
+      );
+      const downsLeft = new Map(connections.map(({ id }, index) => [id, downs[index]]));
+      const refusedBy = new Set<string>();
+      const store = new HostRuntimeStore({
+        storage: createMemoryHostRuntimeStorage(),
+        deps: {
+          createClient: () => new FakeDaemonClient() as unknown as DaemonClient,
+          connectToDaemon: async ({ connection }) => {
+            const left = downsLeft.get(connection.id) ?? 0;
+            downsLeft.set(connection.id, left - 1);
+            if (left > 0) throw new Error("connect ECONNREFUSED");
+            refusedBy.add(connection.id);
+            throw new DaemonAuthenticationError("password_required");
+          },
+          getClientId: async () => "cid_password_sheet",
+        },
+      });
+      const opensAt: number[] = [];
+      store.subscribe("srv_test", () => {
+        if (store.getSnapshot("srv_test")?.helloRejection) opensAt.push(refusedBy.size);
+      });
+      store.syncHosts([makeHost({ connections, preferredConnectionId: connections[0].id })]);
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      store.syncHosts([]);
+
+      expect(new Set(opensAt)).toEqual(new Set([connections.length]));
+    }),
+  );
+});
 
 describe("HostRuntimeController", () => {
   it("publishes an old host and mounts observations through the client interface", async () => {
@@ -1723,6 +1767,95 @@ describe("HostRuntimeController", () => {
     }
     expect(switched).toBe(true);
     expect(controller.getSnapshot().client).not.toBeNull();
+  });
+
+  it("rule: a faster route waits for an upload, and is taken once the upload is over", async () => {
+    useHostRuntimeClock();
+    const tcp: HostConnection = { id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" };
+    const socket: HostConnection = {
+      id: "socket:/run/paseo.sock",
+      type: "directSocket",
+      path: "/run/paseo.sock",
+    };
+    // An upload may start before a look at the routes, or while the faster one is connecting.
+    const starts = ["none", "before", "while connecting"] as const;
+    const upload = integer({ min: 0, max: 2 }).map((index) => starts[index]);
+    const fasterRoute = integer({ min: 0, max: 1 }).map((index) => [relayAlternate, socket][index]);
+    await assertProperty(
+      asyncProperty(fasterRoute, array(upload, { maxLength: 8 }), async (faster, uploads) => {
+        const clients: FakeDaemonClient[] = [];
+        const latencies: Record<string, number | Error> = { [tcp.id]: 15, [faster.id]: 900 };
+        if (faster === socket) latencies[socket.id] = new Error("ENOENT");
+        let whenConnecting = () => {};
+        let opened = 0;
+        const deps = makeDeps(latencies, clients);
+        const controller = new HostRuntimeController({
+          host: makeHost({ connections: [tcp, faster], preferredConnectionId: tcp.id }),
+          deps: {
+            ...deps,
+            createClient: (input) => {
+              const client = deps.createClient(input) as unknown as FakeDaemonClient;
+              const connect = client.connect.bind(client);
+              client.connect = async () => {
+                opened += 1;
+                whenConnecting();
+                await connect();
+              };
+              return client as unknown as DaemonClient;
+            },
+          },
+        });
+        await controller.start({ autoProbe: false });
+        const active = () => controller.getSnapshot().client as unknown as FakeDaemonClient;
+        const first = active();
+        first.heartbeatReportsRtt(300);
+        latencies[faster.id] = 10;
+
+        const look = async () => {
+          await vi.advanceTimersByTimeAsync(31 * 60_000);
+          await controller.runProbeCycleNow();
+        };
+        for (const start of uploads) {
+          const client = active();
+          client.isUploading = start === "before";
+          whenConnecting = () => (client.isUploading ||= start === "while connecting");
+          opened = 0;
+          await look();
+          // The slow link is busy: no second connection is opened over it to be thrown away.
+          if (start === "before") expect(opened).toBe(0);
+          if (client.isUploading) {
+            expect(client.isDisposed()).toBe(false);
+            expect(active()).toBe(client);
+          }
+          client.isUploading = false;
+        }
+
+        whenConnecting = () => {};
+        for (let index = 0; index < 3; index += 1) await look();
+        expect(controller.getSnapshot().activeConnectionId).toBe(faster.id);
+        await controller.stop();
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("a changed password does not wait for an upload", async () => {
+    useHostRuntimeClock();
+    const host = makeHost({ connections: [relayPrimary], preferredConnectionId: relayPrimary.id });
+    const clients: FakeDaemonClient[] = [];
+    const controller = new HostRuntimeController({
+      host,
+      deps: makeDeps({ [relayPrimary.id]: 10 }, clients),
+    });
+    await controller.start({ autoProbe: false });
+    const first = controller.getSnapshot().client as unknown as FakeDaemonClient;
+    first.isUploading = true;
+
+    await controller.updateHost({ ...host, password: "new" });
+
+    expect(first.isDisposed()).toBe(true);
+    expect(controller.getSnapshot().client).not.toBe(first);
+    await controller.stop();
   });
 
   it("does not switch on a transient latency spike", async () => {

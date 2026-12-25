@@ -497,7 +497,7 @@ const checkReport = path.join(logDir, "fork-check.md");
 if (dryRun) {
   let plan = "would run locally (no e2e)";
   if (!args["no-e2e"]) {
-    plan = useGithub ? githubPlan() : "would run locally with e2e (--no-github)";
+    plan = useGithub ? await githubPlan() : "would run locally with e2e (--no-github)";
   }
   timer.record("fork-check", 0, plan);
   summary.push(`- Check: ${plan}.`);
@@ -550,7 +550,9 @@ if (dryRun) {
       head: git(["log", "-1", "--format=%h %s"]).out,
     });
     timer.record("fork-check (GitHub)", (Date.now() - waitStart) / 1000, result.runUrl ?? "");
-    if (result.kind === "done") {
+    if (result.cancelled) {
+      away = `somebody stopped its run, ${result.runUrl}`;
+    } else if (result.kind === "done") {
       status = result.ok ? 0 : 1;
       report = result.report.trim();
     } else {
@@ -598,7 +600,7 @@ async function endCheck({ status, report }) {
 }
 
 /** What the GitHub step would do now, for a dry run: the same merge and the same lookup. */
-function githubPlan() {
+async function githubPlan() {
   const lookupStart = Date.now();
   const { sha } = planNextBuild({
     root,
@@ -607,7 +609,7 @@ function githubPlan() {
     prs: wouldMerge,
   });
   const tree = git(["rev-parse", `${sha}^{tree}`]).out;
-  const { passed, going: joined } = findTreeRuns({ repo, tree, log });
+  const { passed, going: joined } = await findTreeRuns({ repo, tree, log });
   const took = `looked up in ${((Date.now() - lookupStart) / 1000).toFixed(1)} s`;
   if (passed) return `skipped: these exact files passed in ${passed.url} (${took})`;
   if (joined) return `would wait for the check of these exact files in ${joined.url} (${took})`;

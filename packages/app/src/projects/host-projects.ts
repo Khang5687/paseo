@@ -15,6 +15,7 @@ export {
   resolveEquivalentHostProjectCandidate,
   resolveInitialWorkspaceProject,
   resolveInitialWorktreeProject,
+  resolveRouteProject,
   resolveSelectedHostProject,
   type HostProjectListItem,
   type HostProjectRouteContext,

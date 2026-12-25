@@ -74,6 +74,20 @@ function areThreadAgentsIdentical<A extends ThreadAgent>(
 }
 
 /**
+ * The row stands for this one chat: it is the workspace's only root agent. Renaming the chat then
+ * renames the row too, or the name he typed would show nowhere he looks.
+ */
+export function isOnlyRootAgent<A extends ThreadAgent>(
+  thread: ThreadAgents<A> | undefined,
+  agentId: string,
+): boolean {
+  if (!thread) return false;
+  const childIds = new Set(thread.children.map((child) => child.id));
+  const roots = thread.agentIds.filter((id) => !childIds.has(id));
+  return roots.length === 1 && roots[0] === agentId;
+}
+
+/**
  * The agent a thread row stands for when its id is copied: the most recently active root agent.
  * Same-workspace subagents are the row's children, so they are never picked here. `rootCount`
  * lets the caller say the pick was a choice among several.

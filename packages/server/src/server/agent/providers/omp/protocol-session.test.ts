@@ -2,8 +2,9 @@ import { getEventListeners } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { assert as assertProperty, asyncProperty, constantFrom, integer } from "fast-check";
 import pino from "pino";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, test, vi } from "vitest";
 import { JsonlRpcProcess } from "../jsonl-rpc-process.js";
 import { establishOmpProtocol, type OmpProtocolTransport } from "./protocol-session.js";
 
@@ -44,6 +45,17 @@ function transportHarness() {
   };
 }
 
+/** The events OMP repeats a tool's result in, and what it does with output nobody has read yet. */
+const RESULT_EVENTS = [
+  "tool_execution_end",
+  "message_start",
+  "message_end",
+  "turn_end",
+  "agent_end",
+];
+const OMP_UNREAD_LIMIT = 128 * 1024 * 1024;
+const LARGEST_RESULT_SEEN = 22_400_000;
+
 const V2_READY = {
   type: "ready",
   supportedProtocolVersions: [1, 2],
@@ -53,6 +65,29 @@ const V2_READY = {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+test("rule: a tool result as big as the ones I had never fills OMP's output, and still shows in the chat", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 0, max: LARGEST_RESULT_SEEN }),
+      constantFrom(V2_READY, { ...V2_READY, supportedProtocolVersions: [1, 2, 3] }),
+      async (resultBytes, ready) => {
+        const harness = transportHarness();
+        const starting = establishOmpProtocol(harness.transport, pino({ level: "silent" }));
+        harness.emitReady(ready);
+        await starting;
+
+        const filter = harness.requests.find(({ command }) => command.type === "set_event_filter");
+        // Without a filter OMP sends every event.
+        const asked = new Set((filter?.command.events as string[] | undefined) ?? RESULT_EVENTS);
+        const copies = RESULT_EVENTS.filter((event) => asked.has(event)).length;
+        // A big frame goes out as base64, a third larger.
+        expect(copies * resultBytes * (4 / 3)).toBeLessThan(OMP_UNREAD_LIMIT);
+        expect([...asked]).toContain("tool_execution_end");
+      },
+    ),
+  );
 });
 
 describe("establishOmpProtocol", () => {

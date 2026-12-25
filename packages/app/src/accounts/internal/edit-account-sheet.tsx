@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import { useMutation } from "@tanstack/react-query";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { AccountAvatar } from "@/components/account-avatar";
 import { Button } from "@/components/ui/button";
 import { Field, FormTextInput } from "@/components/ui/form-field";
@@ -84,18 +85,12 @@ function OpenEditAccountSheet({ onClose, serverId, account }: EditAccountSheetPr
   const header = useMemo<SheetHeader>(() => ({ title: t("accounts.profile.title") }), [t]);
   const footer = useMemo(
     () => (
-      <View style={styles.footer}>
-        <Button
-          variant="secondary"
-          style={styles.footerButton}
-          onPress={handleClose}
-          disabled={isSaving}
-        >
+      <SheetActions>
+        <Button variant="secondary" onPress={handleClose} disabled={isSaving}>
           {t("common.actions.cancel")}
         </Button>
         <Button
           variant="default"
-          style={styles.footerButton}
           onPress={handleSubmit}
           disabled={!state.canSubmit}
           loading={isSaving}
@@ -103,7 +98,7 @@ function OpenEditAccountSheet({ onClose, serverId, account }: EditAccountSheetPr
         >
           {t("accounts.profile.save")}
         </Button>
-      </View>
+      </SheetActions>
     ),
     [handleClose, handleSubmit, isSaving, state.canSubmit, t],
   );
@@ -177,14 +172,5 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     flexWrap: "wrap",
     gap: theme.spacing[2],
-  },
-  footer: {
-    flex: 1,
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
-  },
-  footerButton: {
-    minWidth: 112,
   },
 }));

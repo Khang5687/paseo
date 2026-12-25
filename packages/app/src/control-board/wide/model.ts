@@ -1,4 +1,5 @@
 import type { TFunction } from "i18next";
+import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import { permissionRequestTitle } from "@/agent-stream/permission-title";
 import { commandName } from "@/needs-you/command-steps";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
@@ -176,7 +177,7 @@ export function describeWaiting(
     const done = questions.length - open.length;
     return { text: t("board.wide.someAnswered", { done, total: questions.length }), tone: "ask" };
   }
-  const { title } = questions[0].question;
+  const title = stripMarkdownToText(questions[0].question.title);
   if (questions.length === 1)
     return { text: title || t("board.questions", { count: 1 }), tone: "ask" };
   const count = t("board.questions", { count: questions.length });

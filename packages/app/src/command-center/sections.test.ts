@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, boolean, constantFrom, property } from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { PlacedRow } from "@/search";
 import type { CommandCenterContribution, CommandCenterSublist } from "./contributions";
@@ -129,6 +130,13 @@ const contributions = [
   action("Group by status", "actions", "query"),
 ];
 
+const MESSAGES_SUBLIST: CommandCenterSublist = {
+  kind: "messages",
+  id: "messages",
+  title: "Messages",
+  placeholder: "Search every chat",
+};
+
 function listed(
   tab: CommandCenterTab,
   query: string,
@@ -140,6 +148,7 @@ function listed(
     /** What the archive search placed. By default, Billing cleanup once something is typed. */
     archived?: readonly CommandCenterResult[];
     messages?: CommandCenterMessageMatches;
+    noMatchesText?: string | null;
     /** The archived workspaces Command Center took when the user opened it. */
     archivedPreview?: readonly CommandCenterWorkspaceResult[];
     archivedAgentsExpanded?: boolean;
@@ -156,6 +165,7 @@ function listed(
     workspaces: options.extraWorkspaces ? [...workspaces, ...options.extraWorkspaces] : workspaces,
     archived: (options.archived ?? (query ? archived : [])).map(placed),
     messages: options.messages,
+    noMatchesText: options.noMatchesText ?? null,
     archivedPreview: options.archivedPreview ?? [],
     archivedAgentsExpanded: options.archivedAgentsExpanded ?? false,
     showAll: SHOW_ALL,
@@ -171,6 +181,52 @@ function listed(
     row.kind === "section" ? `# ${row.title ?? ""}` : row.key,
   );
 }
+
+const queries = constantFrom("payments", "receipts", "docs", "xyzzy", "qqq", "zzz nothing");
+const searchNotes = array(
+  constantFrom("Every chat searched", "Still reading old chats: 285 of 289"),
+  {
+    minLength: 1,
+    maxLength: 2,
+  },
+);
+
+it('rule: a search that finds nothing says "No matches", above how far it looked', () => {
+  assertProperty(
+    property(queries, searchNotes, boolean(), (query, notes, fullList) => {
+      const rows = listed("all", query, {
+        messages: {
+          title: "Messages",
+          results: [],
+          seeAll: null,
+          footnotes: notes.map((text) => ({ text })),
+        },
+        archived: [],
+        noMatchesText: "No matches",
+        sublist: fullList ? MESSAGES_SUBLIST : null,
+      });
+      const found = rows.some((row) => !row.startsWith("# "));
+      const says = rows.indexOf("# No matches");
+      expect(says >= 0).toBe(!found);
+      if (!found) expect(says).toBeLessThan(rows.indexOf(`# ${notes[0]}`));
+    }),
+  );
+});
+
+it('says "No matches" for xyzzy once the search is done, not while it runs', () => {
+  const messages: CommandCenterMessageMatches = {
+    title: "Messages",
+    results: [],
+    seeAll: null,
+    footnotes: [{ text: "Every chat searched" }],
+  };
+  expect(listed("all", "xyzzy", { messages, archived: [], noMatchesText: "No matches" })).toEqual([
+    "# Messages",
+    "# No matches",
+    "# Every chat searched",
+  ]);
+  expect(listed("all", "xyzzy", { messages, archived: [] })).not.toContain("# No matches");
+});
 
 describe("command center tabs", () => {
   it("All leads with the three most recent workspaces, then actions, before a query", () => {
@@ -457,6 +513,7 @@ describe("command center archived previews", () => {
         currentWorkspaceId: "workspace:server:current",
         contributions,
         files: [],
+        noMatchesText: null,
         titles: TITLES,
       }),
       metrics,
@@ -620,6 +677,7 @@ describe("command center archived tab", () => {
         currentWorkspaceId: "workspace:server:current",
         contributions: [],
         files: [],
+        noMatchesText: null,
         titles: TITLES,
       }),
       metrics,
@@ -659,12 +717,7 @@ describe("command center message matches", () => {
     seeAll,
     footnotes: [{ text: "Omen not reached: its chats weren't searched" }],
   };
-  const sublist: CommandCenterSublist = {
-    kind: "messages",
-    id: "messages",
-    title: "Messages",
-    placeholder: "Search every chat",
-  };
+  const sublist = MESSAGES_SUBLIST;
 
   it("shows the newest five under Workspaces in All, then See all and the host note", () => {
     const rows = listed("all", "receipts", { messages });

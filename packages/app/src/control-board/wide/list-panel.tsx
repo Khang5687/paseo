@@ -11,46 +11,26 @@ import { BOARD } from "../board-colors";
 import type { BoardGauge } from "../gauges";
 import { Key } from "../keycap";
 import { findSendFailure, type WorkingChat } from "../model";
-import { openFullChat } from "../open";
-import { focusBoardChat, openListedChat, setWideTab, useBoardPlace } from "../place-store";
-import { findChatAgentId, type ReadyChat } from "../ready";
+import { openChatOnBoard, type ListedChat } from "../open";
+import { focusBoardChat, setWideTab, useBoardPlace } from "../place-store";
+import type { ReadyChat } from "../ready";
 import { ScriptJobReadout, type BoardScriptJob } from "../script-jobs";
 import type { BoardTodo } from "../todos";
 import { ChatList, TabLamp, type ListRow } from "./chat-list";
 import { LimitsKey } from "./limits";
 import { countNeedYou, describeWaiting, listTodoChats, type TodoChat, type WideTab } from "./model";
+import { boardText } from "../text-size";
 
 // The left of the wide board: what needs him, what finished, what works, and SEND.
-
-type ListedChat = Pick<
-  ReadyChat,
-  "key" | "serverId" | "workspaceId" | "projectId" | "projectName" | "title"
->;
-
-/** Opens a chat that does not wait on him; it stays unread until Mark read. */
-export function openWideChat(
-  chat: ListedChat,
-  agentId: string | null,
-  place: { tab: WideTab; ask?: string },
-): void {
-  const { key, serverId, workspaceId, projectId, projectName, title } = chat;
-  const session = useSessionStore.getState().sessions[serverId];
-  const shown = agentId ?? findChatAgentId(session, workspaceId);
-  if (!shown) {
-    openFullChat(chat);
-    return;
-  }
-  openListedChat(
-    { key, serverId, workspaceId, agentId: shown, projectId, projectName, title },
-    place,
-  );
-}
 
 function openTodoChat(chat: TodoChat): void {
   const { serverId, workspaceId } = chat;
   const session = useSessionStore.getState().sessions[serverId];
   const projectId = session?.workspaces.get(workspaceId)?.projectId ?? null;
-  openWideChat({ ...chat, projectId }, chat.agentId, { tab: "need", ask: chat.todos[0].row.key });
+  openChatOnBoard({ ...chat, projectId }, chat.agentId, {
+    tab: "need",
+    ask: chat.todos[0].row.key,
+  });
 }
 
 export interface BoardLists {
@@ -91,7 +71,7 @@ function useListRows(
             chat.kind === "failed"
               ? { text: chat.error ?? t("board.failedNoReason"), tone: "failed" }
               : { text: t("board.finished"), tone: "done" },
-          onPress: () => openWideChat(chat, chat.replyAgentId, { tab }),
+          onPress: () => openChatOnBoard(chat, chat.replyAgentId, { tab }),
         }),
       );
       return { rows, todoRows: NO_ROWS, olderRows: NO_ROWS };
@@ -102,7 +82,7 @@ function useListRows(
           ...base(chat),
           since: chat.runningSince,
           line: { text: t("board.working"), tone: "working" },
-          onPress: () => openWideChat(chat, null, { tab }),
+          onPress: () => openChatOnBoard(chat, null, { tab }),
         }),
       );
       return { rows, todoRows: NO_ROWS, olderRows: NO_ROWS };
@@ -269,15 +249,16 @@ export function ListPanel({
         <View style={styles.footRow}>
           <AnswersWindow answers={toSend.answers} chats={toSend.chats} onPress={onReview} />
           <Key
-            label={t("board.send")}
-            tone={lit ? "lit" : "dark"}
+            label={t(sending ? "settings.notifications.sending" : "board.send")}
+            tone="lit"
             disabled={!lit || sending}
             onPress={onSend}
             style={styles.send}
-            accessibilityLabel={t("board.sendLabel", {
-              answers: toSend.answers,
-              count: toSend.chats,
-            })}
+            accessibilityLabel={
+              sending
+                ? undefined
+                : t("board.sendLabel", { answers: toSend.answers, count: toSend.chats })
+            }
             testID="board-send"
           />
         </View>
@@ -350,7 +331,7 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     textAlign: "center",
     color: BOARD.text,
-    fontSize: 17,
+    fontSize: boardText(theme, 17),
     fontWeight: "700",
   },
   tabs: {
@@ -373,6 +354,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   footRow: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "stretch",
     gap: 8,
   },
@@ -381,10 +363,14 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 1,
     flexShrink: 1,
     minWidth: 0,
+    maxWidth: "100%",
     paddingHorizontal: 8,
   },
   window: {
-    width: 112,
+    flexGrow: 1,
+    minWidth: 112,
+    minHeight: 44,
+    maxWidth: "100%",
     justifyContent: "center",
     marginBottom: 4,
     paddingHorizontal: 10,
@@ -398,16 +384,18 @@ const styles = StyleSheet.create((theme) => ({
   windowText: {
     color: BOARD.lcd,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 13,
-    lineHeight: 18,
+    fontSize: boardText(theme, 13),
+    lineHeight: boardText(theme, 18),
     fontWeight: "700",
   },
   windowDim: {
     color: BOARD.muted,
     fontWeight: "400",
   },
+  // Its words decide whether it stands beside the window or, with big text, under it.
   send: {
-    flex: 1,
+    flexGrow: 20,
+    flexBasis: boardText(theme, 100),
     minWidth: 0,
   },
 }));

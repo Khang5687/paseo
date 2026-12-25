@@ -1,0 +1,5 @@
+{
+  "pr": 535,
+  "title": "fix(scripts): the first commit in a new worktree does not wait for git gc",
+  "tests": ["scripts/fork-worktree.test.mjs"]
+}

@@ -1,0 +1,22 @@
+{
+  "pr": 545,
+  "title": "test(app): add property tests for 13 shipped sending, draft and question fixes",
+  "tests": [
+    "packages/app/src/agent-stream/use-initial-history-visibility-report.test.tsx",
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/draft/draft-history-control.browser.test.tsx",
+    "packages/app/src/composer/outbox/deliver.test.ts",
+    "packages/app/src/composer/photo-editor/use-box-keyboard.test.ts",
+    "packages/app/src/composer/submit.test.ts",
+    "packages/app/src/control-board/closed-question.test.ts",
+    "packages/app/src/git/diff-document/viewport.test.ts",
+    "packages/app/src/markup/session.test.ts",
+    "packages/app/src/needs-you/send-every-chat.test.ts",
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/app/src/stores/draft-store/migration.test.ts",
+    "packages/app/src/stores/draft-store/sent-message-images-gc.test.ts",
+    "packages/app/src/terminal/local-links/terminal-local-link-parsing.test.ts",
+    "packages/app/src/timeline/session-stream-reducers.test.ts"
+  ],
+  "e2e": []
+}

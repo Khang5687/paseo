@@ -669,7 +669,7 @@ test.describe("Waiting on background work", () => {
     });
   });
 
-  test("status grouping files the row under Waiting, then under Ready to review", async ({
+  test("status grouping files the row under Waiting, then under Done, not opened", async ({
     page,
   }) => {
     const other = await seedFinishedAgent("waiting-status-other-", "Other agent");

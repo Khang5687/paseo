@@ -12,6 +12,7 @@ import { Key } from "./keycap";
 import { BoardSkipPanel } from "./skip-panel";
 import { DoneKey, FailedLine, SkipKey, type TodoRunFocus } from "./todo-block";
 import { commandPreview, type BigTodo } from "./todos";
+import { boardText } from "./text-size";
 
 // A to-do of the chat in the big area, for a chat that waits only on commands: the item's own
 // words when they add something, then what each command does (docs/control-board.md, "Act where the
@@ -171,12 +172,12 @@ const styles = StyleSheet.create((theme) => ({
   },
   sentence: {
     color: BOARD.cardBody,
-    fontSize: 16,
-    lineHeight: 22,
+    fontSize: boardText(theme, 16),
+    lineHeight: boardText(theme, 22),
   },
   sentencePhone: {
-    fontSize: 15.5,
-    lineHeight: 22,
+    fontSize: boardText(theme, 15.5),
+    lineHeight: boardText(theme, 22),
   },
   step: {
     flexDirection: "row",
@@ -204,31 +205,31 @@ const styles = StyleSheet.create((theme) => ({
   },
   number: {
     color: BOARD.muted,
-    fontSize: 17,
-    lineHeight: 26,
+    fontSize: boardText(theme, 17),
+    lineHeight: boardText(theme, 26),
     paddingTop: 0,
   },
   title: {
     color: "#ffffff",
-    fontSize: 20,
+    fontSize: boardText(theme, 20),
     fontWeight: "600",
-    lineHeight: 26,
+    lineHeight: boardText(theme, 26),
   },
   titlePhone: {
-    fontSize: 17,
-    lineHeight: 23,
+    fontSize: boardText(theme, 17),
+    lineHeight: boardText(theme, 23),
   },
   titleRan: {
     color: BOARD.muted,
   },
   meta: {
     color: BOARD.muted,
-    fontSize: 13.5,
+    fontSize: boardText(theme, 13.5),
   },
   code: {
     color: BOARD.tagText,
     fontFamily: theme.fontFamily.mono,
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   shownCode: {
     backgroundColor: BOARD.window,

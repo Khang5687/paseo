@@ -1,5 +1,7 @@
+import { assert as assertProperty, constantFrom, integer, oneof, property } from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import { scriptJobProgress } from "@/background-work/script-job";
 import {
   listNeedsYouChats,
   questionKey,
@@ -129,6 +131,38 @@ function sentFrom(chats: readonly NeedsYouChat[], keys: readonly string[]): Sent
     ),
   );
 }
+
+const MINUTE = 60_000;
+const START = Date.parse("2026-12-01T10:00:00Z");
+
+/** What a timer of the board says ("<1m", "1h 04m") in minutes. */
+function timerMinutes(timer: string): string {
+  if (timer === "<1m") return "<1";
+  const [, hours = "0", minutes = ""] = /^(?:(\d+)h )?(\d+)m$/.exec(timer) ?? [];
+  return String(Number(hours) * 60 + Number(minutes));
+}
+
+test("rule: the words of a job and the timer beside it say the same minutes", () => {
+  const aMinuteOrSo = integer({ min: 0, max: 5 }).chain((count) =>
+    constantFrom(-1, 0, 1, 29_999, 30_000, 59_999).map((ms) => Math.max(1, count * MINUTE + ms)),
+  );
+  // The timer changes to days and hours after a day.
+  const elapsed = oneof(aMinuteOrSo, integer({ min: 1, max: 24 * 60 * MINUTE - 1 }));
+  assertProperty(
+    property(elapsed, constantFrom("first run", "slow", "ok", "failed"), (ms, how) => {
+      const now = START + ms;
+      const job = {
+        logPath: "/x.log",
+        status: how === "ok" || how === "failed" ? how : "running",
+        ...(how === "slow" ? { estimateMs: 1 } : {}),
+        ...(how === "ok" || how === "failed" ? { endedAt: new Date(now).toISOString() } : {}),
+      } as const;
+      const { label } = scriptJobProgress({ startedAt: new Date(START).toISOString(), job }, now);
+      const words = /(<?\d+) min$/.exec(label)?.[1];
+      expect(words).toBe(timerMinutes(formatElapsedMinutes(ms)));
+    }),
+  );
+});
 
 describe("control board", () => {
   test("focuses the chat that waited longest; the rest wait in Next up, oldest first", () => {

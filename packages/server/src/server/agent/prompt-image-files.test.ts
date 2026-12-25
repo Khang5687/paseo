@@ -1,5 +1,15 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, extname, join } from "node:path";
+import {
+  assert as assertProperty,
+  asyncProperty,
+  base64String,
+  boolean,
+  constantFrom,
+  integer,
+  record,
+  uniqueArray,
+} from "fast-check";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTempDirSync, removeTempDirSync } from "../../test-utils/temp-dir.js";
 
@@ -15,6 +25,43 @@ function makePaseoHome(): string {
 }
 
 const png = Buffer.from("png-bytes").toString("base64");
+
+it("rule: the agent is told where each picture I paste is saved, by the number I see on it", async () => {
+  const pictures = uniqueArray(
+    record({
+      number: integer({ min: 1, max: 20 }),
+      data: base64String({ minLength: 4, maxLength: 40 }),
+      mimeType: constantFrom("image/png", "image/jpeg", "image/webp"),
+    }),
+    { selector: ({ number }) => number, minLength: 1, maxLength: 5 },
+  );
+  await assertProperty(
+    asyncProperty(pictures, boolean(), async (pasted, numbered) => {
+      const paseoHome = makePaseoHome();
+      const images = pasted.map(({ data, mimeType }) => ({ data, mimeType }));
+      // An app that sends no numbers leaves them in order.
+      const seen = pasted.map(({ number }, index) => (numbered ? number : index + 1));
+      const refs = numbered
+        ? seen.map((number, imageIndex) => ({ label: `Image #${number}`, imageIndex }))
+        : undefined;
+      const saved = await saveInlineImages(paseoHome, images, refs);
+      const paths = saved?.map(({ path }) => path);
+      const prompt = buildAgentPrompt("Look", images, undefined, refs, paths);
+
+      const told = JSON.stringify(prompt);
+      for (const [index, number] of seen.entries()) {
+        const [, path] = /"\[Image #\d+\]: ([^"]+)"/.exec(
+          told.slice(told.indexOf(`"[Image #${number}]: `)),
+        ) ?? [undefined, "nowhere"];
+        expect(dirname(dirname(path))).toBe(join(paseoHome, "uploads"));
+        expect(basename(path)).toBe(`image-${number}${extname(path)}`);
+        expect(readFileSync(path)).toEqual(Buffer.from(images[index].data, "base64"));
+      }
+      removeTempDirSync(paseoHome);
+    }),
+  );
+  tempDirs.length = 0;
+});
 
 describe("saveInlineImages", () => {
   afterEach(() => {

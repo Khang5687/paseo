@@ -13,7 +13,7 @@ import {
   property,
   tuple,
   uniqueArray,
-} from "fast-check";
+} from "./property-tests.mjs";
 import {
   IOS_SOURCE_NAME,
   iosAssetName,
@@ -99,10 +99,6 @@ function bariStoreOffersUpdate(offered, installed) {
   return false;
 }
 
-const RUNS = {
-  seed: Number(process.env.PROPERTY_SEED ?? 20261223),
-  numRuns: Number(process.env.PROPERTY_RUNS ?? 100),
-};
 const part = nat({ max: 40 });
 const appVersion = tuple(part, part, part);
 const seconds = integer({ min: Date.UTC(2026, 0) / 1000, max: Date.UTC(2040, 0) / 1000 });
@@ -128,7 +124,6 @@ test("rule: BariStore offers every later build as an update, and never an older 
       const plus = `${oldApp.join(".")}+${older.split(".").slice(3).join(".")}`;
       assert.equal(bariStoreOffersUpdate(later, plus), true, `${later} over ${plus}`);
     }),
-    RUNS,
   );
 });
 

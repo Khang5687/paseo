@@ -27,9 +27,12 @@ import { findThinkingOptionReplacement } from "@/provider-selection/resolve-agen
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 import { useShallow } from "zustand/shallow";
 import type { ComposerTextSource } from "@/composer/text-source";
+import { joinDrafts } from "@/composer/draft/join-drafts";
 import { isWeb } from "@/constants/platform";
 
 const NO_METADATA: Record<string, JsonValue> = {};
+
+const EMPTY_DRAFT: DraftInput = { text: "", attachments: [] };
 
 type AttachmentUpdater =
   | UserComposerAttachment[]
@@ -67,6 +70,8 @@ export interface AgentInputDraft {
   editText: (text: string) => void;
   replaceText: (text: string) => void;
   restoreIfEmpty: (draft: DraftInput) => boolean;
+  /** Joins words that come back with what the box holds, above it unless told; see `joinDrafts`. */
+  returnDraft: (draft: DraftInput, place?: "above" | "below") => void;
   textReplacement: TextReplacement;
   attachments: UserComposerAttachment[];
   setAttachments: (updater: AttachmentUpdater) => void;
@@ -195,6 +200,18 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     (nextText: string) => {
       useDraftStore.getState().editDraftText({ draftKey, text: nextText });
       publishTextReplacement("replace", nextText);
+    },
+    [draftKey, publishTextReplacement],
+  );
+
+  const returnDraft = useCallback(
+    (returned: DraftInput, place: "above" | "below" = "above") => {
+      const store = useDraftStore.getState();
+      store.flushDraftText(draftKey);
+      const held = store.getDraftInput(draftKey) ?? EMPTY_DRAFT;
+      const draft = place === "above" ? joinDrafts(returned, held) : joinDrafts(held, returned);
+      store.saveDraftInput({ draftKey, draft });
+      publishTextReplacement("replace", draft.text);
     },
     [draftKey, publishTextReplacement],
   );
@@ -422,6 +439,7 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     replaceText,
     showRemoteText,
     restoreIfEmpty,
+    returnDraft,
     textReplacement,
     attachments,
     setAttachments,

@@ -8,6 +8,7 @@ import { OverStreet } from "../scene/scene-overlay";
 import { SceneSlot } from "../scene/scene-slot";
 import { onSceneTap, useSceneStore, type SceneTap } from "../scene/scene-store";
 import { streetWindow, type StreetState } from "./layout";
+import { boardText } from "../text-size";
 
 /**
  * The street on top of the right side, with the chat's name and keys on its lower edge
@@ -57,12 +58,12 @@ export function StreetBand({
   );
 }
 
-const styles = StyleSheet.create({
+const styles = StyleSheet.create((theme) => ({
   testing: {
     paddingHorizontal: 18,
     color: "#ffffff",
-    fontSize: 15,
-    lineHeight: 22,
+    fontSize: boardText(theme, 15),
+    lineHeight: boardText(theme, 22),
     fontWeight: "600",
     textShadow: "0 1px 5px #000000",
   },
@@ -73,4 +74,4 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
   },
-});
+}));
