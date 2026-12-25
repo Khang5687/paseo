@@ -82,12 +82,13 @@ export function SettingsTextSheet({
       settle(text);
       onClose();
     } catch (reason) {
-      saveFailed();
-      setError(reason instanceof Error ? reason.message : String(reason));
+      const message = reason instanceof Error ? reason.message : String(reason);
+      saveFailed(`${title}: ${message}`);
+      setError(message);
     } finally {
       setIsSaving(false);
     }
-  }, [onClose, onSave, saveFailed, saveStarted, settle, text]);
+  }, [onClose, onSave, saveFailed, saveStarted, settle, text, title]);
 
   const canSave = hasChanges && !isSaving && !(required && text.trim().length === 0);
 
