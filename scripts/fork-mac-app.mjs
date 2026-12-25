@@ -42,6 +42,7 @@ import { createTimer, gitRoot } from "./fork-build-lib.mjs";
 import { MAC_FEED_URL } from "./fork-mac-publish.mjs";
 import { metroTmpDir } from "./fork-metro-cache.mjs";
 import { cached, fileDigest, signAndPack, stepRunner } from "./fork-mac-sign.mjs";
+import { macBundleArgs } from "./fork-mac-signing.mjs";
 import { buildSmokeDriver, SMOKE_DIR } from "./fork-mac-smoke.mjs";
 
 const log = (message) => process.stderr.write(`[fork-mac-app] ${message}\n`);
@@ -162,28 +163,10 @@ async function buildBundle() {
     ["run", "build:main", "--workspace=@getpaseo/desktop"],
     { cwd: root },
   );
-  // Signing off (it cannot sign on Linux). The mac icon is an Icon Composer document that only
-  // Xcode's actool compiles, so the cross-build uses the .icns built from it.
-  await runBeside(
-    "electron-builder",
-    "npx",
-    [
-      "electron-builder",
-      "--config",
-      configFile,
-      "--mac",
-      "--dir",
-      "--arm64",
-      "-c.mac.identity=null",
-      "-c.mac.hardenedRuntime=false",
-      "-c.mac.notarize=false",
-      "-c.mac.icon=assets/icon.icns",
-    ],
-    {
-      cwd: desktop,
-      env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false", PASEO_DESKTOP_SMOKE: "" },
-    },
-  );
+  await runBeside("electron-builder", "npx", ["electron-builder", ...macBundleArgs(configFile)], {
+    cwd: desktop,
+    env: { ...process.env, CSC_IDENTITY_AUTO_DISCOVERY: "false", PASEO_DESKTOP_SMOKE: "" },
+  });
 }
 
 await Promise.all([buildWebApp(), buildBundle()]);

@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { test } from "node:test";
 import {
   ASSETS,
@@ -10,6 +14,14 @@ import {
   pickUpstreamVersion,
   releaseMessage,
 } from "./fork-release-lib.mjs";
+import {
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  option,
+  property,
+  tuple,
+} from "./property-tests.mjs";
 
 test("feat and fix prefixes pick the group and are cut off the line", () => {
   assert.deepEqual(classifyTitle("feat(app): Highlight color setting"), {
@@ -229,5 +241,56 @@ test("the file matchers take what electron-builder names and leave its side file
       ["linux-deb", ["Paseo-0.18.1-amd64.deb"]],
       ["windows", ["Paseo-Setup-0.18.1-x64.exe"]],
     ],
+  );
+});
+
+test("rule: every step of a Linux release has 6 GB of memory for Node, whatever shell starts it", (t) => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-release-linux-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    return execFileSync("git", ["-C", root, ...identity, ...args], { encoding: "utf8" }).trim();
+  };
+  git("init", "--quiet");
+  git("commit", "--quiet", "--allow-empty", "-m", "main");
+  const sha = git("rev-parse", "HEAD");
+  mkdirSync(path.join(root, "bin"));
+  const seen = path.join(root, "seen");
+  // A step that writes down what Node gets in it, and leaves the apps a build would.
+  writeFileSync(
+    path.join(root, "bin/heavy"),
+    `#!/bin/bash
+node -e 'console.log(Math.round(require("v8").getHeapStatistics().heap_size_limit / 2 ** 20), process.env.NODE_OPTIONS)' >>${seen}
+mkdir -p packages/desktop/release
+touch packages/desktop/release/{Paseo-x86_64.AppImage,Paseo-1.0.0-amd64.deb}
+`,
+    { mode: 0o755 },
+  );
+  const heap = integer({ min: 512, max: 5000 }).map((mb) => `--max-old-space-size=${mb}`);
+  const other = constantFrom("--no-deprecation", "--trace-uncaught", "--stack-trace-limit=50");
+  assertProperty(
+    property(tuple(option(other), option(heap), option(other)), (parts) => {
+      writeFileSync(seen, "");
+      const options = parts.filter((part) => part !== null);
+      const script = path.join(import.meta.dirname, "fork-release-linux.mjs");
+      const result = spawnSync("node", [script, "--sha", sha, "--out", path.join(root, "out")], {
+        cwd: root,
+        encoding: "utf8",
+        env: {
+          HOME: root,
+          PATH: `${root}/bin:${process.env.PATH}`,
+          ...(options.length > 0 && { NODE_OPTIONS: options.join(" ") }),
+        },
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const steps = readFileSync(seen, "utf8").trim().split("\n");
+      assert.equal(steps.length, 2);
+      for (const step of steps) {
+        const [limitMb, ...nodeOptions] = step.split(" ");
+        assert.ok(Number(limitMb) >= 6000, `a step of this release has ${limitMb} MB`);
+        for (const part of options) assert.ok(nodeOptions.includes(part), step);
+      }
+    }),
+    { interruptAfterTimeLimit: 60_000, numRuns: 8 },
   );
 });
