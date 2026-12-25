@@ -23,6 +23,13 @@ names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 nproc; free -g | sed -n 2p; lscpu | grep 'Model name'
 first=${names%%$'\n'*}
 start "$first"; stop
+if [[ $SIZE == shots ]]; then
+  start "$first"
+  cp /tmp/lab/shots.mjs packages/app/scripts/lab-shots.mjs
+  node packages/app/scripts/lab-shots.mjs http://127.0.0.1:6812 /tmp/world.json "$out/shots" 2>&1 | tee "$out/shots.log"
+  stop
+  exit 0
+fi
 for round in $(seq "$ROUNDS"); do
   for name in $names; do
     echo "== round $round $name"
