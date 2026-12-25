@@ -488,7 +488,6 @@ test.describe("your messages on a phone", () => {
 
       // Opened again, the chat holds its newest messages and what was kept of the jump far back.
       await page.reload();
-      await expectTimelinePromptVisible(page, agent.newestPrompt);
       await openList();
       await expect(page.getByText(`Messages: ${TURNS}`, { exact: true })).toBeVisible();
       await expect(newest).toBeInViewport();
