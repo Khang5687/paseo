@@ -564,6 +564,22 @@ it("shows larger words on the board at Interface size 20", async () => {
   await checkTextSize(PHONE, 20, [asking("asks-0", "Lock screen")]);
 });
 
+it("shows no empty details line in an ask for an OK that has none", async () => {
+  clearBoard();
+  const ask = {
+    id: "ok",
+    provider: "claude",
+    name: "Write",
+    kind: "tool" as const,
+    title: "Write?",
+  };
+  showChats([{ id: "asks-0", title: "Lock screen", state: "waiting", permissions: [ask] }]);
+  await board.resize(IPAD_UPRIGHT);
+  const box = await find("board-permission");
+  expect(box.textContent).toContain("Write?");
+  expect(box.textContent).not.toContain("No additional details");
+});
+
 it("writes Sending on SEND while his answers go out", async () => {
   await checkSending(PHONE, [asking("asks-0", "Lock screen")], true);
 });
