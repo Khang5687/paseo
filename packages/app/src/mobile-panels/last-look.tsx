@@ -31,6 +31,8 @@ export function showLook(key: string, begin: () => void): boolean {
   noteLook("show");
   isShowing = true;
   show(look);
+  const next = onShown;
+  setTimeout(next, 0);
   return true;
 }
 
@@ -50,9 +52,7 @@ export function LastLook() {
     };
   }, []);
   useLayoutEffect(() => {
-    const begin = onShown;
-    onShown = null;
-    if (begin) setTimeout(begin, 0);
+    noteLook(look ? "look in" : "look out");
   }, [look]);
   return look ? (
     <View style={StyleSheet.absoluteFill} testID="lab-look" collapsable={false}>
