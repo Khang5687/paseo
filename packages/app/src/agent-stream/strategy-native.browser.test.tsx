@@ -1,3 +1,4 @@
+import { array, double, integer, record as recordOf, sample, shuffledSubarray } from "fast-check";
 import React, { act, createRef, Profiler, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Platform, View } from "react-native";
@@ -729,18 +730,18 @@ describe("showMatch", () => {
   const FADE = 48;
   const KEYBOARD = 150;
   const BAR = 60;
-  const TALL_ROW_STYLE = { height: 1000 };
-  /** Forty rows of a chat under a floating header, with the find bar open. */
-  async function openFind(tallRow?: number) {
+  /** A chat under a floating header, with the find bar open: forty short rows if not told else. */
+  async function openFind(tallRow?: number, first?: number[]) {
     const strategy = createNativeStreamStrategy();
     const viewportRef = createRef<StreamViewportHandle | null>();
-    const rows = makeRows(SHORT_ROW_COUNT);
-    const renderRow = (item: StreamItem) => (
-      <View
-        testID={`native-row-${item.id}`}
-        style={item.id === `msg-${tallRow}` ? TALL_ROW_STYLE : SHORT_ROW_STYLE}
-      />
-    );
+    let rows = makeRows(first?.length ?? SHORT_ROW_COUNT);
+    const last = rows.length - 1;
+    const styles = new Map(first?.map((height, index) => [`msg-${index}`, { height }]));
+    if (tallRow !== undefined) styles.set(`msg-${tallRow}`, { height: 1000 });
+    const renderRow = (item: StreamItem) => {
+      const style = styles.get(item.id) ?? SHORT_ROW_STYLE;
+      return <View testID={`native-row-${item.id}`} style={style} />;
+    };
     const renderers: StreamRenderInput["renderers"] = {
       renderHistoryVirtualizedRow: () => null,
       renderHistoryMountedRow: renderRow,
@@ -786,8 +787,11 @@ describe("showMatch", () => {
         );
       });
     await draw(0);
-    const row = (index: number) => host.querySelector(`[data-testid="native-row-msg-${index}"]`);
-    await expect.poll(() => row(SHORT_ROW_COUNT - 1)).not.toBeNull();
+    /** A row of the first page by its number, and one of an older page by its name. */
+    const nameOf = (index: number | string) => (typeof index === "number" ? `msg-${index}` : index);
+    const row = (index: number | string) =>
+      host.querySelector<HTMLElement>(`[data-testid="native-row-${nameOf(index)}"]`);
+    await expect.poll(() => row(last)).not.toBeNull();
     await waitForCommitsToStop();
     // The reader is up in the chat: a browser drops an animated scroll that starts while the list
     // still lets go of its end.
@@ -795,10 +799,10 @@ describe("showMatch", () => {
       host.querySelector('[data-testid="agent-chat-scroll"]')!.scrollTop = 500;
     });
     await waitForCommitsToStop();
-    const show = (index: number, depth = 0) =>
-      act(async () => viewportRef.current?.showMatch?.({ messageId: `msg-${index}`, depth }));
+    const show = (index: number | string, depth = 0) =>
+      act(async () => viewportRef.current?.showMatch?.({ messageId: nameOf(index), depth }));
     /** The row's top in the list, which the keyboard lifts as a whole. */
-    const top = (index: number) => {
+    const top = (index: number | string) => {
       const element = row(index);
       if (!element) return null;
       return Math.round(element.getBoundingClientRect().top - host.getBoundingClientRect().top);
@@ -812,11 +816,20 @@ describe("showMatch", () => {
         list().scrollTop = y;
       });
     /** The row's own content grows, as a long message does once find lifts its cap. */
-    const grow = (index: number, height: number) =>
-      act(async () => {
-        (row(index) as HTMLElement).style.height = `${height}px`;
-      });
-    return { draw, show, top, offset, contentHeight, dragTo, grow };
+    const grow = (index: number | string, height: number) =>
+      act(async () => setHeight(index, height));
+    /** A row that is not mounted has its height once it is. */
+    const setHeight = (index: number | string, height: number) => {
+      styles.set(nameOf(index), { height });
+      const element = row(index);
+      if (element) element.style.height = `${height}px`;
+    };
+    const loadOlder = (names: string[], keyboard: number) => {
+      const older = names.map((id) => ({ ...rows[0], id }) as StreamItem);
+      rows = [...older, ...rows];
+      return draw(keyboard);
+    };
+    return { draw, show, top, offset, contentHeight, dragTo, grow, setHeight, loadOlder };
   }
 
   const settled = { timeout: 5000 };
@@ -891,6 +904,75 @@ describe("showMatch", () => {
     await expect.poll(words, settled).toBeGreaterThan(HEADER + FADE);
     await expect.poll(words, settled).toBeLessThan(VIEWPORT_HEIGHT - BAR);
   });
+
+  /** Whether the words show between the header's fade and the find bar, with the keyboard up. */
+  function wordsAreFree(top: number | null, height: number, depth: number) {
+    const from = HEADER + FADE + KEYBOARD - 1;
+    const to = VIEWPORT_HEIGHT - BAR + 1;
+    if (top === null) return false;
+    if (height <= to - from) return top >= from && top + height <= to;
+    const words = top + depth * (height - 48);
+    return words >= from && words <= to;
+  }
+
+  it.each([70, 31, 5, 100])("lands on message %i, far away among unlike rows", async (index) => {
+    // Rows from 40 to 900 points: nothing like the list's guess.
+    const heights = Array.from({ length: 120 }, (_, at) => 40 + ((at * 337) % 860));
+    const chat = await openFind(undefined, heights);
+    await chat.draw(KEYBOARD);
+    await chat.show(index, 0.5);
+    await waitForCommitsToStop();
+    expect(wordsAreFree(chat.top(index), heights[index], 0.5)).toBe(true);
+  });
+
+  const OLDER = Array.from({ length: 40 }, (_, index) => `older-${index}`);
+  const pages = sample(
+    recordOf({
+      found: integer({ min: 0, max: OLDER.length - 1 }),
+      depth: double({ min: 0.1, max: 0.9, noNaN: true }),
+      heights: array(integer({ min: 20, max: 900 }), {
+        minLength: OLDER.length,
+        maxLength: OLDER.length,
+      }),
+      order: shuffledSubarray([...OLDER.keys()], { minLength: OLDER.length }),
+    }),
+    { seed: 559, numRuns: 8 },
+  );
+  it.each(pages)(
+    "keeps the words of message $found in view while its page gets its sizes",
+    async ({ found, depth, heights, order }) => {
+      const chat = await openFind();
+      await chat.draw(KEYBOARD);
+      await chat.loadOlder(OLDER, KEYBOARD);
+      const name = OLDER[found];
+      // On web only, the list still holds the row that was read for 300 ms after rows are added.
+      await waitForCommitsToStop();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+      await chat.show(name, depth);
+      let height = SHORT_ROW_STYLE.height;
+      const isInView = () => wordsAreFree(chat.top(name), height, depth);
+      await expect.poll(isInView, settled).toBe(true);
+      const drawn: boolean[] = [];
+      for (let next = 0; next < order.length; next += 8) {
+        await nextFrame();
+        for (const index of order.slice(next, next + 8)) {
+          chat.setHeight(OLDER[index], heights[index]);
+          if (index === found) height = heights[index];
+        }
+        // The browser's list does not always scroll by what its rows grew, and is then put right.
+        for (let frame = 0; frame < 20 && (frame < 3 || !isInView()); frame += 1) await nextFrame();
+        drawn.push(isInView());
+      }
+      await waitForCommitsToStop();
+      drawn.push(isInView());
+      expect(drawn).toEqual(drawn.map(() => true));
+
+      const away = chat.offset() + 200;
+      await chat.dragTo(away);
+      await waitForCommitsToStop();
+      expect(chat.offset()).toBe(away);
+    },
+  );
 
   it("shows the words far down a long message", async () => {
     const chat = await openFind(20);
