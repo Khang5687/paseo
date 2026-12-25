@@ -35,13 +35,27 @@ replace(
       mkdirSync(args.trace, { recursive: true });
       await browser.startTracing(page, {
         path: \`\${args.trace}/\${part}-\${Date.now()}.json\`,
-        categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "v8.execute", "v8", "blink.user_timing", "cc", "disabled-by-default-devtools.timeline.stack"],
+        categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "v8.execute", "v8", "blink.user_timing", "cc", "disabled-by-default-devtools.timeline.stack", "disabled-by-default-devtools.timeline.invalidationTracking"],
       });
     }
     await act();
     await page.waitForFunction(() => globalThis.__speed.seen !== null, null, { polling: 50 });
     await settle(page);
-    if (args.trace) await browser.stopTracing();`,
+    if (args.trace) await browser.stopTracing();
+    if (args.trace)
+      console.log(part, await page.evaluate(() => {
+        const count = (root) => root.querySelectorAll("*").length;
+        const most = [];
+        const walk = (element, deep) => {
+          const n = count(element);
+          if (n < 300 || deep > 60) return;
+          const id = element.dataset?.testid;
+          if (id) most.push(id.slice(0, 60) + "=" + n + (element.getBoundingClientRect().width ? "" : " hidden"));
+          for (const child of element.children) walk(child, deep + 1);
+        };
+        walk(document.body, 0);
+        return "all " + count(document) + " " + most.join(", ");
+      }));`,
 );
 replace(
   `const measureScroll = async (device) => {`,
@@ -77,7 +91,10 @@ async function measureFloor(device, chat) {
     ["floor-line", '<span data-testid="assistant-message">One line of text.</span>'],
     ["floor-chat", parts.html],
   ]) {
-    await page.goto(\`\${args.url}/favicon.ico\`);
+    await page.route("**/lab-floor", (route) =>
+      route.fulfill({ contentType: "text/html", body: "<!doctype html><title>floor</title>" }),
+    );
+    await page.goto(\`\${args.url}/lab-floor\`);
     await page.evaluate(
       ({ part, html, parts }) => {
         document.documentElement.replaceChildren(document.createElement("head"), document.createElement("body"));
