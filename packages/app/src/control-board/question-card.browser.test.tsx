@@ -215,6 +215,20 @@ it("rule: Set always does something: it finishes his words, or shows him where t
   );
 });
 
+/** How high the words are in the box's font and width when nothing cuts them. */
+function heightOnPaper(box: HTMLElement, words: string): number {
+  const { font, lineHeight, letterSpacing, paddingLeft, paddingRight } = getComputedStyle(box);
+  const paper = document.createElement("div");
+  const width = box.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight);
+  Object.assign(paper.style, { font, lineHeight, letterSpacing, width: `${width}px` });
+  Object.assign(paper.style, { whiteSpace: "pre-wrap", overflowWrap: "break-word" });
+  paper.textContent = words;
+  document.body.append(paper);
+  const height = paper.clientHeight;
+  paper.remove();
+  return height;
+}
+
 it("rule: the box grows with his words, so up to four lines of them show whole", () => {
   const lines = oneof(
     constantFrom(
@@ -237,7 +251,7 @@ it("rule: the box grows with his words, so up to four lines of them show whole",
         const box = find("board-question-Q1-text");
         if (!box) throw new Error("No box");
         const line = Number.parseFloat(getComputedStyle(box).lineHeight);
-        const whole = box.scrollHeight;
+        const whole = heightOnPaper(box, parts.join(between));
         expect(box.clientHeight).toBeGreaterThanOrEqual(Math.min(whole, line * 4) - 1);
       },
     ),
@@ -253,6 +267,15 @@ describe("BoardQuestionCard", () => {
 
     act(() => find("board-question-Q1-change")?.click());
     expect(find("board-question-Q1-answered")).toBeNull();
+  });
+
+  it("shows an answer of three lines whole in its box", () => {
+    leaveHalfTyped("Two columns.\nThe list on the left.\nThe chat on the right.");
+    mountCard();
+    const box = find("board-question-Q1-text");
+    if (!box) throw new Error("No box");
+    expect(box.clientHeight).toBeGreaterThanOrEqual(box.scrollHeight - 1);
+    expect(box.clientHeight).toBeGreaterThan(60);
   });
 
   it("puts the cursor in the empty box when he presses Set", () => {
