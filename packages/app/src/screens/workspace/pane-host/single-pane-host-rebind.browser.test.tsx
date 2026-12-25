@@ -3,6 +3,7 @@ import { PortalHost, PortalProvider } from "@gorhom/portal";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import type { AgentPermissionRequest } from "@getpaseo/protocol/agent-types";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { MutableDaemonConfigSchema } from "@getpaseo/protocol/messages";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,9 +11,11 @@ import {
   array,
   assert as assertProperty,
   asyncProperty,
+  boolean,
   constantFrom,
   nat,
   option,
+  record,
 } from "fast-check";
 import React, { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -497,7 +500,12 @@ function daemonWithProfile(): Partial<DaemonClient> {
 
 async function connect(
   answers?: Partial<DaemonClient>,
-  features?: Partial<Record<"agentProfiles" | "agentConfigApply" | "agentMessageQueue", boolean>>,
+  features?: Partial<
+    Record<
+      "agentProfiles" | "agentConfigApply" | "agentMessageQueue" | "inlineAttachmentRefs",
+      boolean
+    >
+  >,
 ) {
   const client = createConnectedHostClient({
     serverId: SERVER_ID,
@@ -1184,6 +1192,78 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
       );
       const all = typing ? `${message}\n\n${typing}` : message;
       expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
+    }),
+    { numRuns: 25 },
+  );
+});
+
+test("rule: a file that finishes uploading while he reads another chat is in the chat it was for", async () => {
+  let upload = createDeferred<Awaited<ReturnType<DaemonClient["uploadFile"]>>>();
+  await connect({ uploadFile: () => upload.promise }, { inlineAttachmentRefs: true });
+  let runs = 0;
+  await assertProperty(
+    asyncProperty(option(typedWords, { nil: "" }), async (words) => {
+      runs += 1;
+      upload = createDeferred();
+      const chat = testWorkspace(`upload${runs}-${A.agentId}`);
+      seedAgent(chat);
+      await switchTo(chat);
+      if (words) await act(async () => agentComposer(SERVER_ID, chat.agentId).setPrompt(words));
+      pasteFile(new File(["notes"], "notes.txt", { type: "text/plain" }));
+      await expect.poll(() => onScreen("composer-pending-file-attachment")).toBe(true);
+      await switchTo(B);
+      await act(async () =>
+        upload.resolve({
+          requestId: "upload-1",
+          error: null,
+          file: {
+            type: "uploaded_file",
+            id: `file-${runs}`,
+            fileName: "notes.txt",
+            mimeType: "text/plain",
+            size: 5,
+            path: "/uploads/notes.txt",
+          },
+        }),
+      );
+      expect(composerText()).toBe("");
+      await switchTo(chat);
+      await expect.poll(() => onScreen("composer-file-attachment-pill")).toBe(true);
+      const saved = useDraftStore
+        .getState()
+        .getDraftInput(buildDraftStoreKey({ serverId: SERVER_ID, agentId: chat.agentId }));
+      expect(saved?.text).toBe([words, "[File #1]"].filter(Boolean).join("\n\n"));
+      expect(composerText()).toContain("File #1");
+    }),
+    { numRuns: 15 },
+  );
+});
+
+const waitingRequests = array(
+  record({
+    isHis: boolean(),
+    kind: constantFrom<AgentPermissionRequest["kind"]>("tool", "plan", "mode", "question"),
+  }),
+  { maxLength: 3 },
+);
+
+test("rule: before a message turns down a waiting request, the message box says so", async () => {
+  await connect();
+  await switchTo(A);
+  await assertProperty(
+    asyncProperty(waitingRequests, option(typedWords, { nil: "" }), async (requests, words) => {
+      const waiting = requests.map(({ isHis, kind }, index) => ({
+        key: `request-${index}`,
+        agentId: isHis ? A.agentId : B.agentId,
+        request: { id: `request-${index}`, provider: "claude", name: "Bash", kind },
+      }));
+      const byKey = new Map(waiting.map((entry) => [entry.key, entry]));
+      await act(async () => useSessionStore.getState().setPendingPermissions(SERVER_ID, byKey));
+      await setComposerText(words);
+      const isTurnedDown = requests.some(({ isHis, kind }) => isHis && kind !== "question");
+      await expect
+        .poll(() => onScreen("composer-permission-note"))
+        .toBe(isTurnedDown && words !== "");
     }),
     { numRuns: 25 },
   );

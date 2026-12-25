@@ -1055,9 +1055,9 @@ test.describe("Composer queue", () => {
           { width: 390, height: 500 },
         ]) {
           await page.setViewportSize(viewport);
-          await expect(queuedRow(page, initial)).toBeVisible();
           await expectComposerOnScreen(page);
           await showAllQueuedRows(page);
+          await expect(queuedRow(page, initial)).toBeVisible();
 
           await scrollQueueFrom(page, initial, 5000);
           await expect(queuedRow(page, last)).toBeInViewport({ ratio: 0.99 });

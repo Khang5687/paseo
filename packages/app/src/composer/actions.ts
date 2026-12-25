@@ -560,6 +560,8 @@ function buildOptimisticQueueItem(input: {
  *
  * `activeTurnBehavior` is what the host does with the message once nothing keeps it waiting. It
  * matters while the agent compacts: a steer still steers the answer the compaction interrupted.
+ *
+ * Returns the message's id, or null when there was nothing to send.
  */
 export async function enqueueComposerAgentMessage(
   input: Omit<
@@ -569,12 +571,12 @@ export async function enqueueComposerAgentMessage(
     activeTurnBehavior?: DispatchComposerAgentMessageInput["activeTurnBehavior"];
     onProviderSwitchQueued?: () => void;
   },
-): Promise<void> {
+): Promise<string | null> {
   const activeTurnBehavior: AgentActiveTurnBehavior = input.activeTurnBehavior ?? "queue";
   const trimmed = input.text.trim();
   const text = agentMessageText(trimmed, input.spoken);
   const shownText = text || appendTodoRunResults("", input.runResults ?? []);
-  if (!shownText && input.attachments.length === 0) return;
+  if (!shownText && input.attachments.length === 0) return null;
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
@@ -602,7 +604,7 @@ export async function enqueueComposerAgentMessage(
     if (outboxEntry && input.outbox) {
       await input.outbox.send(outboxEntry);
       optimistic?.commit();
-      return;
+      return messageId;
     }
     const queued = {
       messageId,
@@ -618,7 +620,7 @@ export async function enqueueComposerAgentMessage(
       });
       optimistic?.commit();
       input.onProviderSwitchQueued?.();
-      return;
+      return messageId;
     }
     await sendAndConfirm({
       agentId: input.agentId,
@@ -631,6 +633,7 @@ export async function enqueueComposerAgentMessage(
       send: (client) => client.sendAgentMessage(input.agentId, text, queued),
     });
     optimistic?.commit();
+    return messageId;
   } catch (error) {
     optimistic?.rollback();
     throw error;

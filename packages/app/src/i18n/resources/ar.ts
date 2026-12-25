@@ -398,6 +398,7 @@ export const ar: TranslationResources = {
     sendingPhotos_two: "جارٍ إرسال الصورة {{current}} من {{count}}…",
     sendingPhotos_few: "جارٍ إرسال الصورة {{current}} من {{count}}…",
     sendingPhotos_many: "جارٍ إرسال الصورة {{current}} من {{count}}…",
+    messageDeclinesRequest: "إرسال رسالة يرفض الطلب أعلاه.",
     sendInBackground: {
       notice_one: "جارٍ إرسال {{count}} صورة إلى {{chat}}",
       notice_other: "جارٍ إرسال {{count}} صور إلى {{chat}}",
@@ -2079,6 +2080,11 @@ export const ar: TranslationResources = {
       noProject: "بلا مشروع",
     },
     titlePlaceholder: "العنوان (اختياري)",
+    createNotice: {
+      waitsForHost: "لا يوجد اتصال بـ {{host}}. تبدأ المحادثة عند عودته.",
+      providerGone: "{{provider}} غير متاح على {{host}}. اختر نموذجا آخر.",
+      modelGone: "لم يعد {{model}} متاحا. تستخدم هذه المحادثة {{used}}.",
+    },
     errors: {
       hostDisconnected: "Host غير متصل",
       createWorktreeFailed: "فشل في إنشاء شجرة العمل",
