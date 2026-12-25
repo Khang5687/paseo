@@ -9,6 +9,11 @@
 //                                                                spare afterwards
 //   node scripts/fork-worktree.mjs remove <slug>                 refuses with work left in it
 //   node scripts/fork-worktree.mjs spare                         make or refresh the spares
+//                                                                --lockfile: only those a new
+//                                                                worktree would have to install
+//   node scripts/fork-worktree.mjs install                       does that whenever a base moves
+//                                                                (a user systemd unit)
+//   node scripts/fork-worktree.mjs uninstall                     removes the unit
 //   node scripts/fork-worktree.mjs fill [--store]                `add` and `spare` call it: install
 //                                                                and build this checkout in the
 //                                                                `heavy` line; --store keeps the
@@ -82,6 +87,7 @@ const SPARES = [
 ];
 // Marks a spare whose install and build outputs are complete.
 const SPARE_READY = ".dev/spare-ready";
+const UNIT = path.join(os.homedir(), ".config/systemd/user/paseo-fork-spares");
 
 const log = (message) => process.stderr.write(`[fork-worktree] ${message}\n`);
 
@@ -363,14 +369,19 @@ function add(root, { slug, branch, base = "upstream/main", refill }) {
   if (refill) runLater(import.meta.filename, ["spare"], main);
 }
 
-/** Makes the spares that are missing and brings the others up to their base. */
-function makeSpares(root) {
+/**
+ * Makes the spares that are missing and brings the others up to their base. With `lockfile` only
+ * those that lack its install: `add` gets everything else ready in no time or in the background.
+ */
+function makeSpares(root, { lockfile }) {
   const spares = sparesOf(checkouts(root)[0]);
   mkdirSync(STORE, { recursive: true });
   const release = acquireLock(path.join(STORE, "spares.lock"), log);
-  const isOld = ({ base, dir }) =>
-    !existsSync(path.join(dir, SPARE_READY)) ||
-    git(dir, "rev-parse", "HEAD") !== git(root, "rev-parse", base);
+  const isBehind = ({ base, dir }) =>
+    lockfile
+      ? git(dir, "diff", "--name-only", "HEAD", base, "--", ...INSTALL_INPUTS) !== ""
+      : git(dir, "rev-parse", "HEAD") !== git(root, "rev-parse", base);
+  const isOld = (spare) => !existsSync(path.join(spare.dir, SPARE_READY)) || isBehind(spare);
   // The first check in a worktree could not use what other versions of the scripts saved.
   const scripts = typecheckScripts(import.meta.dirname);
   for (const { dir } of spares) {
@@ -402,6 +413,56 @@ function refresh(root, { base, dir }) {
   git(dir, "status", "--porcelain");
   writeFileSync(path.join(dir, SPARE_READY), "");
   process.stderr.write(`${timer.table()}\n`);
+}
+
+const systemctl = (...args) => run("systemctl", ["--user", ...args]);
+
+function installUnit(root) {
+  const main = checkouts(root)[0];
+  const header = `# Written by scripts/fork-worktree.mjs ("uninstall" removes it).`;
+  const refs = [...new Set(SPARES.map(({ base }) => base))];
+  mkdirSync(path.dirname(UNIT), { recursive: true });
+  // No time limit: an install can wait in the `heavy` line for long.
+  writeFileSync(
+    `${UNIT}.service`,
+    `${header}
+[Unit]
+Description=Paseo fork: install a new lockfile in the spare worktrees
+
+[Service]
+Type=oneshot
+TimeoutStartSec=infinity
+Nice=19
+Environment=SHELL=/bin/bash
+WorkingDirectory=${main}
+ExecStart=/bin/bash -lc 'exec mise exec -- node scripts/fork-worktree.mjs spare --lockfile'
+StandardOutput=append:%h/.paseo-fork-build/spares.log
+StandardError=append:%h/.paseo-fork-build/spares.log
+`,
+  );
+  writeFileSync(
+    `${UNIT}.path`,
+    `${header}
+[Unit]
+Description=Paseo fork: a base of the spare worktrees moved
+
+[Path]
+${refs.map((ref) => `PathChanged=${path.join(main, ".git/refs/remotes", ref)}`).join("\n")}
+
+[Install]
+WantedBy=default.target
+`,
+  );
+  systemctl("daemon-reload");
+  systemctl("enable", "--now", `${path.basename(UNIT)}.path`);
+  log(`installed for ${main}; log: ~/.paseo-fork-build/spares.log`);
+}
+
+function uninstallUnit() {
+  systemctl("disable", "--now", `${path.basename(UNIT)}.path`);
+  for (const kind of ["service", "path"]) rmSync(`${UNIT}.${kind}`, { force: true });
+  systemctl("daemon-reload");
+  log("removed");
 }
 
 const storeEntries = (keys) => ({
@@ -574,6 +635,7 @@ if (isMainModule(import.meta.url)) {
     options: {
       "no-refill": { type: "boolean", default: false },
       store: { type: "boolean", default: false },
+      lockfile: { type: "boolean", default: false },
     },
   });
   const [action, slug, branch, base] = positionals;
@@ -582,11 +644,14 @@ if (isMainModule(import.meta.url)) {
     if (action === "add" && slug && branch) {
       add(root, { slug, branch, base, refill: !values["no-refill"] });
     } else if (action === "remove" && slug) remove(root, slug);
-    else if (action === "spare") makeSpares(root);
+    else if (action === "spare") makeSpares(root, values);
+    else if (action === "install") installUnit(root);
+    else if (action === "uninstall") uninstallUnit();
     else if (action === "fill") installAndBuild(root, values);
     else {
       throw new Error(
-        "Usage: fork-worktree.mjs add <slug> <branch> [<base>] | remove <slug> | spare",
+        "Usage: fork-worktree.mjs add <slug> <branch> [<base>] | remove <slug> | " +
+          "spare [--lockfile] | install | uninstall",
       );
     }
   } catch (error) {
