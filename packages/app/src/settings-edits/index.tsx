@@ -3,10 +3,12 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type ReactNode,
 } from "react";
+import { useToast } from "@/contexts/toast-context";
 import { i18n } from "@/i18n/i18next";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import { createSettingsEdits, type SettingsEdit } from "./model";
@@ -50,11 +52,29 @@ export function useSettingsEdit<Value>(key: string, saved: Value) {
   const [value, setValue] = useState(edit.read);
   const hasChanges = useSyncExternalStore(edit.subscribeDirty, edit.isDirty, edit.isDirty);
   const register = useContext(LeaveGuardContext);
+  const toast = useToast();
 
   useEffect(() => {
     register(edit);
     return () => register(null);
   }, [edit, register]);
+
+  const isOpen = useRef(true);
+  useEffect(() => {
+    isOpen.current = true;
+    return () => {
+      isOpen.current = false;
+    };
+  }, []);
+
+  /** An open editor shows the reason itself. Once he has left it, `message` reaches him here. */
+  const saveFailed = useCallback(
+    (message: string) => {
+      edit.saveFailed();
+      if (!isOpen.current) toast.error(message);
+    },
+    [edit, toast],
+  );
 
   const change = useCallback(
     (next: Value) => {
@@ -76,7 +96,7 @@ export function useSettingsEdit<Value>(key: string, saved: Value) {
     read: edit.read,
     change,
     saveStarted: edit.saveStarted,
-    saveFailed: edit.saveFailed,
+    saveFailed,
     settle: edit.settle,
     confirmDiscard,
   };

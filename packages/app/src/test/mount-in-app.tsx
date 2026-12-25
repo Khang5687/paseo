@@ -1,4 +1,4 @@
-import React, { act, useEffect, type ReactNode } from "react";
+import React, { act, useEffect, useState, type ReactNode } from "react";
 import { BottomSheetModalProvider } from "@gorhom/bottom-sheet";
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -60,6 +60,15 @@ function SheetProviders({ children }: { children: ReactNode }) {
 }
 
 let shown = false;
+let close = () => {};
+
+function Page({ children }: { children: ReactNode }) {
+  const [isOpen, setIsOpen] = useState(true);
+  useEffect(() => {
+    close = () => setIsOpen(false);
+  }, []);
+  return isOpen ? children : null;
+}
 
 function Shown() {
   useEffect(() => {
@@ -76,7 +85,7 @@ function Appearance({ children }: { children: ReactNode }) {
   return (
     <AppearanceProvider>
       <Shown />
-      {children}
+      <Page>{children}</Page>
     </AppearanceProvider>
   );
 }
@@ -119,6 +128,11 @@ export async function mountInApp(
     if (!shown) throw new Error("The page is not shown yet");
   });
   return queryClient;
+}
+
+/** He leaves the page; the app stays, with its notices. */
+export function closePage(): void {
+  act(() => close());
 }
 
 export function unmountFromApp(): void {

@@ -13,7 +13,7 @@ import { AppendSystemPromptRow } from "@/screens/settings/host-page";
 import { MetadataGenerationPage } from "@/screens/settings/metadata-generation-page";
 import { RestartRecoveryRow } from "@/screens/settings/restart-recovery-card";
 import { dropSettingsEdit } from "@/settings-edits";
-import { find, mountInApp, press, typeInto, unmountFromApp } from "@/test/mount-in-app";
+import { closePage, find, mountInApp, press, typeInto, unmountFromApp } from "@/test/mount-in-app";
 import { loseHostClient, seedHosts } from "@/test/seed-hosts";
 
 const HOST = "srv-text-rows";
@@ -151,4 +151,18 @@ it("says the computer is not connected when the system prompt could not be saved
   await press(`${row.sheet}-save`);
   await expect.poll(() => readError(row)).toBe("Host is not connected");
   expect(readBox(row)).toBe("Answer in short words");
+});
+
+it("tells him the system prompt was not saved when he has left the page", async () => {
+  await page.viewport(1100, 800);
+  const row = ROWS["system prompt"];
+  const answer = Promise.withResolvers<never>();
+  connect(() => answer.promise);
+  await mountInApp(row.row);
+  await open(row);
+  await typeInto(box(row), "Answer in short words");
+  await press(`${row.sheet}-save`);
+  closePage();
+  await act(async () => answer.reject(new Error("Not allowed")));
+  await expect.poll(() => document.body.innerText).toContain("Append system prompt: Not allowed");
 });
