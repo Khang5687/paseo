@@ -47,6 +47,19 @@ state.
 This split is deliberate. The host layout must mount first so native local
 dynamic params exist before any nested workspace leaf is selected.
 
+## Dead links
+
+A link that leads nowhere says so on its own page (`src/navigation/dead-link-view.tsx`), with a
+Back button. It never opens New chat instead: you would type into the wrong chat. Four cases use it: a host this device does not have (the host layout, `unknownHost` in
+`host-runtime-bootstrap.ts`), a chat that is not on its host (`agent/[agentId].tsx`), a workspace id
+that does not decode (`readWorkspaceLink`), and any other address (`app/+not-found.tsx`).
+
+Removing a host while its page shows is not a dead link. The host layout remembers the host it
+showed and goes to `/new`.
+
+A `/new` link with a folder or project this host does not know leaves Project empty
+(`resolveRouteProject`). Filling in another project would start the chat in the wrong place.
+
 ## Error Recovery
 
 The root error boundary lives above `ExpoRoot` in `src/root-app.tsx`. Reload
@@ -109,6 +122,10 @@ a directory listing's page at `plugins/directory/[owner]/[slug]` names no host. 
 `settings/hosts/[serverId]/plugins/...` and `plugin-directory/...` routes stay as redirects, because
 saved links and deep links still point at them.
 
+A project picked in the New workspace form goes into `/new`'s address the same way, as `picked`
+(`screens/new-workspace/picked-project.ts`), so a reload or a layout change shows the same project
+and words. `picked` is not part of the screen's key: the form stays mounted when it changes.
+
 Settings detail routes are separate siblings on purpose. Keep
 `settings/[section]`, the host routes, the projects index, and project detail as
 distinct route names. `router.dismissTo()` ultimately matches stack entries by
@@ -131,9 +148,14 @@ constraints.
 
 When a workspace target cannot open yet, `navigateToWorkspace()` records a
 pending open in the layout model under that host and workspace key. The owning
-workspace screen consumes it once after hydration. Archived-workspace recovery
-reads the same pending target, so startup redirects cannot discard it and a
-retained screen cannot consume another workspace's request.
+workspace screen opens it once, as soon as the workspace exists and the layout is
+hydrated. A workspace restored from the replica cache counts: its tabs are
+already clickable, and waiting for the host's list would let the pending open
+override a tab the user picked in the meantime. The record stays until the host
+confirms the workspace, because archived-workspace recovery reads the same
+target when the cached workspace turns out to be archived. Startup redirects
+cannot discard it, and a retained screen cannot consume another workspace's
+request.
 
 Legacy `?open=` links seed this model state at the matched route boundary and
 then lose the query parameter. Internal navigation does not use the query as a

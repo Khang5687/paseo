@@ -1,5 +1,6 @@
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
+import { useIsFirstScreenDone } from "@/native-splash/first-screen-done";
 import {
   WindowLayoutActionsHost,
   WindowLayoutSurface,
@@ -539,6 +540,10 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
 
   const desktopSidebarVisible = layout.leading.placement === "dock";
   const sidebarPresentation: LeftSidebarPresentation = layout.leading.placement;
+  const isFirstScreenDone = useIsFirstScreenDone();
+  const isSidebarBuilt = useLatchedBoolean(
+    hasMountedSidebar && (desktopSidebarVisible || isFirstScreenDone),
+  );
   const sidebarCorners = layout.chromeCorners.leading;
   const outerCorners =
     !isCompactLayout && sidebarCorners === "top-left" ? ("top-right" as const) : ("both" as const);
@@ -549,7 +554,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const sidebarToggleOwner = layout.chromeCorners.sidebarToggleOwner;
   const sidebarChrome = (
     <SidebarChrome
-      mounted={hasMountedSidebar}
+      mounted={isSidebarBuilt}
       presentation={sidebarPresentation}
       keyboardShortcutsEnabled={keyboardShortcutsEnabled}
     />

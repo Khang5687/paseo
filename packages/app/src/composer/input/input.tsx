@@ -97,6 +97,7 @@ import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { ComposerInputPresentation } from "./presentation";
 import { ComposerResizeGrip } from "./resize-grip";
+import type { SendTapHandlers } from "./use-send-tap-guard";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { convertLinkedPasteToMarkdown } from "@/composer/pasted-text";
 import {
@@ -248,6 +249,8 @@ export interface MessageInputProps {
   onQueue?: (payload: MessagePayload) => void;
   /** Optional handler used when submit button is in loading state. */
   onSubmitLoadingPress?: () => void;
+  /** Told when the Send button sends, so what takes its place can ignore the rest of that press. */
+  sendTapGuard?: Pick<SendTapHandlers, "sent" | "sentByLongPress">;
   /** Intercept key press events before default handling. Return true to prevent default. */
   onKeyPress?: (event: ComposerKeyPressEvent) => boolean;
   /** Reports selection updates from user input and programmatic replacements. */
@@ -280,6 +283,8 @@ export interface MessageInputRef {
   /** Clamped to the text the input holds. */
   setSelection: (selection: PromptSelection) => void;
   runKeyboardAction: (action: MessageInputKeyboardActionKind) => boolean;
+  /** Does what the Send button does, when it could be pressed. */
+  submit: () => void;
   /** Marks the draft as spoken, as if its text came from the message box mic. */
   markSpoken: () => void;
 }
@@ -1247,6 +1252,7 @@ interface ResolvedMessageInputProps {
   sendShortcut: SendShortcut;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   onSubmitLoadingPress: (() => void) | undefined;
+  sendTapGuard: MessageInputProps["sendTapGuard"];
   onKeyPressCallback: ((event: ComposerKeyPressEvent) => boolean) | undefined;
   onSelectionChangeCallback: ((selection: { start: number; end: number }) => void) | undefined;
   onFocusChange: ((focused: boolean) => void) | undefined;
@@ -1300,6 +1306,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     sendShortcut: props.sendShortcut,
     onQueue: props.onQueue,
     onSubmitLoadingPress: props.onSubmitLoadingPress,
+    sendTapGuard: props.sendTapGuard,
     onKeyPressCallback: props.onKeyPress,
     onSelectionChangeCallback: props.onSelectionChange,
     onFocusChange: props.onFocusChange,
@@ -1387,6 +1394,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       sendShortcut,
       onQueue,
       onSubmitLoadingPress,
+      sendTapGuard,
       onKeyPressCallback,
       onSelectionChangeCallback,
       onFocusChange,
@@ -1619,6 +1627,9 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         const clamped = resolveRetainedSelection(selection, text.length);
         selectionRef.current = clamped;
         textInputRef.current?.setSelection(clamped);
+      },
+      submit: () => {
+        if (!isSendButtonDisabled) handleDefaultSendAction();
       },
       markSpoken: () => {
         spokenDrafts.add(voiceTargetKey);
@@ -2032,8 +2043,15 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       if (alternateSendAction && supportsTouchHaptics) {
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
       }
+      sendTapGuard?.sentByLongPress();
       handleAlternateSendAction();
-    }, [alternateSendAction, handleAlternateSendAction]);
+    }, [alternateSendAction, handleAlternateSendAction, sendTapGuard]);
+
+    // The button only. Enter leaves no finger over the button that takes the place of Send.
+    const handleSendPress = useCallback(() => {
+      sendTapGuard?.sent();
+      handleDefaultSendAction();
+    }, [handleDefaultSendAction, sendTapGuard]);
 
     const handlePaste = useComposerPaste({
       isConnected,
@@ -2322,7 +2340,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           shouldShow
           canPressLoadingButton={canPressLoadingButton}
           onSubmitLoadingPress={onSubmitLoadingPress}
-          onDefaultSendAction={handleDefaultSendAction}
+          onDefaultSendAction={handleSendPress}
           onLongPressSend={handleLongPressSend}
           isSendButtonDisabled={isPresentedSendDisabled}
           submitAccessibilityLabel={submitAccessibilityLabel}
@@ -2343,7 +2361,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         voiceModeContent,
         canPressLoadingButton,
         onSubmitLoadingPress,
-        handleDefaultSendAction,
+        handleSendPress,
         handleLongPressSend,
         isPresentedSendDisabled,
         submitAccessibilityLabel,

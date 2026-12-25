@@ -417,7 +417,7 @@ function MutedRow({ children }: { children: string }) {
   );
 }
 
-function DiscoveredModelRow({
+export function DiscoveredModelRow({
   model,
   first,
   toggles,
@@ -524,7 +524,7 @@ function ModelRowText({ model, dimmed }: { model: AgentModelDefinition; dimmed?:
   );
 }
 
-function CustomModelRow({
+export function CustomModelRow({
   model,
   first,
   deleting,

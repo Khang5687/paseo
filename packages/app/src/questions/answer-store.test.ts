@@ -104,7 +104,9 @@ describe("question answers on this device", () => {
     const again = { ...question("Q5"), pick: "keep the backups" };
     startWith([first]);
     saveQuestionAnswer({ serverId, agentId, questionId: "Q5", answer: { pick: true, text: "" } });
-    expect(buildAnswerMessage([first], onCard)?.text).toBe("Q5 (Q5) yes: delete the backups");
+    expect(buildAnswerMessage([first], onCard)?.text).toBe(
+      'Q5 (Q5) yes: the agent\'s pick "delete the backups"',
+    );
 
     ask([again]);
     expect(buildAnswerMessage([again], onCard)).toBeNull();

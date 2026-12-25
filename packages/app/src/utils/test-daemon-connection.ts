@@ -188,6 +188,7 @@ export function getConnectionAuthFailureReason(error: unknown): DaemonAuthFailur
 interface ClientConfigOptions {
   capabilities?: DaemonClientConfig["capabilities"];
   trace?: DaemonClientConfig["trace"];
+  holdDataUntil?: DaemonClientConfig["holdDataUntil"];
   createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
   password?: string;
   invite?: string;
@@ -228,6 +229,7 @@ function buildBaseClientConfig(input: BaseClientConfigInput): Omit<DaemonClientC
     ...(options.acceptServerId ? { acceptServerId: options.acceptServerId } : {}),
     ...(options.capabilities ? { capabilities: options.capabilities } : {}),
     ...(options.trace ? { trace: options.trace } : {}),
+    ...(options.holdDataUntil ? { holdDataUntil: options.holdDataUntil } : {}),
     createPluginClientBundleStore: options.createPluginClientBundleStore,
     ...(usesDesktopBridge && desktopTransportFactory
       ? { transportFactory: desktopTransportFactory }
@@ -413,6 +415,7 @@ interface ProbeOptions {
   acceptServerId?: DaemonClientConfig["acceptServerId"];
   capabilities?: DaemonClientConfig["capabilities"];
   trace?: DaemonClientConfig["trace"];
+  holdDataUntil?: DaemonClientConfig["holdDataUntil"];
   createPluginClientBundleStore?: DaemonClientConfig["createPluginClientBundleStore"];
   /** Ends the sign-in, unless the host has admitted it. See `probeClient`. */
   signal?: AbortSignal;

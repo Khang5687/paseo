@@ -13,6 +13,7 @@ import {
   setNotificationPluginMuted,
   type NotificationEventKey,
 } from "@/components/settings/notifications-model";
+import { AlertsBlockedNotice } from "@/components/settings/alerts-blocked-notice";
 import { Alert } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
 import { DesktopNotificationsSection } from "@/desktop/components/desktop-notifications-section";
@@ -254,6 +255,7 @@ export function NotificationsSection() {
             </View>
           ) : null}
         </SettingsCard>
+        {preferences.enabled ? <AlertsBlockedNotice /> : null}
         {showLegacyHostHint ? (
           <Alert
             size="sm"

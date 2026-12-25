@@ -120,7 +120,7 @@ describe("sidebar entity snapshots", () => {
     expect(before.indicator).toBe("done");
     expect(after.status).toBe("done");
     expect(after.indicator).toBe("needs_input");
-    expect(after.indicatorLabel).toBe("Needs input");
+    expect(after.indicatorLabel).toBe("Needs you");
     expect(after.ref).toBe(before.ref);
     expect(
       createPluginWorkspaceSnapshot(idle, "host-1", { workspaceAgentActivity: activity }),

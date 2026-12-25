@@ -18,6 +18,7 @@ import PencilLine from "lucide-react-native/icons/pencil-line";
 import { archivedMarkStyles, archivedRowRecedes } from "@/components/archived-mark";
 import { bySizing } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { OpenRowAnchor } from "@/components/sidebar/open-row-anchor";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
@@ -336,6 +337,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
 
   return (
     <View style={styles.workspaceRowContent}>
+      <OpenRowAnchor workspaceKey={workspace.workspaceKey} />
       <View style={styles.workspaceRowMain}>
         <View style={leadingStyle}>
           <WorkspaceRowLeadingVisual

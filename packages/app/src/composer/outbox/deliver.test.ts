@@ -1,3 +1,4 @@
+import { assert as assertProperty, asyncProperty, integer, nat, uniqueArray } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
@@ -113,6 +114,30 @@ function ports(host: FakeHost, saved: OutboxEntry[] = []): OutboxDeliveryPorts {
     offlineMessage: "offline",
   };
 }
+
+const drops = (max: number) => uniqueArray(integer({ min: 1, max }), { maxLength: 4 });
+
+it("rule: photos he sends reach the agent once and all together, however often the connection drops", async () => {
+  await assertProperty(
+    asyncProperty(nat(5), drops(8), drops(4), drops(4), async (extra, uploads, answers, sends) => {
+      const photoCount = extra + 1;
+      const host = new FakeHost();
+      host.dropOnUpload = new Set(uploads);
+      host.loseAnswerOnSend = new Set(answers);
+      host.dropBeforeSend = new Set(sends);
+
+      const outcome = await deliverOutboxEntry(entry(photoCount), ports(host)).catch(
+        () => "not sent",
+      );
+
+      expect(outcome).toBe("delivered");
+      expect(host.history).toEqual(["msg-1"]);
+      const names = Array.from({ length: photoCount }, (_, index) => `p${index + 1}.jpg`);
+      expect(host.uploaded).toEqual(names);
+      expect(host.sends.at(-1)!.attachments).toHaveLength(photoCount);
+    }),
+  );
+});
 
 describe("deliverOutboxEntry", () => {
   it("picks up a send cut off mid-upload without uploading the done photos again", async () => {

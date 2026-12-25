@@ -4,6 +4,7 @@ import React, { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { takeChatFindRequest } from "@/agent-stream/chat-find/request";
 import { ToastProvider } from "@/contexts/toast-context";
 import { createCoreRegistries } from "@/core-actions";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -16,10 +17,12 @@ import { WindowLayoutContext } from "@/window-layout/context";
 import { WorkspaceProvider, WorkspaceScreenModelProvider } from "@/workspace/context";
 import { workspaceRef, type WorkspaceRef } from "@/workspace/ref";
 import { createTestWorkspaceScreenModel } from "@/workspace/screen-model/testing";
+import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import type { WorkspaceHeaderFields } from "./header-fields";
 import { WorkspaceCompactHeader } from ".";
 
 void i18n;
+vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: () => "" }));
 vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
 const WORKSPACE = workspaceRef("srv-header", "ws-header");
@@ -41,6 +44,12 @@ const PANE_TABS: WorkspaceCompactHeaderTabs = {
   tabs: [{ key: "draft-1", tabId: "draft-1", kind: "draft", target: draftTarget() }],
   activeTabKey: "draft-1",
   actions: { closeAbove: noop, closeBelow: noop, closeOthers: noop },
+};
+const CHAT_TAB: WorkspaceTabDescriptor = {
+  key: "agent-1",
+  tabId: "agent-1",
+  kind: "agent",
+  target: { kind: "agent", agentId: "agent-1" },
 };
 const NO_TERMINAL_IDS: string[] = [];
 const PHONE = { width: 390, height: 844 };
@@ -121,6 +130,7 @@ function Workspace({ workspace, children }: { workspace: WorkspaceRef; children:
 async function renderHeader({
   isFocused = true,
   headerVariant = "compact" as "compact" | "full",
+  activeTab = null as WorkspaceTabDescriptor | null,
   paneTabs = null as WorkspaceCompactHeaderTabs | null,
   layout = PHONE_WINDOW,
   workspace = WORKSPACE,
@@ -133,7 +143,7 @@ async function renderHeader({
           headerVariant={headerVariant}
           isFocused={isFocused}
           fields={FIELDS}
-          activeTab={null}
+          activeTab={activeTab}
           paneTabs={paneTabs}
           liveTerminalIds={NO_TERMINAL_IDS}
           createTerminalDisabled={false}
@@ -217,4 +227,27 @@ it("keeps its menu button mounted and closed when rebound to another workspace",
   await renderHeader({ paneTabs: PANE_TABS, workspace: NEXT_WORKSPACE });
   await expect.element(menu).toHaveAttribute("aria-expanded", "false");
   expect(menu.element()).toBe(mounted);
+});
+
+it("finds in the open chat from its title on touch layouts, and only there", async () => {
+  await showPanel("showMobileAgent");
+  const find = page.getByRole("button", { name: "Find in this chat" });
+
+  await renderHeader({ activeTab: PANE_TABS.tabs[0] });
+  await expect.element(find).not.toBeInTheDocument();
+
+  await renderHeader({ activeTab: CHAT_TAB });
+  const target = find.element().getBoundingClientRect();
+  expect(target.height).toBeGreaterThanOrEqual(44);
+  expect(target.width).toBeGreaterThanOrEqual(44);
+  const title = page.getByTestId("workspace-header-title").element().getBoundingClientRect();
+  expect(target.left).toBeLessThanOrEqual(title.left);
+  expect(target.right).toBeGreaterThan(title.right);
+  await act(async () => find.click());
+  expect(takeChatFindRequest({ serverId: WORKSPACE.serverId, agentId: "agent-1" })).toBe(true);
+
+  // This test runs with a mouse, so a wide window is a desktop.
+  await page.viewport(WIDE.width, WIDE.height);
+  await renderHeader({ activeTab: CHAT_TAB, layout: WIDE_WINDOW });
+  await expect.element(find).not.toBeInTheDocument();
 });

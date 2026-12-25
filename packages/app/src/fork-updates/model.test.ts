@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  string,
+  stringMatching,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { selectActiveSidebarCallout } from "@/contexts/sidebar-callout-state";
@@ -327,6 +337,83 @@ describe("fork update card", () => {
       }),
     ).toEqual({ kind: "macWaitingCharger", actions: ["whatsNew", "restart"] });
   });
+});
+
+// What git, curl and ssh write when the Mac has no network.
+const noNetwork = constantFrom(
+  "fatal: unable to access 'https://github.com/a/b.git/': Could not resolve host: github.com",
+  "ssh: Could not resolve hostname omen: nodename nor servname provided, or not known",
+  "ssh: connect to host omen port 22: Network is unreachable",
+  "ssh: connect to host 100.64.0.1 port 22: Operation timed out",
+  "curl: (28) Failed to connect to github.com port 443: Connection timed out",
+);
+const logLine = stringMatching(/^[a-z][\w ./:'-]{0,300}[a-z]$/);
+const emptyLines = stringMatching(/^(\n[ \t]{0,3}){1,4}$/);
+
+const machineError = oneof(
+  constantFrom(
+    "ENOENT: no such file or directory, open '/home/k/.paseo-fork-build/x/app.apk'",
+    "java.net.SocketTimeoutException: failed to connect to /100.70.63.86 (port 6767)",
+    "ENOSPC: write failed",
+  ),
+  string({ minLength: 12, maxLength: 60 }),
+);
+
+it("rule: a download that failed says so in the app's own words, never the machine's", () => {
+  assertProperty(
+    property(machineError, integer({ min: 1, max: 900 }), (error, maxFileMb) => {
+      const shown = (result: Parameters<typeof phoneDownloadAfterSave>[0]) => {
+        const card = describeForkUpdateCard({
+          platform: "android",
+          updateAvailable: true,
+          download: phoneDownloadAfterSave(result, "/x/app.apk"),
+          install: { kind: "idle" },
+          prefetch: { kind: "none" },
+        });
+        return card?.kind === "downloadFailed" ? card : null;
+      };
+
+      const failed = shown({ status: "failed", error });
+      expect(["error", "noSpace"]).toContain(failed?.failure.kind);
+      expect(failed?.actions).toContain("retry");
+      expect(Object.values({ ...failed, ...failed?.failure })).not.toContain(error);
+      expect(shown({ status: "tooLarge", maxFileMb })?.failure).toEqual({
+        kind: "tooLarge",
+        maxFileMb,
+      });
+    }),
+  );
+});
+
+it("rule: a failed Mac update says the last thing its log says, and says so when the Mac is offline", () => {
+  assertProperty(
+    property(array(logLine, { maxLength: 3 }), noNetwork, emptyLines, (lines, offline, empty) => {
+      // git and the script itself may still say something after the failure, and a log ends with a
+      // line break or a few.
+      for (const [log, isOffline] of [
+        [[...lines, offline], true],
+        [[offline, ...lines], true],
+        [lines, false],
+      ] as const) {
+        const last = log.at(-1);
+        if (last === undefined) continue;
+        const card = describeForkUpdateCard({
+          platform: "mac",
+          updateAvailable: true,
+          download: { kind: "none" },
+          install: { kind: "failed", message: log.join("\n") + empty },
+          prefetch: { kind: "none" },
+        });
+        const message = card?.kind === "installFailed" ? card.message : "";
+        const { reason, offline: saysOffline } = describeForkUpdateFailure(message);
+        expect(saysOffline).toBe(isOffline);
+        // A short line whole, a long one as far as the card has room.
+        expect(reason?.length).toBeLessThanOrEqual(200);
+        expect(last.startsWith(reason?.replace(/…$/, "") || "nothing")).toBe(true);
+        if (last.length <= 200) expect(reason).toBe(last);
+      }
+    }),
+  );
 });
 
 describe("why an update stopped", () => {

@@ -111,7 +111,7 @@ docker exec -it --user paseo paseo claude
 Agent credentials and config persist in `/home/paseo`, alongside daemon state.
 Provider environment variables such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`,
 `OPENAI_BASE_URL`, or `ANTHROPIC_BASE_URL` can be passed through `docker run -e`
-or `compose.environment`; Paseo passes them to launched agents.
+or `compose.environment`; Paseo passes them to launched agents, except those named in `PASEO_PRIVATE_ENV`.
 
 ## Volumes
 

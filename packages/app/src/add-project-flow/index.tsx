@@ -138,7 +138,12 @@ export function AddProjectFlow({ request, onClose }: AddProjectFlowProps) {
     remembered: rememberedLocation,
     projectPaths: recommendedPaths,
   });
-  const actions = useAddProjectActions({ hostId: state.hostId, setState, onClose });
+  const actions = useAddProjectActions({
+    hostId: state.hostId,
+    formDraftKey: request.draftKey,
+    setState,
+    onClose,
+  });
 
   // An offline host keeps its drafts, but nothing submits until it is back or the user picks
   // another host. Gated here, once, so the footer, Enter and the native Go key all agree.

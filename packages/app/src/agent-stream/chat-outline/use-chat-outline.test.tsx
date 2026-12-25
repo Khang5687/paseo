@@ -3,8 +3,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useNearBottom } from "../near-bottom";
+import { createScrollMoves } from "../scroll-moves";
 import type { StreamViewportHandle } from "../strategy";
+import { createActivePromptPublisher } from "./model";
+import { useAwake } from "./use-awake";
 import { useChatOutline } from "./use-chat-outline";
+import { useOwnMessages, type OwnMessagesInput } from "./use-own-messages";
+import { useWayBack } from "./use-way-back";
 
 const runtime = vi.hoisted(() => ({
   listAgentTimelinePrompts: vi.fn(),
@@ -29,6 +35,201 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
+
+describe("useOwnMessages", () => {
+  it("asks a host that failed again on Retry or when the list opens, not on new rows", async () => {
+    runtime.listAgentTimelinePrompts.mockReset();
+    runtime.listAgentTimelinePrompts.mockRejectedValue(new Error("Host is busy"));
+    const asked = () => runtime.listAgentTimelinePrompts.mock.calls.length;
+    const input = (wanted: OwnMessagesInput["wanted"]): OwnMessagesInput => ({
+      serverId: "server-1",
+      agentId: "agent-failed-index",
+      epoch: "epoch-1",
+      rewindSeq: null,
+      tail: [],
+      getHead: () => [],
+      hasBothEnds: false,
+      wanted,
+    });
+    const { result, rerender } = renderHook((props: OwnMessagesInput) => useOwnMessages(props), {
+      initialProps: input("now"),
+    });
+    await waitFor(() => expect(result.current.status).toBe("failed"));
+    expect(asked()).toBe(1);
+
+    await act(async () => rerender(input("now")));
+    await act(async () => rerender(input("now")));
+    expect(asked()).toBe(1);
+
+    await act(async () => result.current.retry());
+    expect(asked()).toBe(2);
+    expect(result.current.status).toBe("failed");
+
+    await act(async () => rerender(input("no")));
+    await act(async () => rerender(input("now")));
+    expect(asked()).toBe(3);
+  });
+});
+
+describe("useAwake", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    return () => vi.useRealTimers();
+  });
+
+  function openChat() {
+    const moves = createScrollMoves();
+    const { result } = renderHook(() => {
+      const nearBottom = useNearBottom("agent-1");
+      return { ...useAwake({ enabled: true, moves, nearBottom }), nearBottom };
+    });
+    let offset = 10_000;
+    moves.report(offset);
+    const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const scroll = (by: number) =>
+      act(() => {
+        offset += by;
+        moves.report(offset);
+      });
+    const atEnd = (isAtEnd: boolean) => act(() => result.current.nearBottom.set(isAtEnd));
+    return { result, pass, scroll, atEnd };
+  }
+
+  it("shows while the chat moves, also inside one long reply, and leaves after a rest", () => {
+    const { result, pass, scroll, atEnd } = openChat();
+    atEnd(false);
+    pass(2_000);
+    scroll(-10);
+    expect(result.current.phase).toBe("asleep");
+    for (let step = 0; step < 10; step += 1) {
+      scroll(-60);
+      expect(result.current.phase).toBe("awake");
+      pass(1_000);
+    }
+    pass(1_600);
+    expect(result.current.phase).not.toBe("awake");
+    pass(1_000);
+    expect(result.current.phase).toBe("asleep");
+    scroll(-60);
+    expect(result.current.phase).toBe("awake");
+  });
+
+  it("sleeps while a chat opens and at its end", () => {
+    const { result, pass, scroll, atEnd } = openChat();
+    atEnd(false);
+    scroll(-900);
+    expect(result.current.phase).toBe("asleep");
+    pass(2_000);
+    scroll(-900);
+    expect(result.current.phase).toBe("awake");
+    atEnd(true);
+    pass(1_000);
+    scroll(60);
+    pass(1_000);
+    expect(result.current.phase).toBe("asleep");
+  });
+});
+
+describe("useWayBack", () => {
+  /** A chat with a message at every tenth row, read at row 80. */
+  function openChat(rememberPlace?: () => () => boolean) {
+    const calls: string[] = [];
+    const reading = createActivePromptPublisher();
+    reading.publish(80);
+    const all = [10, 20, 80, 90].map((seq) => ({
+      seq,
+      number: null,
+      text: `message ${seq}`,
+      at: 0,
+      fromScript: false,
+    }));
+    const messages = { all, own: all, status: "ready" as const, retry: () => {} };
+    const viewportRef = {
+      current: { rememberPlace } as Partial<StreamViewportHandle> as StreamViewportHandle,
+    };
+    const { result } = renderHook(() => {
+      const nearBottom = useNearBottom("agent-1");
+      const back = useWayBack({
+        messages,
+        reading,
+        nearBottom,
+        viewportRef,
+        onJump: (seq) => calls.push(`jump ${seq}`),
+        onCancelJump: () => calls.push("cancel"),
+      });
+      return { ...back, nearBottom };
+    });
+    const jumpTo = (seq: number) =>
+      act(() => {
+        result.current.remember();
+        result.current.nearBottom.set(false);
+        reading.publish(seq);
+      });
+    act(() => result.current.nearBottom.set(false));
+    return { result, calls, jumpTo };
+  }
+
+  it("goes to the first place after a run of jumps, by the row or by its message", () => {
+    const places: string[] = [];
+    let left = 0;
+    const phone = openChat(() => {
+      left += 1;
+      const place = `place ${left}`;
+      return () => places.push(place) > 0;
+    });
+    phone.jumpTo(20);
+    phone.jumpTo(10);
+    expect(phone.result.current.hasBack).toBe(true);
+    act(() => phone.result.current.goBack());
+    expect(places).toEqual(["place 1"]);
+    expect(phone.result.current.hasBack).toBe(false);
+
+    const web = openChat();
+    web.jumpTo(20);
+    web.jumpTo(10);
+    act(() => web.result.current.goBack());
+    expect(web.calls).toEqual(["cancel", "jump 80"]);
+
+    // The row the reader left is gone.
+    const pruned = openChat(() => () => false);
+    pruned.jumpTo(20);
+    act(() => pruned.result.current.goBack());
+    expect(pruned.calls).toEqual(["cancel", "jump 80"]);
+  });
+
+  it("gives up a jump whose message still loads before it moves the list", () => {
+    const calls: string[] = [];
+    const chat = openChat(() => () => calls.push("moved", ...chat.calls) > 0);
+    chat.jumpTo(10);
+    act(() => chat.result.current.goBack());
+    expect(calls).toEqual(["moved", "cancel"]);
+  });
+
+  it("is not offered from the end, and leaves when the reader stays there", () => {
+    vi.useFakeTimers();
+    try {
+      const chat = openChat();
+      const reachEnd = (isAtEnd: boolean) => act(() => chat.result.current.nearBottom.set(isAtEnd));
+      reachEnd(true);
+      chat.jumpTo(10);
+      expect(chat.result.current.hasBack).toBe(false);
+
+      chat.jumpTo(20);
+      expect(chat.result.current.hasBack).toBe(true);
+      // Rows still getting their height touch the end for a moment.
+      reachEnd(true);
+      act(() => vi.advanceTimersByTime(100));
+      reachEnd(false);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(chat.result.current.hasBack).toBe(true);
+      reachEnd(true);
+      act(() => vi.advanceTimersByTime(5_000));
+      expect(chat.result.current.hasBack).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
 
 describe("useChatOutline", () => {
   beforeEach(() => {
@@ -253,6 +454,55 @@ describe("useChatOutline", () => {
     await act(async () => result.current.jumpToPrompt(1));
 
     await waitFor(() => expect(onJumpError).toHaveBeenCalledOnce());
+  });
+
+  it("jumps without the desktop's index, and gives up when the reader goes elsewhere first", async () => {
+    const fetches = [deferred<void>(), deferred<void>()];
+    runtime.fetchAgentTimeline
+      .mockReturnValueOnce(fetches[0].promise)
+      .mockReturnValueOnce(fetches[1].promise);
+    const scrollToMessage = vi.fn();
+    const viewportRef = {
+      current: {
+        scrollToBottom: vi.fn(),
+        prepareForViewportChange: vi.fn(),
+        holdRow: vi.fn(),
+        scrollToMessage,
+      },
+    };
+    const row = (seq: number): import("@/types/stream").StreamItem => ({
+      id: `prompt-${seq}`,
+      kind: "user_message",
+      text: "prompt",
+      timestamp: new Date(seq),
+      timelineCursor: { epoch: "epoch-1", seq, anchorSeq: seq },
+    });
+    const { result, rerender } = renderHook(
+      ({ tail }) =>
+        useChatOutline({
+          agentId: "agent-1",
+          serverId: "server-1",
+          timelineEpoch: "epoch-1",
+          tail,
+          head: [],
+          enabled: false,
+          viewportRef,
+          onJumpError: vi.fn(),
+        }),
+      { initialProps: { tail: [row(9)] } },
+    );
+
+    await act(async () => result.current.jumpToPrompt(1));
+    rerender({ tail: [row(1), row(9)] });
+    expect(scrollToMessage).toHaveBeenCalledExactlyOnceWith("prompt-1");
+    await act(async () => fetches[0].resolve());
+
+    await act(async () => result.current.jumpToPrompt(4));
+    act(() => result.current.cancelJump());
+    rerender({ tail: [row(1), row(4), row(9)] });
+    await act(async () => fetches[1].resolve());
+    expect(scrollToMessage).toHaveBeenCalledOnce();
+    expect(runtime.listAgentTimelinePrompts).not.toHaveBeenCalled();
   });
 
   it("reveals an already-loaded older prompt before scrolling to it", async () => {

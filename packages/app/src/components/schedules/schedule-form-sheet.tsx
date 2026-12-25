@@ -19,6 +19,7 @@ import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { ScheduleCadence, ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
+import { SheetActions } from "@/components/sheet-actions";
 import { ComboboxItem } from "@/components/ui/combobox";
 import { Button } from "@/components/ui/button";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
@@ -436,17 +437,11 @@ function OpenScheduleFormSheet({
             {submitBlockerLabel}
           </Text>
         ) : null}
-        <View style={styles.footer}>
-          <Button
-            style={styles.footerButton}
-            variant="secondary"
-            onPress={onClose}
-            disabled={isSubmitting}
-          >
+        <SheetActions>
+          <Button variant="secondary" onPress={onClose} disabled={isSubmitting}>
             {t("common.actions.cancel")}
           </Button>
           <Button
-            style={styles.footerButton}
             variant="default"
             onPress={handleSubmitPress}
             disabled={!canSubmit}
@@ -455,7 +450,7 @@ function OpenScheduleFormSheet({
           >
             {mode === "edit" ? t("schedules.save") : t("schedules.create")}
           </Button>
-        </View>
+        </SheetActions>
       </View>
     ),
     [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, submitBlockerLabel, t],
@@ -1133,17 +1128,10 @@ const styles = StyleSheet.create((theme) => {
       flex: 1,
       gap: theme.spacing[2],
     },
-    footer: {
-      flexDirection: "row",
-      gap: theme.spacing[3],
-    },
     submitBlocker: {
       color: theme.colors.foregroundMuted,
       fontSize: theme.fontSize.sm,
-      textAlign: "center",
-    },
-    footerButton: {
-      flex: 1,
+      textAlign: { xs: "center", md: "right" },
     },
     submitError: {
       color: theme.colors.palette.red[300],

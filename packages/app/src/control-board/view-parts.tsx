@@ -21,11 +21,12 @@ import {
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
-import { afterTyping } from "./answer-typing";
+import { afterTyping, useTypedCardInView } from "./answer-typing";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Engraved } from "./parts";
 import { rememberBoardScroll, setBoardView, useBoardPlace } from "./place-store";
+import { boardText } from "./text-size";
 
 // Pieces the big area's lists share (docs/control-board.md): a head with Close, a scroll that
 // keeps its place across Back, and a project name that opens its project.
@@ -54,32 +55,54 @@ export function BigViewHead({
         {count === undefined ? null : <Text style={styles.headCount}>{count}</Text>}
       </View>
       {children}
-      <Key label={t("board.close")} small tone="dark" onPress={onClose} testID="board-view-close" />
+      <Key
+        label={t("board.close")}
+        small
+        tone="quiet"
+        onPress={onClose}
+        testID="board-view-close"
+      />
     </View>
   );
 }
 
 /**
  * A scroll that puts itself back where the owner left it: its offset lives in the place store
- * under `area`, and it scrolls there once the content is tall enough.
+ * under `area`, and it scrolls there once the content is tall enough. It also brings the box typed
+ * in over the keyboard, in an `AnswerTypingArea`.
  */
 export function KeptScrollView({
   area,
   scrollRef,
   style,
-  contentContainerStyle,
+  contentStyle,
+  covered,
   onLayout,
   children,
 }: {
   area: string;
   scrollRef?: RefObject<ScrollView | null>;
   style?: StyleProp<ViewStyle>;
-  contentContainerStyle?: StyleProp<ViewStyle>;
+  contentStyle?: StyleProp<ViewStyle>;
+  /** How much of its foot stays under the keyboard. */
+  covered?: number;
   onLayout?: (event: LayoutChangeEvent) => void;
   children: ReactNode;
 }): ReactElement {
   const ownRef = useRef<ScrollView>(null);
   const ref = scrollRef ?? ownRef;
+  const {
+    contentRef,
+    onLayout: onTypingLayout,
+    onContentLayout,
+  } = useTypedCardInView(ref, covered);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => {
+      onTypingLayout(event);
+      onLayout?.(event);
+    },
+    [onLayout, onTypingLayout],
+  );
   const restored = useRef(false);
   const handleScroll = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) =>
@@ -107,15 +130,16 @@ export function KeptScrollView({
     <ScrollView
       ref={ref}
       style={style}
-      contentContainerStyle={contentContainerStyle}
       keyboardShouldPersistTaps="handled"
-      onLayout={onLayout}
+      onLayout={handleLayout}
       onScroll={handleScroll}
       onScrollBeginDrag={handleDrag}
       onContentSizeChange={handleContentSize}
       scrollEventThrottle={32}
     >
-      {children}
+      <View ref={contentRef} onLayout={onContentLayout} style={contentStyle} collapsable={false}>
+        {children}
+      </View>
     </ScrollView>
   );
 }
@@ -155,9 +179,11 @@ export function ProjectLink({
   if (!name) return null;
   if (!viewKey) {
     return (
-      <Text style={[styles.projectPlain, textStyle]} numberOfLines={1}>
-        {name}
-      </Text>
+      <View style={style} pointerEvents="none">
+        <Text style={[styles.projectPlain, textStyle]} numberOfLines={1}>
+          {name}
+        </Text>
+      </View>
     );
   }
   return (
@@ -225,12 +251,12 @@ const styles = StyleSheet.create((theme) => ({
     gap: 10,
   },
   headEngraved: {
-    fontSize: 13,
+    fontSize: boardText(theme, 13),
   },
   headCount: {
     color: "#e6e6ee",
     fontFamily: theme.fontFamily.mono,
-    fontSize: 14,
+    fontSize: boardText(theme, 14),
   },
   projectKey: {
     flexDirection: "row",
@@ -254,7 +280,7 @@ const styles = StyleSheet.create((theme) => ({
   projectText: {
     flexShrink: 1,
     color: BOARD.tagText,
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
     fontWeight: "600",
     textDecorationLine: "underline",
     textDecorationColor: "rgba(217,204,255,0.35)",
@@ -266,6 +292,6 @@ const styles = StyleSheet.create((theme) => ({
   projectPlain: {
     flexShrink: 1,
     color: "#cfcfd7",
-    fontSize: 15,
+    fontSize: boardText(theme, 15),
   },
 }));

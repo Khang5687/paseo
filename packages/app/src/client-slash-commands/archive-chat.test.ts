@@ -69,6 +69,6 @@ it("says that a chat with 3 working subagents stops 4 agents", async () => {
   ]);
 
   await expect(exitChat("job", "job", false)).resolves.toEqual([
-    "4 running agents will be stopped (Undo cannot resume a stopped turn)\nYou can restore it from Archived.",
+    "4 running agents will be stopped (Undo cannot resume a stopped turn)\nYou can bring it back from Archived with Unarchive.",
   ]);
 });
