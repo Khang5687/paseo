@@ -188,6 +188,45 @@ it.each([
   expect(model.getSnapshot()).toMatchObject({ selectedItemId });
 });
 
+it.each([
+  ["the match on screen when they type on", "targe", "row-8"],
+  ["the first match of other words", "arget", "row-9"],
+])("leaves the reader on %s during the wait", async (_label, query, selectedItemId) => {
+  const { model, answer } = await atTheOldestLoaded();
+  model.next();
+  model.setQuery(query);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId });
+  await answer(response(inReplies(2, 5, 8, 9)));
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId, count: 4 });
+});
+
+it("does not start over while loaded messages are still being counted", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  // Every message uses up a turn of the scan.
+  let clock = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => (clock += 10));
+  const shown: string[] = [];
+  const model = createModel({
+    async search() {
+      throw new Error("Host disconnected");
+    },
+    async reveal(id) {
+      shown.push(id);
+      return { count: 1, occurrence: 0 };
+    },
+  });
+  model.updateHistory("epoch", [message(1), message(2, "none"), message(3)], null);
+  model.open();
+  model.setQuery("target");
+  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+  expect(model.getSnapshot()).toMatchObject({ phase: "ready", failure: "connection", count: 1 });
+  model.next();
+  await vi.advanceTimersByTimeAsync(100);
+  expect(shown).toEqual(["row-3", "row-1"]);
+});
+
 it("shows the match before the one a quick second press waits for", async () => {
   const { model, shown, answer } = await atTheOldestLoaded();
   model.previous();

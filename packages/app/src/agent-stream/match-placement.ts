@@ -13,6 +13,8 @@ export function useFindBarRoom(): number {
 const ACTIONS_HEIGHT = 48;
 /** The depth is an estimate, and one that is too deep brings the words too near the header. */
 const AIM = 0.6;
+/** How far down the free area the words of a tall message may be to count as in view already. */
+const IN_VIEW = { from: 0.25, to: 0.85 };
 
 /**
  * Where a found message goes: its top at the top of the free area, or, when the message is taller
@@ -31,16 +33,21 @@ export function placeMatch(input: {
   /** Room already added above the oldest message. */
   topRoom: number;
   contentHeight: number;
-}): { viewOffset: number; topRoom: number } {
+  scrollOffset: number;
+}): { viewOffset: number; topRoom: number; inView: boolean } {
   const free = Math.max(0, input.viewportHeight - input.coveredTop - input.coveredBottom);
-  const into =
-    input.rowHeight > free
-      ? Math.max(0, input.depth * (input.rowHeight - ACTIONS_HEIGHT) - free * AIM)
-      : 0;
+  const isTall = input.rowHeight > free;
+  const words = input.depth * (input.rowHeight - ACTIONS_HEIGHT);
+  const into = isTall ? Math.max(0, words - free * AIM) : 0;
+  // Where the row's top is now, from the top of the free area.
+  const top = input.rowTop + input.topRoom - input.scrollOffset - input.coveredTop;
+  const inView = isTall
+    ? top + words >= free * IN_VIEW.from && top + words <= free * IN_VIEW.to
+    : top >= -1 && top + input.rowHeight <= free + 1;
   // The oldest messages cannot scroll below the top of the content, so the content gets room there.
   const topRoom = Math.max(input.topRoom, input.coveredTop - into - input.rowTop);
   // A negative offset may scroll past the end, where the list would bounce.
   const end = Math.max(0, input.contentHeight - input.viewportHeight);
   const pastEnd = Math.min(0, input.rowTop + input.topRoom - end);
-  return { viewOffset: Math.max(input.coveredTop - into, pastEnd), topRoom };
+  return { viewOffset: Math.max(input.coveredTop - into, pastEnd), topRoom, inView };
 }

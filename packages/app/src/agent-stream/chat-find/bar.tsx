@@ -68,6 +68,7 @@ export function ChatFindBar({
     <>
       <PaneFind
         ref={widget}
+        label={t("chatMenu.find")}
         query={state.query}
         status={status}
         canNavigate={state.phase !== "error" && state.count > 0}

@@ -511,7 +511,8 @@ function NativeStreamViewport(
         match?.messageId === getStreamItemMessageId(info.itemData) &&
         Date.now() - match.at < MATCH_GROWS_MS
       ) {
-        placeCurrentMatch();
+        // The list updates its row positions right after this call, still before the frame is drawn.
+        queueMicrotask(() => placeCurrentMatch());
       }
     },
   );
@@ -621,56 +622,75 @@ function NativeStreamViewport(
   });
   const matchRef = useRef<(FoundMatch & { at: number }) | null>(null);
   const keyboardLiftRef = useRef(0);
-  const placeCurrentMatch = useStableEvent(() => {
-    requestAnimationFrame(() => {
-      const match = matchRef.current;
-      const list = listRef.current;
-      if (!match || !list) return;
-      const index = rows.findIndex((item) => getStreamItemMessageId(item) === match.messageId);
-      if (index < 0) return;
-      const state = list.getState();
-      const { contentHeight, viewportHeight } = streamViewportMetricsRef.current;
-      const { viewOffset, topRoom } = placeMatch({
-        coveredTop:
-          topOverlayInset + keyboardLiftRef.current + (topOverlayInset > 0 ? FADE_OVERHANG : 0),
-        coveredBottom: findBarRoom,
-        viewportHeight,
-        rowTop: topOverlayInset + HISTORY_START_SLOT_HEIGHT + (state.positionAtIndex(index) ?? 0),
-        rowHeight: state.sizeAtIndex(index) ?? 0,
-        depth: match.depth,
-        topRoom: matchTopRoom,
-        contentHeight,
-      });
-      if (topRoom > matchTopRoom) {
-        // The commit that adds the room places the match again.
-        setMatchTopRoom(topRoom);
-        return;
-      }
-      void list.scrollToIndex({ index, animated: true, viewPosition: 0, viewOffset });
+  // Set while the match glides into place with the keyboard. Android would finish the glide over a jump.
+  const matchGlideRef = useRef<Promise<void> | null>(null);
+  const placeCurrentMatch = useStableEvent((how?: "glide" | "room-added") => {
+    const match = matchRef.current;
+    const list = listRef.current;
+    if (!match || !list) return;
+    const index = rows.findIndex((item) => getStreamItemMessageId(item) === match.messageId);
+    if (index < 0) return;
+    const state = list.getState();
+    const { contentHeight, viewportHeight } = streamViewportMetricsRef.current;
+    const { viewOffset, topRoom, inView } = placeMatch({
+      coveredTop:
+        topOverlayInset + keyboardLiftRef.current + (topOverlayInset > 0 ? FADE_OVERHANG : 0),
+      coveredBottom: findBarRoom,
+      viewportHeight,
+      rowTop: topOverlayInset + HISTORY_START_SLOT_HEIGHT + (state.positionAtIndex(index) ?? 0),
+      rowHeight: state.sizeAtIndex(index) ?? getEstimatedItemSize(rows[index]) ?? 0,
+      depth: match.depth,
+      topRoom: matchTopRoom,
+      contentHeight,
+      scrollOffset: state.scroll,
+    });
+    const isMoving = matchGlideRef.current !== null || isUserScrollActiveRef.current;
+    // Android moves the offset along with added room, and the list hears of it later.
+    if (inView && !isMoving && how !== "room-added") return;
+    if (topRoom > matchTopRoom) {
+      // The commit that adds the room places the match again.
+      setMatchTopRoom(topRoom);
+      return;
+    }
+    const animated = how === "glide" || matchGlideRef.current !== null;
+    const landed = list.scrollToIndex({ index, animated, viewPosition: 0, viewOffset });
+    if (!animated) return;
+    matchGlideRef.current = landed;
+    void landed.then(() => {
+      if (matchGlideRef.current === landed) matchGlideRef.current = null;
+      return undefined;
     });
   });
   const showMatch = useStableEvent((match: FoundMatch | null) => {
     if (!match) {
       matchRef.current = null;
-      if (findBarRoom === 0) setMatchTopRoom(0);
       return;
     }
     if (!rows.some((item) => getStreamItemMessageId(item) === match.messageId)) return;
     matchRef.current = { ...match, at: Date.now() };
     bottomAnchorController.detachByUser();
-    placeCurrentMatch();
+    // The end pin lets go first.
+    requestAnimationFrame(() => placeCurrentMatch());
   });
   useLayoutEffect(() => {
-    if (matchTopRoom > 0) placeCurrentMatch();
+    if (matchTopRoom > 0) requestAnimationFrame(() => placeCurrentMatch("room-added"));
   }, [matchTopRoom, placeCurrentMatch]);
+  // Room that goes while it is on screen makes the text jump, so the chat glides past it first.
+  const releaseMatchTopRoom = useStableEvent(() => {
+    if (matchTopRoom === 0) return;
+    const { contentHeight, viewportHeight, offsetY } = streamViewportMetricsRef.current;
+    const canPass = contentHeight - viewportHeight >= matchTopRoom;
+    if (offsetY >= matchTopRoom - 1 || !canPass) setMatchTopRoom(0);
+    else void listRef.current?.scrollToOffset({ offset: matchTopRoom, animated: true });
+  });
   useEffect(() => {
-    if (findBarRoom === 0) setMatchTopRoom(0);
-  }, [findBarRoom]);
+    if (findBarRoom === 0) releaseMatchTopRoom();
+  }, [findBarRoom, releaseMatchTopRoom]);
   // A closing keyboard lets the match down with the chat, still clear of the header.
   const handleKeyboardLift = useStableEvent((lift: number) => {
     const rises = lift > keyboardLiftRef.current;
     keyboardLiftRef.current = lift;
-    if (rises && findBarRoom > 0) placeCurrentMatch();
+    if (rises && findBarRoom > 0) requestAnimationFrame(() => placeCurrentMatch("glide"));
   });
 
   useEffect(() => {
@@ -787,6 +807,10 @@ function NativeStreamViewport(
       viewportMeasuredForKey: "native-virtualized",
       contentMeasuredForKey: "native-virtualized",
     };
+    // The reader or the glide has passed the room a closed find left above the oldest message.
+    if (findBarRoom === 0 && matchTopRoom > 0 && contentOffset.y >= matchTopRoom - 1) {
+      setMatchTopRoom(0);
+    }
 
     const nearBottom = isScrollEventNearBottom(event);
     publishNearBottom();

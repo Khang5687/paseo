@@ -11,6 +11,7 @@ import {
 import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { EdgeFade } from "@/components/ui/edge-fade";
 import { FindBarRoomProvider } from "../match-placement";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
@@ -83,6 +84,9 @@ export function ChatFind({
     model.close();
   }, [model, widget]);
   const barStyle = useMemo(() => [styles.bar, { bottom: bottomInset }], [bottomInset]);
+  // The chat fades out over the gap above the bar and stays covered down to the message box.
+  const coverHeight = bottomInset + barHeight + BAR_GAP;
+  const coverStyle = useMemo(() => [styles.cover, { height: coverHeight }], [coverHeight]);
   const opacity = useLandedMark({ model, state, serverId, agentId, active });
   const messageId = state.selectedItemId;
   const { query, anyAccent } = state;
@@ -95,9 +99,18 @@ export function ChatFind({
   );
   return (
     <>
-      <FindBarRoomProvider value={state.open ? bottomInset + barHeight + BAR_GAP : 0}>
+      <FindBarRoomProvider value={state.open ? coverHeight : 0}>
         <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
       </FindBarRoomProvider>
+      {state.open ? (
+        <EdgeFade
+          edge="bottom"
+          solidFraction={1 - BAR_GAP / coverHeight}
+          backdrop="surface0"
+          style={coverStyle}
+          testID="chat-find-cover"
+        />
+      ) : null}
       {state.open ? (
         <View style={barStyle} onLayout={measureBar} testID="chat-find-bar">
           <ChatFindBar
@@ -131,6 +144,7 @@ export function useChatFindSearch(): ((query: string) => void) | null {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  cover: { position: "absolute", right: 0, bottom: 0, left: 0, zIndex: 10 },
   bar: {
     position: "absolute",
     right: theme.spacing[3],

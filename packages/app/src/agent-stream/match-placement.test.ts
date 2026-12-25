@@ -11,6 +11,7 @@ const PHONE = {
   rowHeight: 150,
   depth: 0.9,
   topRoom: 0,
+  scrollOffset: 0,
 };
 
 /** Where the message and its words end up in the list, as the native scroll view clamps it. */
@@ -36,6 +37,16 @@ it("keeps the words of a taller message in the free area, also when their depth 
   }
   // Words near its start leave the start in view.
   expect(landed({ ...PHONE, rowHeight: 2000, depth: 0.01 }).top).toBe(400);
+});
+
+it("knows when the match is in view already", () => {
+  const at = (top: number, rowHeight = 150) =>
+    placeMatch({ ...PHONE, rowHeight, depth: 0.5, scrollOffset: PHONE.rowTop - top }).inView;
+  expect([399, 450, 451].map((top) => at(top))).toEqual([true, true, true]);
+  expect([390, 460].map((top) => at(top))).toEqual([false, false]);
+  // The words of the tall one are 276 points down.
+  expect([224, 130, 290].map((top) => at(top, 600))).toEqual([true, false, true]);
+  expect(at(320, 600)).toBe(false);
 });
 
 it("adds room above the oldest message, once", () => {

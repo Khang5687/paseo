@@ -61,6 +61,8 @@ export interface PaneFindHandle {
 }
 
 export interface PaneFindProps {
+  /** What the empty field says; "Find in pane" by default. */
+  label?: string;
   query: string;
   status: string;
   canNavigate: boolean;
@@ -158,6 +160,7 @@ const FindField = forwardRef<
 /** Pane-local chrome. The content owner supplies search state and commands. */
 export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneFind(
   {
+    label,
     query,
     status,
     canNavigate,
@@ -287,7 +290,7 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
           <FindField
             ref={input}
             autoFocus
-            label={t("paneFind.placeholder")}
+            label={label ?? t("paneFind.placeholder")}
             initialValue={query}
             height={rowHeight}
             returnKeyType="search"

@@ -95,9 +95,9 @@ The app (`packages/app/src/agent-stream/chat-find/model.ts`) does not wait for t
 
 Cmd+F (Ctrl+F off Apple) opens the bar, also from a keyboard on an iPad. On touch, so does the magnifier after the chat's title. **Find in this chat** in the chat menu opens it everywhere (`agent-stream/chat-find/request.ts`).
 
-- Web puts the bar at the top right. Native puts it at the bottom, above the message box: the chat moves up with the keyboard, so a bar at the top would leave the screen while you type in it.
-- On native a match lands in the free area between the header's fade and the find bar, with the keyboard up or away, and moves back there when the keyboard comes up later (`agent-stream/match-placement.ts`). The arrows and the Search key leave the keyboard as it is.
-  - The open keyboard lifts the whole chat, so the top of the list is off the screen. A message near the start of the chat gets extra room above it, until find closes; the end of the chat gets room for the bar.
+- Web puts the bar at the top right. Native puts it at the bottom, above the message box: the chat moves up with the keyboard, so a bar at the top would leave the screen while you type in it. The chat fades out just above the bar and is covered from there to the message box.
+- On native a match lands in the free area between the header's fade and the find bar, with the keyboard up or away, and moves back there when the keyboard comes up later (`agent-stream/match-placement.ts`). It jumps there without a glide, and the chat stays still when the match is in view already. The arrows and the Search key leave the keyboard as it is.
+  - The open keyboard lifts the whole chat, so the top of the list is off the screen. A message near the start of the chat gets extra room above it; when find closes, the chat glides past that room and then drops it; the end of the chat gets room for the bar.
   - A message taller than the free area shows the part its first match is in. Native text does not say where its lines are, so that place is counted from the source text and can miss in messages with long code, tables or pictures.
 
 ## Check route

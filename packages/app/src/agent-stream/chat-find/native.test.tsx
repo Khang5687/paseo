@@ -58,6 +58,8 @@ const byLabel = (label: string) =>
 /** One chat on a phone. Only its newest messages are loaded; the host knows them all. */
 class Phone {
   readonly landedOn: string[] = [];
+  /** How far down its message find last put the words, 0 to 1. */
+  depth = 0;
   private readonly container = document.createElement("div");
   private readonly root: Root = createRoot(this.container);
   private readonly items: StreamItem[];
@@ -79,7 +81,11 @@ class Phone {
     }));
     this.firstLoaded = Math.max(0, texts.length - loaded);
     this.viewport.current = {
-      showMatch: (match) => match && this.landedOn.push(match.messageId),
+      showMatch: (match) => {
+        if (!match) return;
+        this.landedOn.push(match.messageId);
+        this.depth = match.depth;
+      },
     } satisfies Partial<StreamViewportHandle> as unknown as StreamViewportHandle;
     host.search = (query) => ({
       ...CHAT,
@@ -123,7 +129,7 @@ class Phone {
   }
 
   input(): HTMLInputElement | null {
-    return document.querySelector<HTMLInputElement>('input[aria-label="Find in pane"]');
+    return document.querySelector<HTMLInputElement>('input[aria-label="Find in this chat"]');
   }
 
   position(): string | null | undefined {
@@ -252,6 +258,16 @@ it("tells the chat how far down a long message the words are", () => {
   expect(
     matchDepth(`${"word ".repeat(900)}desk ${"word ".repeat(100)}`, { ...terms, text: "desk" }),
   ).toBeCloseTo(0.9, 1);
+});
+
+it("lands on the words far down a long message", async () => {
+  const lines = Array.from({ length: 100 }, (_, index) => `line ${index}`);
+  const phone = new Phone([lines.join("\n")], 1);
+  await phone.chooseFindInTheMenu();
+  await phone.type("line 80");
+  expect(phone.landedOn).toEqual(["m0"]);
+  expect(phone.depth).toBeCloseTo(0.8, 1);
+  phone.leave();
 });
 
 it("counts what the styles draw higher or lower than a line of text", () => {
