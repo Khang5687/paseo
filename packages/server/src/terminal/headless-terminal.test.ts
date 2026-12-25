@@ -1,5 +1,14 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  oneof,
+  string,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
 import {
   createHeadlessTerminalEmulator,
@@ -74,6 +83,43 @@ async function createEmulator(replies: string[], engine?: TerminalVtEngine) {
     },
   });
 }
+
+// Vietnamese, emoji and Chinese take one or two columns, so a wide one can miss the last column.
+const word = oneof(
+  string({ unit: "grapheme-ascii", minLength: 1, maxLength: 60 }).map((text) =>
+    text.replaceAll(" ", "-"),
+  ),
+  constantFrom("https://a.b/c?d=1&e=%2F", "Đổi", "màu", "😀", "中文字", "--flag=1"),
+);
+const printedLine = array(word, { maxLength: 12 }).map((words) => words.join(" "));
+
+it("rule: every line a command printed comes back whole, however narrow the screen", async () => {
+  const size = integer({ min: 2, max: 90 });
+  const engine = constantFrom<TerminalVtEngine>("ghostty", "xterm");
+  await assertProperty(
+    asyncProperty(
+      array(printedLine, { minLength: 1, maxLength: 5 }),
+      size,
+      engine,
+      async (lines, cols, vt) => {
+        const terminal = await createHeadlessTerminalEmulator({
+          rows: 4,
+          cols,
+          engine: vt,
+          palette: resolveTerminalPalette(undefined),
+          callbacks: { onWritePty: () => {}, onTitleChange: () => {}, onCommandFinished: () => {} },
+        });
+        try {
+          await writeAndWait(terminal, [...lines, "end"].join("\r\n"));
+          const captured = terminal.captureLines({ joinWrapped: true, stripAnsi: true });
+          expect(captured.lines.slice(0, lines.length + 1)).toEqual([...lines, "end"]);
+        } finally {
+          terminal.dispose();
+        }
+      },
+    ),
+  );
+});
 
 describe("createTerminalVtEngineResolver", () => {
   function resolverWithRecorder() {
