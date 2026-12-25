@@ -11,6 +11,8 @@ import {
   assert as assertProperty,
   asyncProperty,
   boolean,
+  constant,
+  constantFrom,
   integer,
   oneof,
   record as recordOf,
@@ -36,6 +38,13 @@ interface Link {
   /** Bytes the kernel, an SSH tunnel or a relay take off the socket at once, unseen by it. */
   hiddenKib: number;
   kibPerSecond: number;
+  /** A daemon that does not say that a piece arrived. */
+  oldDaemon?: boolean;
+}
+
+interface Picture {
+  data: string;
+  mimeType: string;
 }
 
 /** A socket on a slow uplink, with the daemon at the far end of it. */
@@ -44,6 +53,9 @@ class SlowUplink extends EventEmitter {
   bytesPerSecond: number;
   arrivedFileBytes = 0;
   arrivedMessage = "";
+  arrivedPictureBytes = 0;
+  /** A daemon that hangs takes a request and never says what became of it. */
+  hangs = false;
   readonly closes: string[] = [];
   private readonly queue: { data: string | Uint8Array; end: number }[] = [];
   private sentBytes = 0;
@@ -62,7 +74,7 @@ class SlowUplink extends EventEmitter {
     super();
     this.bytesPerSecond = link.kibPerSecond * KIB;
     this.daemon.enabled = true;
-    this.daemon.reportsProgress = true;
+    this.daemon.reportsProgress = !link.oldDaemon;
   }
 
   /** Like Node's socket: a frame counts until the last byte of it has left. */
@@ -82,7 +94,7 @@ class SlowUplink extends EventEmitter {
       payload: {
         status: "server_info",
         serverId: "srv_slow_uplink",
-        features: { binaryChunkingV1: true },
+        features: { binaryChunkingV1: true, providerSwitching: true, creationLifecycle: true },
         hostname: null,
         version: null,
       },
@@ -107,6 +119,11 @@ class SlowUplink extends EventEmitter {
 
   private say(message: unknown): void {
     this.emit("message", JSON.stringify({ type: "session", message }), false);
+  }
+
+  private accept({ type, requestId }: { type: string; requestId: string }): void {
+    const answer = PICTURE_ANSWERS[type]!;
+    this.say({ type: answer.type, payload: { ...answer.payload, requestId, error: null } });
   }
 
   private tick(): void {
@@ -136,7 +153,7 @@ class SlowUplink extends EventEmitter {
       if (part?.opcode === FileTransferOpcode.FileChunk) {
         this.arrivedFileBytes += part.payload.byteLength;
       }
-      if (part?.opcode === FileTransferOpcode.FileEnd) {
+      if (part?.opcode === FileTransferOpcode.FileEnd && !this.hangs) {
         const file = {
           type: "uploaded_file",
           id: "upload",
@@ -155,6 +172,9 @@ class SlowUplink extends EventEmitter {
     const { type, message } = JSON.parse(frame);
     if (type === "ping") this.emit("message", JSON.stringify({ type: "pong" }), false);
     if (message?.type === "send_agent_message_request") this.arrivedMessage = message.text;
+    const images = message?.images ?? message?.agent?.images ?? [];
+    for (const image of images) this.arrivedPictureBytes += image.data.length;
+    if (images.length > 0 && !this.hangs) this.accept(message);
     if (message?.type === "ping") {
       const now = Date.now();
       const payload = { requestId: message.requestId, serverReceivedAt: now, serverSentAt: now };
@@ -162,6 +182,21 @@ class SlowUplink extends EventEmitter {
     }
   }
 }
+
+const PICTURE_ANSWERS: Record<string, { type: string; payload: Record<string, unknown> }> = {
+  send_agent_message_request: {
+    type: "send_agent_message_response",
+    payload: { agentId: "agent", accepted: true },
+  },
+  "agent.provider.switch.request": {
+    type: "agent.provider.switch.response",
+    payload: { agentId: "agent", accepted: true },
+  },
+  "workspace.create.request": {
+    type: "workspace.create.response",
+    payload: { workspace: null, setupTerminalId: null },
+  },
+};
 
 const clients: DaemonClient[] = [];
 afterEach(async () => {
@@ -200,12 +235,14 @@ function useSlowLinkClock(): void {
   });
 }
 
-const anyLink = recordOf({
-  phone: boolean(),
-  hiddenKib: integer({ min: 0, max: 4 * KIB }),
-  // At 16 KiB/s a megabyte takes a minute, longer than two missed pings.
-  kibPerSecond: integer({ min: 16, max: 128 }),
-});
+const linkUpTo = (kibPerSecond: number) =>
+  recordOf({
+    phone: boolean(),
+    hiddenKib: integer({ min: 0, max: 4 * KIB }),
+    // At 16 KiB/s a megabyte takes a minute, longer than two missed pings.
+    kibPerSecond: integer({ min: 16, max: kibPerSecond }),
+  });
+const anyLink = linkUpTo(128);
 const anySizeKib = integer({ min: 1, max: 2 * KIB });
 
 /** Lets the link run, with one moment without signal, for as long as `kib` needs plus a little. */
@@ -229,6 +266,7 @@ test("rule: a file arrives whole over a slow link, from a computer and from a ph
     asyncProperty(anyLink, anySizeKib, anyStall, async (link, sizeKib, stall) => {
       const { client, uplink } = await connectOver(link);
       const answers: unknown[] = [];
+      expect(client.isUploading).toBe(false);
       void client
         .uploadFile({
           fileName: "photo.jpg",
@@ -237,11 +275,48 @@ test("rule: a file arrives whole over a slow link, from a computer and from a ph
         })
         .then(({ file }) => answers.push(file?.size))
         .catch((error: Error) => answers.push(error.message));
+      expect(client.isUploading).toBe(true);
 
       await letThrough(uplink, sizeKib, stall);
 
       expect(uplink.closes).toEqual([]);
       expect(answers).toEqual([sizeKib * KIB]);
+      expect(client.isUploading).toBe(false);
+      await client.close();
+    }),
+    { numRuns: 50 },
+  );
+});
+
+test("rule: a file upload that fails is over, so the app may change its route again", async () => {
+  useSlowLinkClock();
+  const anyEnd = recordOf({
+    linkLost: boolean(),
+    afterSeconds: integer({ min: 0, max: 200 }),
+  });
+  await assertProperty(
+    asyncProperty(anyLink, anySizeKib, anyEnd, async (link, sizeKib, end) => {
+      const { client, uplink } = await connectOver(link);
+      uplink.hangs = true;
+      const bytes = new Uint8Array(sizeKib * KIB);
+      const outcomes: string[] = [];
+      void client.uploadFile({ fileName: "photo.jpg", mimeType: "image/jpeg", bytes }).then(
+        () => outcomes.push("sent"),
+        () => outcomes.push("failed"),
+      );
+      expect(client.isUploading).toBe(true);
+
+      if (end.linkLost) {
+        await vi.advanceTimersByTimeAsync(end.afterSeconds * 1000);
+        uplink.close(1006, "lost");
+        uplink.emit("close", 1006, "");
+      }
+      await letThrough(uplink, sizeKib, { at: 0, seconds: 0 });
+      // The daemon has 60 seconds from the last piece to answer.
+      await vi.advanceTimersByTimeAsync(70_000);
+
+      expect(outcomes).toEqual(["failed"]);
+      expect(client.isUploading).toBe(false);
       await client.close();
     }),
     { numRuns: 50 },
@@ -265,6 +340,86 @@ test("rule: a big message arrives whole over a slow link, from a computer and fr
     { numRuns: 50 },
   );
 });
+
+/** An old daemon says nothing, so the socket itself has to show that the bytes leave. */
+const anyOldDaemonLink = recordOf({
+  phone: constant(false),
+  oldDaemon: constant(true),
+  hiddenKib: integer({ min: 0, max: 512 }),
+  kibPerSecond: integer({ min: 16, max: 32 }),
+});
+
+const anyPictures = recordOf({
+  link: oneof(linkUpTo(32), anyOldDaemonLink),
+  // Up to six minutes at 16 KiB/s; the phone's pieces stay under the size it still splits.
+  kib: oneof(integer({ min: 1, max: 6 * KIB }), integer({ min: 5 * KIB, max: 6 * KIB })),
+  count: integer({ min: 1, max: 4 }),
+  request: constantFrom("message", "provider switch", "new workspace"),
+});
+
+function requestWith(client: DaemonClient, request: string, images: Picture[]): Promise<unknown> {
+  if (request === "message") return client.sendAgentMessage("agent", "look", { images });
+  if (request === "provider switch") {
+    return client.switchAgentProvider("agent", { provider: "codex", text: "look", images });
+  }
+  return client.createWorkspace({
+    source: { kind: "directory", path: "/tmp" },
+    agent: { provider: "codex", cwd: "/tmp", initialPrompt: "look", images },
+  });
+}
+
+/** Sends pictures over the link and keeps what came of it. */
+async function sendPictures(input: { link: Link; kib: number; count: number; request: string }) {
+  const { client, uplink } = await connectOver(input.link);
+  const picture = { data: "A".repeat((input.kib * KIB) / input.count), mimeType: "image/png" };
+  const images = Array.from({ length: input.count }, () => picture);
+  const result = { outcome: "" };
+  void requestWith(client, input.request, images).then(
+    () => (result.outcome = "sent"),
+    (error: Error) => (result.outcome = error.message),
+  );
+  return { client, uplink, images, result };
+}
+
+test("rule: pictures that are still arriving are not reported as failed, however slow the link", async () => {
+  useSlowLinkClock();
+  await assertProperty(
+    asyncProperty(anyPictures, anyStall, async (input, stall) => {
+      const { client, uplink, images, result } = await sendPictures(input);
+      expect(client.isUploading).toBe(true);
+
+      await letThrough(uplink, input.kib, stall);
+
+      expect(uplink.closes).toEqual([]);
+      expect(uplink.arrivedPictureBytes).toBe(images.length * images[0]!.data.length);
+      expect(result.outcome).toBe("sent");
+      expect(client.isUploading).toBe(false);
+      await client.close();
+    }),
+    { numRuns: 30 },
+  );
+}, 60_000);
+
+test("rule: pictures a daemon took and never answers are reported once their deadline is over", async () => {
+  useSlowLinkClock();
+  await assertProperty(
+    asyncProperty(anyPictures, async (input) => {
+      const { client, uplink, result } = await sendPictures(input);
+      uplink.hangs = true;
+      await letThrough(uplink, input.kib, { at: 0, seconds: 0 });
+
+      // Counted from the last piece, or 1 Mbit/s for all of them when that is later.
+      await vi.advanceTimersByTimeAsync(210_000);
+
+      // A new workspace may take any time, so it has no deadline.
+      const waits = input.request === "new workspace";
+      expect(result.outcome).toMatch(waits ? /^$/ : /^No response to /);
+      expect(client.isUploading).toBe(waits);
+      await client.close();
+    }),
+    { numRuns: 30 },
+  );
+}, 60_000);
 
 test("rule: a link that dies during an upload is noticed within 70 seconds", async () => {
   useSlowLinkClock();

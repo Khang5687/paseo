@@ -1749,6 +1749,9 @@ export class HostRuntimeController {
     requestVersion: number;
   }): Promise<void> {
     const { activeConnection, sampledCandidates, probeByConnectionId, requestVersion } = input;
+    // A switch closes the connection the upload runs on. The upload also slows its pings, so this
+    // comparison says nothing about the route; the next one after it does.
+    if (this.activeClient?.isUploading) return;
     const priorityUpgradeId = selectPriorityUpgradeConnection({
       activeConnection,
       candidates: sampledCandidates,
@@ -2202,6 +2205,9 @@ export class HostRuntimeController {
 
     const resolveValidTarget = (): HostConnection | null => {
       if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) return null;
+      // An upload may have started while the replacement connected. Only a switch a probe asked for
+      // can wait; a changed password cannot.
+      if (expectedProbeVersion !== undefined && this.activeClient?.isUploading) return null;
       const saved = findConnectionById(this.host, connection.id);
       if (!saved || connectionNeedsNewClient(connection, saved, replacement)) return null;
       return saved;
