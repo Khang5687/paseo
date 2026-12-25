@@ -247,6 +247,28 @@ mkdir -p packages/expo-two-way-audio/build`,
   });
 });
 
+test("making the spares cleans up what would make the first commit of a new worktree slow", (t) => {
+  const { main, git, write, worktree } = createRepo(t);
+  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  const looseObjects = () => Number.parseInt(git(main, "count-objects"), 10);
+  const addUnused = (count) => {
+    const files = Array.from({ length: count }, (_, i) => `node_modules/unused/${count}-${i}`);
+    for (const file of files) write(main, file, file);
+    git(main, "hash-object", "-w", ...files);
+  };
+
+  addUnused(100);
+  const before = looseObjects();
+  assert.ok(worktree("spare").ok);
+  assert.ok(looseObjects() >= before, "few enough to leave alone");
+
+  addUnused(3001);
+  const made = worktree("spare");
+  assert.ok(made.ok, made.output);
+  assert.ok(looseObjects() < 100, git(main, "count-objects"));
+  assert.match(git(main, "log", "--format=%s"), /base/);
+});
+
 test("a spare that installed itself is brought up to date when only the packages change", (t) => {
   const repo = createRepo(t);
   const { home, main, git, write, worktree } = repo;
