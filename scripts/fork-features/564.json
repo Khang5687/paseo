@@ -1,0 +1,16 @@
+{
+  "pr": 564,
+  "title": "fix(app): find lands at once on a phone, says what it searches, and hides the text under its bar",
+  "tests": [
+    "packages/app/src/agent-stream/chat-find/model.test.ts",
+    "packages/app/src/agent-stream/chat-find/native.test.tsx",
+    "packages/app/src/agent-stream/match-placement.test.ts",
+    "packages/app/src/agent-stream/strategy-native.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/chat-find.spec.ts",
+    "packages/app/e2e/browser/context-window-meter.spec.ts",
+    "packages/app/e2e/browser/message-search.spec.ts",
+    "packages/app/e2e/browser/new-workspace-dictation-submit.spec.ts"
+  ]
+}
