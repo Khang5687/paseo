@@ -46,6 +46,7 @@ import { isWorkspaceBuilt } from "@/screens/workspace/built-workspaces";
 import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import type { WorkspaceRef } from "@/workspace/ref";
+import { dropLook, hasLook, LastLook } from "./last-look";
 import { SettledPanelContext } from "./settled-panel";
 import { subscribeMobilePanelSelection } from "./selection";
 import {
@@ -95,17 +96,19 @@ function applySwitchPresentation(
   covering: SharedValue<boolean>,
   spinnerOpacity: SharedValue<number>,
   nextCovering: boolean,
+  isPlain = true,
 ): void {
   "worklet";
   covering.value = nextCovering;
   // The delay is not motion, so reduced-motion settings must not skip it.
-  spinnerOpacity.value = nextCovering
-    ? withDelay(
-        SWITCH_SPINNER_DELAY_MS,
-        withTiming(1, { duration: 0, reduceMotion: ReduceMotion.Never }),
-        ReduceMotion.Never,
-      )
-    : 0;
+  spinnerOpacity.value =
+    nextCovering && isPlain
+      ? withDelay(
+          SWITCH_SPINNER_DELAY_MS,
+          withTiming(1, { duration: 0, reduceMotion: ReduceMotion.Never }),
+          ReduceMotion.Never,
+        )
+      : 0;
 }
 
 interface SwitchControllerRuntime {
@@ -129,7 +132,7 @@ function createRuntime(
         applySwitchPresentation(covering, spinnerOpacity, next.covering);
         return;
       }
-      runOnUISync(applySwitchPresentation, covering, spinnerOpacity, next.covering);
+      runOnUISync(applySwitchPresentation, covering, spinnerOpacity, next.covering, !hasLook());
     },
     prepare: overrides?.prepare ?? prepareHistory,
     navigate:
@@ -169,12 +172,16 @@ export function WorkspaceSwitchProvider({
 
   useLayoutEffect(() => {
     const stopSelection = subscribeMobilePanelSelection(controller.select);
+    const stopLook = controller.subscribeActivity(() => {
+      if (!controller.isActive()) dropLook();
+    });
     const stopSettlement = settled.subscribe(controller.select);
     const stopExternalNavigate = registerBeforeNavigateToWorkspaceListener(
       controller.beforeExternalNavigation,
     );
     return () => {
       stopSelection();
+      stopLook();
       stopSettlement();
       stopExternalNavigate();
       controller.cancel();
@@ -527,6 +534,7 @@ function SwitchDeck({
         collapsable={false}
       >
         <View style={styles.maskSurface} />
+        <LastLook />
       </Animated.View>
       <Animated.View
         testID="workspace-switch-indicator-host"

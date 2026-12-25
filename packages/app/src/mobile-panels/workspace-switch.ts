@@ -1,4 +1,5 @@
 import type { SwitchDiagnostics } from "@/watchdog";
+import { showLook } from "./last-look";
 import type { MobilePanelSelection } from "@/stores/panel-store";
 import type { ActiveWorkspaceSelection } from "@/stores/last-workspace-selection";
 import type { AfterPaintScheduler } from "@/utils/after-paint-scheduler";
@@ -333,11 +334,13 @@ export function createWorkspaceSwitchCommand(
           deps.closeWorkspaceSidebar();
           return;
         }
-        controller.begin(
-          { serverId: destination.serverId, workspaceId: destination.workspaceId },
-          deps.closeWorkspaceSidebar,
-          pressMs,
-        );
+        const begin = () =>
+          controller.begin(
+            { serverId: destination.serverId, workspaceId: destination.workspaceId },
+            deps.closeWorkspaceSidebar,
+            pressMs,
+          );
+        if (!showLook(`${destination.serverId}:${destination.workspaceId}`, begin)) begin();
         return;
       }
       deps.navigateToWorkspace({
