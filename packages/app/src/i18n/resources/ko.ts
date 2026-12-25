@@ -241,6 +241,7 @@ export const ko: TranslationResources = {
       mobile: "메시지, @files, /commands",
       fallback: "메시지...",
       terminal: "프롬프트 입력",
+      mobileShort: "메시지, @, /",
     },
     input: {
       accessibilityLabel: "에이전트에게 메시지...",

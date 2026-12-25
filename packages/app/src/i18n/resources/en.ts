@@ -239,6 +239,7 @@ export const en = {
       mobile: "Message, @files, /commands",
       fallback: "Message...",
       terminal: "Prompt",
+      mobileShort: "Message, @ or /",
     },
     input: {
       accessibilityLabel: "Message agent...",

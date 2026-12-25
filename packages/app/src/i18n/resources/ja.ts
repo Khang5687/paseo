@@ -242,6 +242,7 @@ export const ja: TranslationResources = {
       mobile: "メッセージ、@ファイル、/コマンド",
       fallback: "メッセージ...",
       terminal: "Prompt",
+      mobileShort: "メッセージ、@、/",
     },
     input: {
       accessibilityLabel: "エージェントにメッセージ...",

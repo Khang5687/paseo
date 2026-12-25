@@ -242,6 +242,7 @@ export const ptBR: TranslationResources = {
       mobile: "Mensagem, @files, /commands",
       fallback: "Mensagem...",
       terminal: "Prompt",
+      mobileShort: "Mensagem, @ ou /",
     },
     input: {
       accessibilityLabel: "Enviar mensagem ao agente...",

@@ -171,6 +171,7 @@ import {
 } from "@/attachments/service";
 import { resolveAgentControlsMode } from "@/composer/agent-controls/mode";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
+import { phoneMessageHint } from "@/composer/message-hint";
 import type { DraftInput } from "@/stores/draft-store";
 import { useIsInputLive } from "./input/use-input-live";
 import { useSendTapGuard } from "./input/use-send-tap-guard";
@@ -309,6 +310,8 @@ function resolveMessagePlaceholder(
   isDesktopWebBreakpoint: boolean,
   t: TFunction,
   override: string | undefined,
+  screenWidth: number,
+  fontSize: number,
 ): string {
   // A terminal placeholder names what it launches ("Prompt Codex", "Run a
   // command"), which depends on the selected profile. Only the caller knows
@@ -321,7 +324,7 @@ function resolveMessagePlaceholder(
   }
   return isDesktopWebBreakpoint
     ? t("composer.placeholders.desktop")
-    : t("composer.placeholders.mobile");
+    : phoneMessageHint(t, screenWidth, fontSize);
 }
 
 function resolveGithubSearchEnabled(
@@ -1118,7 +1121,7 @@ function ComposerContentImpl({
   const dismissSendError = useCallback(() => setSendError(null), [setSendError]);
 
   const isCompactFormFactor = useIsCompactFormFactor();
-  const { width: viewportWidth } = useViewportSnapshot();
+  const { width: viewportWidth, fontScale } = useViewportSnapshot();
   const isCompactLayout = resolveCompactLayout({
     override: isCompactLayoutOverride,
     formFactor: isCompactFormFactor,
@@ -1130,7 +1133,14 @@ function ComposerContentImpl({
   const isDesktopWebBreakpoint = resolveIsDesktopWebBreakpoint(isCompactFormFactor);
   const { finePointer: hasFinePointer } = usePointerCapabilities();
   const isDesktopLayout = resolveIsDesktopWebBreakpoint(isCompactLayout);
-  const messagePlaceholder = resolveMessagePlaceholder(inputMode, isDesktopLayout, t, placeholder);
+  const messagePlaceholder = resolveMessagePlaceholder(
+    inputMode,
+    isDesktopLayout,
+    t,
+    placeholder,
+    viewportWidth,
+    appSettings.contentFontSize * fontScale,
+  );
   const setUserInput = onChangeText;
   const workspaceAttachments = useWorkspaceAttachmentsForScopes(attachmentScopeKeys);
   const {

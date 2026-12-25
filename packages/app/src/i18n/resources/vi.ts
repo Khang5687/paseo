@@ -242,6 +242,7 @@ export const vi: TranslationResources = {
       mobile: "Tin nhắn, @tệp, /lệnh",
       fallback: "Tin nhắn...",
       terminal: "Prompt",
+      mobileShort: "Tin nhắn, @ hoặc /",
     },
     input: {
       accessibilityLabel: "Nhắn cho agent...",
