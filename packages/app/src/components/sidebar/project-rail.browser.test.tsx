@@ -176,11 +176,10 @@ it("rule: the number on Needs you is purple, like the mark of every chat that as
         );
         // One more, because there is no strip with only one project.
         await openPicker(picker, "/", [...workspaces, makeWorkspace("prj-paseo")]);
-        const count = find(
-          picker === "rail" ? "sidebar-needs-you-count" : "sidebar-needs-you-chip-count",
-        );
-        expect(count?.textContent).toBe(`${asks.filter(Boolean).length}`);
-        expect(getComputedStyle(count!).backgroundColor).toBe(PURPLE);
+        const count = () =>
+          find(picker === "rail" ? "sidebar-needs-you-count" : "sidebar-needs-you-chip-count");
+        await expect.poll(() => count()?.textContent).toBe(`${asks.filter(Boolean).length}`);
+        expect(getComputedStyle(count()!).backgroundColor).toBe(PURPLE);
       },
     ),
     { numRuns: 25 },

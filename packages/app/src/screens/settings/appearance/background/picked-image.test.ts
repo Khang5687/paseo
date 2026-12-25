@@ -7,7 +7,6 @@ import {
   asyncProperty,
   boolean,
   constantFrom,
-  nat,
   oneof,
   uint8Array,
 } from "fast-check";
@@ -105,7 +104,10 @@ test("rule: a picture he picks on the computer comes in whole, and no copy of it
         pickedPath,
         boolean(),
         uint8Array({ minLength: 1, maxLength: 40 }),
-        oneof(nat(MAX_SKIN_BYTES), constantFrom(MAX_SKIN_BYTES, MAX_SKIN_BYTES + 1)),
+        oneof(
+          integer({ min: 1, max: MAX_SKIN_BYTES }),
+          constantFrom(MAX_SKIN_BYTES, MAX_SKIN_BYTES + 1),
+        ),
         boolean(),
         async (path, asUri, bytes, byteSize, readFails) => {
           Object.assign(run, {

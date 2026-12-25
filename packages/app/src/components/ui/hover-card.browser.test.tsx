@@ -67,7 +67,14 @@ const TOOLBAR_STYLE: CSSProperties = {
   padding: "0 160px",
 };
 
-/** A toolbar as the composer has it: buttons come and go, and the ring moves with them. */
+/** The upright line a card and its ring share. */
+const LINE = {
+  start: (rect: DOMRect) => rect.left,
+  center: (rect: DOMRect) => rect.left + rect.width / 2,
+  end: (rect: DOMRect) => rect.right,
+};
+
+/** A toolbar as the composer has it: buttons come and go after the ring, which moves with them. */
 function Toolbar({
   buttons,
   ring,
@@ -79,18 +86,17 @@ function Toolbar({
 }) {
   return (
     <div style={TOOLBAR_STYLE}>
-      {buttons.map((width, index) => (
-        // The buttons have nothing but their place.
-        // eslint-disable-next-line react/no-array-index-key
-        <Block key={index} width={width} height={10} />
-      ))}
       <HoverCard>
         <HoverCardTrigger>
           <Block testID="ring" width={ring} height={ring} />
         </HoverCardTrigger>
         {children}
       </HoverCard>
-      <Block width={(buttons.length * 7) % 60} height={10} />
+      {buttons.map((width, index) => (
+        // The buttons have nothing but their place.
+        // eslint-disable-next-line react/no-array-index-key
+        <Block key={index} width={width} height={10} />
+      ))}
     </div>
   );
 }
@@ -139,11 +145,10 @@ test("rule: a card stays at the thing his mouse is on, also when that thing move
           const card = box("card");
           const at = box("ring")!;
           expect(card, "the card is open").not.toBeNull();
-          // Over or under the ring with the gap between them, and as far along as the ring is.
+          // Over or under the ring with the gap between them, and in line with it.
           const gap = card!.top > at.top ? card!.top - at.bottom : at.top - card!.bottom;
           expect(gap).toBeCloseTo(GAP, 0);
-          expect(card!.left).toBeLessThanOrEqual(at.right);
-          expect(card!.right).toBeGreaterThanOrEqual(at.left);
+          expect(LINE[alignment](card!)).toBeCloseTo(LINE[alignment](at), 0);
         }
 
         // And it goes when the mouse does.
