@@ -112,6 +112,9 @@ export async function refreshForkUpdates(): Promise<void> {
   );
   let source = pickForkUpdateSource(answers.filter((answer) => answer !== null));
   if (!source && own.platform === "mac") source = await readGithubSource();
+  // Back from the background, the phone asks before its host connection is up again. No answer
+  // is no news: the last answer stands, and with it the card and Android's download.
+  if (!source && own.platform === "android") return;
   set({ source });
   if (own.platform === "android") await syncPhoneDownload({ asked: false });
   if (own.platform === "mac") await syncMacPrefetch({ retry: false });
@@ -152,9 +155,10 @@ async function readGithubSource(): Promise<ForkUpdateSource | null> {
 export async function syncPhoneDownload(input: { asked: boolean }): Promise<void> {
   // A tap on Download now undoes Cancel.
   if (input.asked) cancelledPath = null;
+  // Until a host names the newest build, any APK here may be the one it is about to name.
+  if (!get().source?.status.newest) return;
   const target = phoneDownloadTarget(get().source);
-  await removeStaleApks(target?.apkPath ?? null);
-  await apkDownloader?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART).catch(() => 0);
+  await keepOnlyApk(target);
   if (!target) {
     set({ download: { kind: "none" } });
     return;
@@ -393,6 +397,12 @@ async function readAutoDownload(): Promise<boolean> {
   return getAppSettings()
     .then((settings) => settings.forkUpdatesAutoDownload)
     .catch(() => false);
+}
+
+/** Removes every update APK but `target`'s, in Saved and in Android's downloads. */
+async function keepOnlyApk(target: PhoneDownloadTarget | null): Promise<void> {
+  await removeStaleApks(target?.apkPath ?? null);
+  await apkDownloader?.removeExcept(target?.url ?? null, GITHUB_APK_URL_PART).catch(() => 0);
 }
 
 async function removeStaleApks(keepPath: string | null): Promise<void> {

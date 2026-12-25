@@ -111,6 +111,27 @@ function hostConnected(isConnected: boolean) {
   }));
 }
 
+/** What the host says when the app asks: its feed, nothing yet, an error, or that it has no feed. */
+function hostAnswers(
+  host: "answers" | "away" | "error" | "none",
+  status: ForkUpdatesStatus | undefined,
+) {
+  const getForkUpdateStatus = async () => {
+    if (host === "error") throw new Error("Transport not connected");
+    if (host === "none") return { ...github, feed: false, newest: null, updateAvailable: false };
+    return status;
+  };
+  useSessionStore.setState((state) => ({
+    ...state,
+    sessions: {
+      omen: {
+        client: { isConnected: host !== "away", getForkUpdateStatus },
+        serverInfo: { features: { forkUpdates: true } },
+      } as unknown as (typeof state.sessions)[string],
+    },
+  }));
+}
+
 interface Download {
   received: number;
   total: number;
@@ -203,6 +224,74 @@ it("rule: a build on GitHub comes through Android's downloader, which starts it 
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("rule: a running or finished download and its card survive every return to the app, whatever the host answers", async () => {
+  vi.useFakeTimers();
+  let builds = 5_000;
+  const answer = constantFrom(
+    "answers" as const,
+    "away" as const,
+    "error" as const,
+    "none" as const,
+  );
+  try {
+    await assertProperty(
+      asyncProperty(
+        boolean(),
+        array(recordOf({ host: answer, quarters: integer({ min: 0, max: 2 }) }), {
+          minLength: 1,
+          maxLength: 6,
+        }),
+        async (relaunched, returns) => {
+          const { system } = phoneDownloads();
+          // Android forgets a removed download, as the real one does.
+          phone.apk.removeExcept.mockImplementation(async (keep: string | null) => {
+            for (const url of system.keys()) if (url !== keep) system.delete(url);
+            return 0;
+          });
+          ownPhone(null);
+          const { url } = buildLands(`b${(builds += 1)}`, 400, true);
+          const known = useForkUpdatesStore.getState().source;
+          system.set(url, { received: 0, total: 400 });
+          const syncs: Promise<void>[] = [];
+          if (relaunched) useForkUpdatesStore.setState({ source: null });
+          else syncs.push(syncPhoneDownload({ asked: false }));
+          await vi.advanceTimersByTimeAsync(1_000);
+
+          for (const { host, quarters } of returns) {
+            const download = system.get(url);
+            if (download) download.received = Math.min(400, download.received + quarters * 100);
+            hostAnswers(host, known?.status);
+            // Settings › About asks for a sync too, also before any host answered.
+            syncs.push(refreshForkUpdates(), syncPhoneDownload({ asked: false }));
+            await vi.advanceTimersByTimeAsync(1_000);
+
+            expect(system.has(url)).toBe(true);
+            const { source, download: card } = useForkUpdatesStore.getState();
+            if (relaunched && !source) continue;
+            expect(source?.status.updateAvailable).toBe(true);
+            expect(card.kind).toBe(system.get(url)?.received === 400 ? "ready" : "downloading");
+          }
+          const download = system.get(url);
+          if (download) download.received = 400;
+          await vi.advanceTimersByTimeAsync(1_000);
+          await Promise.all(syncs);
+        },
+      ),
+    );
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("removes every update APK once a host says this phone runs the newest build", async () => {
+  ownPhone(apkUrl);
+  phone.apk.removeExcept.mockResolvedValue(1);
+  hostAnswers("answers", { ...github, updateAvailable: false, changes: [] });
+  await refreshForkUpdates();
+  expect(phone.apk.removeExcept).toHaveBeenCalledWith(null, "/releases/download/android-updates/");
+  expect(useForkUpdatesStore.getState().download).toEqual({ kind: "none" });
 });
 
 it("rule: the update card is always about the newest build, however slowly older ones still download", async () => {
