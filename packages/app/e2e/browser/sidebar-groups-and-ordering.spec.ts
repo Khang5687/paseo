@@ -38,7 +38,6 @@ import {
   copyBranchNameFromSidebar,
   expectDomTestIdOrder,
   expectMobileAgentSidebarHidden,
-  expectMobileAgentSidebarVisible,
   expectWorkspaceAbsentFromSidebar,
   filterSidebarByLabel,
   listOfferedSidebarSorts,
@@ -1048,7 +1047,9 @@ async function runArchivedTabLifecycleJourney(page: Page): Promise<void> {
         await expect(archivedWorkspaceName(page)).toHaveText("Billing cleanup", {
           timeout: 30_000,
         });
+        // It has a chat, which is read here: only its button brings it back.
         await page.keyboard.press("Enter");
+        await unarchiveButton(page).click();
         await expect(liveRow(page, billing)).toBeVisible({ timeout: 30_000 });
       });
 
@@ -1355,10 +1356,9 @@ async function runPhoneArchivedJourney(page: Page): Promise<void> {
         });
       });
 
-      await test.step("opens an archived workspace without chats", async () => {
-        await openMobileAgentSidebar(page);
-        await expectMobileAgentSidebarVisible(page);
-        await openArchivedFromPhoneMore(page);
+      await test.step("Back shows the list again, and an archived workspace without chats opens", async () => {
+        await page.getByTestId("header-back-button").click();
+        await expectCommandCenterTab(page.getByTestId("command-center-panel"), "Archived");
         await archivedResult(page, receipts).click();
         await expectMobileAgentSidebarHidden(page);
         await expect(archivedWorkspaceName(page)).toHaveText("Receipt export", { timeout: 30_000 });

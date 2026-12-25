@@ -582,6 +582,10 @@ test.describe("Workspace archive undo", () => {
 
       const desktopViewport = page.viewportSize() ?? { width: 1280, height: 720 };
       await page.setViewportSize({ width: 390, height: 720 });
+      // Back shows the Archived list the chat was picked from; the menu is there after that.
+      await page.getByTestId("header-back-button").click();
+      await page.getByTestId("command-center-panel").waitFor();
+      await page.keyboard.press("Escape");
       await page.getByRole("button", { name: "Open menu", exact: true }).first().click();
       const sidebarMore = page.locator('[data-testid="sidebar-more"]:visible');
       await expect(sidebarMore).toBeVisible();

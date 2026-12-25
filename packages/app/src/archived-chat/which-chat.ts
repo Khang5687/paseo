@@ -43,7 +43,8 @@ export function chooseArchivedChat(input: {
   if (agentId) {
     return { kind: "chat", state: cover, chat: { agentId, workspace: archive.workspace } };
   }
-  return archive.pending ? { kind: "looking" } : NONE;
+  // A lookup that failed is asked again and again; the page without a chat can wait for no answer.
+  return archive.pending && !archive.failed ? { kind: "looking" } : NONE;
 }
 
 export function isSameArchivedChat(left: ArchivedChatChoice, right: ArchivedChatChoice): boolean {

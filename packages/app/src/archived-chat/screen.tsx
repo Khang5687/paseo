@@ -20,6 +20,7 @@ import { WorkspaceHeaderProjectRow } from "@/screens/workspace/workspace-header-
 import { useCenterChromeLayout } from "@/shell-layout/provider";
 import { useSessionStore } from "@/stores/session-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
+import { withoutRequestDetails } from "@/utils/error-messages";
 import { prepareWorkspaceTab } from "@/utils/prepare-workspace-tab";
 import { useWorkspaceRef } from "@/workspace/context";
 import { FileOverChat, useFilesOverChat } from "./file-over-chat";
@@ -164,7 +165,7 @@ function ArchivedNotice({
       actionLabel={phase === "failed" ? t("common.actions.retry") : undefined}
       note={branch ? `${t("workspace.route.recovery.branch")} ${branch}` : null}
       noteTestID="workspace-archived-branch"
-      error={error}
+      error={error && withoutRequestDetails(error)}
       actionTestID="workspace-recovery-action"
       errorTestID="workspace-recovery-error"
     />

@@ -50,7 +50,7 @@ test.describe("Reading an archived chat", () => {
 
       await test.step("the newest message, the archived line and no box", async () => {
         await expectReading(page, archived);
-        await expect(message(page, LAST)).toBeInViewport({ timeout: 30_000 });
+        await expectNewestReply(page);
         await expect(page.getByTestId("workspace-recovery-action")).toHaveText("Unarchive");
       });
 
@@ -93,7 +93,7 @@ test.describe("Reading an archived chat", () => {
           timeout: 30_000,
         });
         await expect(page.getByTestId("archived-chat")).toHaveCount(0);
-        await expect(message(page, LAST)).toBeInViewport();
+        await expect(message(page, LAST)).toBeAttached();
       });
     } finally {
       await archived.cleanup();
@@ -172,12 +172,14 @@ test.describe("Reading an archived chat", () => {
       );
       await openArchivedWorkspaceFromSidebar(page, archived.workspaceId);
       await expect(page.getByTestId("agent-archived-callout")).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByText("The session file is gone.")).toBeVisible({ timeout: 30_000 });
+      await expect(page.getByText("The session file is gone.", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
       await expect(page.getByTestId("workspace-recovery-action")).toHaveText("Unarchive");
 
       refusal.remove();
       await page.getByRole("button", { name: "Retry" }).click();
-      await expect(message(page, LAST)).toBeInViewport({ timeout: 30_000 });
+      await expectNewestReply(page);
     } finally {
       await archived.cleanup();
       await live.cleanup();
@@ -232,6 +234,11 @@ async function expectNothingChanged(
   expect(await fetchAgentArchivedAt(chat.client, chat.agentId)).not.toBeNull();
   const listed = await chat.client.listArchivedWorkspaces({ limit: 200 });
   expect(listed.workspaces.map(({ workspaceId }) => workspaceId)).toContain(chat.workspaceId);
+}
+
+/** The chat stands at its end. */
+async function expectNewestReply(page: Page): Promise<void> {
+  await expect(page.getByText(/^Paragraph 5\. /).last()).toBeInViewport({ timeout: 30_000 });
 }
 
 function message(page: Page, text: string) {

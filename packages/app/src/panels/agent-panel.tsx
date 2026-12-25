@@ -109,6 +109,7 @@ import type { PaneHost } from "@/panels/panel-manifest";
 import { useAgentFactsLine } from "@/panels/agent-facts-line";
 import { PaneSubtitle } from "@/panels/pane-subtitle";
 import { definePanel } from "@/panels/panel-registry";
+import { withoutRequestDetails } from "@/utils/error-messages";
 import { RenderProfile } from "@/utils/render-profiler";
 import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
@@ -1858,7 +1859,7 @@ function ChatHistoryStatus({
       <View style={styles.historySyncOverlay}>
         <TimelineSyncErrorCallout
           title={t("agentPanel.states.failedToLoad")}
-          detail={historyReplacement.message}
+          detail={historyReplacement.message && withoutRequestDetails(historyReplacement.message)}
           isRetrying={historyReplacement.isRetrying}
           onRetry={onRetry}
         />
