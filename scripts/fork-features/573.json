@@ -1,0 +1,6 @@
+{
+  "pr": 573,
+  "title": "fix(scripts): pin the actions of the fork's workflows, and run the workflow tests in the check",
+  "tests": ["scripts/ci-workflow.test.mjs", "scripts/release-triggers.test.mjs"],
+  "e2e": ["packages/app/e2e/browser/save-location.spec.ts"]
+}
