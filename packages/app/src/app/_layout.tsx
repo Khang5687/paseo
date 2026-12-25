@@ -1,5 +1,6 @@
 import { useHardwareKeyboardPresent } from "@/keyboard";
-import { LaunchScreen, onHiddenScreensDue, useNativeSplashLaunchCommit } from "@/native-splash";
+import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
+import { useIsFirstScreenDone } from "@/native-splash/first-screen-done";
 import {
   WindowLayoutActionsHost,
   WindowLayoutSurface,
@@ -147,10 +148,7 @@ import { ControlBoardSceneHost } from "@/control-board/scene/scene-host";
 import { useGlobalNewWorkspaceAction } from "@/hooks/use-global-new-workspace-action";
 import { useLatchedBoolean } from "@/hooks/use-latched-boolean";
 import { useFaviconStatus } from "@/hooks/use-favicon-status";
-import {
-  reportNativeUserActivity,
-  subscribeNativeUserActivity,
-} from "@/hooks/native-user-activity";
+import { reportNativeUserActivity } from "@/hooks/native-user-activity";
 import { KeyboardShiftProvider } from "@/keyboard/shift";
 import { useCompactWebViewportZoomLock } from "@/hooks/use-compact-web-viewport-zoom-lock";
 import {
@@ -491,31 +489,6 @@ function AppShellLayoutProvider({
       <ShellLayoutProvider intent={intent}>{children}</ShellLayoutProvider>
     </WatchColumnProvider>
   );
-}
-
-/**
- * False until the first screen is there and settled, or touched, or the drawer is asked open: a
- * screen reader and Back do that with no touch. A closed drawer waits for it.
- */
-function useIsFirstScreenDone(): boolean {
-  const [isDone, setIsDone] = useState(isWeb);
-  useEffect(() => {
-    if (isDone) return;
-    const done = () => setIsDone(true);
-    const callOff = onHiddenScreensDue(done);
-    const unsubscribeActivity = subscribeNativeUserActivity(done);
-    const checkDrawer = () => {
-      if (usePanelStore.getState().mobilePanel.target === "agent-list") done();
-    };
-    checkDrawer();
-    const unsubscribePanels = usePanelStore.subscribe(checkDrawer);
-    return () => {
-      callOff();
-      unsubscribeActivity();
-      unsubscribePanels();
-    };
-  }, [isDone]);
-  return isDone;
 }
 
 function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppContainerProps) {

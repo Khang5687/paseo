@@ -2,6 +2,7 @@
   "pr": 543,
   "title": "perf(app): draw the saved chat first at a cold start",
   "tests": [
+    "packages/app/src/native-splash/first-screen-done.test.tsx",
     "packages/app/src/native-splash/hidden-screens.test.tsx",
     "packages/app/src/native-splash/launch.test.tsx",
     "packages/app/src/screens/workspace/workspace-route-state.test.ts",
