@@ -15,7 +15,7 @@ import Search from "lucide-react-native/icons/search";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { FlatList } from "@/components/ui/scroll-view";
-import { isWeb } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import type { Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { formatTimeOfDay, localCalendarDaysBetween } from "@/utils/time";
@@ -187,25 +187,44 @@ function PlacedRows({
   const listRef = useRef<ReactNativeFlatList<OutlineMessage>>(null);
   const centered = (index: number) =>
     resolveListOffset({ index, count: rows.length, rowHeight, height });
-  const [firstOffset] = useState(() => centered(current));
+  // Rounded up to a whole row, so that at the end the last row is whole.
+  const [firstRow] = useState(() => {
+    const index = pointedSeq === null ? current : findCurrentMessage(rows, pointedSeq);
+    return Math.ceil(centered(index) / rowHeight);
+  });
+  const firstOffset = Math.min(firstRow * rowHeight, Math.max(0, rows.length * rowHeight - height));
   // Where the list was last put. Once the reader has moved it, new rows leave it alone.
   const placedRef = useRef(firstOffset);
   const offsetRef = useRef(firstOffset);
-  const shownRowsRef = useRef(rows);
+  const shownRowsRef = useRef<OutlineMessage[] | null>(null);
+  // A native list cannot scroll to rows it has not laid out. The place waits for its new size.
+  const waitingRef = useRef(false);
 
-  const place = (offset: number) => {
+  const place = (offset: number, hasNewSize: boolean) => {
     placedRef.current = offset;
     offsetRef.current = offset;
+    waitingRef.current = hasNewSize && isNative;
     listRef.current?.scrollToOffset({ offset, animated: false });
   };
+  const placeAgain = useCallback(() => {
+    if (!waitingRef.current) return;
+    waitingRef.current = false;
+    listRef.current?.scrollToOffset({ offset: offsetRef.current, animated: false });
+  }, []);
+  const stopWaiting = useCallback(() => {
+    waitingRef.current = false;
+  }, []);
 
   // Earlier messages join above the ones on screen, and scripts between them.
   useLayoutEffect(() => {
     const shown = shownRowsRef.current;
     shownRowsRef.current = rows;
+    // The list mounts in its place.
+    if (shown === null) return;
+    const hasNewSize = shown.length !== rows.length;
     const hasMoved = Math.abs(offsetRef.current - placedRef.current) > rowHeight / 2;
     if (!hasMoved || shown.length === 0) {
-      place(centered(current));
+      place(centered(current), hasNewSize);
       return;
     }
     if (shown === rows) return;
@@ -213,21 +232,24 @@ function PlacedRows({
     const next = findCurrentMessage(rows, shown[top].seq);
     const rest = offsetRef.current - top * rowHeight;
     const wasMovedBy = offsetRef.current - placedRef.current;
-    place(Math.max(0, next * rowHeight + rest));
+    place(Math.max(0, next * rowHeight + rest), hasNewSize);
     placedRef.current = offsetRef.current - wasMovedBy;
     // The place follows the rows. The reader moving through the chat does not move the list.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, rowHeight, height]);
 
+  const pointedRef = useRef(pointedSeq);
   useLayoutEffect(() => {
+    if (pointedSeq === pointedRef.current) return;
+    pointedRef.current = pointedSeq;
     if (pointedSeq === null) return;
     const index = findCurrentMessage(rows, pointedSeq);
-    if (index >= 0) place(centered(index));
+    if (index >= 0) place(centered(index), false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pointedSeq]);
 
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    offsetRef.current = event.nativeEvent.contentOffset.y;
+    if (!waitingRef.current) offsetRef.current = event.nativeEvent.contentOffset.y;
   }, []);
   const getItemLayout = useCallback(
     (_rows: ArrayLike<OutlineMessage> | null | undefined, index: number) => ({
@@ -259,10 +281,12 @@ function PlacedRows({
       renderItem={renderItem}
       keyExtractor={keyOf}
       getItemLayout={getItemLayout}
-      initialScrollIndex={rows.length > 0 ? Math.floor(firstOffset / rowHeight) : undefined}
+      initialScrollIndex={rows.length > 0 ? firstRow : undefined}
       initialNumToRender={Math.ceil(height / rowHeight) + 1}
       windowSize={5}
       onScroll={handleScroll}
+      onScrollBeginDrag={stopWaiting}
+      onContentSizeChange={placeAgain}
       scrollEventThrottle={64}
       keyboardShouldPersistTaps="handled"
       style={styles.list}

@@ -56,8 +56,9 @@ export function readLoadedPrompts(
 }
 
 /**
- * Whether prompts can be missing between the host's index and the loaded rows. The loaded rows have
- * no holes, so an index that reaches into them needs no second ask when new messages come.
+ * Whether prompts can be missing between the host's index and these loaded ones. They must come
+ * from rows without a hole, so an index that reaches into them needs no second ask when new
+ * messages come.
  */
 export function hasPromptGap(
   indexed: readonly ChatOutlinePrompt[],

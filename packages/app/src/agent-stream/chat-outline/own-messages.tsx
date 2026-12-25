@@ -46,7 +46,7 @@ export interface OwnMessagesProps {
   rewindSeq: number | null;
   tail: readonly StreamItem[];
   getHead: () => readonly StreamItem[];
-  allLoaded: boolean;
+  hasBothEnds: boolean;
   /** Which row the reader is at, as its place in the chat's history. */
   reading: ActivePromptSource;
   nearBottom: NearBottom;
@@ -112,7 +112,7 @@ function SupportedOwnMessages({
   rewindSeq,
   tail,
   getHead,
-  allLoaded,
+  hasBothEnds,
   reading,
   nearBottom,
   viewportRef,
@@ -140,7 +140,7 @@ function SupportedOwnMessages({
     rewindSeq,
     tail,
     getHead,
-    allLoaded,
+    hasBothEnds,
     wanted,
   });
 

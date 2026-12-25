@@ -48,7 +48,7 @@ export class PromptIndex {
     this.set(NOTHING);
   }
 
-  /** A list is about to show, beside these loaded prompts. */
+  /** A list is about to show, beside these loaded prompts, which have no hole between them. */
   need(loaded: readonly ChatOutlinePrompt[]): void {
     const { history, state } = this;
     if (!history || state.status === "loading") return;

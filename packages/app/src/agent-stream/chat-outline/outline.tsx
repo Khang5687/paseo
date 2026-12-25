@@ -11,7 +11,7 @@ export const ChatOutline = memo(function ChatOutline({
   hasOlder,
   hasNewer,
   ...own
-}: Omit<OwnMessagesProps, "hasRail" | "allLoaded"> & {
+}: Omit<OwnMessagesProps, "hasRail" | "hasBothEnds"> & {
   inset: number;
   prompts: ChatOutlinePrompt[];
   activePrompt: ActivePromptSource;
@@ -27,7 +27,7 @@ export const ChatOutline = memo(function ChatOutline({
           onJumpToPrompt={own.onJump}
         />
       ) : null}
-      <OwnMessages {...own} hasRail={inset > 0} allLoaded={!hasOlder && !hasNewer} />
+      <OwnMessages {...own} hasRail={inset > 0} hasBothEnds={!hasOlder && !hasNewer} />
     </>
   );
 });

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
 import type { StreamItem } from "@/types/stream";
 import type { NearBottom } from "../near-bottom";
 import {
@@ -23,8 +24,8 @@ export interface OwnMessagesInput {
   rewindSeq: number | null;
   tail: readonly StreamItem[];
   getHead: () => readonly StreamItem[];
-  /** The loaded rows are the whole chat, so its host has nothing to add. */
-  allLoaded: boolean;
+  /** Nothing is before the first loaded row or after the last one. */
+  hasBothEnds: boolean;
   /** `now` when a list is on screen or about to be, `quiet` for lines that show at rest. */
   wanted: "no" | "quiet" | "now";
 }
@@ -38,9 +39,27 @@ export interface OwnMessages {
   retry: () => void;
 }
 
+/**
+ * Where the loaded rows without a hole begin, up to the newest one. A jump far back loads its own
+ * stretch of the chat, and what lies between is not there.
+ */
+function useLoadedStretch(serverId: string, agentId: string) {
+  const from = useSessionStore(
+    (state) => state.sessions[serverId]?.agentTimelineCursor.get(agentId)?.startSeq ?? 0,
+  );
+  const hasHoles = useSessionStore(
+    (state) =>
+      state.sessions[serverId]?.agentTimelineCursor.get(agentId)?.retainedRanges !== undefined,
+  );
+  return { from, hasHoles };
+}
+
 /** What the loaded rows know at once, and the rest from the host. Costs nothing while unwanted. */
 export function useOwnMessages(input: OwnMessagesInput): OwnMessages {
-  const { serverId, agentId, epoch, rewindSeq, tail, getHead, allLoaded, wanted } = input;
+  const { serverId, agentId, epoch, rewindSeq, tail, getHead, hasBothEnds, wanted } = input;
+  const { from, hasHoles } = useLoadedStretch(serverId, agentId);
+  // The loaded rows are the whole chat, so its host has nothing to add.
+  const allLoaded = hasBothEnds && !hasHoles;
   const index = useMemo(
     () =>
       keepPromptIndex(
@@ -65,9 +84,10 @@ export function useOwnMessages(input: OwnMessagesInput): OwnMessages {
     () => (isWanted ? readLoadedPrompts([...tail, ...getHead()], epoch) : []),
     [epoch, getHead, isWanted, tail],
   );
+  const stretch = useMemo(() => loaded.filter((prompt) => prompt.seq >= from), [from, loaded]);
   const ask = useCallback(() => {
-    if (!allLoaded) index.need(loaded);
-  }, [allLoaded, index, loaded]);
+    if (!allLoaded) index.need(stretch);
+  }, [allLoaded, index, stretch]);
   useEffect(() => {
     if (!isWanted) return;
     if (wanted === "now") {
@@ -86,10 +106,10 @@ export function useOwnMessages(input: OwnMessagesInput): OwnMessages {
         ? listOutlineMessages({
             indexed: prompts,
             loaded,
-            complete: allLoaded || (status === "ready" && !hasPromptGap(prompts, loaded)),
+            complete: allLoaded || (status === "ready" && !hasPromptGap(prompts, stretch)),
           })
         : NO_MESSAGES,
-    [allLoaded, isWanted, loaded, prompts, status],
+    [allLoaded, isWanted, loaded, prompts, status, stretch],
   );
   const own = useMemo(() => all.filter((message) => !message.fromScript), [all]);
   return useMemo(

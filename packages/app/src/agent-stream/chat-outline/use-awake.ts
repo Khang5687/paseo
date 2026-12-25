@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { NearBottom } from "../near-bottom";
 import type { ActivePromptSource } from "./model";
 
-const REST_MS = 1800;
+const REST_MS = 2500;
 const LEAVE_MS = 200;
 /** A chat that opens where it was left moves by itself first. That is not the reader. */
 const OPENING_MS = 1500;

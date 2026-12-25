@@ -482,6 +482,12 @@ test.describe("your messages on a phone", () => {
       );
       await page.getByTestId("chat-outline-search").click();
       await expect(page.getByRole("button", { name: "Close Find", exact: true })).toBeVisible();
+
+      // The chat opens again at the fifth message, with the middle of the chat not loaded.
+      await page.reload();
+      await expectTimelinePromptVisible(page, agent.prompts[4]);
+      await openList();
+      await expect(page.getByText(`Messages: ${TURNS}`, { exact: true })).toBeVisible();
     } finally {
       await agent.cleanup();
     }
