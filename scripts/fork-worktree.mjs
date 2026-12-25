@@ -19,6 +19,8 @@
 //                                                                `heavy` line; --store keeps the
 //                                                                result for other worktrees;
 //                                                                --install-only: no builds
+//   node scripts/fork-worktree.mjs build                         `add` leaves it running: `fill`,
+//                                                                and no older build after a failure
 //
 // `add` takes a spare: a finished worktree of the same base, made ahead of time at the lowest
 // priority, renamed and switched to the branch. Then it starts the next spare in the background.
@@ -48,6 +50,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -69,6 +72,7 @@ import {
   isAlive,
   PACKAGE_INPUTS,
   readStamp,
+  removeBuildsBefore,
 } from "./fork-build-lib.mjs";
 import { heavy, waitForTurn } from "./fork-heavy.mjs";
 import { SCRIPTS_FILE, typecheckScripts } from "./fork-typecheck-program.mjs";
@@ -311,11 +315,11 @@ const isPrepared = (worktree, keys) =>
   isInstalled(worktree, keys) && readStamp(path.join(worktree, PACKAGES_STAMP)) === keys.packages;
 
 /** Runs one of the fork's scripts in a checkout at the lowest priority, without waiting for it. */
-function runLater(script, args, cwd) {
+function runLater(script, args, cwd, output = "ignore") {
   const command = ["-n", "19", process.execPath, script, ...args];
   // It outlives this script: it is its own owner, and a `heavy` turn of this one is not its turn.
   const { FORK_OWNER_PID: _owner, HEAVY_HELD: _turn, ...env } = process.env;
-  spawn("nice", command, { cwd, env, detached: true, stdio: "ignore" }).unref();
+  spawn("nice", command, { cwd, env, detached: true, stdio: ["ignore", output, output] }).unref();
 }
 
 /** The spare with the least to do for `base`, taken so that a second `add` cannot take it too. */
@@ -582,6 +586,31 @@ function installAndBuild(root, { store, "install-only": installOnly }) {
   if (store) withStore(() => addMissing(root, keys, { link: true }));
 }
 
+/**
+ * What `add` leaves running. Until the build is done, tests read the older one. When it fails that
+ * older one goes, so that no test passes on it for good.
+ */
+function buildInBackground(root) {
+  const stamp = path.join(root, PACKAGES_STAMP);
+  const before = readStamp(stamp);
+  const { status, signal } = spawnSync(process.execPath, [import.meta.filename, "fill"], {
+    cwd: root,
+    stdio: "inherit",
+  });
+  if (status === 0) return log("the packages are built");
+  whilePrepareWaits(root, () => {
+    const now = readStamp(stamp);
+    // An empty stamp has the time the build started. Any other new one is a build that somebody
+    // else finished since.
+    if (now === "" && existsSync(stamp)) removeBuildsBefore(root, statSync(stamp).mtimeMs);
+    else if (now === before) removeBuildsBefore(root, Infinity);
+  });
+  throw new Error(
+    `the build failed (${signal ?? `exit ${status}`}), and the older one is removed. ` +
+      `To build again: node ${PREPARE}`,
+  );
+}
+
 /** Gives a checkout its install, built packages and typecheck state. */
 function prepareCheckout(root, worktree, timer, { canBuildLater }) {
   const keys = timer.run("hash install and package inputs", () => keysOf(worktree));
@@ -598,9 +627,12 @@ function prepareCheckout(root, worktree, timer, { canBuildLater }) {
   if (!isPrepared(worktree, keys)) {
     if (canBuildLater) {
       // Type checks, lint and commits read the sources. Tests of a package that uses another one
-      // read its build.
-      runLater(import.meta.filename, ["fill"], worktree);
-      log(`building the packages in the background; to wait for it: node ${PREPARE}`);
+      // read its build: the old one until then, so only a test of what is new there has to wait.
+      const output = path.join(worktree, ".dev/package-build.log");
+      mkdirSync(path.dirname(output), { recursive: true });
+      runLater(import.meta.filename, ["build"], worktree, openSync(output, "w"));
+      log(`building the packages in the background, log: ${output}`);
+      log(`to wait for it: node ${PREPARE}`);
     } else {
       fill("install and build", []);
     }
@@ -691,6 +723,7 @@ if (isMainModule(import.meta.url)) {
     else if (action === "install") installUnit(root);
     else if (action === "uninstall") uninstallUnit();
     else if (action === "fill") installAndBuild(root, values);
+    else if (action === "build") buildInBackground(root);
     else {
       throw new Error(
         "Usage: fork-worktree.mjs add <slug> <branch> [<base>] | remove <slug> | " +
