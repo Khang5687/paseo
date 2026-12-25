@@ -4,7 +4,6 @@ import { StyleSheet, View } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { create } from "zustand";
-import { ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { pluginRegistry } from "@/plugins/registry";
 import { AgentHeartbeatsTrack } from "@/schedules/agent-heartbeats-track";
@@ -13,7 +12,7 @@ import { SideTopicsChip } from "@/side-topics/chip";
 import { useSideTopicsStore } from "@/side-topics/store";
 import { useSessionStore } from "@/stores/session-store";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
-import { useStatusLineRoom } from "./status-line-room";
+import { AgentStatusLine } from "./agent-status-line";
 import { useLastSeenStore } from "./store";
 
 const HOST = "host-room";
@@ -119,16 +118,15 @@ function noop() {}
 /** The phone's line on top of the message box. */
 function PhoneComposer() {
   const viewportRef = useRef<View | null>(null);
-  const { keepsRoom, saveShown } = useStatusLineRoom(HOST, AGENT);
   return (
     <View style={styles.dock}>
-      <ComposerStatusLine trailing={null} keepsRoom={keepsRoom} onShownChange={saveShown}>
+      <AgentStatusLine serverId={HOST} agentId={AGENT} trailing={null}>
         <ComposerTrackBar trackViewportRef={viewportRef}>
           <SideTopicsChip serverId={HOST} agentId={AGENT} onPress={noop}>
             <AgentHeartbeatsTrack serverId={HOST} agentId={AGENT} />
           </SideTopicsChip>
         </ComposerTrackBar>
-      </ComposerStatusLine>
+      </AgentStatusLine>
       <View testID="message-box" style={styles.box} />
     </View>
   );

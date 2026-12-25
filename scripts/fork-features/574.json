@@ -2,7 +2,7 @@
   "pr": 574,
   "title": "fix(app): the end of a chat stays put when you open it",
   "tests": [
-    "packages/app/src/composer/last-seen/status-line-room.browser.test.tsx",
+    "packages/app/src/composer/last-seen/agent-status-line.browser.test.tsx",
     "packages/app/src/composer/last-seen/store.test.ts",
     "packages/app/src/composer/pill-room.browser.test.tsx",
     "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
