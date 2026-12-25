@@ -1,4 +1,14 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  oneof,
+  property,
+  string,
+  tuple,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { presentQueue } from "./view";
@@ -40,6 +50,30 @@ function present(
     },
   );
 }
+
+/** What the fork's scripts and agent-home open a message with, as the host gets it. */
+const fromScript = (words: string) =>
+  `<system-agent-home kind="script">\n${words}\n</system-agent-home>`;
+
+const spoken = (words: string) => wrapSpokenInput(words, "dictation");
+
+it("rule: a waiting message shows its words whole, never the tag a script or a voice put on it", () => {
+  const words = oneof(
+    constantFrom("#1 is READY.", "a < b > c", "<b>bold</b>", "Đổi màu 🙂", "one\n\ntwo\n  three"),
+    string({ minLength: 1 }).filter((text) => text.trim() === text && text !== ""),
+  );
+  const sent = tuple(
+    words,
+    constantFrom(fromScript, spoken, (text: string) => text),
+  );
+  const run = property(array(sent, { minLength: 1, maxLength: 4 }), (messages) => {
+    const queue = present(
+      messages.map(([text, wrap], index) => item(`m${index}`, { text: wrap(text) })),
+    );
+    expect(queue.rows.map((row) => row.preview)).toEqual(messages.map(([text]) => text));
+  });
+  assertProperty(run);
+});
 
 describe("presentQueue", () => {
   it("shows a message's run results by name, not as the text the agent gets", () => {
