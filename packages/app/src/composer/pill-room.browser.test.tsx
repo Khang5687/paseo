@@ -12,6 +12,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
 import { ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar, ComposerTrackPill } from "@/composer/tracks";
+import { ComposerPill } from "@/plugins/composer-pill-items/kit";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
 
 const WORDS = ["2", "open", "questions", "·", "Q701", "Q702", "waiting", "on", "disk"];
@@ -131,3 +132,26 @@ it("rule: with more than one pill none takes the row, so he sees that there are 
     { numRuns: 25 },
   );
 }, 60_000);
+
+function PluginPillRow({ hasPill }: { hasPill: boolean }) {
+  const viewportRef = useRef<View | null>(null);
+  return (
+    <ComposerStatusLine trailing={null}>
+      <ComposerTrackBar trackViewportRef={viewportRef}>
+        {hasPill ? <ComposerPill icon="star" label="Deploy" onPress={noop} /> : null}
+      </ComposerTrackBar>
+    </ComposerStatusLine>
+  );
+}
+function noop() {}
+
+it("gives the phone's line its room for a plugin's pill alone, and none for no pill", async () => {
+  const isInLayout = () => getComputedStyle(find("composer-status-line")!).position !== "absolute";
+  await mountInApp(<PluginPillRow hasPill />);
+  await expect.poll(() => find("composer-status-line")).not.toBeNull();
+  expect(isInLayout()).toBe(true);
+  await unmountFromApp();
+  await mountInApp(<PluginPillRow hasPill={false} />);
+  await expect.poll(() => find("composer-status-line")).not.toBeNull();
+  expect(isInLayout()).toBe(false);
+});

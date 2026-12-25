@@ -1,6 +1,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -89,16 +90,12 @@ export function ComposerTrackBar({
   // In the phone's status line the bar is part of the composer's layout, not an overlay, and it
   // tells the line whether it has any pill to show.
   const statusLine = useComposerStatusLine();
-  const { onContentSizeChange: onBoundaryContentSizeChange } = scrollBoundary;
-  const handleContentSizeChange = useCallback(
-    (width: number) => {
-      onBoundaryContentSizeChange(width);
-      statusLine?.reportStatusWidth(width);
-    },
-    [onBoundaryContentSizeChange, statusLine],
-  );
-  useEffect(() => () => statusLine?.reportStatusWidth(0), [statusLine]);
   const [pillCount, setPillCount] = useState(0);
+  const hasPills = pillCount > 0;
+  useLayoutEffect(() => {
+    statusLine?.reportPills(hasPills);
+    return () => statusLine?.reportPills(false);
+  }, [hasPills, statusLine]);
   const [rowWidth, setRowWidth] = useState<number | null>(null);
   const addPill = useCallback(() => {
     setPillCount((count) => count + 1);
@@ -135,7 +132,7 @@ export function ComposerTrackBar({
             keyboardShouldPersistTaps="handled"
             showsHorizontalScrollIndicator={false}
             onLayout={scrollBoundary.onLayout}
-            onContentSizeChange={handleContentSizeChange}
+            onContentSizeChange={scrollBoundary.onContentSizeChange}
             onScroll={scrollBoundary.onScroll}
             scrollEventThrottle={16}
           >

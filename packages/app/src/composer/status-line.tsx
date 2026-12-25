@@ -1,6 +1,7 @@
 import {
   createContext,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactElement,
@@ -10,8 +11,8 @@ import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
 interface ComposerStatusLineValue {
-  /** The track bar reports how wide its pills are, so an empty line takes no room. */
-  reportStatusWidth: (width: number) => void;
+  /** The track bar says whether it holds a pill, so an empty line takes no room. */
+  reportPills: (hasPills: boolean) => void;
 }
 
 const ComposerStatusLineContext = createContext<ComposerStatusLineValue | null>(null);
@@ -35,20 +36,29 @@ export function useComposerStatusLine(): ComposerStatusLineValue | null {
  * part of the composer's layout, so the transcript ends above it and nothing covers a message.
  *
  * The line takes no room when it has nothing to show. Pills come and go on their own (a plugin
- * pill, the changes pill), so the track bar measures its content and reports it; while hidden
- * the line is still laid out, out of the flow, so the report keeps arriving.
+ * pill, the changes pill), so the track bar counts them and reports it before the paint: measured
+ * widths come after it, and the end of the chat would jump on every switch. While hidden the line
+ * is still mounted, out of the flow, so its pills keep counting.
  */
 export function ComposerStatusLine({
   children,
   trailing,
+  keepsRoom = false,
+  onShownChange,
 }: {
   /** The pane's tracks. */
   children: ReactNode;
   trailing: ReactNode;
+  /** Holds the line's room while it is not known yet whether it has something to show. */
+  keepsRoom?: boolean;
+  /** Told whether the line has something to show, once drawn and at every change. */
+  onShownChange?: (isShown: boolean) => void;
 }): ReactElement {
-  const [statusWidth, setStatusWidth] = useState(0);
-  const value = useMemo<ComposerStatusLineValue>(() => ({ reportStatusWidth: setStatusWidth }), []);
-  const visible = statusWidth > 0 || trailing != null;
+  const [hasPills, setHasPills] = useState(false);
+  const value = useMemo<ComposerStatusLineValue>(() => ({ reportPills: setHasPills }), []);
+  const isShown = hasPills || trailing != null;
+  useEffect(() => onShownChange?.(isShown), [isShown, onShownChange]);
+  const visible = isShown || keepsRoom;
   return (
     <ComposerStatusLineContext.Provider value={value}>
       <View
@@ -78,7 +88,7 @@ const styles = StyleSheet.create((theme) => ({
     marginBottom: -theme.spacing[2],
     gap: theme.spacing[2],
   },
-  // Out of the flow, so the composer's gap does not count it, but still laid out for the report.
+  // Out of the flow, so the composer's gap does not count it.
   hidden: {
     position: "absolute",
     top: 0,

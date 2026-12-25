@@ -129,6 +129,7 @@ import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
 import { ComposerStatusLine } from "@/composer/status-line";
+import { useStatusLineRoom } from "@/composer/last-seen/status-line-room";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
 import { useCreateFlowStore } from "@/stores/create-flow-store";
@@ -1409,16 +1410,21 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   // On the phone the tracks and the draft history share one line on the composer's top edge
   // instead of floating over the transcript in two rows.
   const tracksInStatusLine = useIsCompactFormFactor() && hasAgentComposer && showsTrack;
+  const { keepsRoom, saveShown } = useStatusLineRoom(serverId, agentId);
   const composerTopAccessory = useMemo(
     () =>
       tracksInStatusLine ? (
-        <ComposerStatusLine trailing={draftHistoryControl}>
+        <ComposerStatusLine
+          trailing={draftHistoryControl}
+          keepsRoom={keepsRoom}
+          onShownChange={saveShown}
+        >
           <AgentTracks agentId={agentId} parentAgentId={parentPillAgentId} />
         </ComposerStatusLine>
       ) : (
         draftHistoryControl
       ),
-    [agentId, draftHistoryControl, parentPillAgentId, tracksInStatusLine],
+    [agentId, draftHistoryControl, keepsRoom, parentPillAgentId, saveShown, tracksInStatusLine],
   );
   // Stabilize the agentInputDraft object identity so that memo(AgentComposerSection) can bail out
   // when only toast state changes (which does not affect any draft field).

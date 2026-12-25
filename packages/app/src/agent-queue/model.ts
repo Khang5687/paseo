@@ -25,6 +25,11 @@ type AgentQueueClient = SyncClient &
     | "setAgentQueuePaused"
   >;
 
+interface QueueContent {
+  held: boolean;
+  items: PaseoAgentQueueItem[];
+}
+
 export interface AgentQueueSnapshot {
   status: SyncStatus;
   /** The host waits for Send now or the next prompt before it sends these. */
@@ -43,11 +48,17 @@ export function createAgentQueueModel({
   agentId,
   initialActive,
   host = hostRuntimeSyncHost(serverId),
+  lastSeen = null,
+  onSeen,
 }: {
   serverId: string;
   agentId: string;
   initialActive?: boolean;
   host?: HostSyncConnection<AgentQueueClient>;
+  /** Shown as `stale` until the host answers, so the rows are there when the chat is drawn. */
+  lastSeen?: QueueContent | null;
+  /** Told every queue the host sends. */
+  onSeen?: (queue: QueueContent) => void;
 }) {
   const store = createHostSyncStore({
     host,
@@ -65,13 +76,14 @@ export function createAgentQueueModel({
   const getSnapshot = (): AgentQueueSnapshot => {
     const source = store.getSnapshot();
     if (view?.source !== source || view.busy !== busy) {
+      const stand = source.status === "loading" && !source.data ? lastSeen : null;
       view = {
         source,
         busy,
         snapshot: {
-          status: source.status,
-          held: source.data?.meta.held ?? false,
-          items: source.data?.items ?? [],
+          status: stand ? "stale" : source.status,
+          held: source.data?.meta.held ?? stand?.held ?? false,
+          items: source.data?.items ?? stand?.items ?? [],
           busy: mergeSets(busy, source.pending),
         },
       };
@@ -81,6 +93,11 @@ export function createAgentQueueModel({
   const changed = () => {
     view = null;
     for (const listener of listeners) listener();
+  };
+
+  const reportSeen = () => {
+    const { status, data } = store.getSnapshot();
+    if (status === "ready" && data) onSeen?.({ held: data.meta.held, items: [...data.items] });
   };
 
   const connected = (): AgentQueueClient => {
@@ -114,7 +131,10 @@ export function createAgentQueueModel({
     getSnapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      const unsubscribe = store.subscribe(listener);
+      const unsubscribe = store.subscribe(() => {
+        reportSeen();
+        listener();
+      });
       return () => {
         listeners.delete(listener);
         unsubscribe();

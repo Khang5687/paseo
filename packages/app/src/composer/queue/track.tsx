@@ -42,7 +42,7 @@ import { isNative, isWeb } from "@/constants/platform";
 import type { SendBehavior } from "@/composer/input/state";
 import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
 import { useKeyboardIsOver } from "@/keyboard/shift";
-import { useHostFeature } from "@/runtime/host-features";
+import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { ICON_SIZE } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
@@ -141,7 +141,8 @@ export function ComposerQueueTrack({
   const iconSize = paneContentToolbarIconSize(isCompact);
   const { model, queue } = useAgentQueue(serverId, agentId);
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
-  const canControl = useHostFeature(serverId, "agentQueueControls");
+  // Until the host says, rows from the last visit stand as they did then.
+  const canControl = useHostFeatureAvailability(serverId, "agentQueueControls") !== false;
   const titles = useSessionStore(useShallow(selectSenderTitles(queue.items, serverId)));
   const deliveredIds = useSessionStore((state) =>
     queue.items.length > 0

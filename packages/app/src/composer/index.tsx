@@ -229,7 +229,7 @@ import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
 import { ComposerInputCap } from "@/composer/dock";
-import { useHostFeature } from "@/runtime/host-features";
+import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
 import { ComposerGithubPicker } from "./github-picker";
@@ -1782,7 +1782,8 @@ function ComposerContentImpl({
     return false;
   });
   // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-  const supportsQueue = useHostFeature(serverId, "agentMessageQueue");
+  const queueAvailability = useHostFeatureAvailability(serverId, "agentMessageQueue");
+  const supportsQueue = queueAvailability === true;
   // COMPAT(agentQueueControls): added in fork v0.18.x, remove gate after 2027-12-04.
   const canMoveQueued = useHostFeature(serverId, "agentQueueControls");
   const activeSendBehavior = resolveActiveSendBehavior(
@@ -3002,7 +3003,7 @@ function ComposerContentImpl({
         >
           <View style={inputAreaContentStyle}>
             {isFullscreen ? null : topAccessory}
-            {!isFullscreen && hasAgent && supportsQueue ? (
+            {!isFullscreen && hasAgent && queueAvailability !== false ? (
               <ComposerQueueTrack
                 serverId={serverId}
                 agentId={agentId}
