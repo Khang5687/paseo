@@ -3,6 +3,7 @@ import type { StyleProp, ViewStyle } from "react-native";
 import { getAssistantReply, type StreamItem } from "@/types/stream";
 import type { ReadingRowReplacements } from "./reading-anchor";
 import { continuesResponse } from "./turn-membership";
+import type { RevealedHistory } from "./use-stream-history-window";
 import type { StreamHistoryBoundary, StreamRenderSegments } from "./model";
 import type {
   BottomAnchorLocalRequest,
@@ -97,6 +98,7 @@ export interface StreamRenderInput {
   segments: StreamRenderSegments;
   historyRowRevision?: StreamHistoryRowRevision;
   liveHeadRowRevision?: unknown;
+  revealedHistory?: RevealedHistory | null;
   /** Presentation rows replaced by another row after history is folded. */
   readingRowReplacements?: ReadingRowReplacements;
   boundary: StreamHistoryBoundary;

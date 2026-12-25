@@ -26,6 +26,7 @@ import type { Theme } from "@/styles/theme";
 import { WEB_SCROLLBAR_SIZE_PX } from "@/styles/web-scrollbar";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import { estimateStreamItemHeight } from "./web-virtualization";
+import { findLateRows, useLateDraw } from "./late-rows";
 import { createReadingAnchor } from "./reading-anchor";
 import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./strategy";
 import { useRevisedHistoryRows } from "./history-row-revision";
@@ -443,13 +444,20 @@ const StreamRowContent = React.memo(function StreamRowContent({
   index,
   items,
   render,
+  lateHeight,
 }: {
+  /** The height a late row holds until it is drawn. */
+  lateHeight?: number;
   revision?: StreamRenderInput["liveHeadRowRevision"];
   item: StreamItem;
   index: number;
   items: StreamItem[];
   render: StreamRenderInput["renderers"]["renderHistoryVirtualizedRow"];
 }) {
+  const { isDrawn, placeholderRef } = useLateDraw(lateHeight !== undefined);
+  const placeholderStyle = useMemo(() => ({ height: lateHeight }), [lateHeight]);
+  // Busy, so chat find waits before it counts here.
+  if (!isDrawn) return <div ref={placeholderRef} aria-busy="true" style={placeholderStyle} />;
   return render(item, index, items);
 });
 
@@ -487,6 +495,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     outlineInset = 0,
     bottomOverlayInset = 0,
     isMobileBreakpoint,
+    revealedHistory,
   } = props;
   const historyVirtualized = useRevisedHistoryRows(
     inputSegments.historyVirtualized,
@@ -680,6 +689,17 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   // The scroll viewport keeps its width when the reading column changes.
   // Track the effective column width for cached measurements and estimates.
   const contentWidth = readContentWidth();
+  const lateRows = useMemo(
+    () =>
+      findLateRows({
+        rows: segments.historyMounted,
+        revealed: revealedHistory,
+        viewportHeight: scrollContainerRef.current?.clientHeight ?? 0,
+        estimateHeight: (item) =>
+          estimateStreamItemHeight({ item, contentMaxWidth: readContentWidth() ?? 0 }),
+      }),
+    [readContentWidth, revealedHistory, segments.historyMounted],
+  );
   const rowVirtualizer = useVirtualizer({
     count: segments.historyVirtualized.length,
     enabled: shouldUseVirtualizer,
@@ -1730,10 +1750,11 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
           index={index}
           items={segments.historyMounted}
           render={renderHistoryMountedRow}
+          lateHeight={lateRows.get(item.id)}
         />
       </div>
     ));
-  }, [renderHistoryMountedRow, segments.historyMounted]);
+  }, [lateRows, renderHistoryMountedRow, segments.historyMounted]);
   const liveHeadRows = useMemo(() => {
     return segments.liveHead.map((item, index) => (
       <div

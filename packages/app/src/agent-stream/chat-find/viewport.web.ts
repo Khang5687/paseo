@@ -100,6 +100,9 @@ export function createFindViewport({
           resolve({ occurrence: index, count: ranges.length });
         };
         signal.addEventListener("abort", cancelled, { once: true });
+        // Rows that are not mounted yet are drawn by the first frame, not asked for in it.
+        const { visibleMessageIds, revealLoadedMessage } = getBindings();
+        if (!visibleMessageIds.has(messageId)) revealLoadedMessage(messageId);
         frame = requestAnimationFrame(poll);
       });
     },
