@@ -1,0 +1,56 @@
+diff --git a/node_modules/@vitest/browser-playwright/dist/index.js b/node_modules/@vitest/browser-playwright/dist/index.js
+index f690b4d..4cda20a 100644
+--- a/node_modules/@vitest/browser-playwright/dist/index.js
++++ b/node_modules/@vitest/browser-playwright/dist/index.js
+@@ -945,6 +945,43 @@ class PlaywrightBrowserProvider {
+ 		})();
+ 		return this.browserPromise;
+ 	}
++	// Paseo: as in vitest 5 (vitest-dev/vitest#11083). One route stays for good, so clearing the
++	// mocks of a finished file never turns request interception off under a request in flight.
++	armedContexts = new WeakMap();
++	armInterception(page) {
++		if (this.browserName !== "chromium") {
++			return Promise.resolve();
++		}
++		const context = page.context();
++		const armed = this.armedContexts.get(context) ?? this.probeInterception(page).catch((error) => {
++			this.armedContexts.delete(context);
++			throw error;
++		});
++		this.armedContexts.set(context, armed);
++		return armed;
++	}
++	async probeInterception(page) {
++		const probeUrl = "/__vitest_interception_probe__";
++		const probePattern = `**${probeUrl}`;
++		const context = page.context();
++		await context.route(probePattern, (route) => route.fulfill({
++			status: 204,
++			headers: { "x-vitest-probe": "1" }
++		}));
++		const deadline = Date.now() + 5e3;
++		while (Date.now() < deadline) {
++			const intercepted = await page.evaluate((url) => fetch(url, {
++				cache: "no-store",
++				signal: AbortSignal.timeout(1e3)
++			}).then((r) => r.headers.has("x-vitest-probe"), () => false), probeUrl).catch(() => false);
++			if (intercepted) {
++				return;
++			}
++			await new Promise((resolve) => setTimeout(resolve, 10));
++		}
++		await context.unroute(probePattern);
++		throw new Error(`Cannot verify that ${this.browserName} request interception is active after 5s; module mocks would not apply reliably (vitest-dev/vitest#8339)`);
++	}
+ 	createMocker() {
+ 		const idPredicates = new Map();
+ 		const sessionIds = new Map();
+@@ -984,6 +1021,7 @@ class PlaywrightBrowserProvider {
+ 		return {
+ 			register: async (sessionId, module) => {
+ 				const page = this.getPage(sessionId);
++				await this.armInterception(page);
+ 				const { url: moduleUrl, predicate } = createPredicate(module.url);
+ 				const key = predicateKey(sessionId, moduleUrl);
+ 				const existingPredicate = idPredicates.get(key);
