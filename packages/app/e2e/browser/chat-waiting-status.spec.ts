@@ -5,9 +5,9 @@ import { openAgentRoute } from "../support/helpers/mock-agent";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 
-// Everything that asks you is the Asks you dot colour: purple by default, orange when
-// Settings > Appearance > Dot colours says so. A chat that waits only on a command you run
-// is the Command waiting colour instead: teal by default (owner Q604).
+// Everything that asks you is the Needs you dot color: purple by default, orange when
+// Settings > Appearance > Dot colors says so. A chat that waits only on a command you run
+// is the Command to run color instead: teal by default (owner Q604).
 
 // theme.colors.palette.purple[500] and palette.orange[600].
 const ASKING_PURPLE = "rgb(168, 85, 247)";
@@ -136,7 +136,7 @@ test.describe("Chat asking color", () => {
   test.describe("phone", () => {
     test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
-    test("Dot colours Asks you Orange turns the asking row and pill orange, picked by tapping", async ({
+    test("Dot colors Needs you Orange turns the asking row and pill orange, picked by tapping", async ({
       page,
     }) => {
       const { workspace } = await seedChat("chat-waiting-orange-", {

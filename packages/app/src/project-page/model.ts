@@ -1,5 +1,19 @@
+import type { TFunction } from "i18next";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import {
+  deriveAgentStateBucket,
+  getAgentWaitingOn,
+  isAgentWaitingOnlyOnCommands,
+  type AgentStateBucketInput,
+} from "@getpaseo/protocol/agent-state-bucket";
+import { countWaitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
+import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
+import type { ProjectStatusKind } from "@/hooks/sidebar-workspaces-view-model";
+import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
+import { hostSupportsFeature } from "@/runtime/host-features";
+import type { Agent, SessionState } from "@/stores/session-store";
+import { workspaceAgentStatus } from "@/utils/workspace-agent-activity";
 
 /**
  * The project page (owner decisions q541-q546, docs/project-page.md): one page per sidebar
@@ -20,26 +34,46 @@ interface WorkspaceInput {
 }
 
 /** The parts of a session agent the page reads. */
-export interface ProjectPageAgentInput {
-  id: string;
-  serverId: string;
-  status: AgentLifecycleStatus;
-  title: string | null;
-  cwd: string;
-  workspaceId?: string;
-  labels: Record<string, string>;
-  archivedAt?: Date | null;
-  background?: boolean;
-  lastActivityAt: Date;
-  createdAt: Date;
-  requiresAttention?: boolean;
-  attentionReason?: "finished" | "error" | "permission" | null;
-}
+export type ProjectPageAgentInput = Pick<
+  Agent,
+  | "id"
+  | "serverId"
+  | "status"
+  | "turn"
+  | "title"
+  | "cwd"
+  | "workspaceId"
+  | "labels"
+  | "archivedAt"
+  | "background"
+  | "lastActivityAt"
+  | "createdAt"
+  | "requiresAttention"
+  | "attentionReason"
+  | "pendingPermissions"
+  | "openQuestions"
+  | "ownerTodos"
+  | "backgroundWork"
+  | "waitingOn"
+  | "pausedAt"
+  | "pausedBy"
+>;
 
 /** The parts of a host's session the page reads. */
 export interface ProjectPageSessionInput {
   agents: ReadonlyMap<string, ProjectPageAgentInput>;
   workspaces: ReadonlyMap<string, WorkspaceInput>;
+  serverInfo?: SessionState["serverInfo"];
+}
+
+/** What a chat is doing, as its sidebar row says it. */
+export interface ProjectPageChatState {
+  /** Its dot; null for a chat that is done and was opened. */
+  kind: ProjectStatusKind | null;
+  /** How many jobs and subagents it waits on. */
+  waitingOn: number;
+  /** Paused after its turn, or on hold with its subagents (docs/pause.md). */
+  pause: "paused" | "onHold" | null;
 }
 
 export interface ProjectPageAgent {
@@ -49,9 +83,8 @@ export interface ProjectPageAgent {
   workspaceId: string | null;
   title: string;
   status: AgentLifecycleStatus;
+  state: ProjectPageChatState;
   lastActivityAt: Date;
-  requiresAttention: boolean;
-  attentionReason: "finished" | "error" | "permission" | null;
   /** Its `brief=<repo>:<path>` label, the brief it works from; null when it has none. */
   briefLabel: string | null;
 }
@@ -87,7 +120,73 @@ function isAgentInProject(
   return isPathInside(agent.cwd, host.iconWorkingDir);
 }
 
-function toPageAgent(agent: ProjectPageAgentInput): ProjectPageAgent {
+function pauseOf(agent: ProjectPageAgentInput): ProjectPageChatState["pause"] {
+  if (agent.pausedBy) return "onHold";
+  return agent.pausedAt ? "paused" : null;
+}
+
+/** The same rule the host gives the chat's sidebar row, so the two never tell him different things. */
+export function chatState(
+  agent: ProjectPageAgentInput,
+  serverInfo: ProjectPageSessionInput["serverInfo"],
+): ProjectPageChatState {
+  const input: AgentStateBucketInput = {
+    status: agent.status === "initializing" ? "running" : workspaceAgentStatus(agent),
+    pendingPermissionCount: agent.pendingPermissions.length,
+    requiresAttention: agent.requiresAttention,
+    attentionReason: agent.attentionReason,
+    openQuestionCount: countUnheldQuestions(agent.openQuestions),
+    waitingCommandCount: hostSupportsFeature(serverInfo, "ownerTodoCommands")
+      ? countWaitingCommandTodos(agent.ownerTodos)
+      : 0,
+    backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
+    onHold: Boolean(agent.pausedBy),
+  };
+  return {
+    kind: chatStateKind(input),
+    waitingOn: getAgentWaitingOn(input),
+    pause: pauseOf(agent),
+  };
+}
+
+function chatStateKind(input: AgentStateBucketInput): ProjectStatusKind | null {
+  const bucket = deriveAgentStateBucket(input);
+  if (bucket === "done") return null;
+  if (bucket !== "needs_input") return bucket;
+  return isAgentWaitingOnlyOnCommands(input) ? "command" : "needsInput";
+}
+
+/** That state in words. `since` is how long ago the chat last did something. */
+export function describeChatState(
+  state: ProjectPageChatState,
+  since: string,
+  t: TFunction,
+): string {
+  switch (state.kind) {
+    case "needsInput":
+    case "command":
+      return t("sidebar.statusBucket.needsInput");
+    case "failed":
+      return t("sidebar.statusBucket.failed");
+    case "running":
+      return t("sidebar.statusBucket.working");
+    default:
+      break;
+  }
+  if (state.pause === "onHold") return t("spend.onHold");
+  if (state.pause === "paused") return t("spend.paused");
+  if (state.kind === "waiting") {
+    return t("projectPage.waitingOnCount", { count: state.waitingOn });
+  }
+  if (state.kind === "attention") return t("sidebar.statusBucket.readyToReview");
+  return t("projectPage.idleSince", { time: since });
+}
+
+function toPageAgent(
+  agent: ProjectPageAgentInput,
+  serverInfo: ProjectPageSessionInput["serverInfo"],
+): ProjectPageAgent {
   return {
     key: `${agent.serverId}:${agent.id}`,
     serverId: agent.serverId,
@@ -95,9 +194,8 @@ function toPageAgent(agent: ProjectPageAgentInput): ProjectPageAgent {
     workspaceId: agent.workspaceId ?? null,
     title: agent.title?.trim() || agent.id.slice(0, 8),
     status: agent.status,
+    state: chatState(agent, serverInfo),
     lastActivityAt: agent.lastActivityAt,
-    requiresAttention: agent.requiresAttention === true,
-    attentionReason: agent.attentionReason ?? null,
     briefLabel: agent.labels.brief?.trim() || null,
   };
 }
@@ -120,7 +218,7 @@ function listProjectChats(
     for (const agent of session.agents.values()) {
       if (!isLive(agent) || !keep(agent)) continue;
       if (!isAgentInProject(agent, host, session.workspaces)) continue;
-      rows.push(toPageAgent(agent));
+      rows.push(toPageAgent(agent, session.serverInfo));
     }
   }
   return rows.sort((a, b) => b.lastActivityAt.getTime() - a.lastActivityAt.getTime());
@@ -157,13 +255,8 @@ export function findNewestProjectChat(
   );
 }
 
-const RUNNING_STATUSES: Partial<Record<AgentLifecycleStatus, true>> = {
-  initializing: true,
-  running: true,
-};
-
-export function isAgentRunning(agent: Pick<ProjectPageAgent, "status">): boolean {
-  return RUNNING_STATUSES[agent.status] === true;
+export function isAgentRunning(agent: Pick<ProjectPageAgent, "state">): boolean {
+  return agent.state.kind === "running";
 }
 
 /**
@@ -183,7 +276,7 @@ export function listManagerSubagents(
       if (!isLive(agent)) continue;
       const parent = getParentAddressFromLabels(agent.labels, serverId);
       if (!parent || !managerKeys.has(`${parent.serverId}:${parent.agentId}`)) continue;
-      rows.push(toPageAgent(agent));
+      rows.push(toPageAgent(agent, session.serverInfo));
     }
   }
   return rows.sort((a, b) => {
@@ -221,6 +314,27 @@ export function filterRowsToProject<T extends WorkspaceRowInput>(
       sessions[row.serverId]?.workspaces.get(row.workspaceId)?.projectId,
     ),
   );
+}
+
+/** Whether the chat waits on nothing but commands. Each one is a to-do with its own Run. */
+function waitsOnlyOnCommands(chat: NeedsYouChat): boolean {
+  return (
+    chat.waitingCommands.length > 0 &&
+    chat.questionGroups.length === 0 &&
+    chat.permissions.length === 0
+  );
+}
+
+/**
+ * What the Waiting on you card lists and counts: each thing once. A chat that only waits on
+ * commands is left out, because those commands are the to-dos below it.
+ */
+export function projectWaiting(
+  chats: readonly NeedsYouChat[],
+  todos: readonly Pick<OwnerTodoRow, "todo">[],
+): { chats: NeedsYouChat[]; count: number } {
+  const listed = chats.filter((chat) => !waitsOnlyOnCommands(chat));
+  return { chats: listed, count: listed.length + todos.filter((row) => !row.todo.old).length };
 }
 
 /** An archived manager, as the host's agent history returns it. */

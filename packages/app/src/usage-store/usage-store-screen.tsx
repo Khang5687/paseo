@@ -31,10 +31,11 @@ import {
   summarizeTaps,
   tapScreenKey,
   type UsageAccountCard,
+  type UsageStoreStatus,
   type UsageStoreTab,
 } from "./model";
 import { LimitValueCard } from "./limit-value-card";
-import { useUsageStoreReport } from "./use-usage-store-report";
+import { useUsageStoreReport, useUsageStoreStatus } from "./use-usage-store-report";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 
 const ThemedChevronRight = withUnistyles(ChevronRight);
@@ -64,7 +65,9 @@ export function UsageStoreScreen(): ReactElement {
 function UsageStoreScreenContent(): ReactElement {
   const { t, i18n } = useTranslation();
   const [tab, setTab] = useState<UsageStoreTab>("agents");
-  const { host, report, loading, failed } = useUsageStoreReport();
+  const reportState = useUsageStoreReport();
+  const { host, report } = reportState;
+  const status = useUsageStoreStatus(reportState);
   const tabs = useMemo<SegmentedControlOption<UsageStoreTab>[]>(
     () => [
       { value: "agents", label: t("usageStore.tabs.agents"), testID: "usage-store-tab-agents" },
@@ -74,11 +77,6 @@ function UsageStoreScreenContent(): ReactElement {
     [t],
   );
   const collected = report ? newestCollected(report) : null;
-
-  let status: string | null = null;
-  if (!host || (!loading && !failed && !report)) status = t("usageStore.noStore");
-  else if (failed) status = t("usageStore.hostFailed", { host: host.label });
-  else if (loading) status = t("usageStore.loading");
 
   return (
     <View style={styles.container} testID="usage-store-screen">
@@ -98,11 +96,7 @@ function UsageStoreScreenContent(): ReactElement {
         {report && host && tab === "taps" ? (
           <TapsTabOrUpdate taps={report.taps} hostLabel={host.label} />
         ) : null}
-        {status ? (
-          <Text style={styles.empty} testID="usage-store-status">
-            {status}
-          </Text>
-        ) : null}
+        {status ? <UsageStoreStatusText status={status} hostLabel={host?.label ?? ""} /> : null}
         {report && host ? (
           <Text style={styles.note} testID="usage-store-updated">
             {collected
@@ -117,6 +111,42 @@ function UsageStoreScreenContent(): ReactElement {
           </Text>
         ) : null}
       </ScrollView>
+    </View>
+  );
+}
+
+/** Fills the usage store; run it on the computer the daemon runs on (docs/usage-page.md). */
+const FILL_COMMAND = "agent-home usage store";
+
+function UsageStoreStatusText({
+  status,
+  hostLabel,
+}: {
+  status: UsageStoreStatus;
+  hostLabel: string;
+}): ReactElement {
+  const { t } = useTranslation();
+  let text: string;
+  switch (status.kind) {
+    case "loading":
+      text = t("usageStore.loading");
+      break;
+    case "failed":
+      text = t("usageStore.hostFailed", { host: hostLabel });
+      break;
+    case "away":
+      text = t("usageStore.away", { hosts: status.hosts.join(", ") });
+      break;
+    case "none":
+      text = t("usageStore.noStore");
+      break;
+  }
+  return (
+    <View testID="usage-store-status">
+      <Text style={styles.empty}>{text}</Text>
+      {status.kind === "none" ? (
+        <Text style={styles.empty}>{t("usageStore.howToFill", { command: FILL_COMMAND })}</Text>
+      ) : null}
     </View>
   );
 }
