@@ -109,6 +109,32 @@ function moduleName(file) {
     .replace(/\/index$/, "");
 }
 
+const WITHOUT_ENDING = [
+  "",
+  ".ts",
+  ".tsx",
+  ".d.ts",
+  ".mts",
+  ".d.mts",
+  ".js",
+  ".jsx",
+  ".mjs",
+  "/index.ts",
+  "/index.tsx",
+  "/index.js",
+];
+
+/** The files an imported path can mean, in the compiler's order. */
+function candidatesFor(target) {
+  const script = /^(.*)\.([cm]?)(jsx?)$/.exec(target);
+  if (!script) return WITHOUT_ENDING.map((end) => target + end);
+  // The compiler takes a script's types, when it has some beside it, before the script. Those of
+  // `x.mjs` are in `x.mts` or `x.d.mts`: an `x.ts` beside it is another file.
+  const [, base, kind] = script;
+  const types = kind ? [`.${kind}ts`, `.d.${kind}ts`] : [".ts", ".tsx", ".d.ts"];
+  return [...types.map((end) => base + end), target];
+}
+
 /** The path a specifier names in this repo, or null for an installed package. */
 function resolveSpecifier(specifier, fromFile, paths) {
   if (specifier.startsWith(".")) return path.posix.join(path.posix.dirname(fromFile), specifier);
@@ -708,25 +734,9 @@ export class TypeProgram {
     for (const specifier of specifiersIn(text)) {
       const target = resolveSpecifier(specifier, file, this.state.config.paths);
       if (target === null || isInstalled(target) || isOtherPackageType(target)) continue;
-      const base = target.replace(/\.([cm]?)jsx?$/, "");
-      const found = [
-        // The compiler takes a script's types, when it has some beside it, before the script.
-        ...(base === target ? [target] : []),
-        ...[
-          ".ts",
-          ".tsx",
-          ".d.ts",
-          ".mts",
-          ".d.mts",
-          ".js",
-          ".jsx",
-          ".mjs",
-          "/index.ts",
-          "/index.tsx",
-          "/index.js",
-        ].map((end) => base + end),
-        target,
-      ].find((name) => statSync(path.join(this.root, name), { throwIfNoEntry: false })?.isFile());
+      const found = candidatesFor(target).find((name) =>
+        statSync(path.join(this.root, name), { throwIfNoEntry: false })?.isFile(),
+      );
       if (!found || this.state.files[found] || added.has(found)) continue;
       if (!SOURCE.test(found) && !found.endsWith(".json")) continue;
       added.add(found);
