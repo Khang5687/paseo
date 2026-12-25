@@ -2,6 +2,7 @@ import { create } from "zustand";
 import type { BoardChatTarget } from "./chat-side";
 import type { ClosedQuestion } from "./closed-question";
 import type { SentQuestions } from "./model";
+import type { BoardReply } from "./reply-store";
 import type { WideTab } from "./wide/model";
 
 // Where the owner is on the board (docs/control-board.md, "One way back"). The board screen
@@ -15,7 +16,12 @@ import type { WideTab } from "./wide/model";
 export type BoardView =
   | { kind: "round" }
   | { kind: "review" }
-  | { kind: "ready"; filter: ReadyFilter }
+  | {
+      kind: "ready";
+      filter: ReadyFilter;
+      /** A reply he changes whose agent has no row in the list; it gets one of its own. */
+      reply?: BoardReply;
+    }
   | { kind: "project"; viewKey: string }
   | { kind: "todo"; key: string; label: string }
   | { kind: "script"; key: string }

@@ -955,6 +955,7 @@ function BigListView(props: BigAreaProps & { phone: boolean }): ReactElement | n
       <ReadyView
         chats={props.readyChats}
         filter={view.filter}
+        reply={view.reply ?? null}
         hostLabels={hostLabels}
         phone={phone}
         onClose={onClose}

@@ -1,6 +1,7 @@
 import { array, assert as assertProperty, asyncProperty, constantFrom, record } from "fast-check";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { userEvent } from "vitest/browser";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
@@ -14,7 +15,7 @@ import {
   type MountedBoard,
   type TestChat,
 } from "./board-testing";
-import { setBoardView } from "./place-store";
+import { setBoardView, useBoardPlace } from "./place-store";
 import { saveBoardReply, setReplying, useBoardReplies } from "./reply-store";
 
 // The reply box of a finished chat with his real keys, from the first letter to SEND.
@@ -128,7 +129,6 @@ const query = (testId: string) => document.querySelector(`[data-testid='${testId
 
 const leaveReply = (id: string, text: string) =>
   saveBoardReply({
-    key: `${BOARD_HOST}:${id}`,
     serverId: BOARD_HOST,
     workspaceId: id,
     agentId: agentOf(id),
@@ -138,18 +138,23 @@ const leaveReply = (id: string, text: string) =>
   });
 
 const PHONE = { width: 390, height: 844 };
+const IN_SEND = ["here", "opened"];
+const LEFT = ["archiving", "archived", "exited", "cleared", "exited but listed", "exited but open"];
 const KEPT = array(
   record({
     text: constantFrom("ok", "Đổi màu nhé 🙂", "one\ntwo", "long ".repeat(200)),
-    chat: constantFrom("here", "archiving", "archived", "exited", "cleared"),
+    chat: constantFrom(...IN_SEND, ...LEFT),
   }),
   { minLength: 1, maxLength: 4 },
 );
 
-/** The agent of a chat he wrote to, after /exit or /clear. */
-function agentNow(id: string, chat: string): string | null {
-  if (chat === "exited") return null;
-  return chat === "cleared" ? `new-${id}` : agentOf(id);
+/** What the app holds of the agent he wrote to: after /exit or /clear, or only since he opened it. */
+function agentsNow(id: string, chat: string): Pick<TestChat, "agent" | "before"> {
+  if (chat === "here" || chat === "archiving") return { agent: agentOf(id) };
+  if (chat === "cleared") return { agent: `new-${id}` };
+  if (chat === "exited") return { agent: null };
+  const from = chat === "exited but listed" ? "list" : "opened";
+  return { agent: null, before: [{ id: agentOf(id), archived: chat !== "opened", from }] };
 }
 
 it("rule: SEND takes every reply but the ones whose chat is archived, and those stay on the board", async () => {
@@ -159,21 +164,21 @@ it("rule: SEND takes every reply but the ones whose chat is archived, and those 
       clearBoard();
       const sent = watchMessages(() => Promise.resolve({}));
       const replies = kept.map((reply, index) => ({ ...reply, id: `chat-${index}` }));
-      const left = replies.filter(({ chat }) => chat !== "here");
-      const going = replies.filter(({ chat }) => chat === "here");
+      const left = replies.filter(({ chat }) => LEFT.includes(chat));
+      const going = replies.filter(({ chat }) => IN_SEND.includes(chat));
       showChats([
         { id: "asks", title: "Asks", state: "waiting", questions: [{}] },
         ...replies
           .filter(({ chat }) => chat !== "archived")
           .map(
-            ({ id, chat }): TestChat => ({
-              id,
-              title: id,
-              state: "ready",
-              said: "Done.",
-              archiving: chat === "archiving",
-              agent: agentNow(id, chat),
-            }),
+            ({ id, chat }): TestChat =>
+              Object.assign(agentsNow(id, chat), {
+                id,
+                title: id,
+                state: "ready" as const,
+                said: "Done.",
+                archiving: chat === "archiving",
+              }),
           ),
       ]);
       for (const { id, text } of replies) leaveReply(id, text);
@@ -182,7 +187,7 @@ it("rule: SEND takes every reply but the ones whose chat is archived, and those 
       const send = await find("board-send");
       await vi.waitFor(() => {
         for (const { id, chat } of replies) {
-          expect(query(`board-left-reply-${id}`) !== null).toBe(chat !== "here");
+          expect(query(`board-left-reply-${id}`) !== null).toBe(LEFT.includes(chat));
         }
         expect(send.getAttribute("aria-disabled") === "true").toBe(going.length === 0);
       });
@@ -233,6 +238,147 @@ it("gives a chat's new agent an empty box and only the words he types there", as
   expect(query("board-left-reply-one")?.textContent).toContain("old words");
 });
 
+/** The host's agents of chat "one" now; `before` are the live ones it had earlier. */
+const showOneWith = (agent: string, before: readonly string[] = []) =>
+  showChats(
+    CHATS.map((chat) =>
+      chat.id === "one"
+        ? Object.assign({}, chat, {
+            agent,
+            before: before.map((id) => ({ id, archived: false, from: "list" as const })),
+          })
+        : chat,
+    ),
+  );
+
+it("keeps the words he left for each agent of a chat he cleared twice", async () => {
+  const sent = watchMessages(() => Promise.resolve({}));
+  await userEvent.type(await replyBox("one"), "first");
+  showOneWith("second-agent");
+  await vi.waitFor(async () => expect((await replyBox("one")).value).toBe(""));
+  await userEvent.type(await replyBox("one"), "second");
+  showOneWith("third-agent");
+  await vi.waitFor(async () => expect((await replyBox("one")).value).toBe(""));
+  await userEvent.type(await replyBox("one"), "third");
+
+  (await find("board-send")).click();
+
+  await vi.waitFor(() => expect(waitingWords().toSorted()).toEqual(["first", "second"]));
+  expect(sent).toEqual(["third"]);
+  const cards = document.querySelectorAll("[data-testid='board-left-reply-one']");
+  expect([...cards].map((card) => /first|second/.exec(card.textContent)?.[0]).toSorted()).toEqual([
+    "first",
+    "second",
+  ]);
+});
+
+it.each(["new words", ""])(
+  "keeps the old agent's words when he typed to the new one before they were read: %j",
+  async (kept) => {
+    await userEvent.type(await replyBox("one"), "old words");
+    const disk = await vi.waitFor(async () => {
+      const saved = await AsyncStorage.getItem("control-board-replies");
+      expect(saved).toContain("old words");
+      return saved ?? "";
+    });
+    // The app starts again, and the read of its disk comes back late.
+    clearBoard();
+    showOneWith("new-agent");
+    setReplying(`${BOARD_HOST}:one`, true);
+    setBoardView({ kind: "ready", filter: "all" });
+    await userEvent.type(await replyBox("one"), "new words");
+    if (!kept) await userEvent.clear(await replyBox("one"));
+    await AsyncStorage.setItem("control-board-replies", disk);
+
+    await useBoardReplies.persist.rehydrate();
+
+    expect((await find("board-left-reply-one")).textContent).toContain("old words");
+    expect((await replyBox("one")).value).toBe(kept);
+    expect(waitingWords().toSorted()).toEqual(["old words", kept].filter(Boolean).toSorted());
+  },
+);
+
+/** The line of the review that holds these words. */
+const reviewLine = (words: string) =>
+  vi.waitFor(() => {
+    const lines = document.querySelectorAll("[data-testid='board-review-reply-one']");
+    const line = [...lines].find(({ textContent }) => textContent.includes(words));
+    if (!line) throw new Error(`No ${words} in the review`);
+    return line;
+  });
+
+const inside = <Part extends HTMLElement>(part: Element, testId: string) =>
+  vi.waitFor(() => {
+    const found = part.querySelector<Part>(`[data-testid='${testId}']`);
+    if (!found) throw new Error(`No ${testId}`);
+    return found;
+  });
+
+/** Where the agent he wrote to is by the time he presses Change. */
+const CHANGED = {
+  "beside a new agent": () => showOneWith("new-agent", [agentOf("one")]),
+  "in a chat that works again": () => showChats([{ ...CHATS[1]!, id: "one", state: "working" }]),
+};
+
+it.each(Object.keys(CHANGED) as (keyof typeof CHANGED)[])(
+  "Change opens the words and the chat of the agent he wrote to: %s",
+  async (place) => {
+    const client = getHostRuntimeStore().getClient(BOARD_HOST);
+    if (!client) throw new Error("The host is not online");
+    const sent: string[][] = [];
+    vi.spyOn(client, "sendAgentMessage").mockImplementation(async (agent, text) => {
+      if (sent.push([agent, text]) === 1) throw new Error("The host is gone");
+      return {};
+    });
+    await userEvent.type(await replyBox("one"), "old words");
+    CHANGED[place]();
+
+    (await find("board-send-review")).click();
+    (await inside(await reviewLine("old words"), "board-review-reply-one-change")).click();
+
+    const row = await find("board-changed-reply-one");
+    const box = await inside<HTMLTextAreaElement>(row, "board-ready-reply-text-one");
+    expect(box.value).toBe("old words");
+    await userEvent.clear(box);
+    await userEvent.type(box, "better words");
+    expect(waitingWords()).toEqual(["better words"]);
+    (await find("board-send")).click();
+    await inside(row, "board-not-sent-one");
+    (await find("board-send")).click();
+    await vi.waitFor(() => expect(waitingWords()).toEqual([]));
+    expect(sent).toEqual([
+      [agentOf("one"), "better words"],
+      [agentOf("one"), "better words"],
+    ]);
+
+    (await inside(row, "board-changed-reply-open-one")).click();
+    expect(useBoardPlace.getState().chatShown).toMatchObject({
+      key: `${BOARD_HOST}:one`,
+      agentId: agentOf("one"),
+    });
+  },
+);
+
+it("shows both replies of a chat in the review, and Change opens each one's own box", async () => {
+  await userEvent.type(await replyBox("one"), "old words");
+  showOneWith("new-agent", [agentOf("one")]);
+  await vi.waitFor(async () => expect((await replyBox("one")).value).toBe(""));
+  await userEvent.type(await replyBox("one"), "new words");
+  setReplying(`${BOARD_HOST}:one`, false);
+
+  (await find("board-send-review")).click();
+  (await inside(await reviewLine("old words"), "board-review-reply-one-change")).click();
+  const row = await find("board-changed-reply-one");
+  const old = await inside<HTMLTextAreaElement>(row, "board-ready-reply-text-one");
+  expect(old.value).toBe("old words");
+  expect(document.querySelectorAll("[data-testid='board-ready-reply-text-one']")).toHaveLength(1);
+
+  (await find("board-send-review")).click();
+  (await inside(await reviewLine("new words"), "board-review-reply-one-change")).click();
+  await vi.waitFor(async () => expect((await replyBox("one")).value).toBe("new words"));
+  expect(query("board-changed-reply-one")).toBeNull();
+});
+
 it("says why a reply stays behind, and copies all its words", async () => {
   const words = `  ${"every word ".repeat(60)}end\n`;
   leaveReply("one", words);
@@ -264,7 +410,6 @@ it("drops the reply to an archived chat when he takes it out, and counts it agai
 
 it("keeps a reply in SEND while its host has no session yet", async () => {
   saveBoardReply({
-    key: "other-host:one",
     serverId: "other-host",
     workspaceId: "one",
     agentId: agentOf("one"),
