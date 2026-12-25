@@ -420,7 +420,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   annunciatorLabelCompact: {
     // Larger, and the three names do not fit beside each other.
-    fontSize: Math.min(boardText(theme, 9), 11),
+    fontSize: Math.min(boardText(theme, 9), 10),
     letterSpacing: 1,
   },
   litAskText: {
