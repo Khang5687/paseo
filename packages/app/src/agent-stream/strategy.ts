@@ -64,6 +64,8 @@ export interface StreamViewportHandle {
    */
   holdRow: (rowId: string, apply: () => void, triggerEdge: DisclosureTriggerEdge) => void;
   scrollToMessage?: (messageId: string, occurrence?: ScrollToMessageOccurrence) => void;
+  /** Keeps the exact place on screen. The result goes back there, or says false when it is gone. */
+  rememberPlace?: () => (() => boolean) | null;
 }
 
 export interface StreamSegmentRenderers {

@@ -1,0 +1,72 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { NearBottom } from "../near-bottom";
+import type { ActivePromptSource } from "./model";
+
+const REST_MS = 1800;
+const LEAVE_MS = 200;
+
+export type AwakePhase = "asleep" | "awake" | "leaving";
+
+/**
+ * The handle shows while the reader moves through the chat and leaves when they rest. It wakes on
+ * a new row at the top of the screen, not on every scroll frame, and at the end of the chat it
+ * sleeps.
+ */
+export function useAwake(input: {
+  enabled: boolean;
+  reading: ActivePromptSource;
+  nearBottom: NearBottom;
+}): { phase: AwakePhase; hold: (held: boolean) => void } {
+  const { enabled, reading, nearBottom } = input;
+  const [phase, setPhase] = useState<AwakePhase>("asleep");
+  const heldRef = useRef(false);
+  const lastMoveRef = useRef(0);
+
+  useEffect(() => {
+    if (!enabled) {
+      setPhase("asleep");
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const leave = () => {
+      setPhase((current) => (current === "asleep" ? current : "leaving"));
+      timer = setTimeout(() => {
+        timer = undefined;
+        setPhase("asleep");
+      }, LEAVE_MS);
+    };
+    const rest = () => {
+      const left = heldRef.current ? REST_MS : lastMoveRef.current + REST_MS - Date.now();
+      if (left <= 0) leave();
+      else timer = setTimeout(rest, left);
+    };
+    const move = () => {
+      if (heldRef.current) return;
+      if (nearBottom.get()) {
+        if (timer === undefined) return;
+        clearTimeout(timer);
+        leave();
+        return;
+      }
+      const isResting = Date.now() - lastMoveRef.current >= REST_MS;
+      lastMoveRef.current = Date.now();
+      if (timer !== undefined && !isResting) return;
+      clearTimeout(timer);
+      timer = setTimeout(rest, REST_MS);
+      setPhase("awake");
+    };
+    const stopReading = reading.subscribe(move);
+    const stopNearBottom = nearBottom.subscribe(move);
+    return () => {
+      stopReading();
+      stopNearBottom();
+      clearTimeout(timer);
+    };
+  }, [enabled, nearBottom, reading]);
+
+  const hold = useCallback((held: boolean) => {
+    heldRef.current = held;
+    lastMoveRef.current = Date.now();
+  }, []);
+  return { phase, hold };
+}

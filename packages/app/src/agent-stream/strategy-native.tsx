@@ -592,6 +592,35 @@ function NativeStreamViewport(
     });
   });
 
+  const returnToPlace = useStableEvent((place: { key: string; offset: number }) => {
+    if (!rowIndexById.has(place.key)) return false;
+    bottomAnchorController.detachByUser();
+    requestAnimationFrame(() => {
+      void listRef.current?.scrollToKey({
+        key: place.key,
+        animated: false,
+        viewPosition: 0,
+        viewOffset: -place.offset,
+      });
+    });
+    return true;
+  });
+  const rememberPlace = useStableEvent(() => {
+    const place = listRef.current?.anchorVisibleContent({ hold: false });
+    return place ? () => returnToPlace(place) : null;
+  });
+
+  // The header lies over the list, so the row being read is the first one under its lower edge.
+  const readingRowId = (anchor: { key: string; offset: number } | null) => {
+    const list = listRef.current;
+    let index = anchor ? rowIndexById.get(anchor.key) : undefined;
+    if (!anchor || index === undefined || !list) return anchor?.key ?? null;
+    const { positionAtIndex } = list.getState();
+    const readingLine = positionAtIndex(index) + anchor.offset + topOverlayInset + 1;
+    while (index + 1 < rows.length && positionAtIndex(index + 1) <= readingLine) index += 1;
+    return rows[index]?.id ?? null;
+  };
+
   useEffect(() => {
     const handle: StreamViewportHandle = {
       scrollToBottom: (reason = "jump-to-bottom") => {
@@ -605,6 +634,7 @@ function NativeStreamViewport(
       },
       holdRow,
       scrollToMessage,
+      rememberPlace,
     };
     viewportRef.current = handle;
     return () => {
@@ -612,7 +642,7 @@ function NativeStreamViewport(
         viewportRef.current = null;
       }
     };
-  }, [agentId, bottomAnchorController, holdRow, scrollToMessage, viewportRef]);
+  }, [agentId, bottomAnchorController, holdRow, rememberPlace, scrollToMessage, viewportRef]);
 
   // The scroll-to-bottom button shows whenever following would not resume on its own. A detached
   // list resumes only from the end, so the button shows anywhere short of it. While following, the
@@ -709,7 +739,7 @@ function NativeStreamViewport(
     publishNearBottom();
     if (!isEndPinnedRef.current && isListPlacedRef.current) {
       lastReadingAnchorRef.current = listRef.current?.anchorVisibleContent({ hold: false }) ?? null;
-      onReadingPositionChange?.(lastReadingAnchorRef.current?.key ?? null);
+      onReadingPositionChange?.(readingRowId(lastReadingAnchorRef.current));
     }
 
     evaluateHistoryStart();

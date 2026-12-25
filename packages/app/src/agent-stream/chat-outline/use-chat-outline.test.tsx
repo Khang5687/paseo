@@ -255,6 +255,55 @@ describe("useChatOutline", () => {
     await waitFor(() => expect(onJumpError).toHaveBeenCalledOnce());
   });
 
+  it("jumps without the desktop's index, and gives up when the reader goes elsewhere first", async () => {
+    const fetches = [deferred<void>(), deferred<void>()];
+    runtime.fetchAgentTimeline
+      .mockReturnValueOnce(fetches[0].promise)
+      .mockReturnValueOnce(fetches[1].promise);
+    const scrollToMessage = vi.fn();
+    const viewportRef = {
+      current: {
+        scrollToBottom: vi.fn(),
+        prepareForViewportChange: vi.fn(),
+        holdRow: vi.fn(),
+        scrollToMessage,
+      },
+    };
+    const row = (seq: number): import("@/types/stream").StreamItem => ({
+      id: `prompt-${seq}`,
+      kind: "user_message",
+      text: "prompt",
+      timestamp: new Date(seq),
+      timelineCursor: { epoch: "epoch-1", seq, anchorSeq: seq },
+    });
+    const { result, rerender } = renderHook(
+      ({ tail }) =>
+        useChatOutline({
+          agentId: "agent-1",
+          serverId: "server-1",
+          timelineEpoch: "epoch-1",
+          tail,
+          head: [],
+          enabled: false,
+          viewportRef,
+          onJumpError: vi.fn(),
+        }),
+      { initialProps: { tail: [row(9)] } },
+    );
+
+    await act(async () => result.current.jumpToPrompt(1));
+    rerender({ tail: [row(1), row(9)] });
+    expect(scrollToMessage).toHaveBeenCalledExactlyOnceWith("prompt-1");
+    await act(async () => fetches[0].resolve());
+
+    await act(async () => result.current.jumpToPrompt(4));
+    act(() => result.current.cancelJump());
+    rerender({ tail: [row(1), row(4), row(9)] });
+    await act(async () => fetches[1].resolve());
+    expect(scrollToMessage).toHaveBeenCalledOnce();
+    expect(runtime.listAgentTimelinePrompts).not.toHaveBeenCalled();
+  });
+
   it("reveals an already-loaded older prompt before scrolling to it", async () => {
     runtime.listAgentTimelinePrompts.mockResolvedValue({
       epoch: "epoch-1",

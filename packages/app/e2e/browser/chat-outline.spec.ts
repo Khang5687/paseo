@@ -368,3 +368,122 @@ test("indexes a new agent's prompts only once the agent exists", async ({ page }
     await creation.cleanup();
   }
 });
+
+test.describe("your messages on a phone", () => {
+  const TURNS = 60;
+  const SCRIPT_MESSAGE =
+    '<system-agent-home kind="script">\nThe nightly check is green.\n</system-agent-home>';
+
+  test.use({ viewport: { width: 390, height: 844 } });
+
+  test("a handle shows while the chat moves, and a drag goes to an unloaded message and back", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const agent = await seedLongMockAgentTimeline({ turns: TURNS });
+    try {
+      const indexRequests = await observePromptIndexRequests(page);
+      await openAgentChat(page, agent);
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+      const handle = page.getByTestId("chat-outline-handle");
+      await expect(handle).toHaveCount(0);
+      expect(indexRequests.requestedAgentIds()).toEqual([]);
+
+      const scrollUp = async () => {
+        await page.mouse.move(150, 300);
+        await page.mouse.wheel(0, -900);
+        await expect(handle).toBeVisible();
+      };
+      await scrollUp();
+      await indexRequests.waitForRequestFor(agent.agentId);
+      await expect(handle).toHaveCount(0, { timeout: 5_000 });
+
+      await scrollUp();
+      const box = await handle.boundingBox();
+      if (!box) throw new Error("The handle has no place");
+      expect(box.width).toBeGreaterThanOrEqual(44);
+      expect(box.height).toBeGreaterThanOrEqual(44);
+      const x = box.x + box.width / 2;
+      const y = box.y + box.height / 2;
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x, y - 10);
+      await page.mouse.move(x, y - 60, { steps: 5 });
+      const bubble = page.getByTestId("chat-outline-bubble");
+      await expect(bubble).toBeVisible();
+      await page.mouse.move(x, 20, { steps: 12 });
+      await expect(bubble).toContainText(agent.oldestPrompt);
+      await expectTimelinePromptNotMounted(page, agent.oldestPrompt);
+      await page.mouse.up();
+      await expect(bubble).toHaveCount(0);
+      await expect(page.getByTestId("chat-outline-sheet")).toHaveCount(0);
+      await expectTimelinePromptLandedBelowTop(page, agent.oldestPrompt);
+
+      await page.getByTestId("chat-outline-back").click();
+      await expect(page.getByTestId("chat-outline-back")).toHaveCount(0);
+      await expect(
+        page
+          .locator('[data-testid="agent-chat-scroll"]:visible')
+          .first()
+          .getByText(agent.oldestPrompt, { exact: true }),
+      ).not.toBeInViewport();
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("the chat menu opens the list, and scripts are out of it until asked for", async ({
+    page,
+  }, testInfo) => {
+    test.setTimeout(150_000);
+    const agent = await seedLongMockAgentTimeline({ turns: TURNS });
+    try {
+      await agent.client.sendAgentMessage(agent.agentId, SCRIPT_MESSAGE);
+      await agent.client.waitForFinish(agent.agentId, 15_000);
+      await openAgentChat(page, agent);
+      const openList = async () => {
+        await page.getByTestId("workspace-header-menu-trigger").click();
+        await page.getByTestId("workspace-header-own-messages").click();
+        await expect(page.getByTestId("chat-outline-messages")).toBeVisible();
+      };
+      await openList();
+      const newest = page.getByRole("button", { name: new RegExp(`^Message ${TURNS}, `) });
+      await expect(newest).toBeInViewport();
+      const scriptRow = page.getByRole("button", { name: /The nightly check is green/ });
+      await expect(scriptRow).toHaveCount(0);
+      await testInfo.attach("your messages, phone", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+
+      await page.getByTestId("chat-outline-scripts").click();
+      await expect(scriptRow).toBeInViewport();
+      await expect(scriptRow).not.toContainText("system-agent-home");
+      await page.getByTestId("chat-outline-scripts").click();
+      await expect(scriptRow).toHaveCount(0);
+
+      await page.getByTestId("chat-outline-messages").hover();
+      const fifth = page.getByRole("button", { name: /^Message 5, / });
+      await expect(async () => {
+        await page.mouse.wheel(0, -4_000);
+        await expect(fifth).toBeInViewport({ timeout: 500 });
+      }).toPass();
+      await fifth.click();
+      await expect(page.getByTestId("chat-outline-messages")).toHaveCount(0);
+      await expectTimelinePromptLandedBelowTop(page, agent.prompts[4]);
+      // From the end, the arrow is the way back.
+      await expect(page.getByTestId("chat-outline-back")).toHaveCount(0);
+      await expect(page.getByTestId("scroll-to-bottom-button")).toBeVisible();
+
+      await openList();
+      await expect(page.getByRole("button", { name: /^Message 5, / })).toHaveAttribute(
+        "aria-current",
+        "true",
+      );
+      await page.getByTestId("chat-outline-search").click();
+      await expect(page.getByRole("button", { name: "Close Find", exact: true })).toBeVisible();
+    } finally {
+      await agent.cleanup();
+    }
+  });
+});
