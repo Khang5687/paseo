@@ -13,7 +13,14 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { array, assert as assertProperty, asyncProperty, constantFrom, integer } from "fast-check";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+} from "fast-check";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -30,6 +37,15 @@ import {
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+const screenKind = vi.hoisted(() => ({ isTouch: false }));
+vi.mock("@/hooks/hover-reveal", async (importActual) => {
+  const actual = await importActual<typeof import("@/hooks/hover-reveal")>();
+  return {
+    ...actual,
+    useRevealsWithoutHover: () => actual.useRevealsWithoutHover() || screenKind.isTouch,
+  };
+});
+
 // The strip reads no data; the shortcut hints on its buttons need the app keybindings.
 const queryClient = new QueryClient();
 
@@ -40,6 +56,7 @@ container.style.width = "600px";
 document.body.appendChild(container);
 const root = createRoot(container);
 afterEach(async () => {
+  screenKind.isTouch = false;
   container.style.width = "600px";
   await act(async () => root.render(null));
 });
@@ -109,6 +126,10 @@ async function readTabs(name: string, count: number, availableWidth: number) {
   if (!label) throw new Error("The tab has no name");
   return {
     isCut: label.scrollWidth > label.clientWidth,
+    /** The room between the name and the close button; below zero they lie on each other. */
+    beforeClose:
+      closeButton(ids[0]).element().getBoundingClientRect().left -
+      label.getBoundingClientRect().right,
     width: tab.getBoundingClientRect().width,
     room:
       page.getByTestId("workspace-tabs-row").element().getBoundingClientRect().right -
@@ -122,8 +143,16 @@ it("rule: a tab's name is cut only when the bar has no room left or the name is 
       array(constantFrom(...NAME_WORDS), { minLength: 1, maxLength: 9 }),
       integer({ min: 1, max: 6 }),
       integer({ min: 320, max: 1400 }),
-      async (words, count, availableWidth) => {
-        const { isCut, width, room } = await readTabs(words.join(" "), count, availableWidth);
+      boolean(),
+      async (words, count, availableWidth, isTouch) => {
+        screenKind.isTouch = isTouch;
+        const { isCut, width, room, beforeClose } = await readTabs(
+          words.join(" "),
+          count,
+          availableWidth,
+        );
+        // On a touch screen the close button always shows, so the name must end before it.
+        if (isTouch) expect(beforeClose).toBeGreaterThanOrEqual(0);
         if (isCut && width < LONG_NAME_WIDTH - 1) {
           expect(room).toBeLessThan(ROW_SPARE + count);
         }

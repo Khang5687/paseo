@@ -64,7 +64,14 @@ async function openBox(choices: readonly string[], command: string | null): Prom
 /** A picked choice would carry a mark beside its words. */
 const hasMark = (button: HTMLElement) => button.querySelector("svg, [data-icon], img") !== null;
 
-it("rule: the choices of a permission box stand one per row with no check mark on any", async () => {
+/** How far the words of a button start from its left edge. */
+function wordsStart(button: HTMLElement): number {
+  const words = document.createRange();
+  words.selectNodeContents(button);
+  return words.getBoundingClientRect().left - button.getBoundingClientRect().left;
+}
+
+it("rule: the choices of a permission box stand one per row, from the left, with no check mark on any", async () => {
   await assertProperty(
     asyncProperty(
       uniqueArray(constantFrom(...CHOICES), { minLength: 2, maxLength: 4 }),
@@ -75,6 +82,10 @@ it("rule: the choices of a permission box stand one per row with no check mark o
         await openBox(choices, withCommand ? "rm -rf build" : null);
         const buttons = [...choices, "Cancel"].map(buttonOf);
         expect(buttons.slice(0, -1).filter(hasMark)).toEqual([]);
+        for (const button of buttons.slice(0, -1)) {
+          expect(wordsStart(button)).toBeCloseTo(wordsStart(buttons[0]), 0);
+          expect(wordsStart(button)).toBeLessThan(20);
+        }
         buttons.slice(1).forEach((button, index) => {
           const above = buttons[index].getBoundingClientRect();
           expect(button.getBoundingClientRect().top).toBeGreaterThanOrEqual(above.bottom);

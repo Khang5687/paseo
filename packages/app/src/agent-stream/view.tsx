@@ -1917,7 +1917,7 @@ interface PermissionActionButtonProps {
   isRespondingAction: boolean;
   isResponding: boolean;
   isPrimary: boolean;
-  /** Null draws the label alone. */
+  /** Null draws the label alone, from the left like every row of a list. */
   Icon: typeof ThemedCheckIcon | null;
   testID: string;
   onPress: (action: AgentPermissionAction) => void;
@@ -1948,7 +1948,7 @@ function PermissionActionButton({
       {isRespondingAction ? (
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
-        <View style={permissionStyles.optionContent}>
+        <View style={[permissionStyles.optionContent, Icon ? null : permissionStyles.optionInList]}>
           {Icon ? (
             <View style={permissionStyles.optionIcon}>
               <Icon size={14} uniProps={colorMapping} />
@@ -2269,6 +2269,9 @@ const permissionStyles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  optionInList: {
+    alignSelf: "flex-start",
   },
   // Keeps the icon at full size when the label beside it wraps.
   optionIcon: {

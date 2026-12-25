@@ -536,7 +536,10 @@ function TabChip({
     isFilled,
   });
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
-  const showCloseControl = showCloseButton && (hovered || revealsWithoutHover || isClosingTab);
+  // Without a hover the close button is always there, so the name ends before it instead of
+  // running under its fade.
+  const hasOwnCloseRoom = showCloseButton && revealsWithoutHover;
+  const showCloseControl = showCloseButton && (hovered || hasOwnCloseRoom || isClosingTab);
   // Capped, so only a tab too narrow for the full reach renders again after its first layout.
   const [closeReachWidth, setCloseReachWidth] = useState(TAB_FULL_CLOSE_REACH_WIDTH);
   const handleChipLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
@@ -557,10 +560,11 @@ function TabChip({
   const tabChipStyle = useCallback(
     () => [
       styles.tab,
+      hasOwnCloseRoom && styles.tabWithCloseRoom,
       isFilled && styles.tabFill(chipBackdrop),
       isWeb && isDragging && ({ cursor: "grabbing" } as object),
     ],
-    [chipBackdrop, isDragging, isFilled],
+    [chipBackdrop, hasOwnCloseRoom, isDragging, isFilled],
   );
 
   const handleTabPointerEnter = useCallback(() => {
@@ -683,9 +687,7 @@ function TabChip({
               showCloseControl ? styles.tabTrailingOverlayShown : styles.tabTrailingOverlayHidden,
             ]}
           >
-            <View style={styles.tabTrailingScrim} pointerEvents="none">
-              <TrailingActionScrim backdrop={chipBackdrop} />
-            </View>
+            <TabNameFade backdrop={chipBackdrop} hidden={hasOwnCloseRoom} />
             <Pressable
               {...(closeButtonDragBlockers as object | undefined)}
               testID={getCloseButtonTestId(tab)}
@@ -716,6 +718,16 @@ function TabChip({
 
         {renderMenu(tab, { index, tabCount, dismissHover })}
       </ContextMenu>
+    </View>
+  );
+}
+
+/** Fades a tab's name into the chip under a close button that lies over it. */
+function TabNameFade({ backdrop, hidden }: { backdrop: SurfaceBackdrop; hidden: boolean }) {
+  if (hidden) return null;
+  return (
+    <View style={styles.tabTrailingScrim} pointerEvents="none">
+      <TrailingActionScrim backdrop={backdrop} />
     </View>
   );
 }
@@ -1153,6 +1165,9 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     minWidth: TAB_MIN_WIDTH,
     userSelect: "none",
+  },
+  tabWithCloseRoom: {
+    paddingRight: TAB_CLOSE_SIZE + TAB_CLOSE_INSET * 2,
   },
   tabFill: (backdrop: SurfaceBackdrop) => ({
     backgroundColor: theme.colors[backdrop],
