@@ -2,7 +2,10 @@ import {
   array,
   assert as assertProperty,
   constantFrom,
+  integer,
+  oneof,
   property,
+  string,
   stringMatching,
 } from "fast-check";
 import { describe, expect, it } from "vitest";
@@ -346,6 +349,41 @@ const noNetwork = constantFrom(
 );
 const logLine = stringMatching(/^[a-z][\w ./:'-]{0,300}[a-z]$/);
 const emptyLines = stringMatching(/^(\n[ \t]{0,3}){1,4}$/);
+
+const machineError = oneof(
+  constantFrom(
+    "ENOENT: no such file or directory, open '/home/k/.paseo-fork-build/x/app.apk'",
+    "java.net.SocketTimeoutException: failed to connect to /100.70.63.86 (port 6767)",
+    "ENOSPC: write failed",
+  ),
+  string({ minLength: 12, maxLength: 60 }),
+);
+
+it("rule: a download that failed says so in the app's own words, never the machine's", () => {
+  assertProperty(
+    property(machineError, integer({ min: 1, max: 900 }), (error, maxFileMb) => {
+      const shown = (result: Parameters<typeof phoneDownloadAfterSave>[0]) => {
+        const card = describeForkUpdateCard({
+          platform: "android",
+          updateAvailable: true,
+          download: phoneDownloadAfterSave(result, "/x/app.apk"),
+          install: { kind: "idle" },
+          prefetch: { kind: "none" },
+        });
+        return card?.kind === "downloadFailed" ? card : null;
+      };
+
+      const failed = shown({ status: "failed", error });
+      expect(["error", "noSpace"]).toContain(failed?.failure.kind);
+      expect(failed?.actions).toContain("retry");
+      expect(Object.values({ ...failed, ...failed?.failure })).not.toContain(error);
+      expect(shown({ status: "tooLarge", maxFileMb })?.failure).toEqual({
+        kind: "tooLarge",
+        maxFileMb,
+      });
+    }),
+  );
+});
 
 it("rule: a failed Mac update says the last thing its log says, and says so when the Mac is offline", () => {
   assertProperty(

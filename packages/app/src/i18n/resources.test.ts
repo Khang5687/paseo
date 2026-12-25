@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { assert as assertProperty, constantFrom, property, subarray } from "fast-check";
 import { createInstance } from "i18next";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import type { SupportedLocale } from "./locales";
 import { ar } from "./resources/ar";
 import { en } from "./resources/en";
@@ -20,6 +20,28 @@ const locales = { ar, es, fr, ja, ko, "pt-BR": ptBR, ru, vi, "zh-CN": zhCN } sat
   Exclude<SupportedLocale, "en">,
   unknown
 >;
+
+test("rule: no two rows of Settings, About have the same name, in any language", () => {
+  const rowsIn = (texts: typeof en) => [
+    texts.settings.about.appVersion,
+    texts.changelog.title,
+    texts.settings.about.releaseChannel.label,
+    texts.settings.about.autoUpdate.label,
+    texts.settings.about.updates.label,
+    texts.forkUpdates.about.thisDevice,
+    texts.forkUpdates.about.newest,
+    texts.forkUpdates.about.update,
+    texts.forkUpdates.about.whatsNew,
+    texts.forkUpdates.about.autoDownload,
+  ];
+  const shown = subarray([...rowsIn(en).keys()], { minLength: 2 });
+  assertProperty(
+    property(constantFrom(en, ...Object.values(locales)), shown, (texts, rows) => {
+      const names = rowsIn(texts as typeof en).map((name) => name.trim().toLowerCase());
+      expect(new Set(rows.map((row) => names[row])).size).toBe(rows.length);
+    }),
+  );
+});
 
 function flattenKeys(value: unknown, prefix = ""): string[] {
   if (typeof value !== "object" || value === null) {

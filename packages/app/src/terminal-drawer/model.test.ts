@@ -1,14 +1,17 @@
 import {
   array,
   assert as assertProperty,
+  boolean,
   constant,
   constantFrom,
+  double,
+  integer,
   oneof,
   property,
   record,
   string,
 } from "fast-check";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, test } from "vitest";
 import {
   clampDesktopDrawerHeight,
   DESKTOP_CHAT_MIN_HEIGHT,
@@ -24,7 +27,66 @@ import {
   selectChatTerminals,
   settlePhoneDrawerDrag,
   type DrawerTerminal,
+  type PhoneDrawerSnap,
 } from "./model";
+
+const touch = oneof(
+  record({ kind: constant("keyboard" as const), up: boolean() }),
+  record({ kind: constant("focus" as const), terminal: boolean() }),
+  // Where the finger lets the sheet go, from the bottom of its room to the top, and how fast.
+  record({
+    kind: constant("drag" as const),
+    share: double({ min: 0, max: 1, noNaN: true }),
+    velocityY: constantFrom(0, 0, 0, -1500, 1500),
+  }),
+);
+
+test("rule: with the keyboard up the phone's terminal is a bar or the whole room, and the split comes back after it", () => {
+  assertProperty(
+    property(
+      integer({ min: 300, max: 1000 }),
+      integer({ min: 0, max: 90 }),
+      array(touch, { minLength: 1, maxLength: 12 }),
+      (containerHeight, topInset, touches) => {
+        const space = { containerHeight, topInset };
+        const room = containerHeight - topInset;
+        let snap: PhoneDrawerSnap = "half";
+        let keyboardOpen = false;
+        let drawerFocused = false;
+        const shown = () => resolveShownPhoneDrawerSnap({ snap, keyboardOpen, drawerFocused });
+
+        for (const step of touches) {
+          if (step.kind === "keyboard") keyboardOpen = step.up;
+          else if (step.kind === "focus") drawerFocused = step.terminal;
+          else {
+            const from = shown();
+            if (from === "chat") continue;
+            const lowest = PHONE_DRAWER_BAR_HEIGHT;
+            const height = lowest + (room - lowest) * step.share;
+            const { velocityY } = step;
+            snap = settlePhoneDrawerDrag({ from, height, velocityY, space, keyboardOpen });
+            if (velocityY === 0) {
+              // It stays about where the finger left it.
+              const half = keyboardOpen ? room - lowest : room / 2;
+              const moved = Math.abs(phoneDrawerSnapHeight(snap, space) - height);
+              expect(moved).toBeLessThanOrEqual(half / 2 + lowest);
+            } else if (velocityY < 0) {
+              expect(phoneDrawerSnapHeight(snap, space)).toBeGreaterThanOrEqual(
+                phoneDrawerSnapHeight(from, space),
+              );
+            }
+          }
+          const height = phoneDrawerSnapHeight(shown(), space);
+          expect(height).toBeLessThanOrEqual(room);
+          if (keyboardOpen) expect([PHONE_DRAWER_BAR_HEIGHT, room]).toContain(height);
+          // The side he types in is the one he sees.
+          if (keyboardOpen && snap === "half") expect(height === room).toBe(drawerFocused);
+          if (!keyboardOpen) expect(shown()).toBe(snap);
+        }
+      },
+    ),
+  );
+});
 
 function terminal(id: string, ownerAgentId: string | null, createdAt: string | null) {
   return { id, name: id, title: id, ownerAgentId, createdAt } as DrawerTerminal;
