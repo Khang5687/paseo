@@ -97,6 +97,7 @@ const ESTIMATED_NATIVE_STREAM_ITEM_SIZE = 220;
 const AT_END_OFFSET_PX = 1;
 // Rows that were never drawn have a guessed height, so a scroll over many of them ends beside its
 // target. A far jump goes there at once, and every jump is aimed again once its rows have a height.
+// So is the way back: its rows were taken away and get their height again.
 const ANIMATED_JUMP_SCREENS = 3;
 const JUMP_CORRECTIONS = 2;
 // "handled" lets links, tool calls, and copy buttons act on the first tap while the keyboard is
@@ -579,8 +580,23 @@ function NativeStreamViewport(
     };
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
-  // A jump to one message, such as the question a withdrawn question's line names. Following output
-  // stops first, so the end pin lets go before the list moves.
+  const jumpIdRef = useRef(0);
+  // Following output stops first, so the end pin lets go before the list moves.
+  const land = (aim: (isFirst: boolean) => Promise<void> | null) => {
+    bottomAnchorController.detachByUser();
+    jumpIdRef.current += 1;
+    const jumpId = jumpIdRef.current;
+    const aimUntilRight = async () => {
+      for (let tries = 0; tries <= JUMP_CORRECTIONS; tries += 1) {
+        // A finger on the list, the arrow to the end or another jump ends this one.
+        if (jumpIdRef.current !== jumpId) return;
+        await aim(tries === 0);
+      }
+    };
+    requestAnimationFrame(() => void aimUntilRight());
+  };
+
+  // A jump to one message, such as the question a withdrawn question's line names.
   const aimAtMessage = useStableEvent((messageId: string, isFirst: boolean) => {
     const list = listRef.current;
     const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
@@ -594,34 +610,22 @@ function NativeStreamViewport(
       viewOffset: topOverlayInset,
     });
   });
-  const jumpIdRef = useRef(0);
   const scrollToMessage = useStableEvent((messageId: string) => {
     if (!rows.some((item) => getStreamItemMessageId(item) === messageId)) return;
-    bottomAnchorController.detachByUser();
-    jumpIdRef.current += 1;
-    const jumpId = jumpIdRef.current;
-    const land = async () => {
-      for (let aim = 0; aim <= JUMP_CORRECTIONS; aim += 1) {
-        // A finger on the list, the arrow to the end or another jump ends this one.
-        if (jumpIdRef.current !== jumpId) return;
-        await aimAtMessage(messageId, aim === 0);
-      }
-    };
-    requestAnimationFrame(() => void land());
+    land((isFirst) => aimAtMessage(messageId, isFirst));
   });
 
   const returnToPlace = useStableEvent((place: { key: string; offset: number }) => {
     if (!rowIndexById.has(place.key)) return false;
-    jumpIdRef.current += 1;
-    bottomAnchorController.detachByUser();
-    requestAnimationFrame(() => {
-      void listRef.current?.scrollToKey({
-        key: place.key,
-        animated: false,
-        viewPosition: 0,
-        viewOffset: -place.offset,
-      });
-    });
+    land(
+      () =>
+        listRef.current?.scrollToKey({
+          key: place.key,
+          animated: false,
+          viewPosition: 0,
+          viewOffset: -place.offset,
+        }) ?? null,
+    );
     return true;
   });
   const rememberPlace = useStableEvent(() => {
