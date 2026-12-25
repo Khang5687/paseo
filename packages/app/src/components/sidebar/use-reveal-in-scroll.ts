@@ -41,8 +41,10 @@ export interface RevealInScroll {
   replaced: (item: View) => void;
   /** Call when the content changed size: what landed before the item may have pushed it out. */
   contentChanged: () => void;
-  /** Call when the app itself scrolled the list, so it does not count as his scroll. */
+  /** Call when the app itself scrolled the list to `offset`; the item comes back on the screen. */
   scrolledByApp: (offset: number) => void;
+  /** Lets go of the item: the list now stands where he asked for. */
+  release: () => void;
 }
 
 export function useRevealInScroll({
@@ -131,6 +133,9 @@ export function useRevealInScroll({
       scrolledByApp: (offset) => {
         if (held.current) held.current = { ...held.current, offset, scrolledAt: Date.now() };
         void reveal();
+      },
+      release: () => {
+        held.current = null;
       },
     }),
     [reveal],

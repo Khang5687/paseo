@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useState,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -93,6 +94,9 @@ export function useSidebarListBottomInsets(): SidebarListBottomInsets {
   return useContext(BottomInsetsContext);
 }
 
+/** Saved settings reach the list within this long of its first paint. */
+const START_MS = 3000;
+
 /** The scrolling body of the sidebar list. */
 export function SidebarListScroll({
   leading,
@@ -115,20 +119,23 @@ export function SidebarListScroll({
     (y: number) => scrollRef.current?.scrollTo({ y, animated: false }),
     [],
   );
-  const { show, replaced, contentChanged, scrolledByApp } = useRevealInScroll({
+  const { show, replaced, contentChanged, scrolledByApp, release } = useRevealInScroll({
     viewportRef,
     contentRef,
     endInset: bottomInsets.list,
     scrollTo: scrollToRow,
   });
+  const [mountedAt] = useState(() => Date.now());
   const prevScrollResetKeyRef = useRef(scrollResetKey);
   useEffect(() => {
     if (scrollResetKey !== undefined && prevScrollResetKeyRef.current !== scrollResetKey) {
       prevScrollResetKeyRef.current = scrollResetKey;
       scrollRef.current?.scrollTo({ y: 0, animated: false });
-      scrolledByApp(0);
+      // His saved grouping lands just after the list and is no wish to see the top.
+      if (Date.now() - mountedAt < START_MS) scrolledByApp(0);
+      else release();
     }
-  }, [scrollResetKey, scrolledByApp]);
+  }, [mountedAt, release, scrollResetKey, scrolledByApp]);
   const topScrimHeight = useContext(TopScrimHeightContext);
   const endClearanceStyle = useMemo(() => ({ height: bottomInsets.list }), [bottomInsets.list]);
   const topScrimStyle = useMemo(

@@ -19,6 +19,7 @@
   "e2e": [
     "packages/app/e2e/browser/command-center-search.spec.ts",
     "packages/app/e2e/browser/folder-links.spec.ts",
+    "packages/app/e2e/browser/plugin-workspace-surfaces.spec.ts",
     "packages/app/e2e/browser/sidebar-groups-and-ordering.spec.ts",
     "packages/app/e2e/browser/sidebar-project-last-chat.spec.ts",
     "packages/app/e2e/browser/sidebar-project-strip.spec.ts",
