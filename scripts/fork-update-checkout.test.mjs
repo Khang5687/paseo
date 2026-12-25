@@ -263,64 +263,66 @@ const anyCheckouts = recordOf({
   behind: boolean(),
 });
 
-/** A cut-off run left edits and an ignored file in the install checkout. */
-const LEFT_OVER = {
-  branch: "main",
-  editedByOwner: false,
-  newFileOfOwner: false,
-  lockedByOwner: false,
-  install: "edited",
-  behind: true,
-};
+function installsWhateverTheCheckout(input, mode) {
+  const ctx = setup();
+  const install = path.join(ctx.root, "git", "paseo-install");
+  if (input.install !== "missing") {
+    git(ctx.main, "worktree", "add", "--quiet", "--detach", install, ctx.first);
+  }
+  if (input.install === "edited") {
+    writeFileSync(path.join(install, "notes.txt"), "cut off\n");
+    writeFileSync(path.join(install, "ignored.txt"), "left over\n");
+  }
+  if (input.install === "own commit") {
+    git(install, "commit", "--quiet", "--allow-empty", "-m", "left over");
+  }
+  if (input.install === "locked") {
+    const lock = ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"];
+    writeFileSync(git(install, ...lock), "");
+  }
+  const newest = input.behind ? pushSecondCommit(ctx) : ctx.first;
+  if (input.branch === "wip") git(ctx.main, "checkout", "--quiet", "-b", "wip");
+  if (input.branch === "detached") git(ctx.main, "checkout", "--quiet", "--detach");
+  if (input.editedByOwner) writeFileSync(path.join(ctx.main, "notes.txt"), "owner edit\n");
+  if (input.newFileOfOwner) writeFileSync(path.join(ctx.main, "new.txt"), "keep\n");
+  if (input.lockedByOwner) writeFileSync(path.join(ctx.main, ".git", "index.lock"), "");
+  const ownersCheckout = () => ({
+    head: git(ctx.main, "rev-parse", "HEAD"),
+    branch: git(ctx.main, "branch", "--show-current"),
+    changes: git(ctx.main, "--no-optional-locks", "status", "--porcelain"),
+    locked: existsSync(path.join(ctx.main, ".git", "index.lock")),
+  });
+  const before = ownersCheckout();
+
+  const result = runInstall(ctx, mode);
+
+  // The build host has no build yet, which the script finds out after the checkouts.
+  assert.match(result.stderr, /No Mac app build on buildhost/);
+  assert.equal(git(install, "rev-parse", "HEAD"), newest);
+  assert.equal(git(install, "status", "--porcelain", "--ignored"), "");
+  assert.deepEqual(ownersCheckout(), before);
+  rmSync(ctx.root, { recursive: true, force: true });
+}
 
 test("rule: an install works from the newest fork main whatever state my checkout is in, and leaves it so", () => {
   assertProperty(
     property(
       anyCheckouts,
       constantFrom("--install", "--prefetch", "--fetch-only"),
-      (input, mode) => {
-        const ctx = setup();
-        const install = path.join(ctx.root, "git", "paseo-install");
-        if (input.install !== "missing") {
-          git(ctx.main, "worktree", "add", "--quiet", "--detach", install, ctx.first);
-        }
-        if (input.install === "edited") {
-          writeFileSync(path.join(install, "notes.txt"), "cut off\n");
-          writeFileSync(path.join(install, "ignored.txt"), "left over\n");
-        }
-        if (input.install === "own commit") {
-          git(install, "commit", "--quiet", "--allow-empty", "-m", "left over");
-        }
-        if (input.install === "locked") {
-          const lock = ["rev-parse", "--path-format=absolute", "--git-path", "index.lock"];
-          writeFileSync(git(install, ...lock), "");
-        }
-        const newest = input.behind ? pushSecondCommit(ctx) : ctx.first;
-        if (input.branch === "wip") git(ctx.main, "checkout", "--quiet", "-b", "wip");
-        if (input.branch === "detached") git(ctx.main, "checkout", "--quiet", "--detach");
-        if (input.editedByOwner) writeFileSync(path.join(ctx.main, "notes.txt"), "owner edit\n");
-        if (input.newFileOfOwner) writeFileSync(path.join(ctx.main, "new.txt"), "keep\n");
-        if (input.lockedByOwner) writeFileSync(path.join(ctx.main, ".git", "index.lock"), "");
-        const ownersCheckout = () => ({
-          head: git(ctx.main, "rev-parse", "HEAD"),
-          branch: git(ctx.main, "branch", "--show-current"),
-          changes: git(ctx.main, "--no-optional-locks", "status", "--porcelain"),
-          locked: existsSync(path.join(ctx.main, ".git", "index.lock")),
-        });
-        const before = ownersCheckout();
-
-        const result = runInstall(ctx, mode);
-
-        // The build host has no build yet, which the script finds out after the checkouts.
-        assert.match(result.stderr, /No Mac app build on buildhost/);
-        assert.equal(git(install, "rev-parse", "HEAD"), newest);
-        assert.equal(git(install, "status", "--porcelain", "--ignored"), "");
-        assert.deepEqual(ownersCheckout(), before);
-        rmSync(ctx.root, { recursive: true, force: true });
-      },
+      installsWhateverTheCheckout,
     ),
-    { ...IN_SHELLS, numRuns: 8, examples: [[LEFT_OVER, "--install"]] },
+    { ...IN_SHELLS, numRuns: 8 },
   );
+});
+
+test("an install takes away the edits and the ignored file a cut-off run left in its checkout", () => {
+  const calm = {
+    branch: "main",
+    editedByOwner: false,
+    newFileOfOwner: false,
+    lockedByOwner: false,
+  };
+  installsWhateverTheCheckout({ ...calm, install: "edited", behind: true }, "--install");
 });
 
 /** Fakes for a build host with these builds, newest first; scp copies out of `root/builds`. */
