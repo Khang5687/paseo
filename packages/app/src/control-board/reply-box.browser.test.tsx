@@ -212,6 +212,7 @@ it("gives a chat's new agent an empty box and only the words he types there", as
   const sent: string[][] = [];
   vi.spyOn(client, "sendAgentMessage").mockImplementation(async (agent, text) => {
     sent.push([agent, text]);
+    return {};
   });
   await userEvent.type(await replyBox("one"), "old words");
 
