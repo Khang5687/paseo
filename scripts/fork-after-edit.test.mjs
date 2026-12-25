@@ -22,7 +22,9 @@ const GB = 1024 ** 3;
 /** Says what it does in $CHECKS, and is not done while $HOLD exists. */
 const FAKE_CHECK = `
 import { appendFileSync, existsSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+appendFileSync(process.env.CHECKS + ".priority", "check " + os.getPriority() + "\\n");
 const name = path.basename(process.cwd());
 const log = (line) => appendFileSync(process.env.CHECKS, line + "\\n");
 process.on("SIGTERM", () => {
@@ -35,6 +37,8 @@ log("end " + name);
 `;
 const FAKE_LINT = `
 import { appendFileSync } from "node:fs";
+import os from "node:os";
+appendFileSync(process.env.CHECKS + ".priority", "lint " + os.getPriority() + "\\n");
 appendFileSync(process.env.CHECKS + ".lint", process.argv.slice(2).join(" ") + "\\n");
 `;
 
@@ -85,6 +89,8 @@ function createMachine(t) {
     write(`${name}/node_modules/.package-lock.json`, "{}");
     write(`${name}/scripts/fork-typecheck.mjs`, FAKE_CHECK);
     write(`${name}/scripts/fork-lint.mjs`, FAKE_LINT);
+    write(`${name}/src/a.ts`, "export const a = 0;\n");
+    write(`${name}/src/same.ts`, "export const same = 0;\n");
     spawnSync("git", ["init", "-q"], { cwd: root });
     spawnSync("git", ["add", "."], { cwd: root });
     const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
@@ -111,6 +117,7 @@ function createMachine(t) {
     env,
     log,
     linted: () => readFileSync(`${checks}.lint`, "utf8").trim(),
+    priorities: () => readFileSync(`${checks}.priority`, "utf8").trim().split("\n").sort(),
     lock: path.join(home, ".paseo-fork-build/after-edit.lock"),
     holdChecks: () => write("hold", ""),
     release,
@@ -120,10 +127,13 @@ function createMachine(t) {
 }
 
 test("an edit starts a type check that stays small, and lints what changed", async (t) => {
-  const { log, linted, lock, createCheckout } = createMachine(t);
-  await createCheckout("one").edit();
+  const { write, log, linted, priorities, lock, createCheckout } = createMachine(t);
+  const { edit } = createCheckout("one");
+  write("one/src/new.ts", "export const added = 0;\n");
+  await edit();
   assert.deepEqual(log(), ["start one --light", "end one"]);
-  assert.equal(linted(), "src/a.ts");
+  assert.equal(linted(), "src/a.ts src/new.ts");
+  assert.deepEqual(priorities(), ["check 19", "lint 19"], "the lowest there is");
   assert.equal(existsSync(lock), false);
 });
 
@@ -145,6 +155,17 @@ test("nothing starts with less than 6 GB, on the machine or for all agents toget
   setMemory({ high: "max", used: 30 * GB });
   await edit();
   assert.equal(log().length, 4, "no limit for the agents");
+});
+
+test("nothing starts while the memory guard has paused the big jobs", async (t) => {
+  const { write, log, createCheckout } = createMachine(t);
+  const { edit } = createCheckout("one");
+  write("slice/agent-heavy.slice/cgroup.freeze", "1\n");
+  await edit();
+  assert.deepEqual(log(), []);
+  write("slice/agent-heavy.slice/cgroup.freeze", "0\n");
+  await edit();
+  assert.equal(log().length, 2);
 });
 
 test("the off file turns it off", async (t) => {

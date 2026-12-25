@@ -599,6 +599,21 @@ test("an edit during a check, undone after it, leaves no wrong answer", async (t
   }
 });
 
+test("a light check never starts the first check of a big package", (t) => {
+  const { root, write, check } = createRepo(t);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  const light = () => check(root, "--light");
+  const refused = light();
+  assert.equal(refused.ok, false);
+  assert.match(refused.output, /packages\/protocol: ok/);
+  assert.match(refused.output, /NOT CHECKED: too big for --light/);
+  assert.doesNotMatch(refused.output, /error TS/, "nothing read the app");
+  write("packages/app/src/other.ts", "export const other = 1;\n");
+  assert.equal(check().ok, true);
+  write("packages/app/src/other.ts", "export const other: string = 1;\n");
+  assert.match(light().output, /other\.ts\(1,\d+\): error TS2322/, "a small one runs");
+});
+
 test("after an edit everything is checked, so the check the agent runs has nothing to do", async (t) => {
   const { root, write, check, env } = createRepo(t);
   assert.equal(check().ok, true);

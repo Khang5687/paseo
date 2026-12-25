@@ -101,15 +101,16 @@ function freeMemory() {
   }
 }
 
+/** The folder with the limits of all agents together, or null on a machine without them. */
+function agentsGroup() {
+  if (process.env.AGENT_ROOM_CG) return process.env.AGENT_ROOM_CG;
+  const args = ["--user", "show", "-p", "ControlGroup", "--value", "agent.slice"];
+  const slice = spawnSync("systemctl", args, { encoding: "utf8" }).stdout?.trim();
+  return slice ? path.join("/sys/fs/cgroup", slice) : null;
+}
+
 /** What all agents together may still take before they are slowed down, in KB. */
-function agentsRoom() {
-  let group = process.env.AGENT_ROOM_CG;
-  if (!group) {
-    const args = ["--user", "show", "-p", "ControlGroup", "--value", "agent.slice"];
-    const slice = spawnSync("systemctl", args, { encoding: "utf8" }).stdout?.trim();
-    if (!slice) return Infinity;
-    group = path.join("/sys/fs/cgroup", slice);
-  }
+function agentsRoom(group) {
   try {
     const read = (name) => readFileSync(path.join(group, name), "utf8").trim();
     const high = read("memory.high");
@@ -120,7 +121,24 @@ function agentsRoom() {
   }
 }
 
-const hasRoom = () => freeMemory() >= FREE_KB && agentsRoom() >= FREE_KB;
+/**
+ * Whether the Omen's memory guard has paused the big jobs. It does that for a hot disk too, when
+ * memory looks fine, and its pause does not reach a check, which runs beside the chat.
+ */
+function isPaused(group) {
+  try {
+    const freeze = readFileSync(path.join(group, "agent-heavy.slice/cgroup.freeze"), "utf8");
+    return freeze.trim() === "1";
+  } catch {
+    return false;
+  }
+}
+
+function hasRoom() {
+  if (freeMemory() < FREE_KB) return false;
+  const group = agentsGroup();
+  return group === null || (agentsRoom(group) >= FREE_KB && !isPaused(group));
+}
 
 /** The files a commit would lint. */
 function changedFiles(root) {
