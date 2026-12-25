@@ -14,6 +14,7 @@ import { classifyAssistantFileLink } from "@/assistant-file-links";
 import { markInlineImages } from "react-native-enriched-markdown/src/web/utils";
 import type { ASTNode } from "react-native-enriched-markdown/src/web/types";
 import { QueryClient } from "@tanstack/react-query";
+import { array, assert as assertProperty, asyncProperty, constantFrom, record } from "fast-check";
 import { decodeMarkdownImage, getMarkdownImageStatus } from "./image-decoding";
 import { describe, expect, it } from "vitest";
 import {
@@ -756,6 +757,49 @@ it("extracts runnable shell fences only when the message can run them", async ()
     { kind: "shell", id: "1", source: "npm test", language: "bash", meta: null },
     { kind: "markdown", id: "2", source: "\n\n```ts\nconst n = 1;\n```\n\n```sh\n# note\n```" },
   ]);
+});
+
+const shellFence = record({
+  language: constantFrom("bash", "sh", "shell", "zsh", "console", "Bash"),
+  meta: constantFrom("", " host=srv_35EKhrgh8qqs", " host=mac cwd=~/src"),
+  marker: constantFrom("```", "~~~"),
+  lines: array(
+    constantFrom(
+      "/home/k/jobs/keys-and-restart.sh",
+      "~/jobs/b.sh",
+      "scripts/build.sh",
+      "src/app.ts",
+      "README.md",
+      "docs/báo-cáo.pdf",
+      "npm test",
+      "cat src/app.ts",
+    ),
+    { minLength: 1, maxLength: 3 },
+  ),
+});
+
+it("rule: a command the agent gives him has its Run button, also when it is only the name of a file", async () => {
+  const { splitNativeFences } = await import("./fence/segments");
+  const { isRunnableShellFence } = await import("@/code-run/fence");
+  await assertProperty(
+    asyncProperty(array(shellFence, { minLength: 1, maxLength: 3 }), async (fences) => {
+      const commands = fences.map(({ language, meta, marker, lines }) => ({
+        language,
+        meta: meta.trim() || null,
+        marker,
+        code: language === "console" ? `$ ${lines.join("\n$ ")}` : lines.join("\n"),
+      }));
+      const reply = commands.map(
+        ({ language, meta, marker, code }, index) =>
+          `C${index + 1}: what it does\n${marker}${language}${meta ? ` ${meta}` : ""}\n${code}\n${marker}`,
+      );
+      const shown = prepareMarkdownSource(reply.join("\n\n"), "/home/k/project").render();
+      const runnable = splitNativeFences(shown, isRunnableShellFence).flatMap((segment) =>
+        segment.kind === "shell" ? [[segment.language, segment.meta, segment.source]] : [],
+      );
+      expect(runnable).toEqual(commands.map(({ language, meta, code }) => [language, meta, code]));
+    }),
+  );
 });
 
 it("keeps a shell fence that holds only a script path runnable", async () => {

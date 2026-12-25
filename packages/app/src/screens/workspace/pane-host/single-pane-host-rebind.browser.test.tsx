@@ -13,6 +13,7 @@ import {
   asyncProperty,
   boolean,
   constantFrom,
+  integer,
   nat,
   option,
   record,
@@ -25,6 +26,7 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import type { AgentQueueModel } from "@/agent-queue";
+import type { UserComposerAttachment } from "@/attachments/types";
 import { CommandCenterProvider } from "@/command-center/provider";
 import { agentComposer } from "@/composer/agent-composer";
 import type { OutboxEntry } from "@/composer/outbox/model";
@@ -1133,6 +1135,21 @@ function failedEntry(text: string): OutboxEntry {
   };
 }
 
+function photo(index: number): UserComposerAttachment {
+  return {
+    kind: "image",
+    metadata: {
+      id: `photo-${index}`,
+      mimeType: "image/jpeg",
+      storageType: "web-indexeddb",
+      storageKey: `photo-${index}`,
+      fileName: `photo-${index}.jpg`,
+      byteSize: 1,
+      createdAt: 0,
+    },
+  };
+}
+
 const typedWords = array(constantFrom("fix", "xin", "chào", "😀", "why?", "x".repeat(60)), {
   minLength: 1,
   maxLength: 6,
@@ -1157,6 +1174,44 @@ test("rule: Retry sends the words that were not sent, however often they failed"
       expect(composerText()).toBe("");
       expect(await sends.take()).toBe(words);
       expect(composerText()).toBe("");
+    }),
+    { numRuns: 25 },
+  );
+});
+
+test("rule: the photos on their way are read out politely, and a failure interrupts", async () => {
+  await connect({});
+  await switchTo(A);
+  /** What a screen reader would say of the line over the message box, and whether it cuts in. */
+  const spoken = () =>
+    [...container.querySelectorAll('[role="alert"], [role="status"]')]
+      .filter((line) => line.textContent)
+      .map((line) => [line.getAttribute("role"), line.textContent]);
+  await assertProperty(
+    asyncProperty(integer({ min: 1, max: 6 }), boolean(), async (total, fails) => {
+      const photos = Array.from({ length: total }, (_, index) => photo(index));
+      for (let sent = 0; sent < total; sent += 1) {
+        const uploads = photos.slice(0, sent).map(() => NOTES);
+        await act(async () =>
+          useOutboxStore.getState().put({
+            ...failedEntry("look at these"),
+            attachments: photos,
+            uploads,
+            failure: null,
+          }),
+        );
+        const line = i18n.t("composer.sendingPhotos", { count: total, current: sent + 1 });
+        expect(spoken()).toEqual([["status", line]]);
+      }
+      const entry = failedEntry("look at these");
+      await act(async () => {
+        if (fails) useOutboxStore.getState().put(entry);
+        else useOutboxStore.getState().remove(entry.id);
+      });
+      expect(spoken()).toEqual(fails ? [["alert", entry.failure]] : []);
+      if (fails) await act(async () => visible("composer-error-dismiss").click());
+      await setComposerText("");
+      await dropAttachments();
     }),
     { numRuns: 25 },
   );

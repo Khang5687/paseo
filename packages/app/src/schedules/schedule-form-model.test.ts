@@ -5,6 +5,14 @@ import type {
 } from "@getpaseo/protocol/agent-types";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
+import {
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  shuffledSubarray,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { buildProjectOptionId, type ScheduleProjectTarget } from "./schedule-project-targets";
 import { MAX_RUNS_ERROR, openScheduleForm, type ScheduleFormSnapshot } from "./schedule-form-model";
@@ -185,6 +193,45 @@ function openWithHosts(snapshot: ScheduleFormSnapshot) {
 function applyPreferences(form: ReturnType<typeof open>, preferences: FormPreferences) {
   form.applyPreferences(preferences);
 }
+
+const STEPS = ["prompt", "project", "model"] as const;
+const anyMaxRuns = oneof(
+  integer({ min: -5, max: 500 }).map(String),
+  constantFrom("", "  ", " 7 ", "2.5", "abc", "1e3", "٣", "99999999999999999999"),
+);
+
+it("rule: Create is ready, or the form says what is still missing", () => {
+  assertProperty(
+    property(shuffledSubarray([...STEPS]), anyMaxRuns, (steps, maxRuns) => {
+      const form = open({
+        mode: "create",
+        defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+      });
+      const isPicked = { prompt: false, project: false, model: false };
+      form.setMaxRuns(maxRuns);
+      for (const step of steps) {
+        isPicked[step] = true;
+        if (step === "prompt") form.setPrompt("Run on a selected project.");
+        if (step === "project") {
+          form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+          form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+          // Another project can have other models, so he picks one again.
+          isPicked.model = false;
+        }
+        // The list of models comes with the project.
+        if (step === "model") {
+          if (isPicked.project) form.setModel("mock", "model-a");
+          else isPicked.model = false;
+        }
+        const { canSubmit, submitBlocker, maxRunsError } = form.getState();
+        const isWholeNumber = maxRuns.trim() === "" || /^[1-9]\d{0,14}$/.test(maxRuns.trim());
+        expect(submitBlocker).toBe(STEPS.find((name) => !isPicked[name]) ?? null);
+        expect(maxRunsError).toBe(isWholeNumber ? null : MAX_RUNS_ERROR);
+        expect(canSubmit).toBe(submitBlocker === null && maxRunsError === null);
+      }
+    }),
+  );
+});
 
 describe("schedule form model", () => {
   it("keeps Ultra Code available in the schedule effort picker", () => {

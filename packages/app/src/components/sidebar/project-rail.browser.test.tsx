@@ -165,6 +165,28 @@ it("rule: the rail and the phone's chips mark Needs you or All, whichever he is 
   );
 }, 60_000);
 
+it("rule: no button of the rail or the chips sits inside another one", async () => {
+  const CONTROLS = ["button", "tab", "link", "menuitem"].map((role) => `[role="${role}"]`);
+  const CONTROL = ["button", "a[href]", ...CONTROLS].join(", ");
+  await assertProperty(
+    asyncProperty(
+      constantFrom<Picker>("rail", "chips"),
+      constantFrom(...PAGES),
+      integer({ min: 2, max: 9 }),
+      async (picker, pathname, count) => {
+        const projects = Array.from({ length: count }, (_, index) =>
+          makeWorkspace(`prj-n${index}`),
+        );
+        await openPicker(picker, pathname, projects);
+        const controls = [...document.querySelectorAll<HTMLElement>(CONTROL)];
+        const nested = controls.filter((control) => control.parentElement?.closest(CONTROL));
+        expect(nested.map((control) => control.outerHTML.slice(0, 200))).toEqual([]);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
 /** New chats for each run: the app keeps what it knows of a chat it has seen. */
 let run = 0;
 
