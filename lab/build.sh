@@ -11,3 +11,4 @@ for pair in $VARIANTS; do
   mv packages/app/dist "/tmp/dist/$name"
 done
 cp /tmp/lab/*-app-speed.mjs packages/app/scripts/
+if [[ ${EXTRA:-} == *--trace* ]]; then node /tmp/lab/trace-patch.mjs packages/app/scripts/measure-app-speed.mjs; fi
