@@ -97,9 +97,11 @@ const ESTIMATED_NATIVE_STREAM_ITEM_SIZE = 220;
 const AT_END_OFFSET_PX = 1;
 // Rows that were never drawn have a guessed height, so a scroll over many of them ends beside its
 // target. A far jump goes there at once, and every jump is aimed again once its rows have a height.
-// So is the way back: its rows were taken away and get their height again.
 const ANIMATED_JUMP_SCREENS = 3;
 const JUMP_CORRECTIONS = 2;
+// A header that lies over the list fades out below its edge. The message a jump goes to stands
+// clear of the fade.
+const HEADER_FADE_CLEARANCE = 32;
 // "handled" lets links, tool calls, and copy buttons act on the first tap while the keyboard is
 // open. A tap that no child claims still closes it.
 const HISTORY_KEYBOARD_PERSIST_TAPS = "handled";
@@ -580,6 +582,8 @@ function NativeStreamViewport(
     };
   }, [clearPendingUserScrollEnd, disposeHistoryStart, evaluateHistoryStart]);
 
+  // Where the message being read starts: a jump lands here, and the row here is the one being read.
+  const readingLine = topOverlayInset > 0 ? topOverlayInset + HEADER_FADE_CLEARANCE : 0;
   const jumpIdRef = useRef(0);
   // Following output stops first, so the end pin lets go before the list moves.
   const land = (aim: (isFirst: boolean) => Promise<void> | null) => {
@@ -607,7 +611,7 @@ function NativeStreamViewport(
       index,
       animated: isFirst && distance < ANIMATED_JUMP_SCREENS * scrollLength,
       viewPosition: 0,
-      viewOffset: topOverlayInset,
+      viewOffset: readingLine,
     });
   });
   const scrollToMessage = useStableEvent((messageId: string) => {
@@ -633,14 +637,13 @@ function NativeStreamViewport(
     return place ? () => returnToPlace(place) : null;
   });
 
-  // The header lies over the list, so the row being read is the first one under its lower edge.
   const readingRowId = (anchor: { key: string; offset: number } | null) => {
     const list = listRef.current;
     let index = anchor ? rowIndexById.get(anchor.key) : undefined;
     if (!anchor || index === undefined || !list) return anchor?.key ?? null;
     const { positionAtIndex } = list.getState();
-    const readingLine = positionAtIndex(index) + anchor.offset + topOverlayInset + 1;
-    while (index + 1 < rows.length && positionAtIndex(index + 1) <= readingLine) index += 1;
+    const line = positionAtIndex(index) + anchor.offset + readingLine + 1;
+    while (index + 1 < rows.length && positionAtIndex(index + 1) <= line) index += 1;
     return rows[index]?.id ?? null;
   };
 
