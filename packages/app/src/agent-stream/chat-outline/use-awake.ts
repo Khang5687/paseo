@@ -22,6 +22,7 @@ export function useAwake(input: {
   const { enabled, reading, nearBottom } = input;
   const [phase, setPhase] = useState<AwakePhase>("asleep");
   const heldRef = useRef(false);
+  const stayRef = useRef<() => void>(undefined);
   const lastMoveRef = useRef(0);
 
   useEffect(() => {
@@ -60,11 +61,19 @@ export function useAwake(input: {
       timer = setTimeout(rest, REST_MS);
       setPhase("awake");
     };
+    stayRef.current = () => {
+      // Too late to stay: nothing is there to touch.
+      if (timer === undefined) return;
+      clearTimeout(timer);
+      timer = setTimeout(rest, REST_MS);
+      setPhase("awake");
+    };
     const stopReading = reading.subscribe(move);
     const stopNearBottom = nearBottom.subscribe(move);
     return () => {
       stopReading();
       stopNearBottom();
+      stayRef.current = undefined;
       clearTimeout(timer);
     };
   }, [enabled, nearBottom, reading]);
@@ -72,6 +81,7 @@ export function useAwake(input: {
   const hold = useCallback((held: boolean) => {
     heldRef.current = held;
     lastMoveRef.current = Date.now();
+    if (held) stayRef.current?.();
   }, []);
   return { phase, hold };
 }

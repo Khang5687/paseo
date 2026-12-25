@@ -92,6 +92,7 @@ export function MessageList({
             onPress={toggleScripts}
             accessibilityRole="switch"
             accessibilityState={scriptsState}
+            aria-checked={showsScripts}
             style={scriptsStyle}
             highlightStyle={styles.pressed}
             testID="chat-outline-scripts"

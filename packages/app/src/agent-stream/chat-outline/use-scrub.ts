@@ -39,13 +39,17 @@ export function useScrub(input: {
   inward: 1 | -1;
   /** Lines are pressed where they are, so the drag starts at the finger and not at `current`. */
   fromFinger?: boolean;
-  onHold: (held: boolean) => void;
+  /** A finger is on the control, dragging or not. */
+  onHold?: (held: boolean) => void;
+  onStart?: () => void;
   onPick: (seq: number) => void;
 }) {
-  const { messages, current, travel, inward, fromFinger = false, onHold, onPick } = input;
+  const { messages, current, travel, inward, fromFinger = false, onHold, onStart, onPick } = input;
   const reducedMotion = useReducedMotion();
   const [pick, setPick] = useState<ScrubPick | null>(null);
   const isDragging = pick !== null;
+  // Read when the drag ends, which can come before the first render of a quick one.
+  const pickedFromRef = useRef<readonly OutlineMessage[]>(messages);
   const isDraggingRef = useRef(false);
   const isDragPressRef = useRef(false);
   const lastHapticRef = useRef(0);
@@ -72,10 +76,14 @@ export function useScrub(input: {
     lastHapticRef.current = now;
     void Haptics.selectionAsync().catch(() => {});
   };
+  const hold = useStableEvent((held: boolean) => onHold?.(held));
+  // Removed under a finger, the control never hears that it left.
+  useEffect(() => () => hold(false), [hold]);
   const begin = useStableEvent((index: number) => {
     isDraggingRef.current = true;
     isDragPressRef.current = true;
-    onHold(true);
+    pickedFromRef.current = messages;
+    onStart?.();
     buzz();
     setPick({ messages, index });
   });
@@ -84,10 +92,9 @@ export function useScrub(input: {
     setPick((held) => (held ? { ...held, index } : held));
   });
   const end = useStableEvent((from: number, index: number, isDropped: boolean) => {
-    const target = pick?.messages[index];
+    const target = pickedFromRef.current[index];
     isDraggingRef.current = false;
     setPick(null);
-    onHold(false);
     // On web the release also clicks the button under the finger.
     setTimeout(() => {
       isDragPressRef.current = false;
@@ -102,6 +109,9 @@ export function useScrub(input: {
         .activeOffsetY([-6, 6])
         .failOffsetX([-14, 14])
         .maxPointers(1)
+        .onBegin(() => {
+          scheduleOnRN(hold, true);
+        })
         .onStart((event) => {
           const from = fromFinger
             ? positionAtOffset(event.y - event.translationY, track.value)
@@ -124,11 +134,25 @@ export function useScrub(input: {
           scheduleOnRN(move, next);
         })
         .onFinalize((_event, success) => {
+          scheduleOnRN(hold, false);
           if (!isActive.value) return;
           isActive.value = false;
           scheduleOnRN(end, started.value, picked.value, success);
         }),
-    [anchor, begin, end, fromFinger, inward, isActive, move, picked, position, started, track],
+    [
+      anchor,
+      begin,
+      end,
+      fromFinger,
+      hold,
+      inward,
+      isActive,
+      move,
+      picked,
+      position,
+      started,
+      track,
+    ],
   );
 
   /** Whether a press is only the tail of a drag. */

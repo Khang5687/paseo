@@ -34,6 +34,7 @@ type Panel = { opened: "press" } | { opened: "pointer"; seq: number } | null;
  * messages, and a trackpad opens the list by pointing.
  */
 export function OutlineLines({
+  isActive,
   messages,
   reading,
   nearBottom,
@@ -43,6 +44,7 @@ export function OutlineLines({
   onPick,
   onSearch,
 }: {
+  isActive: boolean;
   messages: OwnMessages;
   reading: ActivePromptSource;
   nearBottom: NearBottom;
@@ -85,6 +87,10 @@ export function OutlineLines({
     close();
     onSearch();
   }, [close, onSearch]);
+  // A hidden tab stays mounted, and must not answer Android's Back.
+  useEffect(() => {
+    if (!isActive) close();
+  }, [close, isActive]);
   useAndroidBackPress(panel !== null, close);
 
   const {
@@ -99,7 +105,7 @@ export function OutlineLines({
     travel,
     inward: 1,
     fromFinger: true,
-    onHold: close,
+    onStart: close,
     onPick,
   });
   const hover = useMemo(() => {

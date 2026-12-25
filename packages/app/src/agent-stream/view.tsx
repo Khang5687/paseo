@@ -1641,6 +1641,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 viewportRef={viewportRef}
                 bottomOffset={scrollToBottomOffset}
                 onJump={chatOutline.jumpToPrompt}
+                onCancelJump={chatOutline.cancelJump}
               />
               <ScrollToBottomButton
                 nearBottom={nearBottom}

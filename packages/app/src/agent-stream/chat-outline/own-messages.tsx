@@ -56,6 +56,8 @@ export interface OwnMessagesProps {
   /** Where the arrow to the end is. */
   bottomOffset: number;
   onJump: (seq: number) => void;
+  /** Gives up a jump whose message is still loading. */
+  onCancelJump: () => void;
 }
 
 /**
@@ -119,6 +121,7 @@ function SupportedOwnMessages({
   hasRail,
   bottomOffset,
   onJump,
+  onCancelJump,
 }: OwnMessagesProps) {
   const isActive = useRetainedPanelActive();
   const { pane, measure, topInset, hasLines, track, isCompact } = useOutlineLayout({
@@ -166,6 +169,7 @@ function SupportedOwnMessages({
     nearBottom,
     viewportRef,
     onJump,
+    onCancelJump,
   });
   const jump = useCallback(
     (seq: number) => {
@@ -189,6 +193,7 @@ function SupportedOwnMessages({
     >
       {hasLines ? (
         <OutlineLines
+          isActive={isActive}
           messages={messages}
           reading={reading}
           nearBottom={nearBottom}
@@ -249,8 +254,9 @@ function useWayBack(input: {
   nearBottom: NearBottom;
   viewportRef: RefObject<StreamViewportHandle | null>;
   onJump: (seq: number) => void;
+  onCancelJump: () => void;
 }) {
-  const { messages, reading, nearBottom, viewportRef, onJump } = input;
+  const { messages, reading, nearBottom, viewportRef, onJump, onCancelJump } = input;
   const [hasBack, setHasBack] = useState(false);
   const goRef = useRef<(() => void) | null>(null);
   const forget = useCallback(() => {
@@ -277,8 +283,9 @@ function useWayBack(input: {
   const goBack = useCallback(() => {
     const go = goRef.current;
     forget();
+    onCancelJump();
     go?.();
-  }, [forget]);
+  }, [forget, onCancelJump]);
   return { hasBack, remember, goBack };
 }
 
@@ -347,6 +354,7 @@ function ListSheet({
       visible={visible}
       onClose={onClose}
       onDismiss={onDismiss}
+      bodyMovesSheet={false}
       desktopHeight="80%"
       scrollable={false}
       contentStyle={styles.sheet}
