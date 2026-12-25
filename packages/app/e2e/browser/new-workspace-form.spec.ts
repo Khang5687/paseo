@@ -516,7 +516,7 @@ test.describe("New workspace form", () => {
     }
   });
 
-  test("a file still uploading goes with the words to the project picked meanwhile", async ({
+  test("rule: a file still uploading goes with the words to the project picked meanwhile", async ({
     page,
   }) => {
     const upload = await holdFileUploadResponse(page);
