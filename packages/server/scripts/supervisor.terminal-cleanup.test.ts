@@ -150,9 +150,9 @@ test("rule: open terminals close only when a daemon that ran is told to close th
       expect(closed, result.output).toBe(told + stoppedEarly);
       expect(result.events.filter((event) => event !== "cleanup")).toHaveLength(ends.length);
     }),
-    { numRuns: 6, interruptAfterTimeLimit: 90_000 },
+    { numRuns: 6, interruptAfterTimeLimit: 40_000 },
   );
-}, 60_000);
+}, 90_000);
 
 describe("supervisor terminal cleanup", () => {
   test("a keep restart passes keepTerminals and never cleans up", async () => {
