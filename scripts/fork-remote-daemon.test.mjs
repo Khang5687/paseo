@@ -26,6 +26,7 @@ import {
   boolean,
   constantFrom,
   integer,
+  oneof,
   property,
   record,
 } from "./property-tests.mjs";
@@ -265,11 +266,13 @@ const IN_SHELLS = { interruptAfterTimeLimit: 60_000 };
 
 /**
  * A daemon that goes down only some looks after `daemon stop` returned, as systemd sees it: a start
- * before that does nothing. `$HOME/going` counts the looks still to come.
+ * before that does nothing. `$HOME/going` counts the looks still to come. A restart that fails
+ * leaves the unit on its way down.
  */
 function slowToStop(host, { looks, stopFails, restartFails }) {
   writeExecutable(path.join(host.home, "bin/sleep"), "exit 0");
-  const goesDown = looks > 0 ? `echo ${looks} >"$HOME/going"` : 'echo 0 >"$HOME/pid"';
+  const goesDown =
+    looks > 0 ? `[[ -e $HOME/going ]] || echo ${looks} >"$HOME/going"` : 'echo 0 >"$HOME/pid"';
   for (const name of ["old", "new"]) {
     writeExecutable(
       path.join(host.root, "releases", name, "packages/cli/bin/paseo"),
@@ -302,7 +305,7 @@ case "$*" in
   *MainPID*) echo "$pid" ;;
   "--user stop"*) rm -f "$HOME/going"; echo 0 >"$HOME/pid" ;;
   "--user start"*) if [[ $pid == 0 ]]; then start; fi ;;
-  "--user restart"*) rm -f "$HOME/going"; ${restartFails ? 'echo 0 >"$HOME/pid"; exit 1' : "start"} ;;
+  "--user restart"*) ${restartFails ? '[[ -e $HOME/going ]] || echo 0 >"$HOME/pid"; exit 1' : 'rm -f "$HOME/going"; start'} ;;
 esac`,
   );
   writeFileSync(path.join(host.home, "last"), "100\n");
@@ -316,15 +319,28 @@ function pointAt(host, name, build) {
   symlinkSync(path.join(host.root, "releases", build), file);
 }
 
+/** The looks a switch gives the old daemon to go down, before it restarts the unit. */
+const PATIENCE = 100;
+
 const anySwitch = record({
   action: constantFrom("now-restart", "nightly-check", "now-rollback", "now-npm"),
   running: boolean(),
   somethingToSwitch: boolean(),
-  looks: integer({ min: 0, max: 20 }),
+  looks: oneof(integer({ min: 0, max: 20 }), integer({ min: PATIENCE + 1, max: PATIENCE + 20 })),
   stopFails: boolean(),
   restartFails: boolean(),
   newBuildCrashes: boolean(),
 });
+
+const calmSwitch = {
+  action: "now-restart",
+  running: true,
+  somethingToSwitch: true,
+  looks: 0,
+  stopFails: false,
+  restartFails: false,
+  newBuildCrashes: false,
+};
 
 test("rule: after a switch the daemon runs, however slowly it stopped and whatever failed", (t) => {
   assertProperty(
@@ -344,9 +360,24 @@ test("rule: after a switch the daemon runs, however slowly it stopped and whatev
 
       assert.equal(runs(), true, `the daemon is down after:\n${result.stdout}${result.stderr}`);
       if (newBuildCrashes && action !== "now-npm") assert.equal(host.current(), "old");
+      const restartNeeded = input.stopFails || input.looks > PATIENCE;
+      const nothingElseFailed = !newBuildCrashes && !(restartNeeded && input.restartFails);
+      if (running && nothingElseFailed && (somethingToSwitch || action !== "now-restart")) {
+        assert.notEqual(host.daemonPid(), "100", "the old daemon still runs");
+        if (action !== "now-npm") assert.equal(host.current(), goesBack ? "old" : "new");
+      }
       rmSync(host.home, { recursive: true, force: true });
     }),
-    { ...IN_SHELLS, numRuns: 25 },
+    {
+      ...IN_SHELLS,
+      numRuns: 25,
+      examples: [
+        [{ ...calmSwitch, stopFails: true }],
+        [{ ...calmSwitch, looks: PATIENCE + 5, restartFails: true }],
+        [{ ...calmSwitch, action: "now-rollback", looks: PATIENCE + 5, restartFails: true }],
+        [{ ...calmSwitch, action: "now-npm", looks: PATIENCE + 5, restartFails: true }],
+      ],
+    },
   );
 });
 
@@ -442,7 +473,8 @@ async function switchThisMachine(host, args, openFiles) {
   // A service starts with systemd's limits, a scope with the caller's.
   writeExecutable(
     path.join(bin, "systemd-run"),
-    `[[ " $* " == *" --scope "* ]] || ulimit -Sn "$(ulimit -Hn)"
+    `echo "$*" >>"$HOME/services"
+[[ " $* " == *" --scope "* ]] || ulimit -Sn "$(ulimit -Hn)"
 while [[ $1 != -- ]]; do shift; done
 shift
 exec "$@"`,
@@ -471,7 +503,8 @@ exec "$@"`,
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => (output += part));
   const status = await new Promise((resolve) => child.on("close", resolve));
   const seen = readFileSync(path.join(host.home, "seen"), "utf8").trim().split("\n");
-  return { status, output, seen: [...new Set(seen)] };
+  const services = readFileSync(path.join(host.home, "services"), "utf8").trim().split("\n");
+  return { status, output, seen: [...new Set(seen)], services };
 }
 
 const hardLimit = spawnSync("bash", ["-c", "ulimit -Hn"], { encoding: "utf8" }).stdout.trim();
@@ -486,8 +519,10 @@ test("rule: a switch of this machine's own daemon keeps no limit and no setting 
         const host = setup(t);
         slowToStop(host, { looks: 0, stopFails: false, restartFails: false });
         if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
-        const { status, output, seen } = await switchThisMachine(host, args, openFiles);
+        const { status, output, seen, services } = await switchThisMachine(host, args, openFiles);
         assert.deepEqual(seen, [`${hardLimit} none`], output);
+        // Without it the daemon's stop takes the switch that waits for it down too.
+        for (const service of services) assert.match(service, / -p KillMode=process /);
         // What it printed and how it ended come back to the caller.
         const failed = newBuildCrashes && args[0] === "restart";
         assert.equal(status, failed ? 1 : 0, output);

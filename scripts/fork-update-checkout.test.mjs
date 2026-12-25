@@ -64,6 +64,7 @@ function setup() {
   mkdirSync(path.join(seed, "scripts"));
   copyFileSync(script, path.join(seed, "scripts", "fork-update.sh"));
   writeFileSync(path.join(seed, "notes.txt"), "one\n");
+  writeFileSync(path.join(seed, ".gitignore"), "ignored.txt\n");
   git(seed, "add", ".");
   git(seed, "commit", "--quiet", "-m", "first");
   git(seed, "push", "--quiet", "origin", "HEAD:main");
@@ -102,13 +103,21 @@ function installEnv(ctx) {
   };
 }
 
+/** An install that takes longer than this hangs. */
+const HANGS_AFTER_MS = 60_000;
+
 function runInstall(ctx, mode = "--install", env = {}) {
-  return spawnSync("bash", [path.join(ctx.main, "scripts", "fork-update.sh"), mode], {
+  const updater = path.join(ctx.main, "scripts", "fork-update.sh");
+  const result = spawnSync("bash", [updater, mode], {
     // Outside any repository: the script finds its checkout from its own path.
     cwd: ctx.root,
     encoding: "utf8",
     env: { ...installEnv(ctx), ...env },
+    timeout: HANGS_AFTER_MS,
+    killSignal: "SIGKILL",
   });
+  assert.ifError(result.error);
+  return result;
 }
 
 test("an install runs from its own checkout when the main checkout is dirty, off main and locked", () => {
@@ -254,6 +263,16 @@ const anyCheckouts = recordOf({
   behind: boolean(),
 });
 
+/** A cut-off run left edits and an ignored file in the install checkout. */
+const LEFT_OVER = {
+  branch: "main",
+  editedByOwner: false,
+  newFileOfOwner: false,
+  lockedByOwner: false,
+  install: "edited",
+  behind: true,
+};
+
 test("rule: an install works from the newest fork main whatever state my checkout is in, and leaves it so", () => {
   assertProperty(
     property(
@@ -265,7 +284,10 @@ test("rule: an install works from the newest fork main whatever state my checkou
         if (input.install !== "missing") {
           git(ctx.main, "worktree", "add", "--quiet", "--detach", install, ctx.first);
         }
-        if (input.install === "edited") writeFileSync(path.join(install, "notes.txt"), "cut off\n");
+        if (input.install === "edited") {
+          writeFileSync(path.join(install, "notes.txt"), "cut off\n");
+          writeFileSync(path.join(install, "ignored.txt"), "left over\n");
+        }
         if (input.install === "own commit") {
           git(install, "commit", "--quiet", "--allow-empty", "-m", "left over");
         }
@@ -297,7 +319,7 @@ test("rule: an install works from the newest fork main whatever state my checkou
         rmSync(ctx.root, { recursive: true, force: true });
       },
     ),
-    { ...IN_SHELLS, numRuns: 8 },
+    { ...IN_SHELLS, numRuns: 8, examples: [[LEFT_OVER, "--install"]] },
   );
 });
 
@@ -512,35 +534,42 @@ test("rule: Restart puts the new build in the window's place, whoever asks for i
       const worker = runAs(helper, oldTerminals ? RUN_FOR_EVER : "", ["--paseo-terminal-worker"]);
       const daemon = runAs(helper, stillUsed ? RUN_FOR_EVER : "");
       const others = [worker, daemon];
+      // Also when an expectation fails: a program left running keeps the whole test file waiting.
+      try {
+        // The app's update card runs a launcher file, which runs this script.
+        const status = path.join(ctx.root, "status");
+        const launcher = path.join(ctx.root, "launcher");
+        const updater = path.join(ctx.main, "scripts", "fork-update.sh");
+        writeExecutable(
+          launcher,
+          `bash ${updater} --install; echo $? >${status}.part; mv ${status}.part ${status}`,
+        );
+        const options = {
+          cwd: ctx.root,
+          env: { ...installEnv(ctx), ...env, PASEO_FORK_BUILT_APP: built },
+        };
+        const windowFile = path.join(app, "Contents", "MacOS", "Paseo");
+        if (window === "open") others.push(runAs(windowFile, RUN_FOR_EVER));
+        others.push(
+          window === "asks itself"
+            ? runAs(windowFile, `${launcher} & wait`, [], options)
+            : spawn(launcher, { stdio: "ignore", ...options }),
+        );
+        const startedAt = Date.now();
+        while (!existsSync(status)) {
+          assert.ok(Date.now() - startedAt < HANGS_AFTER_MS, "the install hangs");
+          await sleep(20);
+        }
 
-      // The app's update card runs a launcher file, which runs this script.
-      const status = path.join(ctx.root, "status");
-      const launcher = path.join(ctx.root, "launcher");
-      const updater = path.join(ctx.main, "scripts", "fork-update.sh");
-      writeExecutable(
-        launcher,
-        `bash ${updater} --install; echo $? >${status}.part; mv ${status}.part ${status}`,
-      );
-      const options = {
-        cwd: ctx.root,
-        env: { ...installEnv(ctx), ...env, PASEO_FORK_BUILT_APP: built },
-      };
-      const windowFile = path.join(app, "Contents", "MacOS", "Paseo");
-      if (window === "open") others.push(runAs(windowFile, RUN_FOR_EVER));
-      others.push(
-        window === "asks itself"
-          ? runAs(windowFile, `${launcher} & wait`, [], options)
-          : spawn(launcher, { stdio: "ignore", ...options }),
-      );
-      while (!existsSync(status)) await sleep(20);
-
-      const installed = readFileSync(status, "utf8") === "0\n";
-      assert.equal(installed, !stillUsed);
-      assert.equal(versionOf(app), installed ? "new" : "old");
-      assert.equal(calls().includes("open"), installed && window !== "closed");
-      assert.equal(isAlive(worker), oldTerminals, "terminals of the old app keep running");
-      for (const child of others) child.kill("SIGKILL");
-      rmSync(ctx.root, { recursive: true, force: true });
+        const installed = readFileSync(status, "utf8") === "0\n";
+        assert.equal(installed, !stillUsed);
+        assert.equal(versionOf(app), installed ? "new" : "old");
+        assert.equal(calls().includes("open"), installed && window !== "closed");
+        assert.equal(isAlive(worker), oldTerminals, "terminals of the old app keep running");
+      } finally {
+        for (const child of others) child.kill("SIGKILL");
+        rmSync(ctx.root, { recursive: true, force: true });
+      }
     }),
     { ...IN_SHELLS, numRuns: 16 },
   );

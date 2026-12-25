@@ -129,13 +129,22 @@ test("fork-sync keeps a hand resolution whose --resume run failed", (t) => {
 });
 
 test("rule: fork-sync never throws away work I did by hand, and always replaces its own", (t) => {
-  const step = constantFrom("commit by hand", "edit by hand", "new work upstream", "sync");
+  const step = constantFrom(
+    "commit by hand",
+    "commit by hand and look at the merge before it",
+    "edit by hand",
+    "new work upstream",
+    "sync",
+  );
   assertProperty(
     property(array(step, { minLength: 1, maxLength: 3 }), (steps) => {
       const { root, sync, git, run, upstreamCommit } = forkRepos();
       t.after(() => rmSync(root, { recursive: true, force: true }));
       const file = path.join(sync, "a.txt");
-      const state = () => [git(sync, "rev-parse", "HEAD"), git(sync, "status", "--porcelain")];
+      const state = () => [
+        git(sync, "rev-parse", "HEAD", "refs/heads/fork-sync"),
+        git(sync, "status", "--porcelain"),
+      ];
       let byHand = false;
       const syncNow = () => {
         const before = byHand ? state() : null;
@@ -149,13 +158,24 @@ test("rule: fork-sync never throws away work I did by hand, and always replaces 
       for (const [index, what] of steps.entries()) {
         if (what === "sync") syncNow();
         if (what === "new work upstream") upstreamCommit();
-        if (!what.endsWith("by hand")) continue;
+        if (!what.includes("by hand")) continue;
         byHand = true;
         writeFileSync(file, `by hand ${index}\n`);
-        if (what === "commit by hand") git(sync, "commit", "--quiet", "-am", "resolved");
+        if (what === "edit by hand") continue;
+        git(sync, "commit", "--quiet", "-am", "resolved");
+        if (what === "commit by hand") continue;
+        // The commit is now only on the fork-sync branch.
+        git(sync, "branch", "--force", "kept", "HEAD");
+        git(sync, "checkout", "--quiet", "--detach", "HEAD~1");
+        git(sync, "update-ref", "refs/heads/fork-sync", "kept");
+        git(sync, "branch", "--quiet", "-D", "kept");
       }
       syncNow();
     }),
-    { interruptAfterTimeLimit: 60_000, numRuns: 8 },
+    {
+      interruptAfterTimeLimit: 60_000,
+      numRuns: 8,
+      examples: [[["commit by hand and look at the merge before it"]]],
+    },
   );
 });
