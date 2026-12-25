@@ -1,0 +1,10 @@
+{
+  "pr": 560,
+  "title": "perf(server): words that cross a line no longer hold the daemon while finding",
+  "tests": [
+    "packages/protocol/src/search/find-text.test.ts",
+    "packages/server/src/server/agent/message-search/internal/chat-text.test.ts",
+    "packages/server/src/server/agent/message-search/message-search.daemon.test.ts",
+    "packages/server/src/server/agent/message-search/message-search.test.ts"
+  ]
+}

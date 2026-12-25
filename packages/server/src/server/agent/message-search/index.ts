@@ -10,7 +10,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { findPattern } from "@getpaseo/protocol/search/find-text";
 import type { z } from "zod";
-import { countBlockMatches, SearchPageBuilder, type SearchPage } from "../chat-search/index.js";
+import { SearchPageBuilder, type SearchPage } from "../chat-search/index.js";
 import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
 import type { AgentManager } from "../agent-manager.js";
 import type { AgentStorage, ChatFacts } from "../agent-storage.js";
@@ -31,7 +31,7 @@ import {
   type MessageCopyState,
   type MessageCopyTarget,
 } from "./internal/copies.js";
-import { ChatText } from "./internal/chat-text.js";
+import { ChatText, type HeldChat, type HeldMessage } from "./internal/chat-text.js";
 import { queryTerms } from "./internal/fold.js";
 import { MessageIndexer } from "./internal/indexer.js";
 import { buildSnippet, compileQuery, typoAlternatives, type Snippet } from "./internal/query.js";
@@ -41,7 +41,6 @@ import {
   messageSearchSchema,
   type CompiledQuery,
   type DocFilter,
-  type IndexedMessage,
   type MatchedDoc,
 } from "./internal/store.js";
 
@@ -60,6 +59,8 @@ const SEARCH_SYNC_BUDGET_MS = 100;
 /** One slice of background indexing; the event loop runs between slices. */
 const SLICE_BUDGET_MS = 20;
 const SLICE_GAP_MS = 5;
+/** Counting matches in one chat before the event loop runs. */
+const FIND_SLICE_MS = 8;
 const IDLE_POLL_MS = 3_000;
 /** Pause between old chats read in, so reading never crowds out the daemon. */
 const BACKFILL_GAP_MS = 2_000;
@@ -124,6 +125,8 @@ export class MessageSearch {
   private readonly indexer: MessageIndexer;
   private readonly chatText: ChatText;
   private readonly backfill: HistoryBackfill;
+  /** The event loop turn the last waiting Find goes on in. */
+  private findTurn: Promise<void> = Promise.resolve();
   private timer: ReturnType<typeof setTimeout> | undefined;
   private copyTimer: ReturnType<typeof setTimeout> | undefined;
   private closed = false;
@@ -276,36 +279,76 @@ export class MessageSearch {
     anyAccent?: boolean;
   }): Promise<{ head: MessageSearchHead; page: SearchPage } | null> {
     const { agentId, cursor = 0 } = request;
+    const pattern = findPattern(request.query, { anyAccent: request.anyAccent });
+    const counts = new Map<HeldMessage, number>();
+    let chat: HeldChat | undefined;
     for (;;) {
       const state = this.indexer.syncAgent(agentId, SLICE_BUDGET_MS);
       if (state === "missing") return null;
-      if (state === "current") break;
-      await nextTurn();
+      if (state === "current") {
+        // No await from the sync to the answer, so the page and its head are one state of the
+        // history. After a turn of the event loop the page is made again, from the counts so far.
+        const scope = this.indexer.scope(agentId)!;
+        chat = this.chatText.read(scope, chat);
+        const page = pattern
+          ? this.countPage(chat, pattern, cursor, counts)
+          : new SearchPageBuilder(cursor).page(false);
+        if (page) {
+          return { head: { epoch: scope.epoch, retirementCount: scope.retirementCount }, page };
+        }
+      }
+      // One turn each, so searches that wait together hold the event loop no longer than one does.
+      this.findTurn = this.findTurn.then(() => nextTurn());
+      await this.findTurn;
       if (this.closed) throw new Error("Search is not available on this host");
     }
-    // No await from here on, so the page and its head are one state of the history.
-    const scope = this.indexer.scope(agentId)!;
-    const head = { epoch: scope.epoch, retirementCount: scope.retirementCount };
-    const messages = this.chatText.read(scope);
-    const builder = new SearchPageBuilder(cursor);
-    const pattern = findPattern(request.query, { anyAccent: request.anyAccent });
-    if (!pattern) return { head, page: builder.page(false) };
-    for (const message of messages) {
-      const count = this.countInMessage(agentId, message, pattern);
-      if (!builder.add(message.seqEnd, message.role, count)) {
-        return { head, page: builder.page(true) };
-      }
-    }
-    return { head, page: builder.page(false) };
   }
 
-  /** Matches in one indexed message, never across two blocks of a reply. */
-  private countInMessage(agentId: string, message: IndexedMessage, pattern: RegExp): number {
+  /**
+   * One page of a chat's matches, or null when a slice of time was not enough. `counts` keeps what
+   * was counted, and every call counts at least one message more, so a chat that is written to all
+   * the time gets its page too.
+   */
+  private countPage(
+    chat: HeldChat,
+    pattern: RegExp,
+    cursor: number,
+    counts: Map<HeldMessage, number>,
+  ): SearchPage | null {
+    const deadline = performance.now() + FIND_SLICE_MS;
+    const builder = new SearchPageBuilder(cursor);
+    let late = false;
+    for (const message of chat.messages.values()) {
+      let count = counts.get(message);
+      if (count === undefined) {
+        if (late) return null;
+        count = this.countInMessage(chat.scope.agentId, message, pattern);
+        counts.set(message, count);
+        late = performance.now() >= deadline;
+      }
+      if (!builder.add(message.seqEnd, message.role, count)) return builder.page(true);
+    }
+    return builder.page(false);
+  }
+
+  /** Matches in one message, never across two blocks of a reply. */
+  private countInMessage(agentId: string, message: HeldMessage, pattern: RegExp): number {
+    const { text } = message;
     let count = 0;
+    let next = 0;
     pattern.lastIndex = 0;
-    for (let match = pattern.exec(message.text); match; match = pattern.exec(message.text)) {
+    for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
       if (message.role === "assistant" && match[0].includes("\n")) {
-        return countBlockMatches(this.indexer.readBlocks(agentId, message.seqStart), pattern);
+        const breaks = (message.blockBreaks ??= this.indexer.readBlockBreaks(
+          agentId,
+          message.seqStart,
+        ));
+        while (breaks[next] < match.index) next += 1;
+        if (breaks[next] < pattern.lastIndex) {
+          // Too few words are left in this block for another match, so go on in the next one.
+          pattern.lastIndex = breaks[next] + 1;
+          continue;
+        }
       }
       count += 1;
     }

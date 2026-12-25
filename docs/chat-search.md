@@ -79,7 +79,8 @@ The find bar searches one chat's whole history. The host answers `agent.timeline
 
 - `MessageSearch.findInChat` brings that one chat's index up to date, then lists every matching message with its count. A chat the index does not hold yet is indexed first; every search that waits for it shares that work.
 - It scans the chat's text with `findPattern` (`packages/protocol/src/search/find-text.ts`) and does not use the trigram table, so any query matches exactly as it does in the app, one letter or punctuation included. The text of the last chat searched stays in the daemon's memory for a minute (`internal/chat-text.ts`): reading it from the index costs many times more than scanning it.
-- The index joins a reply's blocks with a line break, so a match that crosses a line break is counted again on the parsed reply.
+- The index joins a reply's blocks with a line break, and a match never runs from one block into the next. The first match in a reply that crosses a line break has the reply parsed again, to learn which line breaks end a block; that stays in memory beside the text.
+- Counting lets the event loop run every 8 ms. After each turn the chat is brought up to date again and only new or changed messages are counted, so the answer is one state of the history.
 - An empty query matches nothing and gets the text ready, for the moment the find bar opens.
 - With `anyAccent` (gate: `server_info.features.timelineSearchAnyAccent`), words typed without accents also find accented ones: "duoc" finds "được". Words typed with an accent match as typed. The client must mark with the same setting.
 - Without an index (`messages.db` did not open), `searchTimeline` reads every row and parses every reply. It takes over a second on a long chat. The property in `message-search.test.ts` holds the two to the same answer.
