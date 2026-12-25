@@ -3024,9 +3024,7 @@ export const ar: TranslationResources = {
         hostUnreachable: "Host غير قابل للوصول. تحقق من شبكتك وجدار الحماية.",
         tlsError:
           "خطأ TLS. تستخدم الاتصالات المباشرة SSL فقط عندما يكون فاصل TLS أمام البرنامج الخفي.",
-        unableToConnect:
-          "غير قادر على الاتصال. تحقق من المضيف /port ومن إمكانية الوصول إلى البرنامج الخفي.",
-        details: "التفاصيل:{{detail}}",
+        unableToConnect: "لم يرد شيء هناك. هل الحاسوب مشغّل، وهل يعمل Paseo عليه، وهل الاسم صحيح؟",
       },
     },
     remoteSsh: {
@@ -3054,14 +3052,13 @@ export const ar: TranslationResources = {
     },
     link: {
       title: "الصق رابط الاقتران",
-      helper: "الصق رابط الاقتران من الخادم الخاص بك.",
+      helper: "على حاسوبك، شغّل `paseo daemon pair` للحصول على رابط، ثم الصقه هنا.",
       label: "رابط الاقتران",
       errors: {
         required: "الصق رابط الاقتران (.../#offer=...)",
         missingOffer: "يجب أن يتضمن الرابط #offer=...",
         emptyOffer: "رابط الاقتران هذا معطوب. انسخه مرة أخرى.",
         invalid: "رابط الاقتران غير صالح",
-        unableToPair: "غير قادر على إقران المضيف",
       },
       alert: {
         failedTitle: "فشل الاقتران",
@@ -4613,7 +4610,6 @@ export const ar: TranslationResources = {
   },
   settings: {
     title: "إعدادات",
-    loading: "جارٍ تحميل الإعدادات...",
     loadFailed: "تعذّر تحميل الإعدادات",
     groups: {
       app: "هذا الجهاز",
@@ -5076,7 +5072,6 @@ export const ar: TranslationResources = {
       },
       terminalScrollback: {
         label: "التمرير Terminal",
-        description: "يتم الاحتفاظ بالخطوط في المخزن المؤقت الطرفي المدمج",
         accessibilityLabel: "خطوط التمرير Terminal",
       },
       autoExpandReasoning: {

@@ -115,6 +115,7 @@ import {
 } from "@/navigation/route-location";
 import { getSettingsSidebarWorkspace } from "@/navigation/settings-presentation";
 import { openSettingsFromSidebar } from "@/navigation/settings-navigation";
+import { settingsBack } from "@/navigation/settings-presentation/session";
 import { UsageSidebarItem, UsageSidebarRoot, useOpenSidebarUsage } from "@/usage";
 import { SavedSidebarItem } from "@/offline-files/sidebar-item";
 import { useOfflineFiles } from "@/offline-files/store";
@@ -187,10 +188,16 @@ export function useCompactSidebarBackHandler(input: {
         // neither strips the switch cover off already-navigated destination UI nor pops the stack.
         return true;
       }
+      // Back opened this sidebar over Settings, so this Back also goes on to leave Settings.
+      const leavesSettings = settingsBack.openedSidebar();
       closeSidebar();
-      return true;
+      return !leavesSettings;
     });
   }, [backPressSource, closeSidebar, isCompactSidebarOpen]);
+  useEffect(() => {
+    if (!isCompactSidebarOpen) return;
+    return settingsBack.sidebarClosed;
+  }, [isCompactSidebarOpen]);
 }
 
 export const LeftSidebar = memo(function LeftSidebar({ active }: { active: boolean }) {

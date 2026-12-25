@@ -103,6 +103,10 @@ are kept by key and the next editor opened under that key shows them again. A sh
 be refused passes `dismissible="ask"` to `AdaptiveModalSheet`; a phone sheet that has started to slide
 away cannot be brought back.
 
+A box without a Save button is `SavedTextInput` (`components/settings/saved-text-input.tsx`): it saves
+on blur, on Enter and when its page closes, and it shows the saved text whenever he is not typing. Pass
+`accept` for the limits, so a number that was cut shows as the number that is kept.
+
 Page-wide controls such as Save go in `PageFooter` (`components/page-layout/footer.tsx`), which stays
 on screen under the scrolling page.
 

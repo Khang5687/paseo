@@ -26,6 +26,7 @@ import {
   SERVER_ID,
   setProjectHostStatus,
 } from "@/test/project-settings-host";
+import { SETTINGS_SECTION_SLUGS } from "@/utils/host-routes";
 
 const router = vi.hoisted(() => ({ opened: [] as unknown[] }));
 /** Whether Android Back and the iPhone swipe are held back until he answered. */
@@ -54,6 +55,20 @@ vi.mock("expo-router/react-navigation", async (importActual) => ({
 }));
 
 const PROJECT_VIEW = { kind: "project", serverId: SERVER_ID, projectId: PROJECT_ID } as const;
+const SECTION_VIEWS = SETTINGS_SECTION_SLUGS.map(
+  (section) => ({ kind: "section", section }) as const,
+);
+const SECTION_TITLES = {
+  general: "General",
+  hosts: "Hosts",
+  appearance: "Appearance",
+  sidebar: "Sidebar",
+  chat: "Chat & panes",
+  shortcuts: "Shortcuts",
+  notifications: "Notifications",
+  about: "About",
+};
+const SHORTCUTS_VIEW = { kind: "section", section: "shortcuts" } as const;
 const NOOP = () => {};
 
 let queryClient: QueryClient;
@@ -289,4 +304,35 @@ it("asks nothing when he leaves while Save runs, and shows the saved words after
   expect(confirm).not.toHaveBeenCalled();
   expect(readSetup()).toBe("npm ci");
   expect(find("project-settings-unsaved")?.textContent).toBe("");
+});
+
+/** The text of a settings page without its title. */
+function readUnderTitle(title: string): string {
+  const shown = find("settings-detail-scroll-body") ?? document.body;
+  return shown.innerText.replace(title, "").trim();
+}
+
+it("rule: a settings page a link opens says something under its title, with or without a keyboard", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom(...SECTION_VIEWS),
+      boolean(),
+      constantFrom(390, 820, 1440),
+      async (view, hasKeyboard, width) => {
+        await page.viewport(width, 800);
+        await mountInApp(<SettingsScreen view={view} onContentLayout={NOOP} />, {
+          navigation,
+          keyboard: hasKeyboard ? "attached" : "none",
+        });
+        await expect.poll(() => readUnderTitle(SECTION_TITLES[view.section])).not.toBe("");
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("says to connect a keyboard on the Shortcuts page of a phone", async () => {
+  await page.viewport(390, 800);
+  await mountInApp(<SettingsScreen view={SHORTCUTS_VIEW} onContentLayout={NOOP} />, { navigation });
+  await expect.poll(() => readUnderTitle("Shortcuts")).toBe("Connect a keyboard to see shortcuts.");
 });

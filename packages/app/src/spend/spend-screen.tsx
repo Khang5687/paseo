@@ -10,7 +10,13 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
-import { buildSpendView, type SpendChatRow, type SpendPeriod, type SpendProjectRow } from "./model";
+import {
+  buildSpendView,
+  describeSpendAnswer,
+  type SpendChatRow,
+  type SpendPeriod,
+  type SpendProjectRow,
+} from "./model";
 import { useSpendReports } from "./use-spend-reports";
 
 /**
@@ -27,26 +33,29 @@ function SpendScreenContent(): ReactElement {
   const { t } = useTranslation();
   const [period, setPeriod] = useState<SpendPeriod>("today");
   const [drillKey, setDrillKey] = useState<string | null>(null);
-  const { reports, loading, failedHosts, unsupportedHosts } = useSpendReports();
+  const hosts = useSpendReports();
+  const { reports, awayHosts, failedHosts, unsupportedHosts } = hosts;
   const today = useMemo(() => buildSpendView(reports, "today"), [reports]);
   const week = useMemo(() => buildSpendView(reports, "week"), [reports]);
   const view = period === "today" ? today : week;
+  const answer = describeSpendAnswer(hosts, view);
+  const amountsKnown = reports.length > 0;
   const drilled = drillKey ? (view.projects.find((row) => row.key === drillKey) ?? null) : null;
 
   const options = useMemo<SegmentedControlOption<SpendPeriod>[]>(
     () => [
       {
         value: "today",
-        label: t("spend.today", { amount: formatUsd(today.totalUsd) }),
+        label: t("spend.today", { amount: amountsKnown ? formatUsd(today.totalUsd) : "–" }),
         testID: "spend-tab-today",
       },
       {
         value: "week",
-        label: t("spend.week", { amount: formatUsd(week.totalUsd) }),
+        label: t("spend.week", { amount: amountsKnown ? formatUsd(week.totalUsd) : "–" }),
         testID: "spend-tab-week",
       },
     ],
-    [t, today.totalUsd, week.totalUsd],
+    [amountsKnown, t, today.totalUsd, week.totalUsd],
   );
   const handleBack = useCallback(() => setDrillKey(null), []);
   const title = drilled
@@ -78,9 +87,14 @@ function SpendScreenContent(): ReactElement {
             {t("spend.allProjects")}
           </Button>
         ) : null}
-        {rows.length === 0 && !loading ? (
+        {answer === "none" ? (
           <Text style={styles.empty} testID="spend-empty">
             {period === "today" ? t("spend.emptyToday") : t("spend.emptyWeek")}
+          </Text>
+        ) : null}
+        {answer === "unknown" ? (
+          <Text style={styles.empty} testID="spend-not-known">
+            {t("settingsHelp.spend.notKnown")}
           </Text>
         ) : null}
         <View style={styles.rows}>
@@ -100,6 +114,11 @@ function SpendScreenContent(): ReactElement {
         {!drilled && view.unknownChats > 0 ? (
           <Text style={styles.note} testID="spend-unknown">
             {t("spend.unknown", { count: view.unknownChats })}
+          </Text>
+        ) : null}
+        {awayHosts.length > 0 ? (
+          <Text style={styles.note} testID="spend-hosts-away">
+            {t("settingsHelp.spend.hostsAway", { hosts: awayHosts.join(", ") })}
           </Text>
         ) : null}
         {failedHosts.length > 0 ? (

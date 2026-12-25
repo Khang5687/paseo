@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ScrollView, Text, View } from "react-native";
+import { router } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -37,6 +38,7 @@ import {
 import { LimitValueCard } from "./limit-value-card";
 import { useUsageStoreReport, useUsageStoreStatus } from "./use-usage-store-report";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
+import { buildSpendRoute } from "@/utils/host-routes";
 
 const ThemedChevronRight = withUnistyles(ChevronRight);
 const ThemedChevronDown = withUnistyles(ChevronDown);
@@ -49,6 +51,26 @@ const SPLITS: readonly UsageStoreSplit[] = ["tool", "project", "agent", "model",
 const CHART_HEIGHT = 120;
 const HOUR_CHART_HEIGHT = 72;
 const HOUR_TICKS = [0, 6, 12, 18] as const;
+
+function openSpend(): void {
+  router.push(buildSpendRoute());
+}
+
+/** The way on from a page without numbers: Spend works on every computer. */
+function OpenSpend(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onPress={openSpend}
+      style={styles.openSpend}
+      testID="usage-store-open-spend"
+    >
+      {t("settingsHelp.openSpend")}
+    </Button>
+  );
+}
 
 /**
  * Agent usage (owner decisions Q857, Q859, Q875): what agents cost on every machine, split five
@@ -97,6 +119,7 @@ function UsageStoreScreenContent(): ReactElement {
           <TapsTabOrUpdate taps={report.taps} hostLabel={host.label} />
         ) : null}
         {status ? <UsageStoreStatusText status={status} hostLabel={host?.label ?? ""} /> : null}
+        {status && status.kind !== "loading" && !report ? <OpenSpend /> : null}
         {report && host ? (
           <Text style={styles.note} testID="usage-store-updated">
             {collected
@@ -878,6 +901,9 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     textAlign: "center",
     paddingTop: theme.spacing[4],
+  },
+  openSpend: {
+    alignSelf: "center",
   },
   note: {
     color: theme.colors.foregroundMuted,

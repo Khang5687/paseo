@@ -3001,8 +3001,8 @@ export const en = {
         hostUnreachable: "Host is unreachable. Check your network and firewall.",
         tlsError:
           "TLS error. Direct connections use SSL only when a TLS terminator is in front of the daemon.",
-        unableToConnect: "Unable to connect. Check the host/port and that the daemon is reachable.",
-        details: "Details: {{detail}}",
+        unableToConnect:
+          "Nothing answered there. Is the computer on, is Paseo running on it, and is the name right?",
       },
     },
     remoteSsh: {
@@ -3030,14 +3030,13 @@ export const en = {
     },
     link: {
       title: "Paste pairing link",
-      helper: "Paste the pairing link from your server.",
+      helper: "On your computer, run `paseo daemon pair` to get a link. Paste it here.",
       label: "Pairing link",
       errors: {
         required: "Paste a pairing link (.../#offer=...)",
         missingOffer: "Link must include #offer=...",
         emptyOffer: "This pairing link is broken. Copy it again.",
         invalid: "Invalid pairing link",
-        unableToPair: "Unable to pair host",
       },
       alert: {
         failedTitle: "Pairing failed",
@@ -4418,7 +4417,6 @@ export const en = {
   },
   settings: {
     title: "Settings",
-    loading: "Loading settings...",
     loadFailed: "Unable to load settings",
     groups: {
       app: "This device",
@@ -5013,7 +5011,6 @@ export const en = {
       },
       terminalScrollback: {
         label: "Terminal scrollback",
-        description: "Lines kept in the built-in terminal buffer",
         accessibilityLabel: "Terminal scrollback lines",
       },
       autoExpandReasoning: {

@@ -8,6 +8,7 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import Link from "lucide-react-native/icons/link";
 import { useHosts } from "@/runtime/host-runtime";
 import type { PairLink, PairLinkProblem } from "./pair-link-model";
+import { describeConnectionProblem } from "./connection-problem";
 import { resolveFriendlyHostName } from "./direct-connection";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { getIsElectron, isWeb } from "@/constants/platform";
@@ -81,7 +82,7 @@ export function PairLinkModal({ pairLink, onClose, onCancel }: PairLinkModalProp
     [daemons, t],
   );
 
-  const errorMessage = problem ? problemMessage(problem, t) : null;
+  const errorMessage = useMemo(() => (problem ? problemMessage(problem, t) : null), [problem, t]);
   const refusal =
     problem?.kind === "rejected"
       ? resolveHostRefusal({
@@ -95,7 +96,7 @@ export function PairLinkModal({ pairLink, onClose, onCancel }: PairLinkModalProp
 
   const alertFailure = useStableEvent(() => {
     if (problem?.kind !== "failed" || isMobile) return;
-    Alert.alert(t("pairing.link.alert.failedTitle"), problemMessage(problem, t) ?? "");
+    Alert.alert(t("pairing.link.alert.failedTitle"), errorMessage ?? "");
   });
   useEffect(() => alertFailure(), [problem, alertFailure]);
 
@@ -198,9 +199,7 @@ function problemMessage(problem: PairLinkProblem, t: TFunction): string | null {
     case "missingOffer":
       return t("pairing.link.errors.missingOffer");
     case "failed":
-      return problem.error instanceof Error
-        ? problem.error.message
-        : t("pairing.link.errors.unableToPair");
+      return describeConnectionProblem({ link: problem.link }, problem.error, t);
     case "rejected":
       return null;
   }
