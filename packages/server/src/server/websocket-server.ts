@@ -302,7 +302,6 @@ import {
   DEFAULT_VOICE_CLEANUP_MODEL,
   DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
   MistralVoiceCleanup,
-  MISTRAL_API_KEY_ENV,
 } from "./session/voice/voice-cleanup.js";
 import { buildSttKeyterms } from "./speech/providers/cloud/keyterms.js";
 import { DEFAULT_SPEECH_SPEED } from "./speech/speech-settings.js";
@@ -1511,7 +1510,7 @@ export class VoiceAssistantWebSocketServer {
           model: DEFAULT_VOICE_CLEANUP_MODEL,
           timeoutMs: DEFAULT_VOICE_CLEANUP_TIMEOUT_MS,
         },
-      apiKey: () => process.env[MISTRAL_API_KEY_ENV],
+      apiKey: () => daemonConfigStore.voiceCleanupApiKey(),
       // The words speech-to-text is told to expect are the names cleanup must spell right.
       keyterms: () => {
         const stt = daemonConfigStore.get().features?.voiceMode.stt;
