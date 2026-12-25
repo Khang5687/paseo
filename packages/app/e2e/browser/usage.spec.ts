@@ -1057,9 +1057,9 @@ test.describe("login usage, clocks, and backoff", () => {
       await openUsageFromItem(page);
       await expectLoginErrors(page, [
         "Codex: Usage API returned 500. Try again.",
-        "OpenCode: Login rejected (HTTP 401). Run opencode to refresh it.",
+        "OpenCode: Your login no longer works. Run opencode to refresh it.",
         "Pi: No active plan",
-        "OMP: Login rejected (HTTP 403). Run omp to refresh it.",
+        "OMP: Your login no longer works. Run omp to refresh it.",
       ]);
       await fixture.setReport([
         {

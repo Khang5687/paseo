@@ -1,10 +1,12 @@
 import MoreVertical from "lucide-react-native/icons/ellipsis-vertical";
+import MessageSquare from "lucide-react-native/icons/message-square";
 import Pause from "lucide-react-native/icons/pause";
 import Pencil from "lucide-react-native/icons/pencil";
 import Play from "lucide-react-native/icons/play";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import Trash2 from "lucide-react-native/icons/trash";
 import { useCallback, useState, type ReactElement } from "react";
+import { useTranslation } from "react-i18next";
 import { Pressable, Text, View, type PressableStateCallbackType } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
@@ -22,12 +24,14 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { settingsStyles } from "@/styles/settings";
 import type { Theme } from "@/styles/theme";
 import type { ScheduleDerivedState } from "@/schedules/schedule-derivation";
+import { describeScheduleStatus } from "@/schedules/schedule-status";
 import {
   formatCadence,
   formatNextRun,
   resolveScheduleTitle,
   scheduleProductName,
 } from "@/utils/schedule-format";
+import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { useTimeAgo } from "@/hooks/use-time-ago";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 
@@ -38,6 +42,7 @@ const ThemedPause = withUnistyles(Pause);
 const ThemedPlay = withUnistyles(Play);
 const ThemedRotateCw = withUnistyles(RotateCw);
 const ThemedTrash2 = withUnistyles(Trash2);
+const ThemedMessage = withUnistyles(MessageSquare);
 const ThemedKebab = withUnistyles(MoreVertical);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
@@ -81,51 +86,26 @@ interface ScheduleRowProps extends ScheduleRowActions {
   isFirst: boolean;
 }
 
-function stateBadge(state: ScheduleDerivedState): {
-  label: string;
-  variant: "success" | "error" | "muted";
-} {
-  switch (state) {
-    case "active":
-      return { label: "Active", variant: "success" };
-    case "paused":
-      return { label: "Paused", variant: "muted" };
-    case "expired":
-      return { label: "Expired", variant: "muted" };
-    case "finished":
-      return { label: "Finished", variant: "muted" };
-    case "targetGone":
-      return { label: "Target gone", variant: "error" };
-  }
-}
-
-// Meta reads left-to-right as identity → history → future: how often, when it
-// was created, when it last ran, and (only while it can still run) when it runs
-// next. Status lives on the badge, never repeated here.
-function buildMeta(input: {
+// Meta reads as identity → history → future: how often, when it was created, when it last ran, and
+// (only while it can still run) when it runs next. Status lives on the badge, never repeated here.
+// One line has room for all of it on a wide screen; on a phone the runs get lines of their own, or
+// they are what the "…" eats.
+function buildMetaLines(input: {
   schedule: ScheduleSummary;
   state: ScheduleDerivedState;
   createdAgo: string;
   lastRunAgo: string;
   serverName: string | undefined;
   singleHost: boolean;
-}): string {
+  isCompact: boolean;
+}): string[] {
   const { schedule, state, serverName, singleHost } = input;
-  const parts = [
-    formatCadence(schedule.cadence),
-    `Created ${input.createdAgo}`,
-    schedule.lastRunAt ? `Last run ${input.lastRunAgo}` : "Never run",
-  ];
-  if (state === "active") {
-    const next = formatNextRun(schedule.nextRunAt);
-    if (next) {
-      parts.push(`Next run ${next}`);
-    }
-  }
-  if (serverName && !singleHost) {
-    parts.unshift(serverName);
-  }
-  return parts.join(" · ");
+  const identity = [formatCadence(schedule.cadence), `Created ${input.createdAgo}`];
+  if (serverName && !singleHost) identity.unshift(serverName);
+  const runs = [schedule.lastRunAt ? `Last run ${input.lastRunAgo}` : "Never run"];
+  const next = state === "active" ? formatNextRun(schedule.nextRunAt) : "";
+  if (next) runs.push(`Next run ${next}`);
+  return input.isCompact ? [identity.join(" · "), ...runs] : [[...identity, ...runs].join(" · ")];
 }
 
 function ScheduleMeta({
@@ -139,13 +119,49 @@ function ScheduleMeta({
   serverName: string | undefined;
   singleHost: boolean;
 }) {
+  const isCompact = useIsCompactFormFactor();
   const createdAgo = useTimeAgo(new Date(schedule.createdAt));
   const lastRunAgo = useTimeAgo(schedule.lastRunAt ? new Date(schedule.lastRunAt) : null);
-  const meta = buildMeta({ schedule, state, createdAgo, lastRunAgo, serverName, singleHost });
+  const lines = buildMetaLines({
+    schedule,
+    state,
+    createdAgo,
+    lastRunAgo,
+    serverName,
+    singleHost,
+    isCompact,
+  });
   return (
-    <Text style={styles.meta} numberOfLines={1}>
-      {meta}
+    <View style={styles.metaLines}>
+      {lines.map((line) => (
+        <Text key={line} style={styles.meta} numberOfLines={1}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  );
+}
+
+/** Why the last run failed. A tap opens the chat of that run, when there is one. */
+function ScheduleFailureLine({
+  text,
+  onOpen,
+  testID,
+}: {
+  text: string;
+  onOpen: (() => void) | undefined;
+  testID: string;
+}): ReactElement {
+  const words = (
+    <Text style={styles.failure} numberOfLines={3}>
+      {onOpen ? `${text} ›` : text}
     </Text>
+  );
+  if (!onOpen) return <View testID={testID}>{words}</View>;
+  return (
+    <Pressable accessibilityRole="link" hitSlop={6} onPress={onOpen} testID={testID}>
+      {words}
+    </Pressable>
   );
 }
 
@@ -197,7 +213,12 @@ export function ScheduleRow({
 
   const title = resolveScheduleTitle(schedule);
   const productName = scheduleProductName(schedule);
-  const badge = stateBadge(state);
+  const { t } = useTranslation();
+  const { badge, failure, lastRunAgentId } = describeScheduleStatus({ schedule, state, t });
+  const openLastRun = useCallback(() => {
+    if (lastRunAgentId) navigateToAgent({ serverId, agentId: lastRunAgentId });
+  }, [lastRunAgentId, serverId]);
+  const onOpenLastRun = lastRunAgentId ? openLastRun : undefined;
   const canRun = schedule.target.type === "new-agent" && (state === "active" || state === "paused");
 
   const rowStyle = useCallback(
@@ -240,6 +261,13 @@ export function ScheduleRow({
               serverName={serverName}
               singleHost={singleHost ?? false}
             />
+            {failure ? (
+              <ScheduleFailureLine
+                text={failure}
+                onOpen={onOpenLastRun}
+                testID={`schedule-failure-${schedule.id}`}
+              />
+            ) : null}
           </View>
         </View>
 
@@ -250,6 +278,7 @@ export function ScheduleRow({
             canRun={canRun}
             pending={pending}
             onEdit={onEdit}
+            onOpenLastRun={onOpenLastRun}
             onPause={onPause}
             onResume={onResume}
             onRunNow={onRunNow}
@@ -262,6 +291,7 @@ export function ScheduleRow({
 }
 
 const editLeading = <ThemedPencil size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />;
+const lastRunLeading = <ThemedMessage size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />;
 const pauseLeading = <ThemedPause size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />;
 const resumeLeading = <ThemedPlay size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />;
 const runLeading = <ThemedRotateCw size={MENU_ICON_SIZE} uniProps={mutedColorMapping} />;
@@ -341,6 +371,7 @@ function ScheduleKebabMenu({
   canRun,
   pending,
   onEdit,
+  onOpenLastRun,
   onPause,
   onResume,
   onRunNow,
@@ -350,7 +381,9 @@ function ScheduleKebabMenu({
   "schedule" | "pending" | "onEdit" | "onPause" | "onResume" | "onRunNow" | "onDelete"
 > & {
   canRun: boolean;
+  onOpenLastRun: (() => void) | undefined;
 }): ReactElement {
+  const { t } = useTranslation();
   const productName = scheduleProductName(schedule);
   const productNameLower = productName.toLowerCase();
   return (
@@ -372,6 +405,15 @@ function ScheduleKebabMenu({
         >
           Edit {productNameLower}
         </DropdownMenuItem>
+        {onOpenLastRun ? (
+          <DropdownMenuItem
+            leading={lastRunLeading}
+            onSelect={onOpenLastRun}
+            testID={`schedule-menu-open-last-run-${schedule.id}`}
+          >
+            {t("schedules.openLastRun")}
+          </DropdownMenuItem>
+        ) : null}
         <ScheduleExecutionMenuItems
           schedule={schedule}
           canRun={canRun}
@@ -418,10 +460,17 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
   },
+  metaLines: {
+    marginTop: theme.spacing[1],
+  },
   meta: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
+  },
+  failure: {
     marginTop: theme.spacing[1],
+    color: theme.colors.statusDanger,
+    fontSize: theme.fontSize.sm,
   },
   rowHovered: {
     backgroundColor: theme.colors.surface2,

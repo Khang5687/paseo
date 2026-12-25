@@ -42,7 +42,12 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
     runtime.setHostsAndSync([]);
     runtime.setHostsAndSync(hosts.map(({ serverId, label }) => makeHost(serverId, label)));
     for (const { serverId, online } of hosts) {
-      if (!online) continue;
+      if (!online) {
+        runtime.controllers
+          .get(serverId)
+          ?.updateSnapshot({ connectionStatus: "offline", hasEverSettledConnection: true });
+        continue;
+      }
       const client = {
         isConnected: true,
         getLastServerInfoMessage: () => null,
@@ -51,7 +56,11 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
         observeEvents: () => ({ subscribe: () => () => {}, release: async () => {} }),
         ...online.client,
       } as unknown as DaemonClient;
-      runtime.controllers.get(serverId)?.updateSnapshot({ connectionStatus: "online", client });
+      runtime.controllers.get(serverId)?.updateSnapshot({
+        connectionStatus: "online",
+        hasEverSettledConnection: true,
+        client,
+      });
       useSessionStore.getState().initializeSession(serverId, client, 1);
       useSessionStore.getState().updateSessionServerInfo(serverId, {
         serverId,

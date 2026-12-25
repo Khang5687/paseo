@@ -1,6 +1,9 @@
+import { array, assert as assertProperty, constantFrom, nat, property } from "fast-check";
 import { describe, expect, it } from "vitest";
 import type { SidebarStateBucket } from "@/hooks/sidebar-workspaces-view-model";
+import { lastOpenWorkspaceKeys } from "./project-last-chat";
 import {
+  createWorkspaceVisibilityPolicy,
   partitionSidebarGroupRows,
   resolveSidebarGroupVisibility,
   type SidebarGroupVisibilityPolicy,
@@ -50,6 +53,72 @@ function selectVisibility(input: {
   });
   return resolveSidebarGroupVisibility(partitioned, input.activeSelectionKey);
 }
+
+/** What a folded group shows while a chat of another project is open. */
+function foldedRows(items: readonly Item[], lastOpen: Item): readonly Item[] {
+  const lastOpenKeys = lastOpenWorkspaceKeys({
+    byProject: { shop: lastOpen, site: { serverId, workspaceId: "elsewhere" } },
+    projectViewKeys: ["shop", "site"],
+    groupedByProject: true,
+    openProjectViewKey: "site",
+  });
+  const entries = new Map(items.map((item) => [item.key, item]));
+  const policy = createWorkspaceVisibilityPolicy<{ workspaceKey: string; item: Item }>(
+    entries,
+    lastOpenKeys,
+  );
+  const partitioned = partitionSidebarGroupRows({
+    items: items.map((item) => ({ workspaceKey: item.key, item })),
+    collapsed: false,
+    expanded: false,
+    policy,
+    toRow: ({ item }) => item,
+    order: null,
+    listTestID: "list",
+    moreTestID: "more",
+  });
+  return resolveSidebarGroupVisibility(partitioned, null).items;
+}
+
+const chatStates = constantFrom<SidebarStateBucket[]>("done", "running", "attention");
+
+it("rule: the chat last open in a project stays in its list, in its own place", () => {
+  assertProperty(
+    property(array(chatStates, { minLength: 1, maxLength: 30 }), nat(29), (states, pick) => {
+      const items = rows(states);
+      const lastOpen = items[pick % items.length]!;
+      const shown = foldedRows(items, lastOpen);
+      expect(shown).toContain(lastOpen);
+      expect(shown).toEqual(items.filter((item) => shown.includes(item)));
+    }),
+  );
+});
+
+it("keeps a read chat that sits at row 22 of 25 when he opens a chat elsewhere", () => {
+  const items = rows(Array(25).fill("done"));
+  expect(foldedRows(items, items[21]!)).toEqual([...items.slice(0, 7), items[21]]);
+});
+
+it("keeps only the chosen project's last open chat when the list is not grouped by project", () => {
+  const byProject = { shop: { serverId, workspaceId: "a" }, site: { serverId, workspaceId: "b" } };
+  const flat = { byProject, groupedByProject: false, openProjectViewKey: null };
+  expect(lastOpenWorkspaceKeys({ ...flat, projectViewKeys: ["shop", "site"] })).toEqual(new Set());
+  expect(lastOpenWorkspaceKeys({ ...flat, projectViewKeys: ["site"] })).toEqual(
+    new Set([`${serverId}:b`]),
+  );
+});
+
+it("leaves the open project to the row its folded group leads with", () => {
+  const byProject = { shop: { serverId, workspaceId: "a" }, site: { serverId, workspaceId: "b" } };
+  expect(
+    lastOpenWorkspaceKeys({
+      byProject,
+      groupedByProject: true,
+      projectViewKeys: ["shop", "site"],
+      openProjectViewKey: "site",
+    }),
+  ).toEqual(new Set([`${serverId}:a`]));
+});
 
 describe("partitionSidebarGroupRows & resolveSidebarGroupVisibility", () => {
   it("leads with a hidden open row while keeping the baseline order", () => {
