@@ -516,7 +516,7 @@ test.describe("New workspace form", () => {
     }
   });
 
-  test("a file still uploading goes with the words to the project picked meanwhile", async ({
+  test("rule: a file still uploading goes with the words to the project picked meanwhile", async ({
     page,
   }) => {
     const upload = await holdFileUploadResponse(page);
@@ -541,7 +541,10 @@ test.describe("New workspace form", () => {
       await expectNewWorkspaceDraft(page, "");
       await expect(page.getByTestId("composer-file-attachment-pill")).toHaveCount(0);
       await openNewWorkspaceComposer(page, projectB);
-      await expectNewWorkspaceDraft(page, DRAFT);
+      await expectNewWorkspaceDraft(
+        page,
+        new RegExp(`^${escapeRegex(DRAFT)}\\s*\\[File #1\\]\\s*$`),
+      );
       await expectAttachmentPill(page, "composer-file-attachment-pill");
     } finally {
       await projectB.cleanup();
