@@ -11118,6 +11118,17 @@ export class DaemonClientCore {
   }
 
   private sendDeviceProof(keypair: DeviceKeypair, challenge: DeviceProofChallenge): void {
+    // Signing holds the phone's one thread for about 100 ms, and what the host sends waits anyway.
+    const until = this.config.holdDataUntil?.();
+    if (!until) return this.signDeviceProof(keypair, challenge);
+    const transport = this.transport;
+    void until.then(() => {
+      if (this.transport === transport) this.signDeviceProof(keypair, challenge);
+      return undefined;
+    });
+  }
+
+  private signDeviceProof(keypair: DeviceKeypair, challenge: DeviceProofChallenge): void {
     const signatureB64 = signDeviceAuthChallenge({
       privateKeyBytes: keypair.privateKeyBytes,
       ...challenge,
