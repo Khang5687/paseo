@@ -8,6 +8,7 @@
     "packages/app/src/mobile-panels/after-calm.test.ts",
     "packages/app/src/screens/workspace/explorer-sidebar/use-opens-next.test.tsx",
     "packages/app/src/screens/workspace/explorer-sidebar/workspace-explorer.browser.test.tsx",
+    "packages/client/src/diff/client.test.ts",
     "packages/client/src/diff/stream.test.ts",
     "packages/server/src/server/diff/subscriptions.test.ts"
   ]

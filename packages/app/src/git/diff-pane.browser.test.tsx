@@ -5,12 +5,13 @@ import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import type { DiffState } from "@getpaseo/client";
-import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { ParsedDiffFile, ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import { checkoutDiffSnapshot } from "@/git/diff-snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { DiffDocument } from "@/git/diff-document";
 import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
+import { FIRST_SCREEN_DELAY_MS } from "@/git/first-screen-ahead";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-context";
 import { WorkspaceScreenModelProvider } from "@/workspace/context";
@@ -40,7 +41,9 @@ import {
   parseWorkspaceFileDragPayload,
   WORKSPACE_FILE_DRAG_MIME,
 } from "@/attachments/workspace-file-drag";
+import { HostRuntimeStoreProvider } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { connectHostRuntime, createConnectedHostClient } from "@/test/connected-host";
 import { testPane } from "@/test/pane";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -735,6 +738,86 @@ describe("inactive DiffDocument unmounting", () => {
     expect(touchLog.startedKeys).toHaveLength(1);
     expect(documentClicks).toBe(0);
     expect(touchLog.overlayClicks).toBe(0);
+  });
+});
+
+describe("what Changes asks the host for", () => {
+  /** What the drawer's query asks for now: nothing, the first screen of files, or every file. */
+  function asksFor(queryClient: QueryClient) {
+    const routes = queryClient
+      .getQueryCache()
+      .findAll({
+        queryKey: checkoutDiffQueryKey("srv-1", "/repo", "uncommitted", undefined, false),
+      })
+      .flatMap((query) => query.observers)
+      .map((observer) => observer.options.meta?.serverData)
+      .filter((route) => (route as { enabled: boolean }).enabled);
+    if (routes.length === 0) return "nothing";
+    return (routes[0] as { firstScreenOnly: boolean }).firstScreenOnly ? "first screen" : "all";
+  }
+
+  async function renderDrawer(features: ServerInfoStatusPayload["features"]) {
+    const queryClient = seedWorkingDiffQueryClient();
+    const store = await connectHostRuntime({
+      serverId: "srv-1",
+      client: createConnectedHostClient({ serverId: "srv-1", features }),
+    });
+    const show = (drawer: { active: boolean; opensNext: boolean }) =>
+      act(async () => {
+        root?.render(
+          <HostRuntimeStoreProvider store={store}>
+            <TestProviders queryClient={queryClient}>
+              <RetainedPanelActivity {...drawer}>
+                <RetainedPanel active>
+                  <ChangesSurface workspace={TEST_WORKSPACE} cwd="/repo" presentation="diff" />
+                </RetainedPanel>
+              </RetainedPanelActivity>
+            </TestProviders>
+          </HostRuntimeStoreProvider>,
+        );
+      });
+    const waitPastDelay = () =>
+      act(() => new Promise<void>((done) => setTimeout(done, FIRST_SCREEN_DELAY_MS + 200)));
+    return {
+      show,
+      waitPastDelay,
+      asks: () => asksFor(queryClient),
+      dispose: () => store.dispose(),
+    };
+  }
+
+  it("asks for the first screen a moment after the drawer closes, and for every file while it is open", async () => {
+    const drawer = await renderDrawer({ diffSubscription: true, diffFirstScreenOnly: true });
+    try {
+      await drawer.show({ active: false, opensNext: true });
+      expect(drawer.asks()).toBe("nothing");
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("first screen");
+
+      await drawer.show({ active: true, opensNext: true });
+      expect(drawer.asks()).toBe("all");
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("all");
+
+      await drawer.show({ active: false, opensNext: false });
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("nothing");
+    } finally {
+      drawer.dispose();
+    }
+  });
+
+  it("asks an older host for nothing until the drawer is open", async () => {
+    const drawer = await renderDrawer({ diffSubscription: true });
+    try {
+      await drawer.show({ active: false, opensNext: true });
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("nothing");
+      await drawer.show({ active: true, opensNext: true });
+      expect(drawer.asks()).toBe("all");
+    } finally {
+      drawer.dispose();
+    }
   });
 });
 

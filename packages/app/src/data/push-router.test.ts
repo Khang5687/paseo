@@ -479,6 +479,7 @@ describe("server data push router", () => {
       revision: number,
       files: DiffFile[] = [],
       paths = ["README.md"],
+      additions = 1,
     ): DiffState {
       return {
         phase: "loading",
@@ -488,11 +489,15 @@ describe("server data push router", () => {
           oldPath: null,
           change: "modified",
           content: "text",
-          additions: 1,
+          additions,
           deletions: 0,
         })),
         files,
       };
+    }
+
+    function pathsOf(files: { path: string }[]) {
+      return files.map((file) => file.path);
     }
 
     function readyState(revision: number, files: DiffFile[]): DiffState {
@@ -532,6 +537,7 @@ describe("server data push router", () => {
         hide: () => observer.setOptions(route(false)),
         show: () => observer.setOptions(route(true)),
         getFirstFileReady: () => observer.setOptions(route(true, true)),
+        openInAnotherPlace: () => new QueryObserver(queryClient, route(true)).subscribe(() => {}),
         writes: () => queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0,
         // What the Changes pane renders from.
         diff: () =>
@@ -642,6 +648,62 @@ describe("server data push router", () => {
         fake.latest().publish(readyState(1, [a, b]));
         expect(panel.diff().files[0]).toBe(ready[0]);
         expect(panel.diff()).toMatchObject({ isLoading: false, files: [a, b] });
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("asks for every file when an open panel reads the diff a closed one keeps ready", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      try {
+        panel.getFirstFileReady();
+        expect(fake.latest().compare).toMatchObject({ firstScreenOnly: true });
+        const closeOther = panel.openInAnotherPlace();
+        expect(fake.latest().compare).not.toHaveProperty("firstScreenOnly");
+        closeOther();
+        expect(fake.latest().compare).toMatchObject({ firstScreenOnly: true });
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it.each([
+      { change: "a file was added", list: { paths: ["a.ts", "b.ts", "c.ts"], additions: 1 } },
+      { change: "a file was removed", list: { paths: ["a.ts"], additions: 1 } },
+      { change: "a file has other counts", list: { paths: ["a.ts", "b.ts"], additions: 2 } },
+    ])("drops the whole diff of an earlier visit when the list says $change", ({ list }) => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const a = diffFile("a", "a.ts");
+      try {
+        fake.latest().publish(readyState(1, [a, diffFile("b", "b.ts")]));
+        panel.hide();
+        panel.getFirstFileReady();
+        fake.latest().publish(loadingState(1, [a], list.paths, list.additions));
+        vi.runAllTimers();
+        expect(panel.diff().isLoading).toBe(true);
+        expect(pathsOf(panel.diff().files)).toEqual(list.paths);
+      } finally {
+        panel.unmount();
+      }
+    });
+
+    it("keeps the diff on an open panel until the new one is whole, also when the list differs", () => {
+      const fake = createDiffStreamClient();
+      const panel = mountChangesPanel(fake);
+      const [a, b, c] = [diffFile("a", "a.ts"), diffFile("b", "b.ts"), diffFile("c", "c.ts")];
+      try {
+        fake.latest().publish(readyState(1, [a, b]));
+        panel.hide();
+        panel.show();
+        const shown = panel.diff().files;
+        fake.latest().publish(loadingState(1, [diffFile("edited", "a.ts")], ["a.ts", "c.ts"]));
+        vi.runAllTimers();
+        expect(panel.diff().isLoading).toBe(false);
+        expect(panel.diff().files).toBe(shown);
+        fake.latest().publish(readyState(1, [a, c]));
+        expect(panel.diff().files).toEqual([a, c]);
       } finally {
         panel.unmount();
       }

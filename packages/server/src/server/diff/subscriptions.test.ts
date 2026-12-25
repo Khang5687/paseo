@@ -1642,3 +1642,29 @@ test("a first-screen reader gets the list with every change, and lines only for 
     await fixture.close();
   }
 }, 30_000);
+
+test("a full reader gets every file while another reads only the first screen", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-both-readers-");
+  const sent = { firstScreen: new Set<string>(), full: new Set<string>() };
+  const read = async (reader: keyof typeof sent) => {
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, ...(reader === "firstScreen" ? { firstScreenOnly: true } : {}) },
+      async (frame) => {
+        if (frame.opcode !== DiffOpcode.Bodies) return;
+        for (const file of frame.files) sent[reader].add(file.path);
+      },
+    );
+    await subscription.start();
+  };
+  try {
+    // Fills the screen, so the files behind it are not sent ahead.
+    const long = Array.from({ length: 60 }, (_, line) => `export const line${line} = ${line};\n`);
+    await writeFile(join(fixture.cwd, "src", "2.ts"), long.join(""));
+    await read("firstScreen");
+    await read("full");
+    expect([...sent.firstScreen]).toEqual(["src/0.ts", "src/1.ts", "src/2.ts"]);
+    expect(sent.full.size).toBe(10);
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);

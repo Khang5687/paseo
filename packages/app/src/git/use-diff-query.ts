@@ -23,8 +23,6 @@ interface UseCheckoutDiffQueryOptions {
   ignoreWhitespace?: boolean;
   enabled?: boolean;
   queryScope?: string;
-  /** Keeps the first screen of files ready while the panel is hidden and opens next. */
-  readsAhead?: boolean;
 }
 
 type CheckoutDiffQueryPayload = CheckoutDiffSnapshot;
@@ -58,7 +56,6 @@ export function useCheckoutDiffQuery({
   ignoreWhitespace,
   enabled = true,
   queryScope,
-  readsAhead = false,
 }: UseCheckoutDiffQueryOptions) {
   // COMPAT(checkoutDiffAll): added in v0.12.0, remove after 2027-04-21 once host floor includes All changes.
   const allSupported = useSessionStore(
@@ -91,7 +88,7 @@ export function useCheckoutDiffQuery({
     (state) => state.sessions[serverId]?.serverInfo?.features?.diffFirstScreenOnly === true,
   );
   const opensNext = useRetainedPanelOpensNext();
-  const isAhead = useFirstScreenAhead(readsAhead && enabled && opensNext && canReadFirstFile);
+  const isAhead = useFirstScreenAhead(enabled && opensNext && canReadFirstFile);
   const queryEnabled = isShown || isAhead;
   const comparisonError =
     queryEnabled && isConnected ? checkoutDiffComparisonError(normalizedCompare) : null;
