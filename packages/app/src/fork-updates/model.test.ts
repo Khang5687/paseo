@@ -350,18 +350,20 @@ const emptyLines = stringMatching(/^(\n[ \t]{0,3}){1,4}$/);
 it("rule: a failed Mac update says the last thing its log says, and says so when the Mac is offline", () => {
   assertProperty(
     property(array(logLine, { maxLength: 3 }), noNetwork, emptyLines, (lines, offline, empty) => {
-      // The failure ends the log, and a log ends with a line break or a few.
-      for (const [last, isOffline] of [
-        [offline, true],
-        [lines[0], false],
+      // git and the script itself may still say something after the failure, and a log ends with a
+      // line break or a few.
+      for (const [log, isOffline] of [
+        [[...lines, offline], true],
+        [[offline, ...lines], true],
+        [lines, false],
       ] as const) {
+        const last = log.at(-1);
         if (last === undefined) continue;
-        const log = [...lines, last].join("\n") + empty;
         const card = describeForkUpdateCard({
           platform: "mac",
           updateAvailable: true,
           download: { kind: "none" },
-          install: { kind: "failed", message: log },
+          install: { kind: "failed", message: log.join("\n") + empty },
           prefetch: { kind: "none" },
         });
         const message = card?.kind === "installFailed" ? card.message : "";
