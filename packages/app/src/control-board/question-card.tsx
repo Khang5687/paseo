@@ -376,7 +376,7 @@ export function PickNote({
   const { t } = useTranslation();
   return (
     <View style={[styles.pickNote, style]}>
-      <Text style={styles.pickLabel}>{t("board.agentPick")}</Text>
+      <Text style={styles.pickLabel}>{t("questions.myPick")}</Text>
       <Text style={[styles.pickText, textStyle]}>{pick}</Text>
     </View>
   );
@@ -425,13 +425,14 @@ function ClosedKeys({
   );
 }
 
-/** What he answered, in words. */
+/** What he answered, in words; a pick he took stays the agent's words. */
 export function useAnswerText(
   question: AgentOpenQuestion,
   answer: AgentQuestionAnswer | undefined,
 ): string {
   const { t } = useTranslation();
-  return answer?.pick ? (question.pick ?? t("questions.yes")) : (answer?.text ?? "");
+  if (!answer?.pick) return answer?.text ?? "";
+  return question.pick ? t("questions.agentPick", { pick: question.pick }) : t("questions.yes");
 }
 
 /** An answered card folded to one green line, with Change to open it again. */

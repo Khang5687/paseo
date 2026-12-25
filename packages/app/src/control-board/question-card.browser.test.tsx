@@ -164,6 +164,14 @@ describe("BoardQuestionCard", () => {
     expect(find("board-question-Q1-text")).not.toBeNull();
   });
 
+  it("shows the pick as the agent's own, before and after he takes it", () => {
+    mountCard();
+    expect(container?.textContent).toContain("My pick:Blue");
+    act(() => find("board-question-Q1-pick")?.click());
+    expect(find("board-question-Q1-answered")?.textContent).toContain("Agent's pick: Blue");
+    expect(sent()).toBe('Q1 (Button color) yes: the agent\'s pick "Blue"');
+  });
+
   it("stays open while the cursor is in its answer box", () => {
     mountCard();
     act(() => find("board-question-Q1-text")?.focus());

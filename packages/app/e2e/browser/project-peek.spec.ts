@@ -79,7 +79,7 @@ test("hovering a waiting project's rail icon answers its question with one click
     await page.screenshot({ path: test.info().outputPath("peek-desktop-sent.png") });
     await page.mouse.move(700, 400);
     await expect(page.locator('[data-testid^="sidebar-project-rail-peek-"]')).toHaveCount(0);
-    await expectAnswerSent(page, seeded, before, "yes: Fretz Co.");
+    await expectAnswerSent(page, seeded, before, 'yes: the agent\'s pick "Fretz Co."');
   } finally {
     await seeded.waiting.cleanup();
     await seeded.current.cleanup();

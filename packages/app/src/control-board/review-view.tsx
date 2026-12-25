@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { Lamp } from "./parts";
+import { useAnswerText } from "./question-card";
 import {
   focusBoardChat,
   setBoardView,
@@ -45,9 +46,7 @@ function AnswerLine({
     [entry.agentId, entry.question.id, group.serverId],
   );
   const label = entry.question.label ?? "";
-  const words = entry.answer.pick
-    ? `${t("board.agentPick")}: ${entry.question.pick ?? ""}`
-    : entry.answer.text;
+  const words = useAnswerText(entry.question, entry.answer);
   const testId = `board-review-${label || entry.question.id}`;
   return (
     <View style={styles.line} testID={testId}>

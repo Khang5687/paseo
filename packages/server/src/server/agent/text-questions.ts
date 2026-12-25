@@ -20,7 +20,13 @@ const QUESTION_MARKER = "❓";
 const PICK_MARKER = /^➡\uFE0F?\s*/u;
 const RULE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const LABEL = /^[*_\s]*(Q\d+)\b[*_]*\s*(?:[-–—:.]\s*)?/i;
-const PICK_PREFIX = /^(?:\*\*)?(?:my\s+)?(?:pick|recommendation)(?:\*\*)?\s*[:：-]\s*/i;
+// "My pick:", bold or not, is dropped: each app writes it in its own language. "Pick-up" is a word.
+// One bold around the label and the first words keeps its opening marks for the words.
+const PICK_NAME = String.raw`(?:my\s+)?(?:pick|recommendation)`;
+const PICK_LABEL = new RegExp(
+  String.raw`^(?:\*\*${PICK_NAME}\s*[:：]\*\*|(\*\*)${PICK_NAME}\s*[:：]\s*(?=[^\s*])|(?:\*\*${PICK_NAME}\*\*|${PICK_NAME})\s*(?:[:：]|-(?=\s)))\s*`,
+  "i",
+);
 // A reply never keeps more open questions than this; the oldest go first.
 const MAX_OPEN_QUESTIONS = 50;
 // Short replies like "gwr" or "yes" answer the questions just asked, as the owner's glossary says.
@@ -133,7 +139,7 @@ export function parseTextQuestions(
     let body: string;
     if (index < lines.length && PICK_MARKER.test(lines[index].trim())) {
       body = bodyLines.join("\n").trim();
-      const pickLines = [lines[index].trim().replace(PICK_MARKER, "").replace(PICK_PREFIX, "")];
+      const pickLines = [lines[index].trim().replace(PICK_MARKER, "").replace(PICK_LABEL, "$1")];
       index += 1;
       while (index < lines.length && lines[index].trim() !== "" && !isBoundary(lines[index])) {
         pickLines.push(lines[index]);
