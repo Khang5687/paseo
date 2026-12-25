@@ -2,6 +2,7 @@
 # Seeds one host, then measures every variant in turn, round after round, so a slow minute hits all of them.
 set -uo pipefail
 out=/tmp/out
+npx playwright install chromium > /dev/null || exit 1
 daemon=
 start() {
   env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/speed-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
