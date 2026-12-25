@@ -128,7 +128,6 @@ interface LandingMatch extends FoundMatch {
   at: number;
   /** When a row last changed its height. */
   changedAt: number;
-  isInPlace: boolean;
 }
 
 // A disclosure toggle changes a row from the row's own state, so LegendList's container does not
@@ -542,9 +541,8 @@ function NativeStreamViewport(
     if (anchorRowId !== null) return item.id === anchorRowId;
     // The list would keep the first row in view, which may be one above the match under the header.
     // It moves the rows back in the frame they change; `watch` in `showMatch` comes a frame later.
-    // Before the chat is there, it is the reader's place that stays.
     const match = settlingMatch();
-    return !match?.isInPlace || getStreamItemMessageId(item) === match.messageId;
+    return match === null || getStreamItemMessageId(item) === match.messageId;
   });
   // One owner keeps the scroll offset at any moment:
   // - Before the list has placed its rows for the agent: when end-pinned, `EndPinnedScrollView`
@@ -730,10 +728,7 @@ function NativeStreamViewport(
     const isGliding = matchAimRef.current?.glides === true;
     const isMoving = isGliding || isUserScrollActiveRef.current;
     // Android moves the offset along with added room, and the list hears of it later.
-    if (inView && !isMoving && how !== "room-added") {
-      match.isInPlace = true;
-      return null;
-    }
+    if (inView && !isMoving && how !== "room-added") return null;
     if (topRoom > matchTopRoom) {
       // The commit that adds the room places the match again.
       setMatchTopRoom(topRoom);
@@ -745,9 +740,7 @@ function NativeStreamViewport(
     const aim = { match, done, glides: animated };
     matchAimRef.current = aim;
     void done.then(() => {
-      if (matchAimRef.current !== aim) return undefined;
-      matchAimRef.current = null;
-      match.isInPlace = true;
+      if (matchAimRef.current === aim) matchAimRef.current = null;
       return undefined;
     });
     return done;
@@ -762,7 +755,7 @@ function NativeStreamViewport(
     if (!rows.some((item) => getStreamItemMessageId(item) === match.messageId)) return;
     land(() => (isAimingAtMatch() ? null : placeCurrentMatch()));
     const at = Date.now();
-    const found = { ...match, at, changedAt: at, isInPlace: false };
+    const found = { ...match, at, changedAt: at };
     matchRef.current = found;
     // No end pin has to let go first, so the chat need not wait for the mark to be drawn.
     if (!isEndPinnedRef.current) placeCurrentMatch();
