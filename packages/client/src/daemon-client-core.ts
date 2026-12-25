@@ -1272,6 +1272,8 @@ export interface AgentTimelineSearchOptions {
   agentId: string;
   query: string;
   cursor?: number;
+  /** Gate on `server_info.features.timelineSearchAnyAccent`. */
+  anyAccent?: boolean;
 }
 
 export type AgentTimelineSearchPayload = Extract<
@@ -6112,11 +6114,19 @@ export class DaemonClientCore {
     agentId,
     query,
     cursor,
+    anyAccent,
   }: AgentTimelineSearchOptions): Promise<AgentTimelineSearchPayload> {
     const requestId = this.createRequestId();
     const payload = await this.sendCorrelatedSessionRequest({
       requestId,
-      message: { type: "agent.timeline.search.request", requestId, agentId, query, cursor },
+      message: {
+        type: "agent.timeline.search.request",
+        requestId,
+        agentId,
+        query,
+        cursor,
+        ...(anyAccent ? { anyAccent } : {}),
+      },
       responseType: "agent.timeline.search.response",
     });
     if (payload.error) throw new Error(payload.error);

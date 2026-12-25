@@ -44,16 +44,16 @@ it("finds code and literal punctuation without searching tools, reasoning, or ta
 
 it("bounds results and resumes without losing locations", async () => {
   const source = rows(
-    Array.from({ length: 202 }, () => ({ type: "user_message", text: "target" })),
+    Array.from({ length: 5002 }, () => ({ type: "user_message", text: "target" })),
   );
   const first = await searchTimeline({ rows: source, query: "target" });
-  expect(first.locations).toHaveLength(200);
-  expect(first.nextCursor).toBe(200);
+  expect(first.locations).toHaveLength(5000);
+  expect(first.nextCursor).toBe(5000);
   const second = await searchTimeline({ rows: source, query: "target", cursor: first.nextCursor! });
   expect(second).toEqual({
     locations: [
-      { seq: 201, role: "user", count: 1 },
-      { seq: 202, role: "user", count: 1 },
+      { seq: 5001, role: "user", count: 1 },
+      { seq: 5002, role: "user", count: 1 },
     ],
     nextCursor: null,
   });
