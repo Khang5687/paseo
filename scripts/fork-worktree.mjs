@@ -576,7 +576,7 @@ function prepareCheckout(root, worktree, timer, { canBuildLater }) {
   if (!isPrepared(worktree, keys)) {
     if (canBuildLater) {
       // Type checks, lint and commits read the sources. Tests of a package that uses another one
-      // read its build.
+      // read its build: the old one until then, so only a test of what is new there has to wait.
       runLater(import.meta.filename, ["fill"], worktree);
       log(`building the packages in the background; to wait for it: node ${PREPARE}`);
     } else {

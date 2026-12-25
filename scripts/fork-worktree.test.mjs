@@ -346,8 +346,13 @@ for name in lib patched; do
   [ -e node_modules/$name/index.js ] || cat package-lock.json > node_modules/$name/index.js
 done
 echo '{}' > node_modules/.package-lock.json
+[ "$2" != build:server:clean ] || rm -rf packages/protocol/dist
 for name in highlight protocol client relay plugin server cli; do mkdir -p packages/$name/dist; done
-mkdir -p packages/expo-two-way-audio/build`,
+mkdir -p packages/expo-two-way-audio/build
+case "$2" in build:server*)
+  ls packages/protocol/dist > "$HOME/during-build"
+  echo built > "packages/protocol/dist/$(cat package-lock.json).js"
+esac`,
   );
   write(main, "scripts/npm-retry.mjs", readFileSync(path.join(scripts, "npm-retry.mjs"), "utf8"));
   const moveBase = (version) => {
@@ -387,6 +392,9 @@ mkdir -p packages/expo-two-way-audio/build`,
   assert.deepEqual(calls(), ["ci", "install", "install"]);
   assert.deepEqual(installed(path.join(home, "paseo-one")), ["one", "three"]);
   await until("its packages are built", () => isBuilt(path.join(home, "paseo-one"), repo));
+  // A test that runs meanwhile still finds the old build.
+  assert.equal(readFileSync(path.join(home, "during-build"), "utf8"), "two.js\n");
+  assert.deepEqual(readdirSync(path.join(home, "paseo-one/packages/protocol/dist")), ["three.js"]);
 
   // npm found the lockfile wrong: then it is not a small step from the last one.
   write(home, "moves-lockfile", "");
