@@ -1,9 +1,12 @@
 import {
   array,
   assert as assertProperty,
+  constant,
   constantFrom,
   property,
   record,
+  shuffledSubarray,
+  tuple,
   uniqueArray,
 } from "fast-check";
 import { describe, expect, it, test } from "vitest";
@@ -26,11 +29,16 @@ const anyProjects = uniqueArray(
   }),
   { selector: ({ key }) => key, minLength: 1, maxLength: 6 },
 );
+const inTwoOrders = anyProjects.chain((projects) =>
+  tuple(constant(projects), shuffledSubarray(projects, { minLength: projects.length })),
+);
 
 test("rule: no two projects look the same, and a name of its own stays as it is", () => {
   assertProperty(
-    property(anyProjects, (projects) => {
+    property(inTwoOrders, ([projects, reordered]) => {
       const hints = buildProjectNameHints(projects);
+      // The sidebar and the search have an order of their own.
+      expect(new Map(buildProjectNameHints(reordered))).toEqual(hints);
       const bare = projects.map(({ name }) => name.trim().toLowerCase());
       const shown = projects.map(({ key, name }) =>
         formatProjectNameWithHint(name.trim().toLowerCase(), hints.get(key)),
@@ -38,6 +46,12 @@ test("rule: no two projects look the same, and a name of its own stays as it is"
       expect(new Set(shown).size).toBe(projects.length);
       bare.forEach((name, index) => {
         if (bare.indexOf(name) === bare.lastIndexOf(name)) expect(shown[index]).toBe(name);
+      });
+      // A computer's name says which one only when it has no other project of that name.
+      const places = projects.map(({ hostLabel }, index) => `${bare[index]} on ${hostLabel}`);
+      projects.forEach(({ key, hostLabel }, index) => {
+        if (hints.get(key) !== hostLabel) return;
+        expect(places.indexOf(places[index]!)).toBe(places.lastIndexOf(places[index]!));
       });
     }),
   );
@@ -113,7 +127,15 @@ describe("buildProjectNameHints", () => {
       { key: "inner", name: "repo1", path: "/a/repo1" },
       { key: "third", name: "repo1", path: "/b/repo1" },
     ]);
-    expect(Object.fromEntries(hints)).toEqual({ outer: "a", inner: "a/repo1", third: "b" });
+    expect(Object.fromEntries(hints)).toEqual({ outer: "z/a", inner: "a", third: "b" });
+  });
+
+  it("names the whole path before a computer that has both", () => {
+    const hints = buildProjectNameHints([
+      { key: "home", name: "x", path: "/home/k/x", hostLabel: "Omen" },
+      { key: "disk", name: "x", path: "/mnt/home/k/x", hostLabel: "Omen" },
+    ]);
+    expect(Object.fromEntries(hints)).toEqual({ home: "home/k", disk: "mnt/home/k" });
   });
 
   it("formats the label only when there is a hint", () => {

@@ -1,6 +1,7 @@
 import {
   array,
   assert as assertProperty,
+  asyncProperty,
   constant,
   constantFrom,
   integer,
@@ -96,14 +97,18 @@ const atWork = record({
   running: integer({ min: 1, max: 4 }),
 });
 
-it("rule: working dots blink together and never draw more often than the rings beside them", () => {
-  assertProperty(
-    property(
+it("rule: working dots blink together and never draw more often than the rings beside them", async () => {
+  await assertProperty(
+    asyncProperty(
       array(atWork, { minLength: 1, maxLength: 4 }),
       nat(BLINK_PERIOD_MS),
-      (projects, start) => {
+      async (projects, start) => {
+        show([]);
         // The later ones join while the first are already blinking.
-        projects.forEach((_, index) => show(projects.slice(0, index + 1)));
+        for (let count = 1; count <= projects.length; count += 1) {
+          show(projects.slice(0, count));
+          await new Promise((resolve) => setTimeout(resolve, 60));
+        }
         const marks = dots("running");
         const blinks = marks.flatMap((mark) => mark.getAnimations());
         expect(blinks).toHaveLength(marks.length);
@@ -119,7 +124,6 @@ it("rule: working dots blink together and never draw more often than the rings b
         }
         expect(seen.size).toBeGreaterThan(10);
         expect(seen.size).toBeLessThanOrEqual(getIndicatorSteps(BLINK_PERIOD_MS));
-        show([]);
       },
     ),
     { numRuns: 25 },

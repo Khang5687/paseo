@@ -21,6 +21,7 @@ import {
 import React, { act, useLayoutEffect, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
+import { Dimensions } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, test, vi } from "vitest";
@@ -641,6 +642,17 @@ async function typeInComposer(text: string) {
   await userEvent.keyboard(text);
   await expect.poll(composerText).toContain(text);
 }
+
+it("shortens the hint of the empty message box on a small phone with large text", async () => {
+  await page.viewport(360, 844);
+  const size = { width: 360, height: 844, scale: 1, fontScale: 1.3 };
+  const spy = vi.spyOn(Dimensions, "get").mockReturnValue(size);
+  onTestFinished(() => spy.mockRestore());
+  await connect();
+  await showAgent(A);
+  const hint = () => composerTextbox().querySelector(".cm-placeholder")?.textContent;
+  await expect.poll(hint).toBe("Message, @ or /");
+});
 
 describe("a pane host that takes the next workspace in place", () => {
   it("keeps the composer mounted and gives the next agent its own timeline", async () => {

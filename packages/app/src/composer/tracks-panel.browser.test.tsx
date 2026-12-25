@@ -296,6 +296,17 @@ function twoPills(first: ComposerTrackPillSegment, isPhone: boolean, style: View
     </CompactViewportContext>
   );
 }
+
+/** How wide and high the parts of the first pill are, without its label. */
+function sizesBesideLabel() {
+  return [...byTestID("pill-segment-0").children]
+    .filter((_, index) => index !== 1)
+    .map((part) => {
+      const { width, height } = part.getBoundingClientRect();
+      return { width: Math.round(width), height: Math.round(height) };
+    });
+}
+
 const pillWords = array(constantFrom("on hold", "Fork build 412", "đang chờ", "y".repeat(40)), {
   minLength: 1,
   maxLength: 12,
@@ -317,6 +328,9 @@ it("rule: a long label never pushes the next pill out of view, and its own mark 
       (width, text, { bucket, progress, suffix }) => {
         unmountAll();
         const chat = { position: "relative", width, height: 120 } as const;
+        mount(twoPills({ bucket, text: "a", suffix, progress }, width < 600, chat));
+        const whole = sizesBesideLabel();
+        unmountAll();
         mount(twoPills({ bucket, text, suffix, progress }, width < 600, chat));
         const line = byTestID("composer-track-scroll").getBoundingClientRect();
         const shown = byTestID("pill").getBoundingClientRect();
@@ -324,6 +338,7 @@ it("rule: a long label never pushes the next pill out of view, and its own mark 
         expect(byTestID("next").getBoundingClientRect().left).toBeLessThan(line.right - 44);
         const parts = [...byTestID("pill-segment-0").children];
         expect(parts).toHaveLength(2 + (suffix ? 1 : 0) + (progress ? 1 : 0));
+        expect(sizesBesideLabel()).toEqual(whole);
         for (const part of parts) {
           const { left, right, width: partWidth } = part.getBoundingClientRect();
           expect(partWidth).toBeGreaterThan(0);

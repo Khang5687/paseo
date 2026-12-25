@@ -73,6 +73,18 @@ it("names two find-chat-site folders as the sidebar does, and leaves a lone name
   ]);
 });
 
+it("names the computer when two of them have the same folder", () => {
+  const onHost = (serverName: string) => ({
+    viewKey: serverName,
+    projectName: "site",
+    hosts: [{ repoRoot: "/work/site", serverName }] as unknown as ProjectSummary["hosts"],
+  });
+  expect([...projectLabelsForSearch([onHost("Omen"), onHost("Mac")]).values()]).toEqual([
+    "site · Omen",
+    "site · Mac",
+  ]);
+});
+
 /** The device's visit order for workspaces that `workspace()` made, most recent first. */
 function visits(visitedIds: readonly string[]) {
   return visitedIds.map((id) => ({ serverId: "server", workspaceId: id }));
