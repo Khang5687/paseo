@@ -496,7 +496,7 @@ async function session(variant, count) {
   if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.LABEL))
     return bootSession(variant);
 
-  if (!/draw|again|tapsoon/.test(process.env.LABEL))
+  if (!/draw|again|tapsoon|reply|stillmem/.test(process.env.LABEL))
     await attempt(variant, "cold", async () => {
       for (let time = 0; time < (count ? 1 : 3); time += 1) {
         const { start, helloAt, cold } = await launch();
@@ -536,7 +536,7 @@ async function session(variant, count) {
   const rowOf = (id) => id.slice(`sidebar-workspace-row-${serverId}:`.length);
   if (process.env.LABEL.includes("typing")) {
     const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
-    const letters = "thequickbrownfox";
+    const letters = process.env.LABEL.includes("reply") ? "thequickbrownfoxjumpsoverthelazyd" : "thequickbrownfox";
     let pictures = 0;
     // A tap on a word it does not know opens a menu that takes the letters.
     shell("settings put secure spell_checker_enabled 0");
@@ -554,7 +554,7 @@ async function session(variant, count) {
         shell(`logcat -c; dumpsys gfxinfo ${APP} reset`);
         const before = threads();
         const typing = ask("typed", {
-          ms: process.env.LABEL.includes("quiet") ? 8000 : 15_000,
+          ms: process.env.LABEL.includes("quiet") ? 8000 : process.env.LABEL.includes("reply") ? 9500 : 15_000,
           count,
         });
         const start = performance.now();
@@ -628,10 +628,12 @@ async function session(variant, count) {
       }
       return;
     }
-    await type("type-idle", home.workspaceId);
-    await type("type-long", big.workspaceId);
+    const isReplyOnly = process.env.LABEL.includes("reply");
+    if (!isReplyOnly) await type("type-idle", home.workspaceId);
+    if (!isReplyOnly) await type("type-long", big.workspaceId);
     // A fast typist: about four letters a second.
-    if (process.env.LABEL.includes("pace")) await type("type-long-paced", big.workspaceId, 150);
+    if (process.env.LABEL.includes("pace") && !isReplyOnly)
+      await type("type-long-paced", big.workspaceId, 150);
     const client = new DaemonClient({
       url: "ws://127.0.0.1:6812/ws",
       clientId: `speed-${Date.now()}`,
@@ -644,6 +646,12 @@ async function session(variant, count) {
       await Promise.all(
         world.streaming.map((id) => client.sendAgentMessage(id, "Keep going until I stop you.")),
       );
+      // "reply": only the chat with a reply coming in, many letters, for a difference of a few ms.
+      if (isReplyOnly) {
+        for (let time = 0; time < 5; time += 1)
+          await type("type-in-stream-paced", world.streams[0].workspaceId, 150);
+        return;
+      }
       await type("type-streams", chats[7].workspaceId);
       await type("type-in-stream", world.streams[0].workspaceId);
       if (process.env.LABEL.includes("pace"))
@@ -1146,6 +1154,65 @@ async function session(variant, count) {
     }
   });
   // "copyfirst": the screen as it last was drawn first from its own views, the real one after it; against as it is.
+  // "stillmem": what a still of the last screen costs in memory: kept away, and on the screen over the real chat.
+  if (process.env.LABEL.includes("stillmem")) {
+    const look = async (what, part, time) => {
+      await sleep(2500);
+      const heap = await ask("heap");
+      const looks = [];
+      for (let again = 0; again < 3; again += 1) looks.push(memoryParts());
+      const middle = (key) => looks.map((one) => one[key]).sort((a, b) => a - b)[1];
+      record(variant, part, {
+        what,
+        time,
+        heap,
+        ...Object.fromEntries(Object.keys(looks[0]).map((key) => [key, middle(key)])),
+      });
+    };
+    const ids = chats.slice(4, 14).map((chat) => chat.workspaceId);
+    // Every chat once, so that the first opening's own memory is in both sides.
+    for (const workspaceId of [...ids, big.workspaceId]) {
+      await ask("go", { serverId, workspaceId });
+      await sleep(2500);
+    }
+    for (const [name, workspaceId] of [
+      ["short", ids[0]],
+      ["long", big.workspaceId],
+    ])
+      await attempt(variant, `still-${name}`, async () => {
+        await ask("go", { serverId, workspaceId });
+        await sleep(4000);
+        for (let time = 0; time < 5; time += 1) {
+          await look("nothing", `still-${name}`, time);
+          const views = await ask("copy", { testID: deck(workspaceId).chat });
+          await look("kept", `still-${name}`, time);
+          await ask("floor", { kind: "copy" });
+          await look("on screen", `still-${name}`, time);
+          await ask("clearFloor");
+          await ask("dropCopies");
+          if (time === 0) console.log(variant, name, "views copied", views);
+        }
+        await look("nothing", `still-${name}`, 5);
+      });
+    // Ten chats' stills kept at once, all chats left again.
+    for (let time = 0; time < 3; time += 1)
+      await attempt(variant, "still-ten", async () => {
+        for (const keep of [false, true]) {
+          for (const workspaceId of ids) {
+            await ask("go", { serverId, workspaceId });
+            await sleep(2500);
+            if (!keep) continue;
+            await ask("copy", { testID: deck(workspaceId).chat });
+            await ask("keepCopy");
+          }
+          await ask("go", { serverId, workspaceId: home.workspaceId });
+          await look(keep ? "ten kept" : "none kept", "still-ten", time);
+        }
+        await ask("dropCopies");
+        await look("dropped", "still-ten", time);
+      });
+    return;
+  }
   if (process.env.LABEL.includes("copyfirst")) {
     await attempt(variant, "copyfirst-chat", async () => {
       const [other, chat] = [opened.at(-2), opened.at(-1)];

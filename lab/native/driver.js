@@ -633,6 +633,22 @@ commands.copy = ({ testID, screen }) => {
   copied = copyOf(from.child);
   return copiedViews;
 };
+/** What the engine holds after a full clean, in MB. Pictures and views are not in it. */
+commands.heap = () => {
+  global.gc?.();
+  const all = global.HermesInternal?.getInstrumentedStats?.() ?? {};
+  const held = Object.entries(all).filter(([name]) => /allocatedBytes|heapSize|externalBytes/i.test(name));
+  return {
+    cleaned: typeof global.gc === "function",
+    ...Object.fromEntries(held.map(([name, bytes]) => [name, Math.round(bytes / 10485.76) / 100])),
+  };
+};
+let kept = [];
+commands.keepCopy = () => kept.push(copied);
+commands.dropCopies = () => {
+  kept = [];
+  copied = null;
+};
 commands.clearFloor = async () => {
   setFloor(null);
   await quiet();

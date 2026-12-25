@@ -44,5 +44,5 @@ if [[ $LABEL == *busy* ]]; then
 fi
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/native/control.mjs packages/app/scripts/lab-control.mjs
-timeout 5400 node packages/app/scripts/lab-control.mjs "$out" "$ROUNDS" $names 2>&1 | tee "$out/control.log"
+timeout 10000 node packages/app/scripts/lab-control.mjs "$out" "$ROUNDS" $names 2>&1 | tee "$out/control.log"
 adb logcat -d -t 3000 > "$out/logcat.txt"
