@@ -13,6 +13,7 @@ import {
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
+import { waitForWorkspaceTabsVisible } from "../support/helpers/workspace-tabs";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 import { openArchivedWorkspaceFromSidebar } from "../support/helpers/workspace-recovery";
 
@@ -57,6 +58,8 @@ test.describe("Reading an archived chat", () => {
       await test.step("keys find words and act on nothing", async () => {
         await page.keyboard.press("Enter");
         await page.keyboard.press("Escape");
+        // The new-tab key: what it opened would be there once the workspace is back.
+        await page.keyboard.press("Control+t");
         await page.keyboard.press("ControlOrMeta+f");
         const find = page.getByRole("textbox", { name: "Find in this chat", exact: true });
         await find.fill("libredesk");
@@ -67,7 +70,7 @@ test.describe("Reading an archived chat", () => {
       });
 
       await test.step("Your messages lists them and jumps", async () => {
-        await page.getByTestId("workspace-header-menu-trigger").click();
+        await page.getByTestId("workspace-header-menu-trigger").filter({ visible: true }).click();
         await page.getByTestId("workspace-header-own-messages").click();
         await page.getByRole("button", { name: /^Message 8, / }).click();
         await expect(message(page, LAST)).toBeInViewport({ timeout: 30_000 });
@@ -94,6 +97,8 @@ test.describe("Reading an archived chat", () => {
         });
         await expect(page.getByTestId("archived-chat")).toHaveCount(0);
         await expect(message(page, LAST)).toBeAttached();
+        await waitForWorkspaceTabsVisible(page);
+        await expect(page.getByRole("tab").filter({ visible: true })).toHaveCount(1);
       });
     } finally {
       await archived.cleanup();
@@ -145,7 +150,7 @@ test.describe("Reading an archived chat", () => {
       await expect(page.getByTestId("workspace-archived-reason")).toHaveText(
         "Its folder is gone, so you can only read it.",
       );
-      await expect(page.getByTestId("workspace-recovery-action")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Unarchive" })).toHaveCount(0);
       await openGuide(page);
       await expect(file(page).getByText("File not found", { exact: true })).toBeVisible({
         timeout: 30_000,

@@ -324,7 +324,7 @@ function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: ()
     <View style={styles.container} testID="agent-load-error">
       <View style={styles.errorContainer}>
         <Text style={styles.errorText}>{t("agentPanel.states.failedToLoad")}</Text>
-        <Text style={styles.statusText}>{message}</Text>
+        <Text style={styles.statusText}>{withoutRequestDetails(message)}</Text>
         <View style={styles.errorAction}>
           <Button variant="secondary" onPress={onRetry} testID="agent-load-error-retry">
             {t("common.actions.retry")}
@@ -332,6 +332,27 @@ function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: ()
         </View>
       </View>
     </View>
+  );
+}
+
+/** A chat still loading, or that the host cannot give. An archived one keeps its line, and its way back. */
+function NotReadyConversation({
+  serverId,
+  surface,
+  children,
+}: {
+  serverId: string;
+  surface: ConversationSurface;
+  children: ReactNode;
+}) {
+  const archivedNotice = surfaceArchivedNotice(surface);
+  if (archivedNotice === null) return children;
+  return (
+    <ChatSurface serverId={serverId} disabled fullscreen={false}>
+      {children}
+      {archivedNotice}
+      {null}
+    </ChatSurface>
   );
 }
 
@@ -718,6 +739,12 @@ function AgentPanelBody({
     lookupAttemptTokenRef.current += 1;
   }, [agentId, serverId]);
 
+  // A failed lookup waits for Retry, or for the host to come back.
+  useEffect(() => {
+    if (!isConnected) return;
+    setLookupState((current) => (current.tag === "error" ? IDLE_AGENT_LOOKUP : current));
+  }, [isConnected, setLookupState]);
+
   useEffect(() => {
     if (!agentId) {
       return;
@@ -731,7 +758,7 @@ function AgentPanelBody({
     if (!client || !isConnected || !hasSession) {
       return;
     }
-    if (lookupState.tag === "loading" || lookupState.tag === "not_found") {
+    if (lookupState.tag !== "idle") {
       return;
     }
 
@@ -779,11 +806,19 @@ function AgentPanelBody({
   ]);
 
   if (lookupState.tag === "not_found") {
-    return <AgentNotFoundView />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentNotFoundView />
+      </NotReadyConversation>
+    );
   }
 
   if (lookupState.tag === "error") {
-    return <AgentLoadErrorView message={lookupState.message} onRetry={retryAgentLookup} />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentLoadErrorView message={lookupState.message} onRetry={retryAgentLookup} />
+      </NotReadyConversation>
+    );
   }
 
   const agent: AgentScreenAgent | null =
@@ -808,7 +843,11 @@ function AgentPanelBody({
       : null;
 
   if (target.kind === "agent" && !agent) {
-    return <AgentLoadingView serverId={serverId} agentId={target.agentId} />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentLoadingView serverId={serverId} agentId={target.agentId} />
+      </NotReadyConversation>
+    );
   }
 
   return (
@@ -1234,7 +1273,13 @@ function ChatAgentContent({
     effectiveAgent,
     onRetryLoad: retryAgentLoad,
   });
-  if (nonReadyView) return nonReadyView;
+  if (nonReadyView) {
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        {nonReadyView}
+      </NotReadyConversation>
+    );
+  }
   const showHistorySyncOverlay = shouldCoverHistorySync(viewState, hasImmediatelyRevealableHistory);
 
   return (

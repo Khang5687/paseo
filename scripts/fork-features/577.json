@@ -3,6 +3,7 @@
   "title": "feat(app): read an archived chat without unarchiving it",
   "tests": [
     "packages/app/src/archived-chat/read-archived-chat.browser.test.tsx",
+    "packages/app/src/archived-chat/which-chat.test.ts",
     "packages/app/src/components/sidebar/workspaces/internal/switch-regression.browser.test.tsx",
     "packages/app/src/screens/workspace/gate/workspace-gate.browser.test.tsx",
     "packages/app/src/screens/workspace/workspace-route-state.test.ts"

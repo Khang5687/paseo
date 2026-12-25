@@ -7,7 +7,6 @@ import { CHAT_COLUMN_RAIL_DATASET } from "@/chat-rail";
 import { FOOTER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { useToast } from "@/contexts/toast-context";
 import { useUnarchiveAgent } from "@/hooks/use-unarchive-agent";
-import { KeyboardTranslateView } from "@/keyboard/shift";
 import { Button } from "@/components/ui/button";
 import { CONTROL_HEIGHTS } from "@/components/ui/control-geometry";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
@@ -102,12 +101,15 @@ function ArchivedCalloutRow({
   );
 }
 
-/** The line that stands where the message box would be in an archived chat. */
+/**
+ * The line that stands where the message box would be in an archived chat. It lives in the chat's
+ * dock, which lifts it over the keyboard.
+ */
 export function ArchivedCallout(props: ArchivedCalloutProps) {
   const { isUnarchiving, error, errorTestID } = props;
   const isCompact = useIsCompactFormFactor();
   return (
-    <KeyboardTranslateView style={styles.container}>
+    <View style={styles.container}>
       <View style={styles.inputAreaContainer} dataSet={CHAT_COLUMN_RAIL_DATASET}>
         <View style={styles.inputAreaContent}>
           <View style={styles.calloutStack}>
@@ -125,7 +127,7 @@ export function ArchivedCallout(props: ArchivedCalloutProps) {
           </View>
         </View>
       </View>
-    </KeyboardTranslateView>
+    </View>
   );
 }
 

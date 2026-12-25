@@ -68,7 +68,12 @@ let runtimeStore: HostRuntimeStore;
 let queryClient: QueryClient;
 let unarchives: number;
 let requests: string[];
+let fetchAgent: () => Promise<null>;
 let workspaceCounter = 0;
+
+const REPLY = "Read [the first](./one.md) and [the second](./two.md).\n\n```sh\nls\n```";
+/** What a live chat offers on its messages. */
+const ACTS_ON_THE_CHAT = /^(Rewind|Fork|Run|Send|Stop|Cancel|Retry|Allow|Deny)\b/;
 
 /** What the host holds of one archived workspace, and how he came to it. */
 interface Archived {
@@ -79,6 +84,8 @@ interface Archived {
   marksChats: boolean;
   status: Agent["status"];
   asksPermission: boolean;
+  /** Nothing was said in it. */
+  empty: boolean;
   back: "unarchive" | "restore" | "failed" | "folder gone";
 }
 
@@ -88,6 +95,7 @@ const PLAIN: Archived = {
   marksChats: true,
   status: "idle",
   asksPermission: false,
+  empty: false,
   back: "unarchive",
 };
 
@@ -97,6 +105,7 @@ const archivedWorkspace = record({
   marksChats: boolean(),
   status: constantFrom<Agent["status"]>("idle", "running", "closed", "error"),
   asksPermission: boolean(),
+  empty: boolean(),
   back: constantFrom<Archived["back"]>("unarchive", "restore", "failed", "folder gone"),
 });
 
@@ -109,19 +118,52 @@ it("rule: an archived chat he opens shows its messages and no message box, and l
       await show(workspace, gateFor(workspace, agentIds, archived));
 
       await expect.poll(() => onScreen(`agent-chat-${expected}`)).toBe(true);
-      await expect.poll(() => document.body.innerText).toContain(`history of ${expected}`);
+      await expect
+        .poll(() => document.body.innerText)
+        .toContain(archived.empty ? "This chat has no saved messages." : `history of ${expected}`);
       for (const other of agentIds.filter((id) => id !== expected)) {
         expect(document.body.innerText).not.toContain(`history of ${other}`);
       }
-      expect(onScreen("agent-archived-callout")).toBe(true);
-      expect(onScreen("workspace-recovery-action")).toBe(archived.back !== "folder gone");
+      expectArchivedLine(archived);
+      const chat = visible(`agent-chat-${expected}`);
+      const line = visible("agent-archived-callout");
+      expect(
+        buttonsIn(chat)
+          .filter((button) => !line.contains(button) && ACTS_ON_THE_CHAT.test(nameOf(button)))
+          .map(nameOf),
+      ).toEqual([]);
       expect(onScreen("message-input-root")).toBe(false);
       expect(document.querySelectorAll('[role="textbox"], textarea').length).toBe(0);
       expect(document.body.innerText).not.toContain("Run ls");
       expect(requests.filter((name) => CHANGES_THE_HOST.test(name))).toEqual([]);
       expect(unarchives).toBe(0);
     }),
-    { numRuns: 12 },
+    { numRuns: 30 },
+  );
+});
+
+it("rule: an archived chat the host cannot show says so, and still offers Unarchive, once", async () => {
+  await connect();
+  await assertProperty(
+    asyncProperty(
+      archivedWorkspace,
+      constantFrom("not-found" as const, "load-error" as const, "loading" as const),
+      async (archived, answer) => {
+        const { workspace, agentIds, expected } = seed(archived);
+        forgetAgents(agentIds);
+        fetchAgent = async () => {
+          if (answer === "load-error") throw new Error("The session file is gone.");
+          return answer === "loading" ? new Promise<never>(noop) : null;
+        };
+        await show(workspace, gateFor(workspace, agentIds, archived));
+
+        await expect.poll(() => onScreen(`agent-${answer}`)).toBe(true);
+        expect(onScreen(`agent-chat-${expected}`)).toBe(false);
+        expectArchivedLine(archived);
+        expect(onScreen("message-input-root")).toBe(false);
+      },
+    ),
+    { numRuns: 30 },
   );
 });
 
@@ -177,6 +219,45 @@ it("the ⋯ of an archived chat offers what reads it and its other chats, nothin
     `workspace-header-other-chat-${agentIds[0]}`,
     `workspace-header-other-chat-${agentIds[2]}`,
   ]);
+});
+
+it("a list he picked another chat from gives this one no Back, nor does a list he left behind", async () => {
+  await connect();
+  const list = { tab: "archived" as const, query: "parser" };
+  const other = seed(PLAIN);
+  const { workspace, agentIds } = seed(PLAIN);
+  const gate = gateFor(workspace, agentIds, PLAIN);
+  rememberListBehind(other.workspace, list);
+  await show(workspace, gate);
+  await expect.poll(() => onScreen("workspace-archived-name")).toBe(true);
+  expect(onScreen("header-back-button")).toBe(false);
+
+  await act(async () => rememberListBehind(workspace, list));
+  expect(onScreen("header-back-button")).toBe(true);
+  await show(workspace, gate, { isFocused: false });
+  await show(workspace, gate);
+  expect(onScreen("header-back-button")).toBe(false);
+});
+
+it("Back closes the file on top and shows the one under it; another chat has none open", async () => {
+  await connect();
+  const two = { ...PLAIN, chats: 2 };
+  const { workspace, agentIds, expected } = seed(two);
+  await show(workspace, gateFor(workspace, agentIds, two));
+  await expect.poll(() => linkTo("the second")).toBeTruthy();
+  const filesNamed = () =>
+    ["one.md", "two.md"].filter((name) => document.body.innerText.includes(name));
+  await act(async () => linkTo("the first")!.click());
+  await expect.poll(filesNamed).toEqual(["one.md"]);
+  await act(async () => linkTo("the second")!.click());
+  await expect.poll(filesNamed).toEqual(["two.md"]);
+  await act(async () => visible("header-back-button").click());
+  await expect.poll(filesNamed).toEqual(["one.md"]);
+
+  await show(workspace, gateFor(workspace, agentIds, { ...two, named: 1 }));
+  await expect.poll(() => onScreen(`agent-chat-${agentIds[1]}`)).toBe(true);
+  expect(onScreen(`agent-chat-${expected}`)).toBe(false);
+  expect(onScreen("archived-chat-file")).toBe(false);
 });
 
 it("Unarchive asks once, says so, and comes back on the chat he was reading", async () => {
@@ -245,15 +326,24 @@ function seed(archived: Archived) {
   store.setAgents(SERVER_ID, agents);
   for (const id of agentIds) {
     store.applyAgentTimelineResponseState(SERVER_ID, id, {
-      items: [
-        {
-          kind: "user_message",
-          id: `message-${id}`,
-          messageId: `message-${id}`,
-          text: `history of ${id}`,
-          timestamp: new Date("2026-12-01T00:00:00.000Z"),
-        },
-      ],
+      items: archived.empty
+        ? []
+        : [
+            {
+              kind: "user_message",
+              id: `message-${id}`,
+              messageId: `message-${id}`,
+              text: `history of ${id}`,
+              timestamp: new Date("2026-12-01T00:00:00.000Z"),
+            },
+            {
+              kind: "assistant_message",
+              id: `reply-${id}`,
+              messageId: `reply-${id}`,
+              text: REPLY,
+              timestamp: new Date("2026-12-01T00:00:01.000Z"),
+            },
+          ],
       head: [],
       range: null,
       older: "none",
@@ -276,6 +366,14 @@ function seed(archived: Archived) {
   };
   store.setPendingPermissions(SERVER_ID, new Map(archived.asksPermission ? [[expected, ask]] : []));
   return { workspace, agentIds, expected };
+}
+
+/** The host lists the chats of the workspace, and the app holds nothing else of them. */
+function forgetAgents(agentIds: string[]) {
+  const store = useSessionStore.getState();
+  const agents = new Map(store.sessions[SERVER_ID]?.agents);
+  for (const id of agentIds) agents.delete(id);
+  store.setAgents(SERVER_ID, agents);
 }
 
 /** The gate as the workspace screen describes it, for a workspace the host holds archived. */
@@ -383,7 +481,11 @@ function OverlayHosts({ children }: { children: React.ReactNode }) {
   );
 }
 
-async function show(workspace: WorkspaceRef, gate: WorkspaceGateState) {
+async function show(
+  workspace: WorkspaceRef,
+  gate: WorkspaceGateState,
+  { isFocused } = { isFocused: true },
+) {
   await act(async () => {
     root.render(
       <AppServices>
@@ -392,7 +494,7 @@ async function show(workspace: WorkspaceRef, gate: WorkspaceGateState) {
             <ViewportProvider>
               <CommandCenterProvider>
                 <WorkspaceProvider workspace={workspace}>
-                  <WorkspaceGate gate={gate} isFocused switchDestination={null}>
+                  <WorkspaceGate gate={gate} isFocused={isFocused} switchDestination={null}>
                     {null}
                   </WorkspaceGate>
                 </WorkspaceProvider>
@@ -403,6 +505,38 @@ async function show(workspace: WorkspaceRef, gate: WorkspaceGateState) {
       </AppServices>,
     );
   });
+}
+
+/** The one archived line: what it says, and its button when the workspace can come back. */
+function expectArchivedLine({ back }: Archived) {
+  const names = {
+    unarchive: ["Unarchive"],
+    restore: ["Unarchive"],
+    failed: ["Retry"],
+    "folder gone": [],
+  };
+  const line = visible("agent-archived-callout");
+  expect(buttonsIn(line).map(nameOf)).toEqual(names[back]);
+  expect(line.innerText).toContain("This agent is archived");
+  expect(line.innerText.includes("fix-the-parser")).toBe(back === "restore");
+  expect(line.innerText.includes("Its folder is gone, so you can only read it.")).toBe(
+    back === "folder gone",
+  );
+  expect(document.body.innerText.includes("The host said no.")).toBe(back === "failed");
+}
+
+function buttonsIn(element: HTMLElement): HTMLElement[] {
+  return [...element.querySelectorAll<HTMLElement>('button, [role="button"]')];
+}
+
+function nameOf(element: HTMLElement): string {
+  return (element.getAttribute("aria-label") ?? element.innerText).trim();
+}
+
+function linkTo(name: string): HTMLElement | undefined {
+  return [...document.querySelectorAll<HTMLElement>('[role="link"], a')].find(
+    (link) => link.innerText === name && link.checkVisibility(),
+  );
 }
 
 function onScreen(testId: string): boolean {
@@ -443,6 +577,7 @@ async function connect() {
       serverId: SERVER_ID,
       features,
       connection: createHostConnection(),
+      answers: { fetchAgent: () => fetchAgent() },
     }),
   );
   runtimeStore = await connectHostRuntime({ serverId: SERVER_ID, client });
@@ -464,6 +599,7 @@ beforeEach(async () => {
   await page.viewport(390, 844);
   unarchives = 0;
   requests = [];
+  fetchAgent = async () => null;
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   container = document.createElement("div");
   container.style.cssText = "position:relative;width:390px;height:800px;display:flex";

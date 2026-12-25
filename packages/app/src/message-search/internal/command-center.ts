@@ -130,7 +130,7 @@ export function useMessageSearchCommandCenter(input: {
             toast.show(t("messageSearch.opensWhenAwake", { host }));
             return;
           }
-          if (match.workspaceId) {
+          if (match.workspaceId && match.archivedAt !== null) {
             rememberListBehind(
               { serverId: match.serverId, workspaceId: match.workspaceId },
               {

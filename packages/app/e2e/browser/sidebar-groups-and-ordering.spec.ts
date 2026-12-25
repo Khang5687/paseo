@@ -1048,7 +1048,6 @@ async function runArchivedTabLifecycleJourney(page: Page): Promise<void> {
           timeout: 30_000,
         });
         // It has a chat, which is read here: only its button brings it back.
-        await page.keyboard.press("Enter");
         await unarchiveButton(page).click();
         await expect(liveRow(page, billing)).toBeVisible({ timeout: 30_000 });
       });
