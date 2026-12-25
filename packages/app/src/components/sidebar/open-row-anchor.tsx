@@ -6,7 +6,7 @@ import { useChatListOpened } from "@/hooks/use-chat-list-opened";
 
 /**
  * Sits in every sidebar row and, in the open chat's, brings the row on the screen. A tap in the
- * list opens a row he already sees, so only a link, a search or a jump key moves the list.
+ * list opens a row he already sees, so only a start, a link, a search or a jump key moves it.
  */
 export function OpenRowAnchor({ workspaceKey }: { workspaceKey: string }) {
   const showOpenRow = useShowOpenRow();

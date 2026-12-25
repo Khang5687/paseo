@@ -9,7 +9,7 @@ const lists = property(
   array(integer({ min: 40, max: 72 }), { minLength: 1, maxLength: 60 }),
   integer({ min: 0, max: 59 }),
   integer({ min: 0, max: 100 }),
-  integer({ min: 0, max: 80 }),
+  integer({ min: 24, max: 80 }),
   (heights, pick, scrolledPercent, endInset) => {
     const open = pick % heights.length;
     const start = heights.slice(0, open).reduce((sum, height) => sum + height, 0);

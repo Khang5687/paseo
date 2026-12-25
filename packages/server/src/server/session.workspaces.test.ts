@@ -10687,6 +10687,26 @@ test("workspace.title.set.request stores the title and emits an updated descript
   ]);
 });
 
+test("workspace.title.set.request for a renamed chat keeps the name the user gave the workspace", async () => {
+  const harness = await createObservationStallHarness();
+  const client = await harness.connect();
+  const { workspaceId } = harness.workspace;
+  const rename = (title: string, followsChat?: true) =>
+    client.session.handleMessage({
+      type: "workspace.title.set.request",
+      workspaceId,
+      title,
+      followsChat,
+      requestId: title,
+    });
+  await rename("Login page", true);
+  expect((await harness.workspaceRegistry.get(workspaceId))?.title).toBe("Login page");
+  await rename("Taxes");
+  await rename("Pay invoices", true);
+  expect((await harness.workspaceRegistry.get(workspaceId))?.title).toBe("Taxes");
+  expect(client.emitted.at(-1)).toMatchObject({ payload: { accepted: true, title: "Taxes" } });
+});
+
 test("workspace.pin.set.request stores the pin timestamp and emits an updated descriptor", async () => {
   const emitted: SessionOutboundMessage[] = [];
   const session = asTestSession(
