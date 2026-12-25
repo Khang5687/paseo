@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NearBottom } from "../near-bottom";
-import type { ActivePromptSource } from "./model";
+import type { ScrollMoves } from "../scroll-moves";
 
 const REST_MS = 2500;
 const LEAVE_MS = 200;
@@ -11,15 +11,14 @@ export type AwakePhase = "asleep" | "awake" | "leaving";
 
 /**
  * The handle shows while the reader moves through the chat and leaves when they rest. It wakes on
- * a new row at the top of the screen, not on every scroll frame, and at the end of the chat it
- * sleeps.
+ * the scroll, not on a new row at the top, for one reply can be many screens long. At the end of
+ * the chat it sleeps.
  */
-export function useAwake(input: {
-  enabled: boolean;
-  reading: ActivePromptSource;
-  nearBottom: NearBottom;
-}): { phase: AwakePhase; hold: (held: boolean) => void } {
-  const { enabled, reading, nearBottom } = input;
+export function useAwake(input: { enabled: boolean; moves: ScrollMoves; nearBottom: NearBottom }): {
+  phase: AwakePhase;
+  hold: (held: boolean) => void;
+} {
+  const { enabled, moves, nearBottom } = input;
   const [phase, setPhase] = useState<AwakePhase>("asleep");
   const heldRef = useRef(false);
   const stayRef = useRef<() => void>(undefined);
@@ -68,15 +67,15 @@ export function useAwake(input: {
       timer = setTimeout(rest, REST_MS);
       setPhase("awake");
     };
-    const stopReading = reading.subscribe(move);
+    const stopMoves = moves.subscribe(move);
     const stopNearBottom = nearBottom.subscribe(move);
     return () => {
-      stopReading();
+      stopMoves();
       stopNearBottom();
       stayRef.current = undefined;
       clearTimeout(timer);
     };
-  }, [enabled, nearBottom, reading]);
+  }, [enabled, moves, nearBottom]);
 
   const hold = useCallback((held: boolean) => {
     heldRef.current = held;

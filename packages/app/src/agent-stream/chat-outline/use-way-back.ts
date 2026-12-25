@@ -43,7 +43,7 @@ export function useWayBack(input: {
   }, [forget, hasBack, nearBottom]);
 
   const remember = useStableEvent(() => {
-    if (nearBottom.get()) return;
+    if (goRef.current || nearBottom.get()) return;
     const returnToPlace = viewportRef.current?.rememberPlace?.() ?? null;
     const seq = messages.all[findCurrentMessage(messages.all, reading.getActiveSeq())]?.seq;
     if (!returnToPlace && seq === undefined) return;

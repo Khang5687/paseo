@@ -102,6 +102,7 @@ import { getInitialEndPinMode } from "./native-end-pin";
 import { type StreamSegmentRenderers, type StreamViewportHandle } from "./strategy";
 import { renderStreamRow, type RenderStreamItem } from "./stream-row";
 import { type NearBottom, useIsNearBottom, useNearBottom } from "./near-bottom";
+import { createScrollMoves } from "./scroll-moves";
 import { useNewMessageCount } from "./new-messages";
 import { ChatOutline } from "@/agent-stream/chat-outline/outline";
 import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
@@ -855,6 +856,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     }, [baseRenderModel.segments.liveHead, mountedHistoryMessageIds]);
     const outlineRail = useChatOutlineRail();
     const outlineInset = outlineRail.inset;
+    const [scrollMoves] = useState(createScrollMoves);
     const chatOutline = useChatOutline({
       agentId,
       serverId: resolvedServerId,
@@ -1607,6 +1609,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                       onNearBottomChange: nearBottom.set,
                       onFollowingEndChange: turnCollapse.followingEnd.set,
                       onReadingPositionChange: handleReadingPositionChange,
+                      onScrollOffset: scrollMoves.report,
                       onNearHistoryStart: loadOlder,
                       isLoadingOlderHistory: isLoadingOlder,
                       hasOlderHistory: hasOlder,
@@ -1637,6 +1640,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 hasOlder={remoteHasOlder}
                 hasNewer={isTimelineDetached}
                 reading={chatOutline.readingRow}
+                moves={scrollMoves}
                 nearBottom={nearBottom}
                 viewportRef={viewportRef}
                 bottomOffset={scrollToBottomOffset}

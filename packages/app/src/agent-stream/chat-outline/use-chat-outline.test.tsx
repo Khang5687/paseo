@@ -4,8 +4,10 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useNearBottom } from "../near-bottom";
+import { createScrollMoves } from "../scroll-moves";
 import type { StreamViewportHandle } from "../strategy";
 import { createActivePromptPublisher } from "./model";
+import { useAwake } from "./use-awake";
 import { useChatOutline } from "./use-chat-outline";
 import { useOwnMessages, type OwnMessagesInput } from "./use-own-messages";
 import { useWayBack } from "./use-way-back";
@@ -66,6 +68,65 @@ describe("useOwnMessages", () => {
     await act(async () => rerender(input("no")));
     await act(async () => rerender(input("now")));
     expect(asked()).toBe(3);
+  });
+});
+
+describe("useAwake", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    return () => vi.useRealTimers();
+  });
+
+  function openChat() {
+    const moves = createScrollMoves();
+    const { result } = renderHook(() => {
+      const nearBottom = useNearBottom("agent-1");
+      return { ...useAwake({ enabled: true, moves, nearBottom }), nearBottom };
+    });
+    let offset = 10_000;
+    moves.report(offset);
+    const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
+    const scroll = (by: number) =>
+      act(() => {
+        offset += by;
+        moves.report(offset);
+      });
+    const atEnd = (isAtEnd: boolean) => act(() => result.current.nearBottom.set(isAtEnd));
+    return { result, pass, scroll, atEnd };
+  }
+
+  it("shows while the chat moves, also inside one long reply, and leaves after a rest", () => {
+    const { result, pass, scroll, atEnd } = openChat();
+    atEnd(false);
+    pass(2_000);
+    scroll(-10);
+    expect(result.current.phase).toBe("asleep");
+    for (let step = 0; step < 10; step += 1) {
+      scroll(-60);
+      expect(result.current.phase).toBe("awake");
+      pass(1_000);
+    }
+    pass(1_600);
+    expect(result.current.phase).not.toBe("awake");
+    pass(1_000);
+    expect(result.current.phase).toBe("asleep");
+    scroll(-60);
+    expect(result.current.phase).toBe("awake");
+  });
+
+  it("sleeps while a chat opens and at its end", () => {
+    const { result, pass, scroll, atEnd } = openChat();
+    atEnd(false);
+    scroll(-900);
+    expect(result.current.phase).toBe("asleep");
+    pass(2_000);
+    scroll(-900);
+    expect(result.current.phase).toBe("awake");
+    atEnd(true);
+    pass(1_000);
+    scroll(60);
+    pass(1_000);
+    expect(result.current.phase).toBe("asleep");
   });
 });
 

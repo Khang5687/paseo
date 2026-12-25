@@ -118,6 +118,8 @@ export interface StreamRenderInput {
   // The history row under the top of the viewport, for surfaces that mark or keep where the reader
   // is in the transcript.
   onReadingPositionChange?: (rowId: string | null) => void;
+  /** Where the list is, on every scroll event once it is placed. */
+  onScrollOffset?: (offsetY: number) => void;
   onNearHistoryStart: () => Promise<boolean>;
   isLoadingOlderHistory: boolean;
   hasOlderHistory: boolean;

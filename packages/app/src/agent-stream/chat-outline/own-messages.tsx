@@ -17,6 +17,7 @@ import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import type { StreamItem } from "@/types/stream";
 import { openChatFind } from "../chat-find/request";
 import { useIsNearBottom, type NearBottom } from "../near-bottom";
+import type { ScrollMoves } from "../scroll-moves";
 import type { StreamViewportHandle } from "../strategy";
 import { useStreamTopOverlayInset } from "../top-overlay";
 import { CHAT_OUTLINE_GUTTER_INSET, CHAT_OUTLINE_MIN_PANEL_WIDTH } from "./geometry";
@@ -48,6 +49,7 @@ export interface OwnMessagesProps {
   hasBothEnds: boolean;
   /** Which row the reader is at, as its place in the chat's history. */
   reading: ActivePromptSource;
+  moves: ScrollMoves;
   nearBottom: NearBottom;
   viewportRef: RefObject<StreamViewportHandle | null>;
   /** The desktop's lines are on screen, so only the list is needed here. */
@@ -115,6 +117,7 @@ function SupportedOwnMessages({
   getHead,
   hasBothEnds,
   reading,
+  moves,
   nearBottom,
   viewportRef,
   hasRail,
@@ -130,7 +133,7 @@ function SupportedOwnMessages({
   const [isListOpen, setIsListOpen] = useState(false);
   // The rows stay while the sheet slides away.
   const [isListMounted, setIsListMounted] = useState(false);
-  const { phase, hold } = useAwake({ enabled: isActive && track !== null, reading, nearBottom });
+  const { phase, hold } = useAwake({ enabled: isActive && track !== null, moves, nearBottom });
 
   let wanted: "no" | "quiet" | "now" = "no";
   if (isListMounted || phase !== "asleep") wanted = "now";
