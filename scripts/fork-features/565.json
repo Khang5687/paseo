@@ -1,0 +1,28 @@
+{
+  "pr": 565,
+  "title": "test(app): add property tests for 23 shipped fixes on the app's screens",
+  "tests": [
+    "packages/app/src/background-work/presentation.test.ts",
+    "packages/app/src/background-work/track.browser.test.tsx",
+    "packages/app/src/code-run/command.test.ts",
+    "packages/app/src/components/markdown/file-mentions.test.ts",
+    "packages/app/src/components/model-browser.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-chip-row-gesture.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-rail.browser.test.tsx",
+    "packages/app/src/components/ui/hover-card.browser.test.tsx",
+    "packages/app/src/components/voice-black-screen.browser.test.tsx",
+    "packages/app/src/fork-updates/model.test.ts",
+    "packages/app/src/hooks/sidebar-workspaces-view-model.test.ts",
+    "packages/app/src/i18n/resources.test.ts",
+    "packages/app/src/lib/overlay-root.browser.test.tsx",
+    "packages/app/src/native-gesture-worklets.test.ts",
+    "packages/app/src/navigation/themed-stack.browser.test.tsx",
+    "packages/app/src/provider-settings/internal/provider-models.browser.test.tsx",
+    "packages/app/src/screens/settings/appearance/background/picked-image.test.ts",
+    "packages/app/src/skins/contrast.test.ts",
+    "packages/app/src/terminal-drawer/model.test.ts",
+    "packages/app/src/timeline/viewed-timeline-sync.test.ts",
+    "packages/app/src/utils/terminal-renderer-readiness.test.ts",
+    "packages/server/src/server/agent/background-work/index.test.ts"
+  ]
+}
