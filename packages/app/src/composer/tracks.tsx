@@ -201,6 +201,11 @@ export interface ComposerTrackPillProps {
   panelStatus?: string | null;
   /** The text is what he has to read, so the pill gets more of the line. */
   roomy?: boolean;
+  /**
+   * The body scrolls by itself: a `ComposerTrackScroll`, and after it what has to stay on the
+   * screen however long the list is, such as Send.
+   */
+  ownScroll?: boolean;
 }
 
 /**
@@ -260,6 +265,7 @@ export function ComposerTrackPill({
   pages,
   panelStatus,
   roomy = false,
+  ownScroll = false,
 }: ComposerTrackPillProps): ReactElement {
   return (
     <MenuRoot compactMode="sheet">
@@ -278,7 +284,7 @@ export function ComposerTrackPill({
         minWidth={PANEL_MIN_WIDTH}
         maxWidth={PANEL_MAX_WIDTH}
         maxHeight={PANEL_MAX_HEIGHT}
-        scrollable
+        scrollable={!ownScroll}
         testID={`${testID}-panel`}
       >
         <ComposerTrackPanelTitle

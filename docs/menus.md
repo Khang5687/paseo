@@ -114,6 +114,25 @@ The sheet keeps `keyboardBehavior="interactive"`. `extend` grows a sheet to its 
 point, and with `enableDynamicSizing` that point is the content's own height — a short page does
 not grow, and the keyboard comes up over the field you are typing into.
 
+The popover treats the settled keyboard (`useSettledKeyboardHeight`) as the end of the window: it
+gets shorter, and it moves up with its anchor. An iPad opens popovers, so the keyboard is over them
+there too.
+
+## A button that has to stay on the screen
+
+A `scrollable` surface scrolls everything in it, so a button after a long list scrolls away, or is
+cut in half where the surface ends. Set `scrollable={false}` with a `maxHeight`, and give the list
+its own `ScrollView` from `@/components/ui/scroll-view`: what stands beside it stays put, in the
+popover and in the sheet, over the keyboard too. A track pill does this with `ownScroll` and
+`ComposerTrackScroll` (`packages/app/src/composer/track-scroll.tsx`), which also keeps the field
+you type in on the screen.
+
+On a phone each `flex: 1` box between the surface and that `ScrollView` also needs `flexShrink: 1`.
+Yoga sizes such a box by its content while the sheet has no height yet, keeps that size when the
+sheet gets one, and does not shrink it unless told to, so what stands under the list ends below the
+screen. A browser shrinks it by itself. `packages/app/src/test/phone-sheet.tsx`, the sheet the
+browser tests draw, sizes its boxes the way a phone does.
+
 ## A page that fills the sheet
 
 A page can carry its own content instead of rows: `{ id, fill: true, content }`. Only the sheet

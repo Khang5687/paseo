@@ -59,6 +59,58 @@ async function openQuestions(page: Page) {
   await expect(page.getByTestId("open-question-Q100")).toBeVisible();
 }
 
+const MANY = 8;
+const MANY_QUESTIONS_REPLY = Array.from({ length: MANY }, (_, index) =>
+  [
+    `❓ **Q${200 + index}** - **Part ${index + 1}**: ${"which way do we go here, and why? ".repeat(index + 1)}`,
+    "",
+    "➡️ the first way, because it is the smaller change",
+  ].join("\n"),
+).join("\n\n---\n\n");
+
+// Short windows stand in for what the keyboard leaves, which a test browser does not have.
+for (const { width, height, touch } of [
+  { width: 390, height: 844, touch: true },
+  { width: 390, height: 500, touch: true },
+  { width: 820, height: 1180, touch: true },
+  { width: 1440, height: 900, touch: false },
+]) {
+  test.describe(`the row with Send at ${width}x${height}`, () => {
+    test.use({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
+
+    test("stays whole on the screen however far he scrolls the questions", async ({ page }) => {
+      const workspace = await seedMockAgentWorkspace({
+        repoPrefix: "open-questions-row-",
+        title: "Questions row",
+        initialPrompt: "Plan it all.",
+        featureValues: { mockAssistantResponses: [MANY_QUESTIONS_REPLY] },
+      });
+      try {
+        await workspace.client.waitForFinish(workspace.agentId, 30_000);
+        await openAgentRoute(page, workspace);
+        const pill = page.getByTestId("open-questions-pill");
+        await expect(pill).toContainText(`${MANY} open questions`, { timeout: 30_000 });
+        await pill.click();
+        const send = page.getByTestId("open-questions-send");
+        const summary = page.getByTestId("open-questions-summary");
+        await expect(send).toBeInViewport({ ratio: 1 });
+        await expect(summary).toBeInViewport({ ratio: 1 });
+
+        // The last card scrolls all the way out from under the row.
+        const last = page.getByTestId(`open-question-Q${199 + MANY}-pick`);
+        await last.scrollIntoViewIfNeeded();
+        await last.click();
+        await expect(summary).toHaveText(`1 of ${MANY} answered · ${MANY - 1} stay open`);
+        await expect(send).toBeInViewport({ ratio: 1 });
+        await send.click({ trial: true });
+        await page.screenshot({ path: test.info().outputPath("send-row.png") });
+      } finally {
+        await workspace.cleanup();
+      }
+    });
+  });
+}
+
 test.describe("phone width", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

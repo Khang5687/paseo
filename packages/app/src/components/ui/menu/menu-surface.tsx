@@ -52,6 +52,8 @@ import {
 } from "@/components/adaptive-modal-sheet";
 import { SPACING, type Theme } from "@/styles/theme";
 import { RetainedPanelActiveContext } from "@/components/retained-panel";
+import { isWeb } from "@/constants/platform";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useMenuContext, MenuContextProvider } from "./menu-context";
 import { MenuPage } from "./menu-item";
 import { currentPageId, isSubPageOpen } from "./menu-navigation";
@@ -688,7 +690,8 @@ function MenuSheetCanvasBody({
     );
   }, [commitContentHeight, maxHeight, safeAreaInsets.bottom]);
 
-  const tryCommitScroll = useCallback(() => {
+  const commitScroll = useStableEvent(() => {
+    if (scrollCountRef.current === 0) return;
     const {
       frameHeight,
       bodyHeight,
@@ -729,7 +732,30 @@ function MenuSheetCanvasBody({
     metricsRef.current.intrinsicScrollHeight = resolved.intrinsicScrollHeight;
     setIntrinsicScrollMode(resolved.intrinsicScrollHeight);
     commitContentHeight(resolved.height);
-  }, [commitContentHeight, tryCommitStatic]);
+  });
+
+  // React Native Web measures each part of one layout in a timeout of its own, against the page as
+  // it is by then. A height committed after the first part would resize the sheet before the next
+  // one is measured, and the mix of two layouts would never settle. So wait for all of them.
+  const commitTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const tryCommitScroll = useCallback(() => {
+    if (!isWeb) {
+      commitScroll();
+      return;
+    }
+    if (commitTimerRef.current !== null) return;
+    commitTimerRef.current = setTimeout(() => {
+      commitTimerRef.current = null;
+      commitScroll();
+    }, 0);
+  }, [commitScroll]);
+  useEffect(
+    () => () => {
+      if (commitTimerRef.current !== null) clearTimeout(commitTimerRef.current);
+      commitTimerRef.current = null;
+    },
+    [],
+  );
 
   const measureEpochRef = useRef(0);
   const bodyRef = useRef<View | null>(null);
@@ -1036,12 +1062,17 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
     overflow: "hidden",
   },
+  // On a phone a box in a column keeps the height its content had before the sheet had one, and
+  // `flex: 1` there does not say it may shrink. So each box between the sheet and what scrolls
+  // says so; without it the foot of the page is under the end of the screen.
   rawSheetFrameFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyClipped: {

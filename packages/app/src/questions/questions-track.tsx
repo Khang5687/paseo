@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { isTransientSendError } from "@/composer/outbox/model";
+import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
@@ -67,6 +68,7 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
       accessibilityLabel={
         open.length > 0 ? openText : t("questions.heldPill", { count: held.length })
       }
+      ownScroll
     >
       {open.length > 0 ? (
         <OpenQuestionsPanel
@@ -78,9 +80,9 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
           <HeldQuestionsList questions={held} />
         </OpenQuestionsPanel>
       ) : (
-        <View style={styles.panel} testID="open-questions-panel">
+        <ComposerTrackScroll contentStyle={styles.panel} testID="open-questions-panel">
           <HeldQuestionsList questions={held} />
-        </View>
+        </ComposerTrackScroll>
       )}
     </ComposerTrackPill>
   );
@@ -124,7 +126,7 @@ function OpenQuestionsPanel({
   agentId: string;
   questions: readonly AgentOpenQuestion[];
   answers: ReadonlyMap<string, AgentQuestionAnswer>;
-  /** Shown under the cards, above Send: the held questions. */
+  /** Shown under the cards, and scrolls with them: the held questions. */
   children?: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
@@ -161,17 +163,19 @@ function OpenQuestionsPanel({
   );
 
   return (
-    <View style={styles.panel} testID="open-questions-panel">
-      {questions.map((question) => (
-        <QuestionCard
-          key={question.id}
-          serverId={serverId}
-          agentId={agentId}
-          question={question}
-          answer={answers.get(question.id)}
-        />
-      ))}
-      {children}
+    <>
+      <ComposerTrackScroll contentStyle={styles.panel} testID="open-questions-panel">
+        {questions.map((question) => (
+          <QuestionCard
+            key={question.id}
+            serverId={serverId}
+            agentId={agentId}
+            question={question}
+            answer={answers.get(question.id)}
+          />
+        ))}
+        {children}
+      </ComposerTrackScroll>
       <AnswersFooter
         summary={t("questions.summary", {
           answered: answeredCount,
@@ -187,7 +191,7 @@ function OpenQuestionsPanel({
         style={styles.footer}
         ids="open-questions"
       />
-    </View>
+    </>
   );
 }
 
@@ -198,7 +202,11 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[2],
   },
   footer: {
-    paddingTop: theme.spacing[1],
+    flexShrink: 0,
+    paddingHorizontal: theme.spacing[2],
+    paddingVertical: theme.spacing[2],
+    borderTopWidth: 1,
+    borderTopColor: theme.colors.border,
   },
   heldList: {
     gap: theme.spacing[1],
