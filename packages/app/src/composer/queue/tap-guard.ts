@@ -15,7 +15,10 @@ export class QueueTapGuard {
 
   rowsShown(rowIds: readonly string[]): void {
     const shown = new Set(rowIds);
-    if (this.rowIds.some((id) => !shown.has(id))) this.leftAt = this.now();
+    const hasLeft = this.rowIds.some((id) => !shown.has(id));
+    // With the last row gone nothing slides, so a message queued right after it is his own.
+    if (rowIds.length === 0) this.leftAt = Number.NEGATIVE_INFINITY;
+    else if (hasLeft) this.leftAt = this.now();
     this.rowIds = rowIds;
   }
 

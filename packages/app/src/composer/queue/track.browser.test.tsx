@@ -189,6 +189,17 @@ test("rule: tapping a queue button more than once in a hurry takes back one mess
   );
 });
 
+test("a message queued right after the last one left is a tap away", async () => {
+  await page.viewport(390, 844);
+  fakeClock();
+  await showQueue(1);
+  await act(async () => buttons("Edit queued message")[0]!.click());
+  expect(buttons("Edit queued message")).toHaveLength(0);
+  await act(async () => host.hold([message(1)]));
+  await act(async () => buttons("Cancel queued message")[0]!.click());
+  expect(host.taken).toEqual(["message-0", "message-1"]);
+});
+
 test("rule: with the keyboard up a long queue is one line until he opens it", async () => {
   // The room a phone's keyboard leaves of 844 px.
   await page.viewport(390, 500);

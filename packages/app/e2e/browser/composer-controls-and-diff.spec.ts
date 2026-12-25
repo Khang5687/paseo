@@ -976,6 +976,8 @@ test.describe("Composer queue", () => {
         });
 
         await test.step("Send now on one client updates the other", async () => {
+          // The rows ignore a press while they slide into the place of one that left.
+          await page.waitForTimeout(700);
           await sendQueuedMessageNow(page, urgent);
           await expectDeliveredOnce(second.page, urgent);
           await expect(
