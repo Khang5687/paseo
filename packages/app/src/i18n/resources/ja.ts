@@ -537,6 +537,9 @@ export const ja: TranslationResources = {
       callout: "このエージェントはアーカイブされています",
       unarchive: "アーカイブ解除",
       unarchiving: "アーカイブ解除中...",
+      folderGone: "フォルダーがなくなったため、読むことしかできません。",
+      noMessages: "このチャットには保存されたメッセージがありません。",
+      otherChats: "ここの他のチャット",
     },
   },
   terminalDrawer: {

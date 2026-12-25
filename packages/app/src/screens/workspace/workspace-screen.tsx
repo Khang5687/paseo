@@ -55,13 +55,16 @@ function WorkspaceScreenContent({ slotKey, isFocused }: { slotKey: string; isFoc
   const { serverId, workspaceId, key: workspaceKey } = useWorkspaceRef();
   const screen = useWorkspaceScreenState(isFocused);
   const { gate, focusedPane, layoutTabs, headerFields } = screen;
+  // An archived workspace takes no action until it is unarchived, not even from a key.
+  const isArchived = gate.cover?.kind === "archived" || gate.cover?.kind === "recoveryUnavailable";
+  const takesActions = isFocused && !isArchived;
   const markdownPaths = useWorkspaceMarkdownPathOpener({
     isFocused,
     activeTabId: focusedPane.activeTabId,
   });
   // A single pane has no pane component to own the new-tab keys.
   useWorkspaceNewTabKeyboardAction({
-    ownsKeyboardShortcuts: isFocused && screen.layoutMode === "single-pane",
+    ownsKeyboardShortcuts: takesActions && screen.layoutMode === "single-pane",
     paneId: focusedPane.pane?.id,
   });
   return (
@@ -69,7 +72,7 @@ function WorkspaceScreenContent({ slotKey, isFocused }: { slotKey: string; isFoc
       {/* First, so whatever opened over the workspace gets Android's Back before it. */}
       <BackToBoardPress serverId={serverId} workspaceId={workspaceId} isFocused={isFocused} />
       <WorkspaceActions
-        enabled={isFocused}
+        enabled={takesActions}
         focusedPane={focusedPane}
         isGitCheckout={headerFields.isGitCheckout}
         showWorkspaceSetup={screen.showWorkspaceSetup}

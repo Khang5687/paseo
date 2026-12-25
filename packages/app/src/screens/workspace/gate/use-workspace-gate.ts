@@ -1,5 +1,6 @@
 import { useRouter, type Href } from "expo-router";
 import { useCallback, useMemo } from "react";
+import { chooseArchivedChat, type ArchivedChatChoice } from "@/archived-chat/which-chat";
 import { useArchivedWorkspace, type ArchivedWorkspaceLookup } from "@/archived-workspaces";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
 import { useFirstScreenAwaitsHost } from "@/native-splash";
@@ -70,6 +71,8 @@ export interface WorkspaceGateState extends WorkspaceGateCover {
   paneFocusSuspended: boolean;
   /** Agents whose timelines are on screen. The post-unarchive reveal waits for them. */
   visibleAgentIds: readonly string[];
+  /** The archived chat to read in place of the covered workspace. */
+  archivedChat: ArchivedChatChoice;
   actions: WorkspaceRouteStateActions;
 }
 
@@ -240,11 +243,13 @@ export function useWorkspaceGate(
     router.replace(buildHostRootRoute(serverId) as Href);
   }, [serverId, router]);
 
+  const cover = coverWorkspace({
+    routeState: handoff.displayedRouteState,
+    isHoldingHandoff: handoff.isHoldingHandoff,
+  });
   return {
-    ...coverWorkspace({
-      routeState: handoff.displayedRouteState,
-      isHoldingHandoff: handoff.isHoldingHandoff,
-    }),
+    ...cover,
+    archivedChat: chooseArchivedChat({ cover: cover.cover, pendingOpenTarget, archive }),
     isPaneRouteFocused: handoff.isPaneRouteFocused,
     paneFocusSuspended: handoff.effectivePaneFocusSuspended,
     visibleAgentIds,

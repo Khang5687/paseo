@@ -544,6 +544,9 @@ export const ru: TranslationResources = {
       callout: "Этот агент находится в архиве",
       unarchive: "Разархивировать",
       unarchiving: "Разархивация...",
+      folderGone: "Папки больше нет, поэтому чат можно только читать.",
+      noMessages: "В этом чате нет сохранённых сообщений.",
+      otherChats: "Другие чаты здесь",
     },
   },
   terminalDrawer: {

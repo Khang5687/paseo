@@ -110,6 +110,7 @@ import type { PaneHost } from "@/panels/panel-manifest";
 import { useAgentFactsLine } from "@/panels/agent-facts-line";
 import { PaneSubtitle } from "@/panels/pane-subtitle";
 import { definePanel } from "@/panels/panel-registry";
+import { withoutRequestDetails } from "@/utils/error-messages";
 import { RenderProfile } from "@/utils/render-profiler";
 import { buildDraftPanelDescriptor } from "@/panels/draft-panel-descriptor";
 import { HostRefusalAlert } from "@/hosts/host-refusal-alert";
@@ -324,7 +325,7 @@ function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: ()
     <View style={styles.container} testID="agent-load-error">
       <View style={styles.errorContainer}>
         <Text style={styles.errorText}>{t("agentPanel.states.failedToLoad")}</Text>
-        <Text style={styles.statusText}>{message}</Text>
+        <Text style={styles.statusText}>{withoutRequestDetails(message)}</Text>
         <View style={styles.errorAction}>
           <Button variant="secondary" onPress={onRetry} testID="agent-load-error-retry">
             {t("common.actions.retry")}
@@ -332,6 +333,27 @@ function AgentLoadErrorView({ message, onRetry }: { message: string; onRetry: ()
         </View>
       </View>
     </View>
+  );
+}
+
+/** A chat still loading, or that the host cannot give. An archived one keeps its line, and its way back. */
+function NotReadyConversation({
+  serverId,
+  surface,
+  children,
+}: {
+  serverId: string;
+  surface: ConversationSurface;
+  children: ReactNode;
+}) {
+  const archivedNotice = surfaceArchivedNotice(surface);
+  if (archivedNotice === null) return children;
+  return (
+    <ChatSurface serverId={serverId} disabled fullscreen={false}>
+      {children}
+      {archivedNotice}
+      {null}
+    </ChatSurface>
   );
 }
 
@@ -424,6 +446,11 @@ export type ConversationSurface =
        * conversation is the timeline alone: no permission cards, and nothing in place of a composer.
        */
       timelineOnly: boolean;
+      /**
+       * Set while the chat is archived with its workspace and is only being read: it stands where the
+       * composer would, and nothing in the chat acts on the agent.
+       */
+      archivedNotice: ReactNode;
     };
 
 export interface EmbeddedComposer {
@@ -457,9 +484,15 @@ function surfaceIsTimelineOnly(surface: ConversationSurface): boolean {
   return surface.kind === "embed" && surface.timelineOnly;
 }
 
+function surfaceArchivedNotice(surface: ConversationSurface): ReactNode {
+  return surface.kind === "embed" ? surface.archivedNotice : null;
+}
+
+/** Whether the surface has a composer, or the archived line in its place. */
 function surfaceShowsComposer(surface: ConversationSurface): boolean {
   // The workspace sheet is for looking; Open as tab brings the agent back with its composer.
-  return surface.kind === "pane" ? surface.host !== "sheet" : surface.composer !== null;
+  if (surface.kind === "pane") return surface.host !== "sheet";
+  return surface.composer !== null || surface.archivedNotice !== null;
 }
 
 /**
@@ -707,6 +740,12 @@ function AgentPanelBody({
     lookupAttemptTokenRef.current += 1;
   }, [agentId, serverId]);
 
+  // A failed lookup waits for Retry, or for the host to come back.
+  useEffect(() => {
+    if (!isConnected) return;
+    setLookupState((current) => (current.tag === "error" ? IDLE_AGENT_LOOKUP : current));
+  }, [isConnected, setLookupState]);
+
   useEffect(() => {
     if (!agentId) {
       return;
@@ -720,7 +759,7 @@ function AgentPanelBody({
     if (!client || !isConnected || !hasSession) {
       return;
     }
-    if (lookupState.tag === "loading" || lookupState.tag === "not_found") {
+    if (lookupState.tag !== "idle") {
       return;
     }
 
@@ -768,11 +807,19 @@ function AgentPanelBody({
   ]);
 
   if (lookupState.tag === "not_found") {
-    return <AgentNotFoundView />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentNotFoundView />
+      </NotReadyConversation>
+    );
   }
 
   if (lookupState.tag === "error") {
-    return <AgentLoadErrorView message={lookupState.message} onRetry={retryAgentLookup} />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentLoadErrorView message={lookupState.message} onRetry={retryAgentLookup} />
+      </NotReadyConversation>
+    );
   }
 
   const agent: AgentScreenAgent | null =
@@ -797,7 +844,11 @@ function AgentPanelBody({
       : null;
 
   if (target.kind === "agent" && !agent) {
-    return <AgentLoadingView serverId={serverId} agentId={target.agentId} />;
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        <AgentLoadingView serverId={serverId} agentId={target.agentId} />
+      </NotReadyConversation>
+    );
   }
 
   return (
@@ -1223,7 +1274,13 @@ function ChatAgentContent({
     effectiveAgent,
     onRetryLoad: retryAgentLoad,
   });
-  if (nonReadyView) return nonReadyView;
+  if (nonReadyView) {
+    return (
+      <NotReadyConversation serverId={serverId} surface={surface}>
+        {nonReadyView}
+      </NotReadyConversation>
+    );
+  }
   const showHistorySyncOverlay = shouldCoverHistorySync(viewState, hasImmediatelyRevealableHistory);
 
   return (
@@ -1376,6 +1433,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const { t } = useTranslation();
   const showsComposer = draft !== null || surfaceShowsComposer(surface);
   const timelineOnly = surfaceIsTimelineOnly(surface);
+  const archivedNotice = surfaceArchivedNotice(surface);
+  const isReadingArchived = archivedNotice !== null;
   // The dock lays out fullscreen for the same session the composer edits in.
   const composerEditingSession = useComposerEditingSession("chat");
   const isComposerFullscreen = useComposerFullscreen(composerEditingSession);
@@ -1383,7 +1442,8 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     workspace,
     agentId,
   });
-  const hasActiveComposer = !agentState.archivedAt && !isArchivingCurrentAgent;
+  const hasActiveComposer =
+    !agentState.archivedAt && !isArchivingCurrentAgent && !isReadingArchived;
   const showsTrack = surfaceShowsTrack(surface, hasActiveComposer);
   const focusRestoredComposer = useStableEvent(() => {
     if (isPaneFocused && showsComposer && hasActiveComposer) {
@@ -1529,6 +1589,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   ) : (
     parentCallout
   );
+  const conversationComposerSection = isReadingArchived ? archivedNotice : agentComposerSection;
   const composerSection = draft ? (
     <DraftComposerSection
       // A draft's form and composer belong to that draft alone.
@@ -1539,7 +1600,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       editingSession={composerEditingSession}
     />
   ) : (
-    agentComposerSection
+    conversationComposerSection
   );
   const historyPresentation = useHistoryPresentation({
     serverId,
@@ -1587,7 +1648,9 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
             revealInitialHistory={historyPresentation.revealInitialHistory}
             suppressInitialHide={historyPresentation.suppressInitialHide}
             reservesTrack={showsTrack && !tracksInStatusLine}
-            hidesPermissionCards={timelineOnly}
+            hidesPermissionCards={timelineOnly || isReadingArchived}
+            readOnly={isReadingArchived}
+            isArchived={isReadingArchived || agentState.archivedAt !== null}
             onInitialHistoryVisibilityChange={historyPresentation.onInitialHistoryVisibilityChange}
             toast={toastApi}
             onOpenWorkspaceFile={onOpenWorkspaceFile}
@@ -1634,7 +1697,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   const dock = (
     <ChatSurface
       serverId={serverId}
-      disabled={isArchivingCurrentAgent}
+      disabled={isArchivingCurrentAgent || isReadingArchived}
       fullscreen={isComposerFullscreen}
     >
       {dockContent}
@@ -1873,7 +1936,7 @@ function ChatHistoryStatus({
       <View style={styles.historySyncOverlay}>
         <TimelineSyncErrorCallout
           title={t("agentPanel.states.failedToLoad")}
-          detail={historyReplacement.message}
+          detail={historyReplacement.message && withoutRequestDetails(historyReplacement.message)}
           isRetrying={historyReplacement.isRetrying}
           onRetry={onRetry}
         />
@@ -2008,6 +2071,8 @@ const AgentStreamSection = memo(function AgentStreamSection({
   suppressInitialHide,
   reservesTrack,
   hidesPermissionCards,
+  readOnly,
+  isArchived,
   onInitialHistoryVisibilityChange,
   toast,
   onOpenWorkspaceFile,
@@ -2027,11 +2092,14 @@ const AgentStreamSection = memo(function AgentStreamSection({
   /** Whether the composer's track bar sits over the bottom of the stream. */
   reservesTrack: boolean;
   hidesPermissionCards: boolean;
+  readOnly: boolean;
+  isArchived: boolean;
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   toast: ReturnType<typeof useToastHost>["api"];
   onOpenWorkspaceFile?: (request: WorkspaceFileOpenRequest) => void;
   onOpenWorkspaceDirectory?: (directoryPath: string) => void;
 }) {
+  const { t } = useTranslation();
   const isCompactFormFactor = useIsCompactFormFactor();
   // The track bar's space is reserved whenever the bar is mounted, pills or not: pills come and go
   // every turn, and the transcript must not jump with them.
@@ -2120,6 +2188,8 @@ const AgentStreamSection = memo(function AgentStreamSection({
       streamItems={streamItems}
       pendingPermissions={pendingPermissions}
       hidesPermissionCards={hidesPermissionCards}
+      readOnly={readOnly}
+      emptyText={isArchived ? t("agentPanel.archived.noMessages") : undefined}
       routeBottomAnchorRequest={routeBottomAnchorRequest}
       isAuthoritativeHistoryReady={hasAppliedAuthoritativeHistory}
       isInitialHistoryLoading={isInitialHistoryLoading}

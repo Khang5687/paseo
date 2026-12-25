@@ -109,7 +109,7 @@ export interface SeedDaemonClient {
   listArchivedWorkspaces(options: {
     limit: number;
     includeBackground?: boolean;
-  }): Promise<{ workspaces: { projectId: string }[] }>;
+  }): Promise<{ workspaces: { projectId: string; workspaceId: string }[] }>;
   /**
    * Force the daemon to recompute its git snapshot and diff for a checkout,
    * mirroring the UI's manual refresh. Tests use this to make an out-of-band

@@ -93,9 +93,10 @@ function VisitRows(): ReactElement {
   );
 }
 
-function BackButton(): ReactElement {
+function BackButton({ onBack }: { onBack: (() => void) | null }): ReactElement {
   const { t } = useTranslation();
-  const disabled = !useCanGo(backIndex);
+  const canGo = useCanGo(backIndex);
+  const disabled = !canGo && onBack === null;
   const { finePointer } = usePointerCapabilities();
   const [listOpen, setListOpen] = useState(false);
   const style = useIconButtonChromeStyle({ size: "large", disabled });
@@ -117,7 +118,7 @@ function BackButton(): ReactElement {
             onContextMenu={swallowTouchRelease}
             // A mouse opens the list with a right click; a held click stays a click.
             onLongPress={finePointer ? undefined : openListFromLongPress}
-            onPress={goBack}
+            onPress={onBack ?? goBack}
             style={style}
             testID="visit-history-back"
           >
@@ -162,13 +163,20 @@ function ForwardButton(): ReactElement {
   );
 }
 
-/** Back and Forward through the chats, project pages and Board you opened. Wide headers only. */
-export function VisitHistoryButtons(): ReactElement | null {
+/**
+ * Back and Forward through the chats, project pages and Board you opened. Wide headers only.
+ * `onBack` takes the next press of Back; holding it still lists the places.
+ */
+export function VisitHistoryButtons({
+  onBack = null,
+}: {
+  onBack?: (() => void) | null;
+}): ReactElement | null {
   const isCompact = useIsCompactFormFactor();
   if (isCompact) return null;
   return (
     <View style={styles.row}>
-      <BackButton />
+      <BackButton onBack={onBack} />
       <ForwardButton />
     </View>
   );

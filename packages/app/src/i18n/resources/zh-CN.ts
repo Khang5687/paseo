@@ -528,6 +528,9 @@ export const zhCN: TranslationResources = {
       callout: "此智能体已归档",
       unarchive: "取消归档",
       unarchiving: "正在取消归档...",
+      folderGone: "它的文件夹已不存在，因此只能阅读。",
+      noMessages: "此聊天没有已保存的消息。",
+      otherChats: "这里的其他聊天",
     },
   },
   terminalDrawer: {

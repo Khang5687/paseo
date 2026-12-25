@@ -530,6 +530,9 @@ export const vi: TranslationResources = {
       callout: "Agent này đã được lưu trữ",
       unarchive: "Bỏ lưu trữ",
       unarchiving: "Đang bỏ lưu trữ...",
+      folderGone: "Thư mục của nó không còn nữa nên bạn chỉ có thể đọc.",
+      noMessages: "Cuộc trò chuyện này không có tin nhắn nào được lưu.",
+      otherChats: "Các cuộc trò chuyện khác ở đây",
     },
   },
   terminalDrawer: {

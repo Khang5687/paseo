@@ -27,7 +27,7 @@ export type WorkspaceRouteState =
       hostName: string;
       recovery: Extract<WorkspaceRecoveryModel, { kind: "recoverable" }>;
     }
-  | { kind: "recoveryUnavailable"; hostName: string; message: string }
+  | { kind: "recoveryUnavailable"; hostName: string; reason: string; message: string }
   | { kind: "recoveryInspectionFailed"; hostName: string; error: string };
 
 /**
@@ -120,12 +120,14 @@ export function resolveWorkspaceRouteState(input: {
       return {
         kind: "recoveryUnavailable",
         hostName: input.hostName,
+        reason: input.recovery.recovery.reason,
         message: input.recovery.recovery.message,
       };
     case "unsupportedAction":
       return {
         kind: "recoveryUnavailable",
         hostName: input.hostName,
+        reason: "unsupported_action",
         message: "Update Paseo to unarchive this workspace.",
       };
     case "inspectionFailed":

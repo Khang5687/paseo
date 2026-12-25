@@ -648,6 +648,7 @@ const UNAVAILABLE_SURFACE: ConversationSurface = {
   isActive: true,
   readsAgent: true,
   timelineOnly: false,
+  archivedNotice: null,
   claimFocus: () => {},
 };
 

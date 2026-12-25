@@ -531,6 +531,9 @@ export const ko: TranslationResources = {
       callout: "이 에이전트는 보관되었습니다",
       unarchive: "보관 해제",
       unarchiving: "보관 해제 중...",
+      folderGone: "폴더가 없어져 읽기만 할 수 있습니다.",
+      noMessages: "이 채팅에는 저장된 메시지가 없습니다.",
+      otherChats: "여기의 다른 채팅",
     },
   },
   terminalDrawer: {

@@ -535,6 +535,9 @@ export const ptBR: TranslationResources = {
       callout: "Este agente está arquivado",
       unarchive: "Desarquivar",
       unarchiving: "Desarquivando...",
+      folderGone: "A pasta dele não existe mais, então você só pode ler.",
+      noMessages: "Este chat não tem mensagens salvas.",
+      otherChats: "Outros chats aqui",
     },
   },
   terminalDrawer: {

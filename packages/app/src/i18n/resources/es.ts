@@ -537,6 +537,9 @@ export const es: TranslationResources = {
       callout: "Este agente está archivado.",
       unarchive: "Desarchivar",
       unarchiving: "Desarchivando...",
+      folderGone: "Su carpeta ya no existe, así que solo puedes leerlo.",
+      noMessages: "Este chat no tiene mensajes guardados.",
+      otherChats: "Otros chats aquí",
     },
   },
   terminalDrawer: {

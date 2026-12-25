@@ -548,6 +548,9 @@ export const ar: TranslationResources = {
       callout: "تمت أرشفة هذا الوكيل",
       unarchive: "إلغاء الأرشفة",
       unarchiving: "جارٍ إلغاء الأرشفة...",
+      folderGone: "مجلدها لم يعد موجودًا، لذا يمكنك قراءتها فقط.",
+      noMessages: "لا توجد رسائل محفوظة في هذه الدردشة.",
+      otherChats: "دردشات أخرى هنا",
     },
   },
   terminalDrawer: {

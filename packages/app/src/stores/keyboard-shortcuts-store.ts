@@ -13,6 +13,10 @@ const SHORTCUT_BADGE_DELAY_MS = 150;
 export interface CommandCenterOpenOptions {
   tab?: CommandCenterTab;
   sublistId?: string;
+  /** The sub-list an earlier opening was on, for a Back that returns to it. */
+  sublist?: CommandCenterActiveSublist | null;
+  /** What the field starts with. */
+  query?: string;
   /** Archived lists every archived agent of the workspace, not only the latest few. */
   archivedAgentsExpanded?: boolean;
 }
@@ -23,6 +27,8 @@ interface KeyboardShortcutsState {
   commandCenterTab: CommandCenterTab;
   /** Active drill-down sub-list, or null at the root view. Cleared on close. */
   commandCenterSublist: CommandCenterActiveSublist | null;
+  /** What the search field of this opening starts with. */
+  commandCenterInitialQuery: string;
   /** Archived lists every archived agent, not only the latest few. Cleared on close. */
   commandCenterArchivedAgentsExpanded: boolean;
   shortcutsDialogOpen: boolean;
@@ -53,6 +59,13 @@ interface KeyboardShortcutsState {
   resetModifiers: () => void;
 }
 
+function requestedSublist(
+  options: CommandCenterOpenOptions | undefined,
+): CommandCenterActiveSublist | null {
+  if (options?.sublistId) return { id: options.sublistId, openedDirectly: true };
+  return options?.sublist ?? null;
+}
+
 let badgeTimer: ReturnType<typeof setTimeout> | null = null;
 
 function updateBadgeTimer(
@@ -79,6 +92,7 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
   commandCenterOpen: false,
   commandCenterTab: "all",
   commandCenterSublist: null,
+  commandCenterInitialQuery: "",
   commandCenterArchivedAgentsExpanded: false,
   shortcutsDialogOpen: false,
   capturingShortcut: false,
@@ -92,8 +106,8 @@ export const useKeyboardShortcutsStore = create<KeyboardShortcutsState>((set, ge
     set({
       commandCenterOpen: open,
       commandCenterTab: open ? (options?.tab ?? "all") : "all",
-      commandCenterSublist:
-        open && options?.sublistId ? { id: options.sublistId, openedDirectly: true } : null,
+      commandCenterSublist: open ? requestedSublist(options) : null,
+      commandCenterInitialQuery: open ? (options?.query ?? "") : "",
       commandCenterArchivedAgentsExpanded: open && options?.archivedAgentsExpanded === true,
     }),
   setCommandCenterTab: (tab) => set({ commandCenterTab: tab }),

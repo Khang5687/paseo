@@ -18,6 +18,7 @@ import { useHostCopy } from "@/offline-files/host-copy";
 import { useOfflineFiles, type OfflineFile } from "@/offline-files/store";
 import { useHostRuntimeConnectionStatus, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { getComponentMountKey } from "@/panels/panel-instance-attributes";
+import { saysNoSuchFile } from "@/utils/error-messages";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
 import { formatFileSize } from "@/utils/format-file-size";
 import { OfflineCopyBar } from "@/offline-files/copy-bar";
@@ -128,7 +129,9 @@ export function FilePane({
     body = (
       <>
         <Text style={styles.errorText}>
-          {snapshot.status === "error" ? snapshot.error : t("panels.file.notFound")}
+          {snapshot.status === "error" && !saysNoSuchFile(snapshot.error)
+            ? snapshot.error
+            : t("panels.file.notFound")}
         </Text>
         <Button variant="outline" onPress={handle.retry}>
           {t("common.actions.retry")}
@@ -245,7 +248,9 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
     body = (
       <View style={styles.centerState}>
         <Text style={styles.errorText}>
-          {snapshot.status === "error" ? snapshot.error : t("panels.file.notFound")}
+          {snapshot.status === "error" && !saysNoSuchFile(snapshot.error)
+            ? snapshot.error
+            : t("panels.file.notFound")}
         </Text>
       </View>
     );
