@@ -165,8 +165,12 @@ test.describe("phone width, taking an answer back", () => {
       const field = page.getByTestId("open-question-Q104-text");
       await field.fill("round chips first");
       await field.press("Enter");
-      await page.getByTestId("open-question-Q104-change").tap();
-      await expect(page.getByTestId("open-question-Q104-text")).toHaveValue("round chips first");
+      // The sheet shrinks to the folded card, so the button moves: a tap may land beside it.
+      await expect(async () => {
+        await page.getByTestId("open-question-Q104-change").tap({ timeout: 2_000 });
+        await expect(field).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+      await expect(field).toHaveValue("round chips first");
       await expect(summary).toHaveText("1 of 3 answered · 2 stay open");
     } finally {
       await other.close();
