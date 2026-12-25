@@ -66,7 +66,7 @@ export function useChatRename(resolveChat: () => ChatMenuChat | null, testID: st
   const modal = renaming ? (
     <AdaptiveRenameModal
       visible
-      title={t("workspace.tabs.menu.renameAgent")}
+      title={t("workspace.tabs.menu.renameChat")}
       initialValue={renaming.title}
       submitLabel={t("workspace.tabs.menu.rename")}
       maxLength={200}
