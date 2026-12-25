@@ -551,7 +551,8 @@ test.describe("your messages on a phone", () => {
       for (let step = 0; step < 4; step += 1) {
         await page.mouse.wheel(0, 500);
         await page.waitForTimeout(400);
-        await expect(handle).toHaveCount(0);
+        // Read at once: a handle that did wake would be gone again before `expect` gives up.
+        expect(await handle.count()).toBe(0);
       }
       await closeFind.click();
       await expect(async () => {
