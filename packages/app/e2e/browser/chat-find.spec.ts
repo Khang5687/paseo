@@ -215,6 +215,14 @@ test("loads older history through prompt navigation and finds repeated rendered 
     await openAgentRoute(page, agent);
     await expect(page.getByText("Prompt number 44", { exact: true })).toBeVisible();
     await expect(page.getByText("Prompt number 0", { exact: true })).toHaveCount(0);
+    // A chat that brings its own rule makes the browser style the whole page again when it opens.
+    const ownRules = await page.evaluate(
+      () =>
+        [...document.body.querySelectorAll("style")].filter((style) =>
+          style.textContent?.includes("::highlight("),
+        ).length,
+    );
+    expect(ownRules).toBe(0);
     await searchChat(page, "hello world");
     await expectHighlight(page, "hello world");
     // The newest match is loaded already.

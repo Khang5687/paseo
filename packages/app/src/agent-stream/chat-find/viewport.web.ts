@@ -1,3 +1,4 @@
+import { createHighlightMark } from "@/styles/highlight-marks.web";
 import type { ChatFindOperations } from "./model";
 import type { ChatFindProps } from "./types";
 import { findMessageMatches, findMessageRows, findRenderedMatches } from "./ranges.web";
@@ -17,10 +18,9 @@ export function createFindViewport({
   getRoot,
   highlightName,
 }: ViewportInput): Pick<ChatFindOperations, "reveal" | "clear"> {
+  const mark = createHighlightMark(highlightName);
   return {
-    clear() {
-      CSS.highlights.delete(highlightName);
-    },
+    clear: mark.clear,
     // The source message owns navigation; the rendered occurrence owns its position.
     reveal(messageId, terms, occurrence, signal) {
       return new Promise((resolve, reject) => {
@@ -88,7 +88,7 @@ export function createFindViewport({
                 ? findRenderedMatches(row, terms.text, terms)[indexInRow]
                 : undefined;
               if (!selected) return null;
-              CSS.highlights.set(highlightName, new Highlight(selected));
+              mark.set([selected]);
               const widget = getRoot()?.querySelector<HTMLElement>(
                 '[data-chat-find-widget="true"]',
               );
@@ -96,7 +96,7 @@ export function createFindViewport({
               return selected.getBoundingClientRect().top - clearance;
             },
           });
-          CSS.highlights.set(highlightName, new Highlight(range));
+          mark.set([range]);
           resolve({ occurrence: index, count: ranges.length });
         };
         signal.addEventListener("abort", cancelled, { once: true });

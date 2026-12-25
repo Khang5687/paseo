@@ -3,14 +3,15 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { installHighlightRules } from "@/styles/highlight-marks.web";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
 import { ChatFindModel } from "./model";
@@ -30,7 +31,7 @@ const ROOT_STYLE = {
   position: "relative",
   outline: "none",
 } as const;
-let nextHighlightId = 0;
+const HIGHLIGHT_NAME = "paseo-chat-find-match";
 
 /**
  * The message chat find has landed on, for surfaces that must keep it addressable:
@@ -68,7 +69,13 @@ export function ChatFind({
   const root = useRef<HTMLDivElement>(null);
   const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
   bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
-  const [highlightName] = useState(() => `paseo-chat-find-${++nextHighlightId}`);
+  useInsertionEffect(() => {
+    const { backgroundColor, color } = styles.highlight;
+    installHighlightRules(
+      HIGHLIGHT_NAME,
+      `::highlight(${HIGHLIGHT_NAME}) { background-color: ${backgroundColor}; color: ${color}; }`,
+    );
+  }, []);
   const active = useRetainedPanelActive();
   const model = useMemo(
     () =>
@@ -77,10 +84,10 @@ export function ChatFind({
         ...createFindViewport({
           getBindings: () => bindings.current,
           getRoot: () => root.current,
-          highlightName,
+          highlightName: HIGHLIGHT_NAME,
         }),
       }),
-    [agentId, serverId, highlightName],
+    [agentId, serverId],
   );
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
   const search = useCallback(
@@ -103,7 +110,7 @@ export function ChatFind({
     serverId,
     agentId,
     active,
-    highlightName,
+    highlightName: HIGHLIGHT_NAME,
     color: styles.highlight.backgroundColor,
     fadeStyle,
   });
@@ -116,7 +123,6 @@ export function ChatFind({
   }, [model, viewportRef]);
   return (
     <div ref={root} tabIndex={-1} style={ROOT_STYLE}>
-      <style>{`::highlight(${highlightName}) { background-color: ${styles.highlight.backgroundColor}; color: ${styles.highlight.color}; }`}</style>
       {/* A search result's landed match fades out through this one; it stays empty otherwise. */}
       <style ref={fadeStyle} />
       <Search.Provider value={search}>
