@@ -77,6 +77,11 @@ export function ChatFind({
     (event: LayoutChangeEvent) => setBarHeight(event.nativeEvent.layout.height),
     [],
   );
+  // Android would hand the focus of a removed field, and its keyboard, to the message box.
+  const close = useCallback(() => {
+    widget.current?.blur();
+    model.close();
+  }, [model, widget]);
   const barStyle = useMemo(() => [styles.bar, { bottom: bottomInset }], [bottomInset]);
   const opacity = useLandedMark({ model, state, serverId, agentId, active });
   const messageId = state.selectedItemId;
@@ -101,7 +106,7 @@ export function ChatFind({
             widget={widget}
             onNext={model.next}
             onPrevious={model.previous}
-            onClose={model.close}
+            onClose={close}
           />
         </View>
       ) : null}

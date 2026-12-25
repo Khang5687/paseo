@@ -18,6 +18,7 @@
     "packages/app/src/control-board/chat-side-view.browser.test.tsx",
     "packages/app/src/core-actions/internal/core-bindings.test.ts",
     "packages/app/src/keyboard/native-shortcuts.test.ts",
+    "packages/app/src/pane-find/index.test.tsx",
     "packages/app/src/runtime/host-runtime.test.ts",
     "packages/app/src/screens/workspace/header/workspace-compact-header.browser.test.tsx",
     "packages/app/src/screens/workspace/header/workspace-header-bar.browser.test.tsx",

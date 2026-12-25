@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import {
+  Platform,
   Text,
   View,
   type NativeSyntheticEvent,
@@ -55,6 +56,8 @@ const ChevronRightIcon = withUnistyles(ChevronRight, mutedIconColorMapping);
 
 export interface PaneFindHandle {
   focus(): void;
+  /** Leaves the query, and with it the keyboard on a phone. */
+  blur(): void;
 }
 
 export interface PaneFindProps {
@@ -89,11 +92,22 @@ const FindField = forwardRef<
     trailing?: ReactNode;
     onChangeText(value: string): void;
     onKeyPress(event: NativeSyntheticEvent<TextInputKeyPressEventData>): void;
+    onSubmitEditing?(): void;
     autoFocus?: boolean;
     returnKeyType?: TextInputProps["returnKeyType"];
   }
 >(function FindField(
-  { label, initialValue, height, trailing, onChangeText, onKeyPress, autoFocus, returnKeyType },
+  {
+    label,
+    initialValue,
+    height,
+    trailing,
+    onChangeText,
+    onKeyPress,
+    onSubmitEditing,
+    autoFocus,
+    returnKeyType,
+  },
   ref,
 ) {
   const [focused, setFocused] = useState(false);
@@ -122,6 +136,7 @@ const FindField = forwardRef<
         initialValue={initialValue}
         onChangeText={onChangeText}
         onKeyPress={onKeyPress}
+        onSubmitEditing={onSubmitEditing}
         onFocus={onFocus}
         onBlur={onBlur}
         accessibilityLabel={label}
@@ -175,11 +190,13 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
     const text = input.current?.getText() ?? "";
     input.current?.replaceText(text, { start: 0, end: text.length });
   }, []);
-  useImperativeHandle(ref, () => ({ focus }), [focus]);
+  useImperativeHandle(ref, () => ({ focus, blur: () => input.current?.blur() }), [focus]);
   // Select here rather than with selectTextOnFocus: React Native Web defers that
   // selection to a timer, which then swallows keys typed right after the shortcut.
   useLayoutEffect(focus, [focus]);
 
+  // The Search key of a phone's keyboard only submits, and some keyboards send an Enter as well.
+  const submits = Platform.OS === "ios" || Platform.OS === "android";
   const onKeyPress = useCallback(
     (event: NativeSyntheticEvent<TextInputKeyPressEventData>) => {
       const key = event.nativeEvent as TextInputKeyPressEventData & {
@@ -191,6 +208,7 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
         keyCode?: number;
       };
       if (isImeComposingKeyboardEvent(key)) return;
+      if (submits && key.key === "Enter") return;
       const shortcut = {
         key: key.key,
         metaKey: key.metaKey === true,
@@ -211,7 +229,7 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
         else onNext();
       }
     },
-    [focus, onClose, onNext, onPrevious],
+    [focus, onClose, onNext, onPrevious, submits],
   );
   const toggleReplace = useCallback(() => setReplaceExpanded((expanded) => !expanded), []);
   const gutterStyle = useMemo(
@@ -276,6 +294,7 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
             trailing={matchCount}
             onChangeText={onQueryChange}
             onKeyPress={onKeyPress}
+            onSubmitEditing={submits ? onNext : undefined}
           />
           <ToolbarButton
             label={t(nextIsUp ? "paneFind.next" : "paneFind.previous")}

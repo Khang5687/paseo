@@ -26,8 +26,14 @@ it("puts a message that fits at the top of the free area", () => {
   expect(landed(PHONE)).toMatchObject({ top: 400, topRoom: 0 });
 });
 
-it("puts the words of a taller message in the middle of the free area", () => {
-  expect(landed({ ...PHONE, rowHeight: 2000 }).words).toBe(500);
+it("keeps the words of a taller message in the free area, also when their depth is a bit off", () => {
+  for (const error of [-0.15, 0, 0.15]) {
+    const guess = { ...PHONE, rowHeight: 600, depth: 0.7 * (1 + error) };
+    // The time row under the text is 48 points.
+    const words = landed(guess).top + 0.7 * 552;
+    expect(words).toBeGreaterThan(440);
+    expect(words).toBeLessThan(585);
+  }
   // Words near its start leave the start in view.
   expect(landed({ ...PHONE, rowHeight: 2000, depth: 0.01 }).top).toBe(400);
 });

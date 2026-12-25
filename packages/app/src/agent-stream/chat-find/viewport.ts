@@ -13,21 +13,46 @@ const REVEAL_DEADLINE_MS = 5000;
 
 /** Letters on one line of a phone. */
 const LINE_LETTERS = 45;
+/** Heights in lines of text, from `components/markdown/styles.ts` on a phone. */
+const BLOCK_GAP = 0.55;
+const CODE_PADDING = 0.55;
+const TABLE_ROW = 1.75;
+const HEADING_LINE = 1.2;
+const LIST_ITEM_GAP = 0.2;
 
 function countLines(text: string): number {
-  return text
-    .split("\n")
-    .reduce((lines, line) => lines + Math.max(1, Math.ceil(line.length / LINE_LETTERS)), 0);
+  let lines = 0;
+  let inCode = false;
+  for (const line of text.split("\n")) {
+    if (line.startsWith("```")) {
+      inCode = !inCode;
+      lines += CODE_PADDING;
+    } else if (inCode) {
+      lines += 1;
+    } else if (!line.trim()) {
+      lines += BLOCK_GAP;
+    } else if (line.startsWith("|")) {
+      // The rule under a table's head draws no row.
+      if (!/^\|[-:| ]+$/.test(line)) lines += TABLE_ROW;
+    } else {
+      const shown = line.replace(/\]\([^)]*\)|\*\*|`/g, "");
+      const wrapped = Math.ceil(shown.length / LINE_LETTERS);
+      lines += /^#{1,6} /.test(line) ? wrapped * HEADING_LINE : wrapped;
+      if (/^\s*([-*+]|\d+[.)]) /.test(line)) lines += LIST_ITEM_GAP;
+    }
+  }
+  return lines;
 }
 
 /**
  * About how far down its message the first match is, 0 to 1. Native text does not say where its
- * lines are, so they are counted from the source; code, tables and pictures make it less exact.
+ * lines are, so they are counted from the source; pictures and formulas make it less exact.
  */
 export function matchDepth(text: string, terms: ChatFindTerms): number {
   const pattern = findPattern(terms.text, terms);
   const at = pattern ? text.search(pattern) : -1;
-  return at < 0 ? 0 : (countLines(text.slice(0, at)) - 0.5) / countLines(text);
+  if (at < 0) return 0;
+  return Math.max(0, countLines(text.slice(0, at)) - 0.5) / Math.max(1, countLines(text));
 }
 
 /**

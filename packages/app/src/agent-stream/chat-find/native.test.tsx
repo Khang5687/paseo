@@ -254,6 +254,31 @@ it("tells the chat how far down a long message the words are", () => {
   ).toBeCloseTo(0.9, 1);
 });
 
+it("counts what the styles draw higher or lower than a line of text", () => {
+  // On a phone: 22 points a line, 39 a table row, 12 between blocks, 12 above and below code.
+  const table = ["| a | b |", "|---|---|", ...Array.from({ length: 9 }, () => "| 1 | 2 |")];
+  const code = [
+    "```ts",
+    ...Array.from({ length: 10 }, () => `const a = "${"x".repeat(90)}";`),
+    "```",
+  ];
+  const text = `${table.join("\n")}\n\ndesk\n\n${code.join("\n")}`;
+  const above = 10 * 39 + 12;
+  const height = above + 22 + 12 + 12 + 10 * 22 + 12;
+  expect(matchDepth(text, { text: "desk", anyAccent: true }) * height).toBeCloseTo(above, -1.5);
+});
+
+it("leaves the field when it closes, so the phone puts its keyboard away", async () => {
+  const phone = new Phone(["the desk ticket"], 1);
+  await phone.chooseFindInTheMenu();
+  const left = vi.fn();
+  phone.input()!.addEventListener("blur", left);
+  await phone.press("Close Find");
+  expect(left).toHaveBeenCalledOnce();
+  expect(phone.input()).toBeNull();
+  phone.leave();
+});
+
 it("points the up arrow at older messages", async () => {
   const phone = new Phone(["the desk ticket", "the desk again"], 2);
   await phone.chooseFindInTheMenu();

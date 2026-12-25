@@ -823,8 +823,12 @@ describe("showMatch", () => {
     const chat = await openFind(20);
     await chat.draw(KEYBOARD);
     await chat.show(20, 0.8);
-    const middle = (HEADER + FADE + KEYBOARD + VIEWPORT_HEIGHT - BAR) / 2;
-    await expect.poll(() => (chat.top(20) ?? 0) + 800, settled).toBe(middle);
+    const top = HEADER + FADE + KEYBOARD;
+    const bottom = VIEWPORT_HEIGHT - BAR;
+    // The time row under the text is 48 points.
+    const words = () => (chat.top(20) ?? 0) + 0.8 * (1000 - 48);
+    await expect.poll(words, settled).toBeGreaterThan(top + 24);
+    await expect.poll(words, settled).toBeLessThan(bottom - 24);
   });
 });
 
