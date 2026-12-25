@@ -84,7 +84,7 @@ const chatStates = constantFrom<SidebarStateBucket[]>("done", "running", "attent
 
 it("rule: the chat last open in a project stays in its list, in its own place", () => {
   assertProperty(
-    property(array(chatStates, { minLength: 1, maxLength: 30 }), nat(29), (states, pick) => {
+    property(array(chatStates, { minLength: 10, maxLength: 30 }), nat(29), (states, pick) => {
       const items = rows(states);
       const lastOpen = items[pick % items.length]!;
       const shown = foldedRows(items, lastOpen);

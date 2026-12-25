@@ -976,7 +976,11 @@ export function SidebarProjectChipRow() {
     (x: number) => chipScrollRef.current?.scrollTo({ x, animated: false }),
     [],
   );
-  const { show: showChip, contentChanged } = useRevealInScroll({
+  const {
+    show: showChip,
+    contentChanged,
+    onTouchStart,
+  } = useRevealInScroll({
     horizontal: true,
     viewportRef: chipViewportRef,
     contentRef: topLineRef,
@@ -1076,6 +1080,7 @@ export function SidebarProjectChipRow() {
       <View
         ref={chipViewportRef}
         collapsable={false}
+        onTouchStart={onTouchStart}
         style={styles.chipRowContainer}
         accessibilityRole="tablist"
         accessibilityLabel={t("sidebar.projectStrip.label")}

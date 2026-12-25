@@ -78,6 +78,74 @@ function chatList(names: readonly string[], open: string) {
   );
 }
 
+const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+const chats = (prefix: string, count: number) =>
+  Array.from({ length: count }, (_, index) => `${prefix}-${index}`);
+
+/** Groups as the sidebar draws them: a row that changes group mounts again in the other one. */
+function chatGroups(groups: Record<string, readonly string[]>, open: string | null) {
+  return (
+    <div style={LIST_STYLE}>
+      <SidebarListScroll testID="list">
+        {Object.entries(groups).map(([group, names]) => (
+          <View key={group}>
+            {names.map((name) => (
+              <Row key={name} name={name} isOpen={name === open} />
+            ))}
+          </View>
+        ))}
+      </SidebarListScroll>
+    </div>
+  );
+}
+
+describe("SidebarListScroll once he uses the list", () => {
+  it("stays where he taps an unread chat that then moves to a group far below", async () => {
+    const unread = chats("unread", 5);
+    const done = chats("done", 60);
+    const { getByTestId, rerender } = render(chatGroups({ unread, done }, null));
+    act(() => getByTestId("unread-1").click());
+    rerender(chatGroups({ unread, done }, "unread-1"));
+    await wait(400);
+    // Opened, so it is read: grouped by status, its row goes to Done.
+    const read = [...done.slice(0, 40), "unread-1", ...done.slice(40)];
+    rerender(
+      chatGroups({ unread: unread.filter((name) => name !== "unread-1"), done: read }, "unread-1"),
+    );
+    await wait(800);
+    expect(getByTestId("list").scrollTop).toBe(0);
+  });
+
+  it("keeps the rows he asked for with Show more above the open chat", async () => {
+    const before = chats("before", 40);
+    const after = chats("after", 40);
+    const { getByTestId, rerender } = render(chatGroups({ before, open: ["open"], after }, "open"));
+    await vi.waitFor(() => expect(getByTestId("list").scrollTop).toBeGreaterThan(0));
+    await wait(400);
+    const stood = getByTestId("list").scrollTop;
+    act(() => getByTestId("before-39").click());
+    const longer = [...before, ...chats("more", 18)];
+    rerender(chatGroups({ before: longer, open: ["open"], after }, "open"));
+    await wait(800);
+    expect(getByTestId("list").scrollTop).toBe(stood);
+  });
+
+  it("stays where he scrolled when the open chat's row changes group", async () => {
+    const before = chats("before", 40);
+    const { getByTestId, rerender } = render(
+      chatGroups({ before, open: ["open"], after: [] }, "open"),
+    );
+    await vi.waitFor(() => expect(getByTestId("list").scrollTop).toBeGreaterThan(0));
+    await wait(400);
+    getByTestId("list").scrollTop = 0;
+    await wait(400);
+    const after = [...chats("late", 5), "open"];
+    rerender(chatGroups({ before, open: [], after }, "open"));
+    await wait(800);
+    expect(getByTestId("list").scrollTop).toBe(0);
+  });
+});
+
 describe("SidebarListScroll open row", () => {
   const names = Array.from({ length: 60 }, (_, index) => `chat-${index}`);
   const isOnScreen = (list: HTMLElement, row: HTMLElement) => {
@@ -107,9 +175,11 @@ describe("SidebarListScroll open row", () => {
     rerender(chatList([...late, ...names], "chat-50"));
     await vi.waitFor(() => expect(isOnScreen(list(), getByTestId("chat-50"))).toBe(true));
 
+    // Past the time a scroll of its own takes to land, so this one can only be his.
+    await wait(400);
     list().scrollTop = 0;
     rerender(chatList(["later", ...late, ...names], "chat-50"));
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await wait(600);
     expect(list().scrollTop).toBe(0);
 
     rerender(chatList(["later", ...late, ...names], "chat-20"));
