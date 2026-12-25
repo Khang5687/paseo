@@ -59,9 +59,10 @@ it("puts Failed on the badge, keeps the reason to one line, and names the chat o
     failure: "Last run failed: Provider is out of credit",
     lastRunAgentId: "agent-1",
   });
-  expect(describeScheduleStatus({ schedule, state: "paused", t: i18n.t }).badge.label).toBe(
-    "Paused",
-  );
+  const badge = (state: "finished" | "paused") =>
+    describeScheduleStatus({ schedule, state, t: i18n.t }).badge.label;
+  expect(badge("finished")).toBe("Failed");
+  expect(badge("paused")).toBe("Paused");
 });
 
 it("says nothing about the last run for a host that does not send it", () => {

@@ -14,10 +14,13 @@
     "packages/app/src/projects/host-projects.test.ts",
     "packages/app/src/screens/new-workspace/project-picker.test.tsx",
     "packages/app/src/subagents/thread-children.test.ts",
-    "packages/app/src/utils/host-routes.test.ts"
+    "packages/app/src/utils/host-routes.test.ts",
+    "packages/server/src/server/session.workspaces.test.ts",
+    "packages/server/src/server/workspace-title.test.ts"
   ],
   "e2e": [
     "packages/app/e2e/browser/command-center-search.spec.ts",
+    "packages/app/e2e/browser/finding-a-chat.spec.ts",
     "packages/app/e2e/browser/folder-links.spec.ts",
     "packages/app/e2e/browser/plugin-workspace-surfaces.spec.ts",
     "packages/app/e2e/browser/sidebar-groups-and-ordering.spec.ts",

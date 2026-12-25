@@ -498,6 +498,7 @@ import {
 import { runGitCommand } from "../utils/run-git-command.js";
 import { CreateAgentLifecycleDispatch } from "./agent/create-agent-lifecycle-dispatch.js";
 import { resolveWorktreeSourceCwd } from "./workspace-source.js";
+import { withWorkspaceTitle } from "./workspace-title.js";
 
 type ProviderSubagentManagerEvent = Extract<
   AgentManagerEvent,
@@ -5143,7 +5144,7 @@ export class Session {
       case "project.remove.request":
         return this.handleProjectRemoveRequest(msg);
       case "workspace.title.set.request":
-        return this.handleWorkspaceTitleSetRequest(msg.workspaceId, msg.title, msg.requestId);
+        return this.handleWorkspaceTitleSetRequest(msg);
       case "workspace.pin.set.request":
         return this.handleWorkspacePinSetRequest(msg.workspaceId, msg.pinned, msg.requestId);
       case "workspace.base_branch.set.request":
@@ -6623,24 +6624,23 @@ export class Session {
   }
 
   private async handleWorkspaceTitleSetRequest(
-    workspaceId: string,
-    title: string | null,
-    requestId: string,
+    request: Extract<SessionInboundMessage, { type: "workspace.title.set.request" }>,
   ): Promise<void> {
+    const { workspaceId, title, requestId } = request;
     this.sessionLogger.info(
       { workspaceId, requestId, hasTitle: typeof title === "string" },
       "session: workspace.title.set.request",
     );
 
     try {
-      const trimmed = title?.trim() ?? "";
-      const nextTitle = trimmed.length === 0 ? null : trimmed;
-      const updatedAt = new Date().toISOString();
-      const updated = await this.workspaceRegistry.update(workspaceId, (existing) => ({
-        ...existing,
-        title: nextTitle,
-        updatedAt,
-      }));
+      const change = {
+        title,
+        followsChat: request.followsChat === true,
+        updatedAt: new Date().toISOString(),
+      };
+      const updated = await this.workspaceRegistry.update(workspaceId, (existing) =>
+        withWorkspaceTitle(existing, change),
+      );
       if (!updated) {
         this.emit({
           type: "workspace.title.set.response",
@@ -6661,7 +6661,7 @@ export class Session {
           requestId,
           workspaceId,
           accepted: true,
-          title: nextTitle,
+          title: updated.title,
           error: null,
         },
       });

@@ -119,12 +119,13 @@ export function SidebarListScroll({
     (y: number) => scrollRef.current?.scrollTo({ y, animated: false }),
     [],
   );
-  const { show, replaced, contentChanged, scrolledByApp, release } = useRevealInScroll({
-    viewportRef,
-    contentRef,
-    endInset: bottomInsets.list,
-    scrollTo: scrollToRow,
-  });
+  const { show, replaced, contentChanged, scrolledByApp, release, onTouchStart } =
+    useRevealInScroll({
+      viewportRef,
+      contentRef,
+      endInset: bottomInsets.list,
+      scrollTo: scrollToRow,
+    });
   const [mountedAt] = useState(() => Date.now());
   const prevScrollResetKeyRef = useRef(scrollResetKey);
   useEffect(() => {
@@ -182,7 +183,7 @@ export function SidebarListScroll({
   );
 
   return (
-    <View ref={viewportRef} style={styles.viewport} collapsable={false}>
+    <View ref={viewportRef} style={styles.viewport} collapsable={false} onTouchStart={onTouchStart}>
       {isNative ? (
         <NestableScrollContainer
           // Keep vertical scroll and the sidebar close pan mutually exclusive: whichever activates
