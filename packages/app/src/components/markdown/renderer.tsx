@@ -31,7 +31,7 @@ import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import { buildSavedFileRoute } from "@/utils/host-routes";
 import { formatTimeAgo } from "@/utils/time";
 import { MARKDOWN_BLOCK_GAP } from "@/styles/density";
-import { findMarkBackground, markMarkdownSource } from "@/utils/text-mark";
+import { findMarkStyle, markMarkdownSource } from "@/utils/text-mark";
 import type { ChatFindMark } from "@/agent-stream/chat-find/types";
 import { MarkdownBlockStack } from "./block-stack";
 import {
@@ -141,7 +141,7 @@ function pickMarkdownStyle({
 
 type MarkdownStyleProps = ReturnType<typeof createMarkdownStyles>;
 
-/** The style with the search mark's tint at this step of its fade. */
+/** The style with the search mark at this step of its fade. */
 function withFindMarkStyle(
   base: (theme: Theme) => MarkdownStyleProps,
   opacity: number,
@@ -152,7 +152,7 @@ function withFindMarkStyle(
       ...style,
       markdownStyle: {
         ...style.markdownStyle,
-        highlight: { backgroundColor: findMarkBackground(theme.colors.statusWarning, opacity) },
+        highlight: findMarkStyle(theme.colors, opacity),
       },
     };
   };

@@ -1,5 +1,40 @@
 import { describe, expect, it } from "vitest";
-import { findTextMarks, markMarkdownSource } from "./text-mark";
+import { THEME_OPTIONS, type Theme } from "@/styles/theme";
+import { contrastRatio, mixHexColors } from "@/utils/color";
+import { findMarkStyle, findTextMarks, markMarkdownSource } from "./text-mark";
+
+const THEMES = THEME_OPTIONS.flatMap((option) => ("theme" in option ? [option] : []));
+
+const hexPair = (channel: number) => channel.toString(16).padStart(2, "0");
+
+describe("findMarkStyle", () => {
+  const drawn = (theme: Theme, surface: string, left: number) => {
+    const { backgroundColor, color } = findMarkStyle(theme.colors, left);
+    const [r, g, b, alpha] = (backgroundColor.match(/[\d.]+/g) ?? []).map(Number);
+    const mark = mixHexColors(surface, `#${[r, g, b].map(hexPair).join("")}`, alpha);
+    return {
+      apart: contrastRatio(surface, mark),
+      ink: contrastRatio(color ?? theme.colors.foreground, mark),
+    };
+  };
+
+  it.each(THEMES)("stands out in a reply and in his bubble: $name", ({ theme }) => {
+    const { surface0, surface3 } = theme.colors;
+    for (const surface of [surface0, surface3]) {
+      expect(drawn(theme, surface, 1).apart).toBeGreaterThanOrEqual(3);
+      expect(drawn(theme, surface, 1).ink).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it.each(THEMES)("keeps the words readable in every step of its fade: $name", ({ theme }) => {
+    const steps = [7, 6, 5, 4, 3, 2, 1].map((step) => step / 8);
+    for (const surface of [theme.colors.surface0, theme.colors.surface3]) {
+      const inks = steps.map((left) => drawn(theme, surface, left).ink);
+      // The Nikus theme's own text is soft already.
+      expect(Math.min(...inks)).toBeGreaterThanOrEqual(2.5);
+    }
+  });
+});
 
 describe("findTextMarks", () => {
   it("finds every occurrence, ignoring case", () => {

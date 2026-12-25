@@ -59,7 +59,7 @@ import type {
   UserMessageImageAttachment,
 } from "@/types/stream";
 import { setAssistantMessageHeight } from "@/utils/assistant-message-height-estimate";
-import { findMarkBackground, findTextMarks } from "@/utils/text-mark";
+import { findMarkStyle, findTextMarks } from "@/utils/text-mark";
 import type { ChatFindMark } from "@/agent-stream/chat-find/types";
 import { isRenderProfileEnabled } from "@/utils/render-profiler";
 import { writeMarkdownToRichClipboard } from "@/utils/rich-clipboard";
@@ -338,9 +338,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
     borderRadius: theme.borderRadius.sm,
   },
-  findMark: (opacity: number) => ({
-    backgroundColor: findMarkBackground(theme.colors.statusWarning, opacity),
-  }),
+  findMark: (opacity: number) => findMarkStyle(theme.colors, opacity),
   // Measures the room a bubble's attachment line may take, which the bubble itself cannot say
   // because it hugs the line.
   attachmentLineRuler: {

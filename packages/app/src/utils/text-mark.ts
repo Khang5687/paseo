@@ -1,4 +1,5 @@
 import { findPattern, type FindOptions } from "@getpaseo/protocol/search/find-text";
+import { hexColorWithAlpha } from "@/utils/color";
 
 export interface TextMarkRange {
   start: number;
@@ -20,14 +21,18 @@ export function findTextMarks(
   return ranges;
 }
 
-/** Strength of a search mark's tint at full opacity; the marked text keeps its own color. */
-const MARK_ALPHA = 0.45;
+/** From here on a fading mark is so thin that the text reads better in its own color. */
+const OWN_INK_BELOW = 0.8;
 
-/** A search mark's tint from a `#rrggbb` theme color; any other color form is used as it is. */
-export function findMarkBackground(color: string, opacity: number): string {
-  if (!/^#[0-9a-f]{6}$/i.test(color)) return color;
-  const alpha = Math.round(Math.max(0, Math.min(1, opacity)) * MARK_ALPHA * 255);
-  return `${color}${alpha.toString(16).padStart(2, "0")}`;
+/** How a phone draws found words: as web's mark does, in the same two theme colors. */
+export function findMarkStyle(
+  colors: { statusWarning: string; surface0: string },
+  opacity: number,
+): { backgroundColor: string; color?: string } {
+  const backgroundColor = hexColorWithAlpha(colors.statusWarning, opacity);
+  return opacity < OWN_INK_BELOW
+    ? { backgroundColor }
+    : { backgroundColor, color: colors.surface0 };
 }
 
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
