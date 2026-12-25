@@ -243,6 +243,7 @@ export const fr: TranslationResources = {
       mobile: "Message, @fichiers, /commandes",
       fallback: "Message…",
       terminal: "Prompt",
+      mobileShort: "Message, @ ou /",
     },
     input: {
       accessibilityLabel: "Écrire à l’agent…",

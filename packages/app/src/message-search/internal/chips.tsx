@@ -136,6 +136,7 @@ export function MessageSearchChips({ facets }: { facets: MessageSearchFacets }):
       key: project.viewKey,
       name: project.projectCustomName ?? project.projectName,
       path: project.hosts[0]?.repoRoot ?? "",
+      hostLabel: project.hosts[0]?.serverName,
     }));
     const hints = buildProjectNameHints(named);
     return new Map(

@@ -1,9 +1,48 @@
-import { describe, expect, it } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  oneof,
+  option,
+  property,
+  record,
+} from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import {
   buildWorktreeSetupCalloutPolicy,
   selectActiveGitWorkspaceProject,
   shouldShowWorktreeSetupCallout,
 } from "./worktree-setup-callout-policy";
+
+const setupCommands = constantFrom("", "  ", "npm ci", "make setup");
+
+test("rule: the tip about setup shows only in a worktree of a project without a setup command", () => {
+  assertProperty(
+    property(
+      record({
+        projectId: option(constantFrom("prj_local")),
+        projectKind: option(constantFrom("git", "git", "directory")),
+        projectRootPath: option(constantFrom("/repo/project", "/repo/project", "")),
+        workspaceKind: constantFrom("worktree", "local_checkout", "checkout", "directory"),
+      }),
+      option(oneof(setupCommands, array(setupCommands, { maxLength: 3 })), { nil: undefined }),
+      (workspace, setup) => {
+        const isShown =
+          selectActiveGitWorkspaceProject("server-1", workspace) !== null &&
+          shouldShowWorktreeSetupCallout({
+            ok: true,
+            config: setup ? { worktree: { setup } } : {},
+          });
+        const isWorktree = workspace.workspaceKind === "worktree";
+        const belongs = workspace.projectId && workspace.projectKind === "git";
+        const hasSetup = [setup ?? []].flat().some((command) => command.trim());
+        expect(isShown).toBe(
+          Boolean(isWorktree && belongs && workspace.projectRootPath) && !hasSetup,
+        );
+      },
+    ),
+  );
+});
 
 describe("selectActiveGitWorkspaceProject", () => {
   it("selects the host-local project id for a worktree workspace", () => {

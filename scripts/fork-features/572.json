@@ -1,0 +1,30 @@
+{
+  "pr": 572,
+  "title": "test(app): add property tests for 17 more shipped fixes on the app's screens, and repair two things they show",
+  "tests": [
+    "packages/app/src/command-center/workspace-search.test.ts",
+    "packages/app/src/components/highlighted-code-block.browser.test.tsx",
+    "packages/app/src/components/markdown/renderer.test.ts",
+    "packages/app/src/components/realtime-voice-overlay.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-chip-row-gesture.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-rail.browser.test.tsx",
+    "packages/app/src/components/sidebar/project-status-dots.browser.test.tsx",
+    "packages/app/src/components/ui/segmented-control.browser.test.tsx",
+    "packages/app/src/components/worktree-setup-callout-policy.test.ts",
+    "packages/app/src/composer/message-hint.browser.test.ts",
+    "packages/app/src/composer/tracks-panel.browser.test.tsx",
+    "packages/app/src/control-board/back-to-board-button.browser.test.tsx",
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/control-board/script-log.browser.test.tsx",
+    "packages/app/src/core-actions/internal/sections.test.ts",
+    "packages/app/src/git/changed-files-tree.browser.test.tsx",
+    "packages/app/src/hosts/host-name-hints.test.ts",
+    "packages/app/src/schedules/schedule-form-model.test.ts",
+    "packages/app/src/screens/settings/appearance/background/skin-card.browser.test.tsx",
+    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx",
+    "packages/app/src/screens/workspace/tabs/tab-strip.browser.test.tsx",
+    "packages/app/src/send-to/model.test.ts",
+    "packages/app/src/utils/project-display-name.test.ts",
+    "packages/server/src/server/agent/mcp-server.test.ts"
+  ]
+}

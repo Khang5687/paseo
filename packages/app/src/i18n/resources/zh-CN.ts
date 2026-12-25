@@ -241,6 +241,7 @@ export const zhCN: TranslationResources = {
       mobile: "发消息，@files，/commands",
       fallback: "输入消息...",
       terminal: "提示词",
+      mobileShort: "发消息，@ 或 /",
     },
     input: {
       accessibilityLabel: "给智能体发消息...",

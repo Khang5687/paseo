@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -67,6 +68,62 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   act(() => leaveBoardFor(null));
+});
+
+const anyStep = constantFrom(
+  "the board opens this chat",
+  "the board opens another chat",
+  "he opens the board",
+  "he looks at another workspace",
+  "he comes back to this workspace",
+  "he opens the settings",
+  "he closes the settings",
+  "a sheet opens",
+  "Back",
+);
+
+it("rule: Back in a chat the board opened goes to the board, after what is open over the chat", () => {
+  assertProperty(
+    property(array(anyStep, { minLength: 1, maxLength: 12 }), (steps) => {
+      const now = { opened: "", isFocused: true, isSettings: false, sheet: false };
+      navigation.screenFocused = true;
+      act(() => leaveBoardFor(null));
+      show();
+      for (const step of steps) {
+        if (step === "the board opens this chat") {
+          Object.assign(now, { opened: "ws", isFocused: true, isSettings: false, sheet: false });
+        }
+        if (step === "the board opens another chat") {
+          Object.assign(now, { opened: "other", isFocused: false, sheet: false });
+        }
+        if (step === "he opens the board") Object.assign(now, { opened: "", sheet: false });
+        if (step === "he looks at another workspace") {
+          Object.assign(now, { isFocused: false, sheet: false });
+        }
+        if (step === "he comes back to this workspace") now.isFocused = true;
+        if (step === "he opens the settings") {
+          Object.assign(now, { isSettings: true, sheet: false });
+        }
+        if (step === "he closes the settings") now.isSettings = false;
+        const isOnScreen = now.isFocused && !now.isSettings;
+        if (step === "a sheet opens") now.sheet = isOnScreen;
+        navigation.screenFocused = !now.isSettings;
+        act(() => leaveBoardFor(now.opened ? `srv:${now.opened}` : null));
+        show({ isFocused: now.isFocused, sheet: now.sheet });
+        if (step !== "Back") continue;
+
+        navigation.pushed = [];
+        closedSheets.length = 0;
+        const goesToBoard = !now.sheet && isOnScreen && now.opened === "ws";
+        expect(pressBack()).toBe(now.sheet || goesToBoard);
+        expect(closedSheets).toEqual(now.sheet ? ["sheet"] : []);
+        expect(navigation.pushed).toEqual(goesToBoard ? ["/board"] : []);
+        now.sheet = false;
+        show({ isFocused: now.isFocused });
+      }
+    }),
+    { numRuns: 200 },
+  );
 });
 
 describe("Android's Back in a chat the board opened", () => {

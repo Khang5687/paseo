@@ -1,9 +1,37 @@
 import React from "react";
 import { cleanup, fireEvent, render } from "@testing-library/react";
+import { assert as assertProperty, constantFrom, integer, nat, property } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SegmentedControl } from "./segmented-control";
 
 afterEach(cleanup);
+
+it("rule: a screen reader says which choice is on, in a way a button may carry", () => {
+  assertProperty(
+    property(
+      integer({ min: 2, max: 5 }),
+      nat(4),
+      constantFrom("track", "pills"),
+      (count, picked, variant) => {
+        cleanup();
+        const values = Array.from({ length: count }, (_, index) => `choice-${index}`);
+        const { getByTestId } = render(
+          <SegmentedControl
+            variant={variant}
+            value={values[picked % count]!}
+            onValueChange={vi.fn()}
+            options={values.map((value) => ({ value, label: value, testID: value }))}
+          />,
+        );
+        const buttons = values.map((value) => getByTestId(value));
+        expect(buttons.map((button) => button.getAttribute("aria-pressed"))).toEqual(
+          values.map((_, index) => String(index === picked % count)),
+        );
+        expect(buttons.filter((button) => button.hasAttribute("aria-selected"))).toEqual([]);
+      },
+    ),
+  );
+});
 
 describe("SegmentedControl", () => {
   it("marks the selected segment via aria-pressed in the default variant", () => {

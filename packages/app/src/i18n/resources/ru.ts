@@ -244,6 +244,7 @@ export const ru: TranslationResources = {
       mobile: "Сообщение,@files,/commands",
       fallback: "Сообщение...",
       terminal: "Prompt",
+      mobileShort: "Сообщение, @ или /",
     },
     input: {
       accessibilityLabel: "Написать агенту...",

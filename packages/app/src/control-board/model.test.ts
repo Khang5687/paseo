@@ -1,4 +1,14 @@
-import { assert as assertProperty, constantFrom, integer, oneof, property } from "fast-check";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  option,
+  property,
+  record,
+  tuple,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { scriptJobProgress } from "@/background-work/script-job";
@@ -161,6 +171,64 @@ test("rule: the words of a job and the timer beside it say the same minutes", ()
       const words = /(<?\d+) min$/.exec(label)?.[1];
       expect(words).toBe(timerMinutes(formatElapsedMinutes(ms)));
     }),
+  );
+});
+
+const timeOf = (minute: number) => new Date(START + minute * MINUTE).toISOString();
+const anyMinute = integer({ min: 0, max: 24 * 60 });
+interface ChatAtWork {
+  host: "omen" | "mac";
+  turns: (number | undefined)[];
+}
+const chatAtWork = record({
+  host: constantFrom("omen", "mac"),
+  /** When each of its agents started its turn; an agent at rest has none. */
+  turns: array(option(anyMinute, { nil: undefined }), { maxLength: 3 }),
+});
+
+/** When a chat's oldest turn started; null when no agent in it has one of its own. */
+function workingSince({ turns }: ChatAtWork): number | null {
+  const started = turns.filter((minute) => minute !== undefined);
+  return started.length > 0 ? START + Math.min(...started) * MINUTE : null;
+}
+
+/** The working chats of a host, as it sends them on a new connection: each with a new time. */
+function hostAtWork(chats: ReadonlyMap<string, ChatAtWork>, connectedAt: number) {
+  const agents: Record<string, { workspaceId: string; turnStartedAt?: string }> = {};
+  for (const [id, { turns }] of chats) {
+    turns.forEach((minute, index) => {
+      const turnStartedAt = minute === undefined ? undefined : timeOf(minute);
+      agents[`${id}-${index}`] = { workspaceId: id, turnStartedAt };
+    });
+  }
+  const workspaces = [...chats.keys()].map((id) => workspace(id, "running", timeOf(connectedAt)));
+  return session({ workspaces, agents });
+}
+
+test("rule: a working chat's timer counts from the start of its turn, however often the app connects again", () => {
+  assertProperty(
+    property(
+      array(chatAtWork, { minLength: 1, maxLength: 5 }),
+      tuple(anyMinute, anyMinute),
+      (chats, connections) => {
+        const hosts = { omen: new Map<string, ChatAtWork>(), mac: new Map<string, ChatAtWork>() };
+        chats.forEach((chat, index) => hosts[chat.host].set(`chat${index}`, chat));
+        const starts = new Map(
+          chats.map((chat, index) => [`${chat.host}:chat${index}`, workingSince(chat)]),
+        );
+        for (const connectedAt of connections) {
+          const working = listWorkingChats({
+            omen: hostAtWork(hosts.omen, connectedAt),
+            mac: hostAtWork(hosts.mac, connectedAt),
+          });
+          const times = working.map(({ runningSince }) => runningSince);
+          expect(new Map(working.map((chat) => [chat.key, chat.runningSince]))).toEqual(starts);
+          // The longest at work first, the ones without a turn of their own last.
+          const known = times.filter((since) => since !== null);
+          expect(times.slice(0, known.length)).toEqual(known.toSorted((a, b) => a - b));
+        }
+      },
+    ),
   );
 });
 

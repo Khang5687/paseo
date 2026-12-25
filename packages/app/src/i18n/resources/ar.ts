@@ -245,6 +245,7 @@ export const ar: TranslationResources = {
       mobile: "الرسالة، @files ، /commands",
       fallback: "رسالة...",
       terminal: "Prompt",
+      mobileShort: "الرسالة، @ أو /",
     },
     input: {
       accessibilityLabel: "وكيل الرسائل...",

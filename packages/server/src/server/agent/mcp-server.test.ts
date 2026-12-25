@@ -15,6 +15,13 @@ import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record as anyRecord,
+} from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { realpathSync } from "node:fs";
 import { access, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -10049,6 +10056,57 @@ it("rejects hidden agent-worktree placement and directs callers to workspace cre
       baseBranch: "main",
     }),
   ).rejects.toThrow("create_workspace");
+});
+
+it("rule: an agent that says where a new chat goes in an old way is told the new one", async () => {
+  const { agentManager, agentStorage, spies } = createTestDeps();
+  spies.agentManager.getAgent.mockReturnValue({
+    id: "parent-agent",
+    config: {},
+    cwd: process.cwd(),
+    workspaceId: "wks_parent",
+    provider: "codex",
+    currentModeId: "full-access",
+  } as ManagedAgent);
+  const serverFor = async (callerAgentId?: string) =>
+    registeredTool(
+      await createAgentMcpServer({
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        callerAgentId,
+        logger: createTestLogger(),
+      }),
+      "create_agent",
+    );
+  const tools = { chat: await serverFor("parent-agent"), outside: await serverFor() };
+  await assertProperty(
+    asyncProperty(
+      constantFrom("chat" as const, "outside" as const),
+      anyRecord(
+        {
+          cwd: constantFrom("/tmp", "~/git/paseo", ""),
+          detached: boolean(),
+          relationship: constantFrom("subagent", "detached"),
+          workspace: constantFrom("current", "new"),
+          workspaceId: constantFrom("wks_x"),
+        },
+        { requiredKeys: ["cwd", "workspaceId"] },
+      ),
+      async (caller, placement) => {
+        const input = { provider: "codex/gpt-5.4", title: "Helper", initialPrompt: "test" };
+        const error = await tools[caller]
+          .handler({ ...input, ...placement })
+          .catch((reason: Error) => reason);
+        expect(error).toBeInstanceOf(PaseoToolInputError);
+        const said = (error as Error).message;
+        expect(said).toContain("create_agent takes workspaceId");
+        expect(said).toContain("create_workspace");
+        expect(said).toContain("paseo run --cwd");
+      },
+    ),
+    { numRuns: 40 },
+  );
 });
 
 it("tells a create_agent caller with cwd what to pass instead", async () => {

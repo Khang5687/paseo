@@ -99,27 +99,27 @@ async function openPicker(
   picker: Picker,
   pathname: string,
   workspaces = PROJECT_IDS.map((id) => makeWorkspace(id)),
+  onMac: WorkspaceDescriptor[] = [],
 ) {
   const { width, height, testID, show } = PICKER[picker];
   await page.viewport(width, height);
   route.pathname = pathname;
-  seedHosts([
-    {
-      serverId: SERVER_ID,
-      label: "Local",
-      online: {
-        client: {
-          listLabels: async () => ({ labels: [] }),
-          listProjects: async () => ({ projects: [] }),
-          listWorkspaces: async () => ({ workspaces: [] }),
-        } as never,
-        features: {},
-      },
-    },
-  ]);
+  const online = {
+    client: {
+      listLabels: async () => ({ labels: [] }),
+      listProjects: async () => ({ projects: [] }),
+      listWorkspaces: async () => ({ workspaces: [] }),
+    } as never,
+    features: {},
+  };
+  const computers = [{ serverId: SERVER_ID, label: "Local", chats: workspaces }];
+  if (onMac.length > 0) computers.push({ serverId: "srv-mac", label: "Mac", chats: onMac });
+  seedHosts(computers.map(({ serverId, label }) => ({ serverId, label, online })));
   act(() => {
-    seedRuntimeWorkspaces(SERVER_ID, new Map(workspaces.map((entry) => [entry.id, entry])));
-    useSessionStore.getState().setHasHydratedWorkspaces(SERVER_ID, true);
+    for (const { serverId, chats } of computers) {
+      seedRuntimeWorkspaces(serverId, new Map(chats.map((entry) => [entry.id, entry])));
+      useSessionStore.getState().setHasHydratedWorkspaces(serverId, true);
+    }
   });
   await mountInApp(
     <WindowChromeProvider>
@@ -162,6 +162,42 @@ it("rule: the rail and the phone's chips mark Needs you or All, whichever he is 
       },
     ),
     { numRuns: 40 },
+  );
+}, 60_000);
+
+it("names the computer of two projects with one name and one folder", async () => {
+  const twin = { projectDisplayName: "site", projectRootPath: "/repo/site" };
+  await openPicker(
+    "chips",
+    "/",
+    [makeWorkspace("prj-site-here", twin)],
+    [makeWorkspace("prj-site-there", twin)],
+  );
+  const names = [...document.querySelectorAll('[data-testid^="sidebar-project-chip-item-"]')].map(
+    (chip) => chip.getAttribute("aria-label"),
+  );
+  expect(names.toSorted()).toEqual(["site · Local", "site · Mac"]);
+});
+
+it("rule: no button of the rail or the chips sits inside another one", async () => {
+  const CONTROLS = ["button", "tab", "link", "menuitem"].map((role) => `[role="${role}"]`);
+  const CONTROL = ["button", "a[href]", ...CONTROLS].join(", ");
+  await assertProperty(
+    asyncProperty(
+      constantFrom<Picker>("rail", "chips"),
+      constantFrom(...PAGES),
+      integer({ min: 2, max: 9 }),
+      async (picker, pathname, count) => {
+        const projects = Array.from({ length: count }, (_, index) =>
+          makeWorkspace(`prj-n${index}`),
+        );
+        await openPicker(picker, pathname, projects);
+        const controls = [...document.querySelectorAll<HTMLElement>(CONTROL)];
+        const nested = controls.filter((control) => control.parentElement?.closest(CONTROL));
+        expect(nested.map((control) => control.outerHTML.slice(0, 200))).toEqual([]);
+      },
+    ),
+    { numRuns: 25 },
   );
 }, 60_000);
 

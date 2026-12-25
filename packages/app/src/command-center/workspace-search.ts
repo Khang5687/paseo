@@ -266,6 +266,7 @@ export function projectLabelsForSearch(
       key: project.viewKey,
       name: project.projectName,
       path: project.hosts[0]?.repoRoot ?? "",
+      hostLabel: project.hosts[0]?.serverName,
     })),
   );
   return new Map(

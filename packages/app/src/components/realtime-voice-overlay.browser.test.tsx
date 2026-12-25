@@ -1,12 +1,21 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { PortalProvider } from "@gorhom/portal";
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  record,
+} from "fast-check";
 import { View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
+import { LANGUAGE_OPTIONS } from "@/i18n/locales";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import type { VoiceListenView } from "@/voice/voice-runtime";
 import { RealtimeVoiceOverlay } from "./realtime-voice-overlay";
@@ -62,7 +71,7 @@ const NOOP = () => {};
 // Composer padding on each side of the bar.
 const COMPOSER_PADDING = 16;
 // Android scales text with the font setting and leaves dp alone; zoom on text does the same here.
-const LARGE_TEXT_CSS = '[dir="auto"] { zoom: 1.3; }';
+const largeTextCss = (fontScale: number) => `[dir="auto"] { zoom: ${fontScale}; }`;
 const LONG_TALK =
   "Okay so what I want you to do next is go through every open pull request and tell me which ones";
 
@@ -70,7 +79,7 @@ let root: Root | null = null;
 let container: HTMLDivElement | null = null;
 let largeText: HTMLStyleElement | null = null;
 
-afterEach(() => {
+function unmountBar() {
   if (root) act(() => root?.unmount());
   container?.remove();
   largeText?.remove();
@@ -80,13 +89,22 @@ afterEach(() => {
   voice.listenState = null;
   voice.liveText = "";
   voice.waitingForOver = false;
+}
+
+afterEach(async () => {
+  unmountBar();
+  await i18n.changeLanguage("en");
 });
 
-async function mountBar(screenWidth: number, fontScale: number): Promise<HTMLElement> {
+async function mountBar(
+  screenWidth: number,
+  fontScale: number,
+  isMuted = false,
+): Promise<HTMLElement> {
   await page.viewport(screenWidth, 844);
   if (fontScale !== 1) {
     largeText = document.createElement("style");
-    largeText.textContent = LARGE_TEXT_CSS;
+    largeText.textContent = largeTextCss(fontScale);
     document.head.appendChild(largeText);
   }
   const host = document.createElement("div");
@@ -102,7 +120,7 @@ async function mountBar(screenWidth: number, fontScale: number): Promise<HTMLEle
           <CompactViewportContext.Provider value>
             <RealtimeVoiceOverlay
               agentStop={AGENT_STOP}
-              isMuted={false}
+              isMuted={isMuted}
               isSwitching={false}
               onToggleMute={NOOP}
               onStop={NOOP}
@@ -144,14 +162,14 @@ function overlaps(a: DOMRect, b: DOMRect): boolean {
 const BUTTONS = {
   microphone: '[data-testid="realtime-voice-microphone"]',
   black: '[data-testid="realtime-voice-black"]',
-  mute: '[aria-label="Mute realtime voice"]',
   endVoice: '[data-testid="realtime-voice-end"]',
   agentStop: '[data-testid="agent-stop"]',
 };
 
-function expectFits(bar: HTMLElement): void {
+function expectFits(bar: HTMLElement, muteLabel = "Mute realtime voice"): void {
   const barRect = bar.getBoundingClientRect();
-  const buttons = Object.entries(BUTTONS).map(([name, selector]) => ({
+  const all = { ...BUTTONS, mute: `[aria-label="${muteLabel}"]` };
+  const buttons = Object.entries(all).map(([name, selector]) => ({
     name,
     rect: rectOf(bar, selector),
   }));
@@ -175,6 +193,36 @@ function expectFits(bar: HTMLElement): void {
     }
   }
 }
+
+const LANGUAGES = LANGUAGE_OPTIONS.map(({ value }) => value).filter((value) => value !== "system");
+
+it("rule: every button of the voice bar is whole and free, on any phone, text size and language", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 320, max: 430 }),
+      constantFrom(1, 1.15, 1.3),
+      constantFrom(...LANGUAGES),
+      record({
+        isMuted: boolean(),
+        isAsleep: boolean(),
+        waitsForOver: boolean(),
+        isTalking: boolean(),
+      }),
+      async (screenWidth, fontScale, language, now) => {
+        unmountBar();
+        await i18n.changeLanguage(language);
+        voice.liveText = now.isTalking ? LONG_TALK : "";
+        voice.waitingForOver = now.waitsForOver;
+        voice.listenState = now.isAsleep
+          ? { state: "waiting_for_wake", mode: "wake", endsAt: null }
+          : { state: "listening", mode: "always", endsAt: null };
+        const bar = await mountBar(screenWidth, fontScale, now.isMuted);
+        expectFits(bar, i18n.t(`realtimeVoice.actions.${now.isMuted ? "unmute" : "mute"}`));
+      },
+    ),
+    { numRuns: 40 },
+  );
+});
 
 describe("voice bar at phone width", () => {
   for (const screenWidth of [360, 390, 412]) {

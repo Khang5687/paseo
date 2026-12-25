@@ -20,6 +20,7 @@ import {
   boolean,
   constantFrom,
   integer,
+  nat,
 } from "fast-check";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -156,6 +157,40 @@ it("rule: a tab's name is cut only when the bar has no room left or the name is 
         if (isCut && width < LONG_NAME_WIDTH - 1) {
           expect(room).toBeLessThan(ROW_SPARE + count);
         }
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("rule: a screen reader finds the tabs in one list with the open one marked, and Space opens one", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 1, max: 6 }),
+      nat(5),
+      nat(5),
+      integer({ min: 320, max: 1400 }),
+      async (count, openAt, pickedAt, availableWidth) => {
+        const ids = Array.from({ length: count }, (_, index) => `t${index}`);
+        const [open, picked] = [ids[openAt % count]!, ids[pickedAt % count]!];
+        const onSelect = vi.fn();
+        await renderStrip(ids, {
+          tabs: ids.map((id) => createTestTabStripItem(id, id === open)),
+          availableWidth,
+          onSelect,
+        });
+        const lists = [...container.querySelectorAll('[role="tablist"]')];
+        expect(lists).toHaveLength(1);
+        const tabs = [...lists[0]!.querySelectorAll<HTMLElement>('[role="tab"]')];
+        expect(tabs.map((tab) => tab.dataset.testid)).toEqual(
+          ids.map((id) => `workspace-tab-${id}`),
+        );
+        expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(
+          ids.map((id) => String(id === open)),
+        );
+        act(() => (chip(picked).element() as HTMLElement).focus());
+        await userEvent.keyboard("[Space]");
+        expect(onSelect.mock.calls).toEqual([[picked]]);
       },
     ),
     { numRuns: 25 },

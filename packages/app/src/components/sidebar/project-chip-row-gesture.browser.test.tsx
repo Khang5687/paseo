@@ -4,6 +4,7 @@ import {
   asyncProperty,
   constantFrom,
   integer,
+  pre,
   tuple,
 } from "fast-check";
 import React, { act, useEffect, useState, type ReactNode } from "react";
@@ -27,8 +28,15 @@ import { SidebarModelProvider } from "@/components/sidebar/workspaces/model";
 import { ToastProvider } from "@/contexts/toast-context";
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { i18n } from "@/i18n/i18next";
-import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
-import { MobilePanelsProvider, useMobilePanelsRuntime } from "@/mobile-panels/provider";
+import {
+  useCloseAgentListGesture,
+  usePanelAwareHorizontalScrollGesture,
+} from "@/mobile-panels/gestures";
+import {
+  MobilePanelsProvider,
+  useMobilePanelGestureRefs,
+  useMobilePanelsRuntime,
+} from "@/mobile-panels/provider";
 import { getHostRuntimeStore, type HostRuntimeController } from "@/runtime/host-runtime";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
@@ -268,6 +276,10 @@ async function mountOpenSidebar(): Promise<void> {
   await expect
     .poll(() => document.querySelector('[data-testid="sidebar-project-chip-scroll"]'))
     .not.toBeNull();
+  await openSidebar();
+}
+
+async function openSidebar(): Promise<void> {
   // Outside act: wrapping this call in act left React's act queue open, and the next test's
   // render never flushed.
   usePanelStore.getState().showMobileAgentList();
@@ -326,11 +338,15 @@ test("rule: a finger that starts on the projects never moves the sidebar, wherev
       place,
       array(tuple(place, integer({ min: 0, max: 300 })), { minLength: 1, maxLength: 2 }),
       async (line, x, path) => {
+        await openSidebar();
         const { top, height, left, right } = rectOf(line);
         const y = top + height / 2;
+        // On a chip: past the last one there is only the sidebar.
+        const startX = Math.max(left + 5, Math.min(x, right - 5));
+        // A finger that stays where it is taps the chip, and a tap closes the sidebar.
+        pre(path.some(([toX, down]) => Math.hypot(toX - startX, down) >= 60));
         const positions = await swipe([
-          // On a chip: past the last one there is only the sidebar.
-          { x: Math.max(left + 5, Math.min(x, right - 5)), y },
+          { x: startX, y },
           ...path.map(([toX, down]) => ({ x: toX, y: y + down })),
         ]);
         expect(positions.filter((position) => position !== SIDEBAR_OPEN)).toEqual([]);
@@ -340,6 +356,35 @@ test("rule: a finger that starts on the projects never moves the sidebar, wherev
     { numRuns: 8 },
   );
 }, 60_000);
+
+// Only Android needs these settings: its list takes the touch later than the row, and
+// `disallowInterruption` alone keeps the row's touch then. In a browser the list gives up by
+// itself, so no swipe above can show that the setting is gone.
+it("keeps the touch of a row that scrolls sideways, also when the list wants it", () => {
+  let settings: Record<string, unknown> = {};
+  let panelGestures: unknown;
+  function Probe() {
+    panelGestures = useMobilePanelGestureRefs();
+    settings = usePanelAwareHorizontalScrollGesture().config;
+    return null;
+  }
+  host = document.createElement("div");
+  const created = createRoot(host);
+  root = created;
+  act(() =>
+    created.render(
+      <Providers>
+        <Probe />
+      </Providers>,
+    ),
+  );
+  expect(panelGestures).toHaveLength(3);
+  expect(settings).toMatchObject({
+    blocksHandlers: panelGestures,
+    disallowInterruption: true,
+    shouldCancelWhenOutside: false,
+  });
+});
 
 describe("phone sidebar chip row", () => {
   // On Android the list's scroller takes the touch as soon as the finger drifts down. Before the
