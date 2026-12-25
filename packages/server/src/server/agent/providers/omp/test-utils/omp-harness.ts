@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as waitForImmediate } from "node:timers/promises";
 import pino from "pino";
+import { vi } from "vitest";
 
 import type {
   AgentCreateSessionOptions,
@@ -201,43 +202,26 @@ export class OmpHarness {
     return events;
   }
 
-  async compact(statsAfter: OmpSessionStats, error?: Error): Promise<AgentStreamEvent[]> {
-    const handler = this.requireSession().tryHandleOutOfBand("/compact");
-    if (!handler) throw new Error("OMP session did not handle /compact out-of-band");
-    const runtime = this.omp.latestSession();
-    const sessionEventCount = this.events.length;
-    const emitted: AgentStreamEvent[] = [];
-    runtime.stats = statsAfter;
-    runtime.compactError = error ?? null;
-    await handler.run({ emit: (event) => emitted.push(event) });
-    return [...emitted, ...this.events.slice(sessionEventCount)];
-  }
-
-  /** Runs a `/compact …` line; `onPrompt` plays OMP's side once Paseo sends a prompt. */
-  async runCompactCommand(
+  /** Runs a `/compact …` turn to its end; `onPrompt` plays OMP's side once Paseo sends a prompt. */
+  async runCompactTurn(
     text: string,
     onPrompt?: (runtime: FakeOmpSession) => void,
-  ): Promise<{
-    events: AgentStreamEvent[];
-    prompts: string[];
-    compactRequests: Array<{ customInstructions?: string }>;
-  }> {
-    const handler = this.requireSession().tryHandleOutOfBand(text);
-    if (!handler) throw new Error(`OMP session did not handle ${text} out-of-band`);
+  ): Promise<{ events: AgentStreamEvent[]; prompts: string[] }> {
     const runtime = this.omp.latestSession();
-    const sessionEventCount = this.events.length;
-    const emitted: AgentStreamEvent[] = [];
     const promptSent = runtime.nextPrompt();
-    const run = handler.run({ emit: (event) => emitted.push(event) });
+    const { turnId } = await this.requireSession().startTurn(text);
     if (onPrompt) {
       await promptSent;
       onPrompt(runtime);
     }
-    await run;
+    await vi.waitFor(() => {
+      if (!this.turnLifecycle().some((event) => event.turnId === turnId)) {
+        throw new Error(`The ${text} turn has not ended`);
+      }
+    });
     return {
-      events: [...emitted, ...this.events.slice(sessionEventCount)],
+      events: this.events.filter((event) => "turnId" in event && event.turnId === turnId),
       prompts: runtime.prompts.map((prompt) => prompt.message),
-      compactRequests: [...runtime.compactRequests],
     };
   }
 
@@ -656,8 +640,17 @@ export class OmpHarness {
     return events;
   }
 
-  configureCompact(options: { error?: Error }): void {
-    this.omp.latestSession().compactError = options.error ?? null;
+  configureCompact(options: {
+    error?: Error;
+    tokensBefore?: number;
+    statsAfter?: OmpSessionStats;
+    hold?: boolean;
+  }): void {
+    const runtime = this.omp.latestSession();
+    runtime.compactError = options.error ?? null;
+    runtime.compactTokensBefore = options.tokensBefore ?? null;
+    runtime.holdsCompact = options.hold ?? false;
+    if (options.statsAfter) runtime.stats = options.statsAfter;
   }
 
   compactRequests() {

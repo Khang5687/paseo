@@ -32,6 +32,8 @@ export interface PendingForegroundRun {
   notificationOnlySources: Set<string> | null;
   /** A rewind holds the run as a lock and never starts a turn, so it stages events it never replays. */
   holdsRewind: boolean;
+  /** The prompt is `/compact`, so the whole run is one compaction. */
+  compacts: boolean;
   stagedEvents: SessionEvent[];
   start: ForegroundRunStart;
   turnStartedPromise: Promise<void>;
@@ -71,6 +73,7 @@ export class AgentRunState {
       notificationOnly?: boolean;
       notificationOnlySources?: Iterable<string> | null;
       holdsRewind?: boolean;
+      compacts?: boolean;
     },
   ): PendingForegroundRun {
     let sources: Set<string> | null = null;
@@ -83,6 +86,7 @@ export class AgentRunState {
       notificationOnly: sources !== null,
       notificationOnlySources: sources,
       holdsRewind: options?.holdsRewind ?? false,
+      compacts: options?.compacts ?? false,
     });
     this.runs.set(agentId, pendingRun);
     return pendingRun;
@@ -105,6 +109,11 @@ export class AgentRunState {
     if (run?.kind === "foreground" && run.notificationOnlySources !== null) {
       for (const sourceId of sources) run.notificationOnlySources.add(sourceId);
     }
+  }
+
+  isCompactRun(agentId: string): boolean {
+    const run = this.runs.get(agentId);
+    return run?.kind === "foreground" && run.compacts;
   }
 
   isNotificationOnlyRun(agentId: string): boolean {
@@ -448,10 +457,12 @@ function createPendingForegroundRun({
   notificationOnly,
   notificationOnlySources,
   holdsRewind,
+  compacts,
 }: {
   notificationOnly: boolean;
   notificationOnlySources: Set<string> | null;
   holdsRewind: boolean;
+  compacts: boolean;
 }): PendingForegroundRun {
   let resolveTurnStarted!: () => void;
   const turnStartedPromise = new Promise<void>((resolvePromise) => {
@@ -463,6 +474,7 @@ function createPendingForegroundRun({
     notificationOnly,
     notificationOnlySources,
     holdsRewind,
+    compacts,
     start: { status: "pending" },
     turnStartedPromise,
     resolveTurnStarted,

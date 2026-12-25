@@ -32,7 +32,7 @@ export function CommandCard({ big, ...card }: CardProps & { big: BigTodo }): Rea
   const skip = useTodoSkip(row);
   const skipping = skip.available && skip.open;
   // Skip takes the place of the steps, so then only the sentence says what he skips.
-  const sentence = skipping ? sentenceCase(row.todo.text) : todoSentence(row.todo.text, steps);
+  const sentence = skipping ? sentenceCase(row.todo.text) : todoSentence(row.todo, steps);
   return (
     <View
       style={[styles.card, phone ? styles.cardPhone : null]}
@@ -135,7 +135,7 @@ function CardStep({
               </Text>
             )}
           </View>
-          <View style={styles.keys}>
+          <View style={[styles.keys, styles.stepKeys]}>
             {explain}
             {step.run ? (
               <Key
@@ -196,10 +196,10 @@ const styles = StyleSheet.create((theme) => ({
     rowGap: 8,
   },
   stepText: {
-    flexGrow: 1,
+    flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 220,
-    minWidth: 0,
+    minWidth: 220,
     gap: 3,
   },
   number: {
@@ -240,6 +240,10 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: "100%",
     columnGap: 10,
     rowGap: 6,
+  },
+  // Grows by a hair, like the buttons of `needs-you/owner-todos.tsx`.
+  stepKeys: {
+    flexGrow: 1,
   },
   run: {
     minWidth: 110,

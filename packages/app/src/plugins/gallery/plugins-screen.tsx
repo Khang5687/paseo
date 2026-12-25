@@ -225,9 +225,12 @@ const styles = StyleSheet.create((theme) => ({
     // Rows scroll out of sight before they reach the controls.
     paddingBottom: theme.spacing[3],
   },
+  // With big text on a narrow phone the tabs go under the host filter.
   toolbarControls: {
     flexShrink: 1,
+    maxWidth: "100%",
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
     gap: theme.spacing[3],
   },

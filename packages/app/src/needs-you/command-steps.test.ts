@@ -6,6 +6,7 @@ import {
   commandSteps,
   pendingCommands,
   todoSentence,
+  type CommandStep,
 } from "./command-steps";
 
 const command = (
@@ -157,6 +158,52 @@ describe("addedSentence", () => {
     expect(added(text, label, title)).toBe(text);
   });
 
+  test.each([
+    // The owner's own card (2026-12-24).
+    [
+      "Run C7 when the iPad is next to you, so it can install the app.",
+      "Run C7 when the iPad is next to you.",
+    ],
+    [
+      "run C7 with your iPad unlocked so that the app installs and you can test both pens",
+      "run C7 with your iPad unlocked",
+    ],
+  ])("the condition without its reason: %s", (text, shown) => {
+    const title = "Lets your iPad install the Bible app, so you can try the Apple Pencil page";
+    expect(added(text, "C7", title)).toBe(shown);
+    expect(added(text, "C7", "")).toBe(text);
+  });
+
+  test.each([
+    "run C7 when the iPad is near, so it can install the app, then open it",
+    "run C7 when the iPad is near, so it can install the app. Restart the phone",
+    "run C7 when the iPad is near, so the app installs, open it",
+    "run C7 when the iPad is near, so keep it unlocked",
+    "run C7 when you have done so on the iPad",
+  ])("the whole sentence when its end may hold a step: %s", (text) => {
+    expect(added(text, "C7", "installs the app")).toBe(text);
+  });
+
+  // The owner's own item (2026-12-24), which said the deleting twice.
+  const EMAIL = "send the code-link email to Dr. Dwight from Outlook Drafts";
+  const DELETES =
+    "deletes the spare copy of your school sign-in that the recorder left on the Omen";
+
+  test("the other job alone, when the title says the rest", () => {
+    const text = `${EMAIL}, and run C21 (earlier message) to delete the spare copy of your school sign-in.`;
+    expect(added(text, "C21", DELETES)).toBe(EMAIL);
+    expect(added(`${EMAIL} and run C21`, "C21", "")).toBe(EMAIL);
+  });
+
+  test.each([
+    `${EMAIL}, and run C21 when the recorder is off`,
+    `${EMAIL}, and run C21 (close Chrome first)`,
+    `${EMAIL}, and run C21, then restart the recorder`,
+    `${EMAIL}, and run C21 or C22`,
+  ])("the whole sentence when the run holds more: %s", (text) => {
+    expect(added(text, "C21", DELETES)).toBe(text);
+  });
+
   test("the reason stays when the agent gave the command no words", () => {
     expect(added("run C5 so the app starts", "C5", "")).toBe("run C5 so the app starts");
     expect(added("run C5", "C5", "")).toBeNull();
@@ -166,18 +213,32 @@ describe("addedSentence", () => {
 describe("todoSentence", () => {
   const titled = command("C7", "echo a", { title: "installs the app" });
 
+  const sentence = (text: string, steps: CommandStep[], skipped?: string[]) =>
+    todoSentence({ text, skipped }, steps);
+
   test("goes when the title of the one command says it, and else starts with a capital", () => {
-    expect(todoSentence("run C7 to install the app", commandSteps([titled]))).toBeNull();
-    expect(todoSentence("run C7, then restart it", commandSteps([titled]))).toBe(
+    expect(sentence("run C7 to install the app", commandSteps([titled]))).toBeNull();
+    expect(sentence("run C7, then restart it", commandSteps([titled]))).toBe(
       "Run C7, then restart it",
     );
   });
 
+  test("is the job that is left once he skipped the command", () => {
+    const skipped = ["C7"];
+    expect(sentence("pay the bill, and run C7 (above) to open it", [], skipped)).toBe(
+      "Pay the bill",
+    );
+    // The job after the command makes no sense alone.
+    const whole = "Pay the bill, and run C7, then restart it";
+    expect(sentence(whole, [], skipped)).toBe(whole);
+    expect(sentence("run C7, then restart it", [], skipped)).toBe("Run C7, then restart it");
+  });
+
   test("stays with several commands, with none, and with a host older than titles", () => {
     const both = commandSteps([titled, command("C8", "echo b", { title: "restarts it" })]);
-    expect(todoSentence("run C7 and C8", both)).toBe("Run C7 and C8");
-    expect(todoSentence("pay the bill", [])).toBe("Pay the bill");
-    expect(todoSentence("run C5", commandSteps([command("C5", "echo a")]))).toBe("Run C5");
+    expect(sentence("run C7 and C8", both)).toBe("Run C7 and C8");
+    expect(sentence("pay the bill", [])).toBe("Pay the bill");
+    expect(sentence("run C5", commandSteps([command("C5", "echo a")]))).toBe("Run C5");
   });
 });
 

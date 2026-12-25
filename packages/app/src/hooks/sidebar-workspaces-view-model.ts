@@ -66,6 +66,8 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   archiveSaveStatus?: "saving" | "failed" | null;
   /** Why the save failed; null otherwise. */
   archiveSaveReason?: string | null;
+  /** True once its main agents handed over, false before; null when nothing is handed over. */
+  archiveHandoverDone?: boolean | null;
   diffStat: { additions: number; deletions: number } | null;
   prHint: PrHint | null;
   archiveHasUncommittedChanges: boolean | null;
@@ -78,8 +80,10 @@ export interface SidebarWorkspaceEntry extends SidebarStatusWorkspacePlacement {
   waitingOnJob: string | null;
   /** "3 of 7 steps" while its working chat goes through its own to-do list; null otherwise. */
   steps?: { completed: number; total: number } | null;
-  /** A chat here is paused after its turn (docs/spend.md). */
+  /** A chat here is paused after its turn (docs/pause.md). */
   paused?: boolean;
+  /** The paused chat is a main agent on hold with its subagents. */
+  onHold?: boolean;
   // A new main agent here that the user has not opened yet: the row shows a "New" tag.
   isNew?: boolean;
 }
@@ -192,8 +196,7 @@ export function createSidebarWorkspaceEntry(input: {
     createdAt: input.workspace.createdAt,
     lastUserMessageAt: input.workspace.lastUserMessageAt,
     archivingAt: input.workspace.archivingAt,
-    archiveSaveStatus: input.workspace.archiveSave?.status ?? null,
-    archiveSaveReason: input.workspace.archiveSave?.reason ?? null,
+    ...archiveSaveFields(input.workspace.archiveSave),
     diffStat: input.workspace.diffStat,
     prHint: selectPrHintFromStatus(
       input.workspace.githubRuntime?.pullRequest,
@@ -207,14 +210,28 @@ export function createSidebarWorkspaceEntry(input: {
   };
 }
 
+function archiveSaveFields(
+  save: WorkspaceDescriptor["archiveSave"],
+): Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason" | "archiveHandoverDone"> {
+  return {
+    archiveSaveStatus: save?.status ?? null,
+    archiveSaveReason: save?.reason ?? null,
+    archiveHandoverDone: save?.handover?.done ?? null,
+  };
+}
+
 function activityFields(
   activity: WorkspaceAgentActivity | undefined,
-): Pick<SidebarWorkspaceEntry, "nextRunAt" | "waitingOnJob" | "steps" | "paused" | "isNew"> {
+): Pick<
+  SidebarWorkspaceEntry,
+  "nextRunAt" | "waitingOnJob" | "steps" | "paused" | "onHold" | "isNew"
+> {
   return {
     nextRunAt: activity?.nextRunAt ?? null,
     waitingOnJob: activity?.waitingOn ?? null,
     steps: activity?.steps ?? null,
     paused: activity?.paused === true,
+    onHold: activity?.onHold === true,
     isNew: activity?.hasUnseenAgent ?? false,
   };
 }

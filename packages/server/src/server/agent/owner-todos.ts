@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
 import type { AgentOwnerTodo, AgentOwnerTodoCommand } from "@getpaseo/protocol/messages";
+import {
+  hasJobBesideRun,
+  openTodoCommands,
+  splitJobBeforeRun,
+} from "@getpaseo/protocol/owner-todo-commands";
 
 /**
  * The owner's own to-dos, from the `Left to do` section that ends an agent's reply:
@@ -292,9 +297,12 @@ export async function applyReplyTodos(input: {
       if (!known.has(command.label)) known.set(command.label, command);
     }
   }
-  const missing = new Set(
-    texts.flatMap((text) => mentionedLabels(text)).filter((label) => !known.has(label)),
-  );
+  // What he skipped on an item stays skipped while the item is listed.
+  const openLabels = (text: string) => {
+    const skipped = previous.get(todoIdOf(text))?.skipped;
+    return mentionedLabels(text).filter((label) => !skipped?.includes(label));
+  };
+  const missing = new Set(texts.flatMap(openLabels).filter((label) => !known.has(label)));
   if (missing.size > 0) {
     await input.scanEarlierReplies((earlier) => {
       for (const [label, command] of parseReplyCommands(earlier)) {
@@ -305,20 +313,20 @@ export async function applyReplyTodos(input: {
   }
   const todos: AgentOwnerTodo[] = [];
   for (const text of texts) {
-    const key = normalizeTodoText(text);
-    if (done.has(key)) continue;
-    const id = `t${createHash("sha1").update(key).digest("hex").slice(0, 12)}`;
-    const ran = previous.get(id)?.commands;
-    const commands = mentionedLabels(text).flatMap((label) => {
+    if (done.has(normalizeTodoText(text))) continue;
+    const id = todoIdOf(text);
+    const before: Partial<AgentOwnerTodo> = previous.get(id) ?? {};
+    const { skipped, lastRun } = before;
+    const commands = openLabels(text).flatMap((label) => {
       const command = known.get(label);
-      return command ? [keepRanAt(command, ran)] : [];
+      return command ? [keepRanAt(command, before.commands)] : [];
     });
-    const lastRun = previous.get(id)?.lastRun;
     todos.push({
       id,
       text,
       ...(commands.length > 0 ? { commands } : {}),
-      listedAt: previous.get(id)?.listedAt ?? input.now,
+      ...(skipped ? { skipped } : {}),
+      listedAt: before.listedAt ?? input.now,
       lastListedAt: input.now,
       // A failed run stays on the row while the item still names that command.
       ...(lastRun && commands.some((command) => command.label === lastRun.label)
@@ -327,6 +335,11 @@ export async function applyReplyTodos(input: {
     });
   }
   return todos.slice(0, MAX_TODOS);
+}
+
+/** The same words give the same id in every reply. */
+function todoIdOf(text: string): string {
+  return `t${createHash("sha1").update(normalizeTodoText(text)).digest("hex").slice(0, 12)}`;
 }
 
 /** How long after the last reply that listed it a to-do turns old (owner decision Q643). */
@@ -376,19 +389,50 @@ export function markTodoDone(
   };
 }
 
-/** What the chat gets when the owner skips a to-do's commands: never read as "done". */
+/**
+ * Skips the commands of a to-do that have not run. The item leaves the list like Done, unless it
+ * holds another job ("send the email, and run C21"): that one stays, without the commands. A second
+ * skip is of that job. Returns the to-do as it was, or null when it is not listed.
+ */
+export function skipTodo(
+  todos: readonly AgentOwnerTodo[],
+  done: readonly string[],
+  todoIdToSkip: string,
+): { todo: AgentOwnerTodo; todos: AgentOwnerTodo[]; done?: string[] } | null {
+  const todo = todos.find((entry) => entry.id === todoIdToSkip);
+  if (!todo) return null;
+  const open = openTodoCommands(todo).map((command) => command.label);
+  if (open.length === 0 || !hasJobBesideRun(todo.text)) {
+    return markTodoDone(todos, done, todoIdToSkip);
+  }
+  // A failed run belongs to a command he now skips.
+  const { commands, lastRun: _, ...rest } = todo;
+  const ran = (commands ?? []).filter((command) => command.ranAt);
+  const next: AgentOwnerTodo = {
+    ...rest,
+    ...(ran.length > 0 ? { commands: ran } : {}),
+    skipped: [...(todo.skipped ?? []), ...open],
+  };
+  return { todo, todos: todos.map((entry) => (entry.id === todo.id ? next : entry)) };
+}
+
+/**
+ * What the chat gets when the owner skips a to-do's commands, or in quotes the job left beside them:
+ * never read as "done".
+ */
 export function formatTodoSkip(todo: AgentOwnerTodo, reason: string | undefined): string {
-  const what = (todo.commands ?? []).map((command) => command.label).join(", ") || todo.text;
+  const labels = openTodoCommands(todo).map((command) => command.label);
+  const what = labels.join(", ") || `"${splitJobBeforeRun(todo.text)?.job ?? todo.text}"`;
   const words = (reason ?? "").replace(/\s+/g, " ").trim();
   return words ? `skipped ${what}: ${words}` : `skipped ${what}, no reason given`;
 }
 
 /**
- * Whether a chat message is one `formatTodoSkip` wrote for a command. Its reason may name an open
- * question ("you said no to Q12") without answering it.
+ * Whether a chat message is one `formatTodoSkip` wrote. Its reason may name an open question ("you
+ * said no to Q12") without answering it.
  */
 export function isTodoSkipMessage(text: string): boolean {
-  return /^skipped C\d+(?:, C\d+)*(?::|, no reason given$)/.test(text);
+  return /^skipped (?:C\d+(?:, C\d+)*|".+")(?::|, no reason given$)/.test(text);
 }
 
 export type TodoRunResult =
@@ -397,9 +441,10 @@ export type TodoRunResult =
 
 /**
  * A Run of one of a to-do's commands ended. Exit 0 ticks the to-do off, the same as Done, once
- * every command it names ended so; until then it ticks that step. Any other code stays on the row
- * as `lastRun`. Null when the to-do or that command is no longer listed, or when this run was
- * already reported (two devices watching the same run).
+ * every command it names ended so; until then, or when the item holds another job too ("send the
+ * email, and run C21"), it ticks that step. Any other code stays on the row as `lastRun`. Null when
+ * the to-do or that command is no longer listed, or when this run was already reported (two devices
+ * watching the same run).
  */
 export function recordTodoRun(
   todos: readonly AgentOwnerTodo[],
@@ -416,7 +461,7 @@ export function recordTodoRun(
     const { ranAt: _, ...rest } = command;
     return clean ? { ...rest, ranAt: run.at } : rest;
   });
-  if (clean && commands.every((command) => command.ranAt)) {
+  if (clean && commands.every((command) => command.ranAt) && !hasJobBesideRun(todo.text)) {
     const marked = markTodoDone(todos, done, todo.id);
     return marked ? { kind: "ticked", ...marked } : null;
   }

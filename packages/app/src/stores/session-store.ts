@@ -25,6 +25,7 @@ import {
 } from "@/composer/submission/model";
 import type { PendingPermission } from "@/types/shared";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
 import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { AgentOwnerDraft } from "@getpaseo/protocol/hidden-chats/schemas";
 import type {
@@ -44,6 +45,7 @@ import type {
   ServerInfoStatusPayload,
   ProjectPlacementPayload,
   AgentOpenQuestion,
+  AgentElsewhereQuestion,
   AgentOwnerTodo,
   AgentTodoRunResult,
   ServerCapabilities,
@@ -131,14 +133,20 @@ export interface Agent {
   projectPlacement?: ProjectPlacementPayload | null;
   /** ❓ questions from the agent's replies that no user message has answered yet. */
   openQuestions?: AgentOpenQuestion[];
+  /** ❓ questions this chat asked that another chat has open (docs/questions.md). */
+  elsewhereQuestions?: AgentElsewhereQuestion[];
   /** The owner's own to-dos from the `Left to do` section of the agent's newest reply. */
   ownerTodos?: AgentOwnerTodo[];
   /** Finished to-do Runs waiting in the composer for the owner's next message (docs/owner-todos.md). */
   runResults?: AgentTodoRunResult[];
   /** Done and total items of the agent's newest to-do list, for "3 of 7 steps". */
   todoProgress?: { completed: number; total: number };
-  /** When the chat was paused after its turn (docs/spend.md); absent when it runs freely. */
+  /** When the chat was paused after its turn (docs/pause.md); absent when it runs freely. */
   pausedAt?: string;
+  /** When the running compaction started, null when none runs, absent on a host that never says. */
+  compactingSince?: string | null;
+  /** The main agent whose hold paused it, itself or one above it; absent when paused alone. */
+  pausedBy?: string;
   /** The owner hid this chat from every agent (docs/hidden-chats.md); absent when visible. */
   hiddenFromAgents?: boolean;
   /** Messages hidden chats left for the owner to send here, oldest first; absent when none. */
@@ -606,7 +614,7 @@ export function selectAgentTimelineState(
 
 /**
  * Text of the loaded user messages, newest first, with back-to-back repeats collapsed. A spoken
- * message gives its words, without the spoken-input tag.
+ * message gives its words, without the spoken-input tag. A script's message was not sent by the user.
  */
 export function selectAgentSentMessages(
   session: SessionState | undefined,
@@ -620,7 +628,7 @@ export function selectAgentSentMessages(
   const messages: string[] = [];
   for (let index = items.length - 1; index >= 0; index -= 1) {
     const item = items[index];
-    if (item.kind !== "user_message") continue;
+    if (item.kind !== "user_message" || unwrapScriptMessage(item.text) !== null) continue;
     const text = unwrapSpokenInput(item.text) ?? item.text;
     if (text.trim().length === 0) continue;
     if (messages[messages.length - 1] === text) continue;

@@ -4,6 +4,7 @@ import { cleanRunCommand } from "@getpaseo/protocol/owner-todo-commands";
 import {
   commandRunResult,
   promptWithRunResults,
+  splitRunResults,
   todoRunResult,
   withRunResults,
 } from "./todo-run-message.js";
@@ -237,6 +238,7 @@ import {
   AgentManager,
   AgentProviderSwitchStartError,
   AgentRunCancellationError,
+  SCRIPT_MESSAGE,
 } from "./agent/agent-manager.js";
 import { buildTimelinePromptIndex } from "./agent/timeline-prompt-index.js";
 import { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
@@ -1160,7 +1162,7 @@ export class Session {
     });
   }
 
-  /** The owner's own message resumes a paused chat before it is sent (docs/spend.md). */
+  /** The owner's own message resumes a paused chat before it is sent (docs/pause.md). */
   private async resumePausedForOwner(agentId: string): Promise<void> {
     const live = this.agentManager.getAgent(agentId);
     const pausedAt = live ? live.pausedAt : (await this.agentStorage.get(agentId))?.pausedAt;
@@ -2333,8 +2335,17 @@ export class Session {
 
   // COMPAT(timelineItemCapabilities): plugin items added in v0.8.0, notifications in v0.7.2,
   // provider switches in v0.18.0. Remove each gate after its client floor advances.
-  private supportsTimelineItem(item: { type: string }, source?: object): boolean {
+  private supportsTimelineItem(
+    item: { type: string; compaction?: unknown },
+    source?: object,
+  ): boolean {
     let capability: ClientCapability;
+    if (item.type === "error" && item.compaction === true) {
+      const readsOutcome = source
+        ? this.supportsForSource(CLIENT_CAPS.compactionOutcomes, source)
+        : this.supports(CLIENT_CAPS.compactionOutcomes);
+      return !readsOutcome;
+    }
     if (item.type === "notification") capability = CLIENT_CAPS.timelineNotifications;
     else if (item.type === "plugin") capability = CLIENT_CAPS.pluginTimelineItems;
     else if (item.type === "provider_switch") capability = CLIENT_CAPS.timelineProviderSwitches;
@@ -2594,9 +2605,9 @@ export class Session {
     return metadata;
   }
 
-  /** The client id this session's app said hello with. For a file send it is the device id. */
+  /** The id this session's app is listed under in the file device registry. */
   public getDeviceId(): string {
-    return this.clientId;
+    return this.fileSendSession?.deviceId() ?? this.clientId;
   }
 
   public getClientActivity(source = this.delivery.currentSource): ClientActivity | null {
@@ -5792,6 +5803,7 @@ export class Session {
             workspaceId: knownAgent.workspaceId,
             internal: knownAgent.internal,
             title,
+            openQuestions: knownAgent.openQuestions,
           },
           preClosure,
         );
@@ -7444,6 +7456,7 @@ export class Session {
           paseoHome: this.paseoHome,
           worktreesRoot: this.worktreesRoot,
           providerSnapshotManager: this.providerSnapshotManager,
+          agentMessages: () => this.agentMessages,
         },
         {
           kind: "session",
@@ -11697,10 +11710,11 @@ export class Session {
     try {
       const service = this.saveBeforeArchive;
       if (!service) throw new Error("Save before archive is not available on this host");
+      const workspaceIds = [...new Set(msg.workspaceIds)];
       const workspaces = await Promise.all(
-        [...new Set(msg.workspaceIds)].map(async (workspaceId) => ({
+        workspaceIds.map(async (workspaceId) => ({
           workspaceId,
-          chats: await service.openWork(workspaceId),
+          chats: await service.openWork(workspaceId, workspaceIds),
         })),
       );
       this.emit({
@@ -11730,7 +11744,7 @@ export class Session {
       if (!this.saveBeforeArchive) {
         throw new Error("Save before archive is not available on this host");
       }
-      const started = await this.saveBeforeArchive.start(msg.workspaceIds);
+      const started = await this.saveBeforeArchive.start(msg.workspaceIds, msg.handovers);
       this.emit({
         type: "workspace.archive.save_and_archive.response",
         payload: { requestId: msg.requestId, started, error: null },
@@ -12814,6 +12828,12 @@ export class Session {
       if ("error" in target) throw new Error(target.error);
       const result = await this.agentMessages.withdraw(msg.agentId, msg.messageId);
       if (result.status === "withdrawn") await this.agentQueue.flush({ agentId: msg.agentId });
+      let item = result.status === "withdrawn" ? toQueuedAgentMessagePayload(result.item) : null;
+      if (item?.sender.kind === "user" && msg.restoreRunResults) {
+        const { text, results } = splitRunResults(item.text, new Date().toISOString());
+        await this.agentManager.restoreRunResults(msg.agentId, results);
+        item = { ...item, text };
+      }
       this.emit({
         type: "agent.queue.withdraw.response",
         payload:
@@ -12823,7 +12843,7 @@ export class Session {
                 agentId: msg.agentId,
                 messageId: msg.messageId,
                 withdrawn: true,
-                item: toQueuedAgentMessagePayload(result.item),
+                item,
                 reason: null,
                 error: null,
               }
@@ -13423,7 +13443,11 @@ export class Session {
   private async handleAgentTodoDoneRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.done.request" }>,
   ): Promise<void> {
-    const result = await this.closeOwnerTodo(msg, (todo) => `done: ${todo.text}`);
+    const result = await this.closeOwnerTodo(
+      msg,
+      (agentId, todoId) => this.agentManager.markOwnerTodoDone(agentId, todoId),
+      (todo) => `done: ${todo.text}`,
+    );
     this.emit({
       type: "agent.todo.done.response",
       payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
@@ -13433,24 +13457,29 @@ export class Session {
   private async handleAgentTodoSkipRequest(
     msg: Extract<SessionInboundMessage, { type: "agent.todo.skip.request" }>,
   ): Promise<void> {
-    const result = await this.closeOwnerTodo(msg, (todo) => formatTodoSkip(todo, msg.reason));
+    const result = await this.closeOwnerTodo(
+      msg,
+      (agentId, todoId) => this.agentManager.skipOwnerTodo(agentId, todoId),
+      (todo) => formatTodoSkip(todo, msg.reason),
+    );
     this.emit({
       type: "agent.todo.skip.response",
       payload: { requestId: msg.requestId, todoId: msg.todoId, ...result },
     });
   }
 
-  // Ticks the to-do off first, so every device drops it at once, then tells the chat `message`
+  // Changes the list first, so every device drops the to-do at once, then tells the chat `message`
   // the way a queued user message goes: now when idle, after the turn when running.
   private async closeOwnerTodo(
     request: { agentId: string; todoId: string },
+    close: (agentId: string, todoId: string) => Promise<AgentOwnerTodo | null>,
     message: (todo: AgentOwnerTodo) => string,
   ): Promise<{ agentId: string; accepted: boolean; error: string | null }> {
     const resolved = await this.resolveAgentIdentifier(request.agentId);
     if (!resolved.ok) return { agentId: request.agentId, accepted: false, error: resolved.error };
     const agentId = resolved.agentId;
     try {
-      const todo = await this.agentManager.markOwnerTodoDone(agentId, request.todoId);
+      const todo = await close(agentId, request.todoId);
       if (todo) await this.queueTodoMessage(agentId, message(todo));
       return { agentId, accepted: todo !== null, error: null };
     } catch (error) {
@@ -13628,13 +13657,16 @@ export class Session {
     }
 
     const agentId = resolved.agentId;
+    // The run results waiting on the chat go with this message too, once it is admitted.
+    let carriedRunResults: AgentTodoRunResult[] = [];
     try {
-      const { prompt, uploadedImages, clientUploadedImages, attachments } =
+      const { prompt, uploadedImages, clientUploadedImages, attachments, attachmentRefs } =
         await resolveAgentPrompt({
           paseoHome: this.paseoHome,
           text: msg.text,
           images: msg.images,
           attachments: msg.attachments,
+          attachmentRefs: msg.attachmentRefs,
           logger: this.sessionLogger,
         });
       const providerSwitch: QueuedProviderSwitch = {
@@ -13654,8 +13686,16 @@ export class Session {
         prompt,
         ...(clientUploadedImages.length > 0 ? { uploadedImages: clientUploadedImages } : {}),
       };
+      await this.resumePausedForOwner(agentId);
       if (msg.activeTurnBehavior === "queue") {
-        await this.queueProviderSwitch(agentId, msg, providerSwitch, request, attachments);
+        await this.queueProviderSwitch(agentId, msg, providerSwitch, request, {
+          attachments,
+          attachmentRefs,
+          takeText: async () => {
+            carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
+            return withRunResults(msg.text, carriedRunResults);
+          },
+        });
         await this.agentQueue.flush({ agentId });
         const queuedAgent = await this.getAgentPayloadById(agentId);
         this.emitForSource(
@@ -13686,14 +13726,16 @@ export class Session {
           messageId: msg.messageId,
           caller: identity?.caller,
         });
+        carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
         // The switch takes its place in the agent's message order, so a message sent while the
         // target opens runs after it, on the target.
         const switched = await this.agentMessages.sendDirect(
           {
             recipientId: agentId,
-            prompt,
-            text: msg.text,
+            prompt: promptWithRunResults(prompt, carriedRunResults),
+            text: withRunResults(msg.text, carriedRunResults),
             attachments,
+            attachmentRefs,
             uploadedImages,
             identity,
             messageId: msg.messageId,
@@ -13770,6 +13812,7 @@ export class Session {
         source,
       );
     } catch (error) {
+      await this.giveBackRunResults(agentId, carriedRunResults);
       if (this.delivery.requestSignal.aborted) return;
       if (error instanceof AgentProviderSwitchStartError) {
         this.handleAgentRunError(
@@ -13815,7 +13858,12 @@ export class Session {
     msg: Extract<SessionInboundMessage, { type: "agent.provider.switch.request" }>,
     providerSwitch: QueuedProviderSwitch,
     request: Record<string, unknown>,
-    attachments: AgentAttachment[],
+    message: {
+      attachments: AgentAttachment[];
+      attachmentRefs?: InlineAttachmentRef[];
+      /** The text to queue, read once the message is admitted. */
+      takeText: () => Promise<string>;
+    },
   ): Promise<void> {
     const identity = this.promptIdentity(this.accessSession?.promptAuthor());
     const sender = toQueuedSenderFromIdentity(identity);
@@ -13837,8 +13885,9 @@ export class Session {
           recipientId: agentId,
           messageId: msg.messageId,
           fingerprint: fingerprintRequest(request),
-          text: msg.text,
-          attachments,
+          text: await message.takeText(),
+          attachments: message.attachments,
+          attachmentRefs: message.attachmentRefs,
           ...(sender ? { author: sender } : {}),
           providerSwitch,
           activeTurnBehavior: "queue",
@@ -13850,6 +13899,37 @@ export class Session {
         });
       },
     });
+  }
+
+  /**
+   * Takes the run results waiting on the chat for the owner's message (owner decision Q606). A
+   * message with no words is sent only for its results, and another device can be first.
+   */
+  private async takeRunResultsForMessage(
+    agentId: string,
+    message: { text: string; images?: readonly unknown[]; attachments?: readonly unknown[] },
+  ): Promise<AgentTodoRunResult[]> {
+    const results = await this.agentManager.takeRunResults(agentId);
+    if (
+      results.length === 0 &&
+      !message.text.trim() &&
+      !message.images?.length &&
+      !message.attachments?.length
+    )
+      throw new Error("Nothing to send: the output already went with another message");
+    return results;
+  }
+
+  /** The message did not go, so its run results wait for the next one. */
+  private async giveBackRunResults(
+    agentId: string,
+    results: readonly AgentTodoRunResult[],
+  ): Promise<void> {
+    await this.agentManager
+      .restoreRunResults(agentId, results)
+      .catch((error) =>
+        this.sessionLogger.warn({ err: error }, "agent.run_results.restore_failed"),
+      );
   }
 
   /** The agent behind a sent message; undefined for a person's. */
@@ -13916,6 +13996,9 @@ export class Session {
       );
       const requested = msg.activeTurnBehavior;
       const agentSource = await this.agentSourceOf(msg);
+      // A script's message ends no pause, takes no run results and cuts no turn: like an
+      // agent's, it goes through the queue.
+      const notOwner = Boolean(agentSource) || SCRIPT_MESSAGE.test(msg.text);
       // The caller's input, not the resolved prompt: saving pasted images names each copy
       // by a counter, so a retry's prompt differs from the first one's.
       const request = {
@@ -13927,34 +14010,26 @@ export class Session {
         sourceAgentServerId: msg.sourceAgentServerId,
         ...(agentSource?.kind === "owner-relay" ? { ownerRelay: true } : {}),
         sessionMode: msg.sessionMode,
-        activeTurnBehavior: msg.activeTurnBehavior ?? (agentSource ? "steer" : "interrupt"),
+        activeTurnBehavior: msg.activeTurnBehavior ?? (notOwner ? "steer" : "interrupt"),
       };
       const fingerprint = messageId ? fingerprintRequest(request) : undefined;
       // An agent's message never reads as a person's, and no client names its own author.
-      const author = agentSource ? undefined : this.accessSession?.promptAuthor();
+      const author = notOwner ? undefined : this.accessSession?.promptAuthor();
       const identity = this.promptIdentity(author, msg.sourceAgentId);
       const sender = toQueuedSenderFromIdentity(identity);
       let messageReceipt: AgentMessageReceipt | undefined;
       const prepareOwnerMessage = async () => {
-        if (agentSource) return;
+        if (notOwner) return;
         await this.prepareAgentMessage(agentId, msg.text, identity?.caller);
         await this.resumePausedForOwner(agentId);
-        carriedRunResults = await this.agentManager.takeRunResults(agentId);
-        // A message with no words is sent only for its results, and another device can be first.
-        if (
-          carriedRunResults.length === 0 &&
-          !msg.text.trim() &&
-          !msg.images?.length &&
-          !msg.attachments?.length
-        )
-          throw new Error("Nothing to send: the output already went with another message");
+        carriedRunResults = await this.takeRunResultsForMessage(agentId, msg);
       };
       const enqueue = async () => {
         await this.enforceAgentMessagePolicy({
           agentId,
           text: msg.text,
           source: agentSource ? "agent" : "queue",
-          activeTurnBehavior: agentSource ? this.agentSenderBehavior(requested) : "queue",
+          activeTurnBehavior: notOwner ? this.agentSenderBehavior(requested) : "queue",
           messageId,
           caller: identity?.caller,
         });
@@ -13968,7 +14043,7 @@ export class Session {
           attachmentRefs,
           ...(sender ? { author: sender } : {}),
           ...(agentSource ? { source: agentSource } : {}),
-          activeTurnBehavior: agentSource ? this.agentSenderBehavior(requested) : "queue",
+          activeTurnBehavior: notOwner ? this.agentSenderBehavior(requested) : "queue",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: false,
         });
@@ -14029,7 +14104,7 @@ export class Session {
           );
         }
       };
-      if (agentSource || requested === "queue") {
+      if (notOwner || requested === "queue") {
         // The queue owns the message until it is delivered, so a retry is answered at once.
         if (messageId)
           await this.messageReceipts.accept({
@@ -14057,12 +14132,7 @@ export class Session {
         },
       });
     } catch (error) {
-      // The message did not go, so its run results wait for the next one.
-      await this.agentManager
-        .restoreRunResults(resolved.agentId, carriedRunResults)
-        .catch((restoreError) =>
-          this.sessionLogger.warn({ err: restoreError }, "agent.run_results.restore_failed"),
-        );
+      await this.giveBackRunResults(resolved.agentId, carriedRunResults);
       if (this.delivery.requestSignal.aborted) return;
       this.handleAgentRunError(resolved.agentId, error, "Failed to send agent message");
       this.emit({

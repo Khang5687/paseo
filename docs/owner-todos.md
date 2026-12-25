@@ -72,9 +72,12 @@ Markdown removed and cut at a word before 200 characters.
 
 - **One command:** the title is the main text. Below it, small: "C19 · Runs on omen", with "needs
   your password" when `sudo` is a command word in it. The item's own sentence follows, as small,
-  only when it adds something to the title: another step or a condition ("run C19, then restart the
-  phone"). A sentence that is "run C7" with its reason, or with where the command was written, stays
+  only when it adds something to the title, such as a condition ("run C7 when the iPad is next to
+  you"). A sentence that is "run C7" with its reason, or with where the command was written, stays
   out; it is in the chat's reply. In doubt it shows, because a hidden step is worse than a repeat.
+- **One command and another job:** "send the email, and run C21 to delete the copy" reads as two
+  jobs. "Send the email" leads, with Skip and Done, and the command stands under it as a step with
+  its own Run. When the words around the command say more than its title, the whole sentence leads.
 - **Several commands:** the item's sentence, then each command as a numbered step with its own
   title, machine and Run. Only the first step not yet run has the strong button. A step whose
   command ended with exit 0 shows a tick (`ranAt`).
@@ -125,12 +128,20 @@ buttons, a line for your own words, and Skip. A reason button sends at once; an 
 reason. Escape, or Skip in the row again, closes it.
 
 `agent.todo.skip.request` takes the [Done](#done) path on the chat's host, so the item goes on every
-device, the chat stops waiting, and a later reply that lists it again does not bring it back. Only
-the message differs, so the agent never reads a skip as done:
+device, the chat stops waiting, and a later reply that lists it again does not bring it back.
+
+An item with another job keeps that job. After Skip on "send the email, and run C21" the row reads
+"Send the email", with "Skipped C21" small under it, until Done or a Skip of its own, which asks
+"Skip this to-do?". The host moves the C-numbers from `commands` to `skipped` on the to-do, so an
+app that does not know `skipped` shows a plain to-do.
+
+Only the message differs from Done, so the agent never reads a skip as done:
 
 - `skipped C19: <reason>`
 - `skipped C19, no reason given`
-- `skipped C19, C20: <reason>` for an item that names several. One skip leaves all of them out.
+- `skipped C19, C20: <reason>` for an item that names several. One skip leaves out all that have not
+  run.
+- `skipped "send the email": <reason>` for the job that was left.
 
 A reason may name an open question ("you said no to Q12"), and a reason button holds the agent's
 words, not yours. So these messages never answer a ❓ question, unlike everything else you send.
@@ -146,7 +157,8 @@ reason can say something else. A line for another C-number, or lower in the repl
 nothing. The line stays in the chat as plain text, and the reasons travel on the command as
 `skipReasons`.
 
-The button shows only on a host with `features.ownerTodoSkip`. A to-do with no command has no Skip.
+The button shows only on a host with `features.ownerTodoSkip`. A to-do that never named a command
+has no Skip.
 
 ## Done
 
@@ -168,6 +180,10 @@ commands. A command you edited in the card before running matches nothing.
 - Exit 0 ticks the command off (`ranAt`). When every command the item names has ended with 0, the
   item takes the Done path: it leaves the list on every device and stays done. A later reply that
   lists the item with the same command keeps its tick.
+- An item with a job beside its command ("send the email, and run C21", "run C19, then restart the
+  phone") stays until Done, with the command ticked. The chat stops waiting, as with any to-do that
+  names no command. `hasJobBesideRun` in `packages/protocol/src/owner-todo-commands.ts` decides it.
+  "Run C5, then I publish the site" holds no second job for you, so a clean run ends it.
 - Any other code keeps the item and stores the run on it as `lastRun` (label, exit code, nonce,
   time); the row shows "C19 ran, exit 1" in red. A rerun that ends with 0 ticks it off.
 - The host ignores a second report with the same nonce, so two devices watching one run leave one
@@ -196,14 +212,19 @@ or send the message, and it is back. The card's own chat gets the chip, whicheve
 - The results live on the chat's host as the agent snapshot's `runResults`, like `ownerTodos`:
   persisted, and the same on every device. The newest 20 wait; older ones drop.
 - Sending a message takes them all (`takeRunResults` in `agent-manager.ts`) and appends each one
-  after your words. A send that fails puts them back. A message from another agent takes none.
+  after your words, also when it switches the provider or waits in the queue. A send that fails
+  puts them back. A message from another agent takes none.
+- Editing a queued message puts its results back as chips on every device
+  (`restoreRunResults` on `agent.queue.withdraw.request`). Cancelling it drops them with the
+  message. An older host gives the text back with the results written out in it.
 - ✕ calls `agent.run_result.drop.request`, which removes the chip on every device.
 - Tapping a chip opens the output, the exit code and the log's place, as the agent will get them.
 - When the full labels do not fit the composer's line, every chip shortens to `C19 · exit 0`, and
   to `C19` alone when there are too many for that (three on a phone).
 - Waiting chips are enough to send: with nothing typed, Send and Enter work and the message is the
   results alone. While the agent works, Stop stays beside Send, because a chip can wait for hours.
-  A staged provider switch does not carry results, so it still needs words.
+  With a provider switch staged the message still needs words, because an older host would send
+  an empty prompt.
 - When two devices send the same chips with no words, the host refuses the second message.
 
 Each result reads `ran C19, exit 0`, then the end of the output in a fence, then
@@ -274,6 +295,7 @@ gave the command a C-number, the agent would not know what ran, so the result op
    on Needs you and on the board: "Skip C2?" opens in the row with the buttons `a` and `b`. Tap `a`:
    the toast says "Skipped on all your devices · chat told", the row goes, and the chat shows
    `skipped C2: a`. Do it once more with your own words, and once with the line left empty.
+   Then skip the command of "send the email, and run C3": the email stays, with "Skipped C3".
 
 9. Give three commands, list them in one item ("make the token, then run C4, C5, C6"), and give a
    fourth with no words after its C-number. The item shows three steps with one strong Run; run the

@@ -12,7 +12,9 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { afterEach, describe, expect, test } from "vitest";
 
+import { setProcessSpawnBackend } from "@getpaseo/plugin/internal/process-backend";
 import { isPlatform } from "../test-utils/platform.js";
+import { createProcessLauncher } from "../process-launcher/index.js";
 import { probeExecutable } from "./executable-resolution.js";
 
 const timeoutMs = 1000;
@@ -179,4 +181,18 @@ describe("probeExecutable", () => {
       }
     },
   );
+
+  test("a launcher that gets no answer in time does not make the executable missing", async () => {
+    setProcessSpawnBackend({
+      ...createProcessLauncher({ mode: "direct" }),
+      execFile: async () => {
+        throw Object.assign(new Error("no stdio sockets"), { code: "ETIMEDOUT" });
+      },
+    });
+    try {
+      await expect(probeExecutable("/bin/sh", timeoutMs)).resolves.toBe(true);
+    } finally {
+      setProcessSpawnBackend(null);
+    }
+  });
 });

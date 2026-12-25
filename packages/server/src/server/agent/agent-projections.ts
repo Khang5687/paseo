@@ -171,10 +171,12 @@ export function toStoredAgentRecord(
     ...(agent.background ? { background: true } : {}),
     owner: agent.owner,
     ...projectOpenQuestions(agent.openQuestions),
+    ...(agent.elsewhereQuestions?.length ? { elsewhereQuestions: agent.elsewhereQuestions } : {}),
     ...projectOwnerTodos(agent.ownerTodos),
     ...(agent.ownerTodosDone?.length ? { ownerTodosDone: agent.ownerTodosDone } : {}),
     ...projectRunResults(agent.runResults),
-    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...projectChatPause(agent),
+    ...(agent.compactTurn ? { compactTurn: true } : {}),
     ...projectHiddenChat(agent),
   } satisfies StoredAgentRecord;
 }
@@ -243,8 +245,10 @@ export function toAgentPayload(
     metadata: agent.metadata,
     archivedAt: options?.archivedAt ?? null,
     ...projectChatPause(agent),
+    compactingSince: agent.compactingSince ?? null,
     ...projectHiddenChat(agent),
     ...projectOpenQuestions(agent.openQuestions),
+    ...projectElsewhereQuestions(agent.elsewhereQuestions),
     ...projectOwnerTodos(agent.ownerTodos),
     ...projectRunResults(agent.runResults),
     ...(agent.todoProgress ? { todoProgress: { ...agent.todoProgress } } : {}),
@@ -266,7 +270,11 @@ export function toAgentPayload(
     payload.lastError = agent.lastError;
   }
 
-  return Object.assign(payload, projectAttention(agent.attention));
+  // On hold the unread mark stays in the record only, so it is back after Resume (docs/pause.md).
+  return Object.assign(
+    payload,
+    projectAttention(agent.pausedBy ? { requiresAttention: false } : agent.attention),
+  );
 }
 
 type AttentionPayload = Pick<
@@ -290,7 +298,10 @@ function projectAttention(attention: ManagedAgent["attention"]): AttentionPayloa
 function projectStoredAwaitingAnswer(
   record: StoredAgentRecord,
 ): Pick<AttentionPayload, "awaitingAnswer"> {
-  return record.requiresAttention && record.attentionReason === "finished" && record.awaitingAnswer
+  return record.requiresAttention &&
+    record.attentionReason === "finished" &&
+    record.awaitingAnswer &&
+    !record.pausedBy
     ? { awaitingAnswer: true }
     : {};
 }
@@ -449,9 +460,12 @@ interface ProjectedAttention {
  * `attentionTimestamp` is missing (unlike `extractAttention` for live agents).
  */
 export function projectStoredAttention(
-  record: Pick<StoredAgentRecord, "requiresAttention" | "attentionReason" | "attentionTimestamp">,
+  record: Pick<
+    StoredAgentRecord,
+    "requiresAttention" | "attentionReason" | "attentionTimestamp" | "pausedBy"
+  >,
 ): ProjectedAttention {
-  if (!record.requiresAttention) {
+  if (!record.requiresAttention || record.pausedBy) {
     return {
       requiresAttention: false,
       attentionReason: null,
@@ -513,8 +527,10 @@ function buildStoredAgentPayload(
     ...visibilityFlags(record),
     labels: normalizeLabels(record.labels),
     ...projectChatPause(record),
+    compactingSince: null,
     ...projectHiddenChat(record),
     ...projectOpenQuestions(record.openQuestions),
+    ...projectElsewhereQuestions(record.elsewhereQuestions),
     ...projectOwnerTodos(record.ownerTodos),
     ...projectRunResults(record.runResults),
     metadata: record.metadata,
@@ -524,11 +540,15 @@ function buildStoredAgentPayload(
   };
 }
 
-// Fork (docs/spend.md): the chat is paused until the owner's next message or Resume.
+// Fork (docs/pause.md): the chat is paused until the owner's next message or Resume.
 function projectChatPause(
-  record: Pick<StoredAgentRecord, "pausedAt">,
-): Pick<AgentSnapshotPayload, "pausedAt"> {
-  return record.pausedAt ? { pausedAt: record.pausedAt } : {};
+  record: Pick<StoredAgentRecord, "pausedAt" | "pausedBy">,
+): Pick<StoredAgentRecord, "pausedAt" | "pausedBy"> {
+  if (!record.pausedAt) return {};
+  return {
+    pausedAt: record.pausedAt,
+    ...(record.pausedBy ? { pausedBy: record.pausedBy } : {}),
+  };
 }
 
 // Fork (docs/hidden-chats.md): hidden from agents, and drafts waiting for the owner.
@@ -548,6 +568,22 @@ function projectOpenQuestions(
   questions: AgentSnapshotPayload["openQuestions"],
 ): Pick<AgentSnapshotPayload, "openQuestions"> {
   return questions?.length ? { openQuestions: questions } : {};
+}
+
+// Clients get the mark only; the waiting copy stays on the daemon.
+function projectElsewhereQuestions(
+  entries: AgentSnapshotPayload["elsewhereQuestions"],
+): Pick<AgentSnapshotPayload, "elsewhereQuestions"> {
+  return entries?.length
+    ? {
+        elsewhereQuestions: entries.map(({ label, line, agentId, title }) => ({
+          label,
+          line,
+          agentId,
+          title,
+        })),
+      }
+    : {};
 }
 
 function projectOwnerTodos(

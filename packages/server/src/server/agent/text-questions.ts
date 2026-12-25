@@ -66,6 +66,13 @@ function parseHead(head: string): ParsedHead {
   return { label, title: stripEmphasis(rest), rest: "" };
 }
 
+/** The label of a ❓ line that asks a numbered question, "Q12"; null for any other line. */
+export function questionLineLabel(line: string): string | null {
+  return line.startsWith(QUESTION_MARKER)
+    ? parseHead(line.slice(QUESTION_MARKER.length)).label
+    : null;
+}
+
 // Where a question's text ends: the next question or a horizontal rule.
 function isBoundary(line: string): boolean {
   return line.startsWith(QUESTION_MARKER) || RULE.test(line);

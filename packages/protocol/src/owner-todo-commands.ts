@@ -5,19 +5,54 @@ import type { AgentTodoRunResult } from "./messages.js";
  * button. Each one waits on the owner like an open question: it puts the chat in `needs_input`
  * and adds to the purple count (`features.ownerTodoCommands`). A to-do with no command stays
  * quiet, and so does an old one: its command may be wrong by now (owner decision Q643). A Run that
- * ends with exit 0 ticks it off.
+ * ends with exit 0 ticks it off, or only its command when the item holds another job too.
  */
-export function waitingCommandTodos<T extends { commands?: readonly unknown[]; old?: boolean }>(
-  todos: readonly T[] | null | undefined,
-): T[] {
-  return (todos ?? []).filter((todo) => !todo.old && (todo.commands?.length ?? 0) > 0);
+export function waitingCommandTodos<
+  T extends { commands?: readonly { ranAt?: string }[]; old?: boolean },
+>(todos: readonly T[] | null | undefined): T[] {
+  return (todos ?? []).filter((todo) => !todo.old && openTodoCommands(todo).length > 0);
+}
+
+/** The commands of a to-do that have not run yet: what Skip leaves out. */
+export function openTodoCommands<T extends { ranAt?: string }>(todo: {
+  commands?: readonly T[];
+}): T[] {
+  return (todo.commands ?? []).filter((command) => !command.ranAt);
 }
 
 /** How many of a chat's to-dos wait on the owner: the host's `needs_input` input. */
 export function countWaitingCommandTodos(
-  todos: readonly { commands?: readonly unknown[]; old?: boolean }[] | null | undefined,
+  todos: readonly { commands?: readonly { ranAt?: string }[]; old?: boolean }[] | null | undefined,
 ): number {
   return waitingCommandTodos(todos).length;
+}
+
+// "then run C4" is left out: whoever runs C4 has done what comes before it.
+const RUN_AFTER_JOB =
+  /^(.+?)[\s,;]+(?:and|và)\s+((?:please\s+)?(?:run|chạy)\s+C\d+(?![\p{L}\p{N}]).*)$/isu;
+
+/**
+ * An item that holds two jobs, the run as the second: "send the email, and run C21 to delete the
+ * copy" is "send the email" and "run C21 to delete the copy". Null for any other item.
+ */
+export function splitJobBeforeRun(text: string): { job: string; run: string } | null {
+  const match = RUN_AFTER_JOB.exec(text);
+  if (!match || /(?<![\p{L}\p{N}])C\d+/iu.test(match[1])) return null;
+  return { job: match[1].trim(), run: match[2] };
+}
+
+// What follows the last C-number: ", then restart the phone". With a subject it is what happens next
+// and not his to do: "then I publish the site". So is a name, which starts with a capital.
+const JOB_AFTER_RUN =
+  /^\s*,?\s*(?:(?:and|và)(?:\s+then)?|then|rồi)\s+(?!(?:a|all|an|anh|agents?|bạn|both|each|em|everything|i|it|its|mình|my|nó|nothing|one|our|that|the|there|they|this|tôi|we|you|your)(?![\p{L}\p{N}]))\p{Ll}/u;
+
+/** Whether the item still has a job for him once its commands ran. In doubt it has none. */
+export function hasJobBesideRun(text: string): boolean {
+  if (splitJobBeforeRun(text)) return true;
+  const afterRuns = text
+    .replace(/\([^()]*\)/g, " ")
+    .split(/(?<![\p{L}\p{N}])C\d+(?![\p{L}\p{N}])/u);
+  return afterRuns.length > 1 && JOB_AFTER_RUN.test(afterRuns.at(-1) ?? "");
 }
 
 /** Lines of output a run's message carries (owner decision Q585). */

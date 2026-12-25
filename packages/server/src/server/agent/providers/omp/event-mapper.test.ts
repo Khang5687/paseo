@@ -389,6 +389,25 @@ describe("OMP runtime event mapper", () => {
         type: "compaction",
         status: "completed",
         trigger: "auto",
+        outcome: "canceled",
+      },
+    });
+
+    expect(
+      mapOmpRuntimeEventToTimelineItem({
+        type: "auto_compaction_end",
+        aborted: false,
+        willRetry: false,
+        errorMessage: "summarizer refused",
+      }),
+    ).toEqual({
+      handled: true,
+      item: {
+        type: "compaction",
+        status: "completed",
+        trigger: "auto",
+        outcome: "failed",
+        reason: "summarizer refused",
       },
     });
   });

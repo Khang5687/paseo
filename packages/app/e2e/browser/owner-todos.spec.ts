@@ -565,6 +565,91 @@ async function commandsSayWhy(page: Page, press: "tap" | "click") {
   }
 }
 
+// The owner's own item (2026-12-24): an email to send, and a command to run.
+const TWO_JOBS_REPLY = [
+  "C21: deletes the spare copy of your school sign-in that the recorder left on the Omen",
+  "```bash",
+  "echo deleted",
+  "```",
+  "",
+  "Left to do:",
+  "- **You:** send the code-link email to Dr. Dwight from Outlook Drafts, and run C21 (earlier message) to delete the spare copy of your school sign-in.",
+].join("\n");
+
+test.describe("two jobs in one item", () => {
+  test.use({ viewport: { width: 360, height: 792 }, isMobile: true, hasTouch: true });
+
+  test("a clean run ticks its own job, and the other stays until Done", async ({ page }) => {
+    const { workspace, cleanup } = await seedTodoChat("two-jobs-", [TWO_JOBS_REPLY, ACK_REPLY]);
+    const shot = (name: string) =>
+      page.screenshot({ path: test.info().outputPath(`two-jobs-${name}.png`) });
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("waiting-commands-pill");
+      await pill.tap();
+      const panel = page.getByTestId("waiting-commands-panel");
+      await waitForPanelSettled(panel.locator('[data-testid^="chat-todo-t"]').first(), "tap");
+      await expect(panel).toContainText("Outlook DraftsSkipDoneDeletes the spare copy");
+      await expect(panel).not.toContainText("run C21", { ignoreCase: true });
+      await shot("chat");
+
+      await panel.getByRole("button", { name: "Run C21", exact: true }).tap();
+      await panel.getByTestId("code-run-confirm").tap();
+      // The chat waits on no command any more; the email is on Needs you until Done.
+      await expect(pill).toHaveCount(0, { timeout: 30_000 });
+      await page.goto("/needs-you");
+      const section = page.getByTestId("needs-you-todos");
+      await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
+      await expect(section).toContainText("Send the code-link email to Dr. Dwight");
+      await expect(section.getByRole("img", { name: "Done", exact: true })).toBeVisible();
+      await shot("needs-you");
+      await section.getByTestId(/^needs-you-todo-done-/).tap();
+      await expect(section).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test("Skip takes the command, and the other job stays with its own Skip", async ({ page }) => {
+    const { workspace, cleanup } = await seedTodoChat("skip-one-job-", [
+      TWO_JOBS_REPLY,
+      ACK_REPLY,
+      ACK_REPLY,
+    ]);
+    const shot = (name: string) =>
+      page.screenshot({ path: test.info().outputPath(`skip-one-job-${name}.png`) });
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("waiting-commands-pill");
+      await pill.tap();
+      const panel = page.getByTestId("waiting-commands-panel");
+      await waitForPanelSettled(panel.locator('[data-testid^="chat-todo-t"]').first(), "tap");
+      await panel.getByRole("button", { name: "Skip C21", exact: true }).tap();
+      await panel.getByTestId("chat-todo-skip-panel-send").tap();
+      await expect(pill).toHaveCount(0, { timeout: 30_000 });
+      await expect(page.getByText("skipped C21, no reason given", { exact: true })).toBeVisible({
+        timeout: 30_000,
+      });
+
+      await page.goto("/needs-you");
+      const section = page.getByTestId("needs-you-todos");
+      await expect(section).toContainText("Your to-dos · 1", { timeout: 30_000 });
+      await expect(section).toContainText("from Outlook DraftsSkipped C21");
+      await expect(section).not.toContainText("run C21", { ignoreCase: true });
+      await shot("needs-you");
+      await section.getByRole("button", { name: "Skip", exact: true }).tap();
+      await expect(section.getByTestId("needs-you-todo-skip-panel")).toContainText(
+        "Skip this to-do?",
+      );
+      await shot("again");
+      await section.getByTestId("needs-you-todo-skip-panel-send").tap();
+      await expect(section).toHaveCount(0, { timeout: 30_000 });
+    } finally {
+      await cleanup();
+    }
+  });
+});
+
 test.describe("what a command is for, at phone width", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

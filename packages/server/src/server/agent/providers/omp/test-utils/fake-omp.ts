@@ -292,6 +292,9 @@ export class FakeOmpSession implements OmpRuntimeSession {
   subagents: FakeOmpSubagentSnapshot[] = [];
   readonly subagentSubscriptionErrors = new Map<FakeOmpSubagentSubscriptionLevel, Error>();
   compactError: Error | null = null;
+  compactTokensBefore: number | null = null;
+  holdsCompact = false;
+  private heldCompact: { resolve: () => void; reject: (error: Error) => void } | null = null;
   getStateError: Error | null = null;
   promptAck: OmpPromptAck = {};
   branchResponse: { text?: string; cancelled?: boolean } = { text: "" };
@@ -406,12 +409,24 @@ export class FakeOmpSession implements OmpRuntimeSession {
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 
-  async compact(customInstructions?: string): Promise<void> {
+  async compact(customInstructions?: string): Promise<unknown> {
     // Like OMP, answer a manual compact with the response alone, no compaction events.
     this.compactRequests.push(customInstructions === undefined ? {} : { customInstructions });
+    if (this.holdsCompact) {
+      await new Promise<void>((resolve, reject) => {
+        this.heldCompact = { resolve, reject };
+      });
+    }
     if (this.compactError) {
       throw this.compactError;
     }
+    return this.compactTokensBefore === null
+      ? undefined
+      : { summary: "", tokensBefore: this.compactTokensBefore };
+  }
+
+  finishHeldCompact(): void {
+    this.heldCompact?.resolve();
   }
 
   async goal(action: OmpGoalAction): Promise<OmpGoalModeState | null> {
@@ -477,6 +492,7 @@ export class FakeOmpSession implements OmpRuntimeSession {
       throw this.abortError;
     }
     this.abortRequested = true;
+    this.heldCompact?.reject(new Error("Compaction cancelled"));
     // OMP can stream a turn's teardown before it answers the abort request.
     this.onAbort?.();
   }

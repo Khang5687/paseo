@@ -1,0 +1,10 @@
+{
+  "pr": 519,
+  "title": "fix: keep a chat's lists across a provider switch, and its chips when a queued message is edited",
+  "tests": [
+    "packages/app/src/composer/queue/actions.test.ts",
+    "packages/server/src/server/agent/stored-record-restore.test.ts",
+    "packages/server/src/server/daemon-e2e/run-result-chips.e2e.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/code-run.spec.ts"]
+}

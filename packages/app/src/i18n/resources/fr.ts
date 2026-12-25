@@ -283,6 +283,7 @@ export const fr: TranslationResources = {
       sendNow: "Envoyer maintenant le message en attente",
       cancel: "Annuler le message en attente",
       paused: "File en pause jusqu'à l'envoi d'un message",
+      compacting: "Envoi dès la fin de la compaction",
       sentBy: "Envoyé par {{title}}",
       agentFinished: "{{title}} a terminé",
       agentErrored: "{{title}} a échoué",
@@ -841,10 +842,13 @@ export const fr: TranslationResources = {
     },
     compaction: {
       loading: "Compaction…",
-      auto: "Contexte compacté automatiquement",
-      manual: "Contexte compacté manuellement",
-      withTokens: "Contexte compacté ({{tokens}}K tokens)",
       completed: "Contexte compacté",
+      tokens: "de {{before}} à {{after}} tokens",
+      tokensBefore: "depuis {{before}} tokens",
+      failed: "Compaction impossible",
+      failedReason: "Compaction impossible : {{reason}}",
+      canceled: "Compaction arrêtée",
+      unfinished: "La compaction ne s'est pas terminée",
     },
   },
   importSession: {
@@ -3435,6 +3439,8 @@ export const fr: TranslationResources = {
     heldLine: "{{labels}} en attente",
     heldLineReason: "{{labels}} en attente : {{reason}}",
     heldTag: "en attente",
+    askedIn: "Posée dans {{chat}}",
+    askedInAnotherChat: "Posée dans une autre discussion",
     heldPill_one: "{{count}} en attente",
     heldPill_other: "{{count}} en attente",
     heldPanelTitle: "Questions en attente",
@@ -3714,6 +3720,8 @@ export const fr: TranslationResources = {
       skip: "Passer",
       skipLabel: "Passer {{commands}}",
       skipTitle: "Passer {{commands}} ?",
+      skipItemTitle: "Passer cette tâche ?",
+      skipped: "{{commands}} : passé",
       skipReason: "Raison (facultatif)",
       skipToast: "Passée sur tous vos appareils · discussion prévenue",
       skipFailed: "Impossible de la passer",
@@ -4431,9 +4439,14 @@ export const fr: TranslationResources = {
     pausedToast: "En pause après ce tour",
     resumedToast: "Repris",
     paused: "En pause",
+    onHold: "En attente",
+    onHoldToast: "En attente après ce tour",
+    onHoldRemoteToast:
+      "En attente après ce tour. Les sous-agents sur les autres hôtes continuent de travailler.",
     push: {
       open: "Ouvrir",
       pause: "Mettre en pause",
+      hold: "Mettre en attente",
     },
     mute: {
       label: "Couper l'alerte de dépenses",
@@ -6101,6 +6114,27 @@ export const fr: TranslationResources = {
     stillSaving:
       "« {{name}} » s’enregistre encore. Il sera archivé une fois ses discussions enregistrées.",
     failedToast: "« {{name}} » n’a pas été enregistré : {{reason}}. Il reste.",
+    introHandover: "Il reste du travail en cours :",
+    whoTakesOver: "Qui prend le relais ?",
+    handoverWakes:
+      "Elle est en attente. La transmission la réveille d’abord, avec ses sous-agents.",
+    takerCheckFailed: "Paseo n’a pas pu vérifier qui convient : {{reason}}",
+    freshChat: "Une nouvelle discussion",
+    freshChatWhy: "Une nouvelle discussion avec le même modèle et le même dossier",
+    moreItems: "et {{count}} de plus",
+    noteHandover:
+      "Elle ne se ferme qu’une fois que le nouveau responsable confirme avoir tout reçu.",
+    noteHandoverAndSave:
+      "Les agents principaux ne se ferment qu’une fois que le nouveau responsable confirme avoir tout reçu. Les autres discussions enregistrent d’abord.",
+    noteCleanNow: "{{count}} sans travail en cours sont archivées maintenant.",
+    handOver: "Transmettre, puis archiver",
+    handingOver: "Transmission…",
+    notHandedOver: "Non transmis",
+    handedOver: "Transmis",
+    stillHandingOver:
+      "« {{name}} » est encore en cours de transmission. Il sera archivé une fois que l’autre discussion aura tout reçu.",
+    notHandedOverToast: "« {{name}} » n’a pas été transmis : {{reason}}. Il reste.",
+    handedOverToast: "« {{name}} » a été transmis, mais il reste : {{reason}}.",
   },
   workspaceSwitcher: {
     title: "Espaces de travail récents",

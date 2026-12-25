@@ -9,6 +9,7 @@ import {
   AgentFeatureSchema,
   AgentMetricSchema,
   AgentOptionControlSchema,
+  AgentElsewhereQuestionSchema,
   AgentOpenQuestionSchema,
   AgentOwnerTodoSchema,
   AgentTodoRunResultSchema,
@@ -172,14 +173,23 @@ const RAW_STORED_AGENT_SCHEMA = z.object({
   awaitingAnswer: z.boolean().optional(),
   internal: z.boolean().optional(),
   openQuestions: z.array(AgentOpenQuestionSchema).optional(),
+  // Fork (docs/questions.md): questions this chat asked that another chat had open.
+  elsewhereQuestions: z
+    .array(AgentElsewhereQuestionSchema.extend({ waiting: AgentOpenQuestionSchema.optional() }))
+    .optional(),
   ownerTodos: z.array(AgentOwnerTodoSchema).optional(),
   // Normalized words of to-dos the owner ticked off (owner-todos.ts); absent = none.
   ownerTodosDone: z.array(z.string()).optional(),
   // Fork (docs/owner-todos.md): finished to-do Runs waiting for the owner's next message.
   runResults: z.array(AgentTodoRunResultSchema).optional(),
-  // Fork (docs/spend.md): when the owner paused the chat; nothing new starts until a message of
-  // theirs or Resume. Absent = not paused.
+  // Fork (docs/pause.md): when the owner paused the chat; nothing new starts until a message of
+  // theirs or Resume. Absent = not paused. `pausedBy`: the main agent whose hold paused it, itself
+  // or one above it; absent for a chat paused on its own.
   pausedAt: z.string().optional(),
+  // The turn that was running is a `/compact`, so there is no work to resume after a restart. It
+  // belongs to that turn and not to the chat, so a chat that opens again drops it.
+  compactTurn: z.boolean().optional(),
+  pausedBy: z.string().optional(),
   // Fork (docs/hidden-chats.md): hidden from every agent; absent = visible. Drafts hidden chats
   // left for the owner to send here, oldest first; absent = none.
   hiddenFromAgents: z.boolean().optional(),

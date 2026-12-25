@@ -4,7 +4,6 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
-import { Button } from "@/components/ui/button";
 import { isTransientSendError } from "@/composer/outbox/model";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
@@ -13,7 +12,7 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
-import { CopyAnswersButton } from "./copy-answers-button";
+import { AnswersFooter } from "./answers-footer";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
 import { sendQuestionAnswers } from "./send-answers";
 
@@ -173,32 +172,21 @@ function OpenQuestionsPanel({
         />
       ))}
       {children}
-      <View style={styles.footer}>
-        <Text style={styles.footerText} testID="open-questions-summary">
-          {t("questions.summary", {
-            answered: answeredCount,
-            total: questions.length,
-            open: questions.length - answeredCount,
-          })}
-        </Text>
-        <View style={styles.footerActions}>
-          <CopyAnswersButton
-            getText={getCopyText}
-            disabled={answeredCount === 0}
-            testID="open-questions-copy"
-          />
-          <Button
-            variant="default"
-            size="sm"
-            disabled={answeredCount === 0 || !client}
-            loading={sending}
-            onPress={handleSend}
-            testID="open-questions-send"
-          >
-            {t("questions.send", { count: answeredCount })}
-          </Button>
-        </View>
-      </View>
+      <AnswersFooter
+        summary={t("questions.summary", {
+          answered: answeredCount,
+          total: questions.length,
+          open: questions.length - answeredCount,
+        })}
+        sendLabel={t("questions.send", { count: answeredCount })}
+        getCopyText={getCopyText}
+        answered={answeredCount}
+        sending={sending}
+        connected={client !== null}
+        onSend={handleSend}
+        style={styles.footer}
+        ids="open-questions"
+      />
     </View>
   );
 }
@@ -210,21 +198,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[2],
   },
   footer: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    gap: theme.spacing[2],
     paddingTop: theme.spacing[1],
-  },
-  footerActions: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: theme.spacing[1],
-  },
-  footerText: {
-    flexShrink: 1,
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
   },
   heldList: {
     gap: theme.spacing[1],

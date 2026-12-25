@@ -84,13 +84,27 @@ The owner's Paseo.app is their only way to reach their agents. These rules come 
 
 Remote daemons the owner reaches over SSH (Omen) run fork `main` too, or their agents lose fork daemon features such as the daemon-owned queue: against a stock daemon the app falls back to a queue held in the app, which stops when that device sleeps. `scripts/fork-remote-daemon.sh <ssh-host> build|restart|rollback|npm` builds fork `main` in its own directory on the host and points the host's `paseo.service` at it through a systemd drop-in, leaving the owner's unit file alone; `npm` removes the drop-in and returns to the npm-installed daemon. `fork-build.mjs` builds every host listed in `~/.paseo-fork-remotes` (one SSH alias per line), and `fork-update.sh` on the Mac switches the hosts in the Mac's list on install. The build host lists itself as `local`: it never SSHes to itself, and runs the host side in a clean login environment as a transient systemd user service (`paseo-fork-<action>-*`, `KillMode=process` so the waiter outlives the call), so a waiter started by an agent inside `paseo.service` is not in that unit's control group when the switch stops it and does not inherit the agent shell's process limits (a scope did, and its syscall filter broke every switch). `restart`, `rollback` and `npm` return at once and leave a waiter on the host that switches once nothing there is working, by the same rule as the Mac (log: `~/paseo-fork/swap.log` on the host). The switch stops the daemon with `--keep-terminals`; the drop-in sets `KillMode=process`, since systemd otherwise kills the terminal worker with the rest of the unit. `--now` switches at once and is the owner's call; agents never pass it. Pair the phone with each remote host directly (`paseo daemon pair --relay` on the host), not through the Mac: a route through the Mac goes away when the Mac sleeps.
 
+### A build starts once before it is the next one
+
+`fork-remote-daemon.sh <host> build` starts the finished build's real daemon once and stops it again (`scripts/fork-try-daemon.mjs`), about 4 s. It runs on a throwaway home, which is also its `HOME` and temp folder, and a free port, with no relay, no chats and none of the caller's environment. A daemon that does not answer fails the build step, whose last line is the first error, and `next` stays as it was. So the running Paseo is stopped only for a build that has started on that host. `.fork-started` in the release folder marks one that did.
+
+The reason it exists: on 2026-12-25 the Omen switched to a release with empty package folders in `packages/server/node_modules`. Node looks in the nearest folder with the package's name and stops there, also when the package itself lies further up. `paseo --version`, the only check then, loads none of them. The folders came from `applyModulesDelta` (`scripts/fork-modules.mjs`), which deleted the files of packages that had moved but not their folders, and every later release linked them on. Both now delete empty folders.
+
+A switch whose daemon ends anyway goes back as soon as systemd reports it, in seconds. The 180 s are only for one that runs and does not answer yet: the first start of a build can move every chat into the database.
+
+To check it by hand:
+
+- `node scripts/fork-try-daemon.mjs ~/paseo-fork/releases/<sha>` says `starts and answers`. It touches neither that folder nor the running daemon.
+- `find ~/paseo-fork/releases/<sha>/node_modules ~/paseo-fork/releases/<sha>/packages/*/node_modules -type d -empty` prints nothing.
+- To see it refuse, copy a release to a scratch folder, move one file of a package in its `node_modules` away, and run the first command on the copy.
+
 ### Going back past the move into `paseo.db`
 
 The first start of a build with upstream v0.22.4 moves every chat and workspace from JSON files into `paseo.db`. A build from before that stops at the changed database with `DatabaseSchemaTooNewError`, whatever files you rename.
 
 `scripts/fork-storage-back.mjs` makes the home fit the old build again. It writes every chat and workspace back to the JSON files, chats made after the move included, and puts the accounts table in its old shape. Timelines, waiting messages and drafts are in place on both sides. It copies the database to `paseo.db.before-back` first, refuses while the daemon runs, and is safe to repeat.
 
-`rollback` runs it between the stop and the start when the build it goes back to is from before the move, and so does the automatic fallback when a new build does not answer within 180 s. On the owner's chats (2.2 GB) it took 11 s.
+`rollback` runs it between the stop and the start when the build it goes back to is from before the move, and so does the automatic fallback when a new build does not come up. On the owner's chats (2.2 GB) it took 11 s.
 
 To go back by hand, for example when a switch died halfway, use a terminal, not a chat: the chats stop with the daemon. The script needs Node 22.13 or newer. On a systemd host (Omen):
 

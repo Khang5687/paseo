@@ -206,7 +206,8 @@ function WorkspaceHeaderChatMenuItems({
   const workspaceKey = `${serverId}:${workspaceId}`;
   const fields = useWorkspaceFields(serverId, workspaceId, (workspace) => ({
     pinnedAt: workspace.pinnedAt ?? null,
-    archiveSaveFailed: workspace.archiveSave?.status === "failed",
+    archiveSaveFailed:
+      workspace.archiveSave?.status === "failed" && !workspace.archiveSave.handover,
   }));
   const statusBucket = useWorkspaceStatus(serverId, workspaceId);
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =

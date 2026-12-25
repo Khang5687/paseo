@@ -1,6 +1,26 @@
+import { useCallback } from "react";
+import { create } from "zustand";
 import type { AttachmentMetadata } from "@/attachments/types";
 import { useFlagPerKey } from "@/hooks/use-flag-per-key";
 import { useKeyedState } from "@/hooks/use-keyed-state";
+
+/**
+ * The chats whose draft is a queued message taken back with Edit. Kept outside the composer, like
+ * the draft itself: crossing between phone and desktop width mounts the composer again.
+ */
+const useQueuedMessageEdits = create<{ chats: ReadonlySet<string> }>(() => ({
+  chats: new Set(),
+}));
+
+function markQueuedMessageEdit(targetKey: string, editing: boolean): void {
+  useQueuedMessageEdits.setState((state) => {
+    if (state.chats.has(targetKey) === editing) return state;
+    const chats = new Set(state.chats);
+    if (editing) chats.add(targetKey);
+    else chats.delete(targetKey);
+    return { chats };
+  });
+}
 
 /**
  * What the owner set up in the composer for one chat's next message. One composer shows many chats
@@ -14,7 +34,11 @@ export function useChatChoices(targetKey: string) {
   const [sendOriginalImages, setSendOriginalImages] = useFlagPerKey(targetKey);
   // A queued message taken back with Edit goes back to the queue on Enter while the turn runs,
   // whatever the send setting says: the user already chose to queue it.
-  const [isEditingQueuedMessage, setIsEditingQueuedMessage] = useFlagPerKey(targetKey);
+  const isEditingQueuedMessage = useQueuedMessageEdits((state) => state.chats.has(targetKey));
+  const setIsEditingQueuedMessage = useCallback(
+    (editing: boolean) => markQueuedMessageEdit(targetKey, editing),
+    [targetKey],
+  );
   return {
     editingPhoto,
     setEditingPhoto,

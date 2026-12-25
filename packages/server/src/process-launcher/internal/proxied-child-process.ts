@@ -187,6 +187,11 @@ export class ProxiedChildProcess extends EventEmitter {
     return this.hasExited;
   }
 
+  /** The child runs or already exited, and some of its stdio sockets have not arrived. */
+  get isAwaitingSockets(): boolean {
+    return this.isActive && this.pid !== undefined && this.pendingAttachFds.size > 0;
+  }
+
   attachSocket(fd: StdioFd, socket: net.Socket): void {
     if (this.hasFailed || this.hasClosed || !this.pendingAttachFds.has(fd)) {
       socket.destroy();
@@ -269,6 +274,18 @@ export class ProxiedChildProcess extends EventEmitter {
 
     this.emit("error", error);
     this.emit("close", resolvedCode, resolvedSignal);
+  }
+
+  /** The missing stdio sockets will not come. Ends the child, whether it still runs or not. */
+  failWithoutSockets(error: NodeJS.ErrnoException): void {
+    if (!this.isAwaitingSockets || this.pid === undefined) {
+      return;
+    }
+    if (this.pendingExit === null) {
+      killProcessTarget(this.pid, this.detached, "SIGKILL");
+      this.killed = true;
+    }
+    this.failBeforeSpawn(error, this.pendingExit?.code, this.pendingExit?.signal);
   }
 
   failAfterHelperCrash(error: NodeJS.ErrnoException): void {

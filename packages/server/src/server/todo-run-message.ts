@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import stripAnsi from "strip-ansi";
 import type {
   AgentRunResultAddRequest,
@@ -7,6 +8,7 @@ import type {
 import {
   appendTodoRunResults,
   runCommandLabel,
+  splitTodoRunResults,
   todoRunMessage,
   todoRunTail,
 } from "@getpaseo/protocol/owner-todo-commands";
@@ -68,14 +70,43 @@ export function withRunResults(text: string, results: readonly AgentTodoRunResul
   return appendTodoRunResults(text, results.map(todoRunMessage));
 }
 
-/** The same results added to a prompt already built from the owner's text. */
+/** Takes a message apart again: the owner's words, and its run results to wait on the chat. */
+export function splitRunResults(
+  message: string,
+  at: string,
+): { text: string; results: AgentTodoRunResult[] } {
+  const { text, runs } = splitTodoRunResults(message);
+  return {
+    text,
+    results: runs.map(({ exitCode, ...run }) =>
+      Object.assign(
+        { id: randomUUID(), at },
+        run,
+        exitCode === null ? { exitCode: -1, stopped: true } : { exitCode },
+      ),
+    ),
+  };
+}
+
+/**
+ * The same results added to a prompt already built from the owner's text. They go in the block that
+ * holds the owner's words: blocks are joined with one line break in the chat's own copy of the
+ * message, and `splitTodoRunResults` needs the blank line.
+ */
 export function promptWithRunResults(
   prompt: AgentPromptInput,
   results: readonly AgentTodoRunResult[],
 ): AgentPromptInput {
   if (results.length === 0) return prompt;
   if (typeof prompt === "string") return withRunResults(prompt, results);
-  return [...prompt, { type: "text", text: withRunResults("", results) }];
+  // A text block with a mimeType is an attachment or a picture's label, not the owner's words.
+  const words = prompt.findIndex((block) => block.type === "text" && !("mimeType" in block));
+  if (words === -1) return [...prompt, { type: "text", text: withRunResults("", results) }];
+  return prompt.map((block, index) =>
+    index === words && block.type === "text"
+      ? { ...block, text: withRunResults(block.text, results) }
+      : block,
+  );
 }
 
 function oneLine(text: string): string {

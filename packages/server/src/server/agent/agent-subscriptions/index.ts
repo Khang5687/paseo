@@ -2,6 +2,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 
 type AgentStatus = AgentSnapshotPayload["status"];
 import {
@@ -153,6 +154,14 @@ export interface QueuedMessageDroppedInput {
   actorAgentId?: string;
 }
 
+export interface QueuedMessageNotStartedInput {
+  recipientId: string;
+  messageId: string;
+  source: AgentPromptSource | null;
+  /** Why the recipient could not start. Absent while it is still starting. */
+  error?: unknown;
+}
+
 export interface AgentSubscriptionsDependencies extends SubscriptionObservation {
   store: AgentSubscriptionStore;
   messages(): SubscriptionMessages;
@@ -197,6 +206,8 @@ export interface AgentSubscriptions {
   onAgentHidden(input: AgentHiddenInput): Promise<void>;
   /** Delivers `#13284` delivery-failure receipt when a queued `send_agent_prompt` is dropped by archive/delete. */
   onQueuedMessageDropped(input: QueuedMessageDroppedInput): Promise<void>;
+  /** Tells the sender of a `send_agent_prompt` that its message has started no turn. */
+  onQueuedMessageNotStarted(input: QueuedMessageNotStartedInput): Promise<void>;
 }
 
 interface Watch {
@@ -1474,6 +1485,26 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         lastAssistantMessage: null,
         undeliveredMessageId: input.messageId,
         messageId: `undelivered:${input.recipientId}:${input.messageId}`,
+        awaitDispatch: false,
+      });
+    },
+
+    async onQueuedMessageNotStarted(input) {
+      if (closed) return;
+      const sender = queuedMessageSender(input.source);
+      if (!sender || (sender.serverId && sender.serverId !== deps.serverId)) return;
+      if (!(await deps.callerIsActive(sender.agentId))) return;
+      const target = await deps.getLocalTargetInfo(input.recipientId);
+      await deliverNotification({
+        subscriberAgentId: sender.agentId,
+        targetAgentId: input.recipientId,
+        targetServerId: null,
+        title: target?.title?.trim() || input.recipientId,
+        reason: "has not started",
+        lastAssistantMessage: null,
+        error: input.error === undefined ? null : getErrorMessage(input.error),
+        undeliveredMessageId: input.messageId,
+        messageId: `not-started:${input.recipientId}:${input.messageId}`,
         awaitDispatch: false,
       });
     },

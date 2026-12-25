@@ -17,12 +17,14 @@ import {
   createSqliteAgentMessageQueueStore,
   type AgentMessageDelivery,
   type AgentMessageQueueStore,
+  type NotStartedReport,
 } from "./agent/agent-messages/index.js";
 import type { AgentQueueBackend } from "./session/agent-queue-source.js";
 import {
   connectWorkspaceGitToRuntimeStore,
   createWorkspaceRuntimeStore,
 } from "./workspace-runtime-store/index.js";
+import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 import type { PluginRegistries } from "@getpaseo/protocol/plugin-registry";
 import type { SpendWarningConfig } from "@getpaseo/protocol/spend/schemas";
 import {
@@ -551,6 +553,8 @@ export interface PaseoDaemonDependencies {
   hubRelationshipRetryPolicy?: HubRelationshipRetryPolicy;
   /** Tests shorten it; see createRestartRecovery. */
   crashLoopWindowMs?: number;
+  /** Tests shorten it; see AgentManagerRescueTimeouts. */
+  providerCheckMs?: number;
   createHubDaemonId?: () => string;
   startOwnerListener?: typeof startOwnerListener;
   serverFeatureOverrides?: {
@@ -1325,6 +1329,7 @@ async function assemblePaseoDaemon({
     wsServer?.resolveVoiceCallerContext(agentId)?.enableVoiceTools === true;
   const initialAgentManagerState = providerSnapshotManager.getAgentManagerProviderState();
   const agentManager = new AgentManager({
+    rescueTimeouts: { providerCheckMs: dependencies.providerCheckMs },
     pluginLifecycle: pluginRuntime,
     pluginSessions: pluginRuntime,
     clients: initialAgentManagerState.clients,
@@ -1429,9 +1434,11 @@ async function assemblePaseoDaemon({
       enabled: daemonConfigStore.get().resumeOnStartup === true,
       prompt: daemonConfigStore.get().resumePrompt ?? "Resume working.",
     }),
-    // A chat the owner paused (docs/spend.md) stays stopped across a restart.
+    // A chat the owner paused (docs/pause.md) stays stopped across a restart, and a cut
+    // `/compact` leaves no work that "Resume working." could mean.
     eligible: async (record) =>
       !record.pausedAt &&
+      !record.compactTurn &&
       (!record.workspaceId || !(await workspaceRegistry?.get(record.workspaceId))?.archivedAt),
     noteStopped: (agentId, message) =>
       agentManager.appendTimelineItem(agentId, { type: "notification", level: "warning", message }),
@@ -1732,6 +1739,7 @@ async function assemblePaseoDaemon({
     providerSnapshotManager,
     createPaseoWorktree: createPaseoWorktreeForTools,
     ensureWorkspaceForCreate: ensureWorkspaceForCreateAndBroadcastExternal,
+    agentMessages: () => wsServer?.agentMessages,
   };
   const createAgent = (input: Parameters<typeof createAgentCommand>[1]) =>
     createAgentCommand(createAgentCommandDependencies, input);
@@ -1774,6 +1782,8 @@ async function assemblePaseoDaemon({
             throw new Error(formatArchiveWarningsSummary(outcome.warnings));
           }
         },
+        isArchiving: (workspaceId) =>
+          workspaceArchiveOperations.getArchivingAt(workspaceId) !== null,
         publish: emitWorkspaceUpdatesExternal,
         logger,
       })
@@ -2128,6 +2138,45 @@ async function assemblePaseoDaemon({
         });
       },
     );
+    agentMessages.onNotStarted((notStarted) => {
+      void reportNotStartedMessages(notStarted).catch((err) =>
+        logger.warn({ err, agentId: notStarted.recipientId }, "Could not report a failed start"),
+      );
+    });
+  }
+
+  /** A chat that does not wake up says so: in the log, in the chat, and to the agents that wrote. */
+  async function reportNotStartedMessages({
+    recipientId,
+    messages,
+    error,
+  }: NotStartedReport): Promise<void> {
+    if (error === undefined) {
+      logger.warn(
+        {
+          agentId: recipientId,
+          messageIds: messages.map((message) => message.id),
+          step: agentManager.describeLaunchStep(recipientId),
+        },
+        "Agent message has started no turn yet",
+      );
+    }
+    // A loaded chat shows the errors of its own turns.
+    if (error !== undefined && !agentManager.getAgent(recipientId)) {
+      await agentManager.appendTimelineItem(recipientId, {
+        type: "notification",
+        level: "error",
+        message: `This chat could not wake up: ${getErrorMessage(error)}\n\nWaiting messages are kept. They go out with the next message.`,
+      });
+    }
+    for (const { id, source } of messages) {
+      await agentSubscriptions.onQueuedMessageNotStarted({
+        recipientId,
+        messageId: id,
+        source,
+        error,
+      });
+    }
   }
 
   const idleRuntimeCleanup = createIdleRuntimeCleanup({
@@ -2726,6 +2775,7 @@ async function assemblePaseoDaemon({
               stopped: restartRecovery.crashStopped,
             });
             restartRecovery.resumePending();
+            await saveBeforeArchive?.resume();
             // Restore PR watches before subscriptions evaluate whether targets have settled.
             await changeRequestWatches.start();
             await agentSubscriptions.start();

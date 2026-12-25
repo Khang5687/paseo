@@ -188,10 +188,12 @@ export type SidebarWorkspaceRowSubject = Pick<
   Partial<
     Pick<
       SidebarWorkspaceEntry,
-      "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused" | "commandsOnly"
+      "isNew" | "waitingOnJob" | "nextRunAt" | "steps" | "paused" | "onHold" | "commandsOnly"
     >
   > &
-  Partial<Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason">>;
+  Partial<
+    Pick<SidebarWorkspaceEntry, "archiveSaveStatus" | "archiveSaveReason" | "archiveHandoverDone">
+  >;
 
 // A selection checkbox while selecting, the project icon on rows that sit outside their project's
 // group, and the workspace status otherwise. A workspace with no project has no icon to show.
@@ -373,6 +375,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
             >
               <WorkspaceArchiveSaveBadge
                 status={workspace.archiveSaveStatus ?? null}
+                handoverDone={workspace.archiveHandoverDone ?? null}
                 reason={workspace.archiveSaveReason ?? null}
                 testID={`sidebar-workspace-archive-save-${workspace.workspaceKey}`}
               />
@@ -397,6 +400,7 @@ export const SidebarWorkspaceRowContent = memo(function SidebarWorkspaceRowConte
               waitingOn={workspace.waitingOnJob}
               steps={workspace.steps}
               paused={workspace.paused}
+              onHold={workspace.onHold}
               labels={labels}
               workspace={workspace}
             />

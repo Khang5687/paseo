@@ -37,7 +37,6 @@ import {
   Notification,
   ToolCall,
   TodoListCard,
-  CompactionMarker,
   ProviderSwitchMarker,
   MessageOuterSpacingProvider,
   type InlinePathTarget,
@@ -90,6 +89,13 @@ import {
 import type { LiveTurnInfo } from "./turn-collapse/model";
 import { TurnSummaryLine } from "./turn-collapse/summary-line";
 import { TurnFailureRow } from "./turn-failure/row";
+import { CompactionLine } from "./compaction/line";
+import {
+  endsInCompactionLine,
+  isCompacting,
+  isShownByCompactionLine,
+  selectCompactingAgent,
+} from "./compaction/model";
 import { type AgentStreamRenderModel, buildAgentStreamRenderModel } from "./model";
 import { resolveStreamRenderStrategy } from "./strategy-resolver";
 import { getInitialEndPinMode } from "./native-end-pin";
@@ -146,6 +152,7 @@ import { recordRenderProfileReasons } from "@/utils/render-profiler";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useStreamHistoryWindow } from "./use-stream-history-window";
 import { PluginTimelineItemView, useInstalledTimelineTransform } from "@/plugins/timeline";
+import { useElsewhereQuestionMarks } from "@/questions/elsewhere-line";
 import { ChatQuestionsProvider, useHeldQuestionLabels } from "@/questions/held-line";
 import { MarkUpChatProvider } from "@/markup/chat-context";
 import { findQuestionMessageId } from "@/questions/question-lines";
@@ -547,6 +554,16 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (state) =>
         state.sessions[resolvedServerId]?.agents.get(agentId)?.backgroundWork?.waitingOn?.title ??
         null,
+    );
+    const isAgentCompacting = useSessionStore((state) =>
+      isCompacting(selectCompactingAgent(state.sessions[resolvedServerId], agentId)),
+    );
+    // COMPAT(compactingSince): added in v0.23.0, remove after 2027-06-24. Older hosts keep the
+    // `/compact` bubble.
+    const hostTracksCompaction = useSessionStore(
+      (state) =>
+        selectCompactingAgent(state.sessions[resolvedServerId], agentId)?.compactingSince !==
+        undefined,
     );
     const sessionStreamHead = useSessionStore((state) =>
       state.sessions[resolvedServerId]?.agentStreamHead?.get(agentId),
@@ -1196,6 +1213,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       (item: StreamItem, layoutItem: StreamLayoutItem) => {
         switch (item.kind) {
           case "user_message":
+            if (hostTracksCompaction && isShownByCompactionLine(item, layoutItem.belowItem)) {
+              return null;
+            }
             return renderUserMessageItem(layoutItem, item);
 
           case "assistant_message": {
@@ -1231,10 +1251,11 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 
           case "compaction":
             return (
-              <CompactionMarker
-                status={item.status}
-                trigger={item.trigger}
-                preTokens={item.preTokens}
+              <CompactionLine
+                serverId={resolvedServerId}
+                agentId={agentId}
+                item={item}
+                isLastRow={layoutItem.belowItem === null}
               />
             );
 
@@ -1261,6 +1282,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       },
       [
         agentId,
+        hostTracksCompaction,
         readOnly,
         renderUserMessageItem,
         renderAssistantMessageItem,
@@ -1294,6 +1316,12 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       ],
     );
 
+    const hasCompactionLineLast = endsInCompactionLine({
+      isCompacting: isAgentCompacting,
+      isTurnActive,
+      hasCompletedFooter: bottomTurnFooterHost !== null,
+      latestItem: presentation.head.at(-1) ?? presentation.tail.at(-1),
+    });
     const pendingPermissionsNode = useMemo(
       () =>
         renderPendingPermissionsNode({
@@ -1302,34 +1330,34 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         }),
       [client, hidesPermissionCards, pendingPermissionItems],
     );
-    const turnFooterNode = useMemo(
-      () =>
-        isTurnActive || bottomTurnFooterHost ? (
-          <TurnFooter
-            isRunning={isTurnActive}
-            isAwaitingMessages={effectiveTurnPresentation.isAwaitingMessages}
-            inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
-            waitingOn={waitingOn}
-            host={bottomTurnFooterHost}
-            strategy={streamRenderStrategy}
-            supportsTimelineCursor={supportsAgentForkContextCursor}
-            onForkAssistantTurn={readOnly ? undefined : handleForkAssistantTurn}
-            onForkInFlightTurn={readOnly ? undefined : handleForkInFlightTurn}
-          />
-        ) : null,
-      [
-        handleForkAssistantTurn,
-        handleForkInFlightTurn,
-        readOnly,
-        isTurnActive,
-        effectiveTurnPresentation.isAwaitingMessages,
-        baseRenderModel.turnTiming.runningStartedAt,
-        waitingOn,
-        bottomTurnFooterHost,
-        streamRenderStrategy,
-        supportsAgentForkContextCursor,
-      ],
-    );
+    const turnFooterNode = useMemo(() => {
+      if (hasCompactionLineLast) return <View style={stylesheet.compactionFooter} />;
+      return isTurnActive || bottomTurnFooterHost ? (
+        <TurnFooter
+          isRunning={isTurnActive}
+          isAwaitingMessages={effectiveTurnPresentation.isAwaitingMessages}
+          inFlightTurnStartedAt={baseRenderModel.turnTiming.runningStartedAt}
+          waitingOn={waitingOn}
+          host={bottomTurnFooterHost}
+          strategy={streamRenderStrategy}
+          supportsTimelineCursor={supportsAgentForkContextCursor}
+          onForkAssistantTurn={readOnly ? undefined : handleForkAssistantTurn}
+          onForkInFlightTurn={readOnly ? undefined : handleForkInFlightTurn}
+        />
+      ) : null;
+    }, [
+      handleForkAssistantTurn,
+      handleForkInFlightTurn,
+      hasCompactionLineLast,
+      readOnly,
+      isTurnActive,
+      effectiveTurnPresentation.isAwaitingMessages,
+      baseRenderModel.turnTiming.runningStartedAt,
+      waitingOn,
+      bottomTurnFooterHost,
+      streamRenderStrategy,
+      supportsAgentForkContextCursor,
+    ]);
     const renderModel = useMemo<AgentStreamRenderModel>(() => {
       return {
         ...baseRenderModel,
@@ -1508,6 +1536,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     );
 
     const heldLabels = useHeldQuestionLabels(resolvedServerId, agentId);
+    const elsewhereQuestions = useElsewhereQuestionMarks(resolvedServerId, agentId);
     // A withdrawn question's gray line jumps to the question that replaced it.
     const jumpToQuestion = useStableEvent((label: string) => {
       const messageId = findQuestionMessageId(findItems, label);
@@ -1539,6 +1568,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         <ChatScopes
           jumpToQuestion={jumpToQuestion}
           heldLabels={heldLabels}
+          elsewhere={elsewhereQuestions}
           serverId={resolvedServerId}
           agentId={agentId}
         >
@@ -1612,12 +1642,17 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
 function ChatScopes({
   jumpToQuestion,
   heldLabels,
+  elsewhere,
   serverId,
   agentId,
   children,
 }: ComponentProps<typeof ChatQuestionsProvider> & { serverId: string; agentId: string }) {
   return (
-    <ChatQuestionsProvider jumpToQuestion={jumpToQuestion} heldLabels={heldLabels}>
+    <ChatQuestionsProvider
+      jumpToQuestion={jumpToQuestion}
+      heldLabels={heldLabels}
+      elsewhere={elsewhere}
+    >
       <MarkUpChatProvider serverId={serverId} agentId={agentId}>
         {children}
       </MarkUpChatProvider>
@@ -2043,6 +2078,9 @@ export function PermissionRequestCard({
 }
 
 const stylesheet = StyleSheet.create((theme) => ({
+  compactionFooter: {
+    height: TURN_FOOTER_BOTTOM_SPACING,
+  },
   container: {
     flex: 1,
     backgroundColor: theme.colors.canvas,
