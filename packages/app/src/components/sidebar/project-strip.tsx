@@ -952,6 +952,7 @@ function dealIntoTwoRows<T>(items: readonly T[]): [T[], T[]] {
 }
 
 export function SidebarProjectChipRow() {
+  const { selected: needsYouOpen } = useOpenNeedsYou();
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();
@@ -1022,15 +1023,16 @@ export function SidebarProjectChipRow() {
 
   if (!model) return null;
 
+  const allSelected = model.allSelected && !needsYouOpen;
   const chips: ReactElement[] = [
     <NeedsYouChip key="needs-you" />,
     <PressHighlight
       key="all"
       accessibilityRole="tab"
-      aria-selected={model.allSelected}
+      aria-selected={allSelected}
       highlightStyle={styles.chipPressed}
       onPress={clearProjectFilters}
-      style={[styles.chip, model.allSelected ? styles.chipSelected : null]}
+      style={[styles.chip, allSelected ? styles.chipSelected : null]}
       testID="sidebar-project-chip-all"
     >
       <Text style={styles.chipText}>{t("sidebar.projectStrip.all")}</Text>

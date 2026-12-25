@@ -1,7 +1,7 @@
 import { assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { act } from "react";
 import { Text } from "react-native";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { SidebarModelProvider } from "@/components/sidebar/workspaces/model";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
@@ -10,7 +10,7 @@ import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
 import { seedHosts } from "@/test/seed-hosts";
 import { seedRuntimeWorkspaces } from "@/test/seed-session";
 import { WindowChromeProvider } from "@/utils/desktop-window";
-import { SidebarProjectRailLayout } from "./project-strip";
+import { SidebarProjectChipRow, SidebarProjectRailLayout } from "./project-strip";
 
 const route = vi.hoisted(() => ({ pathname: "/" }));
 vi.mock("expo-router", async (importActual) => ({
@@ -22,7 +22,6 @@ const SERVER_ID = "srv-rail";
 const PROJECT_IDS = ["prj-paseo", "prj-fretz", "prj-bible"];
 const PAGES = ["/needs-you", "/", "/spend", "/notes", "/h/srv-rail/workspace/ws-paseo"];
 
-beforeEach(() => page.viewport(1180, 820));
 afterEach(() => {
   unmountFromApp();
   useSidebarViewStore.setState({ hostFilters: [], projectFilters: [] });
@@ -50,7 +49,29 @@ function makeWorkspace(projectId: string): WorkspaceDescriptor {
   };
 }
 
-async function openRail(pathname: string): Promise<void> {
+/** Where he picks a project: the rail beside the chats, or the row of chips on a phone. */
+const PICKER = {
+  rail: {
+    size: [1180, 820],
+    testID: "sidebar-project-rail",
+    show: () => (
+      <SidebarProjectRailLayout>
+        <Text>chats</Text>
+      </SidebarProjectRailLayout>
+    ),
+  },
+  chips: {
+    size: [390, 844],
+    testID: "sidebar-project-chip",
+    show: () => <SidebarProjectChipRow />,
+  },
+} as const;
+type Picker = keyof typeof PICKER;
+
+/** The buttons that carry the mark of where he is. */
+async function openPicker(picker: Picker, pathname: string) {
+  const { size, testID, show } = PICKER[picker];
+  await page.viewport(...size);
   route.pathname = pathname;
   seedHosts([
     {
@@ -74,37 +95,49 @@ async function openRail(pathname: string): Promise<void> {
   await mountInApp(
     <WindowChromeProvider>
       <SidebarModelProvider active keyboardNavigationActive={false}>
-        <SidebarProjectRailLayout>
-          <Text>chats</Text>
-        </SidebarProjectRailLayout>
+        {show()}
       </SidebarModelProvider>
     </WindowChromeProvider>,
   );
-  await expect.poll(() => find("sidebar-project-rail-all")).not.toBeNull();
+  await expect.poll(() => find(`${testID}-all`)).not.toBeNull();
+  const plain = document.querySelector<HTMLElement>(`[data-testid^="${testID}-item-"]`)?.dataset
+    .testid;
+  if (!plain) throw new Error("No project is on screen");
+  return {
+    needsYou: isMarked(`${testID}-needs-you`, plain),
+    all: isMarked(`${testID}-all`, plain),
+  };
 }
 
-/** Whether a rail button has the coloured ring. */
-function hasRing(testID: string): boolean {
-  const button = find(testID);
-  if (!button) throw new Error(`${testID} is not on screen`);
-  return !["transparent", "rgba(0, 0, 0, 0)"].includes(getComputedStyle(button).borderTopColor);
+/** A button is marked when its ring has another colour than the button of a project he did not pick. */
+function isMarked(testID: string, plainTestID: string): boolean {
+  const [ring, plain] = [testID, plainTestID].map((id) => {
+    const button = find(id);
+    if (!button) throw new Error(`${id} is not on screen`);
+    return getComputedStyle(button).borderTopColor;
+  });
+  return ring !== plain;
 }
 
-it("rule: the rail rings Needs you or All, whichever he is on, never both", async () => {
+it("rule: the rail and the phone's chips mark Needs you or All, whichever he is on, never both", async () => {
   await assertProperty(
-    asyncProperty(constantFrom(...PAGES), async (pathname) => {
-      await openRail(pathname);
-      expect({
-        needsYou: hasRing("sidebar-project-rail-needs-you"),
-        all: hasRing("sidebar-project-rail-all"),
-      }).toEqual({ needsYou: pathname === "/needs-you", all: pathname !== "/needs-you" });
-    }),
-    { numRuns: 25 },
+    asyncProperty(
+      constantFrom<Picker>("rail", "chips"),
+      constantFrom(...PAGES),
+      async (picker, pathname) => {
+        expect(await openPicker(picker, pathname)).toEqual({
+          needsYou: pathname === "/needs-you",
+          all: pathname !== "/needs-you",
+        });
+      },
+    ),
+    { numRuns: 40 },
   );
 }, 60_000);
 
-it("rings only Needs you on the Needs you page", async () => {
-  await openRail("/needs-you");
-  expect(hasRing("sidebar-project-rail-needs-you")).toBe(true);
-  expect(hasRing("sidebar-project-rail-all")).toBe(false);
-});
+it.each<Picker>(["rail", "chips"])(
+  "marks only Needs you on the Needs you page: %s",
+  async (picker) => {
+    expect(await openPicker(picker, "/needs-you")).toEqual({ needsYou: true, all: false });
+  },
+);

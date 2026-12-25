@@ -82,3 +82,52 @@ it("rule: a pill alone above the message box is cut only when it fills the phone
 it("shows both numbers of two open questions on a phone", async () => {
   expect((await openRow("2 open questions · Q701 · Q702", false)).isCut).toBe(false);
 });
+
+/** The widest a pill gets on a phone while others stand beside it. */
+const SHARED_WIDTH = 200;
+
+function PillsRow({ texts }: { texts: readonly string[] }) {
+  const viewportRef = useRef<View | null>(null);
+  return (
+    <ComposerStatusLine trailing={null}>
+      <ComposerTrackBar trackViewportRef={viewportRef}>
+        {texts.map((text, index) => (
+          <ComposerTrackPill
+            key={text}
+            testID={`pill-${index}`}
+            segments={[{ bucket: "needs_input", text }]}
+            panelTitle="Work"
+          >
+            <Text>panel</Text>
+          </ComposerTrackPill>
+        ))}
+      </ComposerTrackBar>
+    </ComposerStatusLine>
+  );
+}
+
+it("rule: with more than one pill none takes the row, so he sees that there are more", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(array(constantFrom(...WORDS), { minLength: 1, maxLength: 14 }), {
+        minLength: 2,
+        maxLength: 4,
+      }),
+      integer({ min: 320, max: 430 }),
+      async (pills, width) => {
+        await page.viewport(width, 844);
+        await mountInApp(
+          <PillsRow texts={pills.map((words, index) => `${index} ${words.join(" ")}`)} />,
+        );
+        await expect.poll(() => find("pill-1")).not.toBeNull();
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        pills.forEach((_, index) => {
+          const pill = find(`pill-${index}`)?.getBoundingClientRect();
+          expect(pill?.width ?? Infinity).toBeLessThanOrEqual(SHARED_WIDTH);
+        });
+        expect(find("pill-1")?.getBoundingClientRect().left ?? Infinity).toBeLessThan(width);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
