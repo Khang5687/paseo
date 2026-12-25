@@ -15,5 +15,5 @@ export function useOpensNext(canOpen: boolean): boolean {
     if (opensNext === canOpen) return;
     return scheduleAfterCalm(OPENS_NEXT_DELAY_MS, () => setOpensNext(canOpen));
   }, [canOpen, opensNext, scheduleAfterCalm]);
-  return opensNext;
+  return false;
 }
