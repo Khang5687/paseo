@@ -70,7 +70,7 @@ export function letHostsIn(): void {
 }
 
 /** Settles once the launch surface has left, so the first screen is there and nothing of it waits. */
-function whenLaunchDone(): Promise<void> {
+export function whenLaunchDone(): Promise<void> {
   return controller ? launchEnd : Promise.resolve();
 }
 

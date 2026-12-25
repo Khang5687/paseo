@@ -1,7 +1,7 @@
 // Install runtime polyfills before any other module evaluates. Keep this the first import.
 // oxlint-disable-next-line import/no-unassigned-import -- Polyfills install on import.
 import "./src/polyfills/install-early";
-import { keepNativeSplash } from "./src/native-splash";
+import { keepNativeSplash, whenLaunchDone } from "./src/native-splash";
 keepNativeSplash();
 
 // Configure Unistyles before Expo Router pulls in any components using StyleSheet.
@@ -15,13 +15,18 @@ import { startWatchdog } from "./src/watchdog";
 import { RootApp } from "./src/root-app";
 
 import { startAppRuntime } from "./src/bootstrap-app-runtime";
-import { startSendOutbox } from "./src/composer/outbox";
+import { resumeOutbox, whenOutboxIdle } from "./src/composer/outbox";
+import { registerSendKeepAliveTask } from "./src/composer/outbox/keep-alive";
 import { startAnswerSync } from "./src/questions/answer-store";
 
 startWatchdog();
 // Sends photos left unsent when the app last closed; registers the Android sending service's task.
-startSendOutbox();
+registerSendKeepAliveTask(() => whenOutboxIdle());
 // Answers to open questions given while a host was away reach it when it is back.
-startAnswerSync();
+void whenLaunchDone().then(() => {
+  void resumeOutbox();
+  startAnswerSync();
+  return undefined;
+});
 startAppRuntime();
 renderRootComponent(RootApp);

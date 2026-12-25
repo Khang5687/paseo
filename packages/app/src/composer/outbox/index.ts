@@ -76,7 +76,7 @@ export function createComposerOutbox(serverId: string, agentId: string): Compose
  * Sends what was left on the to-send list when the app closed. No composer waits for these, so a
  * real failure stays on the list with its reason, and the chat's composer hands it back.
  */
-async function resumeOutbox(): Promise<void> {
+export async function resumeOutbox(): Promise<void> {
   await waitForOutboxHydration();
   for (const entry of Object.values(useOutboxStore.getState().entries)) {
     if (entry.failure !== null || running.has(entry.id)) continue;
@@ -95,7 +95,7 @@ async function resumeOutbox(): Promise<void> {
 }
 
 /** Resolves once nothing on the to-send list is sending: the Android service's JS task. */
-function whenOutboxIdle(): Promise<void> {
+export function whenOutboxIdle(): Promise<void> {
   if (running.size === 0) return Promise.resolve();
   // Executor form: no shipped app code relies on Promise.withResolvers under Hermes.
   return new Promise((resolve) => idleWaiters.add(resolve));
