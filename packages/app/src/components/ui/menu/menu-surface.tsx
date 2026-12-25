@@ -1062,12 +1062,17 @@ const styles = StyleSheet.create((theme) => ({
     minHeight: 0,
     overflow: "hidden",
   },
+  // On a phone a box in a column keeps the height its content had before the sheet had one, and
+  // `flex: 1` there does not say it may shrink. So each box between the sheet and what scrolls
+  // says so; without it the foot of the page is under the end of the screen.
   rawSheetFrameFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyFilled: {
     flex: 1,
+    flexShrink: 1,
     minHeight: 0,
   },
   rawSheetBodyClipped: {

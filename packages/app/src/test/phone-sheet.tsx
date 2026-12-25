@@ -2,20 +2,25 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import Animated, { makeMutable, useAnimatedStyle } from "react-native-reanimated";
-import type { ViewStyle } from "react-native";
+import { StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 
 /**
  * A bottom sheet that draws, for tests of what is inside one: the shared stub draws nothing.
  * It places the sheet as Gorhom does: at the window's foot, as tall as the height its content
  * reports up to `maxDynamicContentSize`, and `keyboardBehavior="interactive"` moves it up by the
  * keyboard as far as the window goes. One sheet at a time.
+ *
+ * What is in it is sized as on a phone, see `sizeAsOnAPhone`.
  */
 
 const HANDLE_HEIGHT = 24;
@@ -50,6 +55,39 @@ export function raiseSheetKeyboard(height: number): void {
 }
 
 const PLACE_LISTENER = 1;
+
+/**
+ * On a phone a `flex: 1` box in a column keeps the height of its content when the column gets a
+ * height only later, as the sheet does: Yoga holds on to its first `computedFlexBasis` until the
+ * box itself changes. It then gives some of it up only if its style says `flexShrink`, because
+ * `flex: 1` alone does not say so there.
+ */
+function sizeAsOnAPhone(sheet: HTMLElement): void {
+  for (const box of sheet.querySelectorAll<HTMLElement>("div")) {
+    const column = getComputedStyle(box.parentElement!);
+    if (column.display !== "flex" || !column.flexDirection.startsWith("column")) continue;
+    const { flex, flexShrink = 0 } = writtenStyle(box);
+    if (typeof flex !== "number" || flex <= 0) continue;
+    if (box.style.flexBasis !== "auto") box.style.flexBasis = "auto";
+    if (box.style.flexShrink !== `${flexShrink}`) box.style.flexShrink = `${flexShrink}`;
+  }
+}
+
+/** The style as the app wrote it: a browser's `flex: 1` says to shrink as well. */
+function writtenStyle(box: HTMLElement): ViewStyle {
+  interface Fiber {
+    return: Fiber | null;
+    type: unknown;
+    memoizedProps: { style?: StyleProp<ViewStyle> };
+  }
+  const key = Object.keys(box).find((name) => name.startsWith("__reactFiber$"));
+  let fiber = (box as unknown as Record<string, Fiber>)[key!]?.return ?? null;
+  while (fiber && typeof fiber.type !== "string") {
+    if (fiber.memoizedProps?.style) return StyleSheet.flatten(fiber.memoizedProps.style);
+    fiber = fiber.return;
+  }
+  return {};
+}
 
 export const BottomSheetModal = forwardRef(function PhoneSheet(
   {
@@ -94,10 +132,18 @@ function PresentedSheet({ children }: { children: ReactNode }): ReactElement {
     animatedLayoutState.addListener(PLACE_LISTENER, place);
     return () => animatedLayoutState.removeListener(PLACE_LISTENER);
   }, []);
+  const sheetRef = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const sheet = sheetRef.current!;
+    sizeAsOnAPhone(sheet);
+    const observer = new MutationObserver(() => sizeAsOnAPhone(sheet));
+    observer.observe(sheet, { subtree: true, childList: true, attributeFilter: ["style"] });
+    return () => observer.disconnect();
+  }, []);
   const position = useAnimatedStyle(() => ({ top: animatedPosition.value }), [animatedPosition]);
   const style = useMemo(() => [SHEET_STYLE, position], [position]);
   return createPortal(
-    <Animated.View style={style}>
+    <Animated.View ref={sheetRef as unknown as Ref<Animated.View>} style={style}>
       <Animated.View style={HANDLE_STYLE} />
       {children}
     </Animated.View>,
