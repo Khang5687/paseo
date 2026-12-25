@@ -50,6 +50,7 @@ import {
   INSTALL_INPUTS,
   PACKAGE_INPUTS,
   readStamp,
+  removeBuildsBefore,
   runForOwner,
 } from "./fork-build-lib.mjs";
 import { waitForTurn } from "./fork-heavy.mjs";
@@ -119,17 +120,6 @@ async function updateInstall(last) {
   writeFileSync(lockfile, wanted);
   log("npm install changed the lockfile, so this is not what it says");
   return false;
-}
-
-/** Removes what a build over an older one left as it was: its source is gone. */
-function removeOldOutputs(startedAt) {
-  for (const [name, out] of Object.entries(BUILT_PACKAGES)) {
-    const dir = path.join(root, "packages", name, out);
-    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
-      const file = path.join(entry.parentPath, entry.name);
-      if (entry.isFile() && statSync(file).mtimeMs < startedAt) rmSync(file);
-    }
-  }
 }
 
 /** In one step, as a new file: the old one can be read-only, or shared with the worktree store. */
@@ -220,7 +210,8 @@ if (args["install-only"]) {
     const startedAt = statSync(packagesStamp).mtimeMs;
     await run("npm", ["run", args.update ? "build:server" : "build:server:clean"]);
     await run("npm", ["run", "build", "--workspace=@getpaseo/expo-two-way-audio"]);
-    if (args.update) removeOldOutputs(startedAt);
+    // What it left as it was has no source any more.
+    if (args.update) removeBuildsBefore(root, startedAt);
   });
   writeStamp(packagesStamp, packagesKey);
 }

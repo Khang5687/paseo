@@ -4,7 +4,16 @@
 // and step timing.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statfsSync, unlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statfsSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { featureVerdicts } from "./fork-lib.mjs";
@@ -98,6 +107,18 @@ export const PACKAGE_INPUTS = [
   "scripts/clean-package-dist.mjs",
   ...Object.keys(BUILT_PACKAGES).map((name) => `packages/${name}`),
 ];
+
+/** Removes the built files that the build which started at `time` did not write. */
+export function removeBuildsBefore(root, time) {
+  for (const [name, out] of Object.entries(BUILT_PACKAGES)) {
+    const dir = path.join(root, "packages", name, out);
+    if (!existsSync(dir)) continue;
+    for (const entry of readdirSync(dir, { recursive: true, withFileTypes: true })) {
+      const file = path.join(entry.parentPath, entry.name);
+      if (entry.isFile() && statSync(file).mtimeMs < time) rmSync(file);
+    }
+  }
+}
 
 export function readStamp(file) {
   try {

@@ -440,6 +440,75 @@ esac`,
   assert.equal(existsSync(path.join(store, "outputs", own)), false);
 });
 
+test("a build that fails or is stopped never counts, and leaves nothing older to test with", async (t) => {
+  const repo = createRepo(t);
+  const { home, main, git, write, worktree } = repo;
+  repo.env.PATH = fakeProgram(
+    repo,
+    "npm",
+    `case "$*" in --version) exec REAL --version ;; esac
+for name in highlight protocol client relay plugin server cli; do mkdir -p packages/$name/dist; done
+mkdir -p packages/expo-two-way-audio/build
+case "$2" in build:server*)
+  cp packages/protocol/src/index.ts packages/protocol/dist/new.js
+  if [ -e "$HOME/hang" ]; then echo $$ > "$HOME/half"; exec sleep 300; fi
+  [ ! -e "$HOME/fails" ] || exit 1
+esac`,
+  );
+  git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  assert.ok(worktree("spare").ok);
+  const moveBase = (source) => {
+    write(main, "packages/protocol/src/index.ts", source);
+    git(main, "add", ".");
+    git(main, "commit", "-qm", source);
+    git(main, "update-ref", "refs/remotes/upstream/main", "HEAD");
+  };
+  const add = async (slug) => {
+    const added = worktree("add", slug, `feat/${slug}`, "upstream/main", "--no-refill");
+    assert.ok(added.ok, added.output);
+    const dir = path.join(home, `paseo-${slug}`);
+    const output = path.join(dir, ".dev/package-build.log");
+    assert.ok(added.output.includes(output), "it names the log");
+    const read = () => readFileSync(output, "utf8");
+    await until("the build ended", () => /the (packages are built|build failed)/.test(read()));
+    return { dir, output: read() };
+  };
+  const builtIn = (dir) => readdirSync(path.join(dir, "packages/protocol/dist"));
+
+  write(home, "fails", "");
+  moveBase("one\n");
+  const failed = await add("one");
+  assert.match(failed.output, /the build failed \(exit 1\)/);
+  assert.deepEqual(builtIn(failed.dir), ["new.js"], "only what this build wrote");
+  assert.equal(isBuilt(failed.dir, repo), false);
+  rmSync(path.join(home, "fails"));
+
+  // `heavy` gives up before the build starts.
+  const turn = readFileSync(path.join(home, "bin/heavy"), "utf8");
+  fakeProgram(repo, "heavy", "exit 75");
+  moveBase("two\n");
+  const refused = await add("two");
+  assert.match(refused.output, /the build failed \(exit 75\)/);
+  assert.deepEqual(builtIn(refused.dir), []);
+  write(home, "bin/heavy", turn);
+
+  const prepare = [path.join(scripts, "fork-prepare.mjs"), "--update"];
+  const options = { cwd: refused.dir, env: repo.env, stdio: "ignore" };
+  assert.equal(spawnSync(process.execPath, prepare, options).status, 0);
+  assert.equal(isBuilt(refused.dir, repo), true);
+  // Stopped halfway with another source, which then goes back to what it was.
+  const source = "packages/protocol/src/index.ts";
+  write(refused.dir, source, "three\n");
+  write(home, "hang", "");
+  const half = path.join(home, "half");
+  const stopped = spawn(process.execPath, prepare, options);
+  await until("the build is halfway", () => existsSync(half) && readFileSync(half, "utf8"));
+  stopped.kill("SIGTERM");
+  await once(stopped, "exit");
+  write(refused.dir, source, "two\n");
+  assert.equal(isBuilt(refused.dir, repo), false);
+});
+
 test("a spare whose install was stopped halfway is installed from nothing the next time", async (t) => {
   const repo = createRepo(t);
   const { home, main, git, write, worktree, start } = repo;
