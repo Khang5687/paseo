@@ -1,0 +1,2 @@
+import {spawnSync} from "node:child_process"; import {mkdirSync} from "node:fs"; mkdirSync(".review/results",{recursive:true});
+for (const seed of process.argv.slice(2)) { const r=spawnSync("npx",["vitest","run","--root","packages/app","src/control-board/","-t","rule:"],{encoding:"utf8",env:{...process.env,PROPERTY_SEED:seed}}); console.log("HUNT",seed,r.status?"RED":"green"); if(r.status) console.log(r.stdout.slice(-5000)+r.stderr.slice(-7000)); }
