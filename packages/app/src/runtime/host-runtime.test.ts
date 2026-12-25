@@ -1,4 +1,4 @@
-import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
+import { array, assert as assertProperty, asyncProperty, integer } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -1734,65 +1734,63 @@ describe("HostRuntimeController", () => {
       path: "/run/paseo.sock",
     };
     // An upload may start before a look at the routes, or while the faster one is connecting.
-    const upload = constantFrom("none", "before", "while connecting");
+    const starts = ["none", "before", "while connecting"] as const;
+    const upload = integer({ min: 0, max: 2 }).map((index) => starts[index]);
+    const fasterRoute = integer({ min: 0, max: 1 }).map((index) => [relayAlternate, socket][index]);
     await assertProperty(
-      asyncProperty(
-        constantFrom(relayAlternate, socket),
-        array(upload, { maxLength: 8 }),
-        async (faster, uploads) => {
-          const clients: FakeDaemonClient[] = [];
-          const latencies: Record<string, number | Error> = { [tcp.id]: 15, [faster.id]: 900 };
-          if (faster === socket) latencies[socket.id] = new Error("ENOENT");
-          let whenConnecting = () => {};
-          let opened = 0;
-          const deps = makeDeps(latencies, clients);
-          const controller = new HostRuntimeController({
-            host: makeHost({ connections: [tcp, faster], preferredConnectionId: tcp.id }),
-            deps: {
-              ...deps,
-              createClient: (input) => {
-                const client = deps.createClient(input) as unknown as FakeDaemonClient;
-                const connect = client.connect.bind(client);
-                client.connect = async () => {
-                  opened += 1;
-                  whenConnecting();
-                  await connect();
-                };
-                return client as unknown as DaemonClient;
-              },
+      asyncProperty(fasterRoute, array(upload, { maxLength: 8 }), async (faster, uploads) => {
+        const clients: FakeDaemonClient[] = [];
+        const latencies: Record<string, number | Error> = { [tcp.id]: 15, [faster.id]: 900 };
+        if (faster === socket) latencies[socket.id] = new Error("ENOENT");
+        let whenConnecting = () => {};
+        let opened = 0;
+        const deps = makeDeps(latencies, clients);
+        const controller = new HostRuntimeController({
+          host: makeHost({ connections: [tcp, faster], preferredConnectionId: tcp.id }),
+          deps: {
+            ...deps,
+            createClient: (input) => {
+              const client = deps.createClient(input) as unknown as FakeDaemonClient;
+              const connect = client.connect.bind(client);
+              client.connect = async () => {
+                opened += 1;
+                whenConnecting();
+                await connect();
+              };
+              return client as unknown as DaemonClient;
             },
-          });
-          await controller.start({ autoProbe: false });
-          const active = () => controller.getSnapshot().client as unknown as FakeDaemonClient;
-          const first = active();
-          first.heartbeatReportsRtt(300);
-          latencies[faster.id] = 10;
+          },
+        });
+        await controller.start({ autoProbe: false });
+        const active = () => controller.getSnapshot().client as unknown as FakeDaemonClient;
+        const first = active();
+        first.heartbeatReportsRtt(300);
+        latencies[faster.id] = 10;
 
-          const look = async () => {
-            await vi.advanceTimersByTimeAsync(31 * 60_000);
-            await controller.runProbeCycleNow();
-          };
-          for (const starts of uploads) {
-            const client = active();
-            client.isUploading = starts === "before";
-            whenConnecting = () => (client.isUploading ||= starts === "while connecting");
-            opened = 0;
-            await look();
-            // The slow link is busy: no second connection is opened over it to be thrown away.
-            if (starts === "before") expect(opened).toBe(0);
-            if (client.isUploading) {
-              expect(client.isDisposed()).toBe(false);
-              expect(active()).toBe(client);
-            }
-            client.isUploading = false;
+        const look = async () => {
+          await vi.advanceTimersByTimeAsync(31 * 60_000);
+          await controller.runProbeCycleNow();
+        };
+        for (const start of uploads) {
+          const client = active();
+          client.isUploading = start === "before";
+          whenConnecting = () => (client.isUploading ||= start === "while connecting");
+          opened = 0;
+          await look();
+          // The slow link is busy: no second connection is opened over it to be thrown away.
+          if (start === "before") expect(opened).toBe(0);
+          if (client.isUploading) {
+            expect(client.isDisposed()).toBe(false);
+            expect(active()).toBe(client);
           }
+          client.isUploading = false;
+        }
 
-          whenConnecting = () => {};
-          for (let index = 0; index < 3; index += 1) await look();
-          expect(controller.getSnapshot().activeConnectionId).toBe(faster.id);
-          await controller.stop();
-        },
-      ),
+        whenConnecting = () => {};
+        for (let index = 0; index < 3; index += 1) await look();
+        expect(controller.getSnapshot().activeConnectionId).toBe(faster.id);
+        await controller.stop();
+      }),
       { numRuns: 100 },
     );
   });
