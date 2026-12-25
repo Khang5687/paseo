@@ -5,7 +5,8 @@
     "packages/app/src/agent-stream/chat-find/model.test.ts",
     "packages/app/src/agent-stream/chat-find/native.test.tsx",
     "packages/app/src/agent-stream/match-placement.test.ts",
-    "packages/app/src/agent-stream/strategy-native.browser.test.tsx"
+    "packages/app/src/agent-stream/strategy-native.browser.test.tsx",
+    "packages/app/src/pane-find/index.test.tsx"
   ],
   "e2e": [
     "packages/app/e2e/browser/chat-find.spec.ts",
