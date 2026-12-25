@@ -270,7 +270,7 @@ export async function fillNewWorkspaceDraft(page: Page, draft: string): Promise<
   await composer.fill(draft);
 }
 
-export async function expectNewWorkspaceDraft(page: Page, draft: string): Promise<void> {
+export async function expectNewWorkspaceDraft(page: Page, draft: string | RegExp): Promise<void> {
   await expectComposerText(page.getByRole("textbox", { name: "Message agent..." }), draft);
 }
 

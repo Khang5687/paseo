@@ -52,7 +52,7 @@ const TALL_RESPONSE = Array.from({ length: 30 }, (_, index) => {
 }).join("\n\n");
 
 function query(page: Page) {
-  return page.getByRole("textbox", { name: "Find in pane", exact: true });
+  return page.getByRole("textbox", { name: "Find in this chat", exact: true });
 }
 function status(page: Page) {
   return page.getByRole("status", { name: "Find matches" });
@@ -217,14 +217,19 @@ test("loads older history through prompt navigation and finds repeated rendered 
     await expect(page.getByText("Prompt number 0", { exact: true })).toHaveCount(0);
     await searchChat(page, "hello world");
     await expectHighlight(page, "hello world");
+    // The newest match is loaded already.
     await expect(status(page)).toHaveText("1 of 90");
     await page.screenshot({ path: testInfo.outputPath("chat-find-highlight.png") });
-    expect(jumps.requests()[0]).toMatchObject({ limit: 40, mergeWindow: true });
     await nextMatch(page);
     await expect(status(page)).toHaveText("2 of 90");
     await expectHighlight(page, "hello world");
     await previousMatch(page);
     await expect(status(page)).toHaveText("1 of 90");
+    // One more step down starts over at the oldest match, whose page has to be loaded.
+    await previousMatch(page);
+    await expect(status(page)).toHaveText("90 of 90");
+    await expectHighlight(page, "hello world");
+    expect(jumps.requests()[0]).toMatchObject({ limit: 40, mergeWindow: true });
     await query(page).fill("hello & world");
     await expectHighlight(page, "hello & world");
     await query(page).fill("a.b");
@@ -277,19 +282,25 @@ test("counts and steps through every match in the chat, not just the selected me
     await searchChat(page, "scope-needle");
     await expect(status(page)).toHaveText("1 of 3");
     await expectHighlight(page, "scope-needle");
-    await expectHighlightedMessage(page, "user-message");
+    await expectHighlightedMessage(page, "assistant-message");
     await page.screenshot({ path: testInfo.outputPath("chat-find-across-messages.png") });
     await expectNextMatch(page, "2 of 3", "scope-needle");
     await expectHighlightedMessage(page, "assistant-message");
     await expectNextMatch(page, "3 of 3", "scope-needle");
-    await expectHighlightedMessage(page, "assistant-message");
+    await expectHighlightedMessage(page, "user-message");
     await page.screenshot({ path: testInfo.outputPath("chat-find-last-match.png") });
     await expectNextMatch(page, "1 of 3", "scope-needle");
-    await expectHighlightedMessage(page, "user-message");
+    await expectHighlightedMessage(page, "assistant-message");
     await previousMatch(page);
     await expect(status(page)).toHaveText("3 of 3");
     await expectHighlight(page, "scope-needle");
-    await expectHighlightedMessage(page, "assistant-message");
+    await expectHighlightedMessage(page, "user-message");
+    // The up arrow goes the way Enter does, to the older match.
+    await previousMatch(page);
+    await expect(status(page)).toHaveText("2 of 3");
+    await page.getByRole("button", { name: "Next match", exact: true }).click();
+    await expect(status(page)).toHaveText("3 of 3");
+    await expectHighlightedMessage(page, "user-message");
     await closeFind(page);
   } finally {
     await agent.cleanup();
@@ -314,10 +325,11 @@ test("finds text in a prompt a timeline plugin draws", async ({ page }, testInfo
       await query(page).fill("scope-needle");
       await expect(status(page)).toHaveText("1 of 3");
       await expectHighlight(page, "scope-needle");
+      await expectHighlightedMessage(page, "assistant-message");
+      await expectNextMatch(page, "2 of 3", "scope-needle");
+      await expectNextMatch(page, "3 of 3", "scope-needle");
       await expectHighlightedMessage(page, "plugin-prompt");
       await page.screenshot({ path: testInfo.outputPath("chat-find-plugin-prompt.png") });
-      await expectNextMatch(page, "2 of 3", "scope-needle");
-      await expectHighlightedMessage(page, "assistant-message");
       await closeFind(page);
     });
   } finally {
@@ -345,7 +357,9 @@ test("rejects invisible source matches and ignores a late reply after closing", 
     await expect(status(page)).toHaveText("No matches");
     gate.holdNextServerMessage("agent.timeline.search.response");
     await query(page).fill("hello world");
-    await expect(status(page)).toHaveText("Searching…");
+    // The loaded match shows without the host; the count may still grow.
+    await expect(status(page)).toHaveText("1 of 2+");
+    await expectHighlight(page, "hello world");
     await gate.waitForHeldServerMessage("agent.timeline.search.response");
     await closeFind(page);
     gate.releaseHeldServerMessage("agent.timeline.search.response");
@@ -357,7 +371,7 @@ test("rejects invisible source matches and ignores a late reply after closing", 
   }
 });
 
-test("shows a disconnected search failure and recovers with Retry", async ({ page }) => {
+test("finds loaded text while disconnected, says so, and recovers with Retry", async ({ page }) => {
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "chat-find-retry-",
     title: "Chat Find retry",
@@ -371,8 +385,11 @@ test("shows a disconnected search failure and recovers with Retry", async ({ pag
     await expect(page.getByTestId("assistant-message").first()).toBeVisible();
     await gate.drop();
     await expectReconnectingToastVisible(page);
-    await searchChat(page, "hello world");
+    await searchChat(page, "not in this chat");
     await expect(status(page)).toHaveText("Failed");
+    await query(page).fill("hello world");
+    await expect(status(page)).toHaveText("1 of 2+");
+    await expectHighlight(page, "hello world");
     await expect(
       page.getByText("Could not search this chat. Check the host connection and retry.", {
         exact: true,
@@ -382,6 +399,7 @@ test("shows a disconnected search failure and recovers with Retry", async ({ pag
     gate.restore();
     await expectReconnectingToastGone(page);
     await page.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(status(page)).toHaveText("1 of 2");
     await expectHighlight(page, "hello world");
   } finally {
     await agent.cleanup();
@@ -435,6 +453,7 @@ test("finds a hit in a message that streamed while the chat was open", async ({ 
     await expectFindStatus(page, "beta-needle", "1 of 1");
     // One message, two paragraphs, one count across both.
     await expectFindStatus(page, "pair-needle", "1 of 2");
+    await expectHighlight(page, "pair-needle");
     await expectNextMatch(page, "2 of 2", "pair-needle");
     await closeFind(page);
   } finally {
@@ -584,7 +603,7 @@ interface RecordedKeydown {
 }
 
 /**
- * Chat Find listens on `document` in the capture phase, so the composer only ever
+ * The key registry listens on `window` in the capture phase, so the composer only ever
  * sees a Find keystroke after Find decided about it. That makes `defaultPrevented`
  * on the composer the evidence of who owns the key.
  */
@@ -669,3 +688,33 @@ async function expectCommandCenterOwnsFindShortcut(page: Page, shortcut: string)
   await expect(query(page)).toHaveCount(0);
   await closeCommandCenter(page);
 }
+
+test("the magnifier after a phone's chat title opens find", async ({ page }, testInfo) => {
+  const agent = await seedMockAgentWorkspace({
+    repoPrefix: "chat-find-title-",
+    title: "Chat Find title",
+    initialPrompt: "Render the response",
+    featureValues: { mockAssistantResponse: TALL_RESPONSE },
+  });
+  const findInTitle = page.getByTestId("workspace-header-find-in-chat").filter({ visible: true });
+  try {
+    await agent.client.waitForFinish(agent.agentId, 15_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentRoute(page, agent);
+    await expect(page.getByTestId("assistant-message").first()).toBeVisible();
+    await expect(findInTitle).toHaveAccessibleName("Find in this chat");
+    await findInTitle.click();
+    await expect(query(page)).toBeInViewport({ ratio: 1 });
+    await expect(query(page)).toBeFocused();
+    await page.keyboard.type("Closing paragraph");
+    await expect(status(page)).toHaveText("1 of 1");
+    await expectHighlight(page, "Closing paragraph");
+    await page.screenshot({ path: testInfo.outputPath("chat-find-phone-title.png") });
+
+    // A wide window with a mouse has Cmd+F / Ctrl+F instead.
+    await page.setViewportSize({ width: 1280, height: 844 });
+    await expect(findInTitle).toHaveCount(0);
+  } finally {
+    await agent.cleanup();
+  }
+});

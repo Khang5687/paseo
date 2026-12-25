@@ -19,6 +19,17 @@ import path from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  record,
+} from "./property-tests.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, "fork-remote-daemon.sh");
@@ -248,4 +259,278 @@ test("with no build waiting the nightly switch leaves the daemon alone", (t) => 
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /no build waiting/);
   assert.equal(host.daemonPid(), "100");
+});
+
+/** Real shells take their time, so a property stops here also when asked for more runs. */
+const IN_SHELLS = { interruptAfterTimeLimit: 60_000 };
+
+/**
+ * A daemon that goes down only some looks after `daemon stop` returned, as systemd sees it: a start
+ * before that does nothing. `$HOME/going` counts the looks still to come. A restart that fails
+ * leaves the unit on its way down.
+ */
+function slowToStop(host, { looks, stopFails, restartFails }) {
+  writeExecutable(path.join(host.home, "bin/sleep"), "exit 0");
+  const goesDown =
+    looks > 0 ? `[[ -e $HOME/going ]] || echo ${looks} >"$HOME/going"` : 'echo 0 >"$HOME/pid"';
+  for (const name of ["old", "new"]) {
+    writeExecutable(
+      path.join(host.root, "releases", name, "packages/cli/bin/paseo"),
+      `case "$*" in
+  "daemon stop"*) ${stopFails ? "exit 1" : goesDown} ;;
+  "daemon status"*) echo '{"localDaemon":"running","daemonVersion":"1.0.0"}' ;;
+  "ls "*) echo '[]' ;;
+esac`,
+    );
+  }
+  // The npm daemon's own program: never the one of the machine this runs on.
+  copyFileSync(
+    path.join(host.root, "releases/old/packages/cli/bin/paseo"),
+    path.join(host.home, "bin/paseo"),
+  );
+  writeExecutable(
+    path.join(host.home, "bin/systemctl"),
+    `read -r pid <"$HOME/pid"
+crashing() { [[ -e $HOME/crashes && $(readlink "$HOME/paseo-fork/current") == */new ]]; }
+start() { read -r last <"$HOME/last"; echo $((last + 100)) | tee "$HOME/last" >"$HOME/pid"; }
+case "$*" in
+  *ActiveState*)
+    if [[ -e $HOME/going ]]; then
+      read -r left <"$HOME/going"
+      if ((left > 1)); then echo $((left - 1)) >"$HOME/going"; else rm "$HOME/going"; echo 0 >"$HOME/pid"; fi
+      echo deactivating
+    elif [[ $pid == 0 ]]; then echo inactive
+    elif crashing; then printf 'activating\\nauto-restart\\n'
+    else echo active; fi ;;
+  *MainPID*) echo "$pid" ;;
+  "--user stop"*) rm -f "$HOME/going"; echo 0 >"$HOME/pid" ;;
+  "--user start"*) if [[ $pid == 0 ]]; then start; fi ;;
+  "--user restart"*) ${restartFails ? '[[ -e $HOME/going ]] || echo 0 >"$HOME/pid"; exit 1' : 'rm -f "$HOME/going"; start'} ;;
+esac`,
+  );
+  writeFileSync(path.join(host.home, "last"), "100\n");
+  /** Whether the daemon still runs once a stop under way has landed. */
+  return () => !existsSync(path.join(host.home, "going")) && host.daemonPid() !== "0";
+}
+
+function pointAt(host, name, build) {
+  const file = path.join(host.root, name);
+  rmSync(file, { force: true });
+  symlinkSync(path.join(host.root, "releases", build), file);
+}
+
+/** The looks a switch gives the old daemon to go down, before it restarts the unit. */
+const PATIENCE = 100;
+
+const anySwitch = record({
+  action: constantFrom("now-restart", "nightly-check", "now-rollback", "now-npm"),
+  running: boolean(),
+  somethingToSwitch: boolean(),
+  looks: oneof(integer({ min: 0, max: 20 }), integer({ min: PATIENCE + 1, max: PATIENCE + 20 })),
+  stopFails: boolean(),
+  restartFails: boolean(),
+  newBuildCrashes: boolean(),
+});
+
+const calmSwitch = {
+  action: "now-restart",
+  running: true,
+  somethingToSwitch: true,
+  looks: 0,
+  stopFails: false,
+  restartFails: false,
+  newBuildCrashes: false,
+};
+
+test("rule: after a switch the daemon runs, however slowly it stopped and whatever failed", (t) => {
+  assertProperty(
+    property(anySwitch, (input) => {
+      const { action, running, somethingToSwitch, newBuildCrashes } = input;
+      // The nightly switch leaves a daemon alone when there is nothing to switch.
+      const nightly = action === "nightly-check";
+      const host = setup(t, { waiting: somethingToSwitch || nightly ? "new" : "old" });
+      const runs = slowToStop(host, input);
+      if (!running) writeFileSync(path.join(host.home, "pid"), "0\n");
+      const goesBack = action === "now-rollback";
+      if (goesBack) pointAt(host, "current", "new");
+      if (goesBack) pointAt(host, "previous", "old");
+      if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
+
+      const result = host.run(action);
+
+      assert.equal(runs(), true, `the daemon is down after:\n${result.stdout}${result.stderr}`);
+      if (newBuildCrashes && action !== "now-npm") assert.equal(host.current(), "old");
+      const restartNeeded = input.stopFails || input.looks > PATIENCE;
+      const nothingElseFailed = !newBuildCrashes && !(restartNeeded && input.restartFails);
+      if (running && nothingElseFailed && (somethingToSwitch || action !== "now-restart")) {
+        assert.notEqual(host.daemonPid(), "100", "the old daemon still runs");
+        if (action !== "now-npm") assert.equal(host.current(), goesBack ? "old" : "new");
+      }
+      rmSync(host.home, { recursive: true, force: true });
+    }),
+    {
+      ...IN_SHELLS,
+      numRuns: 25,
+      examples: [
+        [{ ...calmSwitch, stopFails: true }],
+        [{ ...calmSwitch, looks: PATIENCE + 5, restartFails: true }],
+        [{ ...calmSwitch, action: "now-rollback", looks: PATIENCE + 5, restartFails: true }],
+        [{ ...calmSwitch, action: "now-npm", looks: PATIENCE + 5, restartFails: true }],
+      ],
+    },
+  );
+});
+
+test("a start sent while the stopped daemon still goes down is not lost", (t) => {
+  const host = setup(t);
+  const input = { looks: 3, stopFails: false, restartFails: false };
+  const runs = slowToStop(host, input);
+  const result = host.run("now-restart");
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(runs(), true);
+  assert.equal(host.current(), "new");
+});
+
+test("a restart with nothing to switch starts a stopped daemon", (t) => {
+  const host = setup(t, { waiting: "old" });
+  const runs = slowToStop(host, { looks: 0, stopFails: false, restartFails: false });
+  writeFileSync(path.join(host.home, "pid"), "0\n");
+  assert.equal(host.run("now-restart").status, 0);
+  assert.equal(runs(), true);
+});
+
+/** A fork whose build steps are fakes: its web app is a file with the commit it was made from. */
+function buildHost(t, { mise, heavy }) {
+  const host = setup(t);
+  const bin = path.join(host.home, "bin");
+  symlinkSync(process.execPath, path.join(bin, "node"));
+  const inTurn =
+    'while [[ $1 == exec || $1 == -- ]]; do shift; done; [[ $1 == trust ]] || exec "$@"';
+  if (mise) writeExecutable(path.join(bin, "mise"), inTurn);
+  if (heavy) writeExecutable(path.join(bin, "heavy"), inTurn);
+  writeExecutable(
+    path.join(bin, "npm"),
+    "[[ $1 == run && $2 == build:daemon-web-ui ]] && git rev-parse HEAD >web-app",
+  );
+  // Without the mise and heavy of the machine this runs on.
+  host.options.env.PATH = `${bin}:/usr/bin:/bin`;
+  const fork = path.join(host.home, "fork");
+  const git = (...args) => {
+    const identity = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    const done = spawnSync("git", ["-C", fork, ...identity, ...args], { encoding: "utf8" });
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout.trim();
+  };
+  mkdirSync(path.join(fork, "scripts"), { recursive: true });
+  git("init", "--quiet", "--initial-branch=main");
+  writeFileSync(
+    path.join(fork, "scripts/fork-prepare.mjs"),
+    `import { mkdirSync, writeFileSync } from "node:fs";
+mkdirSync("node_modules", { recursive: true });
+writeFileSync("node_modules/.fork-install-stamp", "");`,
+  );
+  writeFileSync(path.join(fork, "scripts/fork-metro-cache.mjs"), 'console.log("/tmp");');
+  // The daemon of a build is tried once; here it was.
+  writeFileSync(path.join(fork, ".fork-started"), "");
+  const commit = (lockfile) => {
+    writeFileSync(path.join(fork, "package-lock.json"), lockfile);
+    git("add", ".");
+    git("commit", "--quiet", "--allow-empty", "-m", "change");
+    return git("rev-parse", "HEAD");
+  };
+  return { host, fork, commit };
+}
+
+test("rule: every build of this fork carries the web app of its own commit", (t) => {
+  assertProperty(
+    property(
+      record({ mise: boolean(), heavy: boolean() }),
+      array(record({ newPackages: boolean(), notPushedYet: boolean() }), {
+        minLength: 1,
+        maxLength: 3,
+      }),
+      (tools, builds) => {
+        const { host, fork, commit } = buildHost(t, tools);
+        for (const [index, { newPackages, notPushedYet }] of builds.entries()) {
+          const sha = commit(newPackages ? `packages ${index}` : "packages");
+          const args = ["build", notPushedYet ? "--head" : "", sha, fork, fork];
+          const program = path.join(host.home, "host.sh");
+          const result = spawnSync("bash", [program, ...args], host.options);
+          assert.equal(result.status, 0, result.stdout + result.stderr);
+          const webApp = path.join(host.root, "releases", sha, "web-app");
+          assert.equal(existsSync(webApp) && readFileSync(webApp, "utf8"), `${sha}\n`);
+        }
+        rmSync(host.home, { recursive: true, force: true });
+      },
+    ),
+    { ...IN_SHELLS, numRuns: 8 },
+  );
+});
+
+/** `fork-remote-daemon.sh local ...` from a shell with `openFiles` as its limit and Paseo's own env. */
+async function switchThisMachine(host, args, openFiles) {
+  const bin = path.join(host.home, "bin");
+  // A service starts with systemd's limits, a scope with the caller's.
+  writeExecutable(
+    path.join(bin, "systemd-run"),
+    `echo "$*" >>"$HOME/services"
+[[ " $* " == *" --scope "* ]] || ulimit -Sn "$(ulimit -Hn)"
+while [[ $1 != -- ]]; do shift; done
+shift
+exec "$@"`,
+  );
+  // Follows the log until the switch ends, without tail's one second between looks.
+  writeExecutable(
+    path.join(bin, "tail"),
+    `while kill -0 "\${3#--pid=}" 2>/dev/null; do /usr/bin/sleep 0.02; done
+/usr/bin/tail "$1" "$2" "$5"`,
+  );
+  writeFileSync(
+    path.join(host.home, ".bash_profile"),
+    `export PATH="${bin}:${path.dirname(process.execPath)}:$PATH"\n`,
+  );
+  for (const name of ["old", "new"]) {
+    const cli = path.join(host.root, "releases", name, "packages/cli/bin/paseo");
+    const body = readFileSync(cli, "utf8").split("\n").slice(1).join("\n");
+    writeExecutable(cli, `echo "$(ulimit -Sn) \${PASEO_AGENT_ID:-none}" >>"$HOME/seen"\n${body}`);
+  }
+  const child = spawn(
+    "bash",
+    ["-c", `ulimit -Sn ${openFiles}; exec bash "$@"`, "-", script, "local", ...args],
+    { ...host.options, env: { ...host.options.env, PASEO_AGENT_ID: "caller" } },
+  );
+  let output = "";
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (part) => (output += part));
+  const status = await new Promise((resolve) => child.on("close", resolve));
+  const seen = readFileSync(path.join(host.home, "seen"), "utf8").trim().split("\n");
+  const services = readFileSync(path.join(host.home, "services"), "utf8").trim().split("\n");
+  return { status, output, seen: [...new Set(seen)], services };
+}
+
+const hardLimit = spawnSync("bash", ["-c", "ulimit -Hn"], { encoding: "utf8" }).stdout.trim();
+
+test("rule: a switch of this machine's own daemon keeps no limit and no setting of its caller", async (t) => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom(["status"], ["restart", "--now"], ["npm", "--now"]),
+      integer({ min: 64, max: 900 }),
+      boolean(),
+      async (args, openFiles, newBuildCrashes) => {
+        const host = setup(t);
+        slowToStop(host, { looks: 0, stopFails: false, restartFails: false });
+        if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
+        const { status, output, seen, services } = await switchThisMachine(host, args, openFiles);
+        assert.deepEqual(seen, [`${hardLimit} none`], output);
+        // Without it the daemon's stop takes the switch that waits for it down too.
+        for (const service of services) assert.match(service, / -p KillMode=process /);
+        // What it printed and how it ended come back to the caller.
+        const failed = newBuildCrashes && args[0] === "restart";
+        assert.equal(status, failed ? 1 : 0, output);
+        const last = { status: /current: old/, npm: /running the npm daemon again/ };
+        assert.match(output, last[args[0]] ?? (failed ? /did not come up/ : /daemon running/));
+        rmSync(host.home, { recursive: true, force: true });
+      },
+    ),
+    { ...IN_SHELLS, numRuns: 12 },
+  );
 });

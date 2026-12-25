@@ -578,7 +578,7 @@ test("Find remains available after dismissing context details", async ({ page, a
   await expect(contextWindowDetails(page)).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await page.keyboard.press("ControlOrMeta+f");
-  await expect(page.getByRole("textbox", { name: "Find in pane", exact: true })).toBeFocused();
+  await expect(page.getByRole("textbox", { name: "Find in this chat", exact: true })).toBeFocused();
 });
 
 test("switching agent tabs closes an open context window hover card", async ({ page }) => {

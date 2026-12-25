@@ -573,7 +573,11 @@ describe.skipIf(process.platform !== "linux")("fork update swap script", () => {
     });
     expect(installedSha(bundle)).toBe("new");
     expect(installedSha(bundle.replace(/\.app$/, ".previous.app"))).toBe("old");
-    expect(existsSync(path.join(home, "fork-daemon", "prefetched"))).toBe(false);
+    // The script says "started" first and removes the folder after it.
+    await vi.waitFor(
+      () => expect(existsSync(path.join(home, "fork-daemon", "prefetched"))).toBe(false),
+      { timeout: 10_000 },
+    );
     expect(existsSync(failedMarker(home))).toBe(false);
   }, 30_000);
 

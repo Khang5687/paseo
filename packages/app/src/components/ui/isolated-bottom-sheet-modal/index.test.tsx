@@ -3,7 +3,10 @@
  */
 import React, { act, createContext, useContext, useSyncExternalStore } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { renderHook } from "@testing-library/react";
+import { useSharedValue } from "react-native-reanimated";
+import { assert as assertProperty, boolean, constantFrom, property } from "fast-check";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 
 /**
  * A faithful stand-in for `@gorhom/portal`: it renders *nothing* where it sits and hands its
@@ -426,6 +429,9 @@ const { BottomSheetInternalContext } = await import(`${gorhomSource}/contexts/in
 const { BottomSheetDraggableContext, BottomSheetGestureHandlersContext } = await import(
   `${gorhomSource}/contexts/gesture`
 );
+const { ANIMATION_SOURCE, ANIMATION_STATUS, KEYBOARD_STATUS, SCROLLABLE_STATUS, SHEET_STATE } =
+  await import(`${gorhomSource}/constants`);
+const { useScrollable } = await import(`${gorhomSource}/hooks/useScrollable`);
 const rnghSource = "react-native-gesture-handler/src";
 const { extractGestureRelations } = await import(
   `${rnghSource}/handlers/gestures/GestureDetector/utils`
@@ -454,6 +460,57 @@ function dragInternalContext(relations: SheetContentDragGesture | SheetContentDr
     simultaneousHandlers: relations,
   };
 }
+
+/** A list that scrolls while it is locked goes to its top. */
+function isListLocked(sheet: number, isKeyboardUp: boolean, status: number, source: number) {
+  const keyboard = isKeyboardUp ? KEYBOARD_STATUS.SHOWN : KEYBOARD_STATUS.HIDDEN;
+  const { result, unmount } = renderHook(() =>
+    useScrollable(
+      true,
+      useSharedValue(sheet),
+      useSharedValue({ status: keyboard }),
+      useSharedValue({ status, source }),
+    ),
+  );
+  const isLocked = result.current.status.value === SCROLLABLE_STATUS.LOCKED;
+  unmount();
+  return isLocked;
+}
+
+const PLACES = [
+  SHEET_STATE.OPENED,
+  SHEET_STATE.EXTENDED,
+  SHEET_STATE.OVER_EXTENDED,
+  SHEET_STATE.FILL_PARENT,
+];
+
+test("rule: a list in a sheet keeps its place while the keyboard or its own length moves the sheet", () => {
+  assertProperty(
+    property(
+      constantFrom(...PLACES),
+      boolean(),
+      constantFrom(ANIMATION_SOURCE.KEYBOARD, ANIMATION_SOURCE.SNAP_POINT_CHANGE),
+      (sheet, isKeyboardUp, source) => {
+        expect(isListLocked(sheet, isKeyboardUp, ANIMATION_STATUS.RUNNING, source)).toBe(false);
+      },
+    ),
+  );
+});
+
+test("rule: a finger that drags a sheet moves the sheet and not the list in it", () => {
+  assertProperty(
+    property(
+      constantFrom(SHEET_STATE.OPENED, SHEET_STATE.OVER_EXTENDED),
+      constantFrom(
+        [ANIMATION_STATUS.RUNNING, ANIMATION_SOURCE.GESTURE],
+        [ANIMATION_STATUS.STOPPED, ANIMATION_SOURCE.NONE],
+      ),
+      (sheet, [status, source]) => {
+        expect(isListLocked(sheet, false, status, source)).toBe(true);
+      },
+    ),
+  );
+});
 
 describe("bottom sheet native drag relations", () => {
   it.each([false, true])(

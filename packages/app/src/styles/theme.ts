@@ -226,6 +226,9 @@ function statusTints(colors: typeof lightStatusColors, alphaHex: string) {
 const lightStatusTints = statusTints(lightStatusColors, "1f"); // 12%
 const darkStatusTints = statusTints(darkStatusColors, "29"); // 16%
 
+/** Dark violet letters on `signature`; `signatureInk` is this, or darker where it needs to be. */
+export const SIGNATURE_INK = "#170d33";
+
 // Status *dot* colors — the small filled discs on a sidebar row, and the glyphs that stand in
 // for them. Same four hues and the same generation rule as the status colors above, but its
 // own band, because a dot is doing a different job than a check icon or a host badge.
@@ -268,6 +271,7 @@ const lightStatusDotColors = {
   statusDotCommand: DOT_COLOR_SWATCHES.teal.light as string,
   statusDotNewChat: DOT_COLOR_SWATCHES.purple.light as string,
   signature: DOT_COLOR_SWATCHES.purple.light as string,
+  signatureInk: SIGNATURE_INK as string,
 };
 
 const darkStatusDotColors = {
@@ -280,6 +284,7 @@ const darkStatusDotColors = {
   statusDotCommand: DOT_COLOR_SWATCHES.teal.dark as string,
   statusDotNewChat: DOT_COLOR_SWATCHES.purple.dark as string,
   signature: DOT_COLOR_SWATCHES.purple.dark as string,
+  signatureInk: SIGNATURE_INK as string,
 };
 
 export interface LightThemeConfig {

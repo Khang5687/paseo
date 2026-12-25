@@ -429,3 +429,82 @@ index 7aaea57..6a5f5a4 100644
  export { useScrollEventsHandlersDefault } from './hooks/useScrollEventsHandlersDefault';
  export { useGestureEventsHandlersDefault } from './hooks/useGestureEventsHandlersDefault';
  export { useBottomSheetGestureHandlers } from './hooks/useBottomSheetGestureHandlers';
+diff --git a/node_modules/@gorhom/bottom-sheet/lib/commonjs/hooks/useScrollable.js b/node_modules/@gorhom/bottom-sheet/lib/commonjs/hooks/useScrollable.js
+--- a/node_modules/@gorhom/bottom-sheet/lib/commonjs/hooks/useScrollable.js
++++ b/node_modules/@gorhom/bottom-sheet/lib/commonjs/hooks/useScrollable.js
+@@ -44,11 +44,13 @@
+     }
+ 
+     /**
+-     * if keyboard is shown and sheet is animating
++     * if keyboard is shown and sheet is animating, or the sheet
++     * moves by itself because the keyboard or its content changed,
+      * then we do not lock the scrolling to not lose
+      * current scrollable scroll position.
+      */
+-    if (animatedKeyboardState.get().status === _constants.KEYBOARD_STATUS.SHOWN && animatedAnimationState.get().status === _constants.ANIMATION_STATUS.RUNNING) {
++    const animation = animatedAnimationState.get();
++    if (animation.status === _constants.ANIMATION_STATUS.RUNNING && (animatedKeyboardState.get().status === _constants.KEYBOARD_STATUS.SHOWN || animation.source === _constants.ANIMATION_SOURCE.KEYBOARD || animation.source === _constants.ANIMATION_SOURCE.SNAP_POINT_CHANGE)) {
+       return _constants.SCROLLABLE_STATUS.UNLOCKED;
+     }
+     return _constants.SCROLLABLE_STATUS.LOCKED;
+diff --git a/node_modules/@gorhom/bottom-sheet/lib/module/hooks/useScrollable.js b/node_modules/@gorhom/bottom-sheet/lib/module/hooks/useScrollable.js
+--- a/node_modules/@gorhom/bottom-sheet/lib/module/hooks/useScrollable.js
++++ b/node_modules/@gorhom/bottom-sheet/lib/module/hooks/useScrollable.js
+@@ -2,7 +2,7 @@
+ 
+ import { useCallback, useRef } from 'react';
+ import { useDerivedValue, useSharedValue } from 'react-native-reanimated';
+-import { ANIMATION_STATUS, KEYBOARD_STATUS, SCROLLABLE_STATUS, SCROLLABLE_TYPE, SHEET_STATE } from '../constants';
++import { ANIMATION_SOURCE, ANIMATION_STATUS, KEYBOARD_STATUS, SCROLLABLE_STATUS, SCROLLABLE_TYPE, SHEET_STATE } from '../constants';
+ import { findNodeHandle } from '../utilities';
+ export const useScrollable = (enableContentPanningGesture, animatedSheetState, animatedKeyboardState, animatedAnimationState) => {
+   //#region refs
+@@ -40,11 +40,13 @@
+     }
+ 
+     /**
+-     * if keyboard is shown and sheet is animating
++     * if keyboard is shown and sheet is animating, or the sheet
++     * moves by itself because the keyboard or its content changed,
+      * then we do not lock the scrolling to not lose
+      * current scrollable scroll position.
+      */
+-    if (animatedKeyboardState.get().status === KEYBOARD_STATUS.SHOWN && animatedAnimationState.get().status === ANIMATION_STATUS.RUNNING) {
++    const animation = animatedAnimationState.get();
++    if (animation.status === ANIMATION_STATUS.RUNNING && (animatedKeyboardState.get().status === KEYBOARD_STATUS.SHOWN || animation.source === ANIMATION_SOURCE.KEYBOARD || animation.source === ANIMATION_SOURCE.SNAP_POINT_CHANGE)) {
+       return SCROLLABLE_STATUS.UNLOCKED;
+     }
+     return SCROLLABLE_STATUS.LOCKED;
+diff --git a/node_modules/@gorhom/bottom-sheet/src/hooks/useScrollable.ts b/node_modules/@gorhom/bottom-sheet/src/hooks/useScrollable.ts
+--- a/node_modules/@gorhom/bottom-sheet/src/hooks/useScrollable.ts
++++ b/node_modules/@gorhom/bottom-sheet/src/hooks/useScrollable.ts
+@@ -6,6 +6,7 @@
+   useSharedValue,
+ } from 'react-native-reanimated';
+ import {
++  ANIMATION_SOURCE,
+   ANIMATION_STATUS,
+   KEYBOARD_STATUS,
+   SCROLLABLE_STATUS,
+@@ -62,13 +63,17 @@
+     }
+ 
+     /**
+-     * if keyboard is shown and sheet is animating
++     * if keyboard is shown and sheet is animating, or the sheet
++     * moves by itself because the keyboard or its content changed,
+      * then we do not lock the scrolling to not lose
+      * current scrollable scroll position.
+      */
++    const animation = animatedAnimationState.get();
+     if (
+-      animatedKeyboardState.get().status === KEYBOARD_STATUS.SHOWN &&
+-      animatedAnimationState.get().status === ANIMATION_STATUS.RUNNING
++      animation.status === ANIMATION_STATUS.RUNNING &&
++      (animatedKeyboardState.get().status === KEYBOARD_STATUS.SHOWN ||
++        animation.source === ANIMATION_SOURCE.KEYBOARD ||
++        animation.source === ANIMATION_SOURCE.SNAP_POINT_CHANGE)
+     ) {
+       return SCROLLABLE_STATUS.UNLOCKED;
+     }

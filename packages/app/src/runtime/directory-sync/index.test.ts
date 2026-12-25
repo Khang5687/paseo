@@ -1,11 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
+import { array, assert as assertProperty, asyncProperty, constantFrom, integer } from "fast-check";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import {
   createSqliteReplicaRowStore,
   type ReplicaSqliteConnection,
   type SqliteValue,
 } from "@/runtime/replica-cache/row-store-sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, test } from "vitest";
 import type {
   DaemonClient,
   WorkspaceLabelListPayload,
@@ -309,6 +310,65 @@ afterEach(() => {
   for (const serverId of serverIds) useSessionStore.getState().clearSession(serverId);
   serverIds.clear();
   useWorkspaceLabels.setState({ hosts: {} });
+});
+
+const READS = {
+  "every chat": (directory: DirectorySync) => directory.restoreCachedDirectory(),
+  "one chat": (directory: DirectorySync) => directory.prepareWorkspaceRoute("saved"),
+  "one agent": (directory: DirectorySync) => directory.prepareAgentRoute("saved"),
+};
+
+test("rule: a computer he takes out and adds again shows none of its old chats", async () => {
+  const chats = array(integer({ min: 0, max: 20 }), { maxLength: 6 });
+  let run = 0;
+  await assertProperty(
+    asyncProperty(chats, chats, constantFrom(...Object.values(READS)), async (old, now, read) => {
+      const serverId = `comes-back-${run++}`;
+      serverIds.add(serverId);
+      const callbacks = {
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      };
+      const workspaces = (ids: readonly number[]) =>
+        ids.map((id) => normalizeWorkspaceDescriptor(createWorkspaceEntry(`ws-${id}`)));
+      const saved = normalizeWorkspaceDescriptor(createWorkspaceEntry("saved"));
+      let finishRead = () => {};
+      const slowDisk = new Promise<void>((resolve) => {
+        finishRead = resolve;
+      });
+      const store = useSessionStore.getState();
+
+      store.initializeSession(serverId, null as never);
+      const before = new DirectorySync(serverId, callbacks, {
+        readAgent: () => slowDisk.then(() => createAgent(serverId, "saved")),
+        readWorkspace: () => slowDisk.then(() => ({ workspace: saved })),
+        readDirectory: () =>
+          slowDisk.then(() => ({
+            agents: new Map([["saved", createAgent(serverId, "saved")]]),
+            workspaces: new Map([["saved", saved]]),
+            projects: new Map(),
+          })),
+        commitDirectoryMutations: () => undefined,
+      });
+      const reading = read(before);
+      before.acceptWorkspaces(workspaces(old));
+      before.dispose();
+      store.clearSession(serverId);
+
+      store.initializeSession(serverId, null as never);
+      const after = new DirectorySync(serverId, callbacks);
+      after.acceptWorkspaces(workspaces(now));
+      finishRead();
+      await reading;
+
+      const session = useSessionStore.getState().sessions[serverId]!;
+      expect(new Set(session.workspaces.keys())).toEqual(new Set(now.map((id) => `ws-${id}`)));
+      expect([...session.agents.keys()]).toEqual([]);
+      expect(session.hasRestoredCachedDirectory).toBe(false);
+      after.dispose();
+    }),
+  );
 });
 
 describe("DirectorySync session readiness", () => {

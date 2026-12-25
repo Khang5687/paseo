@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { array, assert as assertProperty, constantFrom, nat, option, property } from "fast-check";
+import { describe, expect, it, test } from "vitest";
 import {
   buildRunInput,
   commandRisk,
@@ -11,6 +12,50 @@ import {
 } from "./command";
 
 const NONCE = "paseo-run-abc123";
+
+const screenRow = constantFrom(
+  "",
+  "",
+  "   ",
+  "CPU[|||  12%]",
+  "  1 top",
+  "~",
+  "Bảng điều khiển",
+  "$ npm test",
+);
+const askedRow = constantFrom(
+  { row: "[sudo] password for k:", asks: "password" },
+  { row: "Enter passphrase for key '/home/k/.ssh/id':", asks: "password" },
+  { row: "Continue? [y/N]", asks: "confirm" },
+);
+
+test("rule: a program that fills the terminal shows its screen in the Run card, and what it asks", () => {
+  assertProperty(
+    property(
+      array(screenRow, { minLength: 1, maxLength: 20 }),
+      option(askedRow),
+      option(constantFrom('[chain] 0:sudo*  "omen" 06:12', "F1Help  F10Quit")),
+      nat(20),
+      (rows, asked, bar, gap) => {
+        // tmux keeps its bar on the last row, far under the words.
+        const drawn = [...rows, ...(asked ? [asked.row] : []), ...Array<string>(gap).fill("")];
+        const lines = bar ? [...drawn, bar] : drawn;
+        const seen = lines.filter((line) => line.trim() !== "");
+        const run = readRunOutput({ lines, nonce: NONCE, complete: true, settled: true });
+
+        expect(run.exitCode).toBeNull();
+        expect(run.lines.filter((line) => line.trim() !== "")).toEqual(seen);
+        expect(run.screen).toBe(seen.length > 0);
+        // The card shows its last lines, so a long gap would push the words out of it.
+        const gaps = run.lines.filter(
+          (line, index) => line.trim() === "" && !run.lines[index + 1]?.trim(),
+        );
+        expect(gaps).toEqual([]);
+        if (asked) expect(readRunPrompt(run.lines, run.screen)?.kind).toBe(asked.asks);
+      },
+    ),
+  );
+});
 
 describe("shellFenceCommand", () => {
   it("runs only shell fence languages", () => {

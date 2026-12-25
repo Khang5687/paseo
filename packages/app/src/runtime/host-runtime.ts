@@ -68,6 +68,7 @@ import {
 import { resolveAppVersion } from "@/utils/app-version";
 import { resolveAppClientIdentity } from "@/devices/client-info";
 import { getAppDeviceKeyStore, type AppDeviceKeyStore } from "@/devices/device-key-store";
+import { untilSavedScreenShown } from "@/native-splash";
 import { ConnectionOfferSchema, type ConnectionOffer } from "@getpaseo/protocol/connection-offer";
 import {
   HostConfirmations,
@@ -841,6 +842,7 @@ export function buildRuntimeClientConfig(input: {
     frameCodecs: createAppFrameCodecs(),
     trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
     logger: createHostLogger(() => host.serverId),
+    holdDataUntil: untilSavedScreenShown,
     providerSnapshots: "wire",
     createPluginClientBundleStore: createHostPluginClientBundleStore,
     ...(isLocalIpcConnection(connection)
@@ -926,6 +928,7 @@ function createDefaultDeps(
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
           ...(signal ? { signal } : {}),
           capabilities: appCapabilities,
+          holdDataUntil: untilSavedScreenShown,
           trace: createPerformanceTrace({ host: host.serverId, connection: connection.id }),
           createPluginClientBundleStore: createHostPluginClientBundleStore,
         },
@@ -1749,6 +1752,9 @@ export class HostRuntimeController {
     requestVersion: number;
   }): Promise<void> {
     const { activeConnection, sampledCandidates, probeByConnectionId, requestVersion } = input;
+    // A switch closes the connection the upload runs on. The upload also slows its pings, so this
+    // comparison says nothing about the route; the next one after it does.
+    if (this.activeClient?.isUploading) return;
     const priorityUpgradeId = selectPriorityUpgradeConnection({
       activeConnection,
       candidates: sampledCandidates,
@@ -2202,6 +2208,9 @@ export class HostRuntimeController {
 
     const resolveValidTarget = (): HostConnection | null => {
       if (!this.isSwitchStillValid(requestVersion, expectedProbeVersion)) return null;
+      // An upload may have started while the replacement connected. Only a switch a probe asked for
+      // can wait; a changed password cannot.
+      if (expectedProbeVersion !== undefined && this.activeClient?.isUploading) return null;
       const saved = findConnectionById(this.host, connection.id);
       if (!saved || connectionNeedsNewClient(connection, saved, replacement)) return null;
       return saved;
@@ -4052,6 +4061,26 @@ export class HostRuntimeStore {
   ): Promise<Awaited<ReturnType<DaemonClient["fetchAgentTimeline"]>>> {
     const { page } = await this.fetchAgentTimelinePage(serverId, agentId, request);
     return page;
+  }
+
+  /**
+   * Reads a page and leaves the chat as it is. The returned function puts the page into the chat,
+   * or a new one when the chat has changed since.
+   */
+  async readAgentTimelineAhead(
+    serverId: string,
+    agentId: string,
+    request: Parameters<DaemonClient["fetchAgentTimeline"]>[1],
+  ): Promise<() => Promise<void>> {
+    const directory = this.directorySyncByServer.get(serverId);
+    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
+    const page = await directory.fetchTimeline(agentId, request);
+    return async () => {
+      const owner = useSessionStore.getState().sessions[serverId]?.viewedTimelineSync;
+      owner?.flushStreamAgent(agentId);
+      if (owner?.applyTimelineResponse(page, { readAhead: true }) === "applied") return;
+      await this.fetchAgentTimelinePage(serverId, agentId, request);
+    };
   }
 
   createViewedTimelineOwner(

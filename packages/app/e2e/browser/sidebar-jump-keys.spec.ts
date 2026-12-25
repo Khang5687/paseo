@@ -57,14 +57,14 @@ test.describe("Jump keys", () => {
   test.describe("compact", () => {
     test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-    test("the Next waiting button opens the waiting workspace", async ({ page }) => {
+    test("the Next for you button opens the waiting workspace", async ({ page }) => {
       const waiting = await seedWorkspace({ repoPrefix: "jump-phone-", title: "Waiting work" });
       try {
         await startWaitingAgent(waiting);
         await gotoAppShell(page);
         await page.getByRole("button", { name: "Open menu", exact: true }).tap();
         const button = page.getByTestId("sidebar-next-waiting");
-        await expect(button).toHaveText("Next waiting · 1", { timeout: 30_000 });
+        await expect(button).toHaveText("Next for you · 1", { timeout: 30_000 });
         await page.screenshot({ path: test.info().outputPath("compact-next-waiting.png") });
         await button.tap();
         await expectWorkspaceOpen(page, waiting.workspaceId);

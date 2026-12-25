@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { Text, View } from "react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type {
@@ -59,10 +60,11 @@ export function questionHeading(question: Pick<AgentOpenQuestion, "label" | "tit
 function foldedAnswerText(
   question: AgentOpenQuestion,
   answer: AgentQuestionAnswer | undefined,
-  yes: string,
+  t: TFunction,
 ): string {
   if (!answer?.pick) return answer?.text ?? "";
-  return question.pick ? stripMarkdownToText(question.pick).trim() : yes;
+  if (!question.pick) return t("questions.yes");
+  return t("questions.agentPick", { pick: stripMarkdownToText(question.pick).trim() });
 }
 
 /**
@@ -166,7 +168,7 @@ export function QuestionCard({
       <View style={styles.folded} testID={`open-question-${question.id}-answered`}>
         <ThemedCheck size={14} uniProps={successIconMapping} />
         <Text style={styles.foldedText} numberOfLines={3}>
-          {`${heading} · ${foldedAnswerText(question, answer, t("questions.yes"))}`}
+          {`${heading} · ${foldedAnswerText(question, answer, t)}`}
         </Text>
         <Button
           variant="ghost"
@@ -184,7 +186,9 @@ export function QuestionCard({
     <View style={styles.card} testID={`open-question-${question.id}`}>
       <Text style={styles.title}>{heading}</Text>
       {question.body ? <MarkdownRenderer text={question.body} compact muted /> : null}
-      {question.pick ? <MarkdownRenderer text={`➡️ ${question.pick}`} compact /> : null}
+      {question.pick ? (
+        <MarkdownRenderer text={`➡️ **${t("questions.myPick")}** ${question.pick}`} compact />
+      ) : null}
       {question.reply ? (
         <Text style={styles.note} testID={`open-question-${question.id}-sent`}>
           {t("questions.sentWaiting", { text: question.reply.text })}

@@ -1,3 +1,11 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  integer,
+  tuple,
+} from "fast-check";
 import React, { act, useEffect, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -10,7 +18,7 @@ import {
   ScrollView as GestureScrollView,
 } from "react-native-gesture-handler";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, test, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { CoreActionsProvider } from "@/core-actions";
@@ -308,6 +316,30 @@ async function swipe(points: { x: number; y: number }[]): Promise<number[]> {
   await new Promise((resolve) => setTimeout(resolve, 400));
   return positions;
 }
+
+test("rule: a finger that starts on the projects never moves the sidebar, wherever it goes", async () => {
+  await mountOpenSidebar();
+  const place = integer({ min: 20, max: 370 });
+  await assertProperty(
+    asyncProperty(
+      constantFrom("sidebar-project-chip-line-top", "sidebar-project-chip-line-bottom"),
+      place,
+      array(tuple(place, integer({ min: 0, max: 300 })), { minLength: 1, maxLength: 2 }),
+      async (line, x, path) => {
+        const { top, height, left, right } = rectOf(line);
+        const y = top + height / 2;
+        const positions = await swipe([
+          // On a chip: past the last one there is only the sidebar.
+          { x: Math.max(left + 5, Math.min(x, right - 5)), y },
+          ...path.map(([toX, down]) => ({ x: toX, y: y + down })),
+        ]);
+        expect(positions.filter((position) => position !== SIDEBAR_OPEN)).toEqual([]);
+        expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+      },
+    ),
+    { numRuns: 8 },
+  );
+}, 60_000);
 
 describe("phone sidebar chip row", () => {
   // On Android the list's scroller takes the touch as soon as the finger drifts down. Before the

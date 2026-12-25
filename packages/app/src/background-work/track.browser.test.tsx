@@ -1,6 +1,16 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  nat,
+  option,
+  record,
+} from "fast-check";
 import React, { act, useMemo, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import type { PaseoAgentBackgroundWorkItem } from "@getpaseo/client";
 import { ActionRegistryProvider } from "@/actions";
 import { createCoreRegistries } from "@/core-actions";
@@ -88,12 +98,14 @@ async function mount(node: ReactNode): Promise<void> {
   mounted.push({ root, container });
 }
 
-afterEach(() => {
+afterEach(unmountAll);
+
+function unmountAll() {
   for (const entry of mounted.splice(0)) {
     act(() => entry.root.unmount());
     entry.container.remove();
   }
-});
+}
 
 function byTestID(testID: string): HTMLElement | null {
   return document.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
@@ -123,6 +135,53 @@ async function openRow(items: PaseoAgentBackgroundWorkItem[], rowId: string): Pr
   await vi.waitFor(() => expect(byTestID(`background-work-row-${rowId}`)).not.toBeNull());
   await click(byTestID(`background-work-row-${rowId}`) as Element);
 }
+
+const words = constantFrom(
+  "Build the app",
+  "Tests",
+  "waenhancerx #275",
+  "Ánh sáng",
+  "x".repeat(200),
+);
+const work = record({
+  kind: constantFrom("shell", "monitor", "schedule", "subagent", "something new"),
+  description: words,
+  command: option(words, { nil: undefined }),
+  url: option(constantFrom(PR_URL), { nil: undefined }),
+  nextRunAt: option(constantFrom("2026-11-30T09:00:00.000Z"), { nil: undefined }),
+  outputTail: option(array(words, { maxLength: 4 }), { nil: undefined }),
+  idle: option(boolean(), { nil: undefined }),
+  canStop: boolean(),
+});
+
+test("rule: every row of the Background list opens its own details", async () => {
+  await assertProperty(
+    asyncProperty(array(work, { minLength: 1, maxLength: 5 }), nat(), async (list, pick) => {
+      unmountAll();
+      const items = list.map((item, index) => ({
+        ...item,
+        id: `work-${index}`,
+        startedAt: "2026-11-30T00:00:00.000Z",
+      }));
+      const picked = items[pick % items.length];
+      await openRow(items, picked.id);
+      await vi.waitFor(() => expect(byTestID("background-work-details")).not.toBeNull());
+      const details = byTestID("background-work-details")!;
+      expect(details.getBoundingClientRect().height).toBeGreaterThan(0);
+      expect(details.textContent).toContain(picked.description);
+      if (picked.command) expect(details.textContent).toContain(picked.command);
+      if (picked.url) {
+        expect(byTestID("background-work-details-link")?.textContent).toBe(picked.description);
+      }
+      if (picked.outputTail?.length && !picked.nextRunAt) {
+        expect(byTestID("background-work-details-output")?.textContent).toBe(
+          picked.outputTail.join("\n"),
+        );
+      }
+    }),
+    { numRuns: 25 },
+  );
+}, 30_000);
 
 describe("background work rows", () => {
   it("opens a watched pull request's details with its link and the updates it delivered", async () => {

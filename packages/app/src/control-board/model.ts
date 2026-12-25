@@ -184,7 +184,8 @@ export function findSendFailure(
 
 /** A reply that waits for SEND, as SEND counts it. */
 export interface ReplyToSend {
-  key: string;
+  serverId: string;
+  workspaceId: string;
   projectName: string | null;
 }
 
@@ -216,7 +217,7 @@ export function countReadyToSend(
   }
   for (const reply of replies) {
     answers += 1;
-    add(reply.key, reply.projectName);
+    add(`${reply.serverId}:${reply.workspaceId}`, reply.projectName);
   }
   return { answers, chats: readyChats.size, projects: projects.size };
 }

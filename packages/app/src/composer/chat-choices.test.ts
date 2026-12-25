@@ -52,23 +52,23 @@ describe("composer choices when one composer switches chats", () => {
 
   it("keeps a queued message under edit with its own chat", () => {
     const hook = openChat("chat-a");
-    act(() => hook.result.current.setIsEditingQueuedMessage(true));
+    act(() => hook.result.current.setEditedMessageAhead(["first"]));
 
     hook.rerender("chat-b");
-    expect(hook.result.current.isEditingQueuedMessage).toBe(false);
+    expect(hook.result.current.editedMessageAhead).toBeNull();
     hook.rerender("chat-a");
-    expect(hook.result.current.isEditingQueuedMessage).toBe(true);
+    expect(hook.result.current.editedMessageAhead).toEqual(["first"]);
   });
 
   it("still knows a queued message is under edit after a new layout mounts the composer again", () => {
     const phone = openChat("chat-resized");
-    act(() => phone.result.current.setIsEditingQueuedMessage(true));
+    act(() => phone.result.current.setEditedMessageAhead(["first"]));
     phone.unmount();
 
     const desktop = openChat("chat-resized");
-    expect(desktop.result.current.isEditingQueuedMessage).toBe(true);
-    act(() => desktop.result.current.setIsEditingQueuedMessage(false));
+    expect(desktop.result.current.editedMessageAhead).toEqual(["first"]);
+    act(() => desktop.result.current.setEditedMessageAhead(null));
     desktop.unmount();
-    expect(openChat("chat-resized").result.current.isEditingQueuedMessage).toBe(false);
+    expect(openChat("chat-resized").result.current.editedMessageAhead).toBeNull();
   });
 });

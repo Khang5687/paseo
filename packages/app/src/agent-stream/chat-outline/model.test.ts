@@ -1,4 +1,31 @@
-import { describe, expect, it } from "vitest";
+import {
+  array,
+  assert as assertProperty,
+  integer,
+  nat,
+  property,
+  record,
+  string,
+  uniqueArray,
+} from "fast-check";
+import { describe, expect, it, vi } from "vitest";
+import type { StreamItem } from "@/types/stream";
+import {
+  findCurrentMessage,
+  listOutlineMessages,
+  readLoadedPrompts,
+  readOutlineText,
+  resolveListOffset,
+} from "./messages";
+import { keepPromptIndex, PromptIndex } from "./prompt-index";
+import {
+  moveScrub,
+  placeScrubTrack,
+  positionAtOffset,
+  scrubOffset,
+  scrubPosition,
+  type ScrubTrack,
+} from "./scrub";
 import {
   CHAT_OUTLINE_MAX_TICKS,
   computeOutlineListPopoverPosition,
@@ -250,5 +277,306 @@ describe("outline list centering, clamping, and windowing", () => {
     expect(slice.startIndex).toBeLessThanOrEqual(28);
     expect(slice.endIndex).toBeGreaterThanOrEqual(41);
     expect(slice.endIndex - slice.startIndex).toBeLessThan(30);
+  });
+});
+
+describe("the words of an outline message", () => {
+  it("knows a script's message and takes the envelope off, also when the preview cut its end", () => {
+    expect(
+      readOutlineText(
+        '<system-agent-home kind="script">\nFork build finished\n</system-agent-home>',
+      ),
+    ).toEqual({ text: "Fork build finished", fromScript: true });
+    expect(readOutlineText('<system-agent-home kind="script">\nFork build fin…')).toEqual({
+      text: "Fork build fin…",
+      fromScript: true,
+    });
+    expect(readOutlineText("[agent-watchdog] The job is done").fromScript).toBe(true);
+  });
+
+  it("keeps a message that only talks about a script", () => {
+    const text = 'Why does <system-agent-home kind="script"> show up here?';
+    expect(readOutlineText(text)).toEqual({ text, fromScript: false });
+  });
+
+  it("shows what was said and not the note that it was spoken", () => {
+    expect(
+      readOutlineText(
+        "<spoken_input>\ncheck the build\n</spoken_input>\n<instruction>This message was spoken by the user</instruction>",
+      ).text,
+    ).toBe("check the build");
+  });
+
+  it("is one line of at most 120 letters", () => {
+    assertProperty(
+      property(string({ maxLength: 2000 }), (raw) => {
+        const { text } = readOutlineText(raw);
+        expect(text.length).toBeLessThanOrEqual(120);
+        expect(text).not.toMatch(/\n/);
+      }),
+    );
+  });
+});
+
+const ascendingSeqs = uniqueArray(integer({ min: 1, max: 5000 }), {
+  minLength: 1,
+  maxLength: 400,
+}).map((seqs) => seqs.sort((left, right) => left - right));
+
+function withSeq(seq: number) {
+  return { seq };
+}
+
+function seqOf(message: { seq: number }): number {
+  return message.seq;
+}
+
+function lastAtOrBefore(seqs: readonly number[], reading: number): number {
+  return seqs.findLastIndex((seq) => seq <= reading);
+}
+
+describe("the list of outline messages", () => {
+  it("has every message once, in order, and numbers only what it is sure of", () => {
+    assertProperty(
+      property(ascendingSeqs, nat(), nat(), (seqs, indexedEnd, loadedStart) => {
+        const indexed = seqs.slice(0, indexedEnd % (seqs.length + 1));
+        const loaded = seqs.slice(loadedStart % (seqs.length + 1));
+        const known = new Set([...indexed, ...loaded]);
+        const isWhole = loaded.length + indexed.length >= seqs.length;
+        const messages = listOutlineMessages({
+          indexed: indexed.map(prompt),
+          loaded: loaded.map(prompt),
+          complete: isWhole,
+        });
+        expect(messages.map(seqOf)).toEqual(seqs.filter(known.has, known));
+        for (const { seq, number } of messages) {
+          if (isWhole) expect(number).toBe(seqs.indexOf(seq) + 1);
+          else expect([seqs.indexOf(seq) + 1, null]).toContain(number);
+        }
+      }),
+    );
+  });
+
+  it("takes only the prompts of this history from the loaded rows", () => {
+    const row = (id: string, seq: number, epoch: string): StreamItem => ({
+      id,
+      kind: "user_message",
+      text: id,
+      timestamp: new Date(seq),
+      timelineCursor: { epoch, seq, anchorSeq: seq },
+    });
+    const sending: StreamItem = {
+      id: "sending",
+      kind: "user_message",
+      text: "sending",
+      timestamp: new Date(9),
+    };
+    const reply: StreamItem = { ...row("reply", 3, "b"), kind: "assistant_message" } as StreamItem;
+    expect(
+      readLoadedPrompts([row("old", 1, "a"), row("mine", 2, "b"), reply, sending], "b"),
+    ).toEqual([{ seq: 2, timestamp: new Date(2).toISOString(), preview: "mine" }]);
+  });
+
+  it("marks the last message at or before the row being read", () => {
+    assertProperty(
+      property(ascendingSeqs, integer({ min: 0, max: 5001 }), (seqs, reading) => {
+        const messages = seqs.map(withSeq);
+        const last = lastAtOrBefore(seqs, reading);
+        expect(findCurrentMessage(messages, reading)).toBe(Math.max(0, last));
+        expect(findCurrentMessage(messages, null)).toBe(seqs.length - 1);
+      }),
+    );
+    expect(findCurrentMessage([], 4)).toBe(-1);
+  });
+
+  it("opens with the current row on screen and never past an end", () => {
+    assertProperty(
+      property(
+        integer({ min: 1, max: 600 }),
+        nat(),
+        integer({ min: 56, max: 120 }),
+        integer({ min: 200, max: 1000 }),
+        (count, pick, rowHeight, height) => {
+          const index = pick % count;
+          const offset = resolveListOffset({ index, count, rowHeight, height });
+          expect(offset).toBeGreaterThanOrEqual(0);
+          expect(offset).toBeLessThanOrEqual(Math.max(0, count * rowHeight - height));
+          expect(index * rowHeight).toBeGreaterThanOrEqual(offset);
+          expect((index + 1) * rowHeight).toBeLessThanOrEqual(offset + height);
+        },
+      ),
+    );
+  });
+});
+
+describe("a drag through the messages", () => {
+  const tracks = record({
+    count: integer({ min: 2, max: 2000 }),
+    travel: integer({ min: 96, max: 360 }),
+  });
+
+  it("maps a message to its place on the track and back", () => {
+    assertProperty(
+      property(tracks, nat(), (track, pick) => {
+        const index = pick % track.count;
+        const offset = scrubOffset(index, track);
+        expect(offset).toBeGreaterThanOrEqual(0);
+        expect(offset).toBeLessThanOrEqual(track.travel);
+        expect(Math.round(positionAtOffset(offset, track))).toBe(index);
+      }),
+    );
+  });
+
+  it("goes from the first message to the last along the track, and stops at both ends", () => {
+    assertProperty(
+      property(tracks, (track) => {
+        const first = { position: 0, y: 0, fine: false };
+        expect(scrubPosition(first, track, 0)).toBe(0);
+        expect(scrubPosition(first, track, track.travel)).toBeCloseTo(track.count - 1, 6);
+        expect(scrubPosition(first, track, track.travel * 3)).toBe(track.count - 1);
+        expect(scrubPosition(first, track, -50)).toBe(0);
+      }),
+    );
+  });
+
+  it("does not move the message when the finger goes between big and small steps", () => {
+    assertProperty(
+      property(
+        tracks,
+        array(
+          record({
+            y: integer({ min: -400, max: 400 }),
+            away: integer({ min: -60, max: 200 }),
+          }),
+          { maxLength: 40 },
+        ),
+        (track, fingers) => {
+          let anchor = { position: (track.count - 1) / 2, y: 0, fine: false };
+          for (const finger of fingers) {
+            const before = scrubPosition(anchor, track, finger.y);
+            anchor = moveScrub(anchor, track, finger);
+            expect(scrubPosition(anchor, track, finger.y)).toBeCloseTo(before, 6);
+          }
+        },
+      ),
+    );
+  });
+
+  it("reaches every message with small steps, however long the chat is", () => {
+    const reachEach = (track: ScrubTrack) => {
+      const start = { position: 0, y: 0, fine: false };
+      let anchor = moveScrub(start, track, { y: 0, away: 100 });
+      const seen = new Set<number>();
+      for (let y = 0; y <= track.count * 400; y += 4) {
+        anchor = moveScrub(anchor, track, { y, away: 100 });
+        const index = Math.round(scrubPosition(anchor, track, y));
+        seen.add(index);
+        if (index === track.count - 1) break;
+      }
+      expect(seen.size).toBe(track.count);
+    };
+    for (const count of [2, 5, 24, 312, 2000]) reachEach({ count, travel: 320 });
+  });
+
+  it("keeps its track under the header and over the arrow, and gives up without room", () => {
+    assertProperty(
+      property(integer({ min: 0, max: 1400 }), (height) => {
+        const track = placeScrubTrack({ height, topInset: 100, bottomInset: 80 });
+        if (!track) {
+          expect(height - 180 - 44).toBeLessThan(96);
+          return;
+        }
+        expect(track.top).toBeGreaterThanOrEqual(100);
+        expect(track.top + track.travel + 44).toBe(height - 80);
+      }),
+    );
+  });
+});
+
+describe("the kept prompt index", () => {
+  const settled = (index: PromptIndex) =>
+    vi.waitFor(() => expect(index.getState().status).not.toBe("loading"));
+
+  it("asks once, and again only when messages can be missing", async () => {
+    const fetch = vi.fn(async () => ({
+      requestId: "r",
+      agentId: "a",
+      epoch: "e",
+      prompts: [prompt(1), prompt(5)],
+      error: null,
+    }));
+    const index = new PromptIndex(fetch);
+    index.need([prompt(5)]);
+    expect(fetch).not.toHaveBeenCalled();
+
+    index.follow({ epoch: "e", rewindSeq: null });
+    index.need([prompt(5)]);
+    index.need([prompt(5)]);
+    await settled(index);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(index.getState()).toEqual({ status: "ready", prompts: [prompt(1), prompt(5)] });
+
+    index.need([prompt(5), prompt(9)]);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    index.need([prompt(9)]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(index.getState().prompts).toHaveLength(2);
+  });
+
+  it("drops an answer about a history that a rewind replaced", async () => {
+    const answer = Promise.resolve({
+      requestId: "r",
+      agentId: "a",
+      epoch: "e",
+      prompts: [prompt(7)],
+      error: null,
+    });
+    const index = new PromptIndex(() => answer);
+    index.follow({ epoch: "e", rewindSeq: null });
+    index.need([]);
+    index.follow({ epoch: "e", rewindSeq: 3 });
+    await answer;
+    expect(index.getState()).toEqual({ status: "idle", prompts: [] });
+  });
+
+  it("refuses an answer about another history", async () => {
+    const index = new PromptIndex(async () => ({
+      requestId: "r",
+      agentId: "a",
+      epoch: "older",
+      prompts: [prompt(7)],
+      error: null,
+    }));
+    index.follow({ epoch: "e", rewindSeq: null });
+    index.need([]);
+    await settled(index);
+    expect(index.getState().prompts).toEqual([]);
+  });
+
+  it("keeps what it had when a refresh fails, and can ask again", async () => {
+    let isDown = false;
+    const index = new PromptIndex(async () => {
+      if (isDown) throw new Error("disconnected");
+      return { requestId: "r", agentId: "a", epoch: "e", prompts: [prompt(1)], error: null };
+    });
+    index.follow({ epoch: "e", rewindSeq: null });
+    index.need([]);
+    await settled(index);
+    isDown = true;
+    index.need([prompt(4)]);
+    await settled(index);
+    expect(index.getState()).toEqual({ status: "failed", prompts: [prompt(1)] });
+    isDown = false;
+    index.need([prompt(4)]);
+    await settled(index);
+    expect(index.getState().status).toBe("ready");
+  });
+
+  it("is the same one when a chat is opened again, for the last chats only", () => {
+    const create = () => new PromptIndex(() => Promise.reject(new Error("unused")));
+    const first = keepPromptIndex("chat-0", create);
+    expect(keepPromptIndex("chat-0", create)).toBe(first);
+    for (let chat = 1; chat <= 20; chat += 1) keepPromptIndex(`chat-${chat}`, create);
+    expect(keepPromptIndex("chat-0", create)).not.toBe(first);
   });
 });

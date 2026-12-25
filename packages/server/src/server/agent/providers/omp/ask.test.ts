@@ -1,3 +1,16 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  option,
+  record,
+  string,
+  subarray,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { OmpHarness } from "./test-utils/omp-harness.js";
@@ -26,6 +39,131 @@ function startAsk(omp: OmpHarness, multi: boolean): void {
 function select(omp: OmpHarness, id: string, title: string, options: string[]): void {
   omp.emit({ type: "extension_ui_request", id, method: "select", title, options });
 }
+
+const OTHER = "Other (type your own)";
+const DONE = "✔ Done selecting";
+// Labels and typed answers hold commas, and some start with another label.
+const answerText = oneof(
+  constantFrom("Red", "Red, warm", "Blue", "Blue, but darker", "a,b", "Đỏ, xanh", "Red, Blue"),
+  // Neither the app nor OMP keeps spaces around an answer.
+  string({ minLength: 1 }).map((text) => `${text.trim()}.`),
+);
+
+interface OmpChoice {
+  title: string;
+  labels: string[];
+  multi: boolean;
+  checked: string[];
+  /** A form keeps asking after a typed answer; the older ask ends there. */
+  form: boolean;
+}
+
+/** The question OMP shows after the taps so far, and the rows under it. */
+function ompPrompt(choice: OmpChoice, count: number, picks: number) {
+  const done = choice.multi && (choice.form || picks > 0) ? [DONE] : [];
+  return {
+    title: choice.multi && count > 0 ? `(${count} selected) ${choice.title}` : choice.title,
+    rows: [...choice.labels, OTHER, ...done],
+  };
+}
+
+/** What Paseo answered OMP's prompt with, or null when it cancelled. */
+function answerTo(omp: OmpHarness, id: string): string | null {
+  const response = omp.extensionUiResponses().find((sent) => sent.id === id)?.response;
+  return response && "value" in response ? response.value : null;
+}
+
+/**
+ * OMP's side of one choice: a prompt per tap until it has its answer, which stays null when the
+ * choice is cancelled. `card` is the question the owner saw.
+ */
+async function askChoice(
+  omp: OmpHarness,
+  choice: OmpChoice,
+  answers: string[],
+): Promise<{ card: unknown; answer: { picked: string[]; typed: string | null } | null }> {
+  let card: unknown;
+  const picked = new Set(choice.checked);
+  let typed: string | null = null;
+  for (let step = 0; step < 50; step += 1) {
+    const id = `${choice.title}-${step}`;
+    const prompt = ompPrompt(choice, picked.size + (typed === null ? 0 : 1), picked.size);
+    select(omp, id, prompt.title, prompt.rows);
+    if (step === 0) {
+      card = omp.pendingPermissions()[0]?.input?.questions?.[0];
+      await omp.respondToPermission(id, {
+        behavior: "allow",
+        updatedInput: {
+          answers: { Response: answers.join(", ") },
+          answerLists: { Response: answers },
+        },
+      });
+    }
+    const row = answerTo(omp, id);
+    if (row === null) return { card, answer: null };
+    if (row === DONE) return { card, answer: { picked: [...picked].toSorted(), typed } };
+    if (row !== OTHER) {
+      if (!picked.delete(row)) picked.add(row);
+      if (!choice.multi) return { card, answer: { picked: [row], typed: null } };
+      continue;
+    }
+    omp.emit({
+      type: "extension_ui_request",
+      id: `${id}-text`,
+      method: "editor",
+      title: choice.title,
+    });
+    typed = answerTo(omp, `${id}-text`);
+    if (!choice.multi) return { card, answer: { picked: [], typed } };
+    if (!choice.form) return { card, answer: { picked: [...picked].toSorted(), typed } };
+  }
+  throw new Error("OMP never got its answer");
+}
+
+test("rule: OMP gets the options I tick and the text I type, commas and all", async () => {
+  const question = record({
+    labels: uniqueArray(answerText, { minLength: 1, maxLength: 5 }),
+    multi: boolean(),
+  }).chain(({ labels, multi }) =>
+    record({
+      labels: constantFrom(labels),
+      multi: constantFrom(multi),
+      ticked: subarray(labels, multi ? {} : { maxLength: 1 }),
+      // Often what trips a splitter: an option's own words, a comma, and more.
+      typed: option(
+        oneof(
+          answerText,
+          constantFrom(...labels).map((label) => `${label}, warm`),
+        ),
+      ),
+    }),
+  );
+  await assertProperty(
+    asyncProperty(question, async ({ labels, multi, ticked, typed }) => {
+      // Text that equals an option is that option, and a single choice holds one answer.
+      const text = typed !== null && !labels.includes(typed) ? typed : null;
+      const picked = !multi && text !== null ? [] : ticked;
+      // The card cannot be sent empty.
+      if (picked.length === 0 && text === null) return;
+      const omp = new OmpHarness();
+      await omp.start();
+      omp.emit({
+        type: "tool_execution_start",
+        toolCallId: "ask-1",
+        toolName: "ask",
+        args: {
+          questions: [
+            { id: "q", question: "Which?", multi, options: labels.map((label) => ({ label })) },
+          ],
+        },
+      });
+      const answers = text === null ? picked : [...picked, text];
+      const choice = { title: "Which?", labels, multi, checked: [], form: false };
+      const { answer: received } = await askChoice(omp, choice, answers);
+      expect(received).toEqual({ picked: picked.toSorted(), typed: text });
+    }),
+  );
+});
 
 describe("OMP ask RPC UI", () => {
   test("recognizes ask arguments from the assistant message before the UI request", async () => {
@@ -382,6 +520,78 @@ async function answer(omp: OmpHarness, id: string, response: string): Promise<vo
     updatedInput: { answers: { Response: response } },
   });
 }
+
+function escapeHtml(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+}
+
+test("rule: each choice of an OMP form is a card that marks what is picked already, and OMP ends with my picks", async () => {
+  const word = constantFrom("Alpha", "Beta & co", "Gamma <3", "Đỏ", "🚀 Ship", "a, b");
+  const kind = record({
+    labels: uniqueArray(word, { minLength: 1 }),
+    multi: boolean(),
+    dropdown: boolean(),
+  });
+  const field = kind.chain(({ labels, multi, dropdown }) =>
+    record({
+      labels: constantFrom(labels),
+      multi: constantFrom(multi),
+      dropdown: constantFrom(dropdown),
+      checked: subarray(labels, multi ? {} : { maxLength: 1 }),
+      mine: subarray(labels, multi ? {} : { minLength: 1, maxLength: 1 }),
+    }),
+  );
+  await assertProperty(
+    asyncProperty(array(field, { minLength: 1, maxLength: 3 }), async (fields) => {
+      const controls: string[] = [];
+      for (const [index, { labels, multi, dropdown, checked }] of fields.entries()) {
+        if (dropdown) {
+          const options = labels.map(
+            (label) =>
+              `<option${checked.includes(label) ? " selected" : ""}>${escapeHtml(label)}</option>`,
+          );
+          controls.push(
+            `<label>Field ${index} <select name="f${index}"${multi ? " multiple" : ""}>${options.join("")}</select></label>`,
+          );
+          continue;
+        }
+        controls.push(`<fieldset><legend>Field ${index}</legend>`);
+        for (const label of labels) {
+          const mark = checked.includes(label) ? " checked" : "";
+          const value = escapeHtml(label);
+          const type = multi ? "checkbox" : "radio";
+          controls.push(
+            `<label><input type="${type}" name="f${index}" value="${value}"${mark}> ${value}</label>`,
+          );
+        }
+        controls.push("</fieldset>");
+      }
+      const html = `<form><p>Sessions are lost on restart.</p>${controls.join("")}</form>`;
+      const omp = new OmpHarness();
+      await omp.start();
+      omp.emit({
+        type: "tool_execution_start",
+        toolCallId: "ask-form",
+        toolName: "ask",
+        args: { html },
+      });
+      for (const [index, { labels, multi, checked, mine }] of fields.entries()) {
+        const choice = { title: `Field ${index}`, labels, multi, checked, form: true };
+        const { card, answer: received } = await askChoice(omp, choice, mine);
+        expect(card).toEqual(
+          expect.objectContaining({
+            question: index === 0 ? "Sessions are lost on restart.\n\nField 0" : `Field ${index}`,
+            multiSelect: multi,
+            options: labels.map((label) =>
+              checked.includes(label) ? { label, description: "Recommended" } : { label },
+            ),
+          }),
+        );
+        expect(received).toEqual({ picked: mine.toSorted(), typed: null });
+      }
+    }),
+  );
+});
 
 describe("OMP ask RPC UI for an HTML form", () => {
   test("shows each choice field as a card and replays toggles, Other and Done", async () => {

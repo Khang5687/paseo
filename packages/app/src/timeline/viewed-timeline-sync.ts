@@ -299,6 +299,11 @@ export interface TimelineResponseApplyOptions {
    * caller immediately supersedes it with a fresh tail fetch.
    */
   discardOnOverflow?: boolean;
+  /**
+   * The page was kept for a while. Live rows may have updated what it holds, so it is `"stale"`
+   * once anything was added to the chat after it was served.
+   */
+  readAhead?: boolean;
 }
 
 export type TimelineResponsePayload = Extract<
@@ -802,6 +807,16 @@ export function createViewedTimelineOwner(input: {
       // A read that answers after its chat was released must not bring it back.
       if (!sync.isResident(receivedPayload.agentId)) return "discarded";
       if (retirements.servedBefore(receivedPayload)) return "stale";
+      if (options?.readAhead) {
+        const session = useSessionStore.getState().sessions[input.serverId];
+        const loaded = session?.agentTimelineCursor.get(receivedPayload.agentId);
+        if (
+          loaded?.epoch !== receivedPayload.epoch ||
+          loaded.endSeq > receivedPayload.window.maxSeq
+        ) {
+          return "stale";
+        }
+      }
       retirements.notePage(receivedPayload);
       // An overflowing resume after-page is immediately superseded by fetchLatestTail.
       // Signaling "overflow" keeps the cached timeline stable until the authoritative tail lands.

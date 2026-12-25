@@ -24,8 +24,9 @@ export interface ScriptJobProgress {
 
 const MINUTE_MS = 60_000;
 
-function minutes(ms: number): number {
-  return Math.max(1, Math.round(ms / MINUTE_MS));
+/** Whole minutes gone by, as the timers count them, so the words and the timer agree. */
+function minutes(ms: number): number | "<1" {
+  return ms < MINUTE_MS ? "<1" : Math.floor(ms / MINUTE_MS);
 }
 
 export function scriptJobProgress(

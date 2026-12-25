@@ -6,6 +6,19 @@ import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
 import { runTitle } from "@/code-run/run-title";
 
+/** Past this many rows the track shows only the first `COLLAPSED_ROWS` until expanded. */
+const COLLAPSE_PAST_ROWS = 3;
+const COLLAPSED_ROWS = 2;
+
+/**
+ * How many rows show until he asks for all of them. With the keyboard up on a phone, two rows and
+ * the message box leave nothing of the chat he is answering, so there the queue is only its header.
+ */
+export function foldedRowCount(total: number, crowded: boolean): number {
+  if (crowded) return total > 1 ? 0 : total;
+  return total > COLLAPSE_PAST_ROWS ? COLLAPSED_ROWS : total;
+}
+
 export interface QueueRowView {
   id: string;
   icon: "agent" | "change_request" | null;

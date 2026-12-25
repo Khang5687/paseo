@@ -344,6 +344,7 @@ export function openSearch(...sources: SearchSource<TestScope, TestValue>[]): Op
             currentWorkspaceId: null,
             contributions: [],
             files: [],
+            noMatchesText: null,
             titles: TITLES,
           }),
           metrics,

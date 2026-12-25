@@ -1,5 +1,18 @@
-import { createRequire } from "node:module";
-import { afterEach, describe, expect, it } from "vitest";
+import fs from "node:fs";
+import Module, { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
+import { runInThisContext } from "node:vm";
+import {
+  assert as assertProperty,
+  constantFrom,
+  option,
+  property,
+  record,
+  stringMatching,
+  uuid,
+} from "fast-check";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 // Load the copies the Expo CLI uses for prebuild, not older hoisted ones.
 const requireFromExpo = createRequire(require.resolve("expo/package.json"));
@@ -48,6 +61,54 @@ async function resolveAndroidAppThemeItems(): Promise<Record<string, string>> {
   const appTheme = styles.find((style) => style.$.name === "AppTheme");
   return Object.fromEntries((appTheme?.item ?? []).map((item) => [item.$.name, item._]));
 }
+
+interface EasConfig {
+  owner: string;
+  extra: { eas: { projectId: string } };
+}
+
+/** app.config.js as it comes out in a checkout at `dir`. */
+function configIn(dir: string): EasConfig {
+  const file = path.join(__dirname, "app.config.js");
+  const run = runInThisContext(Module.wrap(fs.readFileSync(file, "utf8")), { filename: file });
+  const loaded = { exports: () => ({}) as EasConfig };
+  run(loaded.exports, createRequire(file), loaded, file, dir);
+  return loaded.exports();
+}
+
+it("rule: only a phone app gets my own push project; the desktop app's bundle has upstream's", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "app-config-"));
+  fs.mkdirSync(path.join(dir, ".secrets"));
+  const mine = record({ projectId: uuid(), owner: stringMatching(/^mine-[a-z]{1,9}$/) });
+  try {
+    assertProperty(
+      property(
+        option(mine),
+        option(constantFrom("electron", "web")),
+        option(constantFrom("1")),
+        option(constantFrom("development", "production", "debug")),
+        (secrets, webPlatform, ignored, variant) => {
+          const file = path.join(dir, ".secrets/eas.json");
+          if (secrets) fs.writeFileSync(file, JSON.stringify(secrets));
+          else fs.rmSync(file, { force: true });
+          vi.stubEnv("PASEO_WEB_PLATFORM", webPlatform ?? undefined);
+          vi.stubEnv("PASEO_IGNORE_SECRETS", ignored ?? undefined);
+          vi.stubEnv("APP_VARIANT", variant ?? undefined);
+          const { owner, extra } = configIn(dir);
+          const upstreams = {
+            projectId: "0e7f65ce-0367-46c8-a238-2b65963d235a",
+            owner: "getpaseo",
+          };
+          const isMine = secrets !== null && webPlatform === null && ignored === null;
+          expect({ projectId: extra.eas.projectId, owner }).toEqual(isMine ? secrets : upstreams);
+        },
+      ),
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 describe("Android app config", () => {
   afterEach(() => {
@@ -506,8 +567,12 @@ describe("F-Droid shared-root Android autolinking", () => {
     const { workspaceRoot, appDir, androidDir } = await createDisposableAppCopy();
 
     try {
+      const isForAndroid = (name: string) => {
+        const file = resolve(__dirname, "modules", name, "expo-module.config.json");
+        return JSON.parse(readFileSync(file, "utf8")).platforms.includes("android");
+      };
       const localModuleNames = readdirSync(resolve(__dirname, "modules"), { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
+        .filter((entry) => entry.isDirectory() && isForAndroid(entry.name))
         .map((entry) => entry.name)
         .sort();
       expect(localModuleNames.length).toBeGreaterThan(0);

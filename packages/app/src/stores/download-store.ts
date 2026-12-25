@@ -437,6 +437,11 @@ export async function shareFileBytes(file: DownloadedBytes): Promise<void> {
   if (uri) await shareSavedFile(uri, file.mimeType, file.fileName);
 }
 
+/** What to say when the host, or a proxy in front of it, answers with an error. */
+function downloadRefused(status: number): string {
+  return status === 404 ? i18n.t("downloads.fileGone") : i18n.t("downloads.httpFailed", { status });
+}
+
 /**
  * Fetches the file instead of navigating to it. The app runs on another origin than the host
  * (paseo://app on desktop), so a link to the download URL navigates the whole window, and any
@@ -453,7 +458,7 @@ async function fetchDownload(fetchFile: typeof fetch, url: string): Promise<Blob
     throw new Error(i18n.t("downloads.failed"));
   }
   if (!response.ok) {
-    throw new Error(i18n.t("downloads.httpFailed", { status: response.status }));
+    throw new Error(downloadRefused(response.status));
   }
   try {
     // The body streams after the headers, so the connection can still drop here.

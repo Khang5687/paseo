@@ -94,6 +94,11 @@ const text = oneof(
 const message = oneof(
   text.map((content) => ({ role: "user", content })),
   text.map((value) => ({ role: "assistant", content: [{ type: "text", text: value }] })),
+  text.map((thinking) => ({ role: "assistant", content: [{ type: "thinking", thinking }] })),
+  // OMP writes this one as an entry of its own, not as a message.
+  text.map((content) => ({ role: "compaction", content })),
+  // Shown as a tool row.
+  text.map((content) => ({ role: "custom", customType: "note", display: true, content })),
   array(
     text.map((content) => ({ content, status: "pending" })),
     { minLength: 1, maxLength: 4 },
@@ -116,7 +121,7 @@ const chat = record({
     (entry, index) => {
       time += entry.gapMs;
       return {
-        type: "message",
+        type: entry.message.role === "compaction" ? "compaction" : "message",
         id: `entry-${index}`,
         parentId: index === 0 ? null : `entry-${index - 1}`,
         timestamp: new Date(time).toISOString(),
@@ -154,10 +159,16 @@ test("rule: every row of an old chat, its to-do list too, keeps the time it happ
   await assertProperty(
     asyncProperty(chat, async (entries) => {
       const spoken = entries.filter((entry) => entry.message.role !== "toolResult");
-      const expected = spoken.map((entry) => [
-        entry.message.role === "user" ? "user_message" : "assistant_message",
-        entry.timestamp,
-      ]);
+      const rowOf: Record<string, string> = {
+        user: "user_message",
+        assistant: "assistant_message",
+        custom: "tool_call",
+        compaction: "compaction",
+      };
+      const expected = spoken.map(({ message: { role, content }, timestamp }) => {
+        const thinks = Array.isArray(content) && content[0].type === "thinking";
+        return [thinks ? "reasoning" : rowOf[role], timestamp];
+      });
       // A todo result has no row where it happened; the list stands once, after the last row.
       if (spoken.length < entries.length) expected.push(["todo", spoken.at(-1)!.timestamp]);
       expect(await replayedRows(directory, entries)).toEqual(expected);

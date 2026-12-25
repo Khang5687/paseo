@@ -89,7 +89,8 @@ const PUSHBACK = new RegExp(
 );
 const LABEL = /(?<![A-Za-z0-9])q(\d+)(?![A-Za-z0-9])/gi;
 const LEADING_PUNCTUATION = /^[\s*_:：,;.\-–—]+/;
-// What a card's "Go with pick" sends after the title: "yes: <the pick's own words>".
+// What a card's "Go with pick" sends after the title: `yes: the agent's pick "<its words>"`, and
+// `yes: <its words>` from apps before 2026-12-25.
 const PICK_ANSWER = /^yes\s*:/iu;
 // The file names a card adds to its answer; a file called "why.png" pushes nothing back.
 const FILES_NOTE = /\s*\[files: .*\]\s*$/iu;
@@ -241,8 +242,8 @@ function stripTitle(said: string): string {
 /**
  * Words answer a question unless they push back (a pushback word or a "?"); a bare label stays
  * open. Typed answers count, so an answer written in the questions bar closes its question (owner
- * Q397). "yes:" followed by the pick's own words is a card's "Go with pick": it always answers,
- * whatever the pick says ("yes: ask again later?").
+ * Q397). "yes:" followed by the pick's own words is a card's "Go with pick", see PICK_ANSWER: it
+ * always answers, whatever the pick says (`yes: the agent's pick "ask again later?"`).
  */
 function readWords(said: string, title: string | undefined): OwnerWords {
   const words = said.replace(FILES_NOTE, "");

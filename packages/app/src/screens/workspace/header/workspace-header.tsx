@@ -1,4 +1,5 @@
 import { Fragment, memo, useMemo, type ReactNode } from "react";
+import { useChatFindTitleAction } from "@/agent-stream/chat-find/reach";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BackToBoardButton } from "@/control-board/back-to-board-button";
@@ -62,6 +63,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
   });
   const scripts = useHeaderScripts(liveTerminalIds);
   const activeChat = useHeaderActiveChat(activeTab);
+  const titleAction = useChatFindTitleAction(activeChat);
   const agentTaskUrl = useAgentTaskUrl(serverId, activeTab);
   const chatTerminalToggle = useHeaderChatTerminalToggle(activeTab, isCompact);
   const subtitle = useHeaderProjectRow(fields, activeChat?.agentId ?? null);
@@ -139,6 +141,7 @@ export const WorkspaceHeader = memo(function WorkspaceHeader({
       isLoading={fields.isLoading}
       title={fields.title}
       subtitle={subtitle}
+      titleAction={titleAction}
       leading={leading}
       menu={menu}
       trailing={trailing}

@@ -41,6 +41,9 @@ Some providers never report a cost. A chat that finishes a turn without ever rep
 unknown for that hour, not $0. The page shows "N chats had no cost data" under the list. Once the
 chat reports a real total, its unknown hours stop.
 
+"Nothing spent" needs an answer: the page says it only when at least one host counted. Hosts that are
+not connected are named, and with no answer at all the amounts read "–".
+
 ## The spend warning
 
 Settings › Notifications › Spend warning, one card per host, saved in that daemon's config under

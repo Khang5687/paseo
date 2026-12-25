@@ -239,6 +239,19 @@ export function decodeWorkspaceIdFromPathSegment(workspaceIdSegment: string): st
   return normalizeWorkspaceId(decoded);
 }
 
+export type WorkspaceLink =
+  /** The route has no workspace part yet: a native leaf mounts before its params land. */
+  | { kind: "pending" }
+  /** The link is cut off or wrong; the page says so instead of staying empty. */
+  | { kind: "broken" }
+  | { kind: "workspace"; workspaceId: string };
+
+export function readWorkspaceLink(workspaceIdSegment: string): WorkspaceLink {
+  if (!trimNonEmpty(workspaceIdSegment)) return { kind: "pending" };
+  const workspaceId = decodeWorkspaceIdFromPathSegment(workspaceIdSegment);
+  return workspaceId ? { kind: "workspace", workspaceId } : { kind: "broken" };
+}
+
 export function encodeFilePathForPathSegment(filePath: string): string {
   const normalized = trimNonEmpty(filePath);
   if (!normalized) {

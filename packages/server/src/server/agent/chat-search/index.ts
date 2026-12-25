@@ -1,87 +1,88 @@
 import MarkdownIt from "markdown-it";
 import { setImmediate } from "node:timers/promises";
+import {
+  countFindMatches,
+  findPattern,
+  renderedTextBlocks,
+} from "@getpaseo/protocol/search/find-text";
 import type { AgentTimelineRow } from "../agent-timeline-store-types.js";
 import { projectTimelineRows } from "../timeline-projection.js";
 
 const markdown = new MarkdownIt({ html: false });
-const PAGE_SIZE = 200;
-interface SearchLocation {
+/** A location is about 40 bytes, so the longest chats still answer in one page. */
+const PAGE_SIZE = 5000;
+
+export interface SearchLocation {
   seq: number;
   role: "user" | "assistant";
   count: number;
 }
-interface SearchInput {
-  rows: readonly AgentTimelineRow[];
-  query: string;
-  cursor?: number;
+
+export interface SearchPage {
+  locations: SearchLocation[];
+  nextCursor: number | null;
 }
 
 // Discovery is deliberately approximate. Only the client can verify displayed text, so
 // `count` estimates rendered occurrences and the client replaces it with the rendered
-// count once the message is on screen. Blocks are counted separately, and the Markdown
-// source is never searched whole, because a match the client cannot highlight — across
-// a block boundary, or on syntax the reader never sees — still inflates the total until
-// navigation reaches that message and drops it.
+// count once the message is on screen.
 export function searchableBlocks(text: string): string[] {
-  return markdown
-    .parse(text, {})
-    .map((token) => {
-      if (token.type === "inline") {
-        return (token.children ?? [])
-          .map((child) => {
-            if (child.type === "text" || child.type === "code_inline") return child.content;
-            if (child.type === "softbreak" || child.type === "hardbreak") return "\n";
-            return "";
-          })
-          .join("");
-      }
-      if (token.type === "fence" || token.type === "code_block") return token.content;
-      return "";
-    })
-    .filter(Boolean);
+  return renderedTextBlocks(markdown.parse(text, {}));
 }
 
-function searchPattern(query: string): RegExp {
-  const source = query
-    .trim()
-    .split(/\s+/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-    .join("\\s+");
-  return new RegExp(source, "giu");
+function countBlockMatches(blocks: readonly string[], pattern: RegExp): number {
+  return blocks.reduce((sum, block) => sum + countFindMatches(block, pattern), 0);
 }
 
-function countMatches(text: string, pattern: RegExp): number {
-  let count = 0;
-  for (const _ of text.matchAll(pattern)) count += 1;
-  return count;
+/** Collects the matching messages after `cursor`, given in history order, up to one page. */
+export class SearchPageBuilder {
+  private readonly locations: SearchLocation[] = [];
+
+  constructor(private readonly cursor: number) {}
+
+  /** False once the page is full; the message then starts the next one. */
+  add(seq: number, role: SearchLocation["role"], count: number): boolean {
+    if (seq <= this.cursor || count === 0) return true;
+    if (this.locations.length === PAGE_SIZE) return false;
+    this.locations.push({ seq, role, count });
+    return true;
+  }
+
+  page(full: boolean): SearchPage {
+    return {
+      locations: this.locations,
+      nextCursor: full ? this.locations.at(-1)!.seq : null,
+    };
+  }
 }
 
-export async function searchTimeline({ rows, query, cursor = 0 }: SearchInput) {
-  const locations: SearchLocation[] = [];
-  if (!query.trim()) return { locations, nextCursor: null };
-  const pattern = searchPattern(query);
+/**
+ * Finds in a chat by reading all of its rows and parsing every reply. The slow road, for a host
+ * whose message index did not open; `MessageSearch.findInChat` answers the same from the index.
+ */
+export async function searchTimeline(input: {
+  rows: readonly AgentTimelineRow[];
+  query: string;
+  cursor?: number;
+  anyAccent?: boolean;
+}): Promise<SearchPage> {
+  const cursor = input.cursor ?? 0;
+  const pattern = findPattern(input.query, { anyAccent: input.anyAccent });
+  if (!pattern) return { locations: [], nextCursor: null };
+  const builder = new SearchPageBuilder(cursor);
   let lastYield = performance.now();
-  for (const entry of projectTimelineRows({ rows, mode: "projected" })) {
+  for (const entry of projectTimelineRows({ rows: input.rows, mode: "projected" })) {
     if (entry.seqEnd <= cursor) continue;
     const item = entry.item;
     if (item.type !== "user_message" && item.type !== "assistant_message") continue;
     const raw = item.text.replace(/\r/g, "");
-    const blocks = item.type === "assistant_message" ? searchableBlocks(raw) : [raw];
-    const count = blocks.reduce((sum, block) => sum + countMatches(block, pattern), 0);
-    if (count) {
-      if (locations.length === PAGE_SIZE) {
-        return { locations, nextCursor: locations[PAGE_SIZE - 1]!.seq };
-      }
-      locations.push({
-        seq: entry.seqEnd,
-        role: item.type === "user_message" ? "user" : "assistant",
-        count,
-      });
-    }
+    const user = item.type === "user_message";
+    const count = countBlockMatches(user ? [raw] : searchableBlocks(raw), pattern);
+    if (!builder.add(entry.seqEnd, user ? "user" : "assistant", count)) return builder.page(true);
     if (performance.now() - lastYield >= 8) {
       await setImmediate();
       lastYield = performance.now();
     }
   }
-  return { locations, nextCursor: null };
+  return builder.page(false);
 }

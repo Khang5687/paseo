@@ -258,3 +258,19 @@ export function remapImageRefsToUploadedAttachments<T extends { imageIndex?: num
   }
   return result;
 }
+
+/**
+ * The words of two drafts under each other, for a box that holds the attachments of `first` and
+ * then those of `second`: the tokens of `second` are renumbered to match.
+ */
+export function joinInlineRefTexts(
+  first: { text: string; attachments: readonly ComposerAttachment[] },
+  second: { text: string; attachments: readonly ComposerAttachment[] },
+): string {
+  const offset = inlineRefLabels(first.attachments).size;
+  const labels = new Set(inlineRefLabels(second.attachments).values());
+  const secondText = second.text.replace(TOKEN_PATTERN, (token, type: string, number: string) =>
+    labels.has(`${type} #${number}`) ? `[${type} #${Number(number) + offset}]` : token,
+  );
+  return [first.text, secondText].filter((text) => text.trim().length > 0).join("\n\n");
+}

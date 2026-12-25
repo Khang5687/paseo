@@ -22,6 +22,7 @@
 // it. Logs: ~/.paseo-fork-build/ready-<PR>-<time>/.
 import { spawn, spawnSync } from "node:child_process";
 import {
+  appendFileSync,
   closeSync,
   existsSync,
   mkdirSync,
@@ -34,6 +35,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { acquireLock, gitRoot, paseoCli, scriptMessage } from "./fork-build-lib.mjs";
+import { patientGh } from "./fork-check-github.mjs";
 import { FEATURES_DIR, validateFeatures } from "./fork-lib.mjs";
 import {
   checkVerdict,
@@ -358,7 +360,16 @@ async function runWorker(dir) {
   closeSync(log);
   const output = readFileSync(logPath, "utf8");
   const verdict = checkVerdict(exitCode, output);
-  const now = run("gh", ["pr", "view", String(job.pr), "-R", REPO, "--json", "headRefOid,isDraft"]);
+  const askGh = patientGh({ log: (line) => appendFileSync(logPath, `${line}\n`) });
+  const now = await askGh([
+    "pr",
+    "view",
+    String(job.pr),
+    "-R",
+    REPO,
+    "--json",
+    "headRefOid,isDraft",
+  ]);
   const pull = now.ok ? JSON.parse(now.out) : null;
   const moved = pull !== null && pull.headRefOid !== job.head;
   const notes = [];
@@ -376,7 +387,7 @@ async function runWorker(dir) {
     ];
     if (pull?.isDraft !== false) done.unshift(["pr", "ready", String(job.pr), "-R", REPO]);
     for (const step of done) {
-      const result = run("gh", step);
+      const result = await askGh(step);
       if (!result.ok)
         notes.push(`\`gh ${step.slice(0, 3).join(" ")}\` failed, do it by hand: ${result.err}`);
     }
