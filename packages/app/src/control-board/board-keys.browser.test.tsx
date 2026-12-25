@@ -398,7 +398,9 @@ async function checkSending(screen: Screen, waiting: TestChat[], arrives: boolea
     .spyOn(client, "sendAgentMessage")
     .mockImplementation(
       () =>
-        new Promise<void>((resolve, reject) => waits.push({ resolve: () => resolve(), reject })),
+        new Promise<object>((resolve, reject) =>
+          waits.push({ resolve: () => resolve({}), reject }),
+        ),
     );
   showChats(waiting);
   waiting[0].questions?.forEach((_, index) => answer(waiting[0], index));

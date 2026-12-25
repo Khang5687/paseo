@@ -360,15 +360,16 @@ export function openBeside(chat: TestChat): void {
   setQuestionUp(true);
 }
 
-const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+export const nextFrame = () => new Promise((resolve) => requestAnimationFrame(resolve));
 
 /** Waits until a part of the board has not moved for a few frames, and says where it is. */
 export async function settledRect(part: Element): Promise<DOMRect> {
   let last = "";
   let still = 0;
-  while (still < 5) {
+  for (let frame = 0; still < 5; frame += 1) {
     await nextFrame();
     const now = JSON.stringify(part.getBoundingClientRect());
+    if (frame > 600) throw new Error(`It never stops moving: ${last}, then ${now}`);
     still = now === last ? still + 1 : 0;
     last = now;
   }
