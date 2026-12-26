@@ -2996,7 +2996,7 @@ function ComposerContentImpl({
       >
         <AfterWorkspaceSwitch needed={lightboxSource !== null}>
           <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
-        </AfterWorkspaceSwitch>{" "}
+        </AfterWorkspaceSwitch>
         <PhotoEditor
           metadata={editingPhoto}
           title={editingPhotoTitle}
