@@ -16,7 +16,7 @@ import {
 } from "@/composer/editing-session";
 import { useComfortPart } from "@/appearance/comfort";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
-import { View, Platform, Text, useWindowDimensions, type LayoutChangeEvent } from "react-native";
+import { View, Platform, Text, type LayoutChangeEvent } from "react-native";
 import {
   useState,
   useRef,
@@ -65,10 +65,6 @@ import { DictationOverlay } from "@/components/dictation-controls";
 import { RealtimeVoiceOverlay } from "@/components/realtime-voice-overlay";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { useSessionStore } from "@/stores/session-store";
-import {
-  useComposerInputHeightStore,
-  type ComposerInputLayout,
-} from "@/stores/composer-input-height-store";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
 import { resolveVoiceUnavailableMessage } from "@/utils/server-info-capabilities";
@@ -90,13 +86,13 @@ import { useIosHardwareKeyboardSubmit } from "@/hooks/use-ios-hardware-keyboard-
 import { formatShortcut, type ShortcutKey } from "@/utils/format-shortcut";
 import { getShortcutOs } from "@/utils/shortcut-platform";
 import { getIsElectron, isNative, isWeb } from "@/constants/platform";
-import { composerMinInputHeight } from "@/constants/presentation";
 import { supportsTouchHaptics } from "@/constants/touch-timing";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useComposerKeyboardScope } from "@/composer/keyboard-scope";
 import { RenderProfile } from "@/utils/render-profiler";
 import { ComposerInputPresentation } from "./presentation";
 import { ComposerResizeGrip } from "./resize-grip";
+import { MIN_INPUT_HEIGHT, useComposerInputHeight } from "./use-input-height";
 import type { SendTapHandlers } from "./use-send-tap-guard";
 import { resolveComposerInputMode, type ComposerInputMode } from "@/composer/input-mode";
 import { convertLinkedPasteToMarkdown } from "@/composer/pasted-text";
@@ -128,12 +124,10 @@ import {
 } from "./labels";
 import {
   applyDictationTranscript,
-  clampComposerInputHeight,
   computeCanStartDictation,
   resolveAlternateSendAction,
   resolveComposerSubmitBehavior,
   resolveComposerSurfacePresentation,
-  resolveComposerMaxInputHeight,
   resolveComposerSurfaceText,
   resolvePromptResetKey,
   shouldResetPromptInput,
@@ -291,7 +285,6 @@ export interface MessageInputRef {
   markSpoken: () => void;
 }
 
-const MIN_INPUT_HEIGHT = composerMinInputHeight;
 function glyphColorMapping(glyph: ToolbarGlyph, hovered: boolean) {
   return toolbarGlyphTone(glyph, hovered) === "foreground"
     ? iconForegroundMapping
@@ -1131,7 +1124,7 @@ interface SendMessageContext {
   isAgentRunning: boolean;
   activeTurnBehavior: ActiveTurnBehavior;
   onSubmit: (payload: MessagePayload) => void;
-  exitFullscreen: () => void;
+  returnToRestingSize: () => void;
 }
 
 function sendMessageImpl(ctx: SendMessageContext): void {
@@ -1144,7 +1137,7 @@ function sendMessageImpl(ctx: SendMessageContext): void {
   ) {
     return;
   }
-  ctx.exitFullscreen();
+  ctx.returnToRestingSize();
   ctx.onSubmit({
     text: trimmed,
     attachments: ctx.attachments,
@@ -1163,14 +1156,14 @@ interface QueueMessageContext {
   cwd: string;
   onQueue: ((payload: MessagePayload) => void) | undefined;
   replaceText: (text: string) => void;
-  exitFullscreen: () => void;
+  returnToRestingSize: () => void;
 }
 
 function queueMessageImpl(ctx: QueueMessageContext): void {
   if (!ctx.onQueue) return;
   const trimmed = ctx.value.trim();
   if (!trimmed && ctx.attachments.length === 0 && !ctx.allowEmptySubmit) return;
-  ctx.exitFullscreen();
+  ctx.returnToRestingSize();
   ctx.onQueue({ text: trimmed, attachments: ctx.attachments, cwd: ctx.cwd, spoken: ctx.spoken });
   ctx.replaceText("");
 }
@@ -1427,28 +1420,13 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     const isCompact = useIsCompactFormFactor();
     // "Ctrl+L to focus" names a key; a touch screen has no keyboard to press it on.
     const { finePointer: hasMousePointer } = usePointerCapabilities();
-    const { height: windowHeight } = useWindowDimensions();
     const editingSession = useComposerEditingSession(inputMode, props.editingSession);
     const isFullscreen = useComposerFullscreen(editingSession);
-    const inputLayout: ComposerInputLayout = isCompact ? "compact" : "wide";
-    const preferredMaxInputHeight = useComposerInputHeightStore((state) => state[inputLayout]);
-    const setPreferredMaxInputHeight = useComposerInputHeightStore(
-      (state) => state.setMaxInputHeight,
-    );
-    const resetPreferredMaxInputHeight = useComposerInputHeightStore(
-      (state) => state.resetMaxInputHeight,
-    );
-    // While the grab bar is held the input asks for exactly the dragged height, so
-    // the box follows the pointer even when the draft is shorter than the new cap.
-    const [draggedInputHeight, setDraggedInputHeight] = useState<number | null>(null);
-    const maxInputHeight =
-      draggedInputHeight ??
-      resolveComposerMaxInputHeight({
-        windowHeight,
-        compact: isCompact,
-        minHeight: MIN_INPUT_HEIGHT,
-        preferredHeight: preferredMaxInputHeight,
-      });
+    const inputHeight = useComposerInputHeight({
+      isCompact,
+      documentKey: textReplacement.documentKey,
+    });
+    const { release: releaseInputHeight } = inputHeight;
     const controlSizing = controlSizingForLayout(isCompact);
     const biggerButtons = useComfortPart("biggerButtons");
     const toolbarGlyph = toolbarGlyphsFor(controlSizing).icon;
@@ -1550,43 +1528,12 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         });
       };
     }, [editingSession, forgetInputFocus, readInputSnapshot]);
-    // Fork: while the grab bar is held the editor's minimum is the dragged height too, so the box
-    // follows the pointer even when the draft is shorter.
-    const editorMinHeight = draggedInputHeight ?? MIN_INPUT_HEIGHT;
-
-    // The rendered input height, so a drag starts from what the user sees.
-    const inputSurfaceHeightRef = useRef(MIN_INPUT_HEIGHT);
-    const dragOriginHeightRef = useRef(MIN_INPUT_HEIGHT);
-    const draggedInputHeightRef = useRef<number | null>(null);
-    const handleInputSurfaceLayout = useCallback((event: LayoutChangeEvent) => {
-      inputSurfaceHeightRef.current = event.nativeEvent.layout.height;
-    }, []);
-    const handleResizeStart = useCallback(() => {
-      dragOriginHeightRef.current = inputSurfaceHeightRef.current;
-    }, []);
-    const handleResizeMove = useCallback(
-      (deltaY: number) => {
-        const nextHeight = clampComposerInputHeight(dragOriginHeightRef.current - deltaY, {
-          windowHeight,
-          minHeight: MIN_INPUT_HEIGHT,
-        });
-        draggedInputHeightRef.current = nextHeight;
-        setDraggedInputHeight(nextHeight);
-      },
-      [windowHeight],
-    );
-    const handleResizeEnd = useCallback(() => {
-      const committedHeight = draggedInputHeightRef.current;
-      draggedInputHeightRef.current = null;
-      setDraggedInputHeight(null);
-      if (committedHeight !== null) setPreferredMaxInputHeight(inputLayout, committedHeight);
-    }, [inputLayout, setPreferredMaxInputHeight]);
-    const handleResizeReset = useCallback(
-      () => resetPreferredMaxInputHeight(inputLayout),
-      [inputLayout, resetPreferredMaxInputHeight],
-    );
-
     const exitFullscreen = useCallback(() => editingSession.setFullscreen(false), [editingSession]);
+    /** The draft is on its way, so the box goes back to the size it had before it was written. */
+    const returnToRestingSize = useCallback(() => {
+      exitFullscreen();
+      releaseInputHeight();
+    }, [exitFullscreen, releaseInputHeight]);
     const enterFullscreen = useCallback(() => editingSession.setFullscreen(true), [editingSession]);
 
     // The conversation sizes itself against the inline composer; fullscreen covers it.
@@ -1725,6 +1672,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         const autoSend = sendAfterTranscriptRef.current;
         sendAfterTranscriptRef.current = false;
         if (text) spokenDrafts.add(voiceTargetKey);
+        if (text && autoSend) releaseInputHeight();
         applyDictationTranscript(text, {
           isSubmitDisabled,
           value: valueRef.current,
@@ -1749,6 +1697,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         defaultSendBehavior,
         sendNowBehavior,
         isSubmitDisabled,
+        releaseInputHeight,
         spokenDrafts,
         voiceTargetKey,
       ],
@@ -1979,7 +1928,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           isAgentRunning,
           activeTurnBehavior,
           onSubmit,
-          exitFullscreen,
+          returnToRestingSize,
         });
       },
       [
@@ -1993,7 +1942,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         spokenDrafts,
         updateLiveTextPresence,
         voiceTargetKey,
-        exitFullscreen,
+        returnToRestingSize,
       ],
     );
 
@@ -2007,7 +1956,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
           cwd,
           onQueue,
           replaceText,
-          exitFullscreen,
+          returnToRestingSize,
         }),
       [
         allowEmptySubmit,
@@ -2015,7 +1964,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         cwd,
         onQueue,
         replaceText,
-        exitFullscreen,
+        returnToRestingSize,
         spokenDrafts,
         voiceTargetKey,
       ],
@@ -2408,8 +2357,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             documentKey={textReplacement.documentKey}
             editorRef={textInputRef}
             monospace={mode.isMonospace}
-            minHeight={editorMinHeight}
-            maxHeight={maxInputHeight}
+            minHeight={inputHeight.minHeight}
+            maxHeight={inputHeight.maxHeight}
             readOnlyTextStyle={readOnlyTextStyle}
             placeholder={placeholder ?? t("composer.placeholders.fallback")}
             accessibilityLabel={t(mode.accessibilityLabelKey)}
@@ -2439,7 +2388,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             focusHintLabel={t("composer.input.focusHint", {
               shortcut: focusInputKeys ? formatShortcut(focusInputKeys[0], getShortcutOs()) : "",
             })}
-            onInputLayout={handleInputSurfaceLayout}
+            onInputLayout={inputHeight.onInputLayout}
           />
         </RenderProfile>
       ),
@@ -2448,8 +2397,8 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         textReplacement,
         nextPromptResetKey,
         mode.isMonospace,
-        editorMinHeight,
-        maxInputHeight,
+        inputHeight.minHeight,
+        inputHeight.maxHeight,
         readOnlyTextStyle,
         placeholder,
         t,
@@ -2474,7 +2423,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         hasMousePointer,
         value,
         focusInputKeys,
-        handleInputSurfaceLayout,
+        inputHeight.onInputLayout,
         tokenize,
         setRenderedLines,
       ],
@@ -2632,13 +2581,20 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         readOnly ? null : (
           <ComposerResizeGrip
             accessibilityLabel={t("composer.input.resizeInput")}
-            onDragStart={handleResizeStart}
-            onDragMove={handleResizeMove}
-            onDragEnd={handleResizeEnd}
-            onReset={handleResizeReset}
+            onDragStart={inputHeight.onDragStart}
+            onDragMove={inputHeight.onDragMove}
+            onDragEnd={inputHeight.onDragEnd}
+            onReset={inputHeight.onReset}
           />
         ),
-      [readOnly, t, handleResizeStart, handleResizeMove, handleResizeEnd, handleResizeReset],
+      [
+        readOnly,
+        t,
+        inputHeight.onDragStart,
+        inputHeight.onDragMove,
+        inputHeight.onDragEnd,
+        inputHeight.onReset,
+      ],
     );
     return (
       <View

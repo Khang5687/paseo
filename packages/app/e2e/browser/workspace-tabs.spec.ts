@@ -1019,7 +1019,7 @@ test.describe("Workspace tabs on a phone", () => {
         await expectTabCount(page, 1);
         await expectAgentTitle(session.client, session.agentId, renamed);
         await expectOneSheetOpen(page);
-        await expect(page.getByText("Rename agent", { exact: true })).toBeHidden();
+        await expect(page.getByText("Rename chat", { exact: true })).toBeHidden();
       });
 
       await test.step("closing the only agent shows an Undo toast and Reopen closed tab brings it back", async () => {

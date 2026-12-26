@@ -100,8 +100,11 @@ export function createBottomSheetVisibilityTracker(opts: {
   return {
     attachController(next) {
       controller = next;
-      // A sheet that left the tree cannot answer, so it lets go of the press without changing
-      // phase: the parent has not acknowledged the dismissal yet.
+      // A sheet that left the tree cannot answer, so it lets go of the press. One that was up is
+      // gone, and the next one to attach presents anew: a window that turns wide shows a dialog
+      // instead, and a sheet again once it is narrow. One being dismissed keeps its phase: the
+      // parent has not acknowledged the dismissal yet.
+      if (!next && phase !== "dismissing") phase = "closed";
       syncBackPress();
       if (next && visible && isEnabled !== false) {
         present();

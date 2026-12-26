@@ -12,7 +12,6 @@ import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import { useActionRegistry } from "@/actions";
 import { ChatMenuItems, type ChatMenuChat } from "@/chat-menu/chat-menu-items";
 import { useChatMenuPages } from "@/chat-menu/pages";
-import { useChatRename } from "@/chat-menu/rename-chat";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -40,6 +39,7 @@ import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import { useShortcutKeys } from "@/keyboard";
 import { useWorkspaceArchiveAction } from "@/workspace/use-workspace-archive-action";
+import { useWorkspaceScreenModel } from "@/workspace/context";
 import type { WorkspaceRef } from "@/workspace/ref";
 import {
   getTerminalProfileIcon,
@@ -126,11 +126,9 @@ interface WorkspaceHeaderChatMenu {
   pages: readonly MenuPageDefinition[];
   archivedAgentsTrigger: ReactElement | null;
   onRenameChat: () => void;
-  /** The rename dialog; it outlives the menu, so it renders beside it. */
-  renameModal: ReactNode;
 }
 
-/** What the header's chat menu needs outside its content: its pages and its rename dialog. */
+/** What the header's chat menu needs outside its content: its pages and the chat it acts on. */
 function useWorkspaceHeaderChatMenu({
   workspace: { serverId, workspaceId: routeWorkspaceId },
   activeChat,
@@ -151,16 +149,19 @@ function useWorkspaceHeaderChatMenu({
     () => activeChat ?? (threadAgentId ? { serverId, agentId: threadAgentId } : null),
     [activeChat, serverId, threadAgentId],
   );
-  const resolveChat = useCallback(() => chat, [chat]);
-  const rename = useChatRename(resolveChat, "workspace-header-rename-chat-modal");
+  // The workspace holds the dialog, not this menu: the phone and the wide layout each have a header
+  // of their own, and a window that changes from one to the other keeps the name he typed.
+  const { dialogs } = useWorkspaceScreenModel();
+  const handleRenameChat = useCallback(() => {
+    if (chat) dialogs.openRenameTab({ target: { kind: "agent", agentId: chat.agentId } });
+  }, [chat, dialogs]);
   return {
     chat,
     workspaceId,
     workspaceDirectory: fields?.workspaceDirectory ?? null,
     pages,
     archivedAgentsTrigger,
-    onRenameChat: rename.begin,
-    renameModal: rename.modal,
+    onRenameChat: handleRenameChat,
   };
 }
 
@@ -328,37 +329,34 @@ export function WorkspaceHeaderMenuDesktop({
   const { t } = useTranslation();
   const chatMenu = useWorkspaceHeaderChatMenu({ workspace, activeChat });
   return (
-    <>
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          testID="workspace-header-menu-trigger"
-          style={workspaceHeaderMenuButtonStyle}
-          accessibilityRole="button"
-          accessibilityLabel={t("workspace.header.actions.workspaceActions")}
-        >
-          <WorkspaceHeaderMenuTriggerIcon />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          width={260}
-          testID="workspace-header-menu"
-          pages={chatMenu.pages}
-        >
-          {chatMenu.workspaceId ? (
-            <WorkspaceHeaderChatMenuItems
-              {...workspaceActions}
-              serverId={workspace.serverId}
-              workspaceId={chatMenu.workspaceId}
-              workspaceDirectory={chatMenu.workspaceDirectory}
-              chat={chatMenu.chat}
-              onRenameChat={chatMenu.onRenameChat}
-              archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
-            />
-          ) : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {chatMenu.renameModal}
-    </>
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        testID="workspace-header-menu-trigger"
+        style={workspaceHeaderMenuButtonStyle}
+        accessibilityRole="button"
+        accessibilityLabel={t("workspace.header.actions.workspaceActions")}
+      >
+        <WorkspaceHeaderMenuTriggerIcon />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        width={260}
+        testID="workspace-header-menu"
+        pages={chatMenu.pages}
+      >
+        {chatMenu.workspaceId ? (
+          <WorkspaceHeaderChatMenuItems
+            {...workspaceActions}
+            serverId={workspace.serverId}
+            workspaceId={chatMenu.workspaceId}
+            workspaceDirectory={chatMenu.workspaceDirectory}
+            chat={chatMenu.chat}
+            onRenameChat={chatMenu.onRenameChat}
+            archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
+          />
+        ) : null}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
@@ -569,50 +567,47 @@ export function WorkspaceHeaderMenuMobile({
   );
 
   return (
-    <>
-      <DropdownMenu open={isOpen} onOpenChange={setIsOpen} compactMode="sheet">
-        <DropdownMenuTrigger
-          testID="workspace-header-menu-trigger"
-          style={triggerStyle}
-          hitSlop={COMPACT_HEADER_BUTTON_HIT_SLOP}
-          accessibilityRole="button"
-          accessibilityLabel={
-            scriptsMenu.needsAttention
-              ? t("workspace.header.actions.workspaceActionsUnhealthy")
-              : t("workspace.header.actions.workspaceActions")
-          }
-        >
-          {scriptsMenu.needsAttention ? (
-            <WorkspaceHeaderMenuAttentionTriggerIcon />
-          ) : (
-            <WorkspaceHeaderMenuTriggerIcon />
-          )}
-        </DropdownMenuTrigger>
-        <DropdownMenuContent
-          align="start"
-          width={260}
-          testID="workspace-header-menu"
-          pages={pages}
-          sheetTitle={t("workspace.header.actions.workspaceActions")}
-        >
-          {chatMenu.workspaceId ? (
-            <WorkspaceHeaderChatMenuItems
-              {...workspaceActions}
-              serverId={workspace.serverId}
-              workspaceId={chatMenu.workspaceId}
-              workspaceDirectory={chatMenu.workspaceDirectory}
-              chat={chatMenu.chat}
-              onRenameChat={chatMenu.onRenameChat}
-              archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
-              footer={toolsTrigger}
-            />
-          ) : (
-            toolsTrigger
-          )}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      {chatMenu.renameModal}
-    </>
+    <DropdownMenu open={isOpen} onOpenChange={setIsOpen} compactMode="sheet">
+      <DropdownMenuTrigger
+        testID="workspace-header-menu-trigger"
+        style={triggerStyle}
+        hitSlop={COMPACT_HEADER_BUTTON_HIT_SLOP}
+        accessibilityRole="button"
+        accessibilityLabel={
+          scriptsMenu.needsAttention
+            ? t("workspace.header.actions.workspaceActionsUnhealthy")
+            : t("workspace.header.actions.workspaceActions")
+        }
+      >
+        {scriptsMenu.needsAttention ? (
+          <WorkspaceHeaderMenuAttentionTriggerIcon />
+        ) : (
+          <WorkspaceHeaderMenuTriggerIcon />
+        )}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent
+        align="start"
+        width={260}
+        testID="workspace-header-menu"
+        pages={pages}
+        sheetTitle={t("workspace.header.actions.workspaceActions")}
+      >
+        {chatMenu.workspaceId ? (
+          <WorkspaceHeaderChatMenuItems
+            {...workspaceActions}
+            serverId={workspace.serverId}
+            workspaceId={chatMenu.workspaceId}
+            workspaceDirectory={chatMenu.workspaceDirectory}
+            chat={chatMenu.chat}
+            onRenameChat={chatMenu.onRenameChat}
+            archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
+            footer={toolsTrigger}
+          />
+        ) : (
+          toolsTrigger
+        )}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 
