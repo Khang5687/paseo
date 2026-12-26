@@ -3172,7 +3172,6 @@ export const ko: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "다운로드 토큰을 요청하지 못했습니다.",
-    noDirectory: "사용할 수 있는 다운로드 폴더가 없습니다.",
     hostUnavailable: "다운로드 호스트를 사용할 수 없습니다.",
     cancelled: "다운로드가 취소되었습니다.",
     failed: "파일을 다운로드하지 못했습니다.",
@@ -3185,6 +3184,9 @@ export const ko: TranslationResources = {
     showInFinder: "Finder에서 보기",
     savedNote: "{{fileName}} 저장됨",
     open: "열기",
+    openWith: "다른 앱으로 열기",
+    noAppOpens: "이 휴대폰에는 이 종류의 파일을 여는 앱이 없습니다.",
+    notWhole: "파일이 끝까지 도착하지 않아 저장하지 않았습니다. 다시 시도하세요.",
     install: "설치",
     installFailed: "설치 프로그램을 열 수 없습니다.",
     fileGone: "파일을 다운로드하지 못했습니다. 파일이 더 이상 없습니다.",
