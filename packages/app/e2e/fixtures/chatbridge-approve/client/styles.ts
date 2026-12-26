@@ -16,6 +16,10 @@ function isDark(color: string): boolean {
   return 0.3 * r + 0.59 * g + 0.11 * b < 128;
 }
 
+/** From the card's edge to what is in it. */
+const PAD = 12;
+const FADE = 24;
+
 export type CardStyles = ReturnType<typeof makeStyles>;
 
 export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleColor) {
@@ -27,17 +31,16 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
   const bubble = {
     backgroundColor: own?.[shade] ?? c.surface2,
     borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   } as const;
-  const bubbleText = { color: ink, fontSize: base + 1, lineHeight: Math.round((base + 1) * 1.4) } as const;
+  // The size of the chat itself: one size up, a normal sentence takes two lines on his phone.
+  const bubbleText = { color: ink, fontSize: base, lineHeight: Math.round(base * 1.4) } as const;
   const button = {
-    minHeight: 48,
+    minHeight: 44,
     borderRadius: 12,
-    paddingHorizontal: 16,
     alignItems: "center",
     justifyContent: "center",
-    ...(compact ? { flexGrow: 1, flexBasis: 0 } : {}),
   } as const;
   return StyleSheet.create({
     stack: { gap: 8, flexShrink: 1, minHeight: 0, paddingBottom: 8 },
@@ -53,33 +56,47 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
       backgroundColor: c.surface1,
       overflow: "hidden",
     },
-    head: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: 14, paddingRight: 4, paddingTop: 6 },
-    headText: { flex: 1, minWidth: 0 },
+    head: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: PAD, paddingRight: 2, paddingTop: 4 },
+    headText: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center" },
     name: { color: c.foreground, fontSize: base + 1, fontWeight: "600" },
     small: { color: c.foregroundMuted, fontSize: small },
     iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     body: { flexShrink: 1, minHeight: 0 },
-    bodyContent: { paddingHorizontal: 14, paddingTop: 8, gap: 10 },
-    several: { gap: 16 },
+    list: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
+    listContent: { paddingHorizontal: PAD, paddingVertical: 2 },
+    fade: { position: "absolute", left: 0, right: 0, height: FADE },
+    fadeTop: { top: 0 },
+    fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
+    fadeStrip: { flex: 1, backgroundColor: c.surface1 },
+    moreRow: { position: "absolute", left: 0, right: 0, bottom: 0, alignItems: "center" },
+    moreTouch: { minHeight: 44, minWidth: 88, alignItems: "center", justifyContent: "flex-end", paddingBottom: 2 },
     more: {
       flexDirection: "row",
       alignItems: "center",
-      justifyContent: "center",
-      gap: 6,
-      minHeight: 36,
-      borderTopWidth: 1,
+      gap: 4,
+      paddingLeft: 12,
+      paddingRight: 8,
+      paddingVertical: 4,
+      borderRadius: 999,
+      borderWidth: 1,
       borderColor: c.border,
+      backgroundColor: c.surface2,
     },
-    bubble: { ...bubble, alignSelf: "flex-start", maxWidth: "100%" },
+    moreText: { color: c.foreground, fontSize: small, fontWeight: "500" },
+    // The row is the touch area; the bubble in it is a little lower, so two rows look 7 apart.
+    bubbleRow: { flexDirection: "row", alignItems: "center", minHeight: 44, paddingVertical: 3, maxWidth: "100%" },
+    bubble: { ...bubble, flexShrink: 1 },
+    pencil: { width: 24, alignItems: "flex-end" },
+    filesRow: { flexDirection: "row", alignItems: "center", paddingBottom: 4 },
     bubbleText,
-    message: { gap: 8 },
+    message: { alignItems: "flex-start" },
+    mark: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 22, paddingLeft: 4, paddingBottom: 2 },
     past: { opacity: 0.6 },
-    removed: { flexDirection: "row", alignItems: "center", gap: 12 },
-    removedText: { flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: small + 1, fontStyle: "italic" },
+    changed: { flexDirection: "row", alignItems: "center", gap: 12, alignSelf: "stretch", paddingLeft: 4 },
+    changedText: { flexShrink: 1, minWidth: 0, color: c.foregroundMuted, fontSize: small, fontStyle: "italic" },
     input: { ...bubble, ...bubbleText, flexShrink: 1, minHeight: 64, textAlignVertical: "top" },
-    editor: { flexShrink: 1, minHeight: 64, paddingHorizontal: 14, paddingTop: 8 },
-    which: { flexShrink: 0, color: c.foregroundMuted, fontSize: small, paddingBottom: 8 },
-    tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+    editor: { flexShrink: 1, minHeight: 64, paddingHorizontal: PAD, paddingTop: 4 },
+    tiles: { flexShrink: 1, flexDirection: "row", flexWrap: "wrap", gap: 8 },
     picture: { width: 84, height: 84, borderRadius: 10, overflow: "hidden", backgroundColor: c.surface2 },
     pictureAlone: { width: 200, height: 150, borderRadius: 12, overflow: "hidden", backgroundColor: c.surface2 },
     pictureImage: { width: "100%", height: "100%" },
@@ -98,24 +115,32 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     },
     fileText: { flexShrink: 1, minWidth: 0 },
     fileName: { color: c.foreground, fontSize: small + 1 },
-    links: { flexDirection: "row", flexWrap: "wrap", columnGap: 20 },
-    link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36 },
+    link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
     linkText: { color: c.foregroundMuted, fontSize: small + 1, fontWeight: "500" },
-    details: { gap: 2, paddingBottom: 4 },
+    details: { gap: 2, paddingHorizontal: PAD, paddingBottom: 6 },
     muted: { color: c.foregroundMuted },
     danger: { color: c.statusDanger },
     success: { color: c.statusSuccess },
     page: { gap: 16 },
     pageCard: { gap: 2, maxHeight: 520 },
-    note: { color: c.foreground, fontSize: base, lineHeight: Math.round(base * 1.4) },
-    problem: { flexDirection: "row", gap: 8 },
+    note: { color: c.foreground, fontSize: base, lineHeight: Math.round(base * 1.4), paddingHorizontal: PAD, paddingBottom: 4 },
+    // Six lines and a half: the cut line shows that a longer one scrolls.
+    problem: { flexGrow: 0, flexShrink: 0, maxHeight: Math.round((small + 1) * 1.4 * 6.5) },
+    problemContent: { flexDirection: "row", gap: 8, paddingHorizontal: PAD, paddingVertical: 4 },
     problemText: { flex: 1, color: c.foreground, fontSize: small + 1, lineHeight: Math.round((small + 1) * 1.4) },
-    question: { paddingHorizontal: 14, paddingTop: 10, color: c.foreground, fontSize: base, fontWeight: "600" },
-    buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8, padding: 14, paddingTop: 12 },
-    quiet: button,
+    question: { paddingHorizontal: PAD, paddingTop: 8, color: c.foreground, fontSize: base, fontWeight: "600" },
+    buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingHorizontal: PAD, paddingTop: 8, paddingBottom: PAD },
+    // Never wraps: the big one gives way first.
+    quiet: { ...button, flexShrink: 0, paddingHorizontal: 10 },
     quietText: { color: c.foregroundMuted, fontSize: base, fontWeight: "500" },
-    main: { ...button, backgroundColor: c.accent, minWidth: 140, ...(compact ? { flexGrow: 2 } : {}) },
-    mainText: { color: c.accentForeground, fontSize: base + 1, fontWeight: "600" },
+    main: {
+      ...button,
+      flexShrink: 1,
+      paddingHorizontal: 12,
+      backgroundColor: c.accent,
+      ...(compact ? { flexGrow: 1, flexBasis: 0, minWidth: 0 } : { minWidth: 140 }),
+    },
+    mainText: { color: c.accentForeground, fontSize: base, fontWeight: "600", textAlign: "center" },
     faded: { opacity: 0.5 },
     line: {
       flexDirection: "row",

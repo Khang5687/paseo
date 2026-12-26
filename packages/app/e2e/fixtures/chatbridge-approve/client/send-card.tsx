@@ -1,7 +1,7 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
-import { useMemo, useState, type ReactNode } from "react";
+import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
   OLD_AFTER_MS,
@@ -16,9 +16,21 @@ import {
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
 import { forgetEdits, setChange, setDraft, useChanges, useDraft, type Changes } from "./card-memory";
-import { Bubble, BubbleList, Buttons, BusyButton, Link, Problem, RemovedBubble } from "./review-parts";
+import { Bubble, BubbleList, Buttons, BusyButton, ChangeLine, Problem } from "./review-parts";
 import { makeStyles, type CardStyles } from "./styles";
-import { ageText, appName, chatName, clockText, lineText, markOf, plural, problemText, unclearName } from "./wording";
+import {
+  ageText,
+  appName,
+  chatName,
+  chatTitle,
+  clockText,
+  lineText,
+  markOf,
+  plural,
+  problemText,
+  shortAge,
+  unclearName,
+} from "./wording";
 
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
   gone: "Already answered",
@@ -61,15 +73,22 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
   const send = (again?: DecideInput["confirm"]) =>
     answer("send", { changes: [...changes].map(([index, text]) => ({ index, text })), confirm: again });
 
+  const [details, setDetails] = useState(false);
   const question = confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still send ${alone ? "it" : "them"}?` : againText(card);
   return (
     <View style={styles.card} testID="send-card">
-      <Head card={card} now={now} styles={styles} onFold={onFold} />
+      <Head
+        card={card}
+        what={typingIn && !alone ? `message ${card.messages.indexOf(typingIn) + 1} of ${card.messages.length}` : null}
+        now={now}
+        styles={styles}
+        details={details}
+        onDetails={() => setDetails((shown) => !shown)}
+        onFold={onFold}
+      />
+      {details ? <Details card={card} now={now} styles={styles} /> : null}
       {typing ? (
         <View style={styles.editor}>
-          {alone ? null : (
-            <Text style={styles.which}>{`Message ${card.messages.findIndex((m) => m === typingIn) + 1} of ${card.messages.length}`}</Text>
-          )}
           <TextInput
             accessibilityLabel="Message text"
             autoFocus
@@ -82,7 +101,7 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
           />
         </View>
       ) : (
-        <Body card={card} changes={changes} now={now} styles={styles} openFile={openFile} />
+        <Body card={card} changes={changes} styles={styles} openFile={openFile} />
       )}
       {typing && typingIn && !alone ? (
         <Buttons
@@ -90,6 +109,13 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
           busy={busy}
           blocked={isEmpty(typingIn, typing.text)}
           quiet={{ label: "Cancel", onPress: () => setDraft(card.id, undefined) }}
+          extra={{
+            label: "Remove",
+            onPress: () => {
+              setChange(card.id, typing.index, null);
+              setDraft(card.id, undefined);
+            },
+          }}
           main={{
             label: "Done",
             onPress: () => {
@@ -135,7 +161,7 @@ function againText(card: SendCard): string {
 
 /** A web text box does not grow by itself, so guess the lines; past eight it scrolls. */
 function editorRows(text: string, compact: boolean): number {
-  const width = compact ? 36 : 80;
+  const width = compact ? 38 : 80;
   const rows = text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / width)), 0);
   return Math.min(8, Math.max(2, rows));
 }
@@ -192,35 +218,40 @@ function AppIcon({ card, size, styles }: { card: SendCard; size: number; styles:
 
 function Head({
   card,
+  what,
   now,
   styles,
+  details,
+  onDetails,
   onFold,
 }: {
   card: SendCard;
+  /** In place of what the card holds and how old it is. */
+  what: string | null;
   now: number;
   styles: CardStyles;
+  details: boolean;
+  onDetails: () => void;
   onFold: (() => void) | null;
 }) {
-  const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0);
-  const several = card.messages.length > 1;
-  const what = several ? ` · ${card.messages.length} messages` : files > 0 ? ` · ${plural(files, "file")}` : "";
-  // A queued one is asked at its planned time; both would not fit on a phone.
-  // Neither does "asked" next to the number of messages.
-  const when =
-    card.plannedAt === null
-      ? `${several ? "" : "asked "}${ageText(card.askedAt, now)}`
-      : `planned ${several ? "" : "for "}${clockText(card.plannedAt, now)}`;
   return (
     <View style={styles.head}>
       <AppIcon card={card} size={32} styles={styles} />
-      <View style={styles.headText}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Shows the chat id and when it was asked"
+        accessibilityState={{ expanded: details }}
+        onPress={onDetails}
+        style={styles.headText}
+        testID="send-card-details"
+      >
         <Text numberOfLines={1} style={styles.name}>
-          {chatName(card)}
+          {chatTitle(card)}
         </Text>
-        <Text numberOfLines={1} style={styles.small}>
-          {`${appName(card)}${what} · ${when}`}
+        <Text numberOfLines={2} style={styles.small}>
+          {`${appName(card)} · ${what ?? summary(card, now)}`}
         </Text>
-      </View>
+      </Pressable>
       {onFold ? (
         <Pressable
           accessibilityRole="button"
@@ -231,9 +262,26 @@ function Head({
         >
           <Icon name="ChevronDown" size={20} color={styles.muted.color} />
         </Pressable>
-      ) : (
-        <View style={styles.iconButton} />
-      )}
+      ) : null}
+    </View>
+  );
+}
+
+/** "2 messages · 4 h", short enough for one line on a phone. */
+function summary(card: SendCard, now: number): string {
+  const count = card.messages.length;
+  const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0);
+  const what = count > 1 ? `${count} messages · ` : files > 0 ? `${plural(files, "file")} · ` : "";
+  // A queued one is asked at its planned time, so that time says how old it is.
+  return what + (card.plannedAt === null ? shortAge(card.askedAt, now) : `for ${clockText(card.plannedAt, now)}`);
+}
+
+function Details({ card, now, styles }: { card: SendCard; now: number; styles: CardStyles }) {
+  return (
+    <View style={styles.details}>
+      <Text selectable style={styles.small}>{`Chat id: ${card.chatId}`}</Text>
+      <Text selectable style={styles.small}>{`Profile: ${card.profile}`}</Text>
+      <Text style={styles.small}>{`Asked: ${clockText(card.askedAt, now)}`}</Text>
     </View>
   );
 }
@@ -241,27 +289,15 @@ function Head({
 function Body({
   card,
   changes,
-  now,
   styles,
   openFile,
 }: {
   card: SendCard;
   changes: Changes;
-  now: number;
   styles: CardStyles;
   openFile: OpenFile;
 }) {
-  const [details, setDetails] = useState(false);
-  const alone = card.messages.length === 1;
-  const detailsLink = (
-    <Link
-      icon={details ? "ChevronUp" : "Info"}
-      label="Details"
-      onPress={() => setDetails((shown) => !shown)}
-      styles={styles}
-    />
-  );
-  const content = (
+  return (
     <>
       <Problem text={problemText(card)} styles={styles} />
       {card.kind === "allow" ? (
@@ -270,91 +306,70 @@ function Body({
           then.
         </Text>
       ) : null}
-      {card.messages.map((message) => (
-        <Message
-          key={message.index}
-          card={card}
-          message={message}
-          change={changes.get(message.index)}
-          openFile={openFile}
-          more={alone ? detailsLink : null}
-          styles={styles}
-        />
-      ))}
-      {alone ? null : <View style={styles.links}>{detailsLink}</View>}
-      {details ? (
-        <View style={styles.details}>
-          <Text selectable style={styles.small}>{`Chat id: ${card.chatId}`}</Text>
-          <Text selectable style={styles.small}>{`Profile: ${card.profile}`}</Text>
-          <Text style={styles.small}>{`Asked: ${clockText(card.askedAt, now)}`}</Text>
-        </View>
-      ) : null}
+      <BubbleList
+        styles={styles}
+        items={card.messages.map((message, at) => ({
+          key: message.index,
+          node: (
+            <Message
+              card={card}
+              message={message}
+              number={card.messages.length > 1 ? at + 1 : null}
+              change={changes.get(message.index)}
+              openFile={openFile}
+              styles={styles}
+            />
+          ),
+        }))}
+      />
     </>
-  );
-  if (!alone) return <BubbleList styles={styles}>{content}</BubbleList>;
-  return (
-    <ScrollView nestedScrollEnabled style={styles.body} contentContainerStyle={styles.bodyContent} testID="send-card-body">
-      {content}
-    </ScrollView>
   );
 }
 
 function Message({
   card,
   message,
+  number,
   change,
   openFile,
-  more,
   styles,
 }: {
   card: SendCard;
   message: CardMessage;
+  /** Its place among several. */
+  number: number | null;
   change: string | null | undefined;
   openFile: OpenFile;
-  more: ReactNode;
   styles: CardStyles;
 }) {
   const { index, attachments } = message;
+  const undo = () => setChange(card.id, index, undefined);
   if (change === null) {
-    return (
-      <RemovedBubble
-        text={message.text.trim() || (attachments[0]?.name ?? "")}
-        onPutBack={() => setChange(card.id, index, undefined)}
-        styles={styles}
-      />
-    );
+    const what = message.text.trim() || (attachments[0]?.name ?? "");
+    return <ChangeLine text={`Removed: ${what}`} undo="Put back" onUndo={undo} styles={styles} testID="send-card-removed" />;
   }
   const text = change ?? message.text;
   const editable = isEditable(card) && isUnsent(message);
-  const alone = card.messages.length === 1;
+  const name = number === null ? "message" : `message ${number}`;
   return (
     <Bubble
       text={text}
+      edit={
+        editable
+          ? { label: text === "" ? `Add text to ${name}` : `Edit ${name}`, onPress: () => setDraft(card.id, { index, text }) }
+          : null
+      }
       mark={markOf(card, message)}
-      styles={styles}
-      links={
-        editable || more ? (
-          <>
-            {editable ? (
-              <Link
-                icon="Pencil"
-                label={text === "" ? "Add text" : "Edit"}
-                onPress={() => setDraft(card.id, { index, text })}
-                styles={styles}
-              />
-            ) : null}
-            {editable && change !== undefined ? (
-              <Link icon="Undo2" label="Undo edit" onPress={() => setChange(card.id, index, undefined)} styles={styles} />
-            ) : null}
-            {editable && !alone ? (
-              <Link icon="Trash2" label="Remove" onPress={() => setChange(card.id, index, null)} styles={styles} />
-            ) : null}
-            {more}
-          </>
+      note={
+        editable && change !== undefined ? (
+          <ChangeLine text="Your words" undo="Undo edit" onUndo={undo} styles={styles} testID="send-card-edited" />
         ) : null
       }
+      styles={styles}
     >
-      <Attachments cardId={card.id} message={message} openFile={openFile} styles={styles} />
+      {attachments.length > 0 ? (
+        <Attachments cardId={card.id} message={message} openFile={openFile} styles={styles} />
+      ) : null}
     </Bubble>
   );
 }

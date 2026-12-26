@@ -23,8 +23,9 @@ const FIXTURES = path.resolve(__dirname, "../fixtures");
 process.env.CHATBRIDGE_APPROVE_PORT = String(PORT);
 process.env.CHATBRIDGE_BIN = path.join(FIXTURES, "fake-chat.mjs");
 
-const PHONE = { width: 390, height: 844 };
-const PHONE_KEYBOARD = { width: 390, height: 508 };
+// The owner's phone: 1080x2376 at 3x.
+const PHONE = { width: 360, height: 792 };
+const PHONE_KEYBOARD = { width: 360, height: 492 };
 const SCREENS = {
   phone: PHONE,
   "ipad-tall": { width: 820, height: 1180 },
@@ -167,6 +168,11 @@ async function withCard(
     await agent.client.sendAgentMessage(agent.agentId, "Tell Jordan the crates left");
     await agent.client.waitForFinish(agent.agentId, 30_000);
     await page.setViewportSize(PHONE);
+    await page.addInitScript((size) => {
+      const key = "@paseo:app-settings";
+      const kept = JSON.parse(localStorage.getItem(key) ?? "{}");
+      if (!kept.uiBaseFontSize) localStorage.setItem(key, JSON.stringify({ ...kept, uiBaseFontSize: size }));
+    }, 15);
     await openAgentChat(page, agent);
     const plugin = {
       id: "chatbridge-approve",
@@ -207,10 +213,10 @@ test("ask, fold, find it again, restart, edit, send, tell the agent", async ({
     await expect(card).toBeVisible();
     await expect(card).toContainText("Jordan Lee");
     await expect(card.getByText("15551234567@s.whatsapp.net")).toHaveCount(0);
-    await card.getByTestId("send-card-Details").click();
+    await card.getByTestId("send-card-details").click();
     await expect(card.getByText(/15551234567@s\.whatsapp\.net/)).toBeVisible();
     await shoot(page, "flow-1-details-phone");
-    await card.getByTestId("send-card-Details").click();
+    await card.getByTestId("send-card-details").click();
 
     // The file he opens is the plugin's own copy: changing the original afterwards changes nothing.
     await writeFile(notes, "changed after the ask");
@@ -235,10 +241,10 @@ test("ask, fold, find it again, restart, edit, send, tell the agent", async ({
 
     await isolatedHost.restart(() => backdate(isolatedHost, id, 2 * 24 * 3_600_000 + 60_000));
     await openAgentChat(page, agent);
-    await expect(card).toContainText("asked 2 days ago", { timeout: 60_000 });
+    await expect(card).toContainText("WhatsApp · 1 file · 2 d", { timeout: 60_000 });
     expect(await sent()).toEqual([]);
 
-    await card.getByTestId("send-card-Edit").click();
+    await card.getByTestId("send-card-edit").click();
     const input = page.getByTestId("send-card-input");
     await input.fill("Hi Jordan, crates left. See you Saturday!");
     await page.setViewportSize(PHONE_KEYBOARD);
@@ -386,7 +392,7 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     });
     await expect(page.getByTestId("send-card-line")).toHaveCount(1);
     await shootEverywhere(page, "several", "send-card-line");
-    await card.getByTestId("send-card-Edit").click();
+    await card.getByTestId("send-card-edit").click();
     await shoot(page, "edit-phone", "send-card-input");
     await page.setViewportSize(PHONE_KEYBOARD);
     await page.getByTestId("send-card-input").fill(LONG);
@@ -443,7 +449,7 @@ test("missed: a queued send that got no card", async ({ page }) => {
     await expect(card).toContainText("money report not checked");
     await expect(card.getByTestId("send-card-main")).toHaveText("Close");
     await expect(card.getByTestId("send-card-quiet")).toHaveCount(0);
-    await expect(card.getByTestId("send-card-Edit")).toHaveCount(0);
+    await expect(card.getByTestId("send-card-edit")).toHaveCount(0);
     await shootEverywhere(page, "missed", "send-card-problem");
     await expect
       .poll(() => heard(agent), { timeout: 60_000 })
@@ -488,8 +494,7 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
       },
       { text: "The packing list is here.", files: [path.join(files, "price-list-december.pdf")] },
     ]);
-    await expect(card).toContainText("WhatsApp · 3 messages · just now");
-    await expect(card.getByTestId("send-card-more")).toBeVisible();
+    await expect(card).toContainText("WhatsApp · 3 messages · now");
     await expect(main).toHaveText("Send 3 messages");
     await page.waitForTimeout(800);
     await shootEverywhere(page, "set", "send-card-main");
@@ -498,8 +503,8 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await shoot(page, "set-folded-phone", "send-card-line");
     await page.getByTestId("send-card-line").click();
 
-    await card.getByTestId("send-card-Edit").nth(1).click();
-    await expect(card).toContainText("Message 2 of 3");
+    await card.getByTestId("send-card-edit").nth(1).click();
+    await expect(card).toContainText("message 2 of 3");
     await page.getByTestId("send-card-input").fill("Two are fragile. Please check them first.");
     await page.setViewportSize(PHONE_KEYBOARD);
     await shoot(page, "set-edit-keyboard-phone", "send-card-input");
@@ -507,14 +512,18 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await page.setViewportSize(PHONE);
     await main.click();
     await expect(card.getByTestId("send-card-Undo edit")).toBeVisible();
-    for (let n = 0; n < 3; n += 1) await card.getByTestId("send-card-Remove").first().click();
+    const remove = async (nth: number) => {
+      await card.getByTestId("send-card-edit").nth(nth).click();
+      await card.getByTestId("send-card-extra").click();
+    };
+    for (let n = 0; n < 3; n += 1) await remove(0);
     await expect(main).toBeDisabled();
     await shoot(page, "set-all-removed-phone", "send-card-removed");
     await card.getByTestId("send-card-Put back").nth(1).click();
     await card.getByTestId("send-card-Put back").nth(1).click();
     await expect(main).toHaveText("Send 2 messages");
     await expect(card).toContainText("please check these first");
-    await card.getByTestId("send-card-Edit").first().click();
+    await card.getByTestId("send-card-edit").first().click();
     await page.getByTestId("send-card-input").fill("Two are fragile. Please check them first.");
     await main.click();
     await shootEverywhere(page, "set-changed", "send-card-removed");
@@ -590,7 +599,7 @@ test("pictures of a set: failed, unclear, part, long, Needs you", async ({ page 
     await set({ platform: "zalo" });
     await main.click();
     await expect(card).toContainText("Message 2 of 3 may have gone out");
-    await expect(card.getByTestId("send-card-Remove")).toHaveCount(0);
+    await expect(card.getByTestId("send-card-edit")).toHaveCount(0);
     await shootEverywhere(page, "set-unclear", "send-card-problem");
     await quiet.click();
     await expect(card).toContainText("Send message 2 a second time?");
@@ -655,6 +664,74 @@ test("pictures of a set: failed, unclear, part, long, Needs you", async ({ page 
   });
 });
 
+// What he complained about on 2026-12-26: two one-line messages to himself did not fit.
+test("on his phone: one, two, three and eight messages", async ({ page }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const main = card.getByTestId("send-card-main");
+    const body = card.getByTestId("send-card-body");
+    const texts = [
+      "Test 1 of 2 from Paseo.",
+      "Test 2 of 2: both came with one Send.",
+      "The crates left the dock this morning and should be with you before Friday.",
+      "Two are fragile.",
+      "Please open those first.",
+      "The packing list comes tonight.",
+      "Call me when the truck is there.",
+      "See you Friday!",
+    ];
+    const all = async (count: number, name: string) => {
+      const { id } = await askSet(
+        agent.agentId,
+        texts.slice(0, count).map((text) => ({ text })),
+        { chat_name: "self" },
+      );
+      await expect(card).toHaveCount(1);
+      await page.waitForTimeout(600);
+      await shoot(page, name, "send-card-main");
+      return id;
+    };
+    const gone = async (id: string) => {
+      await post("/withdraw", { profile: "personal", id });
+      await expect(card).toHaveCount(0);
+    };
+    const textSize = async (size: number) => {
+      await keepStorageOnNextLoad(page);
+      await page.evaluate((next) => {
+        const key = "@paseo:app-settings";
+        const kept = JSON.parse(localStorage.getItem(key) ?? "{}");
+        localStorage.setItem(key, JSON.stringify({ ...kept, uiBaseFontSize: next }));
+      }, size);
+      await openAgentChat(page, agent);
+    };
+
+    await gone(await all(1, "phone-one"));
+    const two = await all(2, "phone-two");
+    await expect(card).toContainText("You");
+    const height = (await card.boundingBox())!.height;
+    console.log("height of two one-line messages", height);
+    expect(height).toBeLessThan(225);
+    expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+    await textSize(18);
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await page.waitForTimeout(600);
+    await shoot(page, "phone-two-text18", "send-card-main");
+    const quiet = card.getByTestId("send-card-quiet");
+    expect(await quiet.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    await card.getByTestId("send-card-edit").first().click();
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await shoot(page, "phone-edit-text18", "send-card-input");
+    await expect(main).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(PHONE);
+    await card.getByTestId("send-card-quiet").click();
+    await gone(two);
+    await gone(await all(8, "phone-eight-text18"));
+    await textSize(15);
+    await gone(await all(3, "phone-three"));
+    await gone(await all(8, "phone-eight"));
+  });
+});
+
 // The Mac app: it knows only the Mac's Paseo, which holds a link to the machine with the chat.
 test("Send from an app that reaches this machine through a second daemon", async ({ page }) => {
   const agent = await seedMockAgentWorkspace({ repoPrefix: "send-card-", title: "Dock crates" });
@@ -711,7 +788,8 @@ test("Send from an app that reaches this machine through a second daemon", async
       const card = page.getByTestId("send-card");
       await expect(card).toBeVisible({ timeout: 60_000 });
       await shoot(page, "second-daemon-1-card", "send-card-main");
-      await card.getByTestId("send-card-Remove").nth(2).click();
+      await card.getByTestId("send-card-edit").nth(2).click();
+      await card.getByTestId("send-card-extra").click();
       await card.getByTestId("send-card-main").click();
       await expect(page.getByTestId("send-card-done")).toContainText(
         /Sent \d\d:\d\d to Jordan Lee: 2 messages/,

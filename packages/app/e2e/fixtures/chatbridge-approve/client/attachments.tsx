@@ -17,7 +17,6 @@ interface AttachmentsProps {
 }
 
 export function Attachments({ cardId, message, openFile, styles }: AttachmentsProps) {
-  if (message.attachments.length === 0) return null;
   return (
     <View style={styles.tiles}>
       {message.attachments.map((file, index) => {

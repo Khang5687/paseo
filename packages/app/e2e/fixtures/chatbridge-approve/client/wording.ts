@@ -11,8 +11,17 @@ export function appName(card: SendCard): string {
   return APP_NAMES[card.platform] ?? card.platform;
 }
 
+/** What the CLI calls the owner's own chat. */
+const OWN_CHAT = "self";
+
+/** Heads the card: the person, or "You" for his own chat. */
+export function chatTitle(card: SendCard): string {
+  return card.chatName === OWN_CHAT ? "You" : chatName(card);
+}
+
+/** Inside a sentence: "to Jordan", "to you". */
 export function chatName(card: SendCard): string {
-  return card.chatName ?? card.chatId;
+  return card.chatName === OWN_CHAT ? "you" : (card.chatName ?? card.chatId);
 }
 
 export function plural(count: number, unit: string): string {
@@ -26,6 +35,15 @@ export function ageText(then: number, now: number): string {
   if (age < HOUR) return `${plural(Math.floor(age / MINUTE), "minute")} ago`;
   if (age < DAY) return `${plural(Math.floor(age / HOUR), "hour")} ago`;
   return `${plural(Math.floor(age / DAY), "day")} ago`;
+}
+
+/** "now", "5 min", "4 h", "2 d": beside other words on a phone. */
+export function shortAge(then: number, now: number): string {
+  const age = Math.max(0, now - then);
+  if (age < MINUTE) return "now";
+  if (age < HOUR) return `${Math.floor(age / MINUTE)} min`;
+  if (age < DAY) return `${Math.floor(age / HOUR)} h`;
+  return `${Math.floor(age / DAY)} d`;
 }
 
 /** "12:28" today, "25 Dec 12:28" any other day. */

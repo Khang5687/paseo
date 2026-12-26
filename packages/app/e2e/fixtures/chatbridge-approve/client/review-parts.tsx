@@ -14,6 +14,7 @@ export function Buttons({
   busy,
   blocked = false,
   quiet,
+  extra = null,
   main,
 }: {
   styles: CardStyles;
@@ -21,21 +22,14 @@ export function Buttons({
   /** Nothing to send. */
   blocked?: boolean;
   quiet: Choice | null;
+  /** A second quiet one. */
+  extra?: Choice | null;
   main: Choice;
 }) {
   return (
     <View style={styles.buttons}>
-      {quiet ? (
-        <Pressable
-          accessibilityRole="button"
-          disabled={busy}
-          onPress={quiet.onPress}
-          style={styles.quiet}
-          testID="send-card-quiet"
-        >
-          <Text style={styles.quietText}>{quiet.label}</Text>
-        </Pressable>
-      ) : null}
+      {quiet ? <QuietButton choice={quiet} busy={busy} styles={styles} testID="send-card-quiet" /> : null}
+      {extra ? <QuietButton choice={extra} busy={busy} styles={styles} testID="send-card-extra" /> : null}
       <Pressable
         accessibilityRole="button"
         disabled={busy || blocked}
@@ -46,6 +40,16 @@ export function Buttons({
         <Text style={styles.mainText}>{main.label}</Text>
       </Pressable>
     </View>
+  );
+}
+
+function QuietButton({ choice, busy, styles, testID }: { choice: Choice; busy: boolean; styles: CardStyles; testID: string }) {
+  return (
+    <Pressable accessibilityRole="button" disabled={busy} onPress={choice.onPress} style={styles.quiet} testID={testID}>
+      <Text numberOfLines={1} style={styles.quietText}>
+        {choice.label}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -71,62 +75,98 @@ export function Link({
   styles: CardStyles;
 }) {
   return (
-    <Pressable accessibilityRole="button" hitSlop={6} onPress={onPress} style={styles.link} testID={`send-card-${label}`}>
+    <Pressable accessibilityRole="button" onPress={onPress} style={styles.link} testID={`send-card-${label}`}>
       <Icon name={icon} size={15} color={styles.muted.color} />
       <Text style={styles.linkText}>{label}</Text>
     </Pressable>
   );
 }
 
+/** Stays above the bubbles, so no scroll hides it. A very long one scrolls in itself. */
 export function Problem({ text, styles }: { text: string | null; styles: CardStyles }) {
   if (!text) return null;
   return (
-    <View style={styles.problem} testID="send-card-problem">
+    <ScrollView nestedScrollEnabled style={styles.problem} contentContainerStyle={styles.problemContent} testID="send-card-problem">
       <Icon name="TriangleAlert" size={18} color={styles.danger.color} />
       <Text selectable style={styles.problemText}>
         {text}
       </Text>
+    </ScrollView>
+  );
+}
+
+const FADE_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+
+/** The bubbles dissolve into the card at an edge that hides some of them. Plugins get no gradient, so thin strips. */
+function EdgeFade({ edge, styles }: { edge: "top" | "bottom"; styles: CardStyles }) {
+  return (
+    <View pointerEvents="none" style={[styles.fade, edge === "top" ? styles.fadeTop : styles.fadeBottom]} testID={`send-card-fade-${edge}`}>
+      {FADE_STEPS.map((step) => (
+        <View key={step} style={[styles.fadeStrip, { opacity: 1 - (step + 0.5) / FADE_STEPS.length }]} />
+      ))}
     </View>
   );
 }
 
-/** Less than this hidden is only the space under the last line. */
-const HIDDEN_ENOUGH = 24;
+/** A bubble with less than this in view counts as out of sight. */
+const GLIMPSE = 16;
 
-/** Several bubbles, in the room there is. Says so when some are out of sight, or he would send what he never saw. */
-export function BubbleList({ children, styles }: { children: ReactNode; styles: CardStyles }) {
+/**
+ * The bubbles, in the room there is. Both edges fade while something is behind them, and it says how many whole
+ * messages are still below, or he would send what he never saw.
+ */
+export function BubbleList({ items, styles }: { items: readonly { key: number; node: ReactNode }[]; styles: CardStyles }) {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
   const [room, setRoom] = useState(0);
   const [length, setLength] = useState(0);
   const [at, setAt] = useState(0);
-  const more = room > 0 && length - room - at > HIDDEN_ENOUGH;
+  const [tops, setTops] = useState<Readonly<Record<number, number>>>({});
+  const bottom = at + room;
+  const below = room > 0 ? items.filter(({ key }) => (tops[key] ?? 0) > bottom - GLIMPSE).length : 0;
   return (
-    <>
+    <View style={styles.body}>
       <ScrollView
         ref={list}
         nestedScrollEnabled
         onContentSizeChange={(_width, height) => setLength(height)}
         onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
         onScroll={(event) => setAt(event.nativeEvent.contentOffset.y)}
-        scrollEventThrottle={64}
-        style={styles.body}
-        contentContainerStyle={[styles.bodyContent, styles.several]}
+        scrollEventThrottle={32}
+        style={styles.list}
+        contentContainerStyle={styles.listContent}
         testID="send-card-body"
       >
-        {children}
+        {items.map(({ key, node }) => (
+          <View
+            key={key}
+            onLayout={(event) => {
+              const { y } = event.nativeEvent.layout;
+              setTops((known) => (known[key] === y ? known : { ...known, [key]: y }));
+            }}
+          >
+            {node}
+          </View>
+        ))}
       </ScrollView>
-      {more ? (
-        <Pressable
-          accessibilityRole="button"
-          onPress={() => list.current?.scrollTo({ y: at + room * 0.8, animated: true })}
-          style={styles.more}
-          testID="send-card-more"
-        >
-          <Icon name="ChevronDown" size={15} color={styles.muted.color} />
-          <Text style={styles.linkText}>More below</Text>
-        </Pressable>
+      {at > 1 ? <EdgeFade edge="top" styles={styles} /> : null}
+      {room > 0 && length - bottom > 1 ? <EdgeFade edge="bottom" styles={styles} /> : null}
+      {below > 0 ? (
+        <View pointerEvents="box-none" style={styles.moreRow}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`${below} more below`}
+            onPress={() => list.current?.scrollTo({ y: at + room * 0.8, animated: true })}
+            style={styles.moreTouch}
+            testID="send-card-more"
+          >
+            <View style={styles.more}>
+              <Text style={styles.moreText}>{`${below} more`}</Text>
+              <Icon name="ChevronDown" size={14} color={styles.note.color} />
+            </View>
+          </Pressable>
+        </View>
       ) : null}
-    </>
+    </View>
   );
 }
 
@@ -138,7 +178,7 @@ export interface Mark {
 
 function MarkLine({ mark, styles }: { mark: Mark; styles: CardStyles }) {
   return (
-    <View style={styles.link} testID="send-card-mark">
+    <View style={styles.mark} testID="send-card-mark">
       {mark.tone === "good" ? <Icon name="Check" size={15} color={styles.success.color} /> : null}
       {mark.tone === "bad" ? <Icon name="TriangleAlert" size={15} color={styles.danger.color} /> : null}
       {mark.tone === "busy" ? <ActivityIndicator size="small" color={styles.muted.color} /> : null}
@@ -147,49 +187,104 @@ function MarkLine({ mark, styles }: { mark: Mark; styles: CardStyles }) {
   );
 }
 
-/** One bubble with what belongs to it: its files, how far it got, and what he can do with it. */
-export function Bubble({
-  text,
-  mark = null,
-  children,
-  links,
-  styles,
-}: {
-  text: string;
-  mark?: Mark | null;
-  /** The files. */
-  children?: ReactNode;
-  links?: ReactNode;
-  styles: CardStyles;
-}) {
+/** What a tap on a bubble does. Null where he cannot change it any more. */
+export interface BubbleEdit {
+  /** For a screen reader, before the words: "Edit message 1". */
+  label: string;
+  onPress: () => void;
+}
+
+function Pencil({ styles }: { styles: CardStyles }) {
   return (
-    <View style={styles.message} testID="send-card-message">
-      {text === "" ? null : (
-        <View style={mark?.tone === "good" ? [styles.bubble, styles.past] : styles.bubble}>
-          <Text selectable style={styles.bubbleText}>
-            {text}
-          </Text>
-        </View>
-      )}
-      {children}
-      {mark || links ? (
-        <View style={styles.links}>
-          {mark ? <MarkLine mark={mark} styles={styles} /> : null}
-          {links}
-        </View>
-      ) : null}
+    <View style={styles.pencil}>
+      <Icon name="Pencil" size={14} color={styles.muted.color} />
     </View>
   );
 }
 
-/** What is left of a bubble he took off, so a slip of the thumb costs nothing. */
-export function RemovedBubble({ text, onPutBack, styles }: { text: string; onPutBack: () => void; styles: CardStyles }) {
-  return (
-    <View style={styles.removed} testID="send-card-removed">
-      <Text numberOfLines={1} style={styles.removedText}>
-        {`Removed: ${text}`}
+/** One bubble with what belongs to it: its files, and how far it got. A tap on the words changes them. */
+export function Bubble({
+  text,
+  edit,
+  mark = null,
+  note = null,
+  children,
+  styles,
+}: {
+  text: string;
+  edit: BubbleEdit | null;
+  mark?: Mark | null;
+  /** One line about his own change. */
+  note?: ReactNode;
+  /** The files. */
+  children?: ReactNode;
+  styles: CardStyles;
+}) {
+  const bubble = (
+    <View style={mark?.tone === "good" ? [styles.bubble, styles.past] : styles.bubble}>
+      <Text selectable={edit === null} style={styles.bubbleText}>
+        {text}
       </Text>
-      <Link icon="Undo2" label="Put back" onPress={onPutBack} styles={styles} />
+    </View>
+  );
+  return (
+    <View style={styles.message} testID="send-card-message">
+      {text === "" ? null : edit ? (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${edit.label}: ${text}`}
+          onPress={edit.onPress}
+          style={styles.bubbleRow}
+          testID="send-card-edit"
+        >
+          {bubble}
+          <Pencil styles={styles} />
+        </Pressable>
+      ) : (
+        <View style={styles.bubbleRow}>{bubble}</View>
+      )}
+      {children ? (
+        <View style={styles.filesRow}>
+          {children}
+          {text === "" && edit ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={edit.label}
+              onPress={edit.onPress}
+              style={styles.iconButton}
+              testID="send-card-edit"
+            >
+              <Pencil styles={styles} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+      {mark ? <MarkLine mark={mark} styles={styles} /> : null}
+      {note}
+    </View>
+  );
+}
+
+/** A small line about his own change, with the way back. */
+export function ChangeLine({
+  text,
+  undo,
+  onUndo,
+  styles,
+  testID,
+}: {
+  text: string;
+  undo: string;
+  onUndo: () => void;
+  styles: CardStyles;
+  testID: string;
+}) {
+  return (
+    <View style={styles.changed} testID={testID}>
+      <Text numberOfLines={1} style={styles.changedText}>
+        {text}
+      </Text>
+      <Link icon="Undo2" label={undo} onPress={onUndo} styles={styles} />
     </View>
   );
 }
