@@ -138,6 +138,26 @@ const atEnd = (row) => Boolean(row.out) && row.out.offset >= row.out.range - 8;
 const stays = (row, first) =>
   Boolean(row.run && first.run) && Math.abs(row.run[0] - first.run[0]) <= 2;
 
+const type = (words) => shell(`input text ${words}`);
+async function hold() {
+  const n = await at("code-run-output");
+  const y = n.y2 - 150;
+  shell(`input swipe ${n.x1 + 120} ${y} ${n.x1 + 120} ${y} 900`);
+  await sleep(1500);
+}
+async function closeSheet() {
+  shell("input keyevent 4");
+  await sleep(1500);
+}
+/** The sheet's own Run button: the chat behind has none with this ID. */
+const isOpen = async () =>
+  (await ask("boxes", { pattern: "-run-.*C51$" })).some((b) => b.box?.[3] > 0);
+async function open() {
+  if (await isOpen()) return;
+  console.log("  the sheet was closed: open it again");
+  await tap("waiting-commands-pill");
+  await sleep(1500);
+}
 async function sheet(s) {
   await tap("waiting-commands-pill");
   await sleep(1500);
@@ -145,10 +165,7 @@ async function sheet(s) {
   await tap(/-run-.*C51$/);
   await sleep(800);
   await tap("code-run-confirm");
-  await sleep(3500);
-  picture(s("01-running"));
-  await where(s("01-running"));
-  await sleep(6000);
+  await sleep(9500);
   picture(s("02-prompt"));
   const first = await where(s("02-prompt"));
   check(s("a run opens at its newest line"), atEnd(first));
@@ -157,67 +174,91 @@ async function sheet(s) {
   check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
   check(s("the sheet stays while he drags down"), stays(back.held, first));
   await flick(s("04-flick-to-top"), 120);
+  check(s("a flick down leaves the sheet open"), await isOpen());
+  await open();
   const top = await flick(s("04-flick-to-top-again"), 120);
   check(s("flicks reach the first line"), top.out.offset <= 2);
+  await open();
   const over = await drag(s("05-down-at-top"), 110);
   check(s("the sheet stays at the first line"), stays(over.held, first));
+  await open();
   const up = await drag(s("06-up"), -110);
   check(s("a drag up scrolls"), up.held.out.offset > 60);
   check(s("the sheet stays while he drags up"), stays(up.held, first));
   await flick(s("07-flick-to-end"), -120);
+  await open();
   const end = await flick(s("07-flick-to-end-again"), -120);
   check(s("flicks reach the last line"), atEnd(end));
   const past = await drag(s("08-up-at-end"), -110);
   check(s("the sheet stays at the last line"), stays(past.held, first));
+  await open();
 
   await tap("code-run-answer");
   await sleep(2000);
   const typing = await where(s("09-keyboard"));
   picture(s("09-keyboard"));
   console.log("keyboard up", keyboardUp());
-  shell("dumpsys window > /sdcard/window.txt");
-  console.log(shell("grep -iE 'type=ime' /sdcard/window.txt | head -4 || true"));
+  const glass = dp(Number(shell("dumpsys window").match(/type=ime frame=\[0,(\d+)\]/)?.[1] ?? 2376));
+  console.log("keyboard from", glass);
   check(
     s("answer and Send are whole with the keyboard"),
-    Boolean(typing.answer && typing.send) && typing.send[1] - typing.send[0] >= 28,
+    Boolean(typing.answer && typing.send) &&
+      typing.send[1] - typing.send[0] >= 28 &&
+      typing.send[1] <= glass,
   );
-  check(s("the last line is there with the keyboard"), atEnd(typing) && Boolean(typing.output));
-  shell("input text again");
+  check(
+    s("the last lines are there with the keyboard"),
+    atEnd(typing) && Boolean(typing.output) && typing.output[1] - typing.output[0] >= 60,
+  );
+  type("again");
   await tap("code-run-answer-send");
   await sleep(4500);
   const more = await where(s("10-more-output"));
   picture(s("10-more-output"));
   check(s("new output is followed"), atEnd(more) && more.out.range > typing.out.range);
   await hideKeyboard();
-  await where(s("11-keyboard-gone"));
+  const quiet = await where(s("11-keyboard-gone"));
   picture(s("11-keyboard-gone"));
+  check(s("the sheet is open after the keyboard"), await isOpen());
+  check(s("still at the newest line without the keyboard"), atEnd(quiet));
+  await open();
 
-  const older = await flick(s("12-read-older"), 100);
-  await tap("code-run-answer");
-  shell("input text more");
-  await tap("code-run-answer-send");
+  // He holds the one-time code to copy it, then presses Enter: new lines come under a text in use.
+  await hold();
+  picture(s("12-held-text"));
+  const holding = await where(s("12-held-text"));
+  await tap("code-run-key-enter");
+  await sleep(4500);
+  const entered = await where(s("12-enter"));
+  picture(s("12-enter"));
+  check(
+    s("after holding the text, new output is followed"),
+    atEnd(entered) && entered.out.range > holding.out.range,
+  );
+  check(s("after holding the text, the sheet stays"), stays(entered, holding));
+
+  await open();
+  const older = await flick(s("13-read-older"), 100);
+  await open();
+  await tap("code-run-key-enter");
   await sleep(4000);
   const kept = await where(s("13-more-while-older"));
   check(
     s("scrolled up, it stays there"),
     Math.abs(kept.out.offset - older.out.offset) <= 2 && kept.out.range > older.out.range,
   );
-  await hideKeyboard();
-
-  const panel = await at("waiting-commands-panel");
-  shell(`input swipe 540 ${panel.y1 + 60} 540 ${panel.y1 + 1400} 200`);
+  picture(s("13-more-while-older"));
+  await open();
+  const panel = await at(/-run-.*C51$/);
+  // From the words above the Run button, down past the middle of the glass.
+  shell(`input swipe 700 ${panel.y1 - 60} 700 ${panel.y1 + 1100} 200`);
   await sleep(2000);
-  const gone = nodes().every((n) => n.id !== "waiting-commands-panel");
-  check(s("a drag on the rest closes the sheet"), gone);
-  if (!gone) shell("input keyevent 4");
-  await sleep(1500);
-  await tap("waiting-commands-pill");
-  await sleep(1500);
+  check(s("a drag on the rest closes the sheet"), !(await isOpen()));
+  await open();
   const again = await where(s("15-reopened"));
   picture(s("15-reopened"));
   check(s("opened again, it is at the newest line"), atEnd(again));
-  shell("input keyevent 4");
-  await sleep(1500);
+  await closeSheet();
 }
 async function place(s, name) {
   picture(s(name));
@@ -243,7 +284,7 @@ for (const variant of variants) {
       try {
         await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
         await ask("skin", { skin: "dark" });
-        await ask("go", { serverId, workspaceId: chats[`Manager ${size}`] });
+        await ask("go", { serverId, workspaceId: chats[`Manager ${variant} ${size}`] });
         await sleep(4000);
         await sheet(s);
         await place(s, "16-chat");

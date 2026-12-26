@@ -22,8 +22,8 @@ adb shell wm dismiss-keyguard
 env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
-node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" || exit 1
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
+node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" $names || exit 1
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 timeout 3600 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
