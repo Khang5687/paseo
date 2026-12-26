@@ -166,8 +166,14 @@ jobs:
             wait "$chromium"
             wait "$installed"
           fi
+          # The grammars its C++ test compiles come with an install, not with the cached modules. That
+          # variable only leaves out the iOS math library.
+          if [[ -n "$FULL" ]]; then
+            PASEO_FDROID_BUILD=1 node packages/react-native-enriched-markdown/postinstall.mjs
+          fi
         env:
           JOB: ${{ matrix.job }}
+          FULL: ${{ inputs.full && '1' || '' }}
 
       - name: Save Metro cache
         if: startsWith(matrix.job, 'e2e 1/')

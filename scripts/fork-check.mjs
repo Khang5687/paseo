@@ -174,7 +174,7 @@ const listedFiles = (field) =>
 const integrationTests = () =>
   (readJson(path.join(root, "packages/server/package.json")).scripts["test:integration"] ?? "")
     .split(" ")
-    .filter((word) => word.endsWith(".test.ts"))
+    .filter((word) => word.endsWith(".test.ts") && !/\.(real|live|local)\./.test(word))
     .map((file) => `packages/server/${file}`);
 
 const unitFiles = () => {
@@ -242,6 +242,9 @@ async function runTests(prefix, testFiles) {
       continue;
     }
     if (testRun.project === "browser") await installBrowser();
+    // As its `npm test` does. Else two test files that load Electron unpack it over each other.
+    if (testRun.cwd === "packages/desktop")
+      await run("install-electron", "npx", ["install-electron"]);
     const name = `vitest-${prefix}${index}-${path.basename(path.resolve(root, testRun.cwd))}${testRun.project ? `-${testRun.project}` : ""}`;
     const vitest = async (attempt, files) => {
       const jsonPath = path.join(logDir, `${attempt}.json`);
@@ -386,11 +389,14 @@ const verdicts = featureVerdicts(features, results);
 const failing = verdicts.filter((v) => v.status === "fail");
 const notRun = verdicts.filter((v) => v.status === "not-run");
 const staticFailures = staticResults.filter((r) => !r.ok);
+// A feature names the files it lists. With `--all` a red file that nobody lists counts too.
+const redFiles = args.all ? [...results].filter(([, passed]) => !passed).map(([file]) => file) : [];
 const ok =
   listErrors.length === 0 &&
   staticFailures.length === 0 &&
   failing.length === 0 &&
-  jobProblems.length === 0;
+  jobProblems.length === 0 &&
+  redFiles.length === 0;
 const passing = verdicts.filter((v) => v.status === "pass").length;
 const head = spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8" });
 let scope = args.all ? " (every unit test; e2e not run)" : " (unit only; e2e not run)";
@@ -415,6 +421,7 @@ for (const problem of jobProblems) lines.push(`- ${problem}`);
 for (const verdict of failing) {
   lines.push(`- FAIL #${verdict.pr} ${verdict.title}: ${verdict.failed.join(", ")}`);
 }
+for (const file of redFiles) lines.push(`- FAIL ${file}`);
 if (notRun.length > 0 && job === null) {
   lines.push(`- Not run: ${notRun.map((v) => `#${v.pr}`).join(" ")}`);
 }
