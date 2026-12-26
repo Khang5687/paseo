@@ -27,6 +27,7 @@ import { findThinkingOptionReplacement } from "@/provider-selection/resolve-agen
 import { useDraftStore, type DraftInput } from "@/stores/draft-store";
 import { useShallow } from "zustand/shallow";
 import type { ComposerTextSource } from "@/composer/text-source";
+import { drawNow } from "@/composer/draft/draw-now";
 import { joinDrafts } from "@/composer/draft/join-drafts";
 import { isWeb } from "@/constants/platform";
 
@@ -218,7 +219,9 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
 
   const showRemoteText = useCallback(
     (nextText: string) => {
-      publishTextReplacement("remote", nextText);
+      // The store holds this text already. A letter typed into the old box from here on would be in
+      // the store but gone from the box.
+      drawNow(() => publishTextReplacement("remote", nextText));
     },
     [publishTextReplacement],
   );
