@@ -52,6 +52,7 @@ import {
   mergeToBase,
   pullCurrentBranch,
   requireNoOpenGitOperation,
+  requireStashKeepsIgnoredFiles,
   pushCurrentBranch,
   listCheckoutCommits,
 } from "../../../utils/checkout-git.js";
@@ -797,6 +798,9 @@ export class CheckoutSession {
     const { cwd, stashIndex, requestId } = msg;
     try {
       await this.ensureCheckoutGitRepository(cwd);
+      await requireStashKeepsIgnoredFiles(cwd, `stash@{${stashIndex}}`, {
+        runGitCommand: this.runGitWithCeiling,
+      });
       await this.runGitWithCeiling(["stash", "pop", `stash@{${stashIndex}}`], {
         cwd,
         timeout: 120_000,
