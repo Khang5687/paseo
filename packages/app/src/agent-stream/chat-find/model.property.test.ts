@@ -106,6 +106,7 @@ class Chat {
     for (const message of messages) this.append(message, message.loaded);
     this.model = new ChatFindModel({
       anyAccent: () => options.anyAccent,
+      leaveForMatch() {},
       search: (terms, cursor = 0) => {
         if (!terms.text) {
           // Opening find warms up a host that is made for it, and does not mind a failure.

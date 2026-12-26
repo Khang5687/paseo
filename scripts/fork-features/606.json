@@ -1,0 +1,5 @@
+{
+  "pr": 606,
+  "title": "perf(server): the daemon's thread no longer waits for the disk every second",
+  "tests": ["packages/server/src/server/database/daemon-database.test.ts"]
+}

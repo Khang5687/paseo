@@ -36,6 +36,7 @@ const word = string({
   unit: constantFrom("a", "M", "-", "/", "4", "ộ"),
   minLength: 1,
   maxLength: 160,
+  size: "max",
 });
 
 const toggles = {

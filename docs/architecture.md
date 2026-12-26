@@ -148,7 +148,9 @@ cached rows satisfy the same consumer-readiness projection as network rows. Host
 host connection do not create directory demand or install replicas. The directory owner retains
 declared surface demand and re-establishes network reconciliation after reconnect; React does not
 track connection generations. Late cache reads cannot replace state already advanced by live or
-authoritative network data. Owners explicitly persist accepted commits; directory rows and their
+authoritative network data. Once the host's list is in, cached rows it lacks are ignored and deleted:
+the host's cursor is already past their removal, so no later sync would name them. The cursor itself is
+stored only after that read, so an app closed in between hears of the removal again. Owners explicitly persist accepted commits; directory rows and their
 checkpoint share one storage transaction. See
 [data-model.md](data-model.md#replica-row-store)
 for the storage shape and [timeline-sync.md](timeline-sync.md#client-replica-lifetime) for timeline

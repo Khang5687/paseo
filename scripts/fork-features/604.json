@@ -1,0 +1,5 @@
+{
+  "pr": 604,
+  "title": "test(server): the worktree setup check no longer races a cleanup",
+  "tests": ["packages/server/scripts/supervisor.private-env.posix.test.ts"]
+}

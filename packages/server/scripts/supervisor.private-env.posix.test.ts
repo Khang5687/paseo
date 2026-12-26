@@ -241,13 +241,15 @@ test("a terminal, its worker and a Run card's command", async () => {
 test("a workspace script and a worktree setup command", async () => {
   expect((await client.startWorkspaceScript(workspaceId, "probe")).error).toBeNull();
   await expectClean("workspace-script");
-  await client
-    .createAgent({
-      provider: "scheduled",
-      cwd: work,
-      worktree: { mode: "branch-off", newBranch: "probe", base: "main" },
-    })
-    .catch(() => undefined);
+  // Without an agent: the probe is no real one, and a daemon that cannot start the agent takes the
+  // worktree away again, setup and all.
+  const worktree = await client.createPaseoWorktree({
+    cwd: work,
+    worktreeSlug: "probe",
+    action: "branch-off",
+    refName: "main",
+  });
+  expect(worktree.error).toBeNull();
   await expectClean("worktree-setup");
 }, 60_000);
 

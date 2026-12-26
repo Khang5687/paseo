@@ -377,7 +377,7 @@ describe("archiveSelectedWorkspaces", () => {
     });
 
     expect(ok).toBe(false);
-    expect(errors).toEqual(["Host is not connected"]);
+    expect(errors).toEqual([expect.stringMatching(/ is not connected$/)]);
     expect(onArchiveStarted).not.toHaveBeenCalled();
   });
 

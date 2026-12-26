@@ -52,6 +52,7 @@ vi.mock("@/utils/navigate-to-agent", () => ({ navigateToAgent: () => "" }));
 
 const CHAT = { serverId: "host", agentId: "agent" };
 const alwaysLoaded = () => true;
+const noop = () => {};
 const byLabel = (label: string) =>
   document.querySelector<HTMLElement>(`[aria-label="${label}"]:not([role="status"])`);
 
@@ -166,6 +167,7 @@ class Phone {
           viewportRef={this.viewport}
           revealLoadedMessage={alwaysLoaded}
           visibleMessageIds={new Set(items.map((item) => item.id))}
+          onLeaveForMatch={noop}
           bottomInset={16}
         >
           {items.map((item) => (
