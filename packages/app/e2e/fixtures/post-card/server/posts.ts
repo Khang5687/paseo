@@ -1,0 +1,488 @@
+import { randomUUID } from "node:crypto";
+import { hashFile, hashParts } from "../copied/digest";
+import {
+  DONE_LINE_MS,
+  OLD_AFTER_MS,
+  agentPosts,
+  type DecideInput,
+  type PostCard,
+  type Refusal,
+} from "../shared/post";
+import { isSamePost } from "../shared/words";
+import { noticeFor } from "./notices";
+import { isPageOf } from "./pages";
+import type { FileSource, PostFile, PostRecord, PostStore } from "./store";
+
+export interface NewPost {
+  site: string;
+  to: string | null;
+  where: string | null;
+  page: string;
+  title: string | null;
+  theirWords: string | null;
+  liveText: string | null;
+  text: string;
+  files: FileSource[];
+  agentId: string | null;
+  notBefore: number | null;
+}
+
+export interface NewVersion {
+  id: string;
+  agentId: string | null;
+  text: string;
+  /** What is null stays as it was. */
+  title: string | null;
+  files: FileSource[] | null;
+  notBefore: number | null;
+}
+
+export interface PostsOptions {
+  /** How long an approved post waits for its agent. */
+  readyMs: number;
+  /** An agent that has the text and says nothing for this long: it may be out. */
+  postingMs: number;
+  /** A planned post this much too late (the machine slept) asks again. */
+  lateMs: number;
+  /** A finished post stays readable for `agent-home post show` this long. */
+  keepMs: number;
+  now(): number;
+}
+
+const MAX_WAITING = 100;
+/** Its text may still change. Once it is taken or copied, words that are no longer on the card may be on the page. */
+const REPLACEABLE = new Set<PostRecord["state"]>(["waiting", "changing", "planned", "ready", "failed"]);
+const OVER = new Set<PostRecord["state"]>(["posted", "declined", "withdrawn"]);
+
+/** Everything a yes covers. */
+function contentDigest(r: Omit<NewPost, "files"> & { files: readonly PostFile[] }): string {
+  return hashParts([
+    ...[r.site, r.page, r.to, r.where, r.title, r.theirWords, r.liveText].map((part) => (part === null ? "-" : `=${part}`)),
+    r.text,
+    String(r.notBefore),
+    ...r.files.flatMap((f) => [f.kind, f.name, f.sha256]),
+  ]);
+}
+
+/** What was on the screen: also which version, how far it got, and how often it was tried. */
+function screenDigest(r: PostRecord): string {
+  return hashParts([contentDigest(r), String(r.version), r.state, String(r.attempts), r.error ?? ""]);
+}
+
+/** Raised at an agent, with a sentence it can act on. */
+export class PostError extends Error {}
+
+/**
+ * Every post that waits for the owner, from the ask to its end. Only `decide` says yes, and the plugin exposes it
+ * to the Paseo UI alone; the loopback server never calls it.
+ */
+export class Posts {
+  private readonly records = new Map<string, PostRecord>();
+  /** The content he said yes to, by post. In memory only: a restart leaves no yes behind. */
+  private readonly approved = new Map<string, string>();
+  private readonly listeners = new Set<() => void>();
+  private timer: NodeJS.Timeout | undefined;
+  private disposed = false;
+
+  constructor(
+    private readonly store: PostStore,
+    private readonly options: PostsOptions,
+  ) {
+    for (const record of store.load()) this.records.set(record.id, record);
+    for (const record of this.records.values()) {
+      if (record.state === "planned" || record.state === "ready") {
+        this.hold(record, "Paseo restarted before it went out, so nothing was posted");
+      }
+    }
+    this.tick();
+  }
+
+  /** Puts a card up, or answers with the one that already asks the same. Never waits for the tap. */
+  ask(post: NewPost): PostRecord {
+    this.tick();
+    if (this.count("waiting") >= MAX_WAITING) throw new PostError(`${MAX_WAITING} posts already wait for a tap`);
+    const id = randomUUID().slice(0, 8);
+    if (this.records.has(id)) return this.ask(post);
+    try {
+      const now = this.options.now();
+      const record: PostRecord = {
+        ...post,
+        ...{ v: 1, id, version: 1, files: this.store.stage(id, 1, post.files) },
+        ...{ against: null, wish: null, agentText: null },
+        ...{ askedAt: now, state: "waiting", stateAt: now, attempts: 0 },
+        ...{ error: null, link: null, onPage: null, closed: false, notice: null, notices: 0 },
+      };
+      const digest = contentDigest(record);
+      const same = [...this.records.values()].find(
+        (r) => !OVER.has(r.state) && r.agentId === post.agentId && contentDigest(r) === digest,
+      );
+      if (same) {
+        this.store.remove(id);
+        return same;
+      }
+      this.store.save(record); // the agent hears "waits" only when it does, also after a restart
+      this.records.set(id, record);
+      this.changed();
+      return record;
+    } catch (err) {
+      this.store.remove(id);
+      throw err;
+    }
+  }
+
+  /** Another text on the same card. A yes to the old one covers nothing any more. */
+  revise(next: NewVersion): PostRecord {
+    this.tick();
+    const record = this.own(next.id, next.agentId);
+    if (!REPLACEABLE.has(record.state)) {
+      throw new PostError(`post ${record.id} is "${record.state}", so its text cannot change any more. ${this.advice(record)}`);
+    }
+    const version = record.version + 1;
+    const files = next.files ? this.store.stage(record.id, version, next.files) : record.files;
+    const changed: PostRecord = {
+      ...record,
+      version,
+      files,
+      text: next.text,
+      title: next.title ?? record.title,
+      notBefore: next.notBefore ?? record.notBefore,
+      agentText: null,
+      // Marked against what he read last: the text he asked to change, or the first one he has not answered yet.
+      against: record.state === "changing" ? record.text : (record.against ?? record.text),
+      askedAt: this.options.now(),
+      state: "waiting",
+      stateAt: this.options.now(),
+      error: null,
+      notice: null,
+    };
+    if (contentDigest(changed) === contentDigest(record) && record.state === "waiting") {
+      this.store.dropVersion(record.id, version);
+      return record;
+    }
+    this.store.save(changed);
+    this.approved.delete(record.id);
+    Object.assign(record, changed);
+    this.changed();
+    return record;
+  }
+
+  /** The owner's tap. */
+  decide(input: DecideInput): Refusal | null {
+    this.tick();
+    const record = this.records.get(input.id);
+    if (!record || record.closed) return "gone";
+    const { state } = record;
+    switch (input.action) {
+      case "decline":
+        if (state !== "waiting" && state !== "changing" && state !== "failed") return "gone";
+        return this.move(record, "declined", null, true);
+      case "cancel":
+        // Once the agent has the text, "taken back" would be a lie.
+        if (state !== "planned" && state !== "ready") return "gone";
+        this.approved.delete(record.id);
+        return this.move(record, "waiting", null, state === "ready");
+      case "not-yet":
+        if (state !== "copied") return "gone";
+        return this.move(record, "waiting", null, false);
+      case "posted":
+        if (state !== "copied" && state !== "unclear") return "gone";
+        return this.move(record, "posted", null, true);
+      case "take-back":
+        if (state !== "changing") return "gone";
+        record.wish = null;
+        return this.move(record, "waiting", null, true);
+      case "close":
+        if (state !== "posted") return "gone";
+        record.closed = true;
+        this.saveOrLog(record);
+        this.changed();
+        return null;
+      default:
+        return this.answerText(record, input);
+    }
+  }
+
+  /** The answers that are about the words on the screen. */
+  private answerText(record: PostRecord, input: DecideInput): Refusal | null {
+    const { state } = record;
+    if (state !== "waiting" && state !== "failed" && state !== "unclear") return "gone";
+    if (input.seen !== screenDigest(record)) return "changed";
+    if (input.action === "change") {
+      if (state === "unclear") return "gone";
+      const wish = input.wish?.trim();
+      if (!wish) return "empty";
+      this.useHisText(record, input.text);
+      record.wish = wish;
+      return this.move(record, "changing", null, true);
+    }
+    if ((input.action === "post") !== agentPosts(record.site)) return "gone";
+    // What may be out goes out a second time only as it was.
+    if (state === "unclear" && input.confirm !== "again") return "confirm-again";
+    if (state === "unclear" && input.text !== undefined && input.text !== record.text) return "changed";
+    if ((input.text ?? record.text).trim() === "" && record.files.length === 0) return "empty";
+    if (input.action === "copied") {
+      // His own hands: what he has in the clipboard is what he saw, so there is nothing to stop.
+      this.useHisText(record, input.text);
+      return this.move(record, "copied", null, false);
+    }
+    if (this.options.now() - record.askedAt > OLD_AFTER_MS && !input.confirm) return "confirm-old";
+    if (!this.filesUntouched(record)) {
+      this.move(record, "withdrawn", "its files on this machine changed after the card came up", true);
+      return "files";
+    }
+    this.useHisText(record, input.text);
+    const planned = record.notBefore !== null && record.notBefore > this.options.now();
+    this.approved.set(record.id, contentDigest(record));
+    this.move(record, planned ? "planned" : "ready", null, !planned);
+    this.tick();
+    return null;
+  }
+
+  /**
+   * Hands the approved text to its agent. Once, only for exactly what he said yes to, and only after the fact is on
+   * disk: a crash right after can then never look like "not posted".
+   */
+  take(id: string, agentId: string | null): PostRecord {
+    this.tick();
+    const record = this.own(id, agentId);
+    if (record.state !== "ready" || this.approved.get(id) !== contentDigest(record)) {
+      throw new PostError(`post ${id} is "${record.state}": nothing to post now. ${this.advice(record)}`);
+    }
+    this.approved.delete(id);
+    if (!this.filesUntouched(record)) {
+      this.move(record, "failed", "its files on this machine changed after the card came up", false);
+      throw new PostError(`the files of post ${id} changed after he saw them. Ask again with --new-version-of ${id}`);
+    }
+    const before = { ...record };
+    const now = this.options.now();
+    Object.assign(record, { state: "posting", stateAt: now, attempts: record.attempts + 1, notice: null });
+    try {
+      this.store.save(record);
+    } catch (err) {
+      Object.assign(record, before);
+      this.approved.set(id, contentDigest(record));
+      throw err;
+    }
+    this.changed();
+    this.tick();
+    return record;
+  }
+
+  /** The agent says it is out, and shows what the page says. */
+  done(id: string, agentId: string | null, link: string, onPage: string): PostRecord {
+    this.tick();
+    const record = this.own(id, agentId);
+    if (record.state === "posted" && record.link === link) return record;
+    if (record.state !== "posting" && record.state !== "unclear") {
+      throw new PostError(`post ${id} is "${record.state}", so it was not yours to post. ${this.advice(record)}`);
+    }
+    if (!isPageOf(record.site, link)) throw new PostError(`${link} is not a page of ${record.site}`);
+    record.link = link;
+    record.onPage = isSamePost(record.text, onPage) ? null : onPage;
+    this.move(record, "posted", null, false);
+    return record;
+  }
+
+  /** The agent says it did not go out, or that it cannot tell. */
+  failed(id: string, agentId: string | null, why: string, maybeOut: boolean): PostRecord {
+    this.tick();
+    const record = this.own(id, agentId);
+    if (record.state !== "posting" && record.state !== "ready" && record.state !== "unclear") {
+      throw new PostError(`post ${id} is "${record.state}", so there is nothing to report. ${this.advice(record)}`);
+    }
+    this.approved.delete(id);
+    this.move(record, maybeOut && record.state !== "ready" ? "unclear" : "failed", why, false);
+    return record;
+  }
+
+  /** The agent takes its own ask back. Only while nothing left. */
+  withdraw(id: string, agentId: string | null): PostRecord {
+    this.tick();
+    const record = this.own(id, agentId);
+    if (!REPLACEABLE.has(record.state)) throw new PostError(`post ${id} is "${record.state}" and cannot be taken back`);
+    this.approved.delete(id);
+    this.move(record, "withdrawn", null, false);
+    return record;
+  }
+
+  find(id: string): PostRecord | undefined {
+    return this.records.get(id);
+  }
+
+  list(): PostRecord[] {
+    this.tick();
+    return [...this.records.values()];
+  }
+
+  image(id: string, version: number, index: number): string | null {
+    const record = this.records.get(id);
+    const file = record?.version === version ? record.files[index] : undefined;
+    return file?.kind === "image" ? file.path : null;
+  }
+
+  cards(): PostCard[] {
+    const now = this.options.now();
+    return [...this.records.values()].flatMap((r) => (isOnScreen(r, now) ? [toCard(r)] : []));
+  }
+
+  untold(): { record: PostRecord; notice: NonNullable<PostRecord["notice"]> }[] {
+    return [...this.records.values()].flatMap((record) => (record.notice ? [{ record, notice: record.notice }] : []));
+  }
+
+  told(record: PostRecord, noticeId: string): void {
+    if (this.disposed || record.notice?.id !== noticeId) return;
+    record.notice = null;
+    this.saveOrLog(record);
+  }
+
+  /** The agent of an approved post is archived or gone, so nobody would post it. */
+  nobodyThere(record: PostRecord): void {
+    if (this.disposed || record.state !== "ready") return;
+    this.hold(record, "the chat that asked is closed, so nobody can post it. Nothing was posted");
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  /** Lets go of every yes. */
+  dispose(): void {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    this.approved.clear();
+    this.listeners.clear();
+  }
+
+  /** Does what is due, and wakes again for the next thing. */
+  tick(): void {
+    if (this.disposed) return;
+    const now = this.options.now();
+    let next = Number.POSITIVE_INFINITY;
+    for (const record of [...this.records.values()]) {
+      const due = this.dueAt(record);
+      if (due === null) continue;
+      if (due > now) next = Math.min(next, due);
+      else {
+        this.overdue(record, now - due);
+        next = Math.min(next, this.dueAt(record) ?? next);
+      }
+    }
+    clearTimeout(this.timer);
+    if (next === Number.POSITIVE_INFINITY) return;
+    this.timer = setTimeout(() => this.tick(), Math.min(Math.max(next - now, 0), 60 * 60 * 1000));
+    this.timer.unref();
+  }
+
+  private dueAt(r: PostRecord): number | null {
+    if (r.state === "planned") return r.notBefore ?? 0;
+    if (r.state === "ready") return r.stateAt + this.options.readyMs;
+    if (r.state === "posting") return r.stateAt + this.options.postingMs;
+    return OVER.has(r.state) && (r.closed || r.onPage === null) ? r.stateAt + this.options.keepMs : null;
+  }
+
+  private overdue(record: PostRecord, late: number): void {
+    if (record.state === "planned") {
+      if (late > this.options.lateMs) this.hold(record, "its time passed while this machine slept. Nothing was posted");
+      else this.move(record, "ready", null, true);
+    } else if (record.state === "ready") {
+      this.hold(record, "the agent did not pick it up in time. Nothing was posted");
+    } else if (record.state === "posting") {
+      this.move(record, "unclear", "the agent took it and did not say how it ended", true);
+    } else {
+      this.records.delete(record.id);
+      this.store.remove(record.id);
+    }
+  }
+
+  /** Back to the owner: his yes is gone and only a new tap posts it. The agent hears that it is no "no". */
+  private hold(record: PostRecord, why: string): void {
+    this.approved.delete(record.id);
+    this.move(record, "waiting", why, true);
+  }
+
+  private move(record: PostRecord, state: PostRecord["state"], error: string | null, tell: boolean): null {
+    Object.assign(record, { state, error, stateAt: this.options.now(), notice: null });
+    if (tell && record.agentId) {
+      record.notices += 1;
+      record.notice = { id: `${record.id}-${record.notices}`, text: noticeFor(record), at: record.stateAt };
+    }
+    this.saveOrLog(record);
+    this.changed();
+    return null;
+  }
+
+  private useHisText(record: PostRecord, text: string | undefined): void {
+    if (text === undefined || text === record.text) return;
+    record.agentText ??= record.text;
+    record.text = text;
+    if (record.agentText === text) record.agentText = null;
+  }
+
+  private own(id: string, agentId: string | null): PostRecord {
+    const record = this.records.get(id);
+    if (!record) throw new PostError(`no post ${id}`);
+    if (record.agentId !== agentId) throw new PostError(`post ${id} belongs to another chat`);
+    return record;
+  }
+
+  private advice(record: PostRecord): string {
+    switch (record.state) {
+      case "waiting":
+      case "changing":
+        return "It still waits for the owner. You hear when he answers.";
+      case "planned":
+        return "He approved it for later. You hear when it is time.";
+      case "posting":
+        return `The text was handed out already. Look at the page, then say how it ended: agent-home post done ${record.id} or agent-home post failed ${record.id}.`;
+      case "unclear":
+        return "Look at the page. The owner settles it on the card.";
+      case "copied":
+        return "The owner posts it himself.";
+      case "posted":
+        return "It is out. For another change ask a new card with --live-text.";
+      default:
+        return "Do not post it unless he asks.";
+    }
+  }
+
+  /** Read back after a crash, the older state on disk is never a yes, and "posting" was saved before the text left. */
+  private saveOrLog(record: PostRecord): void {
+    try {
+      this.store.save(record);
+    } catch (err) {
+      console.error(`post card: could not save post ${record.id}`, err);
+    }
+  }
+
+  private filesUntouched(record: PostRecord): boolean {
+    try {
+      return record.files.every((f) => hashFile(f.path) === f.sha256);
+    } catch {
+      return false; // gone or unreadable
+    }
+  }
+
+  private count(state: PostRecord["state"]): number {
+    return [...this.records.values()].filter((r) => r.state === state).length;
+  }
+
+  private changed(): void {
+    for (const listener of this.listeners) listener();
+  }
+}
+
+function isOnScreen(r: PostRecord, now: number): boolean {
+  if (r.closed || r.state === "declined" || r.state === "withdrawn") return false;
+  return r.state !== "posted" || r.onPage !== null || now - r.stateAt < DONE_LINE_MS;
+}
+
+function toCard(r: PostRecord): PostCard {
+  const { v, agentText, attempts, closed, notice, notices, files, state, ...shown } = r;
+  return {
+    ...shown,
+    state: state as PostCard["state"], // isOnScreen lets only card states through
+    files: files.map(({ sha256, ...file }) => file),
+    digest: screenDigest(r),
+  };
+}

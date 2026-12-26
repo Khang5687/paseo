@@ -1,0 +1,144 @@
+import { DONE_LINE_MS, agentPosts, siteName, type PostCard } from "../shared/post";
+
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+const plural = (count: number, unit: string): string => `${count} ${unit}${count === 1 ? "" : "s"}`;
+
+/** "just now", "5 minutes ago", "2 days ago". */
+export function ageText(then: number, now: number): string {
+  const age = Math.max(0, now - then);
+  if (age < MINUTE) return "just now";
+  if (age < HOUR) return `${plural(Math.floor(age / MINUTE), "minute")} ago`;
+  if (age < DAY) return `${plural(Math.floor(age / HOUR), "hour")} ago`;
+  return `${plural(Math.floor(age / DAY), "day")} ago`;
+}
+
+/** "now", "5 min", "4 h", "2 d": beside other words on a phone. */
+export function shortAge(then: number, now: number): string {
+  const age = Math.max(0, now - then);
+  if (age < MINUTE) return "now";
+  if (age < HOUR) return `${Math.floor(age / MINUTE)} min`;
+  if (age < DAY) return `${Math.floor(age / HOUR)} h`;
+  return `${Math.floor(age / DAY)} d`;
+}
+
+/** "14:30" today, "28 Dec 14:30" any other day. */
+export function clockText(at: number, now: number): string {
+  const date = new Date(at);
+  const time = `${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
+  if (date.toDateString() === new Date(now).toDateString()) return time;
+  const month = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][date.getMonth()];
+  return `${date.getDate()} ${month} ${time}`;
+}
+
+function sizeText(bytes: number): string {
+  if (bytes < 1000) return `${bytes} B`;
+  if (bytes < 1_000_000) return `${Math.round(bytes / 1000)} KB`;
+  return `${(bytes / 1_000_000).toFixed(1)} MB`;
+}
+
+/** "0:14 · 7.5 MB" */
+export function fileFacts({ seconds, size }: { seconds: number | null; size: number }): string {
+  if (seconds === null) return sizeText(size);
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")} · ${sizeText(size)}`;
+}
+
+/** Heads the card. The site stands in the line under it. */
+export function cardTitle(card: PostCard): string {
+  if (card.liveText !== null) return card.to ? `Change your reply to ${card.to}` : "Change your post";
+  return card.to ? `Reply to ${card.to}` : "New post";
+}
+
+/** Inside a sentence: "reply to yaros1av". */
+function shortName(card: PostCard): string {
+  if (card.liveText !== null) return `change on ${siteName(card.site)}`;
+  return card.to ? `reply to ${card.to}` : `post on ${siteName(card.site)}`;
+}
+
+/** He has to do something. The others go on by themselves. */
+export function needsHim(card: PostCard): boolean {
+  if (card.state === "posted") return card.onPage !== null;
+  return card.state === "waiting" || card.state === "copied" || card.state === "failed" || card.state === "unclear";
+}
+
+/** One line that says how it ended. */
+export const isDone = (card: PostCard): boolean => card.state === "posted" && card.onPage === null;
+
+/** The host drops these on its next change; the card's own clock takes the line away on time. */
+export const isGone = (card: PostCard, now: number): boolean => isDone(card) && now - card.stateAt > DONE_LINE_MS;
+
+/** The whole card in one line. */
+export function lineText(card: PostCard, now: number): string {
+  const name = shortName(card);
+  switch (card.state) {
+    case "waiting":
+      return card.error ? `Tap Post again: ${name}` : `Waits for you: ${name}`;
+    case "changing":
+      return `New version comes: ${name}`;
+    case "planned":
+      return `Goes out at ${clockText(card.notBefore ?? now, now)}: ${name}`;
+    case "ready":
+    case "posting":
+      return `Goes out now: ${name}`;
+    case "copied":
+      return `Did you post it? ${name}`;
+    case "failed":
+      return `Not posted: ${name}`;
+    case "unclear":
+      return `Is it out? ${name}`;
+    default:
+      return card.onPage === null
+        ? `Posted ${clockText(card.stateAt, now)}: ${name}`
+        : `Other words on the page: ${name}`;
+  }
+}
+
+/** What went wrong, in full. Null while nothing did. */
+export function problemText(card: PostCard, copyFailed: boolean): string | null {
+  const reason = card.error ? sentence(card.error) : "";
+  switch (card.state) {
+    case "waiting":
+      return card.error ? `${reason} Tap Post once more.` : null;
+    case "copied":
+      return copyFailed ? "Could not copy the text. Hold it here to copy it by hand." : null;
+    case "failed":
+      return `Not posted. ${reason}`;
+    case "unclear":
+      return `It may be out. Look at the page before you post it again. ${reason}`;
+    case "posted":
+      return card.onPage === null ? null : "It is out, but the page does not show the words you approved.";
+    default:
+      return null;
+  }
+}
+
+/** Above the buttons: what the tap will do that he can't see on the button. */
+export function noteText(card: PostCard, now: number): string | null {
+  switch (card.state) {
+    case "waiting":
+    case "failed":
+      if (card.notBefore !== null && card.notBefore > now) return `Goes out at ${clockText(card.notBefore, now)}, not before.`;
+      if (!agentPosts(card.site)) return card.files.length > 0 ? "You post it yourself. Open each file to save it first." : null;
+      return "Goes out right after your tap.";
+    case "changing":
+      return `You asked: ${card.wish}`;
+    case "planned":
+      return `Goes out at ${clockText(card.notBefore ?? now, now)}.`;
+    case "ready":
+      return "Approved. The agent posts it next.";
+    case "posting":
+      return "The agent posts it now.";
+    case "copied":
+      return "Did you post it?";
+    default:
+      return null;
+  }
+}
+
+function sentence(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1) + (/[.!?)]$/.test(trimmed) ? "" : ".");
+}

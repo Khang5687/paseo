@@ -1,6 +1,0 @@
-{
-  "id": "chatbridge-approve",
-  "name": "Chatbridge send card",
-  "description": "Holds every WhatsApp and Zalo message until you tap Send on its card",
-  "requirements": { "paseo": ">=0.15.0-beta.1" }
-}
