@@ -246,11 +246,14 @@ queues, creation and message receipts, and MCP Server tokens live here. Each sto
   files to mode `0600` on every open. SQLite gives the WAL files it creates the mode of the database
   file.
 - **Durability.** The database uses WAL with `synchronous = NORMAL`. A power loss can drop the
-  last commits but does not corrupt the file.
+  commits of about the last second but does not corrupt the file.
 - **Checkpoints.** A checkpoint syncs the file to disk and takes up to 100 ms. SQLite's
   auto-checkpoint runs it on the committing thread, which stalled the event loop during streaming.
   The daemon turns it off and checkpoints from a worker thread with its own connection. If the
-  worker exits, the daemon turns auto-checkpoint back on.
+  worker exits, the daemon turns auto-checkpoint back on. The first write after a checkpoint still
+  waits for the disk: it starts the WAL over, and SQLite syncs the new header on the writing thread.
+  So the worker checkpoints only once the WAL holds 4,000 pages or commits have waited 30 s, and
+  syncs the WAL itself every second in between.
 - **Transactions.** `write` and `read` callbacks are synchronous, so a transaction never spans an
   `await` and transactions never interleave.
 - **Node.** `node:sqlite` needs Node 22.16 or later. Node 22 prints an experimental warning once,
