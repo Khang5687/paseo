@@ -596,13 +596,19 @@ interface WorkspaceUpdatesSubscriptionState {
   queuedFlush: PendingWorkspaceFlush | null;
   outboundPacedByWorkspaceId: Map<string, WorkspaceUpdatePayload>;
   outboundPump: Promise<void> | null;
-  /** Workspaces whose update could not be built. A client sees no other sign that it missed one. */
+  /** A batch is being built: what it will send is not known yet. */
+  isBuildingBatch: boolean;
   retry: WorkspaceUpdateRetry;
 }
 
 interface WorkspaceUpdateRetry {
+  /**
+   * Workspaces whose last update could not be built, the one tried longest ago first. Each stays
+   * until an update of it is built: a client sees no other sign that it missed one.
+   */
   optionsByWorkspaceId: Map<string, WorkspaceUpdateOptions | undefined>;
   attempts: number;
+  /** Set until the tries it starts have ended. */
   timer: ReturnType<typeof setTimeout> | null;
 }
 
@@ -893,29 +899,8 @@ interface ArchivedRecordSnapshot {
 const WORKSPACE_UPDATE_RETRY_MIN_MS = 250;
 const WORKSPACE_UPDATE_RETRY_MAX_MS = 30_000;
 
-/**
- * An update that overtakes ones still waiting goes without its place in the order. A client takes
- * the highest place it saw as "I have everything up to here": after a dropped connection it would
- * never ask for the ones that were overtaken.
- */
-function withoutPlaceAhead(
-  payload: WorkspaceUpdatePayload,
-  waiting: Iterable<WorkspaceUpdatePayload>,
-): WorkspaceUpdatePayload {
-  if (payload.seq === undefined) return payload;
-  for (const { seq } of waiting) {
-    if (seq === undefined || seq >= payload.seq) continue;
-    const { seq: _seq, generation: _generation, ...unplaced } = payload;
-    return unplaced;
-  }
-  return payload;
-}
-
-interface FailedWorkspaceUpdate {
-  workspaceId: string;
-  options: WorkspaceUpdateOptions | undefined;
-  error: unknown;
-}
+/** After this many workspaces failed one by one, the rest of a batch waits for the next try. */
+const WORKSPACE_UPDATE_FAILURES_PER_PASS = 8;
 
 interface WorkspaceUpdateOptions {
   removedProjectId?: string;
@@ -8357,7 +8342,7 @@ export class Session {
       subscription.lastEmittedByWorkspaceId.set(workspaceId, payload);
       subscription.owner.emit({
         type: "workspace_update",
-        payload: withoutPlaceAhead(payload, subscription.outboundPacedByWorkspaceId.values()),
+        payload: this.withSafePlace(subscription, payload),
       });
       return;
     }
@@ -8373,6 +8358,30 @@ export class Session {
     if (!subscription.outboundPump) {
       this.pumpOutboundWorkspaceUpdates(subscription);
     }
+  }
+
+  /**
+   * A client takes the highest place in the order it saw as "I have everything up to here", and asks
+   * for the rest from there after a dropped connection. So an update goes without its place while
+   * another workspace's update is still on its way: that one can have a lower place, and the client
+   * would never ask for it.
+   */
+  private withSafePlace(
+    subscription: WorkspaceUpdatesSubscriptionState,
+    payload: WorkspaceUpdatePayload,
+  ): WorkspaceUpdatePayload {
+    const place = payload.seq;
+    if (place === undefined) return payload;
+    const isLast =
+      !subscription.isBuildingBatch &&
+      !subscription.queuedFlush &&
+      subscription.retry.optionsByWorkspaceId.size === 0 &&
+      ![...subscription.outboundPacedByWorkspaceId.values()].some(
+        ({ seq }) => seq !== undefined && seq < place,
+      );
+    if (isLast) return payload;
+    const { seq: _seq, generation: _generation, ...unplaced } = payload;
+    return unplaced;
   }
 
   private pumpOutboundWorkspaceUpdates(subscription: WorkspaceUpdatesSubscriptionState): void {
@@ -8394,7 +8403,7 @@ export class Session {
         try {
           await subscription.owner.emitAndWait({
             type: "workspace_update",
-            payload: withoutPlaceAhead(payload, subscription.outboundPacedByWorkspaceId.values()),
+            payload: this.withSafePlace(subscription, payload),
           });
         } catch (error) {
           subscription.outboundPacedByWorkspaceId.clear();
@@ -8788,16 +8797,13 @@ export class Session {
           batch.resolve();
           return;
         }
-        const failures = await this.delivery.forSource(subscription.owner.source, () =>
-          this.emitWorkspaceUpdatesApart([...batch.optionsByWorkspaceId], subscription),
+        const errors: unknown[] = [];
+        await this.delivery.forSource(subscription.owner.source, () =>
+          this.emitWorkspaceUpdatesApart([...batch.optionsByWorkspaceId], subscription, errors),
         );
-        if (failures.length === 0) {
-          if (!subscription.retry.timer) subscription.retry.attempts = 0;
-          batch.resolve();
-          continue;
-        }
-        this.retryWorkspaceUpdates(subscription, failures);
-        batch.reject(failures[0]?.error);
+        this.scheduleWorkspaceUpdateRetry(subscription, errors[0]);
+        if (errors.length === 0) batch.resolve();
+        else batch.reject(errors[0]);
       }
     })().finally(() => {
       if (subscription.activeFlush === run) {
@@ -8812,41 +8818,55 @@ export class Session {
 
   /**
    * Sends a batch. When one workspace cannot be built, the batch is halved until only that one is
-   * left out, so it takes no other workspace's update down with it.
+   * left out, so it takes no other workspace's update down with it. What failed, and what was left
+   * when too much failed, stays in `retry`. `errors` gets one entry per workspace that failed alone.
    */
   private async emitWorkspaceUpdatesApart(
     updates: readonly (readonly [string, WorkspaceUpdateOptions | undefined])[],
     subscription: WorkspaceUpdatesSubscriptionState,
-  ): Promise<FailedWorkspaceUpdate[]> {
+    errors: unknown[],
+  ): Promise<void> {
+    if (errors.length >= WORKSPACE_UPDATE_FAILURES_PER_PASS) return;
     try {
+      subscription.isBuildingBatch = true;
       await this.emitWorkspaceUpdateBatch(new Map(updates), subscription);
-      return [];
     } catch (error) {
+      const waiting = subscription.retry.optionsByWorkspaceId;
+      for (const [workspaceId, options] of updates) {
+        // The guessed status was for this moment. By the next try the real one is known.
+        const lasting = options?.removedProjectId
+          ? { removedProjectId: options.removedProjectId }
+          : undefined;
+        const merged = this.mergeWorkspaceUpdateOptions(waiting.get(workspaceId), lasting);
+        // One that failed alone goes last, so the next try starts with those that were left.
+        if (updates.length === 1) waiting.delete(workspaceId);
+        waiting.set(workspaceId, merged);
+      }
       if (updates.length === 1) {
-        const [workspaceId, options] = updates[0];
-        return [{ workspaceId, options, error }];
+        errors.push(error);
+        return;
       }
       const middle = Math.ceil(updates.length / 2);
-      return [
-        ...(await this.emitWorkspaceUpdatesApart(updates.slice(0, middle), subscription)),
-        ...(await this.emitWorkspaceUpdatesApart(updates.slice(middle), subscription)),
-      ];
+      await this.emitWorkspaceUpdatesApart(updates.slice(0, middle), subscription, errors);
+      await this.emitWorkspaceUpdatesApart(updates.slice(middle), subscription, errors);
+    } finally {
+      subscription.isBuildingBatch = false;
     }
   }
 
-  private retryWorkspaceUpdates(
+  private scheduleWorkspaceUpdateRetry(
     subscription: WorkspaceUpdatesSubscriptionState,
-    failures: readonly FailedWorkspaceUpdate[],
+    error?: unknown,
   ): void {
+    const { retry } = subscription;
     if (this.workspaceUpdatesSubscriptions.get(subscription.subscriptionId) !== subscription) {
       return;
     }
-    const { retry } = subscription;
-    for (const { workspaceId, options } of failures) {
-      retry.optionsByWorkspaceId.set(
-        workspaceId,
-        this.mergeWorkspaceUpdateOptions(retry.optionsByWorkspaceId.get(workspaceId), options),
-      );
+    if (retry.optionsByWorkspaceId.size === 0) {
+      clearTimeout(retry.timer ?? undefined);
+      retry.timer = null;
+      retry.attempts = 0;
+      return;
     }
     if (retry.timer) return;
     const delayMs = Math.min(
@@ -8854,21 +8874,23 @@ export class Session {
       WORKSPACE_UPDATE_RETRY_MAX_MS,
     );
     this.sessionLogger.warn(
-      { err: failures[0]?.error, workspaceIds: [...retry.optionsByWorkspaceId.keys()], delayMs },
+      { err: error, workspaceIds: [...retry.optionsByWorkspaceId.keys()], delayMs },
       "Workspace updates failed to build; trying again",
     );
     retry.attempts += 1;
-    retry.timer = setTimeout(() => {
-      retry.timer = null;
-      const updates = [...retry.optionsByWorkspaceId];
-      retry.optionsByWorkspaceId.clear();
-      for (const [workspaceId, options] of updates) {
-        for (const id of this.selectImmediateWorkspaceIds([workspaceId], options)) {
-          // A failure is logged and tried again above.
-          this.enqueueWorkspaceUpdates(new Set([id]), subscription, options).catch(() => {});
-        }
-      }
+    const timer = setTimeout(() => {
+      const tries = [...retry.optionsByWorkspaceId].flatMap(([workspaceId, options]) => {
+        const ids = this.selectImmediateWorkspaceIds([workspaceId], options);
+        return ids.size > 0 ? [this.enqueueWorkspaceUpdates(ids, subscription, options)] : [];
+      });
+      void Promise.allSettled(tries).then(() => {
+        if (retry.timer !== timer) return;
+        retry.timer = null;
+        this.scheduleWorkspaceUpdateRetry(subscription);
+        return;
+      });
     }, delayMs);
+    retry.timer = timer;
   }
 
   private collectWorkspaceUpdatePayload(
@@ -8975,6 +8997,10 @@ export class Session {
 
     // Only now that nothing can fail any more: a forgotten row's removal is skipped the next time.
     removedWorkspaceIds.forEach((id) => subscription.lastEmittedByWorkspaceId.delete(id));
+    subscription.isBuildingBatch = false;
+    [...optionsByWorkspaceId.keys()].forEach((id) =>
+      subscription.retry.optionsByWorkspaceId.delete(id),
+    );
     this.enqueueOutboundWorkspacePayloads(subscription, payloadsToEmit);
     for (const notify of observationNotifications) {
       notify();
@@ -9255,6 +9281,7 @@ export class Session {
           queuedFlush: null,
           outboundPacedByWorkspaceId: new Map(),
           outboundPump: null,
+          isBuildingBatch: false,
           retry: { optionsByWorkspaceId: new Map(), attempts: 0, timer: null },
         }
       : null;
