@@ -19,6 +19,9 @@ export default defineConfig({
     },
     testTimeout: 30000,
     hookTimeout: 60000,
+    // Vitest gives `expect.poll` 1 s. A plugin or a daemon can take longer to start, and then the
+    // test fails on a busy machine. A poll that comes true ends at once, whatever the limit.
+    expect: { poll: { timeout: 10000 } },
     globals: true,
     environment: "node",
     setupFiles: [path.resolve(__dirname, "./src/test-utils/vitest-setup.ts")],

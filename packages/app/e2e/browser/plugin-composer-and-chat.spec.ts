@@ -1471,8 +1471,11 @@ test("a plugin timeline card renders and copies a long command title", async ({ 
       await page.setViewportSize({ width, height: 900 });
       await expect(title).toHaveText(SAMPLE_COMMAND);
     }
-    await selectElementTextAndCopy(page, title);
-    await expect.poll(readClipboard).toBe(SAMPLE_COMMAND);
+    // The wider window draws the chat anew, which drops a selection made before it is done.
+    await expect(async () => {
+      await selectElementTextAndCopy(page, title);
+      expect(await readClipboard()).toBe(SAMPLE_COMMAND);
+    }).toPass({ timeout: 10_000 });
   });
 });
 

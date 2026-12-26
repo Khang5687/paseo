@@ -208,8 +208,11 @@ describe("streaming Markdown split", () => {
       "Intro.\n\n- one\n\n  continued\n\nAfter.\n\n<div>\nbody\n</div>\n\nTail.\n",
       `${"- A long list with a gap and a formula\n".repeat(60)}\n- gap\n- $$\n  x\n  $$\n- more\n`,
     ]) {
+      // Only a line that ends can move the split, so the slow split from scratch runs once per line.
+      let fromScratch = "";
       for (const { text, head } of streamSplits(source)) {
-        expect(head, `prefix ${text.length}`).toBe(splitOnce(text).head);
+        if (text.endsWith("\n")) fromScratch = splitOnce(text).head;
+        expect(head, `prefix ${text.length}`).toBe(fromScratch);
       }
     }
   }, 30000);

@@ -302,15 +302,9 @@ async function readLauncherNames(panel: Locator): Promise<string[]> {
     .getByTestId("workspace-new-tab-launchers")
     .getByRole("button")
     .and(panel.locator('[data-new-tab-launcher-row="true"]'));
-  await expect(rows.nth(2)).toBeVisible();
-  const count = await rows.count();
-  const names: string[] = [];
-  for (let index = 0; index < count; index += 1) {
-    const row = rows.nth(index);
-    await expect(row).toBeVisible();
-    names.push((await row.getAttribute("aria-label")) ?? "");
-  }
-  return names;
+  // Comes in above the others once the host has read the checkout.
+  await expect(rows.and(panel.getByLabel("Diff", { exact: true }))).toBeVisible();
+  return rows.evaluateAll((found) => found.map((row) => row.getAttribute("aria-label") ?? ""));
 }
 
 // Compact tab switcher
