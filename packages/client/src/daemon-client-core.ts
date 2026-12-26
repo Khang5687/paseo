@@ -61,6 +61,7 @@ import type { WirePath } from "@getpaseo/protocol/validation/unknown-variants";
 import type { LocalSpeechModel } from "@getpaseo/protocol/speech/rpc-schemas";
 import type { SpendChat } from "@getpaseo/protocol/spend/schemas";
 import type { UsageStoreReport, UsageTapCount } from "@getpaseo/protocol/usage-store/schemas";
+import type { ReadyAtPushEntry } from "@getpaseo/protocol/ready-at-push/schemas";
 import { CLIENT_CAPS, type ClientCapability } from "@getpaseo/protocol/client-capabilities";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import type { NotificationPreferences } from "@getpaseo/protocol/notification-preferences";
@@ -3822,6 +3823,19 @@ export class DaemonClientCore {
       });
     if (response.error) throw new Error(response.error);
     return response.accepted;
+  }
+
+  /**
+   * What it cost to have chats ready at a push, for the host's log (docs/ready-at-push.md). Needs
+   * `features.readyAtPushLog`.
+   */
+  async recordReadyAtPush(entries: ReadyAtPushEntry[], requestId?: string): Promise<void> {
+    const response =
+      await this.sendNamespacedCorrelatedSessionRequest<"ready_at_push.record.response">({
+        requestId,
+        message: { type: "ready_at_push.record.request", entries },
+      });
+    if (response.error) throw new Error(response.error);
   }
 
   /** Pauses a chat after its turn, or resumes it (docs/pause.md). Needs `features.spend`. */

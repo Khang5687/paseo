@@ -5,6 +5,7 @@ import {
   useRouteLocationSelector,
   type RouteLocation,
 } from "@/navigation/route-location";
+import { endOpeningHold } from "@/native-splash";
 import { openPluginNotification } from "@/plugins/notification-open";
 import { pluginRegistry } from "@/plugins/registry";
 import { getHostRuntimeStore, useHostRegistryStatus } from "@/runtime/host-runtime";
@@ -63,6 +64,11 @@ const notificationRouter = createNotificationOpenRouter({
           .some((host) => host.serverId === targetServerId),
       focusHost: (targetServerId) => useSidebarViewStore.getState().focusHost(targetServerId),
     }),
+  callHost: (serverId) => getHostRuntimeStore().callHost(serverId),
+  onOpened: () => {
+    // The new page is drawn under the launch surface first.
+    requestAnimationFrame(() => requestAnimationFrame(endOpeningHold));
+  },
   openRoute: (route) => {
     if (!route.startsWith("/settings")) {
       clearSettingsSidebarVisit();

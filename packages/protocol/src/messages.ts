@@ -293,6 +293,10 @@ import {
   UsageStoreRecordTapsResponseSchema,
 } from "./usage-store/schemas.js";
 import {
+  ReadyAtPushRecordRequestSchema,
+  ReadyAtPushRecordResponseSchema,
+} from "./ready-at-push/schemas.js";
+import {
   SpeechLocalModelsDeleteRequestSchema,
   SpeechLocalModelsDeleteResponseSchema,
   SpeechLocalModelsDownloadRequestSchema,
@@ -5762,6 +5766,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   SpendGetReportRequestSchema,
   AgentPauseSetRequestSchema,
   UsageStoreGetReportRequestSchema,
+  ReadyAtPushRecordRequestSchema,
   UsageStoreRecordTapsRequestSchema,
   AgentHiddenSetRequestSchema,
   AgentOwnerDraftsTakeRequestSchema,
@@ -6513,6 +6518,9 @@ export const ServerInfoStatusPayloadSchema = z
         // COMPAT(usageTaps): fork. Daemon adds the owner's taps (fixed event names and counts) to
         // the usage store (usage_store.record_taps) and reports them on the Agent usage page.
         usageTaps: z.boolean().optional(),
+        // COMPAT(readyAtPushLog): fork. Daemon keeps the log of the chats an Android app built at a
+        // push (ready_at_push.record), for the battery watch.
+        readyAtPushLog: z.boolean().optional(),
         // COMPAT(questionHold): fork. An agent's "⏸️ Q742 Q743: reason" reply line holds its own
         // open questions. Without it the app shows that line as plain text.
         questionHold: z.boolean().optional(),
@@ -11180,6 +11188,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   SpendGetReportResponseSchema,
   AgentPauseSetResponseSchema,
   UsageStoreGetReportResponseSchema,
+  ReadyAtPushRecordResponseSchema,
   UsageStoreRecordTapsResponseSchema,
   AgentHiddenSetResponseSchema,
   AgentOwnerDraftsTakeResponseSchema,

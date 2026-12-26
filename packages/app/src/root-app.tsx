@@ -9,6 +9,7 @@ import { I18nProvider } from "@/i18n/provider";
 import { installRouteLeavePopStateGuard } from "@/navigation/route-leave-guard";
 import { RootErrorBoundary } from "@/components/root-error-boundary";
 import { KeyboardRoot } from "@/keyboard";
+import { SaveWindowMetrics, windowMetrics } from "@/last-window";
 
 // Keep Expo's platform filtering, route root, and lazy import configuration.
 const { ctx: context } = require("expo-router/_ctx") as {
@@ -32,12 +33,14 @@ export function RootRouter({ context: routes }: Pick<ComponentProps<typeof ExpoR
     return true;
   });
   const [generation, setGeneration] = useState(0);
+  const [metrics] = useState(windowMetrics);
   const reload = useCallback(() => setGeneration((value) => value + 1), []);
 
   return (
     <QueryClientProvider client={queryClient}>
       <I18nProvider>
-        <SafeAreaProvider>
+        <SafeAreaProvider initialMetrics={metrics}>
+          <SaveWindowMetrics />
           <RootErrorBoundary key={generation} onReload={reload}>
             <Head.Provider>
               {/* Recreate the router at a safe destination before a failed route can mount. */}
