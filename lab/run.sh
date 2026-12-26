@@ -19,6 +19,10 @@ if ! node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" $names;
 fi
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 export DEVICE="$device"
+for try in 1 2 3; do
+  agent-device prepare ios-runner --platform ios --udid "$DEVICE" --session lab --timeout 900000 && break
+  sleep 10
+done
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
