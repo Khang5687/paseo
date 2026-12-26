@@ -702,6 +702,7 @@ export const vi: TranslationResources = {
     },
   },
   message: {
+    sending: "Đang gửi…",
     diagram: {
       diagram: "Sơ đồ",
       zoomIn: "Phóng to",

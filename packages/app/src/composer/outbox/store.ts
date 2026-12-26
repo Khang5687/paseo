@@ -15,6 +15,9 @@ interface OutboxState {
    */
   waiting: Record<string, boolean>;
   setWaiting: (id: string, waiting: boolean) => void;
+  /** The messages their connected host has not answered for a few seconds. */
+  unanswered: Record<string, true>;
+  setUnanswered: (id: string, isUnanswered: boolean) => void;
   put: (entry: OutboxEntry) => void;
   remove: (id: string) => void;
 }
@@ -33,6 +36,13 @@ export const useOutboxStore = create<OutboxState>()(
         set((state) =>
           state.waiting[id] === waiting ? state : { waiting: { ...state.waiting, [id]: waiting } },
         ),
+      unanswered: {},
+      setUnanswered: (id, isUnanswered) =>
+        set((state) => {
+          if (id in state.unanswered === isUnanswered) return state;
+          const { [id]: _was, ...unanswered } = state.unanswered;
+          return { unanswered: isUnanswered ? { ...unanswered, [id]: true } : unanswered };
+        }),
       put: (entry) => set((state) => ({ entries: { ...state.entries, [entry.id]: entry } })),
       remove: (id) =>
         set((state) => {
@@ -108,15 +118,16 @@ function newestOf(
 }
 
 /**
- * Whether a message waits for its host: `cancellable`, or `may-have-arrived` when it left the
- * device once and only its answer is missing. Null when it does not wait.
+ * What holds a message up: its host is away (`cancellable`, or `may-have-arrived` when it left the
+ * device once and only its answer is missing), or the host takes long to answer (`sending`).
  */
 export function selectMessageWait(
-  state: Pick<OutboxState, "entries" | "waiting">,
+  state: Pick<OutboxState, "entries" | "waiting" | "unanswered">,
   id: string | undefined,
-): "cancellable" | "may-have-arrived" | null {
+): "cancellable" | "may-have-arrived" | "sending" | null {
   const entry = id === undefined ? undefined : state.entries[id];
-  if (!entry || entry.failure !== null || !state.waiting[entry.id]) return null;
+  if (!entry || entry.failure !== null) return null;
+  if (!state.waiting[entry.id]) return entry.id in state.unanswered ? "sending" : null;
   return entry.sendStarted ? "may-have-arrived" : "cancellable";
 }
 

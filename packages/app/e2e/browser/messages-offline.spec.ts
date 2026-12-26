@@ -2,6 +2,7 @@ import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { expect, test, type Page } from "../support/fixtures";
 import { composerLocator, expectComposerText, submitMessage } from "../support/helpers/composer";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 
@@ -137,6 +138,44 @@ test("answers sent with no host leave their cards and go out", async ({ page }) 
       )
       .toBe(1);
     await expect(page.getByTestId("message-wait")).toHaveCount(0);
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("a message sent into a link that went silent says it is still sending", async ({ page }) => {
+  test.setTimeout(240_000);
+  let isSilent = false;
+  await page.routeWebSocket(daemonWsRoutePattern(), (browser) => {
+    const host = browser.connectToServer();
+    browser.onMessage((message) => {
+      if (!isSilent) host.send(message);
+    });
+    host.onMessage((message) => {
+      if (!isSilent) browser.send(message);
+    });
+  });
+  const session = await seed("Silent link", "Hi.");
+  try {
+    await openAgentRoute(page, session);
+    await expect(page.getByText("Hi.", { exact: true })).toBeVisible({ timeout: 120_000 });
+    isSilent = true;
+
+    await submitMessage(page, "from the tunnel");
+    const message = row(page, "from the tunnel");
+    await expect(message.getByTestId("message-sending")).toHaveText("Sending…", { timeout: 6000 });
+    // Without the check the connection would count as alive for up to 45 s.
+    await expect(message.getByTestId("message-wait")).toContainText("Goes out when", {
+      timeout: 20_000,
+    });
+
+    isSilent = false;
+    await expect
+      .poll(() => wordsOnTheHost(session.agentId), { timeout: 60_000 })
+      .toEqual(["Hello.", "from the tunnel"]);
+    await expect(message.getByTestId("message-wait")).toHaveCount(0);
+    await expect(message.getByTestId("message-sending")).toHaveCount(0);
+    await expect(message).toHaveCount(1);
   } finally {
     await session.cleanup();
   }

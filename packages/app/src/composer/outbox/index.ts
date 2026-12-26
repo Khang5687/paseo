@@ -24,11 +24,16 @@ export type { OutboxEntry } from "./model";
 /** How long a waiting message holds the process and the sockets once the app left the screen. */
 const KEEP_ALIVE_WAIT_MS = 5 * 60_000;
 
+/** A message the host has not answered by then says "Sending". */
+const ANSWER_MS = 3000;
+
 interface RunningSend {
   entry: OutboxEntry;
   cancel: AbortController;
   /** Counts the wait for the host; undefined while the host is connected. */
   restTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Counts the wait for an answer; undefined while the host is away. */
+  answerTimer: ReturnType<typeof setTimeout> | undefined;
   /** The host stayed away too long to hold the process and the sockets for it. */
   isResting: boolean;
 }
@@ -84,12 +89,39 @@ function setWaiting(send: RunningSend, waiting: boolean): void {
   refreshKeepAlive();
 }
 
+/**
+ * Starts the wait for the host's answer. A connection can die without a word, and the regular
+ * sign of life takes up to 45 s to notice, so a message with no answer asks for one at once.
+ */
+function awaitAnswer(send: RunningSend): void {
+  const { id, serverId } = send.entry;
+  stopAwaitingAnswer(send);
+  send.answerTimer = setTimeout(() => {
+    useOutboxStore.getState().setUnanswered(id, true);
+    // The sign of life waits its turn behind a photo, and a slow photo must not end the connection.
+    if (!isUploadingPhotos(serverId)) getHostRuntimeStore().reconnectNow(serverId);
+  }, ANSWER_MS);
+}
+
+function stopAwaitingAnswer(send: RunningSend): void {
+  clearTimeout(send.answerTimer);
+  send.answerTimer = undefined;
+  useOutboxStore.getState().setUnanswered(send.entry.id, false);
+}
+
+function isUploadingPhotos(serverId: string): boolean {
+  return [...running.values()].some(
+    ({ entry }) => entry.serverId === serverId && entry.uploads.length < countOutboxPhotos(entry),
+  );
+}
+
 async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDelivery> {
   const { id, serverId, agentId } = entry;
   const send: RunningSend = {
     entry,
     cancel: new AbortController(),
     restTimer: undefined,
+    answerTimer: undefined,
     isResting: false,
   };
   const place = takePlace(JSON.stringify([serverId, agentId]), entry.createdAt);
@@ -99,13 +131,18 @@ async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDe
     return await deliverOutboxEntry(entry, {
       waitForClient: async () => {
         const current = connectedClient(serverId);
-        if (current) return current;
+        if (current) {
+          awaitAnswer(send);
+          return current;
+        }
+        stopAwaitingAnswer(send);
         setWaiting(send, true);
         onWaiting?.();
         const store = getHostRuntimeStore();
         store.reconnectNow(serverId);
         const client = await waitForClient(serverId, send.cancel.signal);
         setWaiting(send, false);
+        awaitAnswer(send);
         return client;
       },
       place: {
@@ -121,12 +158,15 @@ async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDe
       uploadLimitBytes: getFileUploadLimitBytes,
       save: (next) => {
         send.entry = next;
+        // A photo arrived, or the message itself went out.
+        if (send.answerTimer !== undefined) awaitAnswer(send);
         // A send that already finished must not come back from a late progress write.
         if (running.has(id)) useOutboxStore.getState().put(next);
       },
     });
   } finally {
     running.delete(id);
+    stopAwaitingAnswer(send);
     place.leave();
     refreshKeepAlive();
   }
