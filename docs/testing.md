@@ -186,6 +186,8 @@ Two groups cannot use OpenRouter and stay local-only:
 - Pi and OMP tests need only their CLI binary. When `~/.codex/auth.json` has tokens they run on that Codex login instead of OpenRouter, and the OpenRouter key is read from the Pi auth store before `OPENROUTER_API_KEY`.
 - Real tests that do not import `real-provider-test-config.ts` (for example Copilot, Muse, and some Claude/Codex history tests) use the CLI login on the developer's machine.
 
+Tests that create real GitHub repos run only with `PASEO_TEST_GITHUB_REPOS=1`, never because `gh` is logged in: the repos land on that account, and a token without the `delete_repo` scope cannot remove them. Create one only through `createTempGithubRepoName` (server) or `createTempGithubRepo` (app specs), which refuse without the variable, and skip on `mayCreateGithubRepos()`.
+
 Codex MultiAgentV2 real tests use local Codex authentication rather than the OpenRouter-compatible test provider. OpenRouter does not accept Codex collaboration-history items on the parent follow-up request, so it cannot verify a complete native sub-agent turn.
 
 ### Test setup

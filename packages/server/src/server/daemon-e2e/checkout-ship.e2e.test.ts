@@ -9,6 +9,7 @@ import { createTempDirSync } from "../../test-utils/temp-dir.js";
 import {
   createDaemonTestContext,
   createTempGithubRepoName,
+  mayCreateGithubRepos,
   type DaemonTestContext,
 } from "../test-utils/index.js";
 import {
@@ -58,7 +59,7 @@ function hasGitHubCliAuth(): boolean {
   }
 }
 
-const testWithGitHubCliAuth = hasGitHubCliAuth() ? test : test.skip;
+const testWithGitHubCliAuth = test.runIf(mayCreateGithubRepos() && hasGitHubCliAuth());
 
 function getGhLogin(): string {
   return execSync("gh api user --jq .login", { stdio: "pipe" }).toString().trim();

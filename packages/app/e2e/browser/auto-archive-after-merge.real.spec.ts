@@ -4,6 +4,8 @@ import { gotoAppShell } from "../support/helpers/app";
 import {
   cloneGithubRepoDefaultBranchOnly,
   createTempGithubRepo,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
 } from "../support/helpers/github-fixtures";
 import {
   archiveWorkspaceFromDaemon,
@@ -23,6 +25,7 @@ test.describe("Auto-archive after pull request merge", () => {
   test("manual restore latches and keeps a merged pull request workspace active", async ({
     page,
   }) => {
+    test.skip(!mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
     const scenario = await createMergedPullRequestScenario();
 
     try {
