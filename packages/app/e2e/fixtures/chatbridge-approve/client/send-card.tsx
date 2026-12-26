@@ -15,7 +15,7 @@ import {
 } from "../shared/approval";
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
-import { forgetEdits, setChange, setDraft, useChanges, useDraft, type Changes } from "./card-memory";
+import { forgetEdits, putMessageBack, removeMessage, setChange, setDraft, useChanges, useDraft, type Changes } from "./card-memory";
 import { Bubble, BubbleList, Buttons, BusyButton, ChangeLine, Problem } from "./review-parts";
 import { makeStyles, type CardStyles } from "./styles";
 import {
@@ -111,10 +111,8 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
           quiet={{ label: "Cancel", onPress: () => setDraft(card.id, undefined) }}
           extra={{
             label: "Remove",
-            onPress: () => {
-              setChange(card.id, typing.index, null);
-              setDraft(card.id, undefined);
-            },
+            // An emptied one comes back as the agent wrote it: without words there is nothing to put back.
+            onPress: () => removeMessage(card.id, isEmpty(typingIn, typing.text) ? { ...typing, text: typingIn.text } : typing),
           }}
           main={{
             label: "Done",
@@ -343,10 +341,9 @@ function Message({
   styles: CardStyles;
 }) {
   const { index, attachments } = message;
-  const undo = () => setChange(card.id, index, undefined);
   if (change === null) {
     const what = message.text.trim() || (attachments[0]?.name ?? "");
-    return <ChangeLine text={`Removed: ${what}`} undo="Put back" onUndo={undo} styles={styles} testID="send-card-removed" />;
+    return <ChangeLine text={`Removed: ${what}`} undo="Put back" onUndo={() => putMessageBack(card.id, index, message.text)} styles={styles} testID="send-card-removed" />;
   }
   const text = change ?? message.text;
   const editable = isEditable(card) && isUnsent(message);
@@ -362,7 +359,7 @@ function Message({
       mark={markOf(card, message)}
       note={
         editable && change !== undefined ? (
-          <ChangeLine text="Your words" undo="Undo edit" onUndo={undo} styles={styles} testID="send-card-edited" />
+          <ChangeLine text="Your words" undo="Undo edit" onUndo={() => setChange(card.id, index, undefined)} styles={styles} testID="send-card-edited" />
         ) : null
       }
       styles={styles}

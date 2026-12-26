@@ -16,6 +16,8 @@ interface CardMemory {
   folded?: boolean;
   draft?: Draft;
   changes?: Changes;
+  /** The words a removed message had, for when he puts it back. */
+  removed?: ReadonlyMap<number, string>;
 }
 
 const memory = new Map<string, CardMemory>();
@@ -55,8 +57,21 @@ export function setChange(id: string, index: number, text: string | null | undef
   change(id, { changes });
 }
 
+/** Takes the message he is typing in out of the send. */
+export function removeMessage(id: string, { index, text }: Draft): void {
+  change(id, { removed: new Map(memory.get(id)?.removed).set(index, text), draft: undefined });
+  setChange(id, index, null);
+}
+
+/** Puts it back with the words it had when he removed it. */
+export function putMessageBack(id: string, index: number, asked: string): void {
+  const text = memory.get(id)?.removed?.get(index) ?? asked;
+  setChange(id, index, text === asked ? undefined : text);
+}
+
 /** His changes are on the host now. */
-export const forgetEdits = (id: string): void => change(id, { draft: undefined, changes: undefined });
+export const forgetEdits = (id: string): void =>
+  change(id, { draft: undefined, changes: undefined, removed: undefined });
 
 /** Which one of a chat's open cards shows in full: the one he opened, else the oldest he never folded. */
 export function useOpenCard(ids: readonly string[]): { openId: string | null; open(id: string | null): void } {

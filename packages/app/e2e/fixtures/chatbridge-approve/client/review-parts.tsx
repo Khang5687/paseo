@@ -116,8 +116,8 @@ function EdgeFade({ edge, overMore = false, styles }: { edge: "top" | "bottom"; 
 const GLIMPSE = 40;
 
 /**
- * The bubbles, in the room there is. Both edges fade while something is behind them, and it says how many whole
- * messages are still below, or he would send what he never saw.
+ * The bubbles, in the room there is. Both edges fade while something is behind them, and a pill says that there is
+ * more below, or he would send what he never saw.
  */
 export function BubbleList({ items, styles }: { items: readonly { key: number; node: ReactNode }[]; styles: CardStyles }) {
   const list = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -129,6 +129,8 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
   const hidden = (edge: number) => (room > 0 ? items.filter(({ key }) => (tops[key] ?? 0) > edge - GLIMPSE).length : 0);
   // The pill's own row hides a little more, and what it hides counts too.
   const below = hidden(bottom) > 0 ? hidden(bottom - MORE) : 0;
+  // No whole message, but the end of one: a file under a long text must not go out unseen.
+  const more = below > 0 ? `${below} more` : room > 0 && length - bottom > GLIMPSE ? "More" : null;
   return (
     <View style={styles.body}>
       <ScrollView
@@ -155,18 +157,18 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
         ))}
       </ScrollView>
       {at > 1 ? <EdgeFade edge="top" styles={styles} /> : null}
-      {room > 0 && length - bottom > 1 ? <EdgeFade edge="bottom" overMore={below > 0} styles={styles} /> : null}
-      {below > 0 ? (
+      {room > 0 && length - bottom > 1 ? <EdgeFade edge="bottom" overMore={more !== null} styles={styles} /> : null}
+      {more !== null ? (
         <View style={styles.moreRow}>
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={`${below} more below`}
+            accessibilityLabel={`${more} below`}
             onPress={() => list.current?.scrollTo({ y: at + Math.max(MORE, room - MORE - 2 * FADE), animated: true })}
             style={styles.moreTouch}
             testID="send-card-more"
           >
             <View style={styles.more}>
-              <Text style={styles.moreText}>{`${below} more`}</Text>
+              <Text style={styles.moreText}>{more}</Text>
               <Icon name="ChevronDown" size={14} color={styles.note.color} />
             </View>
           </Pressable>
