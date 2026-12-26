@@ -74,6 +74,7 @@ jobs:
         run: |
           mkdir -p /tmp/out
           if [ "$TEST" = gradle ]; then
+            npm rebuild react-native-enriched-markdown --prefix ../..
             npx expo prebuild --platform android --no-install
             cd android
             ./gradlew :react-native-enriched-markdown:testReleaseUnitTest $EXTRA 2>&1 | tee /tmp/out/table.md
