@@ -3,6 +3,7 @@
 // /tmp/lab-type (letters, then the ms between them) starts it, /tmp/lab-typed.json is the answer.
 #import "ENRMCodeBlockContainerView.h"
 #import "MarkdownASTNode.h"
+#import "StyleConfig.h"
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
@@ -121,7 +122,8 @@ static UIView *findBlock(UIView *view)
       line = [line stringByAppendingString:line];
     [lines addObject:line];
   }
-  NSArray *names = @[ @"grown", @"open", @"once" ];
+  NSArray *names = @[ @"grown", @"open", @"once", @"dark" ];
+  UIColor *lightBox = nil, *lightText = nil;
   for (NSString *name in names) {
     if (!shown)
       break;
@@ -129,6 +131,13 @@ static UIView *findBlock(UIView *view)
     block.pending = ![name isEqual:@"once"];
     [window insertSubview:block atIndex:0];
     for (NSUInteger count = [name isEqual:@"once"] ? lines.count : 1; count <= lines.count; count += count == lines.count ? 1 : MIN(9, lines.count - count)) {
+      // The app goes dark while the block grows.
+      if ([name isEqual:@"dark"] && count > 200 && lightBox == nil) {
+        lightBox = shown.config.codeBlockBackgroundColor;
+        lightText = shown.config.codeBlockColor;
+        shown.config.codeBlockBackgroundColor = UIColor.blackColor;
+        shown.config.codeBlockColor = UIColor.whiteColor;
+      }
       MarkdownASTNode *node = [[MarkdownASTNode alloc] initWithType:MarkdownNodeTypeCodeBlock];
       [node setAttribute:@"language" value:@"typescript"];
       MarkdownASTNode *text = [[MarkdownASTNode alloc] initWithType:MarkdownNodeTypeText];
@@ -161,6 +170,10 @@ static UIView *findBlock(UIView *view)
       [png writeToFile:[NSString stringWithFormat:@"/tmp/lab-block-%@-%d.png", name, piece] atomically:YES];
     }
     [frame removeFromSuperview];
+  }
+  if (lightBox) {
+    shown.config.codeBlockBackgroundColor = lightBox;
+    shown.config.codeBlockColor = lightText;
   }
   [(shown ? @"ok" : @"no block on screen") writeToFile:@"/tmp/lab-blocks-done"
                                            atomically:YES
