@@ -17,6 +17,7 @@ import {
   runCommandCenterItem,
   selectCommandCenterTab,
 } from "../support/helpers/command-center";
+import { openTabFromCompactMenu } from "../support/helpers/compact-workspace-scripts";
 import { expectComposerText } from "../support/helpers/composer";
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { getE2EDaemonPort } from "../support/helpers/daemon-port";
@@ -1200,6 +1201,7 @@ test.describe("Settings — compact master-detail", () => {
         agentId: workspace.agentId,
       });
 
+      await openTabFromCompactMenu(page, "new-agent");
       const switcher = page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true });
       const newAgent = page.getByTestId("workspace-tab-switcher-new-agent");
       await switcher.click();

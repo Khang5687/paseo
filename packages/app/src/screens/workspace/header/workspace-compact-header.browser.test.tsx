@@ -66,6 +66,13 @@ function windowWithBar(size: typeof PHONE): WindowLayout {
 }
 const PHONE_WINDOW = windowWithBar(PHONE);
 const WIDE_WINDOW = windowWithBar(WIDE);
+/** A phone: its actions stand in the header. */
+const PHONE_WITHOUT_BAR: WindowLayout = {
+  bounds: { x: 0, y: 0, ...PHONE },
+  verticalBarEdge: "none",
+  verticalBar: null,
+  divisions: [],
+};
 
 function draftTarget() {
   return { kind: "draft" as const, draftId: "draft-1" };
@@ -250,4 +257,21 @@ it("finds in the open chat from its title on touch layouts, and only there", asy
   await page.viewport(WIDE.width, WIDE.height);
   await renderHeader({ activeTab: CHAT_TAB, layout: WIDE_WINDOW });
   await expect.element(find).not.toBeInTheDocument();
+});
+
+it("gives the tab switcher's place to the title while one chat is open on a phone", async () => {
+  await page.viewport(360, 792);
+  await showPanel("showMobileAgent");
+  const trigger = page.getByTestId("workspace-tab-switcher-trigger");
+  const twoTabs = { ...PANE_TABS, tabs: [CHAT_TAB, PANE_TABS.tabs[0]] };
+  await renderHeader({ paneTabs: twoTabs, activeTab: CHAT_TAB, layout: PHONE_WITHOUT_BAR });
+  await expect.element(trigger).toBeVisible();
+  const find = page.getByRole("button", { name: "Find in this chat" });
+  const widthOf = (locator: typeof find) => locator.element().getBoundingClientRect().width;
+  const [titleWidth, triggerWidth] = [widthOf(find), widthOf(trigger)];
+
+  const onlyChat = { ...PANE_TABS, tabs: [CHAT_TAB], activeTabKey: "agent-1" };
+  await renderHeader({ paneTabs: onlyChat, activeTab: CHAT_TAB, layout: PHONE_WITHOUT_BAR });
+  await expect.element(trigger).not.toBeInTheDocument();
+  expect(widthOf(find)).toBe(titleWidth + triggerWidth);
 });

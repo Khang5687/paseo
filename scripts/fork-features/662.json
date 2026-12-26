@@ -1,0 +1,15 @@
+{
+  "pr": 662,
+  "title": "fix(app): a phone's header gives the chat's name its room",
+  "tests": [
+    "packages/app/src/screens/workspace/header/workspace-compact-header.browser.test.tsx",
+    "packages/app/src/workspace/use-workspace-archive.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/back-forward.spec.ts",
+    "packages/app/e2e/browser/bottom-sheet-reopen.spec.ts",
+    "packages/app/e2e/browser/compact-workspace-header.spec.ts",
+    "packages/app/e2e/browser/sidebar-workspace-actions.spec.ts",
+    "packages/app/e2e/browser/workspace-tabs.spec.ts"
+  ]
+}

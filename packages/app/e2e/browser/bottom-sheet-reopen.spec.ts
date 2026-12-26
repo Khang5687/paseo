@@ -1,10 +1,12 @@
 import { expect, test, type Page } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
+import { openTabFromCompactMenu } from "../support/helpers/compact-workspace-scripts";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import {
   expectNoSheetOpen,
   expectOneSheetOpen,
   openTabSwitcher as openSettledTabSwitcher,
+  selectTabFromSwitcher,
   tapSheetBackdrop,
 } from "../support/helpers/sheet";
 
@@ -19,13 +21,16 @@ async function openMockAgentAtMobileBreakpoint(page: Page) {
     model: "ten-second-stream",
   });
   await openAgentRoute(page, session);
-  await expect(page.getByTestId("workspace-tab-switcher-trigger")).toBeVisible({
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible({
     timeout: 30_000,
   });
   await expectComposerVisible(page);
   await expect(page.getByRole("button", { name: /Select model/ })).toBeVisible({
     timeout: 30_000,
   });
+  // The switcher comes with the second tab.
+  await openTabFromCompactMenu(page, "new-agent");
+  await selectTabFromSwitcher(page, "Bottom sheet reopen e2e");
   return session;
 }
 

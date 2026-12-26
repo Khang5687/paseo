@@ -15,6 +15,7 @@ import { runWorkspaceActionFromCommandCenter } from "../support/helpers/command-
 import {
   compactWorkspaceMenu,
   openCompactWorkspaceMenu,
+  openTabFromCompactMenu,
   openToolsPage,
 } from "../support/helpers/compact-workspace-scripts";
 import {
@@ -623,6 +624,7 @@ test.describe("Switching with one rebound deck slot", () => {
       });
 
       await test.step("an open tab switcher closes when A takes over", async () => {
+        await openTabFromCompactMenu(page, "new-agent");
         const switcherAction = page.getByTestId("workspace-tab-switcher-new-agent");
         await page.getByTestId("workspace-tab-switcher-trigger").filter({ visible: true }).click();
         await expect(switcherAction).toBeVisible();

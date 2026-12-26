@@ -26,6 +26,7 @@ import {
 import { expectCommandCenterTab } from "../support/helpers/command-center";
 import {
   openCompactWorkspaceMenu,
+  openTabFromCompactMenu,
   toolsMenuRow,
 } from "../support/helpers/compact-workspace-scripts";
 import { expectComposerVisible, submitMessage } from "../support/helpers/composer";
@@ -49,6 +50,7 @@ import { getServerId } from "../support/helpers/server-id";
 import {
   expectNoSheetOpen,
   expectOneSheetOpen,
+  expectOnlyChatOpen,
   openTabSwitcher,
   selectTabFromSwitcher,
   tapSheetBackdrop,
@@ -998,10 +1000,17 @@ test.describe("Workspace tabs on a phone", () => {
 
     try {
       await openAgentRoute(page, session);
-      await expect(page.getByTestId("workspace-tab-switcher-trigger")).toBeVisible({
+      await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible({
         timeout: 30_000,
       });
-      await expectTabCount(page, 1);
+      await expectOnlyChatOpen(page);
+
+      await test.step("with one chat open, the header menu opens the next tab", async () => {
+        await openTabFromCompactMenu(page, "new-terminal");
+        await expectTabCount(page, 2);
+        await expect(page.getByTestId("terminal-surface").filter({ visible: true })).toHaveCount(1);
+        await selectTabFromSwitcher(page, initialTitle);
+      });
 
       await test.step("rename the agent from its actions sheet", async () => {
         await openTabSwitcher(page);
@@ -1016,7 +1025,7 @@ test.describe("Workspace tabs on a phone", () => {
         // The one chat of a workspace names the workspace too: the title at the top and the tab.
         await expect(page.getByTestId("workspace-header-title")).toHaveText(renamed);
         await expect(page.getByText(renamed, { exact: true })).toHaveCount(2);
-        await expectTabCount(page, 1);
+        await expectTabCount(page, 2);
         await expectAgentTitle(session.client, session.agentId, renamed);
         await expectOneSheetOpen(page);
         await expect(page.getByText("Rename chat", { exact: true })).toBeHidden();
@@ -1047,26 +1056,26 @@ test.describe("Workspace tabs on a phone", () => {
         await toolsMenuRow(page).click();
         await tapSettledRow(page.getByTestId("workspace-header-reopen-closed-tab"));
         await expectAgentArchivedState(session.client, session.agentId, false);
-        await expectTabCount(page, 1);
+        await expectTabCount(page, 2);
       });
 
       await test.step("the switcher footer creates terminal and draft tabs, then returns to the chat", async () => {
         await openTabSwitcher(page);
         await page.getByRole("button", { name: "New terminal", exact: true }).click();
         await expectNoSheetOpen(page);
-        await expectTabCount(page, 2);
+        await expectTabCount(page, 3);
         await expect(page.getByTestId("terminal-surface").filter({ visible: true })).toHaveCount(1);
 
         await openTabSwitcher(page);
         await page.getByRole("button", { name: "New agent", exact: true }).click();
         await expectNoSheetOpen(page);
-        await expectTabCount(page, 3);
+        await expectTabCount(page, 4);
         await expect(
           page.getByRole("textbox", { name: "Message agent..." }).filter({ visible: true }),
         ).toHaveCount(1);
 
         await selectTabFromSwitcher(page, renamed);
-        await expectTabCount(page, 3);
+        await expectTabCount(page, 4);
 
         await openTabSwitcher(page);
         await expect(page.getByText(renamed, { exact: true })).toHaveCount(2);
@@ -1101,7 +1110,7 @@ test("Rename chat in the header keeps the typed name when the window goes to Spl
     await field.fill("Plan the trip");
 
     await page.setViewportSize({ width: 590, height: 820 });
-    await expect(page.getByRole("button", { name: /Switch tabs/ })).toBeVisible();
+    await expect(page.getByTestId("compact-shell")).toBeVisible();
     await expect(field).toHaveValue("Plan the trip");
     await renameModalSubmit(page, `workspace-tab-rename-modal-agent-${agent.id}`).click();
     await expect(field).toHaveCount(0);

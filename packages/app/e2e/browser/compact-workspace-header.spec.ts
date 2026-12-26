@@ -60,7 +60,8 @@ async function expectHeaderContentsFit(
   const title = page.getByTestId("workspace-header-title");
   const project = page.getByTestId("workspace-header-subtitle");
   const badge = page.getByTestId(`host-badge-${getServerId()}`).filter({ visible: true });
-  const trigger = page.getByRole("button", { name: /Switch tabs/ });
+  const trigger = page.getByTestId("workspace-header-menu-trigger");
+  const width = page.viewportSize()!.width;
   const measure = async () => ({
     menu: await menu.boundingBox(),
     title: await title.boundingBox(),
@@ -90,6 +91,8 @@ async function expectHeaderContentsFit(
     // Long labels truncate instead of squeezing the host icon.
     expect(bounds.icon!.width).toBe(bounds.icon!.height);
     expect(bounds.badge!.x).toBeGreaterThan(bounds.project!.x + bounds.project!.width);
+    // With one chat open, the tab switcher's place belongs to the title.
+    expect(bounds.trigger!.x + 3 * 44).toBeGreaterThan(width - 20);
     expect(bounds.titleTruncated).toBe(!fits.title);
     expect(bounds.projectTruncated).toBe(!fits.project);
   }).toPass({ timeout: 5_000 });
@@ -106,8 +109,7 @@ for (const width of [320, 390]) {
       const workspace = await openNamedWorkspace(page, labels[kind]);
       try {
         const short = kind === "short";
-        // On the narrowest phone the buttons leave the project line room for a few letters.
-        await expectHeaderContentsFit(page, info, { title: short, project: short && width > 320 });
+        await expectHeaderContentsFit(page, info, { title: short, project: short });
       } finally {
         await workspace.cleanup();
       }

@@ -312,7 +312,7 @@ test("a run's terminal is clean, and goes back into the chat after a pop-out", a
     await page.locator('[data-testid^="workspace-tab-menu-terminal"]:visible').first().click();
     await page.locator('[data-testid$="-move-into-chat"]:visible').click();
     await expect(drawer).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByTestId("workspace-tab-switcher-trigger")).toContainText("1");
+    await expect(page.getByTestId("workspace-tab-switcher-trigger")).toHaveCount(0);
   } finally {
     await agent.cleanup();
   }

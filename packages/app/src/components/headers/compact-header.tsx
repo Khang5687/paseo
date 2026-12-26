@@ -37,6 +37,8 @@ const NO_SHORTCUT: ShortcutKey[] = [];
 interface CompactHeaderProps {
   /** The leading island: the sidebar menu, or a back button. */
   navigation: "menu" | "back";
+  /** Takes the leading island's place. */
+  leading?: ReactNode;
   inDesktopTitlebar?: boolean;
   /** Back button action. Defaults to navigating back. */
   onBack?: () => void;
@@ -64,6 +66,7 @@ interface CompactHeaderProps {
  */
 export function CompactHeader({
   navigation,
+  leading,
   inDesktopTitlebar = false,
   onBack,
   title,
@@ -90,6 +93,9 @@ export function CompactHeader({
     [usesTitlebarHeight, insets.top, insets.left, insets.right],
   );
 
+  const defaultLeading =
+    navigation === "menu" ? <SidebarMenuToggle /> : <BackButton onBack={onBack} />;
+
   const header = (
     <IconButtonChromeProvider value="header-island">
       <TitlebarDragSurface style={styles.chromeContainer}>
@@ -103,9 +109,7 @@ export function CompactHeader({
                 inDesktopTitlebar && styles.desktopTitlebarDividerSpace,
               ]}
             >
-              <View style={styles.island}>
-                {navigation === "menu" ? <SidebarMenuToggle /> : <BackButton onBack={onBack} />}
-              </View>
+              <View style={styles.island}>{leading ?? defaultLeading}</View>
               <View style={[styles.titleGroup, titleAction && styles.titleGroupTarget]}>
                 <CompactHeaderTitle
                   loading={loading}
