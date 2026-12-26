@@ -1940,14 +1940,21 @@ async function aheadSession(variant) {
   await starts("boot-night");
 }
 /** The address Google gave the app, as the app told the host. */
+const oldAddresses = new Set();
 async function pushAddress() {
   for (let time = 0; time < 60; time += 1) {
     try {
-      const [address] = /ExponentPushToken\[[^\]"]+\]/.exec(readFileSync("/tmp/speed-home/push-tokens.json", "utf8"));
-      return address;
+      // Each build is a new app to Google. The one before it is gone, and so is its address.
+      const all = readFileSync("/tmp/speed-home/push-tokens.json", "utf8").match(/ExponentPushToken\[[^\]"]+\]/g);
+      const address = all?.find((one) => !oldAddresses.has(one));
+      if (address) {
+        for (const one of all) oldAddresses.add(one);
+        return address;
+      }
     } catch {
-      await sleep(3000);
+      // Not there yet.
     }
+    await sleep(3000);
   }
   throw new Error("no push address");
 }
@@ -2063,8 +2070,10 @@ async function readySession(variant) {
   });
   const icon = { extras: "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER" };
   let isThere = Promise.resolve();
+  let hasCode = false;
   const willBeThere = () => {
-    isThere = new Promise((resolve) => (onHello = resolve));
+    hasCode = false;
+    isThere = new Promise((resolve) => (onHello = resolve)).then(() => (hasCode = true));
   };
   const open = async (part, chat, words, { extras }, facts = {}, film = false) => {
     let ended = null;
@@ -2074,7 +2083,8 @@ async function readySession(variant) {
       await sleep(1500);
     }
     const expect = { ...deck(chat.workspaceId), agentId: chat.agentId, words, wanted: words ? ["shown", "words"] : ["shown"] };
-    const early = pid() ? ask("expect", expect).catch(() => null) : null;
+    // Only an app whose code runs can listen before the tap.
+    const early = hasCode && pid() ? ask("expect", expect).catch(() => null) : null;
     const memoryBefore = pid() ? memory() : 0;
     shell(`logcat -c; am start -n ${APP}/.MainActivity ${extras}`);
     if (!early) await Promise.race([isThere, sleep(40_000)]);
@@ -2667,7 +2677,7 @@ if (process.env.LABEL.includes("boot") && !/typing|draw|again/.test(process.env.
       const rows = results.filter((row) => row.part === part && row.variant === variant);
       if (rows.length)
         table.push(
-          `| ${part} | ${variant} | ${rows.length} | ${names.map((name) => median(rows.map((row) => row.steps[name]))).join(" | ")} |`,
+          `| ${part} | ${variant} | ${rows.length} | ${names.map((name) => median(rows.map((row) => row.steps?.[name]))).join(" | ")} |`,
         );
     }
   writeFileSync(`${out}/table.md`, `${table.join("\n")}\n`);
