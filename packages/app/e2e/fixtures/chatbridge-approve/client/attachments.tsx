@@ -87,7 +87,9 @@ function FileTile({ file, openFile, styles }: TileProps) {
       style={styles.file}
       testID="send-card-file"
     >
-      <Icon name={file.kind === "image" ? "Image" : "FileText"} size={18} color={styles.muted.color} />
+      <View style={styles.fileIcon}>
+        <Icon name={file.kind === "image" ? "Image" : "FileText"} size={18} color={styles.muted.color} />
+      </View>
       <View style={styles.fileText}>
         <Text numberOfLines={1} ellipsizeMode="middle" style={styles.fileName}>
           {file.name}

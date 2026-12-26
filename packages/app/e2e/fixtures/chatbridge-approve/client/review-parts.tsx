@@ -108,8 +108,8 @@ function EdgeFade({ edge, styles }: { edge: "top" | "bottom"; styles: CardStyles
   );
 }
 
-/** A bubble with less than this in view counts as out of sight. */
-const GLIMPSE = 16;
+/** A message with less than this in view shows no word he could read through the fade: it counts as out of sight. */
+const GLIMPSE = 40;
 
 /**
  * The bubbles, in the room there is. Both edges fade while something is behind them, and it says how many whole

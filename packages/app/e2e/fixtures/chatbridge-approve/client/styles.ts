@@ -123,6 +123,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
       borderColor: c.border,
       backgroundColor: c.surface0,
     },
+    fileIcon: { flexShrink: 0 },
     fileText: { flexShrink: 1, minWidth: 0 },
     fileName: { color: c.foreground, fontSize: small + 1 },
     link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 44 },
