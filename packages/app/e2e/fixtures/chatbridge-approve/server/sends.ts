@@ -203,7 +203,10 @@ export class Sends {
       const [late] = now - record.due > ON_TIME_MS ? this.tooLate(record) : [];
       if (late !== undefined) return this.backToHim(record, late);
       const morning = dueAfter(now, { waitMs: 0, anyHour: record.job.anyHour });
-      if (morning > now) return this.approve(record, "holding", morning);
+      if (morning > now) {
+        if (morning > (record.job.validUntil ?? 0)) return this.backToHim(record, this.endsBeforeMorning(record));
+        return this.approve(record, "holding", morning);
+      }
     }
     if (now - record.due > MAX_LATE_MS) {
       return this.backToHim(record, `it was for ${clockOf(record.due, now)}, and Paseo was not running then`);
@@ -540,7 +543,11 @@ export class Sends {
     const now = this.options.now();
     const due = dueAfter(now, job);
     if (due === now + job.waitMs || due <= (job.validUntil ?? 0)) return [];
-    return [`it would wait for the morning, and your yes ends before that, at ${clockOf(job.validUntil ?? 0, now)}`];
+    return [this.endsBeforeMorning(record)];
+  }
+
+  private endsBeforeMorning({ job }: SendRecord): string {
+    return `it would wait for the morning, and your yes ends before that, at ${clockOf(job?.validUntil ?? 0, this.options.now())}`;
   }
 
   /** His wait is not over yet, though the clock may say so. After a restart only the clock is left. */

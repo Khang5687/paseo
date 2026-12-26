@@ -902,7 +902,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     // He is typing when the job ends: it waits for him, with the numbers in his own words.
     const typing = await askLater(agent.agentId, { job: { sentence: "note", wait: 0 } });
     await expect(card).toContainText("The agent asks for no wait");
-    await expect(card).toContainText("note: here the agent may write a sentence");
+    await expect(card).toContainText("note: the agent writes up to 200 characters here");
     await main.click();
     await line.click();
     await card.getByTestId("send-card-edit").first().click();

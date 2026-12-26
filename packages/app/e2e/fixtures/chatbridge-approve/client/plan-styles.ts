@@ -33,6 +33,7 @@ export function makePlanStyles(theme: PluginTheme) {
     planText: { flex: 1, minWidth: 0, color: c.foreground, fontSize: small + 1, lineHeight: Math.round((small + 1) * 1.35) },
     countdown: { flex: 1, minWidth: 0, color: c.foreground, fontSize: base, fontWeight: "600", fontVariant: ["tabular-nums"] },
     hint: { color: c.foregroundMuted, fontSize: small, paddingHorizontal: 12, paddingTop: 8 },
+    ended: { color: c.foregroundMuted, fontSize: small, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12 },
     // Gives way before the buttons do, and scrolls then.
     panel: { flexGrow: 0, flexShrink: 100 },
     panelContent: { gap: 8, paddingTop: 8 },
@@ -65,6 +66,7 @@ export function makePlanStyles(theme: PluginTheme) {
     later: { borderStyle: "dashed", backgroundColor: "transparent" },
     // With the keyboard up there is little room: the files scroll, the words and the buttons stay.
     editorFiles: { flexGrow: 0, flexShrink: 100, minHeight: 0 },
+    editorProblem: { color: c.statusDanger, fontSize: small, paddingTop: 6 },
     fileOff: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 
     screen: { flex: 1 },

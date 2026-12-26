@@ -154,12 +154,18 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
             testID="send-card-input"
             value={typing.text}
           />
+          {card.error ? (
+            <Text numberOfLines={2} style={plan.editorProblem}>
+              {problemText(card)}
+            </Text>
+          ) : null}
           <EditorFiles cardId={card.id} message={typingIn} draft={typing} styles={styles} plan={plan} />
         </View>
       ) : (
         <Body card={card} changes={changes} styles={styles} plan={plan} openFile={isOpen(card.state) ? openFile : null} onStopToEdit={() => answer("stop")} />
       )}
-      {sentenceIn(card) ? <Text style={plan.hint}>{`${sentenceIn(card)}: here the agent may write a sentence, up to 200 characters.`}</Text> : null}
+      {!panel && !typing && sentenceIn(card) ? <Text style={plan.hint}>{`${sentenceIn(card)}: the agent writes up to 200 characters here`}</Text> : null}
+      {isOpen(card.state) ? null : <Text style={plan.ended}>{lineText(card, now)}</Text>}
       {strange.length > 0 ? <Text style={plan.hint}>{`The agent does not know {${strange[0]}}. It fills only the parts that were there.`}</Text> : null}
       {inOne ? (
         <Buttons

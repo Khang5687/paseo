@@ -14,9 +14,9 @@ import { DEFAULT_TERMS, sendSettings } from "./shared/settings";
 const DEFAULT_PORT = 47821;
 const TEN_MINUTES = 10 * 60 * 1000;
 const ONE_DAY = 24 * 60 * 60 * 1000;
-/** How close to its time a send goes out. */
 /** So long another one may hold the port before he hears of it. */
 const PORT_PATIENCE_MS = 60_000;
+/** How close to its time a send goes out. */
 const TICK_MS = 5_000;
 const PREVIEW_MAX_BYTES = 3 * 1024 * 1024;
 

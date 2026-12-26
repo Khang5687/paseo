@@ -64,7 +64,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     small: { color: c.foregroundMuted, fontSize: small },
     iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     // Gives way before the reason above it does, down to the row of the pill.
-    body: { flexShrink: 1000, minHeight: MORE + 4 },
+    body: { flexShrink: 1000, minHeight: MORE + FADE },
     list: { flexGrow: 0, flexShrink: 1, minHeight: 0 },
     listContent: { paddingHorizontal: PAD, paddingVertical: 2 },
     fade: { position: "absolute", left: 0, right: 0, height: FADE },
