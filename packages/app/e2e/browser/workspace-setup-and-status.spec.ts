@@ -565,6 +565,17 @@ test.describe("Workspace delayed status", () => {
 
       await forkMostRecentAssistantTurnToNewTab(page);
       await expectChatHistoryAttachment(page);
+      // The row alone cannot tell when to suppress updates: right after the fork it still shows the
+      // "done" from before, and a suppressed "done" would leave it on "running".
+      const sentStatuses: unknown[] = [];
+      gate.setServerMessageTransformer((message) => {
+        const sent = (message.payload as { workspace?: { id?: unknown; status?: unknown } })
+          ?.workspace;
+        if (message.type === "workspace_update" && sent?.id === workspace.workspaceId) {
+          sentStatuses.push(sent.status);
+        }
+        return false;
+      });
       await submitMessage(page, "Please hold a running shell tool call for 90000ms.");
       let forkId = "";
       await expect
@@ -581,9 +592,11 @@ test.describe("Workspace delayed status", () => {
         (agent) => agent.status === "running",
         30_000,
       );
+      await expect.poll(() => sentStatuses.at(-1), { timeout: 15_000 }).toBe("running");
       await workspace.client.cancelAgent(forkId);
       await workspace.client.waitForFinish(forkId, 30_000);
       await workspace.client.clearWorkspaceAttention(workspace.workspaceId);
+      await expect.poll(() => sentStatuses.at(-1), { timeout: 15_000 }).toBe("done");
       await expect(row.getByTestId("workspace-status-indicator-done")).toBeVisible({
         timeout: 15_000,
       });
