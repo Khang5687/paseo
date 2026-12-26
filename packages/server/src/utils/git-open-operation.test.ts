@@ -313,22 +313,110 @@ describe("rule: a squash into base that does not finish leaves the base as it wa
       );
       expect(read("work.txt")).toBe("mine\n");
     });
+  });
+});
 
-    it("who stashes in another worktree before his own changes are back", async () => {
-      git(repo, "config", "merge.autostash", "true");
-      write("mine.txt", "changed\n");
-      writeFileSync(join(repo, "new.txt"), "theirs\n");
-      const { status } = everything(mainWorktree);
-      hook(
-        "reference-transaction",
-        `[ "$1" = committed ] && grep -q refs/stash && mkdir '${join(root, "once")}' 2>/dev/null || exit 0
-(unset $(git rev-parse --local-env-vars); git -C '${repo}' stash push -qm theirs) >/dev/null 2>&1`,
+it("a squash into base does not start over his edits in the same file, with merge.autostash", async () => {
+  git(repo, "config", "merge.autostash", "true");
+  git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+  writeFileSync(join(mainWorktree, "file.txt"), "changed\n");
+  const before = everything(mainWorktree);
+  await expect(mergeToBase(repo, { baseRef: "main", mode: "squash" })).rejects.toThrow("file.txt");
+  expect(everything(mainWorktree)).toEqual(before);
+});
+
+const MERGES = Object.entries(ACTIONS).filter(([name]) => /into base|update from base$/.test(name));
+
+describe.each(MERGES)("rule: %s that is refused leaves the checkout as it was", (_name, action) => {
+  /** Both sides have commits of their own, with nothing in conflict. */
+  beforeEach(() => {
+    git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+    commit(mainWorktree, "main.txt", "from main\n");
+    commit(mainWorktree, "both.txt", "from main\n");
+    commit(repo, "feature.txt", "from the branch\n");
+    git(repo, "config", "user.useConfigOnly", "true");
+  });
+
+  /** What the action brings into the checkout. */
+  const incoming = () => (action.checkout() === repo ? "main.txt" : "feature.txt");
+
+  it.skipIf(process.platform === "win32").each([
+    ["says no", ""],
+    ["says CONFLICT (content)", "echo 'CONFLICT (content): in my hook' >&2"],
+    ["changed the files first", 'echo changed >> "$FILE"'],
+    [
+      "changed, staged and changed them again",
+      'echo a >> "$FILE"; git add "$FILE"; echo b >> "$FILE"',
+    ],
+    ["took a file away", 'rm "$FILE"'],
+    ["staged a new file", "echo new > made-by-hook.txt; git add made-by-hook.txt"],
+  ])("by a hook that %s", async (_does, script) => {
+    const cwd = action.checkout();
+    for (const name of ["pre-commit", "pre-merge-commit"]) {
+      writeFileSync(
+        join(repo, ".git", "hooks", name),
+        `#!/bin/sh\nFILE=${incoming()}\n${script}\necho 'not on my watch' >&2\nexit 1\n`,
+        { mode: 0o755 },
       );
-      await expect(squash()).rejects.toThrow("Merge conflict");
-      expect(everything(mainWorktree).status).toBe(status);
-      expect(read("mine.txt")).toBe("changed\n");
-      expect(git(repo, "stash", "list", "-1")).toContain("theirs");
-    });
+    }
+    writeFileSync(join(cwd, "untracked.txt"), "mine\n");
+    if (cwd === mainWorktree) {
+      writeFileSync(join(cwd, "both.txt"), "changed\n");
+    } else {
+      // "Update from base" wants a clean checkout.
+      git(cwd, "add", "untracked.txt");
+      git(cwd, "commit", "-qnm", "mine");
+    }
+    const before = everything(cwd);
+    const error = await action.run().catch((reason: unknown) => reason);
+    expect(String(error)).toContain("not on my watch");
+    expect(String(error)).not.toContain("Merge conflict");
+    expect(everything(cwd)).toEqual(before);
+    expect(readFileSync(join(cwd, "untracked.txt"), "utf8")).toBe("mine\n");
+    if (cwd === mainWorktree) {
+      expect(readFileSync(join(cwd, "both.txt"), "utf8")).toBe("changed\n");
+    }
+  });
+
+  it("because signing fails", async () => {
+    git(repo, "config", "commit.gpgsign", "true");
+    git(repo, "config", "gpg.program", join(root, "no-such-program"));
+    const before = everything(action.checkout());
+    await expect(action.run()).rejects.toThrow("no-such-program");
+    expect(everything(action.checkout())).toEqual(before);
+  });
+
+  it('because a file with "conflict" in its name is in the way', async () => {
+    const cwd = action.checkout();
+    commit(cwd === repo ? mainWorktree : repo, "CONFLICT (a).txt", "theirs\n");
+    writeFileSync(join(cwd, "CONFLICT (a).txt"), "mine\n");
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    const before = everything(cwd);
+    const error = await action.run().catch((reason: unknown) => reason);
+    expect(String(error)).toContain("would be overwritten by merge");
+    expect(String(error)).toContain("CONFLICT (a).txt");
+    expect(String(error)).not.toContain("Merge conflict");
+    expect(everything(cwd)).toEqual(before);
+    expect(readFileSync(join(cwd, "CONFLICT (a).txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("still says merge conflict when git solved it from memory, or merges another way", async () => {
+    const cwd = action.checkout();
+    commit(repo, "both.txt", "from the branch\n");
+    const before = everything(cwd);
+    git(repo, "config", "pull.twohead", "resolve");
+    await expect(action.run()).rejects.toThrow("Merge conflict");
+    expect(everything(cwd)).toEqual(before);
+    git(repo, "config", "--unset", "pull.twohead");
+    git(repo, "config", "rerere.enabled", "true");
+    git(repo, "config", "rerere.autoupdate", "true");
+    stop(cwd, ["merge", cwd === repo ? "main" : "feature"]);
+    writeFileSync(join(cwd, "both.txt"), "solved\n");
+    git(cwd, "add", "both.txt");
+    git(cwd, "commit", "-qm", "solved");
+    git(cwd, "reset", "-q", "--hard", "HEAD~1");
+    await expect(action.run()).rejects.toThrow("Merge conflict");
+    expect(everything(cwd)).toEqual(before);
   });
 });
 

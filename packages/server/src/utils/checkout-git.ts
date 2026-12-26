@@ -67,7 +67,7 @@ import type { CheckoutReadSession } from "./checkout-read-session.js";
 import {
   assertNoOpenGitOperation,
   assertNothingStaged,
-  cancelConflictedSquash,
+  cancelSquash,
   cancelOwnGitOperation,
   readFetchedCommits,
 } from "./git-open-operation.js";
@@ -75,7 +75,6 @@ import {
   assertMergeKeepsIgnoredFiles,
   assertRebaseKeepsIgnoredFiles,
   assertStashKeepsIgnoredFiles,
-  IgnoredFileInTheWayError,
 } from "./git-ignored-files.js";
 import {
   areEquivalentPaths,
@@ -201,14 +200,6 @@ interface PullRequestLookupTargetPushConfig {
   pushRemoteUrl: string | null;
   originRemoteUrl: string | null;
   resolvedBaseRef: string | null;
-}
-
-function getErrorStderr(error: Error): string {
-  return "stderr" in error && typeof error.stderr === "string" ? error.stderr : "";
-}
-
-function getErrorStdout(error: Error): string {
-  return "stdout" in error && typeof error.stdout === "string" ? error.stdout : "";
 }
 
 function throwBranchNotFound(branch: string | undefined): never {
@@ -1923,7 +1914,7 @@ async function abortGitPullConflictState(cwd: string, context?: CheckoutContext)
 }
 
 /** `merged` is what the merge was given, as it was before the merge and by name: it may have moved. */
-async function abortConflictedMerge(cwd: string, merged: readonly string[]): Promise<void> {
+async function abortOwnMerge(cwd: string, merged: readonly string[]): Promise<void> {
   const gitDir = await resolveAbsoluteGitDir(cwd);
   if (!gitDir) return;
   await cancelOwnGitOperation({ cwd, gitDir, runGit: runGitCommand }, merged);
@@ -5180,62 +5171,40 @@ export async function discardChanges(
   }
 }
 
-interface DetectMergeToBaseConflictInput {
-  operationCwd: string;
-  cancel: () => Promise<void>;
-  error: unknown;
-  baseRef: string;
-  currentBranch: string;
+// With autostash git brings the user's edits back into the files of a squash before its commit, and
+// nothing tells them from the squash when the commit is refused. Without, git asks to commit first.
+const NO_AUTOSTASH = ["-c", "merge.autostash=false"];
+
+/** Git stopped a merge before it was done. */
+class MergeStoppedError extends Error {
+  readonly hasConflict: boolean;
+
+  constructor(args: readonly string[], { stdout, stderr }: { stdout: string; stderr: string }) {
+    super(`Git command failed: git merge ${args.join(" ")}\n${stderr}\n${stdout}`);
+    this.name = "MergeStoppedError";
+    // Git's own lines. The word can also be in a file name or in what a hook says.
+    this.hasConflict = /^(CONFLICT \(|Automatic merge failed)/m.test(stdout);
+  }
 }
 
-async function detectAndThrowMergeToBaseConflict(
-  input: DetectMergeToBaseConflictInput,
+async function runMerge(
+  cwd: string,
+  args: readonly string[],
+  config: readonly string[] = [],
 ): Promise<void> {
-  const { operationCwd, cancel, error, baseRef, currentBranch } = input;
-  const errorDetails =
-    error instanceof Error
-      ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
-      : String(error);
-  try {
-    const [unmergedOutput, lsFilesOutput, statusOutput] = await Promise.all([
-      runGitCommand(["diff", "--name-only", "--diff-filter=U"], { cwd: operationCwd }),
-      runGitCommand(["ls-files", "-u"], { cwd: operationCwd }),
-      runGitCommand(["status", "--porcelain"], { cwd: operationCwd }),
-    ]);
-    const statusConflicts = statusOutput.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .filter((line) => /^(UU|AA|DD|AU|UA|UD|DU)\s/.test(line))
-      .map((line) => line.slice(3).trim());
-    const conflicts = [
-      ...unmergedOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      ...lsFilesOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => line.split("\t").at(-1) ?? ""),
-      ...statusConflicts,
-    ].filter(Boolean);
-    const conflictDetected =
-      conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
-    if (conflictDetected) {
-      await cancel();
-      throw new MergeConflictError({
-        baseRef,
-        currentBranch,
-        conflictFiles: conflicts.length > 0 ? conflicts : [],
-      });
-    }
-  } catch (innerError) {
-    if (innerError instanceof MergeConflictError) {
-      throw innerError;
-    }
-    // ignore detection failures
-  }
+  const result = await runGitCommand([...config, "merge", "--no-overwrite-ignore", ...args], {
+    cwd,
+    timeout: 120_000,
+    acceptExitCodes: [0, 1],
+    envOverlay: { LC_ALL: "C" },
+  });
+  if (result.exitCode !== 0) throw new MergeStoppedError(args, result);
+}
+
+/** The files a merge stopped at, or null when something else stopped it. */
+async function readMergeConflict(cwd: string, error: unknown): Promise<string[] | null> {
+  if (!(error instanceof MergeStoppedError && error.hasConflict)) return null;
+  return listUnmergedFiles(cwd).catch(() => []);
 }
 
 export async function mergeToBase(
@@ -5271,7 +5240,7 @@ export async function mergeToBase(
   const mode = options.mode ?? "merge";
   await requireNoOpenGitOperation(operationCwd, context);
   const merged = [await resolveMergedCommit(operationCwd, sourceRef), sourceRef];
-  let cancel = () => abortConflictedMerge(operationCwd, merged);
+  let cancel = () => abortOwnMerge(operationCwd, merged);
   const target = { cwd: operationCwd, runGit: runGitCommand };
   if (mode === "squash") await assertNothingStaged(target);
   try {
@@ -5286,23 +5255,16 @@ export async function mergeToBase(
     if (mode === "squash") {
       // An agent may have staged something during the checkout.
       await assertNothingStaged(target);
-      const squash = await runGitCommand(
-        ["merge", "--no-overwrite-ignore", "--squash", sourceRef],
-        {
-          cwd: operationCwd,
-          timeout: 120_000,
-          acceptExitCodes: [0, 1],
-        },
-      );
-      if (squash.exitCode === 1) {
-        // Where it could fast-forward it met no conflict: a file was in the way and nothing started.
-        // An agent may have staged a file since the check, and a reset would delete it.
-        const fastForward = await runGitCommand(
-          ["merge-base", "--is-ancestor", "HEAD", sourceRef],
-          { cwd: operationCwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
-        );
-        if (fastForward.exitCode === 1) cancel = () => cancelConflictedSquash(target);
-        throw new Error(`Squash merge failed\n${squash.stderr}\n${squash.stdout}`);
+      try {
+        await runMerge(operationCwd, ["--squash", sourceRef], NO_AUTOSTASH);
+        cancel = () => cancelSquash(target);
+      } catch (error) {
+        // With no conflict nothing started: a file was in the way. An agent may have staged a file
+        // since the check, and a reset would delete it.
+        if (error instanceof MergeStoppedError && error.hasConflict) {
+          cancel = () => cancelSquash(target);
+        }
+        throw error;
       }
       const message =
         options.commitMessage ?? `Squash merge ${currentBranch} into ${normalizedBaseRef}`;
@@ -5311,21 +5273,14 @@ export async function mergeToBase(
         timeout: 120_000,
       });
     } else {
-      await runGitCommand(["merge", "--no-overwrite-ignore", sourceRef], {
-        cwd: operationCwd,
-        timeout: 120_000,
-      });
+      await runMerge(operationCwd, [sourceRef]);
     }
   } catch (error) {
-    if (error instanceof IgnoredFileInTheWayError) throw error;
-    await detectAndThrowMergeToBaseConflict({
-      operationCwd,
-      cancel,
-      error,
-      baseRef: normalizedBaseRef,
-      currentBranch,
-    });
-    throw error;
+    const conflictFiles = await readMergeConflict(operationCwd, error);
+    // Also when git merged and a hook or the signing refused the commit.
+    await cancel();
+    if (!conflictFiles) throw error;
+    throw new MergeConflictError({ baseRef: normalizedBaseRef, currentBranch, conflictFiles });
   } finally {
     if (isSameCheckout && originalBranch && originalBranch !== normalizedBaseRef) {
       try {
@@ -5385,77 +5340,16 @@ export async function mergeFromBase(
     bestBaseRef.ref,
   );
   try {
-    await runGitCommand(["merge", "--no-overwrite-ignore", bestBaseRef.ref], {
-      cwd,
-      timeout: 120_000,
-    });
+    await runMerge(cwd, [bestBaseRef.ref]);
   } catch (error) {
-    await detectAndThrowMergeFromBaseConflict({
-      cwd,
-      merged,
-      error,
+    const conflictFiles = await readMergeConflict(cwd, error);
+    await abortOwnMerge(cwd, merged);
+    if (!conflictFiles) throw error;
+    throw new MergeFromBaseConflictError({
       baseRef: bestBaseRef.name,
       currentBranch,
+      conflictFiles,
     });
-    throw error;
-  }
-}
-
-interface DetectMergeFromBaseConflictInput {
-  cwd: string;
-  merged: readonly string[];
-  error: unknown;
-  baseRef: string;
-  currentBranch: string;
-}
-
-async function detectAndThrowMergeFromBaseConflict(
-  input: DetectMergeFromBaseConflictInput,
-): Promise<void> {
-  const { cwd, merged, error, baseRef, currentBranch } = input;
-  const errorDetails =
-    error instanceof Error
-      ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
-      : String(error);
-  try {
-    const [unmergedOutput, lsFilesOutput, statusOutput] = await Promise.all([
-      runGitCommand(["diff", "--name-only", "--diff-filter=U"], { cwd }),
-      runGitCommand(["ls-files", "-u"], { cwd }),
-      runGitCommand(["status", "--porcelain"], { cwd }),
-    ]);
-    const statusConflicts = statusOutput.stdout
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean)
-      .filter((line) => /^(UU|AA|DD|AU|UA|UD|DU)\s/.test(line))
-      .map((line) => line.slice(3).trim());
-    const conflicts = [
-      ...unmergedOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean),
-      ...lsFilesOutput.stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => line.split("\t").at(-1) ?? ""),
-      ...statusConflicts,
-    ].filter(Boolean);
-    const conflictDetected =
-      conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
-    if (conflictDetected) {
-      await abortConflictedMerge(cwd, merged);
-      throw new MergeFromBaseConflictError({
-        baseRef,
-        currentBranch,
-        conflictFiles: conflicts.length > 0 ? conflicts : [],
-      });
-    }
-  } catch (innerError) {
-    if (innerError instanceof MergeFromBaseConflictError) {
-      throw innerError;
-    }
-    // ignore detection failures
   }
 }
 
