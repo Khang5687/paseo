@@ -36,16 +36,18 @@ class PaseoSendService : HeadlessJsTaskService() {
       stopSelf()
       return START_NOT_STICKY
     }
-    val isLastStart = startsOnTheirWay.decrementAndGet() == 0
     try {
       startInForeground(title, intent.getStringExtra(EXTRA_CHANNEL_NAME) ?: title)
     } catch (error: Exception) {
       Log.w(TAG, "Could not show the sending notice", error)
       stopSelf()
       return START_NOT_STICKY
+    } finally {
+      // Only now, with the notice there, may a stop end the service from outside.
+      startsOnTheirWay.decrementAndGet()
     }
-    if (isLastStart && stopAsked) {
-      stopSelf()
+    if (startsOnTheirWay.get() == 0 && stopAsked) {
+      stopSelf(startId)
       return START_NOT_STICKY
     }
     if (!taskRunning) {

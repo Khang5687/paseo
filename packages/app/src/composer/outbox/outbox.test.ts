@@ -286,6 +286,14 @@ it("keeps the phone's app going when he leaves it with a message on its way into
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words"]);
   expect(android.isServiceRunning).toBe(false);
+
+  changeAppState("active");
+  android.mayStart = true;
+  void send("more words");
+  await vi.advanceTimersByTimeAsync(5);
+  expect(android.isServiceRunning).toBe(false);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(host.taken).toEqual(["words", "more words"]);
 });
 
 it("offers no Cancel once the message may have arrived", async () => {
