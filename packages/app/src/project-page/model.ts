@@ -7,13 +7,11 @@ import {
   isAgentWaitingOnlyOnCommands,
   type AgentStateBucketInput,
 } from "@getpaseo/protocol/agent-state-bucket";
-import { countWaitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
-import { countUnheldQuestions } from "@getpaseo/protocol/question-hold";
 import type { ProjectStatusKind } from "@/hooks/sidebar-workspaces-view-model";
 import type { NeedsYouChat, OwnerTodoRow } from "@/needs-you/model";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import type { Agent, SessionState } from "@/stores/session-store";
-import { workspaceAgentStatus } from "@/utils/workspace-agent-activity";
+import { toAgentStateBucketInput } from "@/utils/workspace-agent-activity";
 
 /**
  * The project page (owner decisions q541-q546, docs/project-page.md): one page per sidebar
@@ -50,6 +48,7 @@ export type ProjectPageAgentInput = Pick<
   | "createdAt"
   | "requiresAttention"
   | "attentionReason"
+  | "awaitingAnswer"
   | "pendingPermissions"
   | "openQuestions"
   | "ownerTodos"
@@ -130,19 +129,11 @@ export function chatState(
   agent: ProjectPageAgentInput,
   serverInfo: ProjectPageSessionInput["serverInfo"],
 ): ProjectPageChatState {
-  const input: AgentStateBucketInput = {
-    status: agent.status === "initializing" ? "running" : workspaceAgentStatus(agent),
-    pendingPermissionCount: agent.pendingPermissions.length,
-    requiresAttention: agent.requiresAttention,
-    attentionReason: agent.attentionReason,
-    openQuestionCount: countUnheldQuestions(agent.openQuestions),
-    waitingCommandCount: hostSupportsFeature(serverInfo, "ownerTodoCommands")
-      ? countWaitingCommandTodos(agent.ownerTodos)
-      : 0,
-    backgroundWork: agent.backgroundWork,
-    waitingOn: agent.waitingOn,
-    onHold: Boolean(agent.pausedBy),
-  };
+  const input = toAgentStateBucketInput(
+    agent,
+    hostSupportsFeature(serverInfo, "ownerTodoCommands"),
+  );
+  if (agent.status === "initializing") input.status = "running";
   return {
     kind: chatStateKind(input),
     waitingOn: getAgentWaitingOn(input),

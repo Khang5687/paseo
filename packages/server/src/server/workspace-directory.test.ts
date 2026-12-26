@@ -243,6 +243,14 @@ class WorkspaceStatus {
     return Object.fromEntries(entries.entries.map((entry) => [entry.id, entry.status]));
   }
 
+  async askedBy(): Promise<WorkspaceDescriptorPayload["askedBy"]> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-asked-by",
+    });
+    return entries.entries[0]?.askedBy;
+  }
+
   async commandsOnly(): Promise<boolean | undefined> {
     const entries = await this.directory.listFetchEntries({
       type: "fetch_workspaces_request",
@@ -295,6 +303,14 @@ class WorkspaceStatus {
       cwd: this.workspace.cwd,
       workspaceId: this.workspace.workspaceId,
       activity: { state: "idle", changedAt },
+    });
+  }
+
+  hasAskingTerminal(changedAt: number): void {
+    this.terminals.push({
+      cwd: this.workspace.cwd,
+      workspaceId: this.workspace.workspaceId,
+      activity: { state: "attention", attentionReason: "needs_input", changedAt },
     });
   }
 
@@ -1132,6 +1148,33 @@ describe("WorkspaceDirectory", () => {
     workspace.hasWorkingTerminal(changedAt);
 
     await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
+  });
+
+  test("names the chats that ask, and says whether a terminal does", async () => {
+    const chat = new WorkspaceStatus();
+    chat.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    chat.hasRootAgentWithUnavailableParent({
+      id: "agent-also",
+      status: "idle",
+      pendingPermissionCount: 1,
+    });
+    chat.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(chat.askedBy()).resolves.toEqual({
+      agentIds: ["agent-also", "agent-asks"],
+      terminal: false,
+    });
+
+    const both = new WorkspaceStatus();
+    both.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    both.hasAskingTerminal(new Date(NOW).getTime());
+    await expect(both.askedBy()).resolves.toEqual({
+      agentIds: ["agent-asks"],
+      terminal: true,
+    });
+
+    const quiet = new WorkspaceStatus();
+    quiet.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(quiet.askedBy()).resolves.toBeUndefined();
   });
 
   test("working terminal statusEnteredAt uses terminal changedAt", async () => {

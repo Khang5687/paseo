@@ -9,12 +9,21 @@ or the first chip in the phone's chip row. Route: `/needs-you`
 
 A chat waits when its sidebar row is `needs_input`, the signature-color status (purple by default): a pending permission or
 question box, open ❓ questions ([docs/questions.md](questions.md)), a to-do that names a command
-for you to run ([docs/owner-todos.md](owner-todos.md)), or a reply that asks something. The page reads the same `WorkspaceDescriptor.status` the sidebar dot reads, through
-`deriveEffectiveWorkspaceStatus`. One case differs: a chat that failed with questions or commands
+for you to run ([docs/owner-todos.md](owner-todos.md)), or a reply that asks something. The page asks
+`deriveEffectiveWorkspaceStatus` (`packages/app/src/workspace-status/index.ts`), as the sidebar row, the
+project's mark and count, the board and the dock badge do. One case differs: a chat that failed with questions or commands
 still open keeps its red dot, and waits here all the same.
 
+- A chat's own open question wins over the host's word for its row. The two travel apart, and the
+  row's word can be late. The host names who asks (`askedBy`): the chats, and whether a terminal does,
+  whose question shows in no chat. Once the app has seen each named chat answered, that
+  `needs_input` counts no more (`markAnsweredAsks`), until the host says something else about who
+  asks. The app goes by the names and not by the chats it would count itself: the host also counts a
+  subagent whose parent is gone, and chats the app has not loaded. A host that names nobody keeps
+  its word.
 - Hidden (`background`) and archiving workspaces are left out.
-- The longest waiting chat comes first, by `statusEnteredAt`. A host that sends no time sorts last.
+- The longest waiting chat comes first, by the host's `statusEnteredAt`, or by when the chat asked
+  while only the chat says so. A host that sends no time sorts last.
 - The chat you are answering keeps its place, and stays listed when its agent goes back to work.
   You are answering it while the cursor is in one of its fields or a card holds words you have not
   sent (`holdPlaces` and `useAnswerableChats`). It leaves once you send or empty the card. The

@@ -29,7 +29,10 @@ function workspace(id: string, status: WorkspaceDescriptor["status"]): Workspace
 function stateWith(...workspaces: WorkspaceDescriptor[]) {
   return {
     sessions: {
-      srv_a: { workspaces: new Map(workspaces.map((entry) => [entry.id, entry])) },
+      srv_a: {
+        workspaces: new Map(workspaces.map((entry) => [entry.id, entry])),
+        workspaceAgentActivity: new Map(),
+      },
     },
   };
 }
@@ -56,12 +59,14 @@ describe("desktop-badge-state", () => {
     const state = {
       sessions: {
         srv_a: {
+          workspaceAgentActivity: new Map(),
           workspaces: new Map([
             ["a", workspace("a", "done")],
             ["b", workspace("b", "attention")],
           ]),
         },
         srv_b: {
+          workspaceAgentActivity: new Map(),
           workspaces: new Map([
             ["c", workspace("c", "running")],
             ["d", workspace("d", "needs_input")],

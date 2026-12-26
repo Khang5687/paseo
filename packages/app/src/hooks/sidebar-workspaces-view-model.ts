@@ -192,7 +192,7 @@ export function createSidebarWorkspaceEntry(input: {
     statusEnteredAt: effectiveStatus.enteredAt,
     waitingOn: input.workspace.waitingOn ?? 0,
     heartbeatCount: input.workspace.heartbeatCount ?? 0,
-    commandsOnly: effectiveStatus.status === "needs_input" && input.workspace.commandsOnly === true,
+    commandsOnly: effectiveStatus.commandsOnly,
     createdAt: input.workspace.createdAt,
     lastUserMessageAt: input.workspace.lastUserMessageAt,
     archivingAt: input.workspace.archivingAt,
@@ -314,7 +314,7 @@ function collectProjectWorkspaceStatuses(input: ProjectStatusInput): ProjectWork
       workspace,
       status: effective.status,
       waiting: effective.status === "running" && blockedOnJob,
-      commandsOnly: effective.status === "needs_input" && workspace.commandsOnly === true,
+      commandsOnly: effective.commandsOnly,
       activity,
     });
   });
