@@ -1,4 +1,5 @@
 import React, { act, useMemo } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,8 +41,11 @@ function messagesFrom(from: number): OutlineMessage[] {
   });
 }
 
-/** The list opened at message 240 while only the messages from 200 on are known. */
-async function openList() {
+/**
+ * The list opened at message 240 while only the messages from 200 on are known. `onMount` runs when
+ * the list is in the page and has not heard its own size yet.
+ */
+async function openList(onMount?: (show: (all: OutlineMessage[]) => void) => void) {
   const reading = createActivePromptPublisher();
   reading.publish(READING);
   const Pane = ({ all, own }: Pick<OwnMessages, "all" | "own">) => {
@@ -63,12 +67,24 @@ async function openList() {
       </CoreRegistriesProvider>
     );
   };
-  const show = (all: OutlineMessage[]) => {
-    const own = all.filter((message) => !message.fromScript);
-    return act(async () => root.render(<Pane all={all} own={own} />));
-  };
-  await show(messagesFrom(200));
   const list = () => host.querySelector<HTMLElement>('[data-testid="chat-outline-messages"]')!;
+  const render = (all: OutlineMessage[]) => {
+    const own = all.filter((message) => !message.fromScript);
+    root.render(<Pane all={all} own={own} />);
+  };
+  const show = (all: OutlineMessage[]) => act(async () => render(all));
+  const mounts = new MutationObserver(() => {
+    if (list() === null) return;
+    mounts.disconnect();
+    // React Native's list hears of its size in a timeout after this.
+    const sizes = new ResizeObserver(() => {
+      sizes.disconnect();
+      onMount?.((all) => flushSync(() => render(all)));
+    });
+    sizes.observe(list());
+  });
+  mounts.observe(host, { childList: true, subtree: true });
+  await show(messagesFrom(200));
   const topOf = (seq: number) => {
     const row = host.querySelector(`[data-testid="chat-outline-message-${seq}"]`);
     if (!row) return null;
@@ -124,5 +140,14 @@ describe("MessageList", () => {
     await list.show(messagesFrom(1));
     // It opens on a whole row, and is centered from then on.
     await expect.poll(() => Math.abs((list.topOf(READING) ?? 9999) - top)).toBeLessThan(80);
+  });
+
+  it("opens at the message being read when the older ones join while it opens", async () => {
+    const list = await openList((show) => show(messagesFrom(1)));
+    // The list's own first scroll comes with its size, a frame or two later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    const top = list.topOf(READING);
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(PANE.height);
   });
 });

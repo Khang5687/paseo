@@ -203,11 +203,15 @@ function PlacedRows({
   const waitingRef = useRef(false);
   const waitFrameRef = useRef(0);
   useEffect(() => () => cancelAnimationFrame(waitFrameRef.current), []);
+  // On the web a list that still has a first row draws nothing new at its very top, and scrolls to
+  // that row once it hears its size, also after it was put somewhere else.
+  const [isPlaced, setIsPlaced] = useState(false);
 
   const place = (offset: number, hasNewSize: boolean) => {
     placedRef.current = offset;
     offsetRef.current = offset;
     waitingRef.current = hasNewSize && isNative;
+    if (isWeb) setIsPlaced(true);
     listRef.current?.scrollToOffset({ offset, animated: false });
   };
   // The new size is told before the native view has it, so the scroll is repeated until it lands.
@@ -260,8 +264,6 @@ function PlacedRows({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pointedSeq]);
 
-  // On the web a list that still has a first row draws nothing new at its very top.
-  const [isPlaced, setIsPlaced] = useState(false);
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (isWeb) setIsPlaced(true);
     const offset = event.nativeEvent.contentOffset.y;
