@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, type ReactNode } from "react";
+import { createContext, useContext, useId, useMemo, type ReactNode } from "react";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Portal, PortalHost } from "@gorhom/portal";
@@ -6,6 +6,7 @@ import { WINDOW_OVERLAY_HOST_DATASET } from "@/components/desktop/titlebar-drag-
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { EdgeFade } from "@/components/ui/edge-fade";
 import { useCenterChromeLayout } from "@/shell-layout/provider";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 
 const OverlayClearanceContext = createContext(0);
 const OverlayHostContext = createContext<string | null>(null);
@@ -38,6 +39,9 @@ interface FloatingHeaderLayoutProps {
 /**
  * Stacks a header above content, or floats it over the content behind a fade. Children keep the
  * same tree position in both modes, so toggling `floating` never remounts them.
+ * Over background art a painted band and fade are a patch on the picture. The content is cut off
+ * at the header's bottom edge instead, and keeps its size and place, so art that comes a moment
+ * after the first frame moves nothing.
  * Header height is owned authoritatively by `ShellLayout` so mount and rotation never bounce from 0.
  */
 export function FloatingHeaderLayout({
@@ -50,20 +54,41 @@ export function FloatingHeaderLayout({
   const centerChrome = useCenterChromeLayout();
   const resolvedHeaderHeight = headerHeightProp ?? centerChrome.headerHeight;
   const overlayClearance = floating ? resolvedHeaderHeight : 0;
+  const hasArtBehind = useArtBehindContent();
+  const clippedTop = floating && hasArtBehind ? resolvedHeaderHeight : 0;
+  const clip = useMemo(
+    () =>
+      clippedTop > 0
+        ? {
+            outer: [styles.content, { marginTop: clippedTop, overflow: "hidden" as const }],
+            inner: [styles.content, { marginTop: -clippedTop }],
+          }
+        : { outer: styles.content, inner: styles.content },
+    [clippedTop],
+  );
 
   return (
     <View style={styles.root}>
       {floating ? null : header}
-      <View style={styles.content}>
-        <OverlayClearanceContext.Provider value={overlayClearance}>
-          <OverlayHostContext.Provider value={floating ? overlayHostName : null}>
-            {children(overlayClearance)}
-          </OverlayHostContext.Provider>
-        </OverlayClearanceContext.Provider>
+      <View style={clip.outer}>
+        <View style={clip.inner}>
+          <OverlayClearanceContext.Provider value={overlayClearance}>
+            <OverlayHostContext.Provider value={floating ? overlayHostName : null}>
+              {children(overlayClearance)}
+            </OverlayHostContext.Provider>
+          </OverlayClearanceContext.Provider>
+        </View>
       </View>
       {floating ? (
         <View style={styles.overlay} pointerEvents="box-none">
-          <EdgeFade edge="top" solidFraction={0} backdrop="surfaceWorkspace" style={styles.fade} />
+          {hasArtBehind ? null : (
+            <EdgeFade
+              edge="top"
+              solidFraction={0}
+              backdrop="surfaceWorkspace"
+              style={styles.fade}
+            />
+          )}
           <View
             testID="floating-header"
             collapsable={false}
@@ -117,6 +142,6 @@ const styles = StyleSheet.create((theme) => ({
     height: FADE_OVERHANG,
   },
   header: {
-    backgroundColor: theme.colors.surfaceWorkspace,
+    backgroundColor: theme.colors.canvasWorkspace,
   },
 }));

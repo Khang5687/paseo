@@ -11,12 +11,13 @@ import androidx.annotation.Nullable;
 import com.facebook.common.logging.FLog;
 import com.facebook.react.R;
 import com.facebook.react.common.ReactConstants;
+import com.facebook.react.uimanager.ReactOverflowView;
 import com.facebook.react.views.scroll.MaintainVisibleScrollPositionHelper;
 import com.facebook.react.views.scroll.ReactScrollView;
 import com.facebook.react.views.scroll.ReactScrollViewHelper;
 
 /**
- * React Native's vertical scroll view with six corrections. Java, because the content-position
+ * React Native's vertical scroll view with seven corrections. Java, because the content-position
  * config type is internal to React Native's Kotlin module.
  */
 final class PaseoScrollView extends ReactScrollView {
@@ -146,6 +147,32 @@ final class PaseoScrollView extends ReactScrollView {
       isUserDragging = false;
     }
     return handled;
+  }
+
+  // Android draws the fading edge at the scroll view's own top edge. Over background art the chat
+  // runs on behind a see-through header and an ancestor with `overflow: hidden` cuts it off at the
+  // header's bottom edge, so the fade has to start there. View.draw places it by the padding
+  // offsets, which nothing else reads here.
+  @Override
+  protected boolean isPaddingOffsetRequired() {
+    return isVerticalFadingEdgeEnabled();
+  }
+
+  @Override
+  protected int getTopPaddingOffset() {
+    float top = 0;
+    float cutOff = 0;
+    View view = this;
+    while (view.getParent() instanceof ViewGroup) {
+      ViewGroup parent = (ViewGroup) view.getParent();
+      top += view.getY() - parent.getScrollY();
+      if (parent instanceof ReactOverflowView
+          && "hidden".equals(((ReactOverflowView) parent).getOverflow())) {
+        cutOff = Math.max(cutOff, -top);
+      }
+      view = parent;
+    }
+    return Math.round(cutOff);
   }
 
   @Nullable

@@ -16,6 +16,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
 import type * as HostFeatures from "@/runtime/host-features";
+import { applySkinSurfaces } from "@/skins/apply-surfaces";
 import type { StreamItem } from "@/types/stream";
 import type { StreamViewportHandle } from "../strategy";
 // The phone's and iPad's chat find; the bare folder resolves to the web one here.
@@ -310,6 +311,20 @@ it("covers the chat under its bar while it is open, and no longer", async () => 
   expect(cover()).not.toBeNull();
   await phone.press("Close Find");
   expect(cover()).toBeNull();
+  phone.leave();
+});
+
+it("cuts the chat off above its bar over a background picture, and covers nothing", async () => {
+  const phone = new Phone(["the desk ticket"], 1);
+  const cutOff = () =>
+    getComputedStyle(document.querySelector('[data-testid="chat-find-chat"]')!).marginBottom;
+  act(() => applySkinSurfaces({ showBehindSidebar: true, showBehindContent: true }));
+  expect(cutOff()).not.toBe("84px");
+  await phone.chooseFindInTheMenu();
+  expect(document.querySelector('[data-testid="chat-find-cover"]')).toBeNull();
+  // The bar, the gap above it and the room under it.
+  expect(cutOff()).toBe("84px");
+  act(() => applySkinSurfaces(null));
   phone.leave();
 });
 
