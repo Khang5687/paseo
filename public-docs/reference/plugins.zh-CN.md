@@ -2671,7 +2671,7 @@ export default function contribute(client: PluginClientContext) {
 | `workspaceId`、`agentId`  | 该标签页的工作区 ID 和 Agent ID。                                       |
 | `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知界面 ID 会抛出错误。 |
 
-在手机上，所有固定卡片合计可占用消息框上方的空间，只为对话留出约两行；键盘打开时按键盘上方的空间计算。在宽屏布局中，最多占用标题栏与底部边缘之间空间的 60%。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
+所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
 
 ```tsx
 import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";

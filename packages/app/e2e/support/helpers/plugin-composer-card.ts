@@ -60,7 +60,7 @@ export async function verifyComposerCardJourney(page: Page): Promise<void> {
       const lastLine = card.getByText("Line 80", { exact: true });
 
       for (const viewport of [
-        { width: 360, height: 792 },
+        { width: 390, height: 844 },
         { width: 1280, height: 720 },
       ]) {
         await page.setViewportSize(viewport);
@@ -69,16 +69,10 @@ export async function verifyComposerCardJourney(page: Page): Promise<void> {
         await expect(firstLine).toBeInViewport();
         await expect(lastLine).not.toBeInViewport();
         const box = (await card.boundingBox())!;
-        const chat = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
-        if (viewport.width < 768) {
-          const chatHeight = (await chat.boundingBox())!.height;
-          expect(chatHeight).toBeGreaterThanOrEqual(43);
-          expect(chatHeight).toBeLessThan(60);
-        } else {
-          expect(box.height).toBeLessThanOrEqual(viewport.height * 0.6);
-        }
+        expect(box.height).toBeLessThanOrEqual(viewport.height * 0.6);
         expect(box.y + box.height).toBeLessThanOrEqual(await messageBoxTop());
 
+        const chat = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
         await chat.evaluate((element) => element.scrollTo({ top: 0 }));
         await expect(approve).toBeInViewport({ ratio: 1 });
 

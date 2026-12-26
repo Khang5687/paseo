@@ -3330,7 +3330,7 @@ export default function contribute(client: PluginClientContext) {
 | `workspaceId`, `agentId`  | The tab's workspace and agent IDs.                                              |
 | `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown IDs throw. |
 
-On a phone, all pinned cards together get the space above the message box, less about two lines of the chat; the keyboard takes its part while it is open. On a wide layout they get at most 60% of the space between the header and the bottom edge. Taller content is cut off, so give the root `flexShrink: 1, minHeight: 0`, put long content in a `ScrollView` with `style={{ flexGrow: 0, flexShrink: 1 }}`, and keep buttons outside it. The host adds no spacing: supply a bottom margin, and return `null` when there is nothing to show. Cards are hidden while the composer is full screen, and in `<AgentChat />` embeds, drafts, and archived chats.
+All pinned cards together get at most 60% of the space between the header and the bottom edge, or the keyboard while it is open. Taller content is cut off, so give the root `flexShrink: 1, minHeight: 0`, put long content in a `ScrollView` with `style={{ flexGrow: 0, flexShrink: 1 }}`, and keep buttons outside it. The host adds no spacing: supply a bottom margin, and return `null` when there is nothing to show. Cards are hidden while the composer is full screen, and in `<AgentChat />` embeds, drafts, and archived chats.
 
 ```tsx
 import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";
