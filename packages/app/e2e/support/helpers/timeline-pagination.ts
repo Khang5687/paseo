@@ -327,9 +327,11 @@ export async function readTimelinePrompt(page: Page): Promise<string> {
     .locator('[data-testid="agent-chat-scroll"]:visible')
     .first()
     .evaluate((root) => {
-      const top = root.getBoundingClientRect().top;
-      const messages = [...root.querySelectorAll('[data-testid="user-message"]')];
-      return messages.find((message) => message.getBoundingClientRect().top >= top)?.textContent;
+      const { top, bottom } = root.getBoundingClientRect();
+      return [...root.querySelectorAll('[data-testid="user-message"]')].find((message) => {
+        const place = message.getBoundingClientRect();
+        return place.top >= top && place.bottom <= bottom;
+      })?.textContent;
     });
   if (!prompt) throw new Error("No prompt on the screen");
   return prompt;

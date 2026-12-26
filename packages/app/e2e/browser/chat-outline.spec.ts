@@ -562,11 +562,11 @@ test.describe("your messages on a phone", () => {
         await expect(handle).toBeVisible({ timeout: 700 });
       }).toPass();
 
-      const readPrompt = await readTimelinePrompt(page);
       // The place is kept a moment after the scroll rests.
-      await page.waitForTimeout(500);
-
-      // Opened again, the chat holds its newest messages and the ones around where it was read.
+      await page.waitForTimeout(1_000);
+      const readPrompt = await readTimelinePrompt(page);
+      // Opened again, the chat has only its newest messages and has to load this place.
+      expect(agent.prompts.slice(0, 40).some((prompt) => readPrompt.startsWith(prompt))).toBe(true);
       await page.reload();
       await expectTimelineBackAtPrompt(page, readPrompt);
       await openList();

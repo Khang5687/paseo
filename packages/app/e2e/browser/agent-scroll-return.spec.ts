@@ -19,7 +19,6 @@ import {
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
 import {
   expectTimelineBackAtPrompt,
-  expectTimelinePromptNotMounted,
   expectTimelinePromptVisible,
   readTimelinePrompt,
   seedLongMockAgentTimeline,
@@ -245,35 +244,6 @@ test("the chat opens where he was reading after the app starts again", async ({ 
     await expect
       .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
       .toBeGreaterThan(300);
-  } finally {
-    await longChat.cleanup();
-  }
-});
-
-test("the chat opens where he was reading, also when that place has to be loaded", async ({
-  page,
-}) => {
-  test.setTimeout(240_000);
-  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
-
-  try {
-    await page.setViewportSize({ width: 390, height: 844 });
-    await openAgentChat(page, longChat);
-    await expectTimelinePromptVisible(page, longChat.newestPrompt);
-    await expectTimelinePromptNotMounted(page, longChat.oldestPrompt);
-    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
-    await expect
-      .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
-      .toContain(longChat.agentId);
-
-    // As if he had read his first message, which the chat does not load when it opens.
-    await page.evaluate(() => {
-      const saved = localStorage.getItem("chat-reading-places") ?? "";
-      localStorage.setItem("chat-reading-places", saved.replace(/"seq":\d+/, '"seq":1'));
-    });
-    await page.reload();
-
-    await expectTimelineBackAtPrompt(page, longChat.oldestPrompt);
   } finally {
     await longChat.cleanup();
   }
