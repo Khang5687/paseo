@@ -10,6 +10,7 @@ import { withUnistyles } from "react-native-unistyles";
 import { create } from "zustand";
 import { useInstalledPlugins } from "../registry";
 import { pluginScreensHostKey, rememberPluginContributionHost } from "../contribution-host";
+import { usePluginHostNavigation } from "../host-navigation";
 import { pluginThemeMapping, renderNothing, usePluginItemHost } from "../item-host";
 import { PluginEnvironmentProvider } from "../popover";
 import { buildPluginSurfaceRoute } from "../routes";
@@ -18,7 +19,7 @@ import { parsePluginOpenScreenInput } from "../surface-contribution";
 import type { InstalledPlugin, PluginNeedsYouItemContribution } from "../types";
 
 interface NeedsYouItemTarget {
-  /** `<pluginId>/<itemId>`. */
+  /** `<pluginId>/<itemId>`, and the host as well for an `everyHost` item. */
   key: string;
   plugin: InstalledPlugin;
   item: PluginNeedsYouItemContribution;
@@ -44,7 +45,8 @@ function setCount(key: string, count: number | null): void {
 
 /**
  * Plugin Needs you items, one per `<pluginId>/<itemId>`: a plugin installed on two hosts counts
- * once, on the first host's copy, so the same tasks never count twice.
+ * once, on the first host's copy, so the same tasks never count twice. An `everyHost` item counts
+ * on each host, because each copy holds things only that host knows.
  */
 function useNeedsYouItemTargets(): NeedsYouItemTarget[] {
   const installed = useInstalledPlugins();
@@ -52,7 +54,8 @@ function useNeedsYouItemTargets(): NeedsYouItemTarget[] {
     const targets = new Map<string, NeedsYouItemTarget>();
     for (const plugin of installed) {
       for (const item of plugin.needsYouItems ?? []) {
-        const key = `${plugin.id}/${item.id}`;
+        const itemKey = `${plugin.id}/${item.id}`;
+        const key = item.everyHost ? `${itemKey}@${plugin.serverId}` : itemKey;
         if (!targets.has(key)) targets.set(key, { key, plugin, item });
       }
     }
@@ -136,6 +139,7 @@ function ItemHost({
 }) {
   const { plugin } = target;
   const { environment, props: hostProps } = usePluginItemHost(plugin, theme);
+  const navigation = usePluginHostNavigation(plugin.serverId);
   const openScreen = useCallback(
     (input: PluginOpenScreenInput) => {
       const { screenId, params } = parsePluginOpenScreenInput(plugin, input);
@@ -152,8 +156,8 @@ function ItemHost({
     [plugin],
   );
   const props = useMemo<PluginNeedsYouItemProps>(
-    () => ({ ...hostProps, count, openScreen }),
-    [count, hostProps, openScreen],
+    () => ({ ...hostProps, count, navigation, openScreen }),
+    [count, hostProps, navigation, openScreen],
   );
   const Item = target.item.Component;
   return (

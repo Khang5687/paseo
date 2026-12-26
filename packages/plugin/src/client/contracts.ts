@@ -270,18 +270,26 @@ export interface PluginWorkspaceRowBadgeItemContribution<Text extends PluginText
 export interface PluginNeedsYouItemProps extends PluginHostProps {
   /** What `useCount` last returned; always above 0 while the row shows. */
   count: number;
+  /** Opens a chat or workspace, on this copy's host unless told otherwise. Undefined on older apps. */
+  navigation?: PluginHostNavigationActions;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
 /**
  * Things that wait on the owner, counted into Needs you: the rail's Needs you number and a row on
- * its page. The app calls `useCount` as a React hook for as long as it runs, on one host's copy of
- * the plugin; keep it cheap. The page draws `Component` only while the count is above 0.
+ * its page. The app calls `useCount` as a React hook for as long as it runs; keep it cheap. The page
+ * draws `Component` only while the count is above 0. Both run on one host's copy of the plugin,
+ * or on every host's with `everyHost`.
  */
 export interface PluginNeedsYouItemContribution<Text extends PluginText = string> {
   id: string;
   title: Text;
   icon: PluginIcon;
+  /**
+   * Counts and draws the item once per host that has the plugin. Set it when each host's copy holds
+   * things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
   useCount: (props: PluginHostProps) => number;
   Component: ComponentType<PluginNeedsYouItemProps>;
 }
