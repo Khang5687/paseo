@@ -189,11 +189,9 @@ function PlacedRows({
   const listRef = useRef<ReactNativeFlatList<OutlineMessage>>(null);
   const centered = (index: number) =>
     resolveListOffset({ index, count: rows.length, rowHeight, height });
+  const aim = () => (pointedSeq === null ? current : findCurrentMessage(rows, pointedSeq));
   // Rounded up to a whole row, so that at the end the last row is whole.
-  const [firstRow] = useState(() => {
-    const index = pointedSeq === null ? current : findCurrentMessage(rows, pointedSeq);
-    return Math.ceil(centered(index) / rowHeight);
-  });
+  const [firstRow] = useState(() => Math.ceil(centered(aim()) / rowHeight));
   const firstOffset = Math.min(firstRow * rowHeight, Math.max(0, rows.length * rowHeight - height));
   // Where the list was last put. Once the reader has moved it, new rows leave it alone.
   const placedRef = useRef(firstOffset);
@@ -203,11 +201,15 @@ function PlacedRows({
   const waitingRef = useRef(false);
   const waitFrameRef = useRef(0);
   useEffect(() => () => cancelAnimationFrame(waitFrameRef.current), []);
+  // On the web a list that still has a first row draws nothing new at its very top, and scrolls to
+  // that row once it hears its size, also after it was put somewhere else.
+  const [isPlaced, setIsPlaced] = useState(false);
 
   const place = (offset: number, hasNewSize: boolean) => {
     placedRef.current = offset;
     offsetRef.current = offset;
     waitingRef.current = hasNewSize && isNative;
+    if (isWeb) setIsPlaced(true);
     listRef.current?.scrollToOffset({ offset, animated: false });
   };
   // The new size is told before the native view has it, so the scroll is repeated until it lands.
@@ -236,7 +238,7 @@ function PlacedRows({
     const hasNewSize = shown.length !== rows.length;
     const hasMoved = Math.abs(offsetRef.current - placedRef.current) > rowHeight / 2;
     if (!hasMoved || shown.length === 0) {
-      place(centered(current), hasNewSize);
+      place(centered(aim()), hasNewSize);
       return;
     }
     if (shown === rows) return;
@@ -260,8 +262,6 @@ function PlacedRows({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pointedSeq]);
 
-  // On the web a list that still has a first row draws nothing new at its very top.
-  const [isPlaced, setIsPlaced] = useState(false);
   const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     if (isWeb) setIsPlaced(true);
     const offset = event.nativeEvent.contentOffset.y;
