@@ -540,6 +540,8 @@ function focusMessageInputWithPlatformStrategy(messageInputRef: {
 
 const DECLINED: ActionDeclined = { handled: false };
 
+const PAGE_KEYS: Readonly<Record<string, 1 | -1 | undefined>> = { PageUp: -1, PageDown: 1 };
+
 const COMPOSER_KEYBOARD_ACTIONS = [
   "paseo/agent.interrupt",
   "paseo/message-input.focus",
@@ -676,6 +678,8 @@ interface ComposerBaseProps {
   commandDraft?: DraftCommandTarget;
   /** Called when a message is about to be sent (any path: keyboard, dictation, queued). */
   onMessageSent?: () => void;
+  /** Page Up (-1) or Page Down (1) in an empty message box, which has nothing to page through. */
+  onPageChat?: (direction: 1 | -1) => void;
   onComposerHeightChange?: (height: number) => void;
   onAttentionInputFocus?: () => void;
   onAttentionPromptSend?: () => void;
@@ -1026,6 +1030,7 @@ function ComposerContentImpl({
   onFocusInput,
   commandDraft,
   onMessageSent,
+  onPageChat,
   onComposerHeightChange,
   onAttentionInputFocus,
   onAttentionPromptSend,
@@ -2303,6 +2308,12 @@ function ComposerContentImpl({
         return true;
       }
       if (list?.onKeyPress(event)) return true;
+      const page = PAGE_KEYS[event.key];
+      if (page && onPageChat && !event.hasModifier && event.input.text === "") {
+        event.preventDefault();
+        onPageChat(page);
+        return true;
+      }
       const recalledText = recall.handleKeyPress(event, () =>
         selectAgentSentMessages(useSessionStore.getState().sessions[serverId], agentId),
       );
@@ -2312,7 +2323,7 @@ function ComposerContentImpl({
       replaceUserInput(recalledText, undefined, { undoable: true });
       return true;
     },
-    [agentId, recall, replaceUserInput, serverId],
+    [agentId, onPageChat, recall, replaceUserInput, serverId],
   );
 
   const cancelButtonStyle = useCallback(

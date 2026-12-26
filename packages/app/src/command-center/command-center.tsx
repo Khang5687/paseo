@@ -106,7 +106,8 @@ import {
   navigateToWorkspace,
   useActiveWorkspaceSelection,
 } from "@/stores/navigation-active-workspace-store";
-import { ActionScope, useActionRegistry } from "@/actions";
+import { ActionScope } from "@/actions";
+import { returnFocusToMessageBox } from "@/keyboard/focus-return";
 import {
   clearCommandCenterFocusRestoreElement,
   takeCommandCenterFocusRestoreElement,
@@ -538,7 +539,6 @@ function resolveEmptyText(input: {
 }
 
 function useCommandCenterCloseFocusRestore(open: boolean) {
-  const actionRegistry = useActionRegistry();
   const previousOpenRef = useRef(open);
   useEffect(() => {
     const wasOpen = previousOpenRef.current;
@@ -549,9 +549,9 @@ function useCommandCenterCloseFocusRestore(open: boolean) {
     return focusWithRetries({
       focus: () => element.focus(),
       isFocused: () => typeof document !== "undefined" && document.activeElement === element,
-      onTimeout: () => actionRegistry.dispatch("paseo/message-input.focus"),
+      onTimeout: returnFocusToMessageBox,
     });
-  }, [actionRegistry, open]);
+  }, [open]);
 }
 
 function useCommandCenterOpenInputFocus(getInputHandle: () => EditingTextInputHandle | null) {

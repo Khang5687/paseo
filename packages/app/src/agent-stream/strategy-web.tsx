@@ -64,6 +64,8 @@ const HISTORY_START_SLOT_HEIGHT_PX = 32;
 const CONTENT_PADDING_TOP_PX = 16;
 const CONTENT_PADDING_BOTTOM_PX = 16;
 const UPWARD_INPUT_EVIDENCE_TIMEOUT_MS = 100;
+/** What Chromium scrolls for Page Up and Page Down. */
+const SCROLL_PAGE_RATIO = 0.875;
 const VIRTUALIZER_SCROLL_MARGIN_PX = HISTORY_START_SLOT_HEIGHT_PX + CONTENT_PADDING_TOP_PX;
 const MAX_SYNC_LAYOUT_PASSES = 16;
 
@@ -1535,6 +1537,14 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     measureVirtualizedRows,
   ]);
 
+  const markUpwardViewportInput = useCallback(() => {
+    markUpwardInputEvidence();
+    const scrollTop = scrollContainerRef.current?.scrollTop;
+    if (scrollTop !== undefined && scrollTop <= USER_SCROLL_DELTA_EPSILON) {
+      rearmHistoryStartFromUserIntent();
+    }
+  }, [markUpwardInputEvidence, rearmHistoryStartFromUserIntent]);
+
   useLayoutEffect(() => {
     if (!isActive) {
       return;
@@ -1544,12 +1554,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       return;
     }
 
-    const markUpwardViewportInput = () => {
-      markUpwardInputEvidence();
-      if (scrollContainer.scrollTop <= USER_SCROLL_DELTA_EPSILON) {
-        rearmHistoryStartFromUserIntent();
-      }
-    };
     const handleWheel = (event: WheelEvent) => {
       if (
         !event.ctrlKey &&
@@ -1682,8 +1686,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     clearUpwardInputEvidence,
     handleDomScroll,
     isActive,
-    markUpwardInputEvidence,
-    rearmHistoryStartFromUserIntent,
+    markUpwardViewportInput,
   ]);
 
   useLayoutEffect(() => {
@@ -1694,6 +1697,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
         setFollowOutput(true);
         cancelPendingStickToBottom();
         forceStickToBottom();
+      },
+      scrollByPage: (direction) => {
+        const scrollContainer = scrollContainerRef.current;
+        if (!isActiveRef.current || !scrollContainer) return;
+        if (direction === -1) markUpwardViewportInput();
+        // At once, not smooth: a held key adds up, and the scroll counts as his while it is fresh.
+        scrollContainer.scrollBy({
+          top: direction * scrollContainer.clientHeight * SCROLL_PAGE_RATIO,
+          behavior: "auto",
+        });
       },
       prepareForViewportChange: () => {
         if (!followOutputRef.current) {
@@ -1725,6 +1738,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   }, [
     cancelPendingStickToBottom,
     forceStickToBottom,
+    markUpwardViewportInput,
     measureRows,
     readingAnchor,
     scheduleStickToBottom,

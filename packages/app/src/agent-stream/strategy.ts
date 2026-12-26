@@ -64,6 +64,8 @@ export interface StreamViewportHandle {
   /** Give keyboard navigation back to the scrolling surface on web. */
   focus?: () => void;
   scrollToBottom: (reason?: BottomAnchorLocalRequest["reason"]) => void;
+  /** Web: one screen up (-1) or down (1), for Page Up and Page Down pressed outside the chat. */
+  scrollByPage?: (direction: 1 | -1) => void;
   prepareForViewportChange: () => void;
   /**
    * Run a disclosure's state change so the row that owns its trigger keeps the edge the trigger
