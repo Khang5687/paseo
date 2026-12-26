@@ -41,6 +41,11 @@ internal object ReadyAtPush {
   var chat: Chat? = null
     private set
 
+  /** When the push for [chat] came. */
+  @Volatile
+  var heardAt = 0L
+    private set
+
   /** What opened the window: a tap for [chat] ("same"), a tap for something else ("other") or no tap ("icon"). */
   @Volatile
   var opening: String? = null
@@ -69,6 +74,7 @@ internal object ReadyAtPush {
     if (host.hadWindow || (host.currentReactContext != null && this.chat == null)) return
     preferences.edit().putLong(LAST_AT, now).apply()
     this.chat = chat
+    heardAt = now
     context.getSystemService(JobScheduler::class.java).cancel(JOB_LET_GO)
     schedule(context, JOB_BUILD) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(true) else setOverrideDeadline(0)

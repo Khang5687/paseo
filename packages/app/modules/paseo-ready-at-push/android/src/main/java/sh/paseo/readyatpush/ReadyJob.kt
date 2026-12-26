@@ -29,11 +29,30 @@ class ReadyJob : JobService() {
     }
     val host = ReadyAtPush.hostOf(this)
     val chat = ReadyAtPush.chat
-    if (host == null || chat == null || host.hadWindow || !isNotificationShown()) return false
+    if (host == null || chat == null || host.hadWindow) return false
     this.params = params
-    work = ReadyLog.Work(applicationContext, chat)
     running = this
     main.postDelayed(tooLong, MOST_MS)
+    buildOnceShown(host, chat, LOOKS)
+    return true
+  }
+
+  /**
+   * Firebase shows the notification on a thread of its own, a moment after our receiver ran. The
+   * work waits for it, so that it cannot be what makes it late. Without a notification there is
+   * nothing to tap: he turned them off, or took this one away.
+   */
+  private fun buildOnceShown(host: ReadyReactHost, chat: Chat, looks: Int) {
+    if (running !== this) return
+    val shown = getSystemService(NotificationManager::class.java).activeNotifications
+    val isShown = shown.any { it.postTime >= ReadyAtPush.heardAt - ALREADY_MS }
+    if (isShown) build(host, chat)
+    else if (looks > 0) main.postDelayed({ buildOnceShown(host, chat, looks - 1) }, LOOK_AGAIN_MS)
+    else end("no notification")
+  }
+
+  private fun build(host: ReadyReactHost, chat: Chat) {
+    work = ReadyLog.Work(applicationContext, chat)
     host.addReactInstanceEventListener(
       object : ReactInstanceEventListener {
         override fun onReactContextInitialized(context: ReactContext) {
@@ -43,12 +62,7 @@ class ReadyJob : JobService() {
       }
     )
     host.build(applicationContext)
-    return true
   }
-
-  /** There is nothing to tap without it: he turned notifications off, or took this one away. */
-  private fun isNotificationShown() =
-    getSystemService(NotificationManager::class.java).activeNotifications.isNotEmpty()
 
   /** React Native stops JavaScript's timers without a window, except while a task runs. */
   private fun keepTimersOn(context: ReactContext) {
@@ -68,7 +82,8 @@ class ReadyJob : JobService() {
     if (running === this) running = null
     main.removeCallbacks(tooLong)
     work?.ends(outcome)
-    if (outcome != OPENED) ReadyAtPush.letGoLater(this)
+    if (work == null) ReadyAtPush.letGo(this)
+    else if (outcome != OPENED) ReadyAtPush.letGoLater(this)
     jobFinished(params, false)
   }
 
@@ -78,6 +93,11 @@ class ReadyJob : JobService() {
 
     /** Only a host that does not answer makes the work this long. */
     private const val MOST_MS = 20_000L
+    private const val LOOK_AGAIN_MS = 50L
+    private const val LOOKS = 60
+
+    /** Firebase can be faster than our receiver. */
+    private const val ALREADY_MS = 1_000L
     private var running: ReadyJob? = null
 
     fun chatIsReady() = Handler(Looper.getMainLooper()).post { running?.end("ready") }
