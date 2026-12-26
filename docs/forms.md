@@ -99,8 +99,10 @@ Text that waits for Save goes through `packages/app/src/settings-edits`: `Settin
 long text, `useSettingsEdit` for a page of fields. Typed text goes away only when it is saved or the
 question "Throw away your changes?" is answered yes, on every way out: X, backdrop, Escape, Back,
 another settings page. A lost host or a newer file unmounts the editor without asking, so the changes
-are kept by key and the next editor opened under that key shows them again. A sheet whose closing can
-be refused passes `dismissible="ask"` to `AdaptiveModalSheet`; a phone sheet that has started to slide
+are kept by key and the next editor opened under that key shows them again. The schedule form asks the
+same question (`askToDiscard`) once a name, prompt, number of runs or time differs from what it opened
+with; the project and the model do not count, since they follow from defaults that load later. A sheet
+whose closing can be refused passes `dismissible="ask"` to `AdaptiveModalSheet`; a phone sheet that has started to slide
 away cannot be brought back.
 
 A box without a Save button is `SavedTextInput` (`components/settings/saved-text-input.tsx`): it saves

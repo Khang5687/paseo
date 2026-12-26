@@ -1192,7 +1192,8 @@ async function requireGitWorktreeRoot(cwd: string, context?: CheckoutContext): P
       cwd,
       envOverlay: READ_ONLY_GIT_ENV,
     });
-    const worktreeRoot = parseGitRevParsePath(stdout);
+    // One question, so all of the answer is the path: a folder's name may hold a line break.
+    const worktreeRoot = stdout.replace(/\r?\n$/, "");
     if (!worktreeRoot) {
       throw new Error("Git returned no worktree root");
     }
@@ -5254,6 +5255,12 @@ async function explainRefusedCommit(cwd: string, error: unknown): Promise<Error 
   if (isOpen) state = `The merge is still open in ${cwd}`;
   else if (nothingStaged) {
     if (!hasAutostash) return null;
+    // Its commit can be made or not: a hook after a commit or a fast-forward also ends here.
+    if (error.isKilled) {
+      return new Error(
+        `A hook did not finish: ${error.message}\nYour own changes are put aside. Run "git merge --quit" in ${cwd}: it puts them in the stash list.`,
+      );
+    }
     state = `The changes are in ${cwd}, not staged`;
   }
   const what = error.isKilled ? "Git did not finish the commit" : "Git refused the commit";

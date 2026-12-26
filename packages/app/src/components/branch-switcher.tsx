@@ -178,7 +178,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
   },
-  error: { color: theme.colors.destructive, fontSize: theme.fontSize.sm },
+  error: { color: theme.colors.statusDanger, fontSize: theme.fontSize.sm },
   tooltipText: {
     color: theme.colors.popoverForeground,
     fontSize: theme.fontSize.sm,

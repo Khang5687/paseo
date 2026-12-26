@@ -618,7 +618,7 @@ const styles = StyleSheet.create((theme) => ({
   refusedText: {
     marginTop: theme.spacing[1],
     fontSize: theme.fontSize.sm,
-    color: theme.colors.palette.red[300],
+    color: theme.colors.statusDanger,
   },
   collisionText: {
     marginTop: theme.spacing[1],

@@ -8,6 +8,7 @@ import BookOpen from "lucide-react-native/icons/book-open";
 import Copy from "lucide-react-native/icons/copy";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import TriangleAlert from "lucide-react-native/icons/triangle-alert";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { PaseoLogo } from "@/components/icons/paseo-logo";
 import { Button } from "@/components/ui/button";
@@ -82,10 +83,10 @@ const styles = StyleSheet.create((theme) => ({
   errorDescription: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
-    lineHeight: 22,
+    lineHeight: textLine(theme, 22),
   },
   errorMessage: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.code,
     lineHeight: 20,
     fontFamily: theme.fontFamily.mono,

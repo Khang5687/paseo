@@ -2970,6 +2970,29 @@ const x = 1;
     expect(mutatedCwd).not.toBe(featureWorktree.worktreePath);
   });
 
+  // Windows allows no line break in a name.
+  it.skipIf(process.platform === "win32")(
+    "merges, updates and discards in a folder with a line break in its name",
+    async () => {
+      const oddDir = join(tempDir, "base\ncheckout");
+      execFileSync("git", ["worktree", "add", "-b", "feature", oddDir], { cwd: repoDir });
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd: oddDir, encoding: "utf8", stdio: "pipe" }).trim();
+      commitFile(repoDir, "base.txt", "base\n", "advance base");
+
+      await mergeFromBase(oddDir, { baseRef: "main" });
+      expect(readFileSync(join(oddDir, "base.txt"), "utf8")).toBe("base\n");
+
+      writeFileSync(join(oddDir, "base.txt"), "a slip\n");
+      await discardChanges(oddDir, ["base.txt"]);
+      expect(git("status", "--porcelain")).toBe("");
+
+      commitFile(oddDir, "feature.txt", "feature\n", "feature");
+      await mergeToBase(oddDir, { baseRef: "main" });
+      expect(readFileSync(join(repoDir, "feature.txt"), "utf8")).toBe("feature\n");
+    },
+  );
+
   it.each([
     ["main", "refs/heads/main"],
     ["origin/main", "refs/remotes/origin/main"],

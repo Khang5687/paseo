@@ -709,7 +709,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.sm,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   sectionError: {
     marginBottom: theme.spacing[2],

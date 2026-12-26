@@ -83,7 +83,11 @@ import {
   type DaemonWebSocketGate,
 } from "../support/helpers/daemon-websocket-gate";
 import { openFileExplorer } from "../support/helpers/file-explorer";
-import { createTempGithubRepo, hasGithubAuth } from "../support/helpers/github-fixtures";
+import {
+  createTempGithubRepo,
+  GITHUB_REPOS_NOT_ASKED,
+  mayCreateGithubRepos,
+} from "../support/helpers/github-fixtures";
 import { clickNewChat } from "../support/helpers/launcher";
 import {
   openAgentRoute,
@@ -292,6 +296,24 @@ async function shrinkVisibleViewport(page: Page): Promise<void> {
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("Emulation.setPageScaleFactor", { pageScaleFactor: 2 });
   await expect.poll(() => page.evaluate(() => window.visualViewport!.height)).toBe(422);
+  await cdp.detach();
+}
+
+/** A real finger: the browser adds its own mouse press after a tap. */
+async function touch(page: Page, from: { x: number; y: number }, moveX = 0): Promise<void> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
+  if (moveX) {
+    for (let step = 1; step <= 6; step += 1) {
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: from.x + (moveX * step) / 6, y: from.y }],
+      });
+    }
+  }
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  // The late mouse press, and what it would do to the cursor.
+  await page.waitForTimeout(400);
   await cdp.detach();
 }
 
@@ -618,6 +640,20 @@ test.describe("touch focus policy", () => {
           await expectComposerText(page, `${draft} after return`);
         }
       });
+
+      await test.step("a tap on the frame's edge puts the cursor in the text, a swipe does not", async () => {
+        const text = (await composerLocator(page).boundingBox())!;
+        const frame = (await page
+          .getByTestId("message-input-root")
+          .filter({ visible: true })
+          .boundingBox())!;
+        const edge = { x: frame.x + 5, y: text.y + text.height / 2 };
+        await blurComposerInput(page);
+        await touch(page, edge, 120);
+        await expectComposerNotFocused(page);
+        await touch(page, edge);
+        await expectComposerFocused(page);
+      });
     } finally {
       await workspace.cleanup();
     }
@@ -769,6 +805,26 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         await expect(
           page.getByRole("button", { name: "Send message", exact: true }),
         ).toBeInViewport();
+      });
+
+      await test.step("a press on the frame's left, right or top edge puts the cursor in the text", async () => {
+        await writeCompactDraft(page, "Edge");
+        const input = composerLocator(page);
+        const text = (await input.boundingBox())!;
+        const frame = (await page.getByTestId("message-input-root").boundingBox())!;
+        const middle = text.y + text.height / 2;
+        for (const [x, y] of [
+          [frame.x + 5, middle],
+          [frame.x + frame.width - 5, middle],
+          [text.x + text.width / 3, frame.y + 6],
+        ]) {
+          await blurComposerInput(page);
+          await page.mouse.click(x, y);
+          await expectComposerFocused(page);
+          await page.mouse.click(x, y);
+          await expectComposerFocused(page);
+          await expectComposerText(page, "Edge");
+        }
       });
 
       await test.step("the reserved band beside the inline editor focuses it with and without Fullscreen", async () => {
@@ -1257,9 +1313,7 @@ test.describe("Composer attachments", () => {
 
   test("attaches an issue and a pull request from the repository picker", async ({ page }) => {
     test.setTimeout(120_000);
-    if (!hasGithubAuth()) {
-      test.skip(true, "GitHub auth not available in this environment");
-    }
+    test.skip(!mayCreateGithubRepos(), GITHUB_REPOS_NOT_ASKED);
     const ghRepo = await createTempGithubRepo({
       category: "attachments",
       issues: [{ title: "fix: attachment issue" }],
