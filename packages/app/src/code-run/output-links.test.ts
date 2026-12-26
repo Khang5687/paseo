@@ -1,3 +1,13 @@
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  string,
+  tuple,
+} from "fast-check";
 import { expect, test } from "vitest";
 import { splitOutputLinks } from "./output-links";
 
@@ -15,6 +25,32 @@ test("finds a long sign-in address whole and keeps the text around it", () => {
       .map((segment) => segment.text)
       .join(""),
   ).toBe(output);
+});
+
+test("rule: every address in the output is one whole link, and no word of the output is lost", () => {
+  const signs = constantFrom(..."abcdef0123456789_-%&=/?+#~,:.@", "://");
+  // Without `size` no string gets longer than 10.
+  const query = string({ unit: signs, maxLength: 500, size: "max" });
+  const host = constantFrom("accounts.google.com", "127.0.0.1:47613", "localhost:8081", "paseo.sh");
+  const address = tuple(
+    constantFrom("http", "https"),
+    host,
+    query,
+    integer({ min: 0, max: 9 }),
+  ).map(([scheme, name, rest, last]) => `${scheme}://${name}/${rest}${last}`);
+  const words = oneof(
+    constantFrom("See", "(", "Đổi màu 🙂", "1. Open this link:", "http://", "a.b.c", "'x'", ""),
+    string({ maxLength: 20 }).filter((text) => !text.includes("://")),
+  );
+  const around = constantFrom(" ", "\n", "\n\n   ");
+  const run = property(array(tuple(words, around, address, around)), (parts) => {
+    const output = parts.flat().join("");
+    expect(urls(output)).toEqual(parts.map(([, , link]) => link));
+    const segments = splitOutputLinks(output);
+    expect(segments.map((segment) => segment.text).join("")).toBe(output);
+    for (const { text, start } of segments) expect(output.startsWith(text, start)).toBe(true);
+  });
+  assertProperty(run);
 });
 
 test("leaves the punctuation around an address out", () => {
