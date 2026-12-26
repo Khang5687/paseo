@@ -154,7 +154,7 @@ import { useActionHandler } from "@/actions";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { Theme } from "@/styles/theme";
 import type { PendingPermission } from "@/types/shared";
-import { isUnreconciledLocalUserMessage, type StreamItem } from "@/types/stream";
+import { holdsOnlyUnsentRows, type StreamItem } from "@/types/stream";
 import type { ViewedTimelineStatus, ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
@@ -990,8 +990,9 @@ function ChatAgentContent({
           replicaTimelineStatus: timeline.status,
           hasOnlyUnsentRows:
             timeline.status === "painted" &&
-            timeline.items.every(
-              (item) => item.kind === "user_message" && isUnreconciledLocalUserMessage(item),
+            holdsOnlyUnsentRows(
+              timeline.items,
+              state.sessions[serverId]?.agentStreamHead.get(agentId) ?? EMPTY_STREAM_ITEMS,
             ),
           hasImmediatelyRevealableHistory:
             timeline.status === "painted" ||
