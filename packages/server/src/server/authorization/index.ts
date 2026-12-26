@@ -137,6 +137,7 @@ function intersectOrigins(left: PluginCallOrigin, right: PluginCallOrigin): Plug
     agentId?: string;
     scheduleId?: string;
     transport?: PluginCallOrigin["transport"];
+    via?: PluginCallOrigin["via"];
   } = {};
   if (left.sessionId !== undefined && left.sessionId === right.sessionId) {
     shared.sessionId = left.sessionId;
@@ -149,6 +150,13 @@ function intersectOrigins(left: PluginCallOrigin, right: PluginCallOrigin): Plug
   }
   if (left.transport !== undefined && left.transport === right.transport) {
     shared.transport = left.transport;
+  }
+  if (
+    left.via !== undefined &&
+    left.via.serverId === right.via?.serverId &&
+    left.via.openedBy === right.via?.openedBy
+  ) {
+    shared.via = left.via;
   }
   return shared;
 }
