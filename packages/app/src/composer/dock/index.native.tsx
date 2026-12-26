@@ -32,7 +32,6 @@ import {
   resolveCenteredClearance,
   resolveInlineComposerCapacity,
   resolveComposerSlotCapacity,
-  resolveCompactPinnedCardCapacity,
   resolvePinnedCardCapacity,
   updateComposerCapacity,
   type ComposerCapacity,
@@ -216,15 +215,15 @@ function ConstrainedComposerCardCap({
 }) {
   const topClearance = clearOfHeaderFade(useStreamTopOverlayInset());
   const constraint = useAnimatedStyle(() => ({
-    maxHeight: compact
-      ? resolveCompactPinnedCardCapacity(sizing.value, {
-          below: belowCard.value === undefined ? undefined : belowCard.value + restingPadding,
-          topClearance,
-          topFade: topClearance > 0 ? FADE_OVERHANG : 0,
-        })
-      : resolvePinnedCardCapacity(sizing.value?.available, false),
+    maxHeight: resolvePinnedCardCapacity(sizing.value, {
+      compact,
+      below: belowCard.value === undefined ? undefined : belowCard.value + restingPadding,
+      topClearance,
+      topFade: topClearance > 0 ? FADE_OVERHANG : 0,
+    }),
   }));
-  // A card that returns null leaves this wrapper behind, so only its height tells.
+  // A card that returns null leaves this wrapper behind, so only its height tells. The measured view
+  // never shrinks: a slot that is still too low for the card would otherwise hide that there is one.
   const measureCard = useCallback(
     (event: LayoutChangeEvent) => {
       hasPinnedCard.value = event.nativeEvent.layout.height > 0;
@@ -233,9 +232,11 @@ function ConstrainedComposerCardCap({
   );
   useEffect(() => () => void (hasPinnedCard.value = false), [hasPinnedCard]);
   return (
-    <Animated.View style={[dockStyles.cardCap, constraint]} onLayout={measureCard}>
-      {children}
-    </Animated.View>
+    <View style={dockStyles.cardCap}>
+      <Animated.View style={[dockStyles.card, constraint]} onLayout={measureCard}>
+        {children}
+      </Animated.View>
+    </View>
   );
 }
 
@@ -434,6 +435,7 @@ const dockStyles = StyleSheet.create({
   composer: { width: "100%", flexShrink: 1 },
   // Gives way long before the message box does when both want more than the slot has.
   cardCap: { width: "100%", flexShrink: 1000, minHeight: 0, overflow: "hidden" },
+  card: { width: "100%", flexShrink: 0 },
   // Yoga applies minHeight after maxHeight, so this fills the viewport over the
   // inline cap that ComposerViewportContent keeps animating.
   fullscreenSurface: { flex: 1, minHeight: "100%" },

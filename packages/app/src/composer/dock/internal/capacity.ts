@@ -99,38 +99,47 @@ export function resolveInlineComposerCapacity(
 const PINNED_CARD_SHARE = 0.6;
 /** On a phone it may take all but this: about two lines of the chat, to see what it belongs to. */
 export const CHAT_GLIMPSE = 44;
+/** A header, one row and the buttons. A card gets this much before anything above it keeps room. */
+const PINNED_CARD_MINIMUM = 160;
 
-/** Undefined where only the space around the card limits it. */
-export function resolvePinnedCardCapacity(
-  available: number | undefined,
-  compact: boolean,
-): number | undefined {
-  "worklet";
-  return available === undefined || compact ? undefined : available * PINNED_CARD_SHARE;
+interface PinnedCardSurroundings {
+  compact: boolean;
+  /** What stands below the card: the rows on the message box and the box. Undefined until measured. */
+  below: number | undefined;
+  /** What a header over the chat covers, its fade included. */
+  topClearance: number;
+  /** The part of `topClearance` that is only fade. */
+  topFade: number;
 }
 
-/** On a phone the card gets what the header, a glimpse of the chat and the message box leave. */
-export function resolveCompactPinnedCardCapacity(
+/**
+ * What a pinned card may take, so that it and what stands below it fit the slot. On a phone it gets
+ * all that the header and a glimpse of the chat leave.
+ */
+export function resolvePinnedCardCapacity(
   sizing: ComposerCapacity | undefined,
-  input: {
-    /** What stands below the card: the rows on the message box and the box. Undefined until measured. */
-    below: number | undefined;
-    /** What a header over the chat covers, its fade included. */
-    topClearance: number;
-    /** The part of `topClearance` that is only fade. */
-    topFade: number;
-  },
+  { compact, below, topClearance, topFade }: PinnedCardSurroundings,
 ): number | undefined {
   "worklet";
   if (!sizing) return undefined;
-  if (input.below === undefined) return sizing.available * PINNED_CARD_SHARE;
+  const share = sizing.available * PINNED_CARD_SHARE;
+  if (below === undefined) return share;
+  const room = sizing.available - below;
   // With the keyboard open there is no room for a glimpse, and the card may reach into the fade.
-  const kept = sizing.keyboardOpen
-    ? input.topClearance - input.topFade / 2
-    : input.topClearance + CHAT_GLIMPSE;
-  // Never 0: the card's height tells the slot that there is one, and a card that the slot itself
-  // shrank to nothing would make the two sizes take turns.
-  return Math.max(1, sizing.available - kept - input.below);
+  const kept = sizing.keyboardOpen ? topClearance - topFade / 2 : topClearance + CHAT_GLIMPSE;
+  const limit = compact
+    ? Math.max(room - kept, Math.min(PINNED_CARD_MINIMUM, room))
+    : Math.min(share, room);
+  // Never 0: the card's height is what tells the slot that there is one.
+  return Math.max(1, limit);
+}
+
+/** The browser lays a card out around what stands below it, so only a wide screen needs a limit. */
+export function resolvePinnedCardShare(
+  viewportHeight: number | undefined,
+  compact: boolean,
+): number | undefined {
+  return viewportHeight === undefined || compact ? undefined : viewportHeight * PINNED_CARD_SHARE;
 }
 
 /**
