@@ -246,6 +246,7 @@ function mountTimeline(
     scrollTo: (top: number) => {
       scrollContainer.scrollTop = top;
     },
+    pageBy: (direction: 1 | -1) => viewportRef.current!.scrollByPage!(direction),
     // A wheel listener runs before the browser applies the scroll the wheel causes.
     wheelUpTo: (top: number) => {
       scrollContainer.dispatchEvent(new WheelEvent("wheel", { bubbles: true, deltaY: -1000 }));
@@ -1176,6 +1177,55 @@ describe("web virtualizer reconcile stability", () => {
     await timeline.settle(8);
     expect(timeline.rowTop(read)).toBeCloseTo(top, 0);
     expect(timeline.rowTop("message-6")).toBeGreaterThan(20);
+  });
+
+  describe("Page Up and Page Down from outside the chat", () => {
+    const history = Array.from({ length: 20 }, (_, index) => row(index, 60));
+
+    it("keeps the page he went up when a reply grows before the browser reports the scroll", async () => {
+      const timeline = mountTimeline(history, { viewportHeight: 200 });
+      await timeline.settle();
+
+      timeline.pageBy(-1);
+      const top = timeline.scrollTop();
+      timeline.render({ liveHead: [row(30, 100)] });
+      await timeline.settle();
+
+      expect(timeline.scrollTop()).toBe(top);
+      expect(timeline.distanceFromEnd()).toBeGreaterThan(200);
+    });
+
+    it("keeps the page he went up when the screen hangs right after the key", async () => {
+      const timeline = mountTimeline(history, { viewportHeight: 200 });
+      await timeline.settle();
+
+      timeline.pageBy(-1);
+      const top = timeline.scrollTop();
+      const busyUntil = performance.now() + 150;
+      while (performance.now() < busyUntil);
+      await timeline.settle();
+      timeline.render({ liveHead: [row(30, 100)] });
+      await timeline.settle();
+
+      expect(timeline.scrollTop()).toBe(top);
+    });
+
+    it("adds up quick presses, and follows the reply again once he is back at the end", async () => {
+      const timeline = mountTimeline(history, { viewportHeight: 200 });
+      await timeline.settle();
+      const end = timeline.scrollTop();
+
+      timeline.pageBy(-1);
+      timeline.pageBy(-1);
+      await timeline.settle();
+      expect(end - timeline.scrollTop()).toBeCloseTo(350, 0);
+
+      for (let press = 0; press < 3; press += 1) timeline.pageBy(1);
+      await timeline.settle();
+      timeline.render({ liveHead: [row(30, 100)] });
+      await timeline.settle();
+      expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
+    });
   });
 
   it("projects cleanly to bottom when historyMounted shrinks in a >100 row virtualized timeline", async () => {

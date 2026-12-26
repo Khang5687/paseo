@@ -447,6 +447,48 @@ test.describe("Composer focus, paging, and paste", () => {
     }
   });
 
+  test("Page Up and Page Down move the chat from an empty message box, and leave a draft alone", async ({
+    page,
+  }) => {
+    const agent = await seedLongMockAgentTimeline({ turns: 8 });
+    try {
+      await openAgentRoute(page, agent);
+      const composer = composerLocator(page);
+      await composer.click();
+      await expectComposerFocused(page);
+      await waitForTimelineGeometryToSettle(page);
+      const start = await readScrollMetrics(page);
+
+      await page.keyboard.press("PageUp");
+      await page.keyboard.press("PageUp");
+      await expect
+        .poll(async () => (await readScrollMetrics(page)).offsetY)
+        .toBeLessThan(start.offsetY - start.viewportHeight * 1.5);
+      await expectComposerFocused(page);
+      // It stays there: the chat no longer follows new output.
+      await agent.client.sendAgentMessage(agent.agentId, "emit 2 coalesced agent stream updates");
+      await agent.client.waitForFinish(agent.agentId, 15_000);
+      expect((await readScrollMetrics(page)).distanceFromBottom).toBeGreaterThan(
+        start.viewportHeight,
+      );
+
+      for (let press = 0; press < 6; press += 1) await page.keyboard.press("PageDown");
+      await expect
+        .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
+        .toBeLessThanOrEqual(2);
+
+      await page.keyboard.type("Keep this draft");
+      await waitForTimelineGeometryToSettle(page);
+      const withDraft = await readScrollMetrics(page);
+      await page.keyboard.press("PageUp");
+      await waitForTimelineGeometryToSettle(page);
+      expect((await readScrollMetrics(page)).offsetY).toBe(withDraft.offsetY);
+      await expectComposerText(page, "Keep this draft");
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("focusing the feed preserves assistant text selection and code copy controls", async ({
     page,
     context,

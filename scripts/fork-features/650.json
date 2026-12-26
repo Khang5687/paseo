@@ -1,0 +1,12 @@
+{
+  "pr": 650,
+  "title": "feat(app): Page Up and Down move the chat from an empty message box, and Cmd+L goes to the chat from any tab",
+  "tests": [
+    "packages/app/src/agent-stream/strategy-web.browser.test.tsx",
+    "packages/app/src/core-actions/internal/message-box.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/app/e2e/browser/typed-words-stay.spec.ts"
+  ]
+}
