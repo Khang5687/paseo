@@ -16,12 +16,11 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import {
-  parseForkFeed,
-  resolveForkUpdate,
-  type ForkFeed,
-  type ForkFeedBuild,
-  type ForkUpdateChange,
+import type {
+  ForkFeed,
+  ForkFeedBuild,
+  ForkUpdateChange,
+  ForkUpdateResolution,
 } from "@getpaseo/server/fork-updates";
 import {
   forkSmokeCommand,
@@ -50,6 +49,11 @@ const OUTPUT_TAIL_CHARS = 1_500;
 // macOS background priority (efficiency cores, throttled disk) for the background download's
 // unpack and checks.
 const MAC_LOW_PRIORITY = ["/usr/sbin/taskpolicy", "-b"];
+
+interface FeedAnswer {
+  feed: ForkFeed;
+  resolution: ForkUpdateResolution;
+}
 
 /** The feed's answer in the shape the app already reads from a build host. */
 export interface ForkGithubStatus {
@@ -132,7 +136,7 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
   const failedPath = path.join(dir, "update-failed.json");
   const swapPath = path.join(dir, "github-swap.sh");
 
-  let feed: ForkFeed | null = null;
+  let latest: FeedAnswer | null = null;
   let run: ForkUpdateRun = { status: "idle" };
   let prefetchRun: ForkPrefetchRun = { status: "idle" };
   let download: { buildId: string; promise: Promise<void> } | null = null;
@@ -148,17 +152,20 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
     ready: prefetchRun.status === "running" ? null : readReady(readyPath),
   });
 
-  const newestMacBuild = (): ForkFeedBuild | null =>
-    feed ? resolveForkUpdate(feed, { platform: "mac", sha: input.build.sha }).newest : null;
+  const newestMacBuild = (): ForkFeedBuild | null => latest?.resolution.newest ?? null;
 
-  async function fetchFeed(): Promise<ForkFeed | null> {
+  async function fetchFeed(): Promise<FeedAnswer | null> {
     try {
       const response = await fetchImpl(input.feedUrl, {
         signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
         headers: { accept: "application/json" },
       });
       if (!response.ok) return null;
-      return parseForkFeed(await response.text());
+      // It brings zod along, which the app must not load while it starts (desktop-startup.test.ts).
+      const { parseForkFeed, resolveForkUpdate } = await import("@getpaseo/server/fork-updates");
+      const feed = parseForkFeed(await response.text());
+      const installed = { platform: "mac", sha: input.build.sha } as const;
+      return { feed, resolution: resolveForkUpdate(feed, installed) };
     } catch {
       return null;
     }
@@ -294,10 +301,9 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
 
   return {
     async status(): Promise<ForkGithubStatus | null> {
-      const next = await fetchFeed();
-      if (next) feed = next;
-      if (!feed) return null;
-      const resolution = resolveForkUpdate(feed, { platform: "mac", sha: input.build.sha });
+      latest = (await fetchFeed()) ?? latest;
+      if (!latest) return null;
+      const { feed, resolution } = latest;
       const newest = resolution.newest;
       return {
         status: {
