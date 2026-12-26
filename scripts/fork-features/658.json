@@ -1,0 +1,8 @@
+{
+  "pr": 658,
+  "title": "fix(omp): the \"connected\" row shows once, not after every restart of OMP",
+  "tests": [
+    "packages/server/src/server/agent/providers/omp/event-mapper.test.ts",
+    "packages/server/src/server/agent/providers/omp/mount-notice.test.ts"
+  ]
+}
