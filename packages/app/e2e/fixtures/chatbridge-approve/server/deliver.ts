@@ -4,7 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 
-/** What `chat deliver` reads on stdin. The token travels here, never in the process list. */
+/** What `chat deliver` reads on stdin: one message. The token travels here, never in the process list. */
 export interface DeliverJob {
   token: string;
   profile: string;
@@ -16,6 +16,8 @@ export interface DeliverJob {
   text: string;
   images: string[];
   files: string[];
+  /** The files of this message and of those that follow it, for the project's own check. */
+  to_check: { images: string[]; files: string[] };
   qid: string | null;
 }
 

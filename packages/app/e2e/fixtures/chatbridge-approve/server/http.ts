@@ -1,14 +1,17 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
-import type { SendRequest, Sends } from "./sends";
+import { MAX_MESSAGES } from "../shared/approval";
+import type { MessageRequest, SendRequest, Sends } from "./sends";
 import type { SendRecord } from "./store";
 
 /** Raised when the two sides stop understanding each other. Each side refuses the other's number. */
 export const WIRE_VERSION = 2;
+/** An ask with several messages. A plugin from before them refuses the number, so it cannot send only the first. */
+const SET_VERSION = 3;
 const MAX_BODY = 4 * 1024 * 1024;
 
 const absolute = z.string().startsWith("/");
-const sendBody = z.object({
+const askBody = z.object({
   v: z.literal(WIRE_VERSION),
   kind: z.enum(["send", "allow"]),
   platform: z.string().min(1),
@@ -20,20 +23,33 @@ const sendBody = z.object({
   qid: z.string().min(1).nullable(),
   /** Unix seconds. */
   planned_at: z.number().nullable(),
+});
+type AskBody = Omit<z.infer<typeof askBody>, "v"> & { messages: MessageRequest[] };
+
+const oneMessage = z.object({
   text: z.string(),
   images: z.array(absolute).max(30),
   files: z.array(absolute).max(30),
 });
+const sendOne = askBody.extend(oneMessage.shape);
+const sendMany = askBody.extend({
+  v: z.literal(SET_VERSION),
+  kind: z.literal("send"),
+  messages: z.array(oneMessage).min(2).max(MAX_MESSAGES),
+});
 
 /** No limits here: a send that was refused for its size has to be told too. */
-const missedBody = sendBody.omit({ kind: true }).extend({
-  qid: z.string().min(1),
-  images: z.array(z.string()),
-  files: z.array(z.string()),
-  reason: z.string().min(1),
-  maybe_out: z.boolean(),
+const missed = { qid: z.string().min(1), reason: z.string().min(1), maybe_out: z.boolean() };
+const anyMessage = z.object({ text: z.string(), images: z.array(z.string()), files: z.array(z.string()) });
+const missedOne = askBody.omit({ kind: true }).extend({ ...missed, ...anyMessage.shape });
+const missedMany = askBody
+  .omit({ kind: true })
+  .extend({ ...missed, v: z.literal(SET_VERSION), messages: z.array(anyMessage).min(2) });
+
+const inList = <T extends MessageRequest>({ text, images, files, ...rest }: T) => ({
+  ...rest,
+  messages: [{ text, images, files }],
 });
-type AskBody = Omit<z.infer<typeof sendBody>, "v">;
 const toRequest = (b: AskBody): SendRequest => ({
   kind: b.kind,
   platform: b.platform,
@@ -44,9 +60,7 @@ const toRequest = (b: AskBody): SendRequest => ({
   agentId: b.agent_id,
   qid: b.qid,
   plannedAt: b.planned_at === null ? null : b.planned_at * 1000,
-  text: b.text,
-  images: b.images,
-  files: b.files,
+  messages: b.messages,
 });
 
 const lookupBody = z.object({ v: z.literal(WIRE_VERSION), profile: z.string().min(1), id: z.string().optional() });
@@ -85,6 +99,8 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
+const isSet = (body: unknown): boolean => z.object({ v: z.literal(SET_VERSION) }).safeParse(body).success;
+
 function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   const { v } = z.object({ v: z.number().default(1) }).parse(body);
   if (v !== WIRE_VERSION) {
@@ -93,8 +109,19 @@ function parse<T>(schema: z.ZodType<T>, body: unknown): T {
   return schema.parse(body);
 }
 
-/** What an agent may know about its own sends. */
+/** What an agent may know about its own sends. One message keeps the fields it had before there were sets. */
 function toWire(r: SendRecord) {
+  const messages = r.messages.map((m) => ({
+    text: m.text,
+    text_before_edit: m.originalText,
+    files: m.attachments.map((a) => a.name),
+    state: m.state,
+    msg_ids: m.msgIds,
+    parts: m.parts,
+    maybe_out: m.maybeOut,
+    error: m.error,
+  }));
+  const [one, ...more] = messages;
   return {
     id: r.id,
     kind: r.kind,
@@ -106,12 +133,11 @@ function toWire(r: SendRecord) {
     asked_at: r.askedAt / 1000,
     state_at: r.stateAt / 1000,
     allowed_until: r.allowedUntil === null ? null : r.allowedUntil / 1000,
-    text: r.text,
-    text_before_edit: r.originalText,
-    files: r.attachments.map((a) => a.name),
-    msg_ids: r.msgIds,
-    parts: r.parts,
-    maybe_out: r.maybeOut,
+    ...(one && more.length === 0
+      ? { text: one.text, text_before_edit: one.text_before_edit, files: one.files, parts: one.parts }
+      : { messages }),
+    msg_ids: messages.flatMap((m) => m.msg_ids),
+    maybe_out: messages.some((m) => m.maybe_out),
     error: r.error,
   };
 }
@@ -142,12 +168,16 @@ export function startServer(sends: Sends, port: number): Promise<{ port: number;
       return reply(res, 409, { error: reason }, reason);
     }
     if (route === "POST /send") {
-      const b = parse(sendBody, await readJson(req));
-      if (!b.text.trim() && b.images.length + b.files.length === 0) throw new BadRequest("nothing to send");
+      const body = await readJson(req);
+      const b = isSet(body) ? sendMany.parse(body) : inList(parse(sendOne, body));
+      for (const { text, images, files } of b.messages) {
+        if (!text.trim() && images.length + files.length === 0) throw new BadRequest("nothing to send");
+      }
       return reply(res, 200, toWire(await sends.request(toRequest(b))));
     }
     if (route === "POST /missed") {
-      const b = parse(missedBody, await readJson(req));
+      const body = await readJson(req);
+      const b = isSet(body) ? missedMany.parse(body) : inList(parse(missedOne, body));
       return reply(res, 200, toWire(await sends.missed(toRequest({ ...b, kind: "send" }), b.reason, b.maybe_out)));
     }
     if (route === "POST /status") {

@@ -1,4 +1,5 @@
-import { DONE_LINE_MS, type SendCard } from "../shared/approval";
+import { DONE_LINE_MS, isUnclear, type CardMessage, type SendCard } from "../shared/approval";
+import type { Mark } from "./review-parts";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -14,7 +15,7 @@ export function chatName(card: SendCard): string {
   return card.chatName ?? card.chatId;
 }
 
-function plural(count: number, unit: string): string {
+export function plural(count: number, unit: string): string {
   return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
@@ -55,41 +56,74 @@ export function isGone(card: SendCard, now: number): boolean {
 /** The whole card in one line: what a folded or finished one says. */
 export function lineText(card: SendCard, now: number): string {
   const to = chatName(card);
+  const count = card.messages.length;
+  const out = sentCount(card);
   if (card.kind === "allow") {
     if (card.state !== "allowed") return `One later message to ${to} waits for your yes`;
     return `One message to ${to} may go out until ${clockText(card.allowedUntil ?? now, now)}`;
   }
   switch (card.state) {
     case "waiting":
-      return `Message to ${to} waits`;
+      return count > 1 ? `${count} messages to ${to} wait` : `Message to ${to} waits`;
     case "sending":
       return `Sending to ${to}`;
     case "failed":
-      return card.partsSent > 0 ? `Only part went out to ${to}` : `Message to ${to} did not go out`;
+      if (out > 0) return `${out} of ${count} messages went out to ${to}`;
+      if (isPartly(card)) return `Only part went out to ${to}`;
+      return count > 1 ? `${count} messages to ${to} did not go out` : `Message to ${to} did not go out`;
     case "missed":
-      return card.maybeOut ? `Did the message to ${to} go out?` : `Not sent to ${to}`;
+      if (!card.maybeOut) return `Not sent to ${to}`;
+      return count > 1 ? `Did the ${count} messages to ${to} go out?` : `Did the message to ${to} go out?`;
     case "unknown":
-      return `Did the message to ${to} go out?`;
+      return count > 1 ? `Did ${unclearName(card)} to ${to} go out?` : `Did the message to ${to} go out?`;
     default:
-      return `Sent ${clockText(card.stateAt, now)} to ${to}`;
+      return `Sent ${clockText(card.stateAt, now)} to ${to}${count > 1 ? `: ${count} messages` : ""}`;
   }
 }
 
 /** What went wrong, in full. Null while nothing did. */
 export function problemText(card: SendCard): string | null {
   const reason = card.error ? ` ${sentence(card.error)}` : "";
+  const count = card.messages.length;
   if (card.state === "unknown") {
-    return `It may have gone out. Look in ${appName(card)} before you send it again.${reason}`;
+    const it = count > 1 ? `${capital(unclearName(card))} of ${count}` : "It";
+    return `${it} may have gone out. Look in ${appName(card)} before you send it again.${reason}`;
   }
   if (card.state === "missed" && card.maybeOut) return `It may have gone out. Look in ${appName(card)}.${reason}`;
   if (card.state !== "failed" && card.state !== "missed") return null;
-  if (card.partsSent > 0) {
-    return `${card.partsSent} of ${plural(card.parts, "message")} went out, then it stopped.${reason}`;
+  const [only] = card.messages;
+  if (only && count === 1 && only.partsSent > 0) {
+    return `${only.partsSent} of ${plural(only.parts, "message")} went out, then it stopped.${reason}`;
+  }
+  if (count > 1 && (sentCount(card) > 0 || isPartly(card))) {
+    return `${sentCount(card)} of ${count} messages went out, then it stopped.${reason}`;
   }
   return `Not sent.${reason}`;
 }
 
+export const sentCount = (card: SendCard): number => card.messages.filter((m) => m.state === "sent").length;
+const isPartly = (card: SendCard): boolean => card.messages.some((m) => m.state !== "sent" && m.partsSent > 0);
+
+/** "message 2": the bubble nobody can be sure of. */
+export function unclearName(card: SendCard): string {
+  const open = card.messages.findIndex(isUnclear);
+  return `message ${(open >= 0 ? open : card.messages.findIndex((m) => m.state === "unknown")) + 1}`;
+}
+
+/** What stands under one bubble of several once he tapped Send. */
+export function markOf(card: SendCard, message: CardMessage): Mark | null {
+  if (card.messages.length === 1 || card.state === "waiting" || card.state === "missed") return null;
+  if (message.state === "sent") return { label: "Sent", tone: "good" };
+  if (message.state === "sending") return { label: "Sending", tone: "busy" };
+  if (message.partsSent > 0) return { label: `${message.partsSent} of ${message.parts} parts went out`, tone: "bad" };
+  if (message.state === "unknown") return { label: "May have gone out", tone: "bad" };
+  if (card.state === "sending") return { label: "Waits its turn", tone: "quiet" };
+  return { label: "Not sent", tone: message.state === "failed" ? "bad" : "quiet" };
+}
+
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 function sentence(text: string): string {
   const trimmed = text.trim();
-  return trimmed.charAt(0).toUpperCase() + trimmed.slice(1) + (/[.!?)]$/.test(trimmed) ? "" : ".");
+  return capital(trimmed) + (/[.!?)]$/.test(trimmed) ? "" : ".");
 }

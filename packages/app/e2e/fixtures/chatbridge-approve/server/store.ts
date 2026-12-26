@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
+import { messageState } from "../shared/approval";
 import { hashFile } from "./digest";
 
 const attachment = z.object({
@@ -29,8 +30,34 @@ const attachment = z.object({
 });
 export type Attachment = z.infer<typeof attachment>;
 
+const sendMessage = z.object({
+  text: z.string(),
+  /** What the agent wrote, when the owner changed it. */
+  originalText: z.string().nullable(),
+  attachments: z.array(attachment),
+  /** `removed`: the owner took it off the card, so it never goes out. */
+  state: z.enum([...messageState.options, "removed"]),
+  attempt: z
+    .object({
+      /** Which start of a sender it was, counted over the whole record. */
+      n: z.number(),
+      startedAt: z.number(),
+      pid: z.number().nullable(),
+      /** Set before the sender hears yes. From here on it may have gone out. */
+      consumedAt: z.number().nullable(),
+    })
+    .nullable(),
+  /** An earlier try ended unclear. A later one that did not go out says nothing about it. */
+  maybeOut: z.boolean(),
+  /** Why it stopped. */
+  error: z.string().nullable(),
+  msgIds: z.array(z.string().nullable()),
+  parts: z.number(),
+});
+export type SendMessage = z.infer<typeof sendMessage>;
+
 export const sendRecord = z.object({
-  v: z.literal(1),
+  v: z.literal(2),
   id: z.string(),
   kind: z.enum(["send", "allow"]),
   platform: z.string(),
@@ -43,10 +70,8 @@ export const sendRecord = z.object({
   agentId: z.string().nullable(),
   qid: z.string().nullable(),
   plannedAt: z.number().nullable(),
-  text: z.string(),
-  /** What the agent wrote, when the owner changed it. */
-  originalText: z.string().nullable(),
-  attachments: z.array(attachment),
+  /** They go out in this order, the next only when the one before is known to be out. */
+  messages: z.array(sendMessage).min(1),
   askedAt: z.number(),
   state: z.enum([
     "waiting",
@@ -62,20 +87,9 @@ export const sendRecord = z.object({
     "lapsed",
   ]),
   stateAt: z.number(),
-  attempt: z
-    .object({
-      n: z.number(),
-      startedAt: z.number(),
-      pid: z.number().nullable(),
-      /** Set before the sender hears yes. From here on it may have gone out. */
-      consumedAt: z.number().nullable(),
-    })
-    .nullable(),
-  /** An earlier try ended unclear. A later one that did not go out says nothing about it. */
-  maybeOut: z.boolean(),
+  /** How many times a sender started, over all messages. */
+  attempts: z.number(),
   error: z.string().nullable(),
-  msgIds: z.array(z.string().nullable()),
-  parts: z.number(),
   allowedUntil: z.number().nullable(),
   /** The owner took the finished card away. */
   closed: z.boolean(),
@@ -85,6 +99,19 @@ export const sendRecord = z.object({
   notices: z.array(z.object({ id: z.string(), text: z.string(), at: z.number(), done: z.boolean() })),
 });
 export type SendRecord = z.infer<typeof sendRecord>;
+
+/** A send written before a card could hold several messages. */
+function upgrade(json: { v?: unknown; [field: string]: unknown }): unknown {
+  if (json.v !== 1) return json;
+  const { text, originalText, attachments, attempt, maybeOut, msgIds, parts, ...rest } = json;
+  const state = messageState.catch("waiting").parse(json.state);
+  return {
+    ...rest,
+    v: 2,
+    attempts: (attempt as { n: number } | null)?.n ?? 0,
+    messages: [{ text, originalText, attachments, state, attempt, maybeOut, error: json.error, msgIds, parts }],
+  };
+}
 
 /**
  * One private folder per send: `send.json` and the plugin's own copy of each file. Nothing in here is
@@ -106,11 +133,11 @@ export class SendStore {
   }
 
   /** Copies the files in under their real names, each in a folder of its own so equal names cannot clash. */
-  stage(id: string, sources: readonly { kind: "image" | "file"; path: string }[]): Attachment[] {
+  stage(id: string, message: number, sources: readonly { kind: "image" | "file"; path: string }[]): Attachment[] {
     return sources.map(({ kind, path: from }, index) => {
       const name = basename(from);
       if (!existsSync(from) || !statSync(from).isFile()) throw new Error(`attachment not found: ${name}`);
-      const dir = join(this.dir(id), "files", String(index));
+      const dir = join(this.dir(id), "files", String(message), String(index));
       mkdirSync(dir, { recursive: true, mode: 0o700 });
       const path = join(dir, name);
       copyFileSync(from, path);
@@ -157,7 +184,7 @@ export class SendStore {
         continue;
       }
       try {
-        const record = sendRecord.parse(JSON.parse(readFileSync(file, "utf8")));
+        const record = sendRecord.parse(upgrade(JSON.parse(readFileSync(file, "utf8"))));
         if (record.id === id) records.push(record);
       } catch (err) {
         this.unreadable += 1;

@@ -1,12 +1,14 @@
 #!/usr/bin/env node
 // Plays `chat deliver`: spends the token like the real senders do, sends nothing, answers by FAKE_CHAT_DIR/mode.
 import { createHash } from "node:crypto";
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 
 const dir = process.env.FAKE_CHAT_DIR;
 const job = JSON.parse(readFileSync(0, "utf8"));
-const mode = readFileSync(join(dir, "mode"), "utf8").trim();
+// "ok,blocked": one word for each message, the last one stays.
+const [mode, ...later] = readFileSync(join(dir, "mode"), "utf8").trim().split(",");
+if (later.length > 0) writeFileSync(join(dir, "mode"), later.join(","));
 const mark = (path) => ({
   name: basename(path),
   sha256: createHash("sha256").update(readFileSync(path)).digest("hex"),

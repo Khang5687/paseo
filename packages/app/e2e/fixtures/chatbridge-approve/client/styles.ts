@@ -1,11 +1,11 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { StyleSheet } from "react-native";
 
-/** The color of the owner's own bubbles in each app, so the text looks as it will in the chat. */
-const BUBBLES: Record<string, { light: string; dark: string }> = {
-  wa: { light: "#d9fdd3", dark: "#005c4b" },
-  zalo: { light: "#d6e9ff", dark: "#1d4a86" },
-};
+/** The color of the owner's own bubbles where the words will stand. */
+export interface BubbleColor {
+  light: string;
+  dark: string;
+}
 const INK = { light: "#111b21", dark: "#f1f5f7" };
 
 /** Whether a "#rgb" or "#rrggbb" background is a dark one. */
@@ -18,14 +18,14 @@ function isDark(color: string): boolean {
 
 export type CardStyles = ReturnType<typeof makeStyles>;
 
-export function makeStyles(theme: PluginTheme, compact: boolean, platform: string) {
+export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleColor) {
   const c = theme.colors;
   const shade = isDark(c.surface0) ? "dark" : "light";
   const base = theme.fontSize?.base ?? 15;
   const small = theme.fontSize?.sm ?? 13;
-  const ink = BUBBLES[platform] ? INK[shade] : c.foreground;
+  const ink = own ? INK[shade] : c.foreground;
   const bubble = {
-    backgroundColor: BUBBLES[platform]?.[shade] ?? c.surface2,
+    backgroundColor: own?.[shade] ?? c.surface2,
     borderRadius: 14,
     paddingHorizontal: 14,
     paddingVertical: 10,
@@ -60,8 +60,13 @@ export function makeStyles(theme: PluginTheme, compact: boolean, platform: strin
     iconButton: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
     body: { flexShrink: 1, minHeight: 0 },
     bodyContent: { paddingHorizontal: 14, paddingTop: 8, gap: 10 },
+    several: { gap: 16 },
     bubble: { ...bubble, alignSelf: "flex-start", maxWidth: "100%" },
     bubbleText,
+    message: { gap: 8 },
+    past: { opacity: 0.6 },
+    removed: { flexDirection: "row", alignItems: "center", gap: 12 },
+    removedText: { flex: 1, minWidth: 0, color: c.foregroundMuted, fontSize: small + 1, fontStyle: "italic" },
     input: { ...bubble, ...bubbleText, flexShrink: 1, minHeight: 64, textAlignVertical: "top" },
     editor: { flexShrink: 1, minHeight: 64, paddingHorizontal: 14, paddingTop: 8 },
     tiles: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
@@ -83,7 +88,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, platform: strin
     },
     fileText: { flexShrink: 1, minWidth: 0 },
     fileName: { color: c.foreground, fontSize: small + 1 },
-    links: { flexDirection: "row", gap: 20 },
+    links: { flexDirection: "row", flexWrap: "wrap", columnGap: 20 },
     link: { flexDirection: "row", alignItems: "center", gap: 6, minHeight: 36 },
     linkText: { color: c.foregroundMuted, fontSize: small + 1, fontWeight: "500" },
     details: { gap: 2, paddingBottom: 4 },

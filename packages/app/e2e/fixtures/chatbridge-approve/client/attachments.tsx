@@ -2,21 +2,35 @@ import { useRpc } from "@getpaseo/plugin/client";
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useQuery } from "@tanstack/react-query";
 import { Image, Pressable, Text, View } from "react-native";
-import { previewImage, type CardAttachment, type SendCard } from "../shared/approval";
+import { previewImage, type CardAttachment, type CardMessage } from "../shared/approval";
 import type { CardStyles } from "./styles";
 import { sizeText } from "./wording";
 
 /** Null when there is no chat to open the file in. */
 export type OpenFile = ((path: string) => void) | null;
 
-export function Attachments({ card, openFile, styles }: { card: SendCard; openFile: OpenFile; styles: CardStyles }) {
-  if (card.attachments.length === 0) return null;
+interface AttachmentsProps {
+  cardId: string;
+  message: CardMessage;
+  openFile: OpenFile;
+  styles: CardStyles;
+}
+
+export function Attachments({ cardId, message, openFile, styles }: AttachmentsProps) {
+  if (message.attachments.length === 0) return null;
   return (
     <View style={styles.tiles}>
-      {card.attachments.map((file, index) => {
+      {message.attachments.map((file, index) => {
         const props = { file, openFile, styles };
         return file.kind === "image" ? (
-          <PictureTile key={index} {...props} cardId={card.id} index={index} alone={card.attachments.length === 1} />
+          <PictureTile
+            key={index}
+            {...props}
+            cardId={cardId}
+            message={message.index}
+            index={index}
+            alone={message.attachments.length === 1}
+          />
         ) : (
           <FileTile key={index} {...props} />
         );
@@ -36,13 +50,14 @@ function PictureTile({
   openFile,
   styles,
   cardId,
+  message,
   index,
   alone,
-}: TileProps & { cardId: string; index: number; alone: boolean }) {
+}: TileProps & { cardId: string; message: number; index: number; alone: boolean }) {
   const load = useRpc(previewImage);
   const { data } = useQuery({
-    queryKey: ["chatbridge-preview", cardId, index],
-    queryFn: () => load({ id: cardId, index }),
+    queryKey: ["chatbridge-preview", cardId, message, index],
+    queryFn: () => load({ id: cardId, message, index }),
     staleTime: Infinity,
     enabled: file.path !== null,
   });

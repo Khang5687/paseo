@@ -1,3 +1,11 @@
+import type { BubbleColor } from "./styles";
+
+/** The color of his own bubbles in each app, so the text looks as it will in the chat. */
+export const APP_BUBBLES: Record<string, BubbleColor> = {
+  wa: { light: "#d9fdd3", dark: "#005c4b" },
+  zalo: { light: "#d6e9ff", dark: "#1d4a86" },
+};
+
 /** App marks for the card's head. Fixed fills: they keep their colors in light and dark. */
 export const APP_ICONS: Record<string, { svg: string }> = {
   wa: {

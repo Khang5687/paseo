@@ -1,9 +1,23 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { DONE_LINE_MS, OLD_AFTER_MS, type DecideInput, type Refusal, type SendCard } from "../shared/approval";
+import {
+  DONE_LINE_MS,
+  OLD_AFTER_MS,
+  isUnclear,
+  isUnsent,
+  type DecideInput,
+  type Refusal,
+  type SendCard,
+} from "../shared/approval";
 import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
 import { digestOf, hashFile, hashParts, type SendBinding } from "./digest";
 import { noticeFor } from "./notices";
-import type { SendRecord, SendStore } from "./store";
+import type { SendMessage, SendRecord, SendStore } from "./store";
+
+export interface MessageRequest {
+  text: string;
+  images: string[];
+  files: string[];
+}
 
 export interface SendRequest {
   kind: "send" | "allow";
@@ -15,9 +29,7 @@ export interface SendRequest {
   agentId: string | null;
   qid: string | null;
   plannedAt: number | null;
-  text: string;
-  images: string[];
-  files: string[];
+  messages: MessageRequest[];
 }
 
 export interface SendsOptions {
@@ -33,26 +45,37 @@ export interface SendsOptions {
 const MAX_WAITING = 100;
 const OPEN = new Set<SendRecord["state"]>(["waiting", "sending", "failed", "unknown", "missed"]);
 
-type Content = Pick<SendRecord, "kind" | "platform" | "chatId" | "chatName" | "profile" | "text" | "attachments">;
+type MessageContent = Pick<SendMessage, "text" | "attachments">;
+type Content = Pick<SendRecord, "kind" | "platform" | "chatId" | "chatName" | "profile"> & {
+  messages: readonly (MessageContent & { state?: SendMessage["state"] })[];
+};
 
-/** What is asked for. A file allowed ahead of time counts by its path. */
+/** What is asked for: every message in order. A file allowed ahead of time counts by its path. */
 function contentDigest(r: Content): string {
-  const what = r.kind === "send" ? [digestOf(bindingOf(r))] : r.attachments.flatMap((a) => [a.kind, a.from]);
-  return hashParts([r.kind, r.platform, r.chatId, r.chatName ?? "", r.profile, r.text, ...what]);
+  const kept = r.messages.filter((m) => m.state !== "removed");
+  const what = (m: MessageContent) =>
+    r.kind === "send" ? [digestOf(bindingOf(r, m))] : [String(m.attachments.length), ...m.attachments.flatMap((a) => [a.kind, a.from])];
+  return hashParts([
+    ...[r.kind, r.platform, r.chatId, r.chatName ?? "", r.profile, String(kept.length)],
+    ...kept.flatMap((m) => [m.text, ...what(m)]),
+  ]);
 }
 
-/** What was on the screen. The attempt counts too: "Send again" for the first try is no yes to a third one. */
+/**
+ * What was on the screen. How far each message got counts too, and so do the attempts: "Send again" for the
+ * first try is no yes to a third one.
+ */
 function screenDigest(r: SendRecord): string {
-  return hashParts([contentDigest(r), String(r.attempt?.n ?? 0)]);
+  return hashParts([contentDigest(r), String(r.attempts), ...r.messages.map((m) => m.state)]);
 }
 
-function bindingOf(r: Pick<SendRecord, "platform" | "chatId" | "text" | "attachments">): SendBinding {
+function bindingOf(r: Pick<SendRecord, "platform" | "chatId">, m: MessageContent): SendBinding {
   const marks = (kind: "image" | "file") =>
-    r.attachments.filter((a) => a.kind === kind).map((a) => ({ name: a.name, sha256: a.sha256 ?? "" }));
-  return { platform: r.platform, chatId: r.chatId, text: r.text, images: marks("image"), files: marks("file") };
+    m.attachments.filter((a) => a.kind === kind).map((a) => ({ name: a.name, sha256: a.sha256 ?? "" }));
+  return { platform: r.platform, chatId: r.chatId, text: m.text, images: marks("image"), files: marks("file") };
 }
 
-function sourcesOf(req: SendRequest): { kind: "image" | "file"; path: string }[] {
+function sourcesOf(req: MessageRequest): { kind: "image" | "file"; path: string }[] {
   return [
     ...req.images.map((path) => ({ kind: "image" as const, path })),
     ...req.files.map((path) => ({ kind: "file" as const, path })),
@@ -60,7 +83,7 @@ function sourcesOf(req: SendRequest): { kind: "image" | "file"; path: string }[]
 }
 
 /** For a card that sends nothing itself: the names, no copies. */
-function namesOf(req: SendRequest): SendRecord["attachments"] {
+function namesOf(req: MessageRequest): SendMessage["attachments"] {
   return sourcesOf(req).map(({ kind, path }) => ({
     kind,
     name: path.split("/").pop() ?? path,
@@ -71,9 +94,17 @@ function namesOf(req: SendRequest): SendRecord["attachments"] {
   }));
 }
 
-function newRecord(id: string, req: SendRequest, attachments: SendRecord["attachments"], now: number): SendRecord {
+function pathsOf(messages: readonly SendMessage[]): { images: string[]; files: string[] } {
+  const paths = (kind: "image" | "file") =>
+    messages.flatMap((m) => m.attachments).flatMap((a) => (a.kind === kind && a.path ? [a.path] : []));
+  return { images: paths("image"), files: paths("file") };
+}
+
+type Attach = (message: MessageRequest, index: number) => SendMessage["attachments"];
+
+function newRecord(id: string, req: SendRequest, attach: Attach, now: number): SendRecord {
   return {
-    v: 1,
+    v: 2,
     id,
     kind: req.kind,
     platform: req.platform,
@@ -84,17 +115,24 @@ function newRecord(id: string, req: SendRequest, attachments: SendRecord["attach
     agentId: req.agentId,
     qid: req.qid,
     plannedAt: req.plannedAt,
-    text: req.text,
-    originalText: null,
-    attachments,
+    messages: req.messages.map((message, index) => {
+      const content = { text: message.text, attachments: attach(message, index) };
+      return {
+        ...content,
+        originalText: null,
+        state: "waiting",
+        attempt: null,
+        maybeOut: false,
+        error: null,
+        msgIds: [],
+        parts: partCount(req.platform, content),
+      };
+    }),
     askedAt: now,
     state: "waiting",
     stateAt: now,
-    attempt: null,
-    maybeOut: false,
+    attempts: 0,
     error: null,
-    msgIds: [],
-    parts: partCount({ platform: req.platform, text: req.text, attachments }),
     allowedUntil: null,
     closed: false,
     ahead: false,
@@ -103,10 +141,15 @@ function newRecord(id: string, req: SendRequest, attachments: SendRecord["attach
 }
 
 /** WhatsApp puts the text under the first picture; Zalo sends it as a message of its own. */
-function partCount(r: Pick<SendRecord, "platform" | "text" | "attachments">): number {
-  const captioned = r.platform === "wa" && r.attachments.some((a) => a.kind === "image");
-  return r.attachments.length + (r.text.trim() !== "" && !captioned ? 1 : 0);
+function partCount(platform: string, m: MessageContent): number {
+  const captioned = platform === "wa" && m.attachments.some((a) => a.kind === "image");
+  return m.attachments.length + (m.text.trim() !== "" && !captioned ? 1 : 0);
 }
+
+const outcome = (m: SendMessage) => ({ state: m.state, partsSent: m.msgIds.length });
+const unsentOf = (r: SendRecord): SendMessage[] => r.messages.filter((m) => isUnsent(outcome(m)));
+const unclearOf = (r: SendRecord): SendMessage | undefined => r.messages.find((m) => isUnclear(outcome(m)));
+const RESTARTED = "Paseo restarted in the middle, so the rest was not sent";
 
 /**
  * Every send that waits for the owner, from the ask to its end. It goes out only through `decide`,
@@ -118,7 +161,13 @@ export class Sends {
   private readonly tokens = new Map<string, { id: string; attempt: number; digest: string; expires: number }>();
   /** Allow-once taps: content digest -> the allow record. In memory only, for the same reason. */
   private readonly grants = new Map<string, string>();
+  /**
+   * The messages that follow the one that goes out now, by record. In memory only as well: after a restart the
+   * rest waits for a new tap.
+   */
+  private readonly next = new Map<string, SendMessage[]>();
   private readonly listeners = new Set<() => void>();
+  private disposed = false;
   /** Asks and taps run one at a time, so two devices or two equal asks cannot both win. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -144,8 +193,9 @@ export class Sends {
       if (!grant && this.waitingCount() >= MAX_WAITING) throw new Error(`${MAX_WAITING} sends already wait for a tap`);
       const id = randomUUID();
       try {
-        const attachments = req.kind === "allow" ? namesOf(req) : this.store.stage(id, sourcesOf(req));
-        const record = newRecord(id, req, attachments, this.options.now());
+        const attach: Attach = (message, index) =>
+          req.kind === "allow" ? namesOf(message) : this.store.stage(id, index, sourcesOf(message));
+        const record = newRecord(id, req, attach, this.options.now());
         const same = grant ? undefined : this.sameOpenAsk(record);
         if (same) {
           this.store.remove(id);
@@ -155,7 +205,7 @@ export class Sends {
         this.records.set(id, record);
         if (grant) {
           record.ahead = true;
-          this.start(record);
+          this.start(record, record.messages);
           this.setState(grant, "used", null);
         }
         this.changed();
@@ -180,10 +230,10 @@ export class Sends {
       this.sweep();
       const known = this.ofQueue(req);
       if (known) return known;
-      const record = newRecord(randomUUID(), req, namesOf(req), this.options.now());
+      const record = newRecord(randomUUID(), req, namesOf, this.options.now());
       record.state = "missed";
       record.error = reason;
-      record.maybeOut = maybeOut;
+      for (const message of record.messages) message.maybeOut = maybeOut;
       this.addNotice(record);
       this.store.save(record);
       this.records.set(record.id, record);
@@ -199,41 +249,52 @@ export class Sends {
       if (!record || record.closed) return "gone";
       if (input.action === "close") return this.putAway(record);
       if (record.state !== "waiting" && record.state !== "failed" && record.state !== "unknown") return "gone";
+      const unsent = unsentOf(record);
+      const unclear = unclearOf(record);
       if (input.action === "decline") {
-        // From a screen that was behind: some of it may be in the chat, so "not sent" would be a lie.
-        if (record.state === "unknown" || record.msgIds.length > 0) return "gone";
+        // From a screen that was behind: it may be in the chat, so "not sent" would be a lie.
+        if (unclear || unsent.length === 0) return "gone";
         this.end(record, "declined");
         return null;
       }
       if (input.seen !== screenDigest(record)) return "changed";
       if (input.action === "sent-already") {
-        if (record.state !== "unknown") return "gone";
-        this.end(record, "sent");
+        if (!unclear) return "gone";
+        Object.assign(unclear, { state: "sent", maybeOut: false, error: null });
+        this.conclude(record, null, false);
         return null;
       }
-      // Part of it is in the chat already: sending it all again would double that part.
-      if (record.msgIds.length > 0) return "gone";
-      if (record.state === "unknown" && input.confirm !== "again") return "confirm-again";
+      // What is in the chat already, also in part, never goes out again.
+      if (!unclear && unsent.length === 0) return "gone";
+      if (unclear && input.confirm !== "again") return "confirm-again";
       if (this.options.now() - record.askedAt > OLD_AFTER_MS && !input.confirm) return "confirm-old";
       if (record.kind === "allow") {
         this.allow(record);
         return null;
       }
-      const text = input.text ?? record.text;
-      if (text.trim() === "" && record.attachments.length === 0) return "empty";
-      if (!this.filesUntouched(record)) {
+      const changes = new Map(input.changes?.map(({ index, text }) => [record.messages[index], text]));
+      if ([...changes.keys()].some((m) => !m || !unsent.includes(m))) return "changed";
+      const kept = unsent.filter((m) => changes.get(m) !== null);
+      const isEmpty = (m: SendMessage) => (changes.get(m) ?? m.text).trim() === "" && m.attachments.length === 0;
+      const going = unclear ? [unclear, ...kept] : kept;
+      if (going.length === 0 || kept.some(isEmpty)) return "empty";
+      if (!this.filesUntouched(going)) {
         this.setState(record, "withdrawn", "the files on this machine changed after the card came up", true);
         this.store.dropFiles(record.id);
         return "files";
       }
-      if (text !== record.text) {
-        record.originalText ??= record.text;
-        record.text = text;
-        if (record.originalText === text) record.originalText = null;
-        record.parts = partCount(record);
+      for (const [message, text] of changes) {
+        if (!message) continue;
+        if (text === null) message.state = "removed";
+        else if (text !== message.text) {
+          message.originalText ??= message.text;
+          message.text = text;
+          if (message.originalText === text) message.originalText = null;
+          message.parts = partCount(record.platform, message);
+        }
       }
       record.ahead = false;
-      this.start(record);
+      this.start(record, going);
       return null;
     });
   }
@@ -258,14 +319,14 @@ export class Sends {
     this.tokens.delete(token);
     if (!entry || entry.expires <= this.options.now() || entry.digest !== digestOf(sending)) return false;
     const record = this.records.get(entry.id);
-    if (!record?.attempt || record.state !== "sending" || record.attempt.n !== entry.attempt) return false;
-    if (record.attempt.consumedAt !== null) return false;
-    record.attempt.consumedAt = this.options.now();
+    const attempt = record?.messages.find((m) => m.state === "sending")?.attempt;
+    if (!record || !attempt || attempt.n !== entry.attempt || attempt.consumedAt !== null) return false;
+    attempt.consumedAt = this.options.now();
     try {
       this.store.save(record);
     } catch (err) {
       // The sender hears no, so nothing goes out.
-      record.attempt.consumedAt = null;
+      attempt.consumedAt = null;
       console.error("chatbridge approval: could not write the yes down; refused", err);
       return false;
     }
@@ -282,8 +343,8 @@ export class Sends {
     return [...this.records.values()].filter((r) => r.profile === profile);
   }
 
-  image(id: string, index: number): string | null {
-    const file = this.records.get(id)?.attachments[index];
+  image(id: string, message: number, index: number): string | null {
+    const file = this.records.get(id)?.messages[message]?.attachments[index];
     return file?.kind === "image" ? file.path : null;
   }
 
@@ -313,31 +374,38 @@ export class Sends {
 
   /** Lets go of every yes in memory. A sender that runs keeps running; the next start picks it up. */
   dispose(): void {
+    this.disposed = true;
+    this.next.clear();
     this.tokens.clear();
     this.grants.clear();
     this.listeners.clear();
   }
 
-  private start(record: SendRecord): void {
+  /** Sends the first of `going`. The others follow one by one, each after the one before is known to be out. */
+  private start(record: SendRecord, going: readonly SendMessage[]): void {
+    const [message, ...rest] = going;
+    if (!message) return;
     const now = this.options.now();
-    const before = { ...record };
-    const n = (record.attempt?.n ?? 0) + 1;
-    record.attempt = { n, startedAt: now, pid: null, consumedAt: null };
+    const before = { record: { ...record }, message: { ...message } };
+    const n = record.attempts + 1;
+    record.attempts = n;
+    Object.assign(message, { state: "sending", error: null, attempt: { n, startedAt: now, pid: null, consumedAt: null } });
     try {
       this.setState(record, "sending", null);
     } catch (err) {
-      Object.assign(record, before); // the disk refused it, so no token exists and nothing goes out
+      // The disk refused it, so no token exists and nothing goes out.
+      Object.assign(record, before.record);
+      Object.assign(message, before.message);
       throw err;
     }
+    this.next.set(record.id, rest);
     const token = randomBytes(32).toString("hex");
     this.tokens.set(token, {
       id: record.id,
       attempt: n,
-      digest: digestOf(bindingOf(record)),
+      digest: digestOf(bindingOf(record, message)),
       expires: now + this.options.tokenTtlMs,
     });
-    const paths = (kind: "image" | "file") =>
-      record.attachments.flatMap((a) => (a.kind === kind && a.path ? [a.path] : []));
     const job: DeliverJob = {
       token,
       profile: record.profile,
@@ -345,9 +413,9 @@ export class Sends {
       ref: record.ref,
       chat_id: record.chatId,
       chat_name: record.chatName,
-      text: record.text,
-      images: paths("image"),
-      files: paths("file"),
+      text: message.text,
+      ...pathsOf([message]),
+      to_check: pathsOf(going),
       qid: record.qid,
     };
     let run: ReturnType<Deliverer["run"]>;
@@ -358,7 +426,7 @@ export class Sends {
       this.settle(record, n, { ok: false, msg_ids: [], error: `the sender did not start (${String(err)})`, not_sent: true });
       return;
     }
-    record.attempt.pid = run.pid;
+    if (message.attempt) message.attempt.pid = run.pid;
     this.saveOrLog(record);
     void run.done.then((result) => {
       this.tokens.delete(token);
@@ -368,27 +436,48 @@ export class Sends {
 
   /** Files a sender's answer. Without one, "not sent" is only true when the token was never spent. */
   private settle(record: SendRecord, attempt: number, result: DeliverResult | null): void {
-    if (record.state !== "sending" || record.attempt?.n !== attempt) return;
+    if (this.disposed) return; // the plugin that runs now reads the same answer from disk
+    const message = record.messages.find((m) => m.state === "sending");
+    if (!message?.attempt || message.attempt.n !== attempt) return;
+    const rest = this.next.get(record.id) ?? [];
+    this.next.delete(record.id);
     if (result?.ok) {
-      record.msgIds = result.msg_ids;
-      this.end(record, "sent");
+      Object.assign(message, { state: "sent", msgIds: result.msg_ids, maybeOut: false });
+      this.goOn(record, rest);
       return;
     }
     if (result?.chat_name !== undefined) record.chatName = result.chat_name;
-    const spent = record.attempt.consumedAt !== null;
-    record.msgIds = spent ? (result?.msg_ids ?? []) : [];
+    const spent = message.attempt.consumedAt !== null;
+    message.msgIds = spent ? (result?.msg_ids ?? []) : [];
     const unsent = !spent || result?.not_sent === true;
     const error = result?.error ?? `Paseo restarted ${spent ? "while it was going out" : "before it went out"}`;
-    if (!unsent) record.maybeOut = true;
-    const unclear = !unsent || (record.maybeOut && record.msgIds.length === 0);
-    this.setState(record, unclear ? "unknown" : "failed", error, true);
+    if (!unsent) message.maybeOut = true;
+    const state = !unsent || (message.maybeOut && message.msgIds.length === 0) ? "unknown" : "failed";
+    Object.assign(message, { state, error });
+    this.setState(record, state, error, true);
+  }
+
+  private goOn(record: SendRecord, rest: readonly SendMessage[]): void {
+    if (rest.length === 0) return this.conclude(record, unsentOf(record).length > 0 ? RESTARTED : null, true);
+    try {
+      this.start(record, rest);
+    } catch (err) {
+      this.conclude(record, `the next one could not start (${String(err)})`, true);
+    }
+  }
+
+  /** Nothing goes out any more: either all of it is in the chat, or it stopped before. */
+  private conclude(record: SendRecord, reason: string | null, tell: boolean): void {
+    if (record.messages.every((m) => m.state === "sent" || m.state === "removed")) return this.end(record, "sent");
+    const why = reason ?? record.messages.find((m) => m.error)?.error ?? null;
+    this.setState(record, "failed", why, tell);
   }
 
   private recover(record: SendRecord): void {
     if (record.state === "allowed") {
       this.end(record, "lapsed");
     } else if (record.state === "sending") {
-      const { n, pid } = record.attempt ?? { n: 0, pid: null };
+      const { n, pid } = record.messages.find((m) => m.state === "sending")?.attempt ?? { n: 0, pid: null };
       void this.deliverer.resume(this.store.dir(record.id), n, pid).then((result) => this.settle(record, n, result));
     }
   }
@@ -402,19 +491,17 @@ export class Sends {
 
   /** Spends the allowance that covers exactly this send, if the owner gave one. */
   private takeGrant(req: SendRequest): SendRecord | null {
-    const attachments = [
-      ...req.images.map((from) => ({ kind: "image" as const, from })),
-      ...req.files.map((from) => ({ kind: "file" as const, from })),
-    ].map((a) => ({ ...a, name: "", path: null, size: null, sha256: null }));
-    const digest = contentDigest({ ...req, kind: "allow", attachments });
+    const messages = req.messages.map((m) => ({ text: m.text, attachments: namesOf(m) }));
+    const digest = contentDigest({ ...req, kind: "allow", messages });
     const record = this.records.get(this.grants.get(digest) ?? "");
     this.grants.delete(digest);
     return record?.allowedUntil && record.allowedUntil > this.options.now() ? record : null;
   }
 
   private putAway(record: SendRecord): Refusal | null {
-    const partly = record.msgIds.length > 0 && (record.state === "failed" || record.state === "unknown");
-    if (record.state !== "sent" && record.state !== "allowed" && record.state !== "missed" && !partly) return "gone";
+    const stopped = record.state === "failed" || record.state === "unknown";
+    const settled = stopped && !unclearOf(record) && unsentOf(record).length === 0;
+    if (record.state !== "sent" && record.state !== "allowed" && record.state !== "missed" && !settled) return "gone";
     record.closed = true;
     this.saveOrLog(record);
     this.store.dropFiles(record.id);
@@ -458,9 +545,9 @@ export class Sends {
     }
   }
 
-  private filesUntouched(record: SendRecord): boolean {
+  private filesUntouched(messages: readonly SendMessage[]): boolean {
     try {
-      return record.attachments.every((a) => a.path !== null && hashFile(a.path) === a.sha256);
+      return messages.flatMap((m) => m.attachments).every((a) => a.path !== null && hashFile(a.path) === a.sha256);
     } catch {
       return false; // gone or unreadable
     }
@@ -526,16 +613,22 @@ function toCard(r: SendRecord): SendCard {
     profile: r.profile,
     agentId: r.agentId,
     plannedAt: r.plannedAt,
-    text: r.text,
-    attachments: r.attachments.map(({ kind, name, size, path }) => ({ kind, name, size, path })),
+    messages: r.messages.flatMap(({ text, attachments, state, msgIds, parts }, index) =>
+      state === "removed"
+        ? []
+        : [
+            {
+              ...{ index, text, state, parts, partsSent: msgIds.length },
+              attachments: attachments.map(({ kind, name, size, path }) => ({ kind, name, size, path })),
+            },
+          ],
+    ),
     digest: screenDigest(r),
     askedAt: r.askedAt,
     state: r.state as SendCard["state"], // isOnScreen lets only card states through
     stateAt: r.stateAt,
     error: r.error,
-    partsSent: r.msgIds.length,
-    parts: r.parts,
-    maybeOut: r.maybeOut,
+    maybeOut: r.messages.some((m) => m.maybeOut),
     allowedUntil: r.allowedUntil,
   };
 }

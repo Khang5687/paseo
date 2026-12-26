@@ -8,6 +8,7 @@ import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SendCard } from "../shared/approval";
+import { APP_BUBBLES } from "./app-icons";
 import type { OpenFile } from "./attachments";
 import { useDraft, useOpenCard } from "./card-memory";
 import { DoneLine, FoldedLine, SendCardView } from "./send-card";
@@ -22,11 +23,11 @@ export function ChatCards({ agentId, theme, layout }: PluginChatFooterItemProps)
   const mine = cards.filter((card) => card.agentId === agentId);
   const { openId, open } = useOpenCard(mine.filter((card) => !isDone(card)).map((card) => card.id));
   const full = mine.find((card) => card.id === openId);
-  const [draft] = useDraft(openId ?? "");
+  const draft = useDraft(openId ?? "");
   if (mine.length === 0) return null;
   // While he types, the keyboard leaves room for this one card only.
   const lines = draft === undefined ? mine.filter((card) => card !== full) : [];
-  const styles = makeStyles(theme, layout.compact, "");
+  const styles = makeStyles(theme, layout.compact);
   const draw = (openFile: OpenFile) => (
     <View style={styles.stack}>
       {lines.length > 0 ? (
@@ -60,7 +61,7 @@ export function ChatCards({ agentId, theme, layout }: PluginChatFooterItemProps)
 export function NeedsYouCards({ theme, layout, navigation }: PluginNeedsYouItemProps) {
   const { cards, now } = useCards();
   return (
-    <View style={makeStyles(theme, layout.compact, "").page}>
+    <View style={makeStyles(theme, layout.compact).page}>
       {cards.filter((card) => !isDone(card)).map((card) => (
         <NeedsYouCard key={card.id} card={card} now={now} theme={theme} layout={layout} navigation={navigation} />
       ))}
@@ -76,7 +77,7 @@ function NeedsYouCard({
   navigation,
 }: Pick<PluginNeedsYouItemProps, "theme" | "layout" | "navigation"> & { card: SendCard; now: number }) {
   const agent = useAgent(card.agentId ?? "");
-  const styles = makeStyles(theme, layout.compact, card.platform);
+  const styles = makeStyles(theme, layout.compact, APP_BUBBLES[card.platform]);
   const draw = (openFile: OpenFile) => (
     <SendCardView
       card={card}

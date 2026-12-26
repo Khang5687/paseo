@@ -77,7 +77,9 @@ export default function contribute(server: PluginServerContext) {
     publish();
   });
 
-  server.handle(previewImage, ({ id, index }) => ({ uri: pictureUri(sends.image(id, index)) }));
+  server.handle(previewImage, ({ id, message, index }) => ({
+    uri: pictureUri(sends.image(id, message, index)),
+  }));
 
   // A card in a chat is seen there. One that no chat asked for has to knock.
   const knocked = new Set(sends.cards().map((card) => card.id));
@@ -88,10 +90,13 @@ export default function contribute(server: PluginServerContext) {
       knocked.add(card.id);
       const missed = card.state === "missed";
       if (!missed && (card.state !== "waiting" || (card.agentId && card.plannedAt === null))) continue;
+      const count = card.messages.length;
+      const [what, was, wait, goes] =
+        count === 1 ? ["Message", "was", "waits", "It goes"] : [`${count} messages`, "were", "wait", "They go"];
       server.notifications
         .send({
-          title: `Message to ${card.chatName ?? card.chatId} ${missed ? (card.maybeOut ? "may have gone out" : "was not sent") : "waits for you"}`,
-          body: `${platformName(card.platform)}. ${missed ? card.error : "It goes out when you tap Send."}`,
+          title: `${what} to ${card.chatName ?? card.chatId} ${missed ? (card.maybeOut ? "may have gone out" : `${was} not sent`) : `${wait} for you`}`,
+          body: `${platformName(card.platform)}. ${missed ? card.error : `${goes} out when you tap Send.`}`,
           key: card.id,
           ...(card.agentId ? { open: { type: "agent" as const, agentId: card.agentId } } : {}),
         })
