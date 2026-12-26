@@ -133,6 +133,7 @@ export const ru: TranslationResources = {
       noOptionsMatchSearch: "Нет вариантов, соответствующих вашему запросу.",
     },
     states: {
+      goesOutWhenBack: "Отправится, когда {{host}} снова будет на связи.",
       loading: "Загрузка...",
       starting: "Начало...",
       copied: "Скопировано",
@@ -501,6 +502,8 @@ export const ru: TranslationResources = {
       implement: "Реализовать",
       question: "Как бы вы хотели продолжить?",
       proposedPlan: "Предлагаемый план",
+      closedBeforeSent:
+        "Ваш ответ не отправлен: вопрос закрылся до того, как {{host}} вернулся на связь.",
     },
     failure: {
       stopped: "Агент остановился: {{reason}}",

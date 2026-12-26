@@ -4,11 +4,13 @@ import {
   boolean,
   constantFrom,
   integer,
+  nat,
   uniqueArray,
 } from "fast-check";
+import { act } from "react";
 import { afterEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
-import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
+import { find, mountInApp, press, unmountFromApp } from "@/test/mount-in-app";
 import type { PendingPermission } from "@/types/shared";
 import { PermissionRequestCard } from "./view";
 
@@ -56,7 +58,7 @@ function buttonOf(label: string): HTMLElement {
 
 async function openBox(choices: readonly string[], command: string | null): Promise<void> {
   await mountInApp(
-    <PermissionRequestCard permission={permissionWith(choices, command)} client={null} />,
+    <PermissionRequestCard permission={permissionWith(choices, command)} serverId="host" />,
   );
   await expect.poll(() => find("permission-request-question")).not.toBeNull();
 }
@@ -107,3 +109,36 @@ it("keeps the check mark on a plain Allow beside Deny", async () => {
     0,
   );
 });
+
+const isDisabled = (button: HTMLElement) =>
+  button.getAttribute("aria-disabled") === "true" || button.hasAttribute("disabled");
+
+it("rule: an answer that waits for its host keeps every choice readable and says it waits, and Cancel gives the choices back", async () => {
+  await assertProperty(
+    asyncProperty(
+      uniqueArray(constantFrom(...CHOICES), { minLength: 1, maxLength: 4 }),
+      nat({ max: 4 }),
+      integer({ min: 340, max: 1100 }),
+      async (choices, pick, width) => {
+        await page.viewport(width, 844);
+        await openBox(choices, null);
+        const labels = [...choices, "Cancel"];
+        const picked = labels[pick % labels.length];
+
+        await act(async () => buttonOf(picked).click());
+
+        await expect.poll(() => find("permission-answer-waiting")).not.toBeNull();
+        for (const label of labels) expect(isDisabled(buttonOf(label))).toBe(true);
+        const box = find("permission-answer-waiting")!.getBoundingClientRect();
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+
+        await press("permission-answer-cancel");
+
+        await expect.poll(() => find("permission-answer-waiting")).toBeNull();
+        for (const label of labels) expect(isDisabled(buttonOf(label))).toBe(false);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);

@@ -1,8 +1,7 @@
-import { Alert } from "@/components/ui/alert";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { Button } from "@/components/ui/button";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
-import { useState, useCallback, useMemo, useRef, type RefObject } from "react";
+import { useState, useCallback, useMemo, useRef, type ReactElement, type RefObject } from "react";
 import {
   View,
   Text,
@@ -58,8 +57,12 @@ import { useQuestionFormDraftSync } from "./question-form-draft";
 interface QuestionFormCardProps {
   permission: PendingPermission;
   onRespond: (response: AgentPermissionResponse) => void;
-  isResponding: boolean;
-  responseError: string | null;
+  /** An answer was given: the box takes no other one. */
+  isLocked: boolean;
+  /** That answer is on its way, so its button spins. One that waits for the host does not. */
+  isSending: boolean;
+  /** Where the answer is when the host does not have it. */
+  notice: ReactElement | null;
   /** Uploads the files a box's answers carry; without it the box takes no files. */
   client?: DaemonClient | null;
   /** Saves the box's picks for every device; absent where the host cannot keep them. */
@@ -108,7 +111,7 @@ interface QuestionOptionRowProps {
   option: QuestionOption;
   isSelected: boolean;
   multiSelect: boolean;
-  isResponding: boolean;
+  isLocked: boolean;
   onToggle: (qIndex: number, optIndex: number, multiSelect: boolean) => void;
 }
 
@@ -118,7 +121,7 @@ function QuestionOptionRow({
   option,
   isSelected,
   multiSelect,
-  isResponding,
+  isLocked,
   onToggle,
 }: QuestionOptionRowProps) {
   const { theme } = useUnistyles();
@@ -166,7 +169,7 @@ function QuestionOptionRow({
     <Pressable
       style={pressableStyle}
       onPress={handlePress}
-      disabled={isResponding}
+      disabled={isLocked}
       accessibilityRole={multiSelect ? "checkbox" : "radio"}
       accessibilityLabel={option.label}
       accessibilityState={accessibilityState}
@@ -212,7 +215,7 @@ interface QuestionNavButtonProps {
   header: string;
   isActive: boolean;
   isAnswered: boolean;
-  isResponding: boolean;
+  isLocked: boolean;
   onSelect: (index: number) => void;
 }
 
@@ -222,7 +225,7 @@ function QuestionNavButton({
   header,
   isActive,
   isAnswered,
-  isResponding,
+  isLocked,
   onSelect,
 }: QuestionNavButtonProps) {
   const { theme } = useUnistyles();
@@ -267,7 +270,7 @@ function QuestionNavButton({
       testID={`question-form-question-nav-${index + 1}`}
       style={pressableStyle}
       onPress={handlePress}
-      disabled={isResponding}
+      disabled={isLocked}
     >
       {isAnswered ? (
         <Check
@@ -286,19 +289,13 @@ interface QuestionNavProps {
   questions: QuestionFormQuestion[];
   activeIndex: number;
   isAnswered: (qIndex: number) => boolean;
-  isResponding: boolean;
+  isLocked: boolean;
   onSelect: (index: number) => void;
 }
 
 // Titled tabs (one per question header) with a check on answered ones. Hidden for
 // a lone question — a single "1 of 1" tab carries no information.
-function QuestionNav({
-  questions,
-  activeIndex,
-  isAnswered,
-  isResponding,
-  onSelect,
-}: QuestionNavProps) {
+function QuestionNav({ questions, activeIndex, isAnswered, isLocked, onSelect }: QuestionNavProps) {
   if (questions.length <= 1) {
     return null;
   }
@@ -316,7 +313,7 @@ function QuestionNav({
           header={question.header}
           isActive={qIndex === activeIndex}
           isAnswered={isAnswered(qIndex)}
-          isResponding={isResponding}
+          isLocked={isLocked}
           onSelect={onSelect}
         />
       ))}
@@ -330,7 +327,7 @@ interface QuestionOtherInputProps {
   accessibilityLabel: string;
   value: string;
   placeholder: string;
-  isResponding: boolean;
+  isLocked: boolean;
   onChange: (qIndex: number, text: string) => void;
   onSubmit: () => void;
 }
@@ -341,7 +338,7 @@ function QuestionOtherInput({
   accessibilityLabel,
   value,
   placeholder,
-  isResponding,
+  isLocked,
   onChange,
   onSubmit,
 }: QuestionOtherInputProps) {
@@ -359,7 +356,7 @@ function QuestionOtherInput({
       initialValue={value}
       onChangeText={handleChange}
       onSubmitEditing={onSubmit}
-      editable={!isResponding}
+      editable={!isLocked}
       blurOnSubmit={false}
     />
   );
@@ -369,8 +366,8 @@ interface OneTapOptionButtonProps {
   optIndex: number;
   label: string;
   size: "sm" | "md";
-  isResponding: boolean;
-  isRespondingOption: boolean;
+  isLocked: boolean;
+  isLockedOption: boolean;
   onAnswer: (optIndex: number) => void;
 }
 
@@ -378,8 +375,8 @@ function OneTapOptionButton({
   optIndex,
   label,
   size,
-  isResponding,
-  isRespondingOption,
+  isLocked,
+  isLockedOption,
   onAnswer,
 }: OneTapOptionButtonProps) {
   const handlePress = useCallback(() => onAnswer(optIndex), [onAnswer, optIndex]);
@@ -388,8 +385,8 @@ function OneTapOptionButton({
       variant="secondary"
       size={size}
       onPress={handlePress}
-      disabled={isResponding}
-      loading={isRespondingOption}
+      disabled={isLocked}
+      loading={isLockedOption}
       accessibilityLabel={label}
       testID={`question-form-answer-${optIndex + 1}`}
     >
@@ -429,8 +426,9 @@ function OneTapQuestionCard({
   permission,
   questions,
   onRespond,
-  isResponding,
-  responseError,
+  isLocked,
+  isSending,
+  notice,
   isUncapped,
 }: QuestionCardBodyProps) {
   const { t } = useTranslation();
@@ -448,7 +446,7 @@ function OneTapQuestionCard({
 
   const handleAnswer = useCallback(
     (optIndex: number) => {
-      if (isResponding) return;
+      if (isLocked) return;
       setRespondingOption(optIndex);
       setIsDismissing(false);
       onRespond({
@@ -460,14 +458,14 @@ function OneTapQuestionCard({
         },
       });
     },
-    [isResponding, onRespond, permission.request.input, questions],
+    [isLocked, onRespond, permission.request.input, questions],
   );
   const handleDismiss = useCallback(() => {
-    if (isResponding) return;
+    if (isLocked) return;
     setRespondingOption(null);
     setIsDismissing(true);
     onRespond({ behavior: "deny", message: "Dismissed by user" });
-  }, [isResponding, onRespond]);
+  }, [isLocked, onRespond]);
 
   return (
     <View style={containerStyle} testID="question-form-card">
@@ -487,8 +485,8 @@ function OneTapQuestionCard({
             optIndex={optIndex}
             label={option.label}
             size={size}
-            isResponding={isResponding}
-            isRespondingOption={isResponding && respondingOption === optIndex}
+            isLocked={isLocked}
+            isLockedOption={isSending && respondingOption === optIndex}
             onAnswer={handleAnswer}
           />
         ))}
@@ -497,15 +495,15 @@ function OneTapQuestionCard({
           size={size}
           leftIcon={X}
           onPress={handleDismiss}
-          disabled={isResponding}
-          loading={isResponding && isDismissing}
+          disabled={isLocked}
+          loading={isSending && isDismissing}
           accessibilityLabel={dismissLabel}
           testID="question-form-dismiss"
         >
           {dismissLabel}
         </Button>
       </View>
-      {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
+      {notice}
     </View>
   );
 }
@@ -550,8 +548,9 @@ function QuestionForm({
   permission,
   questions,
   onRespond,
-  isResponding,
-  responseError,
+  isLocked,
+  isSending,
+  notice,
   client,
   onDraftChange,
   isUncapped,
@@ -677,7 +676,7 @@ function QuestionForm({
   const isLastQuestion = resolvedActiveQuestionIndex === questions.length - 1;
 
   const handleSubmit = useCallback(() => {
-    if (!allAnswered || isResponding) return;
+    if (!allAnswered || isLocked) return;
     setRespondingAction("submit");
     onRespond({
       behavior: "allow",
@@ -690,7 +689,7 @@ function QuestionForm({
   }, [
     questions,
     allAnswered,
-    isResponding,
+    isLocked,
     selections,
     otherTexts,
     files,
@@ -701,7 +700,7 @@ function QuestionForm({
   // Send what I have (owner decision Q105): answered questions go as answered, the rest as
   // "No answer yet", so the agent goes on with what it has.
   const handleSendWhatIHave = useCallback(() => {
-    if (isResponding) return;
+    if (isLocked) return;
     setRespondingAction("submit");
     const extras = { files, fillUnanswered: NO_ANSWER_YET };
     onRespond({
@@ -712,10 +711,10 @@ function QuestionForm({
         answerLists: buildQuestionFormAnswerLists(questions, selections, otherTexts, extras),
       },
     });
-  }, [files, isResponding, onRespond, otherTexts, permission.request.input, questions, selections]);
+  }, [files, isLocked, onRespond, otherTexts, permission.request.input, questions, selections]);
 
   const handleDeny = useCallback(() => {
-    if (!questions || isResponding) return;
+    if (!questions || isLocked) return;
     setRespondingAction("dismiss");
     if (shouldSubmitEmptyOnDismiss(questions)) {
       onRespond({
@@ -732,7 +731,7 @@ function QuestionForm({
       behavior: "deny",
       message: "Dismissed by user",
     });
-  }, [questions, isResponding, onRespond, otherTexts, permission.request.input, selections]);
+  }, [questions, isLocked, onRespond, otherTexts, permission.request.input, selections]);
 
   const handleSelectQuestion = useCallback((index: number) => {
     setActiveQuestionIndex(index);
@@ -745,12 +744,12 @@ function QuestionForm({
 
   const handlePrimaryAction = useCallback(() => {
     if (!isLastQuestion) {
-      if (!activeQuestionAnswered || isResponding) return;
+      if (!activeQuestionAnswered || isLocked) return;
       setActiveQuestionIndex((index) => Math.min(index + 1, questions.length - 1));
       return;
     }
     handleSubmit();
-  }, [activeQuestionAnswered, handleSubmit, isLastQuestion, isResponding, questions.length]);
+  }, [activeQuestionAnswered, handleSubmit, isLastQuestion, isLocked, questions.length]);
 
   const dismissButtonStyle = useCallback(
     ({ pressed, hovered }: PressableStateCallbackType & { hovered?: boolean }) => [
@@ -764,8 +763,8 @@ function QuestionForm({
     [theme.colors.surface2, theme.colors.surface1, theme.colors.borderAccent],
   );
 
-  const pendingAction = isResponding ? respondingAction : null;
-  const primaryDisabled = isResponding || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
+  const pendingAction = isSending ? respondingAction : null;
+  const primaryDisabled = isLocked || (isLastQuestion ? !allAnswered : !activeQuestionAnswered);
   const primaryActionLabel = isLastQuestion
     ? t("message.question.submit")
     : t("message.question.next");
@@ -827,7 +826,7 @@ function QuestionForm({
         questions={questions}
         activeIndex={resolvedActiveQuestionIndex}
         isAnswered={navIsAnswered}
-        isResponding={isResponding}
+        isLocked={isLocked}
         onSelect={handleSelectQuestion}
       />
       <ScrollView
@@ -851,7 +850,7 @@ function QuestionForm({
                   option={opt}
                   isSelected={selected.has(optIndex)}
                   multiSelect={activeQuestion.multiSelect}
-                  isResponding={isResponding}
+                  isLocked={isLocked}
                   onToggle={toggleOption}
                 />
               ))}
@@ -868,7 +867,7 @@ function QuestionForm({
                 answerPlaceholder: t("message.question.answerPlaceholder"),
                 otherPlaceholder: t("message.question.otherPlaceholder"),
               })}
-              isResponding={isResponding}
+              isLocked={isLocked}
               onChange={setOtherText}
               onSubmit={handlePrimaryAction}
             />
@@ -885,15 +884,16 @@ function QuestionForm({
             </View>
           ) : null}
         </View>
-
-        {responseError ? <Alert variant="error" description={responseError} size="sm" /> : null}
       </ScrollView>
+
+      {/* Outside the part that scrolls, which on a phone would hide it. */}
+      {notice}
 
       <View style={actionsContainerStyle}>
         {canSendWhatIHave ? (
           <Button
             variant="secondary"
-            disabled={isResponding}
+            disabled={isLocked}
             onPress={handleSendWhatIHave}
             testID="question-form-send-partial"
           >
@@ -903,7 +903,7 @@ function QuestionForm({
         <Pressable
           style={dismissButtonStyle}
           onPress={handleDeny}
-          disabled={isResponding}
+          disabled={isLocked}
           accessibilityRole="button"
           accessibilityLabel={dismissLabel}
           testID="question-form-dismiss"

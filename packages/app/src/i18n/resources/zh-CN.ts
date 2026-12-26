@@ -132,6 +132,7 @@ export const zhCN: TranslationResources = {
       noOptionsMatchSearch: "没有匹配搜索的选项。",
     },
     states: {
+      goesOutWhenBack: "{{host}} 恢复连接后发送。",
       loading: "加载中...",
       starting: "正在开始...",
       copied: "已复制",
@@ -487,6 +488,7 @@ export const zhCN: TranslationResources = {
       implement: "实施",
       question: "你想如何继续？",
       proposedPlan: "建议计划",
+      closedBeforeSent: "你的回答未发送：{{host}} 恢复连接前，该问题已关闭。",
     },
     failure: {
       stopped: "代理已停止：{{reason}}",

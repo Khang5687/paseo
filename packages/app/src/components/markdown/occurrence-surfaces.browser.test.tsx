@@ -291,8 +291,9 @@ describe("scoped Markdown occurrence surfaces", () => {
         <QuestionFormCard
           permission={QUESTION_TEST_PERMISSION}
           onRespond={NOOP_RESPOND}
-          isResponding={false}
-          responseError={null}
+          isLocked={false}
+          isSending={false}
+          notice={null}
         />
       ),
     });

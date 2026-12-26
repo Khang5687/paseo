@@ -18,7 +18,6 @@ import { OwnerTodosSection } from "@/needs-you/owner-todos";
 import { countAnswers, useAnswerFor, useSendEveryChat } from "@/needs-you/send-every-chat";
 import { useProjectIcons } from "@/projects/icons";
 import { QuestionCard } from "@/questions/question-card";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import { openExternalUrl } from "@/utils/open-external-url";
@@ -401,7 +400,6 @@ function WaitingChat({
   answerFor: AnswerFor;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(chat.serverId);
   const handleOpen = useCallback(() => {
     navigateToWorkspace(openChatInput(chat));
   }, [chat]);
@@ -436,7 +434,11 @@ function WaitingChat({
         )),
       )}
       {chat.permissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          serverId={chat.serverId}
+        />
       ))}
       {chat.waitingCommands.length > 0 ? (
         <Text style={styles.muted}>

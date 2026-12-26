@@ -133,6 +133,7 @@ export const ptBR: TranslationResources = {
       noOptionsMatchSearch: "Nenhuma opção corresponde à sua busca.",
     },
     states: {
+      goesOutWhenBack: "Será enviado quando {{host}} voltar a se conectar.",
       loading: "Carregando...",
       starting: "Iniciando...",
       copied: "Copiado",
@@ -491,6 +492,8 @@ export const ptBR: TranslationResources = {
       implement: "Implementar",
       question: "Como você quer prosseguir?",
       proposedPlan: "Plano proposto",
+      closedBeforeSent:
+        "Sua resposta não foi enviada: a pergunta foi fechada antes de {{host}} voltar.",
     },
     failure: {
       stopped: "O agente parou: {{reason}}",

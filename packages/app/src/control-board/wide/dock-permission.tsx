@@ -4,11 +4,11 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
+import { useWaitingAnswerText } from "@/agent-stream/permission-answer-notice";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { PlanCard } from "@/components/plan-card";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type { PendingPermission } from "@/types/shared";
 import { CardWithBoxes, useTypingInLittleRoom } from "../answer-typing";
 import { BOARD } from "../board-colors";
@@ -37,12 +37,11 @@ export function PermissionDock(props: PermissionDockProps): ReactElement {
  * types in.
  */
 function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactElement {
-  const client = useHostRuntimeClient(serverId);
   const typing = useTypingInLittleRoom();
   return (
     <DockAsk keys={null}>
       <CardWithBoxes>
-        <PermissionRequestCard permission={permission} client={client} isUncapped={typing} />
+        <PermissionRequestCard permission={permission} serverId={serverId} isUncapped={typing} />
       </CardWithBoxes>
     </DockAsk>
   );
@@ -50,23 +49,30 @@ function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactEl
 
 function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(serverId);
-  const answer = usePermissionAnswer(permission, client);
+  const given = usePermissionAnswer(serverId, permission);
+  const { answer } = given;
+  const isWaiting = answer?.status === "waiting";
+  const waitingText = useWaitingAnswerText(serverId);
   // Allow first, as his thumb expects it on every ask; the rest as the agent listed them.
   const actions = useMemo(
     () => [
-      ...answer.actions.filter((action) => action.behavior === "allow"),
-      ...answer.actions.filter((action) => action.behavior !== "allow"),
+      ...given.actions.filter((action) => action.behavior === "allow"),
+      ...given.actions.filter((action) => action.behavior !== "allow"),
     ],
-    [answer.actions],
+    [given.actions],
   );
   const draw = (action: AgentPermissionAction): ReactElement => (
     <ActionKey
       key={action.id}
       action={action}
-      lit={action === actions[0] && action.behavior === "allow"}
-      disabled={!client || answer.isResponding}
-      onTake={answer.takeAction}
+      lit={
+        isWaiting
+          ? action.id === answer.actionId
+          : action === actions[0] && action.behavior === "allow"
+      }
+      disabled={given.isLocked}
+      isPassedOver={isWaiting && action.id !== answer.actionId}
+      onTake={given.takeAction}
     />
   );
   // A choice in whole sentences scrolls with the words: as a key it would be cut.
@@ -74,24 +80,37 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
   const short = actions.filter((action) => !isLongChoice(action));
   return (
     <DockAsk keys={short.length > 0 ? short.map(draw) : null} keysWrap testID="board-permission">
-      <Text style={dockText.title}>{answer.title}</Text>
-      {answer.description ? <Text style={dockText.body}>{answer.description}</Text> : null}
-      {answer.failed ? (
+      <Text style={dockText.title}>{given.title}</Text>
+      {given.description ? <Text style={dockText.body}>{given.description}</Text> : null}
+      {isWaiting ? (
+        <View style={styles.waiting} testID="permission-answer-waiting">
+          <Text style={[dockText.body, styles.waitingText]}>{waitingText}</Text>
+          {answer.canCancel ? (
+            <Key
+              label={t("common.actions.cancel")}
+              small
+              onPress={given.cancel}
+              testID="permission-answer-cancel"
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {answer?.status === "failed" ? (
         <Text style={styles.failed} accessibilityRole="alert">
           {t("board.wide.okNotSent")}
         </Text>
       ) : null}
       {/* In the app's own theme, as in the chat: a dark one is lost where a part redraws alone. */}
-      {answer.planMarkdown ? (
+      {given.planMarkdown ? (
         <PlanCard
-          title={answer.title}
-          text={answer.planMarkdown}
+          title={given.title}
+          text={given.planMarkdown}
           disableOuterSpacing
           testID="permission-plan-card"
         />
       ) : (
         <View style={styles.detail}>
-          <ToolCallDetailsContent detail={answer.detail} maxHeight={DETAIL_HEIGHT} hideWhenEmpty />
+          <ToolCallDetailsContent detail={given.detail} maxHeight={DETAIL_HEIGHT} hideWhenEmpty />
         </View>
       )}
       {choices.map(draw)}
@@ -113,11 +132,14 @@ function ActionKey({
   action,
   lit,
   disabled,
+  isPassedOver,
   onTake,
 }: {
   action: AgentPermissionAction;
   lit: boolean;
   disabled: boolean;
+  /** Another answer waits for the host. */
+  isPassedOver: boolean;
   onTake: (action: AgentPermissionAction) => void;
 }): ReactElement {
   const handlePress = useCallback(() => onTake(action), [action, onTake]);
@@ -127,7 +149,7 @@ function ActionKey({
         onPress={handlePress}
         disabled={disabled}
         accessibilityRole="button"
-        style={styles.choice}
+        style={isPassedOver ? [styles.choice, styles.choicePassedOver] : styles.choice}
         highlightStyle={styles.choicePressed}
         testID={permissionActionTestId(action)}
       >
@@ -153,6 +175,15 @@ const styles = StyleSheet.create((theme) => ({
     borderRadius: 10,
     backgroundColor: theme.colors.surface1,
   },
+  waiting: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 12,
+  },
+  waitingText: {
+    flexShrink: 1,
+  },
   failed: {
     color: BOARD.red,
     fontSize: boardText(theme, 15),
@@ -168,6 +199,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 14,
     borderRadius: 11,
     backgroundColor: BOARD.keyFace,
+  },
+  choicePassedOver: {
+    opacity: 0.5,
   },
   choicePressed: {
     backgroundColor: "#2b2c34",
