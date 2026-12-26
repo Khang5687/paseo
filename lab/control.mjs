@@ -274,6 +274,14 @@ async function opens(variant, link) {
   await ask("skin", { skin: "off" });
 }
 
+/** The save settings are the last cards of a long page. */
+async function showFolder() {
+  await sleep(2500);
+  for (let left = 14; left > 0 && !find(nodes(), /^(Change|Choose)$/); left -= 1) {
+    shell("input swipe 540 1900 540 700 400");
+    await sleep(1200);
+  }
+}
 /** Downloads that ask nothing: Downloads/Paseo, a folder of his own, and that folder gone. */
 async function straight(variant, link) {
   const at = (step) => `${variant}-${link}-straight-${step}`;
@@ -327,8 +335,8 @@ async function straight(variant, link) {
     }
   });
   await step("settings", async () => {
-    await ask("route", { path: "/settings/files" });
-    await sleep(3000);
+    await ask("route", { path: "/settings/chat" });
+    await showFolder();
     picture(at("settings"));
     shell("pm clear com.google.android.documentsui");
     await tapText(/^(Change|Choose)$/);
@@ -344,8 +352,8 @@ async function straight(variant, link) {
   });
   await step("large text", async () => {
     await ask("settings", { updates: { uiBaseFontSize: 18, contentFontSize: 18 } });
-    await ask("route", { path: "/settings/files" });
-    await sleep(2500);
+    await ask("route", { path: "/settings/chat" });
+    await showFolder();
     picture(at("18-settings"));
     await download(LETTER);
     await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
@@ -353,8 +361,8 @@ async function straight(variant, link) {
   await step("own folder gone", async () => {
     shell("rm -rf /sdcard/Documents/Work /sdcard/Download/Paseo");
     await download("one-kb.docx");
-    await ask("route", { path: "/settings/files" });
-    await sleep(2500);
+    await ask("route", { path: "/settings/chat" });
+    await showFolder();
     picture(at("settings-after-gone"));
   });
   await ask("skin", { skin: "off" });
@@ -379,6 +387,8 @@ async function pdfs(variant, link) {
       console.log(at(name), "open", await place());
       if (name === "broken.pdf") {
         console.log(at(name), JSON.stringify((await ask("texts")).map((text) => text.words)).slice(0, 500));
+        await tapText(/^Open with$/);
+        await listOfApps(at("broken-list"));
         continue;
       }
       doubleTap();
