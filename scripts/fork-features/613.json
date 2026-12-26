@@ -1,0 +1,15 @@
+{
+  "pr": 613,
+  "title": "fix(app): four small iPad faults: rename, terminal height, message box, theme names",
+  "tests": [
+    "packages/app/src/appearance/theme-picker.browser.test.tsx",
+    "packages/app/src/components/ui/isolated-bottom-sheet-modal/visibility-tracker.test.ts",
+    "packages/app/src/composer/input/resize.browser.test.tsx",
+    "packages/app/src/screens/workspace/rename-keeps-name.browser.test.tsx",
+    "packages/app/src/terminal-drawer/keyboard-room.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/compact-workspace-header.spec.ts",
+    "packages/app/e2e/browser/workspace-tabs.spec.ts"
+  ]
+}
