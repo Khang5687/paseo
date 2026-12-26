@@ -136,7 +136,7 @@ import {
 import { resolveCreateNotice, resolveCreateReadiness } from "./new-workspace/create-notice";
 import { CreateNoticeLine } from "./new-workspace/create-notice-line";
 import type { PickedProject } from "./new-workspace/picked-project";
-import { useSubmitWhenReady } from "./new-workspace/use-submit-when-ready";
+import { useSubmitWhenReady, type HeldRequests } from "./new-workspace/use-submit-when-ready";
 import type { IsolationChoice } from "./new-workspace/form";
 import { shortenPath } from "@/utils/shorten-path";
 import {
@@ -1008,7 +1008,9 @@ export function NewWorkspaceScreen({
   const [creationResult, setCreationResult] = useState<
     WorkspaceCreationResult | { workspace: null }
   >({ workspace: null });
-  const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"chat" | "empty" | "terminal" | null>(() =>
+    heldChats.has(draftKey) ? "chat" : null,
+  );
   const [pickerOpen, setPickerOpen] = useState(false);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const openAddProjectPicker = useOpenAddProject();
@@ -1586,6 +1588,7 @@ export function NewWorkspaceScreen({
     [hostLabel, t],
   );
   const { create: createChat, cancel: cancelChat } = useCreateChat({
+    draftKey,
     composerState,
     forkDraftSetup,
     isConnected,
@@ -1925,6 +1928,9 @@ function labelOfHost(hosts: readonly HostProfile[], serverId: string): string {
   return hosts.find((host) => host.serverId === serverId)?.label ?? "";
 }
 
+/** The chats that wait for their host, by draft. */
+const heldChats: HeldRequests<ChatSubmission> = new Map();
+
 type DraftComposerState = ReturnType<typeof useAgentInputDraft>["composerState"];
 
 /**
@@ -1933,6 +1939,7 @@ type DraftComposerState = ReturnType<typeof useAgentInputDraft>["composerState"]
  * for it asks for one.
  */
 function useCreateChat({
+  draftKey,
   composerState,
   forkDraftSetup,
   isConnected,
@@ -1943,6 +1950,7 @@ function useCreateChat({
   onRelease,
   onNeedsModel,
 }: {
+  draftKey: string;
   composerState: DraftComposerState;
   /** A fork starts with the provider of the chat it comes from. */
   forkDraftSetup: PendingWorkspaceDraftSetup | null;
@@ -1975,7 +1983,12 @@ function useCreateChat({
       submit({ ...payload, cwd: workingDirectory ?? payload.cwd }, onAgentCreated),
     [submit, workingDirectory],
   );
-  const { submit: submitWhenReady, cancel: dropHeld } = useSubmitWhenReady(isReady, submitChat);
+  const { submit: submitWhenReady, cancel: dropHeld } = useSubmitWhenReady({
+    requests: heldChats,
+    form: draftKey,
+    isReady,
+    submit: submitChat,
+  });
   const create = useCallback(
     async (submission: ChatSubmission) => {
       if (readiness === "needsModel") {

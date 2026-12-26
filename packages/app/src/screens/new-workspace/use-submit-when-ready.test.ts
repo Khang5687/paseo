@@ -9,9 +9,9 @@ import {
   property,
   record,
 } from "fast-check";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { resolveCreateReadiness } from "./create-notice";
-import { useSubmitWhenReady } from "./use-submit-when-ready";
+import { useSubmitWhenReady, type HeldRequests } from "./use-submit-when-ready";
 
 /** What the app knows about the host as it starts. */
 interface Moment {
@@ -22,35 +22,45 @@ interface Moment {
 
 /**
  * The New chat form of a device that remembers Claude, with Create pressed on `words` at `pressAt`,
- * and Cancel at `cancelAt` where it shows. Returns what it sent, and whether he took it back.
+ * and Cancel at `cancelAt` where it shows. At each of `redrawnAt` the app draws the form anew, as it
+ * does when the theme changes. Returns what it sent, and whether he took it back.
  */
 function pressCreate(
   moments: readonly Moment[],
   pressAt: number,
   words: string,
   cancelAt: number | null = null,
+  redrawnAt: readonly number[] = [],
 ) {
+  const requests: HeldRequests<string> = new Map();
   const sent: { words: string; provider: string | null }[] = [];
   let isTakenBack = false;
-  const { result, rerender, unmount } = renderHook(
-    (moment: Moment) =>
-      useSubmitWhenReady(
-        resolveCreateReadiness({ ...moment, rememberedProvider: "claude" }) !== "waits",
-        async (request: string) => {
-          sent.push({ words: request, provider: moment.provider });
-        },
-      ),
-    { initialProps: moments[0]! },
-  );
+  const draw = (initialProps: Moment) =>
+    renderHook(
+      (moment: Moment) =>
+        useSubmitWhenReady({
+          requests,
+          form: "new",
+          isReady: resolveCreateReadiness({ ...moment, rememberedProvider: "claude" }) !== "waits",
+          submit: async (request: string) => {
+            sent.push({ words: request, provider: moment.provider });
+          },
+        }),
+      { initialProps },
+    );
+  let form = draw(moments[0]!);
   moments.forEach((moment, index) => {
-    rerender(moment);
-    if (index === pressAt) act(() => void result.current.submit(words));
-    if (index === cancelAt && result.current.cancel) {
+    if (redrawnAt.includes(index)) {
+      form.unmount();
+      form = draw(moment);
+    } else form.rerender(moment);
+    if (index === pressAt) act(() => void form.result.current.submit(words));
+    if (index === cancelAt && form.result.current.cancel) {
       isTakenBack = true;
-      act(() => result.current.cancel?.());
+      act(() => form.result.current.cancel?.());
     }
   });
-  unmount();
+  form.unmount();
   return { sent, isTakenBack };
 }
 
@@ -67,10 +77,17 @@ it("rule: Create pressed before the host answers starts that chat once, with his
       array(starting, { minLength: 1, maxLength: 6 }),
       integer({ min: 0, max: 5 }),
       option(integer({ min: 0, max: 5 })),
-      (moments, at, cancelAt) => {
+      array(integer({ min: 0, max: 6 }), { maxLength: 3 }),
+      (moments, at, cancelAt, redrawnAt) => {
         const pressAt = at % moments.length;
         const all = [...moments, READY];
-        const { sent, isTakenBack } = pressCreate(all, pressAt, "Fix the login", cancelAt);
+        const { sent, isTakenBack } = pressCreate(
+          all,
+          pressAt,
+          "Fix the login",
+          cancelAt,
+          redrawnAt,
+        );
         const settled = all
           .slice(pressAt)
           .find((moment) => moment.isConnected && (moment.provider || !moment.isModelLoading))!;
@@ -91,6 +108,28 @@ it("sends at once when the model is known, and waits while the app still connect
   expect(pressCreate([connecting, READY], 0, "Hi").sent).toEqual([
     { words: "Hi", provider: "claude" },
   ]);
+});
+
+it("drops a chat that waits once he leaves the form", () => {
+  vi.useFakeTimers();
+  const requests: HeldRequests<string> = new Map();
+  const sent: string[] = [];
+  const open = (isReady: boolean) =>
+    renderHook(() =>
+      useSubmitWhenReady({
+        requests,
+        form: "new",
+        isReady,
+        submit: async (request: string) => void sent.push(request),
+      }),
+    );
+  const form = open(false);
+  act(() => void form.result.current.submit("Hi"));
+  form.unmount();
+  vi.advanceTimersByTime(5_000);
+  expect(open(true).result.current.cancel).toBeNull();
+  expect(sent).toEqual([]);
+  vi.useRealTimers();
 });
 
 it("rule: a chat waits for the host only on a device that has a model for it", () => {

@@ -735,6 +735,12 @@ test.describe("New workspace provider defaults", () => {
       await page.goto(buildNewWorkspaceRoute({ serverId: getServerId(), projectId }));
       await submitNewWorkspacePrompt(page, "Start when you can");
       await expect(createNotice(page, "waitsForHost")).toBeVisible();
+      // The app draws the form anew when the theme changes; the chat still waits.
+      const box = page.getByRole("textbox", { name: "Message agent..." });
+      await box.evaluate((element) => element.setAttribute("data-drawn-before", ""));
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("[data-drawn-before]")).toHaveCount(0);
+      await expect(createNotice(page, "waitsForHost")).toBeVisible();
 
       host.connect();
       await expect(page.getByRole("button", { name: /^Select model \(.*stream/i })).toBeVisible({
