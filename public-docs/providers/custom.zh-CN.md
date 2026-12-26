@@ -189,6 +189,20 @@ Z.AI 通过兼容 Anthropic 的端点提供 GLM 模型。把 `ANTHROPIC_BASE_URL
 }
 ```
 
+## 禁用模型 {#disabling-models}
+
+在 **设置 → Provider** 中可以关闭单个模型：点击某个 Provider 打开它的设置，其中每个已发现的模型都有一个开关，列表较长时可用搜索框筛选。被禁用的模型会从模型选择器和 Agent 调用的 `list_models` 工具中消失，也不能再用它启动新的 Agent。已经在使用该模型的 Agent 会继续运行。这些开关会写入 `disabledModels`：
+
+```json
+{
+  "agents": {
+    "providers": {
+      "omp": { "disabledModels": ["openai/gpt-4.1"] }
+    }
+  }
+}
+```
+
 ## 禁用 Provider {#disabling-a-provider}
 
 将 `enabled` 设为 `false`，即可在应用中隐藏某个内置 Provider：

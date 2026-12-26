@@ -361,6 +361,31 @@ openBrowser({ url, workspaceId: remoteWorkspaceId, serverId: remoteServerId });
 
 跨客户端的、带类型的主机范围持久化请使用[设置 API](#settings-screens)。打开你自己注册的贡献请使用 `openSettings` 和 `openScreen`，打开面板请使用[工作区布局](#workspace-layout)句柄。
 
+### 聊天草稿 {#chat-drafts}
+
+`navigation.openAgentDraft({ workspaceId, serverId?, text?, labels? }): void` 在工作区中打开一个新的聊天标签页，并把 `text` 放进它的 Composer，与用户点击新建 Agent 得到的草稿相同。用户按下发送之前不会有任何 Agent。发送时创建的 Agent 会带上 `labels`，所以你的插件之后可以用 Agent 标签过滤器找到这个聊天。用户可以修改文字、选择 Provider，或关闭标签页；关闭不会创建任何内容。
+
+```tsx
+const openAgentDraft = navigation?.openAgentDraft;
+if (!openAgentDraft) return null; // An app older than this API: hide the action.
+
+<Pressable
+  accessibilityRole="button"
+  onPress={() => openAgentDraft({ workspaceId, text: task.title, labels: { task: task.key } })}
+>
+  <Text>Work on this with an agent</Text>
+</Pressable>;
+```
+
+| 选项                             | 必填 | 行为 / 默认值                          |
+| -------------------------------- | ---- | -------------------------------------- |
+| `workspaceId: string`            | 是   | 目标主机的应用工作区列表中已有的工作区 |
+| `serverId: string`               | 否   | 默认为该界面或面板所选的主机           |
+| `text: string`                   | 否   | Composer 中的文字；默认为空            |
+| `labels: Record<string, string>` | 否   | 所创建 Agent 的标签；键不能为空        |
+
+工作区未知时会抛出 `Workspace is unavailable on the requested host.`，标签无效时会抛出 `Labels must have non-empty keys and string values.`，两者都发生在打开任何内容之前。应用重新加载后，草稿仍保留它的标签。
+
 ### 服务端运行时 {#server-runtime}
 
 Paseo 为服务端代码提供 `@getpaseo/plugin`、`@getpaseo/plugin/server`、`@getpaseo/plugin/server/provider`、`@getpaseo/plugin/server/acp`、`@getpaseo/plugin/server/usage` 和 `zod`。后端贡献在 daemon 子进程中运行，可以通过 Node 访问宿主机器。请把文件系统、进程、凭据以及其他本机工作放在 `server/` 下。没有 `index.server.ts` 的插件不会启动子进程。
@@ -2221,6 +2246,44 @@ client.addWorkspaceRowBadgeItem({
 
 参见[工作区行徽章示例](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges)。
 
+### 等你处理项 {#needs-you-items}
+
+`addNeedsYouItem({ id, title, icon, useCount, Component })` 把等待用户处理的事项加入 **等你处理**，也就是项目栏中位于 **全部** 上方的按钮，它列出所有正在等待用户的聊天。按钮上的数字是等待中的聊天数加上每一项的计数。
+
+`useCount` 是一个 React hook。应用在运行期间会一直用 `PluginHostProps`（`theme`、`host`、`layout`）调用它，所以请只使用一个共享查询。返回当前有多少事项在等待；`0` 会隐藏该项。安装在多台主机上的插件只计一次，以第一台主机上的副本为准。如果每台主机的副本都有自己的事项，例如等待在那台机器上处理的审批，请设置 `everyHost: true`：该项会按主机分别计数和显示。早于此选项的应用会忽略它。
+
+计数大于 `0` 时，`Component` 会在 等你处理 页面上绘制该项的行。它接收 `PluginNeedsYouItemProps`：宿主属性、`count`、用于打开插件自身界面的 `openScreen`，以及 `navigation`，可用 `navigation?.openAgent({ agentId })` 打开聊天。在较旧的应用中 `navigation` 为 undefined。
+
+```tsx
+import type { PluginNeedsYouItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+
+function useLateCount() {
+  const { data } = useLateTasks(); // one shared React Query query
+  return data?.length ?? 0;
+}
+
+function LateTasks({ count, openScreen }: PluginNeedsYouItemProps) {
+  return (
+    <SidebarRow
+      icon="ListChecks"
+      label={`${count} late tasks`}
+      onPress={() => openScreen({ screenId: "tasks" })}
+    />
+  );
+}
+
+client.addNeedsYouItem({
+  id: "late-tasks",
+  title: "Late tasks",
+  icon: "ListChecks",
+  useCount: useLateCount,
+  Component: LateTasks,
+});
+```
+
+早于此 API 的应用没有 `addNeedsYouItem`；调用前请先检查。
+
 ### 项目栏按钮 {#project-rail-items}
 
 `addProjectRailItem({ id, title, icon, screen, useBadge? })` 在桌面端项目栏的项目下方添加一个按钮。它打开插件的 `screen`（某个 `addScreen` 的 id），该界面打开时按钮显示为选中。收起的项目栏只显示图标，`title` 作为提示；展开的项目栏在图标旁写出 `title`。项目栏只在宽布局且有两个或以上项目时显示，因此手机上从不显示这些按钮：请为该界面另设入口，例如侧边栏项。
@@ -2877,6 +2940,50 @@ export default function contribute(client: PluginClientContext) {
 同一时间只有一个贡献的主题处于启用状态。选择一个主题会保存这项选择；如果之后插件被停用或移除，Paseo 会退回到默认主题，而不会让应用失去配色。
 
 主题需要一个支持它们的宿主。在 `addTheme` 之前发布的客户端无法执行该客户端入口，并会报告 `client.addTheme is not a function`。请更新客户端。
+
+## 贡献皮肤 {#contribute-a-skin}
+
+`addSkin` 会在 设置 → 外观 → 背景 中添加一张背景图片。Paseo 把它画在整个应用的后面，并限制它的显示强度，让文字保持对比度。皮肤由一张图片和少量元数据组成：
+
+```ts
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+
+export default function contribute(client: PluginClientContext) {
+  if (typeof client.addSkin !== "function") return () => {};
+  return client.addSkin({
+    id: "aurora",
+    name: "Aurora",
+    version: "1",
+    appearance: "dark",
+    focal: { x: 0.7, y: 0.3 },
+    loadThumbnail: () => client.rpc(thumbnailRpc, {}),
+    loadImage: () => client.rpc(imageRpc, {}),
+  });
+}
+```
+
+| 字段            | 含义                                                                                              |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| `id`            | 小写字母、数字和连字符。在插件内唯一。应用将其列为 `<pluginId>/skin/<id>`。                       |
+| `name`          | 显示名称，1–60 个字符。                                                                           |
+| `version`       | 缓存键，1–64 个字符。图片变化时请修改它，设备才会获取新内容。                                     |
+| `appearance`    | `"light"` 或 `"dark"`：图片整体偏亮还是偏暗。用于筛选以及每个主题的默认选择。                     |
+| `focal`         | `{ x, y }`，取值均为 0–1。裁剪图片时保持可见的点。默认为中心。                                    |
+| `intensity`     | `{ home, workspace, utility }`，取值均为 0–1。图片在各区域的显示强度。Paseo 仍会保证对比度。      |
+| `luminance`     | `{ low, high }`，取值均为 0–1：最暗和最亮的 1% 像素的 WCAG 相对亮度。填写后可以显示更多图片细节。 |
+| `attribution`   | `{ author, license, sourceUrl }`，每项最多 200 个字符；`sourceUrl` 必须是 `https`。               |
+| `loadThumbnail` | 可选。返回图库使用的 `{ base64, mimeType }`，建议约 512×288。                                     |
+| `loadImage`     | 返回完整图片的 `{ base64, mimeType }`。                                                           |
+
+图片格式为 PNG、JPEG 或 WebP，最大 16 MiB，每边最多 16384 px，最多 5000 万像素。Paseo 会在缓存前按设备缩小图片（长边 2560 px，另加一张 640 px 的缩略图），所以请按你想要的质量提供图片，由应用来缩小。
+
+用户第一次选择皮肤时，Paseo 会把图片缓存在设备上。离线时以及插件被禁用后，缓存的副本仍然可用；只有 `version` 变化时才会重新获取。对比度由 Paseo 保证：选择明亮的图片不会让文字无法阅读，省略 `luminance` 只会让 Paseo 按最坏情况处理。
+
+`client.applySkin(id)` 会把本插件注册的某个皮肤设为这台设备当前的背景。图片缓存并应用后它会 resolve；如果插件没有注册该 id，则以 `Unknown skin: <id>` reject；图片加载失败时以加载函数的错误 reject。请在用户操作中调用它，不要在初始化时调用。
+
+早于皮肤功能的客户端会报告 `client.addSkin is not a function`。用 `typeof client.addSkin === "function"` 检测该功能，就能让同一个插件在新旧客户端上都可用。参见 `plugin-examples/skins`。
+
+用于浏览和安装皮肤的设置界面可以向 `addSettingsScreen` 传入 `skinCatalog: true`。这样 设置 → 外观 → 背景 会用一个 **浏览** 按钮链接到它，用户在选择背景的地方就能找到你的目录。
 
 ## 设置界面 {#settings-screens}
 

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, test } from "vitest";
@@ -1511,12 +1511,9 @@ test.each([
       expect(h.launches.at(-1)!.context!.env!.OPEN_REASON).toBe("create");
       expect(Object.keys(h.launches.at(-1)!.config.mcpServers!)).toEqual(serverNames);
       await h.daemon.daemon.agentManager.closeAgent(a.id);
-      const agentFiles = await readdir(path.join(h.daemon.paseoHome, "agents"), {
-        recursive: true,
-      });
-      const recordFile = agentFiles.find((file) => file.endsWith(a.id + ".json"))!;
-      const record = await readFile(path.join(h.daemon.paseoHome, "agents", recordFile), "utf8");
-      expect(record).not.toContain("tools.example.com");
+      const record = await h.daemon.daemon.agentStorage.get(a.id);
+      expect(record?.id).toBe(a.id);
+      expect(JSON.stringify(record)).not.toContain("tools.example.com");
     } finally {
       await h.close();
     }
