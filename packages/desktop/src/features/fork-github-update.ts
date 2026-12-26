@@ -16,6 +16,7 @@ import path from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
+import log from "electron-log/main";
 import type {
   ForkFeed,
   ForkFeedBuild,
@@ -154,18 +155,29 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
 
   const newestMacBuild = (): ForkFeedBuild | null => latest?.resolution.newest ?? null;
 
+  // It brings zod along, which the app must not load while it starts (desktop-startup.test.ts).
+  // A failure here is a broken app, not a missing network, so it gets its own line in the log.
+  const loadFeedReader = () =>
+    import("@getpaseo/server/fork-updates").catch((error: unknown) => {
+      log.error(
+        "[fork-update] The update code did not load; this app cannot update itself.",
+        error,
+      );
+      return null;
+    });
+
   async function fetchFeed(): Promise<FeedAnswer | null> {
+    const reader = await loadFeedReader();
+    if (!reader) return null;
     try {
       const response = await fetchImpl(input.feedUrl, {
         signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
         headers: { accept: "application/json" },
       });
       if (!response.ok) return null;
-      // It brings zod along, which the app must not load while it starts (desktop-startup.test.ts).
-      const { parseForkFeed, resolveForkUpdate } = await import("@getpaseo/server/fork-updates");
-      const feed = parseForkFeed(await response.text());
+      const feed = reader.parseForkFeed(await response.text());
       const installed = { platform: "mac", sha: input.build.sha } as const;
-      return { feed, resolution: resolveForkUpdate(feed, installed) };
+      return { feed, resolution: reader.resolveForkUpdate(feed, installed) };
     } catch {
       return null;
     }
@@ -285,16 +297,16 @@ export function createForkGithubUpdater(input: ForkGithubUpdaterInput): ForkGith
     rmSync(launchedPath, { force: true });
     rmSync(failedPath, { force: true });
     writeFileSync(swapPath, FORK_SWAP_SCRIPT, { mode: 0o755 });
-    const log = openSync(logPath, "w");
+    const swapLog = openSync(logPath, "w");
     try {
       const child = spawn(
         "/bin/bash",
         [swapPath, String(input.pid), ready.app, input.bundlePath, build.sha, build.id, dir],
-        { detached: true, stdio: ["ignore", log, log], env: input.env ?? process.env },
+        { detached: true, stdio: ["ignore", swapLog, swapLog], env: input.env ?? process.env },
       );
       child.unref();
     } finally {
-      closeSync(log);
+      closeSync(swapLog);
     }
     await input.quit();
   }
