@@ -5,11 +5,13 @@ import { StyleSheet } from "react-native-unistyles";
 import { ComboboxItem, type ComboboxOption } from "@/components/ui/combobox";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useShortcutKeys } from "@/keyboard";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { getForgePresentation } from "@/git/forge";
 import { PullRequestStateIcon } from "@/git/pull-request-state-icon";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { getHostProjectSourceDirectory, type HostProjectListItem } from "@/projects/host-projects";
 import { ICON_SIZE } from "@/styles/theme";
+import { pathEnd } from "@/utils/shorten-path";
 import { pickerItemLabel, type PickerItem } from "../../new-workspace-picker-item";
 import type { ExistingWorktree } from "../existing-worktrees";
 import {
@@ -48,6 +50,7 @@ export function ProjectOption({
   selectedServerId: string;
   disabled: boolean;
 }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
   const leadingSlot = useMemo(
     () =>
       project ? (
@@ -62,13 +65,13 @@ export function ProjectOption({
     [iconDataUri, project],
   );
   if (!project) return <View key={option.id} />;
+  const directory =
+    getHostProjectSourceDirectory(project, selectedServerId) ?? project.iconWorkingDir;
   return (
     <ComboboxItem
       testID={`new-workspace-project-picker-option-${project.viewKey}`}
       label={project.projectName}
-      description={
-        getHostProjectSourceDirectory(project, selectedServerId) ?? project.iconWorkingDir
-      }
+      description={isCompact ? pathEnd(directory) : directory}
       selected={selected}
       active={active}
       disabled={disabled}

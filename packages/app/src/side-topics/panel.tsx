@@ -139,9 +139,14 @@ function PanelHeader({ chatTitle }: { chatTitle: string }) {
   );
 }
 
+/**
+ * The panel is opened from its chat and has the chat's name in its own title, so its help says
+ * "this chat": a long name twice over would fill a phone's sheet.
+ */
 function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: string }) {
   const { t } = useTranslation();
-  if (!topic) return <Text style={styles.meta}>{t("btw.meta.new", { chat: chatTitle })}</Text>;
+  if (!topic)
+    return <Text style={styles.meta}>{t("btw.meta.new", { chat: t("btw.thisChat") })}</Text>;
   const age = sideTopicAge(topic);
   if (age.kind === "behind") {
     return (
@@ -152,7 +157,7 @@ function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: st
   }
   const questions = topic.entries.filter((entry) => entry.kind === "question").length;
   const parts = [
-    t("btw.meta.copyOf", { chat: chatTitle }),
+    t("btw.meta.copyOf", { chat: t("btw.thisChat") }),
     t("btw.meta.questions", { count: questions }),
   ];
   if (age.kind === "asleep") parts.push(t("btw.meta.asleep"));
@@ -307,33 +312,35 @@ function BtwPanel() {
   return (
     <View style={styles.container} testID="btw-panel">
       <PanelHeader chatTitle={chatTitle} />
-      <View style={styles.tabRow}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.tabs}
-          contentContainerStyle={styles.tabsContent}
-        >
-          {topics.map((entry) => (
-            <TopicTab
-              key={entry.id}
-              topic={entry}
-              active={entry.id === topic?.id}
-              onSelect={selectTopic}
-              onClose={closeTopic}
-            />
-          ))}
-          <ToolbarButton
-            label={t("btw.newTopic")}
-            onPress={newTopic}
-            selected={topic === null}
-            compact={isCompact}
-            testID="btw-new-topic"
+      {topics.length > 0 ? (
+        <View style={styles.tabRow}>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            style={styles.tabs}
+            contentContainerStyle={styles.tabsContent}
           >
-            <ThemedPlus size={iconSize} uniProps={mutedIconColorMapping} />
-          </ToolbarButton>
-        </ScrollView>
-      </View>
+            {topics.map((entry) => (
+              <TopicTab
+                key={entry.id}
+                topic={entry}
+                active={entry.id === topic?.id}
+                onSelect={selectTopic}
+                onClose={closeTopic}
+              />
+            ))}
+            <ToolbarButton
+              label={t("btw.newTopic")}
+              onPress={newTopic}
+              selected={topic === null}
+              compact={isCompact}
+              testID="btw-new-topic"
+            >
+              <ThemedPlus size={iconSize} uniProps={mutedIconColorMapping} />
+            </ToolbarButton>
+          </ScrollView>
+        </View>
+      ) : null}
       <MetaLine topic={topic} chatTitle={chatTitle} />
       <ScrollView
         ref={talkRef}
@@ -345,7 +352,7 @@ function BtwPanel() {
         {topic ? (
           topic.entries.map((entry) => <EntryRow key={entry.id} entry={entry} />)
         ) : (
-          <Text style={styles.empty}>{t("btw.empty", { chat: chatTitle })}</Text>
+          <Text style={styles.empty}>{t("btw.empty", { chat: t("btw.thisChat") })}</Text>
         )}
         {topic?.answering ? (
           <Text style={styles.notice} testID="btw-answering">
