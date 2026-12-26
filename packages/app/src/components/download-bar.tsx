@@ -136,29 +136,46 @@ function useOwnsStrip(active: boolean, inSheet: boolean): boolean {
   return useStripSlots((state) => stripOwner(state.slots) === id);
 }
 
-/** The phone's download strip: a full-width row under the header it sits in. */
-export function DownloadStrip({ inSheet = false }: { inSheet?: boolean }) {
+/**
+ * The phone's download strip: a full-width row under the header it sits in. In a sheet it takes the
+ * way to close that sheet, which would stay on top of the screen that Open goes to.
+ */
+export function DownloadStrip({ leaveSheet }: { leaveSheet?: () => void }) {
   const isCompact = useIsCompactFormFactor();
-  const ownsStrip = useOwnsStrip(useRetainedPanelActive() && isCompact, inSheet);
+  const ownsStrip = useOwnsStrip(useRetainedPanelActive() && isCompact, leaveSheet !== undefined);
   const download = useActiveDownload();
   const dismissDownload = useDownloadStore((state) => state.dismissDownload);
   if (!download || !ownsStrip) return null;
-  return <DownloadRow download={download} floating={false} onDismiss={dismissDownload} />;
+  return (
+    <DownloadRow
+      download={download}
+      floating={false}
+      onDismiss={dismissDownload}
+      leaveSheet={leaveSheet}
+    />
+  );
 }
 
 function DownloadRow({
   download,
   floating,
   onDismiss,
+  leaveSheet,
 }: {
   download: Download;
   floating: boolean;
   onDismiss: (id: string) => void;
+  leaveSheet?: () => void;
 }) {
   return download.status === "downloading" ? (
     <DownloadProgressRow download={download} floating={floating} />
   ) : (
-    <DownloadNoteRow download={download} floating={floating} onDismiss={onDismiss} />
+    <DownloadNoteRow
+      download={download}
+      floating={floating}
+      onDismiss={onDismiss}
+      leaveSheet={leaveSheet}
+    />
   );
 }
 
@@ -208,10 +225,12 @@ function DownloadNoteRow({
   download,
   floating,
   onDismiss,
+  leaveSheet,
 }: {
   download: Download;
   floating: boolean;
   onDismiss: (id: string) => void;
+  leaveSheet?: () => void;
 }) {
   const { t } = useTranslation();
   const toast = useToast();
@@ -227,8 +246,9 @@ function DownloadNoteRow({
   const open = useCallback(() => {
     if (!saved) return;
     onDismiss(id);
+    leaveSheet?.();
     router.navigate(buildSavedFileRoute(saved));
-  }, [id, onDismiss, saved]);
+  }, [id, leaveSheet, onDismiss, saved]);
   const install = useCallback(async () => {
     onDismiss(id);
     try {
