@@ -437,7 +437,7 @@ export class DirectorySync {
         );
       }
     }
-    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.cursors);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, mutations, this.savedCursors());
   }
 
   /**
@@ -611,6 +611,7 @@ export class DirectorySync {
       }
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
+      this.persistCheckpoint();
     })().finally(() => {
       if (this.isDisposed) return;
       useSessionStore.getState().markCachedDirectoryRestored(this.serverId);
@@ -1129,7 +1130,11 @@ export class DirectorySync {
   }
 
   private persistCheckpoint(): void {
-    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.cursors);
+    this.checkpoints?.commitDirectoryMutations(this.serverId, [], this.savedCursors());
+  }
+
+  private savedCursors(): DirectoryCheckpoint | undefined {
+    return this.cacheAccepted ? this.cursors : undefined;
   }
 
   private readWorkspaceState(): WorkspaceDirectorySnapshot {

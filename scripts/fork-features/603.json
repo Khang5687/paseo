@@ -1,0 +1,5 @@
+{
+  "pr": 603,
+  "title": "fix(app): the sync cursor is saved only after the saved chats are read",
+  "tests": ["packages/app/src/runtime/directory-sync/index.test.ts"]
+}

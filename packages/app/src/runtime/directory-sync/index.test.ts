@@ -1772,7 +1772,10 @@ function createSqliteCache() {
   };
 }
 
-/** The saved chats and the host's list arrive in either order; `host` answers once `list` is told. */
+/**
+ * The saved chats and the host's list arrive in either order: the host answers after `tellList`, the
+ * read ends after `endRead`. What the host dropped, it dropped after the saved cursor.
+ */
 async function startBesideSavedChats(
   serverId: string,
   input: { saved: readonly string[]; host: readonly string[] },
@@ -1781,10 +1784,13 @@ async function startBesideSavedChats(
   const { cache, database, reopen, holdRead } = createSqliteCache();
   cache.setHosts([serverId]);
   const workspace = (id: string) => ({ ...createWorkspaceEntry(id), projectId: null });
+  const savedCursor = { generation: "g", afterSeq: 1 };
+  const headSeq = 9;
   cache.replaceDirectoryBaseline(serverId, {
     agents: new Map(input.saved.map((id) => [id, createAgent(serverId, id)])),
     workspaces: new Map(input.saved.map((id) => [id, normalizeWorkspaceDescriptor(workspace(id))])),
     projects: new Map(),
+    checkpoint: { agents: savedCursor, workspaces: savedCursor },
   });
   await cache.flush();
   let endRead = () => {};
@@ -1801,38 +1807,57 @@ async function startBesideSavedChats(
     agent: { ...projectAgentSnapshot(createAgent(serverId, id)), title: "Host", archivedAt },
     project: null,
   });
+  // The whole list without a cursor, and only what came after the cursor with one.
+  const answer = <T>(options: unknown, toEntry: (id: string) => T) => {
+    const afterSeq = (options as { sync?: { afterSeq?: number } }).sync?.afterSeq;
+    const gone = input.saved.filter((id) => !input.host.includes(id));
+    return {
+      entries: afterSeq === headSeq ? [] : input.host.map(toEntry),
+      pageInfo,
+      sync: {
+        generation: "g",
+        headSeq,
+        mode: afterSeq === undefined ? ("snapshot" as const) : ("changes" as const),
+        removals: afterSeq === 1 ? gone.map((id) => ({ id, seq: headSeq })) : [],
+      },
+    };
+  };
   const client = new FakeDirectoryClient();
-  client.fetchAgents = async () => {
+  client.fetchAgents = async (options) => {
     await list;
-    return { requestId: "agents", entries: input.host.map((id) => entry(id)), pageInfo };
+    return { requestId: "agents", ...answer(options, (id) => entry(id)) };
   };
-  client.fetchWorkspaces = async () => {
+  client.fetchWorkspaces = async (options) => {
     await list;
-    const entries = input.host.map((id) => ({ ...workspace(id), name: "Host" }));
-    return { requestId: "workspaces", entries, emptyProjects: [], pageInfo };
+    const rows = answer(options, (id) => ({ ...workspace(id), name: "Host" }));
+    return { requestId: "workspaces", emptyProjects: [], ...rows };
   };
-  const directory = new DirectorySync(
-    serverId,
-    {
-      markAgentLoading: () => undefined,
-      markAgentReady: () => undefined,
-      markAgentError: () => undefined,
-    },
-    cache,
-  );
-  const store = useSessionStore.getState();
-  store.initializeSession(serverId, client as unknown as DaemonClient, 1);
-  store.updateSessionServerInfo(serverId, {
-    serverId,
-    hostname: null,
-    version: "test",
-    features: { workspaceMultiplicity: true },
-  });
-  directory.connectionChanged({
-    client: client as unknown as DaemonClient,
-    status: "online",
-    source: { clientGeneration: 1, connectionEpoch: 1 },
-  });
+  const startApp = (storage: ReplicaCache) => {
+    const started = new DirectorySync(
+      serverId,
+      {
+        markAgentLoading: () => undefined,
+        markAgentReady: () => undefined,
+        markAgentError: () => undefined,
+      },
+      storage,
+    );
+    const store = useSessionStore.getState();
+    store.initializeSession(serverId, client as unknown as DaemonClient, 1);
+    store.updateSessionServerInfo(serverId, {
+      serverId,
+      hostname: null,
+      version: "test",
+      features: { workspaceMultiplicity: true, directorySync: true },
+    });
+    started.connectionChanged({
+      client: client as unknown as DaemonClient,
+      status: "online",
+      source: { clientGeneration: 1, connectionEpoch: 1 },
+    });
+    return started;
+  };
+  let directory = startApp(cache);
   return {
     directory,
     endRead,
@@ -1840,6 +1865,21 @@ async function startBesideSavedChats(
     session: () => useSessionStore.getState().sessions[serverId]!,
     openArchived: (id: string) =>
       directory.acceptFetchedAgent(entry(id, "2026-09-11T00:00:00.000Z")),
+    /** Closes the app where it stands, and opens it again with the sidebar in view. */
+    startAgain: async () => {
+      directory.dispose();
+      await cache.flush();
+      endRead();
+      tellList();
+      holdRead(async () => {});
+      useSessionStore.getState().clearSession(serverId);
+      const next = reopen();
+      next.setHosts([serverId]);
+      directory = startApp(next);
+      directory.setDemand({}, true);
+      await directory.waitForPendingDemandRefresh();
+      await next.flush();
+    },
     /** What the next start of the app reads. */
     savedNow: async () => {
       await cache.flush();
@@ -1920,6 +1960,39 @@ test("rule: once the host has sent its list, no saved chat it does not have come
         expect([...end.workspaces.keys()].sort()).toEqual(onHost);
         expect(end.agentDetails.get("archived")?.archivedAt).toEqual(expect.any(Date));
         expect(await started.savedNow()).toEqual({ chats: onHost, rows: onHost });
+        await started.close();
+      },
+    ),
+  );
+});
+
+test("rule: closing the app while it starts brings back no chat the host no longer has", async () => {
+  const chats = uniqueArray(constantFrom("a", "b", "c", "d"));
+  let run = 0;
+  await assertProperty(
+    asyncProperty(
+      chats,
+      chats,
+      shuffledSubarray(["chat", "sidebar", "list", "read"] as const),
+      async (saved, host, steps) => {
+        const started = await startBesideSavedChats(`closed-early-${run++}`, { saved, host });
+        const { directory } = started;
+        const act = {
+          chat: () => directory.setAgentRouteDemand(["a"]),
+          sidebar: () => directory.setDemand({}, true),
+          list: started.tellList,
+          read: started.endRead,
+        };
+        void directory.restoreCachedDirectory();
+        for (const step of steps) {
+          act[step]();
+          await nextTurn();
+        }
+        await started.startAgain();
+
+        const onHost = [...host].sort();
+        expect([...started.session().agents.keys()].sort()).toEqual(onHost);
+        expect([...started.session().workspaces.keys()].sort()).toEqual(onHost);
         await started.close();
       },
     ),
