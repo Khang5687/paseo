@@ -335,6 +335,13 @@ first hydrates, it marks no agent as archived. Deleting the agent clears the tra
 Removing the host from the registry is the destructive boundary: it stops the runtime and clears the
 session and host-scoped setup state together.
 
+A chat that is new to the device has nothing saved, so its first tap would wait for the host.
+`packages/app/src/timeline/read-ahead.ts` reads the last page of such chats beforehand and saves it to
+the replica without touching the session store: one chat at a time over all hosts, only while the app
+is in front and no chat loads, with a share of chats and data per hour. It asks with `storedOnly`, so
+the host answers from stored history and never starts the agent. A host without
+`server_info.features.timelineStoredOnly` would start it, so nothing is read ahead there.
+
 The timeline owner asks durable replica storage for an agent when that agent becomes visible. An
 accepted row paints immediately before subscription acknowledgement or timeline fetch. The stored
 range describes those exact items: `startSeq` drives older pagination and `endSeq` drives forward
