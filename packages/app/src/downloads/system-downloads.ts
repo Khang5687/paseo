@@ -1,5 +1,6 @@
 import type { File as FSFile } from "expo-file-system";
 import { paseoFiles } from "../../modules/paseo-files";
+import { androidTypeOf } from "./android-type";
 
 /** Names the folder in the note and in Settings. Android's own apps call it "Downloads" too. */
 export const SYSTEM_DOWNLOADS_NAME = "Downloads/Paseo";
@@ -16,11 +17,5 @@ export function saveToSystemDownloads(file: FSFile, name: string): Promise<strin
   if (!paseoFiles) {
     return Promise.reject(new Error("This device has no shared Downloads folder."));
   }
-  return paseoFiles.saveToDownloads(
-    file.uri,
-    file.size,
-    FOLDER,
-    name,
-    file.type || "application/octet-stream",
-  );
+  return paseoFiles.saveToDownloads(file.uri, file.size, FOLDER, name, androidTypeOf(name));
 }
