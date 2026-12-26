@@ -18,7 +18,9 @@ function isDark(color: string): boolean {
 
 /** From the card's edge to what is in it. */
 const PAD = 12;
-const FADE = 24;
+export const FADE = 24;
+/** The row of the "3 more" pill under the bubbles. */
+export const MORE = 32;
 
 export type CardStyles = ReturnType<typeof makeStyles>;
 
@@ -68,18 +70,10 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     fadeTop: { top: 0 },
     fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
     fadeStrip: { flex: 1, backgroundColor: c.surface1 },
-    // At the right: the bubbles begin at the left, so it covers the fewest words.
-    moreTouch: {
-      position: "absolute",
-      right: 0,
-      bottom: 0,
-      minHeight: 44,
-      minWidth: 88,
-      alignItems: "flex-end",
-      justifyContent: "flex-end",
-      paddingRight: PAD,
-      paddingBottom: 2,
-    },
+    // Plain card under the pill and the fade above it, so the pill lies on no word and no pencil.
+    fadeOverMore: { bottom: MORE },
+    moreRow: { position: "absolute", left: 0, right: 0, bottom: 0, height: MORE, alignItems: "center", backgroundColor: c.surface1 },
+    moreTouch: { position: "absolute", bottom: 0, minHeight: 44, minWidth: 120, alignItems: "center", justifyContent: "flex-end" },
     more: {
       flexDirection: "row",
       alignItems: "center",
