@@ -1,5 +1,5 @@
 // Lab only. control.mjs <variant...>: opens each screen at each phone width, takes its picture, writes the boxes.
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
@@ -211,6 +211,86 @@ async function waits(variant, link) {
     console.log(variant, link, name, "ms after the tap", JSON.stringify(seen));
   }
   console.log(landed());
+}
+/** A save into a picked folder that is asked about once: the owner leaves Paseo, or Android kills it. */
+async function interrupted(variant, link) {
+  const WORK = "/data/media/0/Documents/Work";
+  const list = () => shell(`ls -lA ${WORK} | tail -n +2`).trim() || "(empty)";
+  await ask("settings", { updates: { downloadAskWhere: false, uiBaseFontSize: 15, contentFontSize: 15 } });
+  const button = async () => {
+    const [x, y, w, h] = await box("file-download");
+    return `input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`;
+  };
+  const emptied = async (name) => {
+    await clean();
+    shell(`rm -rf /sdcard/Documents/Work/*`);
+    await openFromChat(name);
+  };
+  await emptied("one-kb.docx");
+  // The first save asks for the folder and keeps it. A build that saves to Downloads is told instead.
+  shell(await button());
+  await sleep(3000);
+  if (inFront().includes("documentsui")) await pickFolder(PLACES.documents, `${variant}-${link}-keep`);
+  else {
+    await ask("route", { path: "/settings/chat" });
+    await sleep(3000);
+    await tapText(/^Change$/);
+    await pickFolder(PLACES.documents, `${variant}-${link}-keep`);
+  }
+  await sleep(3000);
+  for (const name of ["report.docx", "big.zip"]) {
+    try {
+      await emptied(name);
+      shell(`${await button()}; input keyevent 3`);
+      const at = Date.now();
+      let last = "";
+      const steps = [];
+      while (Date.now() - at < (name === "big.zip" ? 150_000 : 25_000)) {
+        const now = list().replace(/ +/g, " ");
+        if (now !== last) steps.push(`${Date.now() - at} ms: ${now}`);
+        last = now;
+        await sleep(100);
+      }
+      const away = !inFront().includes(APP);
+      const same = shell(`sha256sum '${WORK}/${name}' || true`).slice(0, 64) === sha(`${dir}/${name}`);
+      console.log(`${variant}-${link}-home-${name}`, away ? "Paseo in the background" : "PASEO IN FRONT", same ? "whole" : "NOT WHOLE");
+      console.log("  ", [...steps.slice(0, 4), ...steps.slice(4).slice(-3)].join("\n   "));
+      shell(`am start -n ${APP}/.MainActivity`);
+      await sleep(6000);
+      console.log("  opened again:", list().replace(/ +/g, " "));
+      picture(`${variant}-${link}-home-${name}`);
+    } catch (error) {
+      failed = true;
+      console.log(variant, link, "home", name, "FAILED", error.message);
+    }
+  }
+  for (const [name, wait] of [["report.docx", 0], ["report.docx", 0], ["report.docx", 0], ["report.docx", 0.01], ["big.zip", 0], ["big.zip", 0], ["big.zip", 0.1], ["big.zip", 0.3]]) {
+    try {
+      await emptied(name);
+      const tapIt = await button();
+      // Runs on the phone, as root and past the storage layer, so the kill comes within a millisecond or so.
+      const killer = new Promise((resolve) =>
+        execFile(
+          "adb",
+          ["shell", `p=$(pidof ${APP}); i=0; until [ -e '${WORK}/${name}' ] || [ -e '${WORK}/${name}.part' ]; do i=$((i+1)); [ $i -gt 30000000 ] && break; done; ${wait ? `sleep ${wait};` : ""} kill -9 $p; echo killed`],
+          { timeout: 90_000 },
+          (error, out) => resolve(error ? `no kill: ${error.message.slice(0, 80)}` : out.trim()),
+        ),
+      );
+      await sleep(500);
+      shell(tapIt);
+      const killed = await killer;
+      await sleep(1500);
+      const after = list().replace(/ +/g, " ");
+      await launch();
+      await sleep(3000);
+      console.log(`${variant}-${link}-killed-${name} after ${wait} s:`, killed, "| on disk:", after, "| next start:", list().replace(/ +/g, " "));
+    } catch (error) {
+      failed = true;
+      console.log(variant, link, "killed", name, "FAILED", error.message);
+      await launch();
+    }
+  }
 }
 /** Every place that offers Open with, on the phone the owner has, with a picture behind the app. */
 async function opens(variant, link) {
@@ -503,6 +583,10 @@ for (const variant of variants) {
       await fresh(variant, link);
       if (LAB.startsWith("w")) {
         await waits(variant, link);
+        continue;
+      }
+      if (LAB.startsWith("k")) {
+        await interrupted(variant, link);
         continue;
       }
       if (LAB.startsWith("x")) {
