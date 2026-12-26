@@ -83,7 +83,7 @@ const newRow = (
   <View testID="row" style={newRowStyle}>
     <SidebarWorkspaceRowContent
       workspace={newWorkspace}
-      backdrop="surfaceSidebar"
+      backdrop="canvasSidebar"
       isHovered={false}
       isLoading={false}
     />

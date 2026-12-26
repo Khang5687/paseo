@@ -24,5 +24,5 @@ export function getSidebarRowBackdrop({
 }): SidebarSurfaceBackdrop {
   if (isDragging || isHighlighted || selected) return "surfaceSidebarSelected";
   if (isHovered) return "surfaceSidebarHover";
-  return "surfaceSidebar";
+  return "canvasSidebar";
 }

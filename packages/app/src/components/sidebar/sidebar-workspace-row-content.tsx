@@ -22,7 +22,7 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { OpenRowAnchor } from "@/components/sidebar/open-row-anchor";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 
-import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
+import { knockoutRing, type SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
   WorkspaceMetaRow,
   type WorkspaceServiceSummary,
@@ -1116,10 +1116,8 @@ const styles = StyleSheet.create((theme) => {
       position: "absolute",
       right: 0,
       bottom: 0,
-      width: STATUS_INDICATOR_DOT_SIZE,
-      height: STATUS_INDICATOR_DOT_SIZE,
       borderRadius: theme.borderRadius.full,
-      borderWidth: 1,
+      ...knockoutRing(theme.colors.canvasSidebar, { size: STATUS_INDICATOR_DOT_SIZE, width: 1 }),
     },
     standaloneStatusDot: {
       width: STATUS_INDICATOR_FILLED_DOT_SIZE,
@@ -1172,27 +1170,21 @@ const styles = StyleSheet.create((theme) => {
     },
     statusDotNeedsInput: {
       backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotNeedsCommand: {
       backgroundColor: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotFailed: {
       backgroundColor: getStatusDotColor({ theme, bucket: "failed" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotRunning: {
       backgroundColor: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotWaiting: {
       backgroundColor: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotAttention: {
       backgroundColor: getStatusDotColor({ theme, bucket: "attention" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
   };
 });

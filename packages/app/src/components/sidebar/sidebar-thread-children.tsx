@@ -309,7 +309,7 @@ const SidebarThreadChildRow = memo(function SidebarThreadChildRow({
 
 function rowBackdrop(hovered = false, pressed: boolean): SidebarSurfaceBackdrop {
   if (pressed) return "surface2";
-  return hovered ? "surfaceSidebarHover" : "surfaceSidebar";
+  return hovered ? "surfaceSidebarHover" : "canvasSidebar";
 }
 
 const styles = StyleSheet.create((theme) => {

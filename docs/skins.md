@@ -28,8 +28,8 @@ navigator paints its own container under every screen.
 - Use a canvas token only for a page background: a screen, pane, sidebar, or header root that art
   may show through.
 - Keep `surface0` and the other surface tokens on everything that must stay opaque: menus,
-  popovers, sheets, toasts, the composer box, cards, terminals, editors, diff canvases, status
-  rings, and overlays that cover other content. Several call sites append alpha hex to
+  popovers, sheets, toasts, the composer box, cards, terminals, editors, diff canvases, and
+  overlays that cover other content. Several call sites append alpha hex to
   surface tokens or use them as text colors, so those tokens never carry alpha.
 - Never dissolve content into a page by painting the page's color over it. Over art that paint is
   a patch with a hard edge. Let the content itself turn transparent: `ContentFade`
@@ -42,6 +42,10 @@ navigator paints its own container under every screen.
   so nothing jumps when the art loads after the chat. On Android the chat's own scroll view also
   fades its top edge below the header: `fadingEdgeLength` on the list, placed by
   `isPaddingOffsetRequired` in `modules/paseo-scroll`.
+- A ring or badge that cuts itself out of an icon names the surface it stands on
+  (`styles/surface-backdrop.ts`). Straight on a page or the sidebar that is `canvas` or
+  `canvasSidebar`, so the cut-out is empty over art. A dot's ring comes from `knockoutRing`: a
+  transparent border alone would show the dot's fill and make the dot bigger.
 - `EdgeFade` paints, so it belongs only on a box that stays solid with art on, in that box's own
   color: a message bubble, a fullscreen sheet.
 
@@ -137,7 +141,7 @@ at once.
 
 `skins/over-picture.browser.test.tsx` draws parts of the app over a flat color and measures the
 pixels: a fade must show the content, the color behind it, or a mix of the two. Add a case there
-for each new fade.
+for each new fade or cut-out.
 
 Check home, a workspace, settings, sessions, and schedules under a light and a dark theme, at
 desktop and 390 px widths, with a bright skin and with Reduce transparency on. Cold start with the
