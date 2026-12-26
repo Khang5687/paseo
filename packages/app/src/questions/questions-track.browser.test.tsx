@@ -25,6 +25,7 @@ import { i18n } from "@/i18n/i18next";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { raiseSheetKeyboard } from "@/test/phone-sheet";
+import { middleOf, pressAt, setTouch } from "@/test/press";
 import { useQuestionAnswerStore } from "./answer-store";
 import { sendQuestionAnswers } from "./send-answers";
 import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
@@ -469,6 +470,30 @@ describe("the row with Send in the panel of the questions bar", () => {
     expect(pill.top - panel.bottom).toBeLessThan(24);
   });
 });
+
+it.each(TWO_ROOMS)(
+  "rule: a quick second press on a pick does not answer the question that comes up under it (%s)",
+  async (name, room) => {
+    const asked = cards(8);
+    // Longer than the next by what stays of a card when it folds.
+    asked[0]!.body += "And why? ".repeat(name === "a phone" ? 12 : 16);
+    await openPanel(asked, room);
+    const hand = name === "a phone" ? "touch" : "mouse";
+    if (hand === "touch") await setTouch(true);
+    const point = middleOf(element("open-question-Q0-pick"));
+    await pressAt(hand, point);
+    await expect.poll(() => find("open-question-Q0-answered")).not.toBeNull();
+    const under = document.elementFromPoint(point.x, point.y);
+    expect(element("open-question-Q1-pick").contains(under)).toBe(true);
+    await pressAt(hand, point);
+    await settle();
+    expect(find("open-question-Q1-answered")).toBeNull();
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await pressAt(hand, point);
+    await expect.poll(() => find("open-question-Q1-answered")).not.toBeNull();
+    await setTouch(false);
+  },
+);
 
 describe("answering with the keyboard alone", () => {
   const room = { width: 1440, height: 900, keyboard: 0 };

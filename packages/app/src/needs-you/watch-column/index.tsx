@@ -10,6 +10,7 @@ import { ScreenHeader } from "@/components/headers/screen-header";
 import { ScreenTitle } from "@/components/headers/screen-title";
 import { ProjectStatusKindDot } from "@/components/sidebar/project-status-dots";
 import { Button } from "@/components/ui/button";
+import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { isWeb } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
@@ -77,7 +78,7 @@ function WatchColumnContent(): ReactElement {
   const { total, answered } = useMemo(() => countAnswers(others, answerFor), [answerFor, others]);
 
   return (
-    <View
+    <MovedPressGuard
       style={styles.column}
       role="complementary"
       aria-label={t("needsYou.watch.title")}
@@ -117,7 +118,7 @@ function WatchColumnContent(): ReactElement {
           inColumn
         />
       ) : null}
-    </View>
+    </MovedPressGuard>
   );
 }
 
