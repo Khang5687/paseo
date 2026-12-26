@@ -45,6 +45,7 @@ import { createWorkspaceAgentVisibilitySelector } from "@/workspace-tabs/agent-v
 import { isWorkspaceBuilt } from "@/screens/workspace/built-workspaces";
 import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import type { WorkspaceRef } from "@/workspace/ref";
 import { SettledPanelContext } from "./settled-panel";
 import { publishSwitchActivity, runAfterActiveSwitch } from "./switch-activity";
@@ -465,12 +466,14 @@ function SwitchDeck({
     null,
     undefined,
   );
-  // Hidden itself, not only covered: with a background picture on, the mask is see-through.
+  // Over a background picture the mask is see-through, so the deck hides itself. Without one it
+  // stays drawn under the solid mask: Android then has it ready in the frame the mask lifts.
+  const hasArtBehind = useArtBehindContent();
   const deckStyle = useAnimatedStyle(
     () => ({
-      opacity: covering.value ? 0 : 1,
+      opacity: hasArtBehind && covering.value ? 0 : 1,
     }),
-    [covering],
+    [covering, hasArtBehind],
   );
   const maskStyle = useAnimatedStyle(
     () => ({

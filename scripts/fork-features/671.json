@@ -4,6 +4,7 @@
   "tests": [
     "packages/app/src/mobile-panels/switch-cover.browser.test.tsx",
     "packages/app/src/panels/agent-panel-overlay.browser.test.tsx",
+    "packages/app/src/panels/history-presentation.test.ts",
     "packages/app/src/skins/over-picture.browser.test.tsx"
   ],
   "e2e": []
