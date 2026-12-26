@@ -332,6 +332,138 @@ describe("rule: a squash into base that does not finish leaves the base as it wa
   });
 });
 
+const MERGES = Object.entries(ACTIONS).filter(([name]) => /into base|update from base/.test(name));
+
+describe.each(MERGES)("%s that git does not finish", (name, action) => {
+  /** Both sides have commits of their own, with nothing in conflict. */
+  beforeEach(() => {
+    git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+    commit(mainWorktree, "main.txt", "from main\n");
+    commit(mainWorktree, "both.txt", "from main\n");
+    commit(repo, "feature.txt", "from the branch\n");
+  });
+
+  const isSquash = name === "squash into base";
+  const fail = () => action.run().then(String, String);
+
+  it.skipIf(process.platform === "win32").each([
+    ["says no", ""],
+    ["says CONFLICT (content)", "echo 'CONFLICT (content): in my hook' >&2"],
+    ["changes the files of the merge", 'echo changed >> "$FILE"'],
+    ["stages all it finds", "git add -A"],
+    ["stages what is in git", "git add -u"],
+    ["takes a file out of git", 'git rm -q --cached "$FILE"'],
+    ["makes and stages a file", "echo new > made.txt; git add made.txt"],
+  ])("rule: no file and no edit of his is gone after a hook that %s", async (_does, script) => {
+    const cwd = action.checkout();
+    // "Update from base" wants a clean checkout, so there he works while the hook runs.
+    const work = "echo mine > untracked.txt; echo edited > remote.txt; echo mine > staged.txt";
+    const startsClean = name === "update from base";
+    commit(cwd, "remote.txt", "in git\n");
+    if (!startsClean) {
+      execFileSync("sh", ["-c", "echo mine > untracked.txt; echo edited > remote.txt"], { cwd });
+    }
+    for (const hook of ["pre-commit", "pre-merge-commit"]) {
+      writeFileSync(
+        join(repo, ".git", "hooks", hook),
+        `#!/bin/sh
+FILE=${cwd === repo ? "main.txt" : "feature.txt"}
+${work}
+git add staged.txt
+${script}
+echo 'not on my watch' >&2
+exit 1
+`,
+        { mode: 0o755 },
+      );
+    }
+    const text = await fail();
+    expect(text).toContain("Git refused the commit: ");
+    expect(text).toContain("not on my watch");
+    expect(text).toContain(
+      `${isSquash ? "The changes are staged" : "The merge is still open"} in ${cwd}, on ${cwd === repo ? "feature" : "main"}. Commit there, or undo the merge.`,
+    );
+    expect(text).not.toContain("Merge conflict");
+    expect(readFileSync(join(cwd, "untracked.txt"), "utf8")).toBe("mine\n");
+    expect(readFileSync(join(cwd, "remote.txt"), "utf8")).toBe("edited\n");
+    expect(readFileSync(join(cwd, "staged.txt"), "utf8")).toBe("mine\n");
+    // Nothing of it is lost with a second try either.
+    const before = everything(cwd);
+    expect(await fail()).toMatch(/Nothing was changed: |uncommitted changes/);
+    expect(everything(cwd)).toEqual(before);
+  });
+
+  it("says so when signing fails", async () => {
+    git(repo, "config", "commit.gpgsign", "true");
+    git(repo, "config", "gpg.program", join(root, "no-such-program"));
+    const text = await fail();
+    expect(text).toContain("Git refused the commit: ");
+    expect(text).toContain("no-such-program");
+    expect(text).toContain("Commit there, or undo the merge.");
+  });
+
+  it("a file with CONFLICT in its name that is in the way is no merge conflict", async () => {
+    const cwd = action.checkout();
+    commit(cwd === repo ? mainWorktree : repo, "CONFLICT (a).txt", "theirs\n");
+    writeFileSync(join(cwd, "CONFLICT (a).txt"), "mine\n");
+    git(repo, "config", "status.showUntrackedFiles", "no");
+    const before = everything(cwd);
+    const text = await fail();
+    expect(text).toContain("would be overwritten by merge");
+    expect(text).toContain("CONFLICT (a).txt");
+    expect(text).not.toMatch(/Merge conflict|refused the commit/);
+    expect(everything(cwd)).toEqual(before);
+    expect(readFileSync(join(cwd, "CONFLICT (a).txt"), "utf8")).toBe("mine\n");
+  });
+
+  it("a real conflict is still named as one, however git shows it", async () => {
+    const cwd = action.checkout();
+    commit(repo, "both.txt", "from the branch\n");
+    const before = everything(cwd);
+    git(repo, "config", "pull.twohead", "resolve");
+    expect(await fail()).toContain("Merge conflict");
+    expect(everything(cwd)).toEqual(before);
+    git(repo, "config", "--unset", "pull.twohead");
+    git(repo, "config", "rerere.enabled", "true");
+    git(repo, "config", "rerere.autoupdate", "true");
+    stop(cwd, ["merge", cwd === repo ? "main" : "feature"]);
+    writeFileSync(join(cwd, "both.txt"), "solved\n");
+    git(cwd, "add", "both.txt");
+    git(cwd, "commit", "-qm", "solved");
+    git(cwd, "reset", "-q", "--hard", "HEAD~1");
+    expect(await fail()).toContain("Merge conflict");
+    expect(everything(cwd)).toEqual(before);
+  });
+});
+
+it.skipIf(process.platform === "win32").each(["merge", "squash"] as const)(
+  "rule: a refused %s stays where it is when the base is in the same folder",
+  async (mode) => {
+    git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+    commit(mainWorktree, "main.txt", "from main\n");
+    git(repo, "worktree", "remove", "--force", mainWorktree);
+    writeFileSync(join(repo, "untracked.txt"), "mine\n");
+    for (const hook of ["pre-commit", "pre-merge-commit"]) {
+      const script = "#!/bin/sh\ngit add -A\necho 'not on my watch' >&2\nexit 1\n";
+      writeFileSync(join(repo, ".git", "hooks", hook), script, { mode: 0o755 });
+    }
+    await expect(mergeToBase(repo, { baseRef: "main", mode })).rejects.toThrow(
+      `in ${repo}, on main. Commit there, or undo the merge.`,
+    );
+    expect(everything(repo).open).toEqual(mode === "merge" ? ["MERGE_HEAD"] : []);
+    expect(git(repo, "diff", "--cached", "--name-only")).toContain("file.txt");
+    expect(readFileSync(join(repo, "untracked.txt"), "utf8")).toBe("mine\n");
+  },
+);
+
+it("a squash with nothing to commit says so", async () => {
+  git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+  await mergeToBase(repo, { baseRef: "main", mode: "squash" });
+  await expect(mergeToBase(repo, { baseRef: "main", mode: "squash" })).rejects.toThrow(
+    "nothing to commit",
+  );
+});
+
 describe.skipIf(process.platform === "win32")("while an action runs", () => {
   /** A script for git to call, which first runs `command` as someone else would, in `repo`. */
   function meanwhile(path: string, command: string, then: string): string {

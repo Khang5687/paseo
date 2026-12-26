@@ -146,6 +146,10 @@ export async function cancelConflictedSquash({
   }
 }
 
+export function isMergeOpen(gitDir: string): Promise<boolean> {
+  return exists(join(gitDir, "MERGE_HEAD"));
+}
+
 /** The commits the last fetch in this checkout got for merging. */
 export async function readFetchedCommits(gitDir: string): Promise<string[]> {
   const lines = await readLines(join(gitDir, "FETCH_HEAD"));
