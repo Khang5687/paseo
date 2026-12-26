@@ -65,29 +65,21 @@ object LastPicture {
       Log.i("SPEEDTREE", "$count views, page ${page.visibility}, cover ${cover.parent != null}: " + names.filter { it.contains("launch") || it.contains("message") }.take(20))
       Log.i("SPEEDTREE", names.take(60).toString())
     }, 6000)
-    val look = object : Runnable {
-      override fun run() {
-        if (isLaunchDone(page)) {
-          Log.i("SPEEDMARK", "picture-off")
-          page.alpha = 1f
-          page.viewTreeObserver.registerFrameCommitCallback {
-            Log.i("SPEEDMARK", "chat-drawn")
-            main.post { decor.removeView(cover) }
-          }
-        } else {
-          main.postDelayed(this, 16)
+    // The app says so in the log once nothing covers the chat any more. An app may read its own log.
+    Thread {
+      val log = ProcessBuilder("logcat", "--pid=${android.os.Process.myPid()}", "-s", "ReactNativeJS:V").start()
+      log.inputStream.bufferedReader().useLines { lines -> lines.first { it.contains("LAUNCH-DONE") } }
+      log.destroy()
+      main.post {
+        Log.i("SPEEDMARK", "picture-off")
+        page.alpha = 1f
+        page.invalidate()
+        page.viewTreeObserver.registerFrameCommitCallback {
+          Log.i("SPEEDMARK", "chat-drawn")
+          main.post { decor.removeView(cover) }
         }
       }
-    }
-    main.postDelayed(look, 8)
-  }
-
-  /** The app puts this view on its first screen once nothing covers the chat any more. */
-  private fun isLaunchDone(view: View): Boolean {
-    if ((view.tag ?: view.getTag(com.facebook.react.R.id.react_test_id)) == "launch-done") return true
-    if (view !is ViewGroup) return false
-    for (index in view.childCount - 1 downTo 0) if (isLaunchDone(view.getChildAt(index))) return true
-    return false
+    }.start()
   }
 
   fun save(activity: Activity) {
