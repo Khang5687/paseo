@@ -1,0 +1,14 @@
+{
+  "pr": 661,
+  "title": "test: mend the tests that are red on main",
+  "tests": [
+    "packages/app/src/terminal/runtime/terminal-emulator-runtime.browser.test.ts",
+    "packages/server/src/server/agent/agent-mcp.e2e.test.ts",
+    "packages/server/src/server/agent/providers/opencode/bridge.test.ts",
+    "packages/server/src/server/daemon-e2e/create-agent-mode.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/git-operations.e2e.test.ts",
+    "packages/server/src/server/daemon-e2e/relay-transport.e2e.test.ts",
+    "packages/server/src/server/plugins/agent-tools.e2e.test.ts",
+    "packages/server/src/utils/checkout-git.test.ts"
+  ]
+}
