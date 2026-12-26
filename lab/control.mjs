@@ -142,7 +142,12 @@ async function fresh(variant, link) {
   await sleep(6000);
   await ask("settings", { updates: { offlineFilesAutoSave: false } });
 }
-const LETTER = "letter to Ken #1.docx";
+const LETTER = "Thư gửi Ken (1).docx";
+/** A step starts on a clean screen: no sheet or other app left from the one before. */
+async function clean() {
+  await launch();
+  await ask("skin", { skin: "bright" });
+}
 /** Taps a file's link in the chat, as the owner does. */
 async function openFromChat(name) {
   // With a saved copy, the link opens that one, on a page without Download.
@@ -151,7 +156,7 @@ async function openFromChat(name) {
   shell("pm clear com.google.android.documentsui");
   await ask("go", { serverId, workspaceId: chats.Files });
   await sleep(3000);
-  await tapText(new RegExp(name.replace(/[.#]/g, "\\$&")), { side: "left" });
+  await tapText(new RegExp(name.replace(/[.()]/g, "\\$&")), { side: "left" });
   await sleep(3500);
 }
 async function listOfApps(name) {
@@ -170,13 +175,13 @@ async function opens(variant, link) {
   };
   const step = async (name, run) => {
     try {
+      await clean();
       await run();
     } catch (error) {
       failed = true;
       console.log(at(name), "FAILED", error.message);
       picture(at(`${name}-failed`));
-      await launch();
-      await ask("skin", { skin: "bright" });
+      await clean();
     }
     await back();
   };
@@ -218,7 +223,7 @@ async function opens(variant, link) {
     await ask("route", { path: "/saved" });
     await sleep(3000);
     picture(at("8-saved"));
-    await tapText(/letter to Ken/);
+    await tapText(/Thư gửi Ken/);
     await sleep(2500);
     picture(at("9-saved-file"));
     await tapText(/^Open with$/);
@@ -249,13 +254,13 @@ async function straight(variant, link) {
   const at = (step) => `${variant}-${link}-straight-${step}`;
   const step = async (name, run) => {
     try {
+      await clean();
       await run();
     } catch (error) {
       failed = true;
       console.log(at(name), "FAILED", error.message);
       picture(at(`${name}-failed`));
-      await launch();
-      await ask("skin", { skin: "bright" });
+      await clean();
     }
   };
   /** Taps Download on the file's page, waits for the note, and compares what is on disk. */
@@ -366,8 +371,7 @@ async function pdfs(variant, link) {
       failed = true;
       console.log(at(name), "FAILED", error.message);
       picture(at(`${name}-failed`));
-      await launch();
-      await ask("skin", { skin: "bright" });
+      await clean();
     }
   }
   await ask("skin", { skin: "off" });
@@ -429,7 +433,7 @@ for (const variant of variants) {
             await pickFolder(folder, step);
             await sleep(size > 1e7 ? 4000 : 500);
             const all = await ask("texts");
-            const note = all.map((text) => text.words).filter((words) => words.includes(name));
+            const note = all.map((text) => text.words).filter((words) => words.includes(name) || /Saved to|not whole|failed/i.test(words));
             picture(`${step}-2-after`);
             await sleep(3000);
             const onDisk = landed();

@@ -44,7 +44,7 @@ writeFileSync(
   `${parts}/word/document.xml`,
   `${XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Every word of this letter came from the host.</w:t></w:r></w:p></w:body></w:document>`,
 );
-execFileSync("zip", ["-q", "-X", "-r", `${dir}/letter to Ken #1.docx`, "."], { cwd: parts });
+execFileSync("zip", ["-q", "-X", "-r", `${dir}/Thư gửi Ken (1).docx`, "."], { cwd: parts });
 writeFileSync(`${dir}/model.xyz`, randomBytes(5000));
 /** A plain PDF: big words to see the page, small ones to see how sharp a zoom is. */
 function pdf(pages) {
@@ -73,7 +73,7 @@ function pdf(pages) {
 writeFileSync(`${dir}/one-page.pdf`, pdf(1));
 writeFileSync(`${dir}/hundred-pages.pdf`, pdf(100));
 writeFileSync(`${dir}/broken.pdf`, randomBytes(3000));
-const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "letter to Ken #1.docx", "model.xyz"];
+const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "Thư gửi Ken (1).docx", "model.xyz"];
 const git = (...rest) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
 git("init", "-q", "-b", "main");
