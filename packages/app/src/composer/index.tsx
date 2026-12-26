@@ -550,6 +550,7 @@ const COMPOSER_KEYBOARD_ACTIONS = [
 
 interface ComposerKeyboardActionArgs {
   messageInputRef: { current: MessageInputRef | null };
+  autocompleteRef: { current: ComposerAutocompleteHandle | null };
   isAgentRunning: boolean;
   isConnected: boolean;
   handleCancelAgent: () => void;
@@ -562,6 +563,7 @@ function runComposerKeyboardAction(
 ): void | ActionDeclined {
   const {
     messageInputRef,
+    autocompleteRef,
     isAgentRunning,
     isConnected,
     handleCancelAgent,
@@ -569,6 +571,8 @@ function runComposerKeyboardAction(
   } = args;
 
   if (invocation.actionId === "paseo/agent.interrupt") {
+    // This runs before the text sees the key. An open / or @ list takes it, and the agent goes on.
+    if (autocompleteRef.current?.dismiss()) return;
     if (messageInputRef.current?.runKeyboardAction("dictation-cancel")) return;
     if (!isAgentRunning || !isConnected) return DECLINED;
     handleCancelAgent();
@@ -728,6 +732,7 @@ const StableMessageInput = memo(MessageInput);
 
 interface ComposerAutocompleteHandle {
   onKeyPress: (event: ComposerKeyPressEvent) => boolean;
+  dismiss: () => boolean;
 }
 
 function ComposerAutocompleteBinding({
@@ -764,11 +769,15 @@ function ComposerAutocompleteBinding({
   });
   // A recalled message is sent as is; its leading `/command` must not open the picker.
   const isShown = show && !recall.isShowing(userInput);
-  const handleKeyPress = autocomplete.onKeyPress;
-  useImperativeHandle(ref, () => ({ onKeyPress: (event) => isShown && handleKeyPress(event) }), [
-    isShown,
-    handleKeyPress,
-  ]);
+  const { onKeyPress, dismiss } = autocomplete;
+  useImperativeHandle(
+    ref,
+    () => ({
+      onKeyPress: (event) => isShown && onKeyPress(event),
+      dismiss: () => isShown && dismiss(),
+    }),
+    [dismiss, isShown, onKeyPress],
+  );
   const selectOption = autocomplete.onSelectOption;
   const onSelect = useCallback(
     (option: AutocompleteOption) => {
@@ -2286,7 +2295,13 @@ function ComposerContentImpl({
   // An open autocomplete owns the arrows; otherwise they may recall sent messages.
   const handleCommandKeyPress = useCallback(
     (event: ComposerKeyPressEvent) => {
-      if (autocompleteRef.current?.onKeyPress(event)) return true;
+      const list = autocompleteRef.current;
+      // For a user who took Escape off the interrupt action.
+      if (event.key === "Escape" && list?.dismiss()) {
+        event.preventDefault();
+        return true;
+      }
+      if (list?.onKeyPress(event)) return true;
       const recalledText = recall.handleKeyPress(event, () =>
         selectAgentSentMessages(useSessionStore.getState().sessions[serverId], agentId),
       );
@@ -2959,6 +2974,7 @@ function ComposerContentImpl({
     <>
       <ComposerKeyboardRegistration
         messageInputRef={messageInputRef}
+        autocompleteRef={autocompleteRef}
         isAgentRunning={isAgentRunning}
         isConnected={isConnected}
         handleCancelAgent={handleCancelAgent}

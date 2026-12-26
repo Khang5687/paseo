@@ -1355,6 +1355,17 @@ test.describe("Composer attachments", () => {
         await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible();
       });
 
+      await test.step("Escape closes an open @ or / list and leaves the agent running", async () => {
+        for (const text of ["look at @", "please /", "/"]) {
+          await fillComposerDraft(page, text);
+          await expect(autocompletePopover(page)).toBeVisible({ timeout: 30_000 });
+          await pressInterruptShortcut(page);
+          await expect(autocompletePopover(page)).toHaveCount(0);
+          await expectComposerText(page, text === "/" ? "" : text);
+          await expect(page.getByRole("button", { name: /stop|cancel/i }).first()).toBeVisible();
+        }
+      });
+
       await test.step("Escape interrupt cancels the running agent and preserves composer draft", async () => {
         await fillComposerDraft(page, "preserve me");
         await pressInterruptShortcut(page);

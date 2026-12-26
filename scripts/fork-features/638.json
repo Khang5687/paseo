@@ -1,0 +1,15 @@
+{
+  "pr": 638,
+  "title": "fix(app): Cmd+K go back always asks, Escape closes only the list, the terminal key takes the cursor",
+  "tests": [
+    "packages/app/src/command-center/results.test.ts",
+    "packages/app/src/components/rewind/use-rewind-agent-mutation.test.tsx",
+    "packages/app/src/components/terminal-autofocus.browser.test.ts",
+    "packages/app/src/hooks/use-agent-autocomplete.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/app/e2e/browser/rewind.spec.ts"
+  ]
+}

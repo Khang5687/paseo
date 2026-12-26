@@ -8,6 +8,7 @@ import {
   agentStopButton,
   attachComposerTestImage,
   composerLocator,
+  expectComposerFocused,
   expectComposerText,
   fillComposerDraft,
   startRunningMockAgent,
@@ -17,6 +18,7 @@ import { addConnectedHostAndReload } from "../support/helpers/hosts";
 import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { getServerId } from "../support/helpers/server-id";
+import { expectTerminalBufferLine, terminalInput } from "../support/helpers/terminal-dsl";
 
 const PHONE = { width: 390, height: 844 };
 const SECRET = "hunter2-secret";
@@ -311,6 +313,32 @@ test("a run's terminal is clean, and goes back into the chat after a pop-out", a
     await page.locator('[data-testid$="-move-into-chat"]:visible').click();
     await expect(drawer).toBeVisible({ timeout: 20_000 });
     await expect(page.getByTestId("workspace-tab-switcher-trigger")).toContainText("1");
+  } finally {
+    await agent.cleanup();
+  }
+});
+
+test("the terminal key moves the keyboard from a half message into the terminal", async ({
+  page,
+}) => {
+  const agent = await openSeededChat(page);
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await composerLocator(page).click();
+    await page.keyboard.type("tell me");
+    await page.keyboard.press("Control+Backquote");
+    await expect(terminalInput(page)).toBeFocused({ timeout: 20_000 });
+    await page.keyboard.type("echo in-$((40+2))-terminal");
+    await page.keyboard.press("Enter");
+    await expectTerminalBufferLine(page, "in-42-terminal");
+    await expectComposerText(page, "tell me");
+
+    // Back to the message, and into the terminal that is open already.
+    await composerLocator(page).click();
+    await page.keyboard.press("Control+Backquote");
+    await expect(terminalInput(page)).toBeFocused();
+    await page.keyboard.press("Control+Backquote");
+    await expectComposerFocused(page);
   } finally {
     await agent.cleanup();
   }

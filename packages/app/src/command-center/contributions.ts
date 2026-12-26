@@ -39,6 +39,8 @@ export interface CommandCenterActionPresentation {
   kind: "action";
   title: string;
   subtitle?: string;
+  /** False when the subtitle explains the row in a sentence, whose words must not find it. */
+  searchSubtitle?: false;
   /** Quiet current value shown on the trailing side (never matched by top-level search). */
   value?: string;
   sectionTitle?: string;
