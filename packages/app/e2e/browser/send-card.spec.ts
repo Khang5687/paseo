@@ -898,3 +898,35 @@ test("double tap: in Needs you the next card is not sent", async ({ page }) => {
     await expect(card).toHaveCount(1);
   });
 });
+
+test("double tap in Needs you: Undo edit is not Send, and a key press after it counts", async ({ page }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const main = card.getByTestId("send-card-main");
+    await askSet(agent.agentId, [{ text: "Agent words" }, { text: "See you Friday!" }]);
+    await page.goto("/needs-you");
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    // The last message, so its "Undo edit" stands right above the buttons.
+    await card.getByTestId("send-card-edit").nth(1).click();
+    await page.getByTestId("send-card-input").fill("His own words");
+    await main.click();
+    const undo = card.getByTestId("send-card-Undo edit");
+    await expect(undo).toBeVisible();
+    await expect(main).toBeEnabled();
+    const link = (await undo.boundingBox())!;
+    const button = (await main.boundingBox())!;
+    const x = Math.max(link.x, button.x) + 6;
+    expect(x).toBeLessThan(link.x + link.width);
+    for (let tap = 0; tap < 2; tap += 1) {
+      await page.mouse.click(x, link.y + link.height / 2);
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(1500);
+    expect(await sent()).toEqual([]);
+    expect((await main.boundingBox())!.y).toBeLessThan(link.y + link.height / 2);
+    await expect(undo).toHaveCount(0);
+    await main.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(async () => (await sent()).length, { timeout: 30_000 }).toBe(2);
+  });
+});
