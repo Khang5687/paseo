@@ -45,7 +45,8 @@ navigator paints its own container under every screen.
 - A ring or badge that cuts itself out of an icon names the surface it stands on
   (`styles/surface-backdrop.ts`). Straight on a page or the sidebar that is `canvas` or
   `canvasSidebar`, so the cut-out is empty over art. A dot's ring comes from `knockoutRing`: a
-  transparent border alone would show the dot's fill and make the dot bigger.
+  transparent border alone would show the dot's fill and make the dot bigger. Do not compare a
+  theme color with `"transparent"` to find out whether art is on: on the web it is a CSS variable.
 - `EdgeFade` paints, so it belongs only on a box that stays solid with art on, in that box's own
   color: a message bubble, a fullscreen sheet.
 

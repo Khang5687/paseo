@@ -66,14 +66,15 @@ describe("HostStatusIcon", () => {
 
     const dotStyle = getComputedStyle(dot!);
     expect(dotStyle.position).toBe("absolute");
-    expect(dotStyle.width).toBe("8px");
-    expect(dotStyle.height).toBe("8px");
+    // Six wide, and one pixel of ring on each side.
+    expect(dotStyle.width).toBe("6px");
+    expect(dotStyle.height).toBe("6px");
+    expect(dotStyle.margin).toBe("1px");
     expect(dotStyle.right).toBe("-2px");
     expect(dotStyle.bottom).toBe("-2px");
-    expect(dotStyle.borderTopWidth).toBe("1px");
     // Unregistered serverId defaults to "connecting" (warning) with surface0 knockout ring.
     expect(dotStyle.backgroundColor).toBe("rgb(217, 119, 6)");
-    expect(dotStyle.borderTopColor).toBe("rgb(255, 255, 255)");
+    expect(dotStyle.boxShadow).toBe("rgb(255, 255, 255) 0px 0px 0px 1px");
   });
 
   it("matches container size and knockout ring border to size and backdrop props", () => {
@@ -86,7 +87,7 @@ describe("HostStatusIcon", () => {
 
     expect(getComputedStyle(root!).width).toBe("16px");
     expect(getComputedStyle(root!).height).toBe("16px");
-    expect(getComputedStyle(dot!).borderTopColor).toBe("rgb(244, 244, 245)");
+    expect(getComputedStyle(dot!).boxShadow).toBe("rgb(244, 244, 245) 0px 0px 0px 1px");
   });
 
   it("renders HostStatusIcon on HostFilter when a specific host is selected, not for All hosts", () => {
