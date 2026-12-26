@@ -31,7 +31,6 @@ import {
   holdSendingAnswers,
   isChatFullyAnswered,
   listBoardQuestions,
-  listPicksToTake,
   listWorkingChats,
   nextChatKey,
   type SentQuestions,
@@ -365,20 +364,6 @@ describe("control board", () => {
     expect(hideSentQuestions([again], sent)).toEqual([again]);
     const command = { ...closing, waitingCommands: ["C1"] };
     expect(hideSentQuestions([command], sent)).toEqual([command]);
-  });
-
-  test("ALL PICKS, ALL CHATS takes every unanswered pick and keeps the owner's own answers", () => {
-    const chats = waitingChats();
-    const answerFor = answers({ "mac:b1:Q3": { pick: false, text: "no, the other one" } });
-    expect(listPicksToTake(chats, answerFor)).toEqual([
-      { serverId: "omen", agentId: "a1", questionId: "Q1", files: [] },
-      { serverId: "omen", agentId: "a1", questionId: "Q2", files: [] },
-      { serverId: "mac", agentId: "b1", questionId: "Q4", files: [] },
-      { serverId: "omen", agentId: "g1", questionId: "Q5", files: [] },
-    ]);
-    // ALL PICKS on one chat takes only that chat's.
-    const [alpha] = chats;
-    expect(listPicksToTake(alpha ? [alpha] : [], answerFor)).toHaveLength(2);
   });
 
   /** Working chats on two hosts, as the hosts send them when the chats were last active then. */

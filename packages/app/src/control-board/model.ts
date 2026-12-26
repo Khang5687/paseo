@@ -1,4 +1,4 @@
-import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
+import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import {
   questionKey,
   type AnswerFor,
@@ -11,7 +11,7 @@ import type { SendFailure } from "./place-store";
 
 // The control board's model (docs/control-board.md). The board shows the chats Needs you lists
 // (`listNeedsYouChats`) and answers through the same answer store, so everything here is a view
-// over that list: which chat is in the big area, what SEND counts, what ALL PICKS takes.
+// over that list: which chat is in the big area, what SEND counts.
 
 /** One open question on the board, with the agent that asked it. */
 export interface BoardQuestion {
@@ -220,40 +220,6 @@ export function countReadyToSend(
     add(`${reply.serverId}:${reply.workspaceId}`, reply.projectName);
   }
   return { answers, chats: readyChats.size, projects: projects.size };
-}
-
-/**
- * The cards ALL PICKS takes: every open card with an agent's pick and no answer yet. A card the
- * owner already answered keeps his answer, and one with no pick stays for his own words.
- */
-export interface PickToTake {
-  serverId: string;
-  agentId: string;
-  questionId: string;
-  /** Files already attached to the half answer; taking the pick keeps them. */
-  files: AgentQuestionAnswer["files"];
-}
-
-export function listPicksToTake(
-  chats: readonly NeedsYouChat[],
-  answerFor: AnswerFor,
-): PickToTake[] {
-  return chats.flatMap((chat) =>
-    chat.questionGroups.flatMap((group) =>
-      group.questions.flatMap((question): PickToTake[] => {
-        const answer = answerFor(chat.serverId, group.agentId, question);
-        if (!question.pick || isQuestionAnswered(answer)) return [];
-        return [
-          {
-            serverId: chat.serverId,
-            agentId: group.agentId,
-            questionId: question.id,
-            files: answer?.files ?? [],
-          },
-        ];
-      }),
-    ),
-  );
 }
 
 /** The earliest open turn among a chat's agents. */
