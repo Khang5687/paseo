@@ -70,8 +70,8 @@ UI-thread worklets own pointer interactivity from `motionTarget` — an opening 
 touches and close swipes immediately, and a closing overlay releases them immediately — while the
 position driver hides an overlay at the center, and React owns settled panel activity and
 accessibility. In a browser a child with `pointer-events: auto`, or in a `box-none` view, still takes
-taps under a host with `none`; one stylesheet rule (`closing-overlay-rule.web.ts`) stops that for
-everything in the overlay. Keep hidden native overlays laid out: collapsing
+taps under a host with `none`; so `closing-overlay-mark.web.ts` marks
+a closing host and one stylesheet rule stops that for everything in it. Keep hidden native overlays laid out: collapsing
 their scroll ranges makes Android spring retained offsets back to zero during touch cancellation or
 release. Native panel hosts and their dependent draggable lists
 also retain identity across appearance hydration and settings changes. Do not wrap those hosts in
