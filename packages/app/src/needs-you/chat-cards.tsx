@@ -11,9 +11,9 @@ import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
 import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
+import { openChatFromCard } from "./open";
 import { useSendEveryChat } from "./send-every-chat";
 import { useChatListState } from "./use-needs-you";
 
@@ -57,7 +57,7 @@ export function NeedsYouChatSection({
 }): ReactElement {
   const { t } = useTranslation();
   const handleOpen = useCallback(() => {
-    navigateToWorkspace(openChatInput(chat));
+    openChatFromCard(openChatInput(chat));
   }, [chat]);
   const answerable =
     chat.questionGroups.length > 0 ||

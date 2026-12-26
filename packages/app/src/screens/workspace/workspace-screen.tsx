@@ -1,6 +1,7 @@
 import { memo, useEffect } from "react";
 import invariant from "tiny-invariant";
 import { BackToBoardPress } from "@/control-board/back-to-board-button";
+import { BackToNeedsYouPress } from "@/needs-you/back-to-needs-you";
 import { ensurePanelsRegistered } from "@/panels/register-panels";
 import { traceInstant } from "@/performance/native-trace";
 import { WorkspaceGate } from "@/screens/workspace/gate";
@@ -71,6 +72,7 @@ function WorkspaceScreenContent({ slotKey, isFocused }: { slotKey: string; isFoc
     <>
       {/* First, so whatever opened over the workspace gets Android's Back before it. */}
       <BackToBoardPress serverId={serverId} workspaceId={workspaceId} isFocused={isFocused} />
+      <BackToNeedsYouPress serverId={serverId} workspaceId={workspaceId} isFocused={isFocused} />
       <WorkspaceActions
         enabled={takesActions}
         focusedPane={focusedPane}

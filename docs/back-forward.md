@@ -4,14 +4,15 @@ Two arrows at the top left of the wide headers (iPad, Mac, web) move through the
 
 Code: `packages/app/src/navigation/visit-history/`.
 
-- **A place** is a chat (a workspace, the sidebar's unit), a project page or the Board. Needs you, New workspace, Notes and Schedules are not places: Back from one of them returns to the last place you were in. Tabs inside a chat are not places either.
+- **A place** is a chat (a workspace, the sidebar's unit), a project page, the Board or Needs you. New workspace, Notes and Schedules are not places: Back from one of them returns to the last place you were in. Tabs inside a chat are not places either.
 - **Recording.** `VisitHistoryHost` watches the route, so it does not matter what opened a place. The same place twice in a row counts once. Opening a new place drops what was ahead, as in a browser.
 - **In memory, per window, 50 places.** A restart starts empty.
 - **Gone places** are stepped over when you press, not removed: an archived chat, or a chat or project whose host is not loaded. A chat you unarchive is back in the history. From an archived chat, the first Back shows the list you [picked it from](agent-lifecycle.md#reading-an-archived-chat). An arrow is greyed out when no live place is left on its side.
 - **Order opened, not the navigation stack.** The Board's own Back key and the browser's Back button are ordinary moves here, recorded like any other. Reading them as "history back" would throw away the Board after Board, Full chat, and Back could no longer return to it.
-- **The stack stays short.** `navigateToRootPage` returns to a Board or project page that is still in the stack above the chat, and pushes only when it is not there. Going back and forth between two pages never stacks copies. See [expo-router.md](expo-router.md) for why the host route must not be popped.
+- **Needs you opens where you left it.** Opening a chat takes the page off the stack, so its scroll place lives in `needs-you/open.ts`. The buttons that open the page start it at the top.
+- **The stack stays short.** `navigateToRootPage` returns to a Board, Needs you or project page that is still in the stack above the chat, and pushes only when it is not there. Going back and forth between two pages never stacks copies. See [expo-router.md](expo-router.md) for why the host route must not be popped.
 - **Cmd+[ and Cmd+]** keep their meaning: the previous and next chat in the sidebar ([keyboard-shortcuts.md](keyboard-shortcuts.md)).
-- **Wide only.** The phone header has no room for a second arrow.
+- **The arrows are wide only.** The phone header has no room for them. A chat that Needs you opened gets one key there, an arrow with the page's icon, and Android's Back does the same, like the [Board's](control-board.md). The key shows in the chat a card opened, while Needs you is the place right before it (`useCameFromNeedsYou`); a chat the Board opened earlier then has no Board key, so there is one way back. The page forgets that chat when it shows again: the chat under it is no way back, and Back leaves the app from there.
 - **Not in Settings.** Its sidebar has its own Back to where you came from; a second Back on the same row reads as a choice.
 - **Long press on touch, right click with a mouse.** With a mouse a long press is left unset, since react-native-web cancels the click of a held button.
 
@@ -26,4 +27,5 @@ A new wide header gets the arrows from `MenuHeader`. One that builds its own `Sc
 3. Hold Back: the list shows the Board and both chats, newest first, each chat with its project. Tap one. Forward is lit now.
 4. Archive a chat you visited. Both arrows step over it and the list leaves it out.
 5. Turn the iPad upright (820×1180): the arrows stay left of the title.
-6. At 390×844 there are no arrows.
+6. On Needs you scroll down and tap Open chat, then Back: the page is back with that chat in the same spot.
+7. At 390×844 there are no arrows. A chat opened from Needs you has the arrow with the inbox at the top right, which goes back to it; a chat opened from the sidebar does not.
