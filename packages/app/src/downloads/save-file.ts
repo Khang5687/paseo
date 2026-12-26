@@ -2,6 +2,7 @@ import { Directory, File as FSFile, FileMode, Paths } from "expo-file-system";
 import { getInfoAsync } from "expo-file-system/legacy";
 import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
+import { paseoFiles } from "../../modules/paseo-files";
 import { androidTypeOf } from "./android-type";
 import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
@@ -127,6 +128,29 @@ async function writeIntoFolder(
 ): Promise<SaveOutcome> {
   // The folder numbers the name itself when it is taken.
   const name = sanitizeDownloadFileName(fileName);
+  return {
+    kind: "saved",
+    where: directory.name,
+    revealPath: null,
+    openWith: { uri: await writeDocument(directory, file, name), mimeType },
+  };
+}
+
+async function writeDocument(directory: Directory, file: FSFile, name: string): Promise<string> {
+  if (paseoFiles) {
+    try {
+      return await paseoFiles.saveToFolder(
+        file.uri,
+        file.size,
+        directory.uri,
+        name,
+        androidTypeOf(name),
+      );
+    } catch (error) {
+      throw folderWriteProblem(error);
+    }
+  }
+  // A binary without the module.
   const target = newDocument(directory, name);
   await writeWhole(
     { size: file.size, open: () => file.open(FileMode.ReadOnly) },
@@ -134,10 +158,5 @@ async function writeIntoFolder(
     // Any small native call does; its answer comes from another thread, also in the background.
     () => getInfoAsync(file.uri),
   );
-  return {
-    kind: "saved",
-    where: directory.name,
-    revealPath: null,
-    openWith: { uri: target.uri, mimeType },
-  };
+  return target.uri;
 }

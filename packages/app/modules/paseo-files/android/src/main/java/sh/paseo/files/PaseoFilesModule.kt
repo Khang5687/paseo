@@ -6,6 +6,7 @@ import android.content.Intent
 import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import expo.modules.kotlin.exception.Exceptions
 import expo.modules.kotlin.modules.Module
@@ -24,6 +25,7 @@ class PaseoFilesModule : Module() {
 
     // The document stays hidden from other apps until it is whole (IS_PENDING).
     AsyncFunction("saveToDownloads") { fileUri: String, size: Double, folder: String, name: String, mimeType: String ->
+      forgetDeletedFiles(folder)
       val resolver = context.contentResolver
       val target =
         resolver.insert(
@@ -36,16 +38,7 @@ class PaseoFilesModule : Module() {
           },
         ) ?: throw IOException("Android did not make the file in Downloads")
       try {
-        val source =
-          resolver.openInputStream(Uri.parse(fileUri)) ?: throw IOException("Cannot read $fileUri")
-        source.use { input ->
-          val output = resolver.openOutputStream(target, "w") ?: throw IOException("Cannot write $target")
-          output.use { input.copyTo(it, COPY_BUFFER) }
-        }
-        // The size of the file that is there, not of what was sent to it.
-        val landed = resolver.openFileDescriptor(target, "r")?.use { it.statSize } ?: 0L
-        if (landed != size.toLong()) throw IOException("Only $landed of ${size.toLong()} bytes arrived")
-        forgetDeletedFile(target, folder)
+        copyWhole(fileUri, size.toLong(), target)
         resolver.update(
           target,
           ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
@@ -55,6 +48,37 @@ class PaseoFilesModule : Module() {
         target.toString()
       } catch (error: Exception) {
         resolver.delete(target, null, null)
+        throw error
+      }
+    }
+
+    // A folder from Android's picker cannot hide a file, so what is not whole yet is called ".part".
+    AsyncFunction("saveToFolder") { fileUri: String, size: Double, folderUri: String, name: String, mimeType: String ->
+      val resolver = context.contentResolver
+      val tree = Uri.parse(folderUri)
+      val folderId =
+        if (DocumentsContract.isDocumentUri(context, tree)) DocumentsContract.getDocumentId(tree)
+        else DocumentsContract.getTreeDocumentId(tree)
+      val folder = DocumentsContract.buildDocumentUriUsingTree(tree, folderId)
+      fun newDocument(type: String, called: String): Uri =
+        DocumentsContract.createDocument(resolver, folder, type, called)
+          ?: throw IOException("Android did not make the file in the folder")
+
+      val part = newDocument("application/octet-stream", "$name.part")
+      // Some places that are not on the phone cannot rename; there the file gets its name at once.
+      val target =
+        if (canRename(part)) part
+        else {
+          DocumentsContract.deleteDocument(resolver, part)
+          newDocument(mimeType, name)
+        }
+      try {
+        copyWhole(fileUri, size.toLong(), target)
+        // Numbers a taken name, as createDocument does.
+        val saved = if (target == part) DocumentsContract.renameDocument(resolver, part, name) else target
+        (saved ?: throw IOException("Android did not give the file its name")).toString()
+      } catch (error: Exception) {
+        runCatching { DocumentsContract.deleteDocument(resolver, target) }
         throw error
       }
     }
@@ -74,21 +98,35 @@ class PaseoFilesModule : Module() {
     }
   }
 
+  private fun copyWhole(fileUri: String, size: Long, target: Uri) {
+    val resolver = context.contentResolver
+    val source = resolver.openInputStream(Uri.parse(fileUri)) ?: throw IOException("Cannot read $fileUri")
+    source.use { input ->
+      val output = resolver.openOutputStream(target, "w") ?: throw IOException("Cannot write $target")
+      output.use { input.copyTo(it, COPY_BUFFER) }
+    }
+    // The size of the file that is there, not of what was sent to it.
+    val landed = resolver.openFileDescriptor(target, "r")?.use { it.statSize } ?: 0L
+    if (landed != size) throw IOException("Only $landed of $size bytes arrived")
+  }
+
+  private fun canRename(document: Uri): Boolean =
+    context.contentResolver
+      .query(document, arrayOf(DocumentsContract.Document.COLUMN_FLAGS), null, null, null)
+      ?.use { it.moveToFirst() && it.getInt(0) and DocumentsContract.Document.FLAG_SUPPORTS_RENAME != 0 }
+      ?: false
+
   /**
    * Android can still list a file that was deleted from the folder. It then moves the new file of
    * that name into place and refuses to record it ("UNIQUE constraint failed: files._data"), so a
-   * whole file reads as a failed save. `insert` picked a name no file has, so whatever is listed
-   * under it is stale, and scanning a path with no file takes it off the list.
+   * whole file reads as a failed save. A scan takes what is gone off the list. It covers the whole
+   * folder, because a taken name gets its number only at the end.
    */
-  private fun forgetDeletedFile(target: Uri, folder: String) {
-    val name =
-      context.contentResolver
-        .query(target, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)
-        ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: return
+  private fun forgetDeletedFiles(folder: String) {
     @Suppress("DEPRECATION")
     val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
     val scanned = CountDownLatch(1)
-    MediaScannerConnection.scanFile(context, arrayOf(File(downloads, "$folder/$name").path), null) { _, _ ->
+    MediaScannerConnection.scanFile(context, arrayOf(File(downloads, folder).path), null) { _, _ ->
       scanned.countDown()
     }
     scanned.await(SCAN_SECONDS, TimeUnit.SECONDS)

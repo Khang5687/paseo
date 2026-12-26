@@ -16,6 +16,18 @@ export interface PaseoFilesModule {
     name: string,
     mimeType: string,
   ): Promise<string>;
+  /**
+   * Copies a file of this app into a folder from Android's picker (its tree URI) and answers the
+   * file's `content://` address. It is called `<name>.part` until it is whole, so an app that is
+   * killed halfway leaves no cut file under the real name. Rejects like `saveToDownloads`.
+   */
+  saveToFolder(
+    fileUri: string,
+    size: number,
+    folderUri: string,
+    name: string,
+    mimeType: string,
+  ): Promise<string>;
   /** Lists the apps that open the file; false when there is none for the type. */
   chooseApp(contentUri: string, mimeType: string): Promise<boolean>;
 }
