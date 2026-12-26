@@ -4,6 +4,7 @@ import {
   resolveComposerBottomPlacement,
   resolveInlineComposerCapacity,
   resolveComposerSlotCapacity,
+  resolveCompactPinnedCardCapacity,
   resolvePinnedCardCapacity,
   resolveComposerCapacity,
   updateComposerCapacity,
@@ -95,25 +96,49 @@ describe("composer viewport", () => {
     const before = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 0 });
     const open = updateComposerCapacity(before, { ...viewport, keyboardShift: 300 });
     const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
-    const slot = (sizing: typeof open, hasPinnedCard: boolean, compact = true) =>
-      resolveComposerSlotCapacity(sizing, {
-        hasPinnedCard,
-        compact,
-        topClearance: 96,
-        topFade: 48,
-      });
-    expect(slot(open, true)).toBe(700 - 300 - 16 - 5 - 72);
-    expect(slot(closed, true)).toBe(700 - 5 - 96 - 44);
-    expect(slot(closed, true, false)).toBe(700 - 5);
+    const card = (sizing: typeof open) =>
+      resolveCompactPinnedCardCapacity(sizing, { below: 160, topClearance: 96, topFade: 48 });
+    expect(resolveComposerSlotCapacity(closed, true)).toBe(700 - 5);
     // Without a card the message box keeps the size it had with the keyboard open.
-    expect(slot(closed, false)).toBe(open.capacity);
+    expect(resolveComposerSlotCapacity(closed, false)).toBe(open.capacity);
+    expect(card(open)).toBe(700 - 300 - 16 - 5 - 72 - 160);
+    expect(card(closed)).toBe(700 - 5 - 96 - 44 - 160);
     expect(resolvePinnedCardCapacity(open.available, false)).toBeCloseTo(
       (700 - 300 - 16 - 5) * 0.6,
     );
-    expect(resolvePinnedCardCapacity(open.available, true)).toBeUndefined();
-    expect(closed.available).toBe(before.available);
-    expect(closed.capacity).toBeLessThan(closed.available);
-    expect(resolvePinnedCardCapacity(undefined, false)).toBeUndefined();
+  });
+
+  it.each([false, true])("settles with a card above a message box of any height (%s)", (start) => {
+    const viewport = {
+      height: 700,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+    };
+    const open = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 300 });
+    const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
+    for (const sizing of [open, closed]) {
+      for (let boxHeight = 60; boxHeight <= 760; boxHeight += 1) {
+        // What the layout does: the box and its rows shrink only once the card has given everything.
+        const layOut = (hasPinnedCard: boolean) => {
+          const slot = resolveComposerSlotCapacity(sizing, hasPinnedCard)!;
+          const below = Math.min(boxHeight, slot);
+          const cap = resolveCompactPinnedCardCapacity(sizing, {
+            below,
+            topClearance: 128,
+            topFade: 48,
+          })!;
+          return { below, card: Math.min(300, cap, slot - below) };
+        };
+        const first = layOut(start);
+        const second = layOut(first.card > 0);
+        const third = layOut(second.card > 0);
+        expect(third).toEqual(second);
+        // The card never costs the message box anything it has without one.
+        expect(third.below).toBeGreaterThanOrEqual(Math.min(boxHeight, sizing.capacity));
+      }
+    }
   });
 
   it("remeasures the viewport without forgetting the keyboard reservation", () => {

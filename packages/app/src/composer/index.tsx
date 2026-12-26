@@ -231,7 +231,7 @@ import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
-import { ComposerCardCap, ComposerInputCap } from "@/composer/dock";
+import { ComposerCardCap, ComposerInputCap, useMeasureBelowCard } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
@@ -2658,6 +2658,7 @@ function ComposerContentImpl({
     () => [styles.inputAreaContainer, isFullscreen && styles.inputAreaFullscreen],
     [isFullscreen],
   );
+  const measureBelowCard = useMeasureBelowCard();
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],
     [isFullscreen],
@@ -3009,7 +3010,10 @@ function ComposerContentImpl({
               <ComposerCardCap>{pinnedCards}</ComposerCardCap>
             </View>
           )}
-          <View style={inputAreaContentStyle}>
+          <View
+            style={inputAreaContentStyle}
+            onLayout={isFullscreen ? undefined : measureBelowCard}
+          >
             {isFullscreen ? null : topAccessory}
             {!isFullscreen && hasAgent && queueAvailability !== false ? (
               <ComposerQueueTrack
