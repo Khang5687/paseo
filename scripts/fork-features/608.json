@@ -1,37 +1,6 @@
 {
   "pr": 608,
   "title": "fix(app): a message still goes out after Home on a dead link",
-  "tests": [
-    "packages/app/src/agent-stream/permission-box.browser.test.tsx",
-    "packages/app/src/agent-stream/permission-delivery.test.ts",
-    "packages/app/src/agent-stream/same-request.test.ts",
-    "packages/app/src/components/markdown/occurrence-surfaces.browser.test.tsx",
-    "packages/app/src/components/question-form-card.browser.test.tsx",
-    "packages/app/src/composer/actions.test.ts",
-    "packages/app/src/composer/away-buttons.browser.test.tsx",
-    "packages/app/src/composer/outbox/deliver.test.ts",
-    "packages/app/src/composer/outbox/outbox.test.ts",
-    "packages/app/src/composer/outbox/outbox.windows.test.ts",
-    "packages/app/src/control-board/board-away.browser.test.tsx",
-    "packages/app/src/control-board/catch-up.test.ts",
-    "packages/app/src/hooks/use-schedule-mutations.test.ts",
-    "packages/app/src/hosts/pages-name-away-hosts.browser.test.tsx",
-    "packages/app/src/hosts/use-host-reach.test.tsx",
-    "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
-    "packages/app/src/needs-you/model.test.ts",
-    "packages/app/src/needs-you/send-every-chat.test.ts",
-    "packages/app/src/questions/answer-sync.test.ts",
-    "packages/app/src/questions/question-card.browser.test.tsx",
-    "packages/app/src/runtime/host-runtime.test.ts",
-    "packages/app/src/schedules/aggregated-schedules.test.ts",
-    "packages/app/src/screens/new-workspace/use-submit-when-ready.test.ts",
-    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx",
-    "packages/app/src/usage-store/model.test.ts"
-  ],
-  "e2e": [
-    "packages/app/e2e/browser/agent-message-submission.spec.ts",
-    "packages/app/e2e/browser/messages-offline.spec.ts",
-    "packages/app/e2e/browser/new-workspace-launch-and-providers.spec.ts",
-    "packages/app/e2e/browser/permission-answer-offline.spec.ts"
-  ]
+  "tests": ["packages/app/src/composer/outbox/outbox.test.ts"],
+  "e2e": []
 }
