@@ -7,7 +7,9 @@ import { menuNamesByRow } from "./shortcut-row-name";
 const LINUX = { isMac: false, usesDesktopBindings: true };
 
 /** The rows of an action with two keys, as the user set them. */
-function rowsOfOneAction(overrides: Record<string, string> = {}): ShortcutRow[] {
+function rowsOfOneAction(
+  overrides?: Parameters<typeof createRecordingCoreRegistries>[0],
+): ShortcutRow[] {
   const core = createRecordingCoreRegistries(overrides);
   core.actions.registerAction({ id: "plugin-x/open", title: "Open" });
   for (const [id, combo] of [
