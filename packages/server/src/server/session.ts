@@ -8376,6 +8376,7 @@ export class Session {
       !subscription.isBuildingBatch &&
       !subscription.queuedFlush &&
       subscription.retry.optionsByWorkspaceId.size === 0 &&
+      this.heldWorkspaceUpdatesPending.size === 0 &&
       ![...subscription.outboundPacedByWorkspaceId.values()].some(
         ({ seq }) => seq !== undefined && seq < place,
       );
@@ -8686,7 +8687,14 @@ export class Session {
           this.heldWorkspaceUpdateCounts.delete(workspaceId);
         }
       }
+      await this.emitReleasedWorkspaceUpdates(targetWorkspaceIds, affectedWorkspaceIds);
     }
+  }
+
+  private async emitReleasedWorkspaceUpdates(
+    targetWorkspaceIds: ReadonlySet<string>,
+    affectedWorkspaceIds: ReadonlySet<string>,
+  ): Promise<void> {
     const workspaceIdsToEmit: string[] = [];
     for (const workspaceId of new Set([...targetWorkspaceIds, ...affectedWorkspaceIds])) {
       if (this.heldWorkspaceUpdateCounts.has(workspaceId)) continue;
@@ -8827,11 +8835,18 @@ export class Session {
     errors: unknown[],
   ): Promise<void> {
     if (errors.length >= WORKSPACE_UPDATE_FAILURES_PER_PASS) return;
+    const waiting = subscription.retry.optionsByWorkspaceId;
     try {
       subscription.isBuildingBatch = true;
-      await this.emitWorkspaceUpdateBatch(new Map(updates), subscription);
+      // An update that failed may have to say that a project is gone. This one says it for it.
+      const batch = new Map(
+        updates.map(([id, options]) => [
+          id,
+          this.mergeWorkspaceUpdateOptions(waiting.get(id), options),
+        ]),
+      );
+      await this.emitWorkspaceUpdateBatch(batch, subscription);
     } catch (error) {
-      const waiting = subscription.retry.optionsByWorkspaceId;
       for (const [workspaceId, options] of updates) {
         // The guessed status was for this moment. By the next try the real one is known.
         const lasting = options?.removedProjectId

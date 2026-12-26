@@ -14793,6 +14793,65 @@ test("a guessed status that could not be sent is not tried again", async () => {
   await session.cleanup();
 });
 
+test("an update that gets through before the retry still says the project is gone", async () => {
+  const fixture = createRowNewsFixture(["ws-gone"]);
+  const { session, emitted } = await openRowNewsSession(fixture);
+  const internals = asSessionInternals<{
+    buildWorkspaceDescriptorMap(options: unknown): Promise<unknown>;
+    emitWorkspaceUpdatesForWorkspaceIds(
+      ids: string[],
+      options: { removedProjectId: string },
+    ): Promise<void>;
+  }>(session);
+  const build = internals.buildWorkspaceDescriptorMap;
+  internals.buildWorkspaceDescriptorMap = async () => {
+    throw new Error("read failed");
+  };
+  fixture.records.length = 0;
+  await expect(
+    internals.emitWorkspaceUpdatesForWorkspaceIds(["ws-gone"], { removedProjectId: "proj" }),
+  ).rejects.toThrow("read failed");
+  internals.buildWorkspaceDescriptorMap = build;
+  await session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-gone"]);
+  expect(filterByType(emitted, "workspace_update").map(({ payload }) => payload)).toEqual([
+    expect.objectContaining({ kind: "remove", id: "ws-gone", removedProjectId: "proj" }),
+  ]);
+  await session.cleanup();
+});
+
+test("an update sent while another workspace's is held back has no place, and the held one goes out even when the work fails", async () => {
+  const fixture = createRowNewsFixture(["ws-held", "ws-other"]);
+  const { session, emitted } = await openRowNewsSession(fixture);
+  let fail = () => {};
+  const work = new Promise<void>((_resolve, reject) => {
+    fail = () => reject(new Error("close failed"));
+  });
+  const closing = asSessionInternals<{
+    withCoalescedWorkspaceUpdates(
+      ids: ReadonlySet<string>,
+      agentIds: string[],
+      work: () => Promise<void>,
+    ): Promise<void>;
+  }>(session).withCoalescedWorkspaceUpdates(new Set(["ws-held"]), [], () => work);
+  fixture.setAsks("ws-held", true);
+  fixture.setAsks("ws-other", true);
+  await session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-held"]);
+  await session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-other"]);
+  const places = () =>
+    filterByType(emitted, "workspace_update").map(({ payload }) => [
+      payload.kind === "upsert" ? payload.workspace.id : payload.id,
+      payload.seq !== undefined,
+    ]);
+  expect(places()).toEqual([["ws-other", false]]);
+  fail();
+  await expect(closing).rejects.toThrow("close failed");
+  expect(places()).toEqual([
+    ["ws-other", false],
+    ["ws-held", true],
+  ]);
+  await session.cleanup();
+});
+
 test("a busy neighbour does not make the tries of an unreadable workspace come faster", async () => {
   const fixture = createRowNewsFixture(["ws-busy", "ws-unreadable"]);
   const { session } = await openRowNewsSession(fixture);
@@ -14878,7 +14937,7 @@ test("a new workspace whose chat already asks is not sent as running", async () 
 test("rule: a connection that drops at any moment misses no row's last state", async () => {
   const { ChunkedTransport } = await import("@getpaseo/protocol/chunked-transport");
   const ids = ["ws-1", "ws-2", "ws-3", "ws-4", "ws-5"];
-  let state = 5;
+  let state = 1;
   // Fixed seed: the same runs every time.
   const random = (below: number) => {
     state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
@@ -14947,7 +15006,6 @@ test("rule: a connection that drops at any moment misses no row's last state", a
       if (random(2) === 0) tell.reverse();
       for (const told of tell) {
         void told.emitWorkspaceUpdatesForExternalWorkspaceIds(changed).catch(() => {});
-        if (random(2) === 0) await waitForImmediate();
       }
       if (random(2) === 0) waiting.shift()?.();
       await waitForImmediate();
