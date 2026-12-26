@@ -28,6 +28,11 @@ export function setChangedFileRoom(available: boolean): void {
 function moveToTab(workspaceKey: string, path: string): void {
   const store = useWorkspaceLayoutStore.getState();
   const before = store.layoutByWorkspace[workspaceKey]?.root;
+  if (!before) {
+    // The chat is archived; a tab would save a new layout for it.
+    useChangedFileReaderStore.getState().close(workspaceKey);
+    return;
+  }
   const tabId = store.openTab({
     workspaceKey,
     target: { kind: "working_diff", focusPath: path, focusRequestId: Date.now() },
@@ -41,8 +46,8 @@ function moveToTab(workspaceKey: string, path: string): void {
   reader.close(workspaceKey);
   reader.setDiffTab(workspaceKey, {
     tabId,
-    wasOpen: before !== undefined && findTabById(before, tabId) !== undefined,
-    coveredTabId: (before && pane && findPaneById(before, pane.id)?.focusedTabId) ?? null,
+    wasOpen: findTabById(before, tabId) !== undefined,
+    coveredTabId: (pane && findPaneById(before, pane.id)?.focusedTabId) ?? null,
   });
 }
 
