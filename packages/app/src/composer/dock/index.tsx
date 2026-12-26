@@ -14,7 +14,11 @@ import {
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import { resolveInlineComposerCapacity, resolvePinnedCardCapacity } from "./internal/capacity";
+import {
+  CHAT_GLIMPSE,
+  resolveInlineComposerCapacity,
+  resolvePinnedCardCapacity,
+} from "./internal/capacity";
 import { useFullscreenSlotFrame } from "./internal/fullscreen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
@@ -125,20 +129,19 @@ export function ComposerInputCap({
 
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
+  const compact = useIsCompactFormFactor();
   const viewportHeight = useContext(ViewportHeightContext);
   const cap = useMemo(
-    () =>
-      viewportHeight === undefined
-        ? undefined
-        : inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight) }),
-    [viewportHeight],
+    () => inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight, compact) }),
+    [compact, viewportHeight],
   );
   return <View style={[styles.cardCap, cap]}>{children}</View>;
 }
 
 const styles = StyleSheet.create((theme) => ({
   surface: { flex: 1, overflow: "hidden" },
-  content: { flex: 1, justifyContent: "flex-end" },
+  // The composer shrinks to leave this much: a tall pinned card never hides the whole chat.
+  content: { flex: 1, minHeight: CHAT_GLIMPSE, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1, paddingBottom: theme.spacing[4] },
   inputCap: { width: "100%", flexShrink: 1 },
   // Gives way long before the message box does when both want more than the slot has.

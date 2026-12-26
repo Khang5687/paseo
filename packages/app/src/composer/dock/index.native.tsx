@@ -6,11 +6,14 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
 import { resolveContentMaxWidth, useAppSettings } from "@/hooks/use-settings";
+import { clearOfHeaderFade, useStreamTopOverlayInset } from "@/agent-stream/top-overlay";
+import { FADE_OVERHANG } from "@/components/floating-header";
 import { KeyboardTranslateView } from "@/keyboard/shift";
 import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useRef,
   useState,
@@ -28,13 +31,20 @@ import { useKeyboardShift } from "@/keyboard/shift";
 import {
   resolveCenteredClearance,
   resolveInlineComposerCapacity,
+  resolveComposerSlotCapacity,
   resolvePinnedCardCapacity,
   updateComposerCapacity,
   type ComposerCapacity,
 } from "./internal/capacity";
 import { resolveDockBottomPlacement } from "./resting-height";
 
-const ViewportSizing = createContext<SharedValue<ComposerCapacity | undefined> | null>(null);
+interface ViewportSizingValue {
+  sizing: SharedValue<ComposerCapacity | undefined>;
+  /** Whether a pinned card draws anything right now. */
+  hasPinnedCard: SharedValue<boolean>;
+}
+
+const ViewportSizing = createContext<ViewportSizingValue | null>(null);
 
 interface ComposerViewportProps extends ViewProps {
   bottomInset?: number;
@@ -59,6 +69,8 @@ function ComposerViewport({
 }: ComposerViewportProps) {
   const measuredHeight = useSharedValue(0);
   const sizing = useSharedValue<ComposerCapacity | undefined>(undefined);
+  const hasPinnedCard = useSharedValue(false);
+  const viewport = useMemo(() => ({ sizing, hasPinnedCard }), [hasPinnedCard, sizing]);
   const { layoutShift, bottomInset: safeAreaBottom } = useKeyboardShift();
   useAnimatedReaction(
     () => ({
@@ -85,22 +97,30 @@ function ComposerViewport({
 
   return (
     <View testID="composer-viewport" {...props} onLayout={measureViewport} collapsable={false}>
-      <ViewportSizing.Provider value={sizing}>{children}</ViewportSizing.Provider>
+      <ViewportSizing.Provider value={viewport}>{children}</ViewportSizing.Provider>
     </View>
   );
 }
 
 /** Bound the complete composer slot (tracks and input) to the visible viewport capacity. */
 function ComposerViewportContent({ style, ...props }: ViewProps) {
-  const sizing = useContext(ViewportSizing);
-  if (!sizing) throw new Error("ComposerViewportContent requires ComposerViewport");
+  const viewport = useContext(ViewportSizing);
+  if (!viewport) throw new Error("ComposerViewportContent requires ComposerViewport");
+  const { sizing, hasPinnedCard } = viewport;
+  const compact = useIsCompactFormFactor();
+  const topClearance = clearOfHeaderFade(useStreamTopOverlayInset());
   const constraint = useAnimatedStyle(() => ({
     // Only viewport changes and keyboard start/end events trigger layout. Motion
     // stays in KeyboardTranslateView and never changes this constraint per frame.
     // Fullscreen styles override it with a static minHeight instead of feeding the mode
     // in here: Reanimated applies a dependency change frames after the React commit,
     // so the fullscreen slot would paint clamped to the inline cap first.
-    maxHeight: sizing.value?.capacity,
+    maxHeight: resolveComposerSlotCapacity(sizing.value, {
+      hasPinnedCard: hasPinnedCard.value,
+      compact,
+      topClearance,
+      topFade: topClearance > 0 ? FADE_OVERHANG : 0,
+    }),
   }));
 
   return (
@@ -120,7 +140,7 @@ interface ComposerInputCapProps {
  */
 export function ComposerInputCap({ fullscreen = false, children }: ComposerInputCapProps) {
   const compact = useIsCompactFormFactor();
-  const sizing = useContext(ViewportSizing);
+  const sizing = useContext(ViewportSizing)?.sizing;
   if (!sizing) {
     return (
       <View style={fullscreen ? dockStyles.fullscreenFill : dockStyles.composer}>{children}</View>
@@ -159,22 +179,41 @@ function ConstrainedComposerInputCap({
 
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
-  const sizing = useContext(ViewportSizing);
-  if (!sizing) return <View style={dockStyles.cardCap}>{children}</View>;
-  return <ConstrainedComposerCardCap sizing={sizing}>{children}</ConstrainedComposerCardCap>;
+  const compact = useIsCompactFormFactor();
+  const viewport = useContext(ViewportSizing);
+  if (!viewport) return <View style={dockStyles.cardCap}>{children}</View>;
+  return (
+    <ConstrainedComposerCardCap viewport={viewport} compact={compact}>
+      {children}
+    </ConstrainedComposerCardCap>
+  );
 }
 
 function ConstrainedComposerCardCap({
-  sizing,
+  viewport: { sizing, hasPinnedCard },
+  compact,
   children,
 }: {
-  sizing: SharedValue<ComposerCapacity | undefined>;
+  viewport: ViewportSizingValue;
+  compact: boolean;
   children: ReactNode;
 }) {
   const constraint = useAnimatedStyle(() => ({
-    maxHeight: resolvePinnedCardCapacity(sizing.value?.available),
+    maxHeight: resolvePinnedCardCapacity(sizing.value?.available, compact),
   }));
-  return <Animated.View style={[dockStyles.cardCap, constraint]}>{children}</Animated.View>;
+  // A card that returns null leaves this wrapper behind, so only its height tells.
+  const measureCard = useCallback(
+    (event: LayoutChangeEvent) => {
+      hasPinnedCard.value = event.nativeEvent.layout.height > 0;
+    },
+    [hasPinnedCard],
+  );
+  useEffect(() => () => void (hasPinnedCard.value = false), [hasPinnedCard]);
+  return (
+    <Animated.View style={[dockStyles.cardCap, constraint]} onLayout={measureCard}>
+      {children}
+    </Animated.View>
+  );
 }
 
 /**

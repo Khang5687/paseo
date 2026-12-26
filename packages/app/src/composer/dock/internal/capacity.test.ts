@@ -3,6 +3,7 @@ import {
   resolveCenteredClearance,
   resolveComposerBottomPlacement,
   resolveInlineComposerCapacity,
+  resolveComposerSlotCapacity,
   resolvePinnedCardCapacity,
   resolveComposerCapacity,
   updateComposerCapacity,
@@ -94,10 +95,25 @@ describe("composer viewport", () => {
     const before = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 0 });
     const open = updateComposerCapacity(before, { ...viewport, keyboardShift: 300 });
     const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
-    expect(resolvePinnedCardCapacity(open.available)).toBeCloseTo((700 - 300 - 16 - 5) * 0.6);
+    const slot = (sizing: typeof open, hasPinnedCard: boolean, compact = true) =>
+      resolveComposerSlotCapacity(sizing, {
+        hasPinnedCard,
+        compact,
+        topClearance: 96,
+        topFade: 48,
+      });
+    expect(slot(open, true)).toBe(700 - 300 - 16 - 5 - 72);
+    expect(slot(closed, true)).toBe(700 - 5 - 96 - 44);
+    expect(slot(closed, true, false)).toBe(700 - 5);
+    // Without a card the message box keeps the size it had with the keyboard open.
+    expect(slot(closed, false)).toBe(open.capacity);
+    expect(resolvePinnedCardCapacity(open.available, false)).toBeCloseTo(
+      (700 - 300 - 16 - 5) * 0.6,
+    );
+    expect(resolvePinnedCardCapacity(open.available, true)).toBeUndefined();
     expect(closed.available).toBe(before.available);
     expect(closed.capacity).toBeLessThan(closed.available);
-    expect(resolvePinnedCardCapacity(undefined)).toBeUndefined();
+    expect(resolvePinnedCardCapacity(undefined, false)).toBeUndefined();
   });
 
   it("remeasures the viewport without forgetting the keyboard reservation", () => {
