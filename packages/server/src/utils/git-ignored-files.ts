@@ -98,8 +98,10 @@ async function listFilesFromMerge(
     ],
     { acceptExitCodes: [0, 1, 128, 129] },
   );
-  if (merge.exitCode === 0 || merge.exitCode === 1) {
-    return listDifferentFiles(checkout, "A", ["HEAD", merge.stdout.split("\n", 1)[0] ?? ""]);
+  // A merge driver of the user's own can print something before it.
+  const [tree] = merge.stdout.match(/([0-9a-f]{64}|[0-9a-f]{40})$/m) ?? [];
+  if (tree && merge.exitCode !== null && merge.exitCode <= 1) {
+    return listDifferentFiles(checkout, "A", ["HEAD", tree]);
   }
   // Git before 2.38 cannot do that, nor before 2.40 with a base.
   const from =
