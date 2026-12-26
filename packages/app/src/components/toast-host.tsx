@@ -220,7 +220,7 @@ const foregroundIcon = (theme: Theme) => ({ color: theme.colors.foreground });
 const infoIcon = (theme: Theme) => ({ color: theme.colors.palette.blue[300] });
 const successIcon = (theme: Theme) => ({ color: theme.colors.primary });
 const warningIcon = (theme: Theme) => ({
-  color: theme.colors.palette.amber[500],
+  color: theme.colors.statusWarning,
 });
 const errorIcon = (theme: Theme) => ({ color: theme.colors.destructive });
 
@@ -745,7 +745,7 @@ const styles = StyleSheet.create((theme) => ({
     borderColor: theme.colors.palette.blue[300],
   },
   toastWarning: {
-    borderColor: theme.colors.palette.amber[500],
+    borderColor: theme.colors.statusWarning,
   },
   toastError: {
     borderColor: theme.colors.destructive,

@@ -771,6 +771,26 @@ test.describe("Composer whitespace, fullscreen, and viewport", () => {
         ).toBeInViewport();
       });
 
+      await test.step("a press on the frame's left, right or top edge puts the cursor in the text", async () => {
+        await writeCompactDraft(page, "Edge");
+        const input = composerLocator(page);
+        const text = (await input.boundingBox())!;
+        const frame = (await page.getByTestId("message-input-root").boundingBox())!;
+        const middle = text.y + text.height / 2;
+        for (const [x, y] of [
+          [frame.x + 5, middle],
+          [frame.x + frame.width - 5, middle],
+          [text.x + text.width / 3, frame.y + 6],
+        ]) {
+          await blurComposerInput(page);
+          await page.mouse.click(x, y);
+          await expectComposerFocused(page);
+          await page.mouse.click(x, y);
+          await expectComposerFocused(page);
+          await expectComposerText(page, "Edge");
+        }
+      });
+
       await test.step("the reserved band beside the inline editor focuses it with and without Fullscreen", async () => {
         const longDraft = "Band first line\nBand second line\nBand third line";
         await writeCompactDraft(page, longDraft);

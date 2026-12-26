@@ -192,6 +192,7 @@ export function QuestionCard({
           variant="ghost"
           size="sm"
           onPress={handleChange}
+          accessibilityLabel={`${t("questions.change")}: ${heading}`}
           testID={`open-question-${question.id}-change`}
         >
           {t("questions.change")}
@@ -218,6 +219,7 @@ export function QuestionCard({
             variant={answer?.pick ? "default" : "secondary"}
             size="sm"
             onPress={handleGoWithPick}
+            accessibilityLabel={`${t("questions.goWithPick")}: ${heading}`}
             testID={`open-question-${question.id}-pick`}
           >
             {t("questions.goWithPick")}
@@ -227,6 +229,7 @@ export function QuestionCard({
           client={client}
           files={files}
           onAdd={handleAddFiles}
+          about={heading}
           testID={`open-question-${question.id}-attach`}
         />
       </View>
@@ -237,6 +240,7 @@ export function QuestionCard({
         onChangeText={handleChangeText}
         onSubmit={handleFinishText}
         placeholder={t("questions.ownPlaceholder")}
+        about={heading}
         testID={`open-question-${question.id}-text`}
       />
       {answer?.draft && fieldText.trim() ? (

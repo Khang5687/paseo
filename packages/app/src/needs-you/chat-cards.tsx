@@ -106,6 +106,7 @@ export function NeedsYouChatSection({
               variant="ghost"
               size="sm"
               onPress={handleOpen}
+              accessibilityLabel={`${t("needsYou.openChat")}: ${chatLabel(chat)}`}
               testID={`needs-you-open-${chat.workspaceId}`}
             >
               {t("needsYou.openChat")}

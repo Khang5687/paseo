@@ -424,7 +424,7 @@ const lightSemanticColors = buildLightSemanticColors({
   surfaceSidebar: "#f4f4f5",
   foreground: "#1a1a1e",
   foregroundMuted: "#71717a",
-  foregroundExtraMuted: "#a1a1aa",
+  foregroundExtraMuted: "#80808a",
   accent: "#20744A",
   accentBright: "#239956",
   accentForeground: "#ffffff",

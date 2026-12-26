@@ -444,7 +444,7 @@ const styles = StyleSheet.create((theme) => ({
   chip: {
     flexDirection: "row",
     alignItems: "center",
-    height: boardText(theme, 22),
+    minHeight: boardText(theme, 22),
     paddingHorizontal: 9,
     borderRadius: 11,
     backgroundColor: BOARD.chip,
@@ -452,7 +452,7 @@ const styles = StyleSheet.create((theme) => ({
     flexShrink: 0,
   },
   chipSmall: {
-    height: boardText(theme, 18),
+    minHeight: boardText(theme, 18),
     paddingHorizontal: 7,
   },
   chipIcon: {

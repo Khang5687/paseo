@@ -196,8 +196,8 @@ function resolveAccentColor(
 ): string | null {
   if (variant === "info") return theme.colors.palette.blue[300];
   if (variant === "success") return theme.colors.statusSuccess;
-  if (variant === "warning") return theme.colors.palette.amber[500];
-  if (variant === "error") return theme.colors.destructive;
+  if (variant === "warning") return theme.colors.statusWarning;
+  if (variant === "error") return theme.colors.statusDanger;
   return null;
 }
 

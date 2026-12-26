@@ -85,7 +85,7 @@ const styles = StyleSheet.create((theme) => ({
     lineHeight: 22,
   },
   errorMessage: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.code,
     lineHeight: 20,
     fontFamily: theme.fontFamily.mono,

@@ -299,7 +299,7 @@ const styles = StyleSheet.create((theme) => ({
     padding: theme.spacing[4],
   },
   errorText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
     textAlign: "center",
   },

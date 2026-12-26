@@ -772,7 +772,7 @@ const styles = StyleSheet.create((theme) => {
       padding: insets.padding,
     },
     errorText: {
-      color: theme.colors.destructive,
+      color: theme.colors.statusDanger,
     },
     emptyStateText: {
       padding: insets.padding,

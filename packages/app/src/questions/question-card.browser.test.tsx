@@ -4,6 +4,7 @@ import {
   array,
   assert as assertProperty,
   asyncProperty,
+  boolean,
   commands,
   constant,
   constantFrom,
@@ -181,6 +182,34 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+});
+
+it("rule: with several questions open, no two buttons or fields sound the same", () => {
+  assertProperty(
+    property(array(boolean(), { minLength: 2, maxLength: 5 }), (answered) => {
+      open();
+      const questions = answered.map((_, index) => ({
+        id: `Q${index + 1}`,
+        label: `Q${index + 1}`,
+        // The titles may be the same; the number is not.
+        title: "Theme",
+        body: "Which one?",
+        pick: "dark blue",
+        askedAt: "2026-12-20T00:00:00Z",
+      }));
+      const agent = { id: agentId, serverId, openQuestions: questions } as unknown as Agent;
+      act(() => useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]])));
+      answered.forEach((isAnswered, index) => {
+        if (isAnswered) tap(`open-question-Q${index + 1}-pick`);
+      });
+      const names = [...container.querySelectorAll("button, [role=button], textarea, input")]
+        .map((element) => element.getAttribute("aria-label"))
+        .filter((name) => name !== null);
+      expect(names.length).toBeGreaterThanOrEqual(answered.length);
+      expect(new Set(names).size).toBe(names.length);
+    }),
+    { numRuns: 20 },
+  );
 });
 
 describe("a question card that leaves the screen", () => {

@@ -2214,6 +2214,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
     }, [handleStopRealtimeVoice]);
 
     const showFocusBorder = shouldShowFocusBorder({ focused: isInputFocused, readOnly, disabled });
+    const focusText = useCallback(() => textInputRef.current?.focus(), []);
     const inputWrapperCombinedStyle = useMemo(
       () => [
         styles.inputWrapper,
@@ -2637,6 +2638,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
             renderedLines,
           )}
           onEnter={enterFullscreen}
+          onPressFrame={readOnly || disabled ? undefined : focusText}
           overlay={voiceOverlay}
           resizeGrip={resizeGrip}
         />
@@ -2737,7 +2739,7 @@ const styles = StyleSheet.create((theme: Theme) => ({
   dictationStartError: {
     alignSelf: "flex-end",
     textAlign: "right",
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
   leftButtonGroup: {

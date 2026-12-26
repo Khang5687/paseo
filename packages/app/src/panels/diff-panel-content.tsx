@@ -256,7 +256,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.base,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     textAlign: "center",
   },
 }));

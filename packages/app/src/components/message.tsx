@@ -374,7 +374,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     alignSelf: "flex-end",
     flexDirection: "row",
     alignItems: "center",
-    height: 24,
+    minHeight: 24,
     gap: messageActionGap(theme),
     marginTop: theme.spacing[2],
   },
@@ -772,7 +772,7 @@ const assistantTurnFooterStylesheet = StyleSheet.create((theme) => ({
     gap: theme.spacing[2],
   },
   actions: {
-    height: 24,
+    minHeight: 24,
     flexDirection: "row",
     alignItems: "center",
     gap: messageActionGap(theme),

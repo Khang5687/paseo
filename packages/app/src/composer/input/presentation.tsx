@@ -1,5 +1,11 @@
 import { useCallback, useMemo, type ReactNode, type Ref } from "react";
-import { Text, View, type ViewProps } from "react-native";
+import {
+  Text,
+  View,
+  type GestureResponderEvent,
+  type PointerEvent,
+  type ViewProps,
+} from "react-native";
 import Maximize2 from "lucide-react-native/icons/maximize-2";
 import Minimize2 from "lucide-react-native/icons/minimize-2";
 import { useTranslation } from "react-i18next";
@@ -17,8 +23,28 @@ import { StyleSheet } from "react-native-unistyles";
 import { useComposerFullscreenExit } from "./fullscreen-exit";
 import { resolveGlyphRailOffset } from "./state";
 
-function keepEditorFocused(event: import("react-native").PointerEvent) {
+function keepEditorFocused(event: PointerEvent) {
   if (isWeb) event.preventDefault();
+}
+
+/**
+ * A press on the frame itself, beside the text and the buttons, belongs to the text. A mouse
+ * focuses it on the way down, so a cursor already there never leaves; a finger on the way up, or
+ * a phone's browser would not open its keyboard.
+ */
+function framePressProps(focusText: (() => void) | undefined): ViewProps {
+  if (!focusText) return {};
+  return {
+    onPointerDown: (event) => {
+      if (!isWeb || event.target !== event.currentTarget) return;
+      if (event.nativeEvent.pointerType !== "mouse" || event.nativeEvent.button !== 0) return;
+      event.preventDefault();
+      focusText();
+    },
+    onStartShouldSetResponder: (event: GestureResponderEvent) =>
+      event.target === event.currentTarget,
+    onResponderRelease: focusText,
+  };
 }
 
 /**
@@ -43,6 +69,7 @@ export function ComposerInputPresentation({
   attachmentSlot,
   showFullscreenButton,
   onEnter,
+  onPressFrame,
   overlay,
   resizeGrip,
 }: {
@@ -62,6 +89,8 @@ export function ComposerInputPresentation({
   attachmentSlot: ReactNode;
   showFullscreenButton: boolean;
   onEnter: () => void;
+  /** Puts the cursor in the text; absent when he cannot type. */
+  onPressFrame: (() => void) | undefined;
   overlay: ReactNode;
   resizeGrip: ReactNode;
 }) {
@@ -70,6 +99,7 @@ export function ComposerInputPresentation({
   // action (Escape, hardware back) belongs only to the pane the user is in.
   const { isActiveComposer } = useComposerKeyboardScope();
   const exitScopeRef = useComposerFullscreenExit(fullscreen && isActiveComposer, onExit);
+  const framePress = useMemo(() => framePressProps(onPressFrame), [onPressFrame]);
   const glyphSize = iconSizeFor("md")[controlSizing];
   const railOffset = resolveGlyphRailOffset({
     controlSize: TOOLBAR_CONTROL_SIZES[controlSizing],
@@ -122,6 +152,7 @@ export function ComposerInputPresentation({
           collapsable={false}
           style={fullscreen ? styles.fullscreenInputWrapper : inputWrapperStyle}
           pointerEvents={inputPointerEvents}
+          {...framePress}
         >
           {fullscreen ? null : resizeGrip}
           {attachmentSlot}

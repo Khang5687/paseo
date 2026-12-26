@@ -375,6 +375,22 @@ describe("a plugin theme with body text between 3:1 and 3.8:1", () => {
 });
 
 describe("built-in themes", () => {
+  const PLACES = ["surface0", "surface1", "surfaceSidebar"] as const;
+
+  it.each(themes.filter(({ name }) => !name.startsWith("plugin ")))(
+    "$name: rule: a warning, an error and a small grey word can be read",
+    ({ theme: { colors } }) => {
+      for (const place of PLACES) {
+        for (const words of [colors.statusDanger, colors.statusWarning]) {
+          expect(contrastRatio(colors[place], words)).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(contrastRatio(colors[place], colors.foregroundExtraMuted)).toBeGreaterThanOrEqual(
+          TERTIARY_TEXT_FLOOR,
+        );
+      }
+    },
+  );
+
   it.each(themes.filter(({ name }) => !name.startsWith("plugin ")))(
     "$name keeps a control hover visible on the workspace surface",
     ({ theme }) => {
