@@ -679,15 +679,13 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
     );
   }
 
-  let noFile = false;
   const missing = kept.flatMap((m) => {
     const { text, without } = editOf(m);
     const files = m.attachments.filter((file) => file.path === null && !without.includes(file.index));
-    noFile ||= files.length > 0;
     return [...openBlanks(card, m, text === m.text ? undefined : text), ...files.map((file) => file.name)];
   });
   const off = blocked || nothing || missing.length > 0;
-  const hint = missing.length > 0 ? <Text style={plan.hint}>{`Still missing: ${missing.join(", ")}. Tap the message to change it.${noFile ? " For a file, ask the agent in its chat." : ""}`}</Text> : null;
+  const hint = missing.length > 0 ? <Text style={plan.hint}>{`Still missing: ${missing.join(", ")}. Tap the message to change it, or ask the agent.`}</Text> : null;
 
   if (time) {
     const at = time.at;
@@ -792,7 +790,7 @@ export function FoldedLine({
   return (
     <Pressable accessibilityRole="button" onPress={onOpen} style={styles.line} testID="send-card-line">
       <AppIcon card={card} size={20} styles={styles} />
-      <Text numberOfLines={1} style={styles.lineText}>
+      <Text numberOfLines={2} style={styles.lineText}>
         {lineText(card, now)}
       </Text>
       {problemText(card) ? <Icon name="TriangleAlert" size={16} color={styles.danger.color} /> : null}

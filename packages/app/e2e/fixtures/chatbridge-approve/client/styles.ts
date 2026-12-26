@@ -44,10 +44,13 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     alignItems: "center",
     justifyContent: "center",
   } as const;
+  // Room for two lines of words, and at least for a finger.
+  const lineWords = Math.round((small + 1) * 1.3);
+  const line = Math.max(46, 2 * lineWords + 4);
   return StyleSheet.create({
     stack: { gap: 8, flexShrink: 1, minHeight: 0, paddingBottom: 8 },
     // One line of the other sends stays in view however little room there is; the rest scroll.
-    lines: { flexGrow: 0, flexShrink: 1000, minHeight: 46, maxHeight: 3 * 46 + 2 * 8 },
+    lines: { flexGrow: 0, flexShrink: 1000, minHeight: line, maxHeight: 3 * line + 2 * 8 },
     linesContent: { gap: 8 },
     card: {
       flexShrink: 1,
@@ -167,6 +170,6 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
       borderColor: c.border,
       backgroundColor: c.surface1,
     },
-    lineText: { flex: 1, minWidth: 0, color: c.foreground, fontSize: small + 1 },
+    lineText: { flex: 1, minWidth: 0, color: c.foreground, fontSize: small + 1, lineHeight: lineWords },
   });
 }

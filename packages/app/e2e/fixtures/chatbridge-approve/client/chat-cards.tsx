@@ -33,8 +33,7 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
   const [allLines, setAllLines] = useState(false);
   if (mine.length === 0) return null;
   // While he types, the keyboard leaves room for this one card only.
-  const lines =
-    draft === undefined ? mine.filter((card) => card !== full).sort((a, b) => Number(needsHim(b)) - Number(needsHim(a))) : [];
+  const lines = draft === undefined ? mine.filter((card) => card !== full).sort(byWeight) : [];
   const styles = makeStyles(theme, layout.compact);
   // Whole lines only: one cut in half, or none at all, is one he misses.
   const room = full && layout.compact ? 2 : 3;
@@ -79,6 +78,10 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
 }
 
 const keyOf = (card: SendCard): string => (card.state === "holding" ? `${card.id} holding` : card.id);
+
+/** What a tap on Send just did comes first, then what needs him: the last lines can be behind "2 more". */
+const weight = (card: SendCard): number => (card.state === "sent" ? 0 : needsHim(card) ? 1 : 2);
+const byWeight = (a: SendCard, b: SendCard): number => weight(a) - weight(b) || (a.state === "sent" ? b.stateAt - a.stateAt : 0);
 
 /** Every send on this host that needs him now, in Needs you. */
 export function NeedsYouCards({ theme, layout, navigation, openScreen }: PluginNeedsYouItemProps) {

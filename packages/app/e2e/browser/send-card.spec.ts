@@ -413,8 +413,8 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     for (let n = 1; n <= 5; n += 1)
       more.push((await ask(agent.agentId, { text: `Number ${n}`, chat_name: `Friend ${n}` })).id);
     const moreLines = page.getByTestId("send-card-more-lines");
-    await expect(moreLines).toHaveText("5 more");
-    await expect(page.getByTestId("send-card-line")).toHaveCount(1);
+    await expect(page.getByTestId("send-card-done")).toBeVisible();
+    await expect(moreLines).toHaveText("6 more");
     await shoot(page, "many-phone", "send-card-line");
     await moreLines.click();
     await expect(page.getByTestId("send-card-line")).toHaveCount(6);

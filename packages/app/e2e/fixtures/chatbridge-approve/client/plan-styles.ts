@@ -35,7 +35,7 @@ export function makePlanStyles(theme: PluginTheme) {
     hint: { color: c.foregroundMuted, fontSize: small, paddingHorizontal: 12, paddingTop: 8 },
     ended: { color: c.foregroundMuted, fontSize: small, paddingHorizontal: 12, paddingTop: 4, paddingBottom: 12 },
     // Gives way before the buttons do, and scrolls then.
-    panel: { flexGrow: 0, flexShrink: 100 },
+    panel: { flexGrow: 0, flexShrink: 1 },
     panelContent: { gap: 8, paddingTop: 8 },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12 },
     days: { flexGrow: 0 },
