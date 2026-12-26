@@ -1,6 +1,6 @@
 // Lab only. control.mjs <out> <rounds> <variant...>: the app in the iPhone simulator, letters beside a growing reply.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -61,7 +61,7 @@ async function type(variant, part, workspaceId) {
   await ask("focus", { chat: `workspace-deck-entry-${serverId}:${workspaceId}` });
   await sleep(2500);
   rmSync("/tmp/lab-typed.json", { force: true });
-  const typing = ask("typed", { ms: 9500 });
+  const typing = ask("typed", { ms: 11_000 });
   writeFileSync("/tmp/lab-type", `${LETTERS} 200`);
   const js = await typing;
   picture(`${variant}-${part}`);
@@ -127,9 +127,8 @@ async function session(variant) {
           for (let wait = 0; !existsSync("/tmp/lab-blocks-done") && wait < 150; wait += 1)
             await sleep(200);
           console.log(variant, "blocks:", readFileSync("/tmp/lab-blocks-done", "utf8"));
-          for (const name of ["grown", "open", "once"])
-            if (existsSync(`/tmp/lab-block-${name}.png`))
-              copyFileSync(`/tmp/lab-block-${name}.png`, `${out}/${variant}-block-${name}.png`);
+          for (const name of readdirSync("/tmp").filter((name) => /^lab-block-.*png$/.test(name)))
+            copyFileSync(`/tmp/${name}`, `${out}/${variant}-${name.slice(4)}`);
         }
       } catch (error) {
         console.log(variant, part, "failed:", error.message);

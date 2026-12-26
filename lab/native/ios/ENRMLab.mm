@@ -143,13 +143,24 @@ static UIView *findBlock(UIView *view)
       block.pending = NO;
       [block layoutIfNeeded];
     }
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:block.bounds.size];
-    __block BOOL drew = NO;
-    NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
-      drew = [block drawViewHierarchyInRect:block.bounds afterScreenUpdates:YES];
-    }];
-    [png writeToFile:[NSString stringWithFormat:@"/tmp/lab-block-%@.png", name] atomically:YES];
-    [block removeFromSuperview];
+    // Piece by piece, in front of everything: iOS gives no picture of what is higher than the screen.
+    UIView *frame = [[UIView alloc] initWithFrame:CGRectMake(0, 60, 350, 600)];
+    frame.clipsToBounds = YES;
+    frame.backgroundColor = UIColor.whiteColor;
+    [window addSubview:frame];
+    [frame addSubview:block];
+    CGFloat height = block.bounds.size.height;
+    for (int piece = 0; piece * 600 < height; piece++) {
+      block.frame = CGRectMake(0, -600 * piece, 350, height);
+      UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:frame.bounds.size];
+      NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+        BOOL drew = [frame drawViewHierarchyInRect:frame.bounds afterScreenUpdates:YES];
+        if (!drew)
+          NSLog(@"LAB no picture of %@ %d", name, piece);
+      }];
+      [png writeToFile:[NSString stringWithFormat:@"/tmp/lab-block-%@-%d.png", name, piece] atomically:YES];
+    }
+    [frame removeFromSuperview];
   }
   [(shown ? @"ok" : @"no block on screen") writeToFile:@"/tmp/lab-blocks-done"
                                            atomically:YES
@@ -179,6 +190,13 @@ static UIView *findBlock(UIView *view)
     gFirst = nil;
     [UIApplication.sharedApplication sendAction:@selector(enrmLabTakeFirst:) to:nil from:nil forEvent:nil];
     box = NSStringFromClass(gFirst.class);
+    // What an earlier part left.
+    if ([gFirst conformsToProtocol:@protocol(UIKeyInput)])
+      for (int i = 0; i < 300 && [(id<UIKeyInput>)gFirst hasText]; i++)
+        [(id<UIKeyInput>)gFirst deleteBackward];
+  });
+  [NSThread sleepForTimeInterval:1];
+  dispatch_sync(dispatch_get_main_queue(), ^{
     self->_letters.clear();
     self->_turns.clear();
     self->_on = YES;

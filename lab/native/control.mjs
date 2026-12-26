@@ -1965,7 +1965,12 @@ async function sendPush(address, workspace, reason) {
       to: address,
       title: "Agent needs permission",
       body: "Lab",
-      data: { serverId, workspaceId: workspace.workspaceId, agentId: workspace.agentId, reason },
+      data: {
+        serverId,
+        workspaceId: workspace.workspaceId,
+        agentId: workspace.agentId,
+        ...(reason === "question" ? { reason: "finished", question: true } : { reason }),
+      },
       sound: "default",
       priority: "high",
     },
@@ -2088,7 +2093,7 @@ async function readySession(variant) {
     await close();
     const words = await newMessage(chat);
     willBeThere();
-    const { process } = await push(chat, "permission", isNew ? 25_000 : 4000);
+    const { process } = await push(chat, "question", isNew ? 25_000 : 4000);
     await sleep(isNew ? 22_000 : 6000);
     await open(part, chat, words, tap(chat), { process, jobs: jobs() }, film);
   };
@@ -2114,6 +2119,8 @@ async function readySession(variant) {
   const [first, second] = targets;
   const forward = (minutes) => shell(`date @$(( $(date +%s) + ${minutes * 60} ))`);
   const quietly = (name, run) => attempt(variant, name, run);
+  const letGoNow = () =>
+    shell(`svc power stayon false; input keyevent SLEEP; sleep 2; cmd jobscheduler run -f ${APP} 73422 2>&1 || true; svc power stayon true`);
   await quietly("icon", async () => {
     await close();
     const words = await newMessage(first);
@@ -2137,9 +2144,15 @@ async function readySession(variant) {
     const { process } = await push(first);
     await sleep(22_000);
     const built = memory();
-    console.log("let go:", jobs(), shell(`cmd jobscheduler run -f ${APP} 73422 2>&1 || true`));
+    // With the screen on it waits, with the screen off the screen goes.
+    console.log("let go, screen on:", jobs(), shell(`cmd jobscheduler run -f ${APP} 73422 2>&1 || true`));
+    await sleep(3000);
+    const kept = memory();
+    console.log("kept", kept, "let go, screen off:", jobs(), letGoNow());
     await sleep(5000);
     const rest = memory();
+    shell("input keyevent WAKEUP; wm dismiss-keyguard");
+    await sleep(1500);
     willBeThere();
     await open("let-go", first, words, tap(first), { process, built, rest }, true);
   });
@@ -2148,8 +2161,9 @@ async function readySession(variant) {
     willBeThere();
     await push(first);
     await sleep(22_000);
-    shell(`cmd jobscheduler run -f ${APP} 73422 2>&1 || true`);
+    letGoNow();
     await sleep(4000);
+    shell("input keyevent WAKEUP; wm dismiss-keyguard");
     forward(11);
     const words = await newMessage(second);
     willBeThere();
@@ -2169,6 +2183,32 @@ async function readySession(variant) {
     await sleep(22_000);
     await open("again", second, words, tap(second), { works: work().length }, true);
   });
+  // The old screen is let go and a new one built, and he opens the app in that moment.
+  for (const wait of [0, 0, 0.05, 0.1, 0.15, 0.2, 0.3, 0.45])
+    await quietly("race", async () => {
+      await close();
+      willBeThere();
+      await push(first);
+      await sleep(22_000);
+      forward(11);
+      const words = await newMessage(second);
+      willBeThere();
+      shell("logcat -b events -c; logcat -c");
+      const opened = adbAnyway(
+        "shell",
+        `logcat -b events -m 1 -e "notification_enqueue.*${APP}"; sleep ${wait}; am start -n ${APP}/.MainActivity ${tap(second).extras}`,
+      );
+      await sleep(500);
+      await push(second, "permission", 100);
+      await opened;
+      await Promise.race([isThere, sleep(8000)]);
+      const expect = { ...deck(second.workspaceId), agentId: second.agentId, words, wanted: ["shown", "words"] };
+      const found = await Promise.race([ask("expect", expect), sleep(25_000)]);
+      const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+      for (const [name, at] of Object.entries(found ?? {})) steps[name] = Math.round(at - zero);
+      picture(`race-${wait}-${Date.now()}`);
+      record(variant, "race", { steps, wait, isThere: Boolean(found), work: work().at(-1) });
+    });
   // None of these may do any work.
   const none = async (name, how, run) =>
     quietly(name, async () => {
