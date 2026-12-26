@@ -415,7 +415,7 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     const moreLines = page.getByTestId("send-card-more-lines");
     await expect(page.getByTestId("send-card-done")).toBeVisible();
     await expect(moreLines).toHaveText("6 more");
-    await shoot(page, "many-phone", "send-card-line");
+    await shoot(page, "many-phone", "send-card-more-lines");
     await moreLines.click();
     await expect(page.getByTestId("send-card-line")).toHaveCount(6);
     await shoot(page, "many-open-phone", "send-card-line");
@@ -1063,17 +1063,26 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     // Another theme brings the page back to its top.
     const low = (name: string) =>
       shoot(page, name, "sends-row", async () => {
-        await parts.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+        await parts.getByTestId("sends-row").last().scrollIntoViewIfNeeded();
         await page.waitForTimeout(500);
       });
     await low("page-3-bottom-phone");
     await parts.getByTestId("sends-Scheduled").getByTestId("sends-row").first().click();
     await expect(parts.getByTestId("sends-Scheduled").getByTestId("send-card")).toHaveCount(1);
-    await shoot(page, "page-4-row-open-phone", "send-card", () =>
-      parts.getByTestId("sends-Scheduled").getByTestId("send-card").scrollIntoViewIfNeeded(),
-    );
+    // Another theme draws the page anew, with the row closed.
+    await shoot(page, "page-4-row-open-phone", undefined, async () => {
+      const scheduled = parts.getByTestId("sends-Scheduled");
+      if ((await scheduled.getByTestId("send-card").count()) === 0) await scheduled.getByTestId("sends-row").first().click();
+      await scheduled.getByTestId("send-card").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(1300);
+    });
     await parts.getByTestId("sends-Last 7 days").getByTestId("sends-row").first().click();
-    await low("page-5-over-open-phone");
+    await shoot(page, "page-5-over-open-phone", undefined, async () => {
+      const over = parts.getByTestId("sends-Last 7 days");
+      if ((await over.getByTestId("send-card").count()) === 0) await over.getByTestId("sends-row").first().click();
+      await over.getByTestId("send-card").scrollIntoViewIfNeeded();
+      await page.waitForTimeout(500);
+    });
 
     const url = page.url();
     await expect(parts.getByTestId("sends-Scheduled").getByTestId("send-card")).toHaveCount(0);
