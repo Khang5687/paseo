@@ -45,6 +45,7 @@ import type {
   PluginWorkspacePanelContribution,
   PluginWorkspaceRowBadgeItemContribution,
   PluginNeedsYouItemContribution,
+  PluginNeedsYouLinkContribution,
   PluginProjectRailItemContribution,
   PluginComposerPillItemContribution,
 } from "./types";
@@ -236,6 +237,8 @@ export function runPluginClientBundle(
   const workspaceRowItemIds = new Set<string>();
   const needsYouItems: PluginNeedsYouItemContribution[] = [];
   const needsYouItemIds = new Set<string>();
+  const needsYouLinks: PluginNeedsYouLinkContribution[] = [];
+  const needsYouLinkIds = new Set<string>();
   const composerCards: PluginComposerCardContribution[] = [];
   const composerCardIds = new Set<string>();
   const filePanelIds = new Set<string>();
@@ -582,6 +585,25 @@ export function runPluginClientBundle(
           Component: contribution.Component,
         },
         () => needsYouItemIds.delete(itemId),
+      );
+    },
+    addNeedsYouLink(contribution: PluginNeedsYouLinkContribution) {
+      const linkId = requireId(contribution.id, "needs you link id");
+      if (needsYouLinkIds.has(linkId)) throw new Error(`Duplicate needs you link: ${linkId}`);
+      const title = normalizePluginText(contribution.title);
+      if (!title) throw new Error(`Needs you link ${linkId} has no title`);
+      const icon = parsePluginIcon(`Needs you link ${linkId}`, contribution.icon);
+      // The screen may be added after the link, so the page checks it exists when it draws.
+      const screenId = requireId(contribution.screenId, "needs you link screen id");
+      const { useNote } = contribution;
+      if (useNote !== undefined && typeof useNote !== "function") {
+        throw new Error(`Needs you link ${linkId} useNote is not a function`);
+      }
+      needsYouLinkIds.add(linkId);
+      return register(
+        needsYouLinks,
+        { id: linkId, title, icon, screenId, everyHost: contribution.everyHost === true, useNote },
+        () => needsYouLinkIds.delete(linkId),
       );
     },
     addProjectRailItem(contribution: PluginProjectRailItemContribution) {
@@ -1142,6 +1164,7 @@ export function runPluginClientBundle(
     legacySidebarItems: collector.legacySidebarItems,
     workspaceRowBadgeItems: collector.workspaceRowBadgeItems,
     needsYouItems,
+    needsYouLinks,
     composerCards,
     projectRailItems: collector.projectRailItems,
     filePanels: collector.filePanels,

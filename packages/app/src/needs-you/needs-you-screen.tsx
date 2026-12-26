@@ -14,6 +14,7 @@ import { isWeb } from "@/constants/platform";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
+import { PluginNeedsYouLinks } from "@/plugins/needs-you-links";
 import { usePageGutter } from "@/styles/page-gutter";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
 import { chatLabel, type HeldQuestionsChat } from "./model";
@@ -70,6 +71,7 @@ function NeedsYouScreenContent(): ReactElement {
         contentContainerStyle={contentStyle}
         keyboardShouldPersistTaps="handled"
       >
+        <PluginNeedsYouLinks />
         {empty ? null : <Text style={styles.subtitle}>{t("needsYou.subtitle")}</Text>}
         <View style={empty ? styles.emptyNotice : null}>
           <ChatListNotice empty={empty} />

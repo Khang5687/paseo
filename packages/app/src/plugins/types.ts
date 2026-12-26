@@ -24,6 +24,7 @@ import type {
   PluginSidebarItemContribution as SDKPluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution as SDKPluginWorkspaceRowBadgeItemContribution,
   PluginNeedsYouItemContribution as SDKPluginNeedsYouItemContribution,
+  PluginNeedsYouLinkContribution as SDKPluginNeedsYouLinkContribution,
   PluginProjectRailItemContribution as SDKPluginProjectRailItemContribution,
   PluginScreenContribution as SDKPluginScreenContribution,
   PluginSettingsScreenContribution as SDKPluginSettingsScreenContribution,
@@ -57,6 +58,7 @@ type PluginSidebarItemContribution = SDKPluginSidebarItemContribution<PluginText
 type PluginWorkspaceRowBadgeItemContribution =
   SDKPluginWorkspaceRowBadgeItemContribution<PluginText>;
 type PluginNeedsYouItemContribution = SDKPluginNeedsYouItemContribution<PluginText>;
+type PluginNeedsYouLinkContribution = SDKPluginNeedsYouLinkContribution<PluginText>;
 export type PluginProjectRailItemContribution = SDKPluginProjectRailItemContribution<PluginText>;
 type PluginScreenContribution = SDKPluginScreenContribution<PluginText>;
 type PluginSettingsScreenContribution = SDKPluginSettingsScreenContribution<PluginText>;
@@ -115,6 +117,8 @@ export interface EvaluatedPlugin {
   workspaceRowBadgeItems: PluginWorkspaceRowBadgeItemContribution[];
   /** Optional so placeholder installations and fixtures without the field stay valid. */
   needsYouItems?: PluginNeedsYouItemContribution[];
+  /** Optional, as `needsYouItems`. */
+  needsYouLinks?: PluginNeedsYouLinkContribution[];
   projectRailItems: PluginProjectRailItemContribution[];
   filePanels: PluginFilePanelContribution[];
   composerItems: PluginComposerItemContribution[];
@@ -166,6 +170,7 @@ export type {
   PluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution,
   PluginNeedsYouItemContribution,
+  PluginNeedsYouLinkContribution,
   PluginScreenContribution,
   PluginSettingsScreenContribution,
   PluginThemeContribution,
