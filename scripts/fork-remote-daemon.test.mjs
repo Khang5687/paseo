@@ -553,6 +553,43 @@ test("two builds that never answer leave the older one running, on chats it can 
   }
 });
 
+test("npm leaves the fork running on a host with no npm Paseo, wherever `paseo` points", (t) => {
+  const program = "releases/new/packages/cli/bin/paseo";
+  const places = {
+    "the running build": (host) => path.join(host.root, "current/packages/cli/bin/paseo"),
+    "another build": (host) => path.join(host.root, program),
+    "a link to a link": (host) => {
+      const link = path.join(host.home, "paseo-link");
+      symlinkSync(path.join(host.root, program), link);
+      return link;
+    },
+    nowhere: () => null,
+  };
+  for (const [name, place] of Object.entries(places)) {
+    const host = setup(t);
+    pointAt(host, "current", "new");
+    slowToStop(host, { looks: 0, stopFails: false, unitStopFails: false });
+    const paseo = path.join(host.home, "bin/paseo");
+    rmSync(paseo);
+    // Without the machine's own Paseo.
+    host.options.env.PATH = `${path.join(host.home, "bin")}:/usr/bin:/bin`;
+    const target = place(host);
+    if (target) symlinkSync(target, paseo);
+    for (const action of ["npm", "now-npm"]) {
+      const result = host.run(action);
+      assert.equal(result.status, 1, name + result.stdout + result.stderr);
+      assert.match(result.stdout, /not switching: .*npm install -g @getpaseo\/cli/, name);
+    }
+    assert.equal(host.daemonPid(), "100", name);
+    assert.equal(host.current(), "new", name);
+    assert.equal(
+      existsSync(path.join(host.home, ".config/systemd/user/paseo.service.d/fork.conf")),
+      true,
+      name,
+    );
+  }
+});
+
 test("npm hands the chats back only to a Paseo that cannot read them", (t) => {
   for (const [npmVersion, handedBack] of [
     ["0.22.1", true],

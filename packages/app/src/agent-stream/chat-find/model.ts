@@ -70,6 +70,8 @@ export interface ChatFindOperations {
   anyAccent(): boolean;
   search(terms: ChatFindTerms, cursor?: number): Promise<AgentTimelineSearchPayload>;
   load(epoch: string, seq: number): Promise<unknown>;
+  /** The chat is about to go to a match, so nothing else may move it any more. */
+  leaveForMatch(): void;
   /** Reads the page `load` would, but the chat stays as it is until the answer is called. */
   readAhead(epoch: string, seq: number): Promise<ShowPage>;
   /** `occurrence` -1 is the last one in the message. */
@@ -569,6 +571,7 @@ export class ChatFindModel {
     const { signal } = this.step;
     clearTimeout(this.lookAheadTimer);
     this.operations.clear();
+    this.operations.leaveForMatch();
     this.started = true;
     this.stepping = true;
     this.current = { ...match, occurrence };
@@ -696,6 +699,7 @@ export class ChatFindModel {
       phase: "loading",
       failure: null,
     });
+    this.operations.leaveForMatch();
     const { signal } = this.searching;
     const { seq, role } = target;
     this.landOn({ seq, anchorSeq: seq, role, count: 1 }, signal).catch((error: unknown) =>

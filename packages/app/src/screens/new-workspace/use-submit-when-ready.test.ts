@@ -129,12 +129,6 @@ it("rule: Create pressed before the host answers starts that chat once, with his
         expect(sent).toEqual([{ words: "Fix the login", provider: settled.provider }]);
       },
     ),
-    {
-      // The new form is drawn before the old one goes, and the host is back a while later.
-      examples: [
-        [[LOADING, LOADING], 0, null, [{ at: 1, gapMs: 0, isOldOneLeft: true }], [0, 3_000]],
-      ],
-    },
   );
 });
 
@@ -145,6 +139,16 @@ it("sends at once when the model is known, and waits while the app still connect
   expect(pressCreate([connecting, READY], 0, "Hi").sent).toEqual([
     { words: "Hi", provider: "claude" },
   ]);
+});
+
+it("starts a waiting chat once when the host answers long after the form was gone for a moment", () => {
+  for (const isOldOneLeft of [false, true]) {
+    const { sent } = pressCreate([LOADING, LOADING, READY], 0, "Hi", {
+      redraws: [{ at: 1, gapMs: 500, isOldOneLeft }],
+      waitsMs: [0, 2_000],
+    });
+    expect(sent).toEqual([{ words: "Hi", provider: "claude" }]);
+  }
 });
 
 it("drops a chat that waits once the form is closed", () => {

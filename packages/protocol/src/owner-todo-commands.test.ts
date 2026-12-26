@@ -117,7 +117,7 @@ const anyRun = record({
   ),
   number: nat(999),
   exitCode: option(integer({ min: 0, max: 255 })),
-  lines: array(nastyText, { maxLength: 40 }).map((texts) =>
+  lines: array(nastyText, { maxLength: 40, size: "max" }).map((texts) =>
     todoRunTail(texts.join("\n").split("\n")),
   ),
   log: option(constant({ host: "Second Mac (2)", path: "/tmp/runs/a b.log" }), {

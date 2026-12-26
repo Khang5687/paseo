@@ -51,17 +51,20 @@ export function ChatFind({
   viewportRef,
   revealLoadedMessage,
   visibleMessageIds,
+  onLeaveForMatch,
   bottomInset,
   children,
 }: ChatFindProps) {
-  const bindings = useRef({ items, viewportRef, revealLoadedMessage, visibleMessageIds });
-  bindings.current = { items, viewportRef, revealLoadedMessage, visibleMessageIds };
+  const latest = { items, viewportRef, revealLoadedMessage, visibleMessageIds, onLeaveForMatch };
+  const bindings = useRef(latest);
+  bindings.current = latest;
   const active = useRetainedPanelActive();
   const model = useMemo(
     () =>
       new ChatFindModel({
         ...createHostFindOperations(serverId, agentId),
         ...createNativeFindViewport(() => bindings.current),
+        leaveForMatch: () => bindings.current.onLeaveForMatch(),
       }),
     [agentId, serverId],
   );

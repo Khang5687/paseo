@@ -140,7 +140,7 @@ const waitOf = (id: string | undefined) => selectMessageWait(useOutboxStore.getS
 
 beforeEach(() => {
   vi.useFakeTimers();
-  useOutboxStore.setState({ entries: {}, waiting: {} });
+  useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
   const sessions = useSessionStore.getState();
   sessions.clearSession(serverId);
   sessions.initializeSession(serverId, null);
@@ -166,7 +166,7 @@ it("rule: every message reaches the agent once and in order, or he took it back"
       array(step, { minLength: 3, maxLength: 25 }),
       integer({ min: 1, max: 300 }),
       async (steps, linkMs) => {
-        useOutboxStore.setState({ entries: {}, waiting: {} });
+        useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
         const host = new Host(linkMs);
         const sent: string[] = [];
         const takenBack = new Set<string>();
@@ -309,4 +309,40 @@ it("offers no Cancel once the message may have arrived", async () => {
   host.setConnected(true);
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words"]);
+});
+
+it("rule: a message its host leaves unanswered for 3 s says so, and the host has to show it lives", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 1, max: 4000 }),
+      integer({ min: 1, max: 9000 }),
+      async (linkMs, at) => {
+        useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
+        const host = new Host(linkMs);
+        runtime.asked = 0;
+        void send("words");
+        await vi.advanceTimersByTimeAsync(at);
+
+        const isAnswered = at >= 2 * linkMs;
+        const [entry] = Object.values(useOutboxStore.getState().entries);
+        expect(waitOf(entry?.id)).toBe(!isAnswered && at >= 3000 ? "sending" : null);
+        expect(runtime.asked).toBe(2 * linkMs >= 3000 && at >= 3000 ? 1 : 0);
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(host.taken).toEqual(["words"]);
+        expect(useOutboxStore.getState().unanswered).toEqual({});
+      },
+    ),
+  );
+});
+
+it("says when the message goes out once the silent host turns out to be away", async () => {
+  const host = new Host(100_000);
+  void send("words");
+  await vi.advanceTimersByTimeAsync(4000);
+  const [row] = rows();
+  expect(waitOf(row!.clientMessageId)).toBe("sending");
+
+  host.setConnected(false);
+  await vi.advanceTimersByTimeAsync(5000);
+  expect(waitOf(row!.clientMessageId)).toBe("may-have-arrived");
 });

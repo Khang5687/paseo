@@ -8,8 +8,8 @@ import { cancelOutboxMessage } from "./index";
 import { selectMessageWait, useOutboxStore } from "./store";
 
 /**
- * Under a message that waits for its host: when it goes out, and Cancel while that is possible.
- * Any other message has its own row there.
+ * Under a message the host does not have yet: that it is still sending, or when it goes out and
+ * Cancel while that is possible. Any other message has its own row there.
  */
 export function MessageWaitLine({
   serverId,
@@ -27,7 +27,17 @@ export function MessageWaitLine({
     selectMessageWait(state, isPending ? messageId : undefined),
   );
   if (!wait || !serverId || !messageId) return children;
+  if (wait === "sending") return <SendingLine />;
   return <WaitLine serverId={serverId} messageId={messageId} canCancel={wait === "cancellable"} />;
+}
+
+function SendingLine(): ReactElement {
+  const { t } = useTranslation();
+  return (
+    <View style={styles.row} testID="message-sending" role="status">
+      <Text style={styles.text}>{t("message.sending")}</Text>
+    </View>
+  );
 }
 
 function WaitLine({
