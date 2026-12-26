@@ -41,7 +41,8 @@ function pictureUri(path: string | null): string | null {
 }
 
 export default function contribute(server: PluginServerContext) {
-  const sends = new Sends(new SendStore(server.dataDir), new ChatDeliverer(chatBinary()), {
+  const store = new SendStore(server.dataDir);
+  const sends = new Sends(store, new ChatDeliverer(chatBinary()), {
     tokenTtlMs: TEN_MINUTES,
     grantTtlMs: ONE_DAY,
     keepMs: 7 * ONE_DAY,
@@ -82,7 +83,7 @@ export default function contribute(server: PluginServerContext) {
       if (card.state !== "waiting" || (card.agentId && card.plannedAt === null)) continue;
       server.notifications
         .send({
-          title: `Message to ${card.chatName ?? "a chat"} waits for you`,
+          title: `Message to ${card.chatName ?? card.chatId} waits for you`,
           body: `${platformName(card.platform)}. It goes out when you tap Send.`,
           key: card.id,
           ...(card.agentId ? { open: { type: "agent" as const, agentId: card.agentId } } : {}),
@@ -91,6 +92,15 @@ export default function contribute(server: PluginServerContext) {
     }
   });
   void notices.flush();
+  if (store.unreadable > 0) {
+    server.notifications
+      .send({
+        title: `${store.unreadable} asked message${store.unreadable === 1 ? "" : "s"} cannot be read`,
+        body: "Nothing of it goes out. Ask the agent to send it again.",
+        key: "chatbridge-unreadable",
+      })
+      .catch((err: unknown) => console.error("chatbridge approval: no notification", err));
+  }
 
   const port = Number(process.env.CHATBRIDGE_APPROVE_PORT ?? DEFAULT_PORT);
   const listening = startServer(sends, port).then(

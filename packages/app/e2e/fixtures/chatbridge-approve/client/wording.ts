@@ -11,7 +11,7 @@ export function appName(card: SendCard): string {
 }
 
 export function chatName(card: SendCard): string {
-  return card.chatName ?? "an unknown chat";
+  return card.chatName ?? card.chatId;
 }
 
 function plural(count: number, unit: string): string {

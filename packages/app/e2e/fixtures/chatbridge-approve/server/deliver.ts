@@ -11,6 +11,8 @@ export interface DeliverJob {
   platform: string;
   ref: string;
   chat_id: string;
+  /** The name on the card. chatbridge refuses when it knows this chat by another one. */
+  chat_name: string | null;
   text: string;
   images: string[];
   files: string[];
@@ -23,6 +25,8 @@ const deliverResult = z.object({
   error: z.string().nullable().default(null),
   /** The sender is certain that the part it stopped at did not go out. */
   not_sent: z.boolean().default(false),
+  /** Only when the name on the card was wrong: the right one, for the next look. */
+  chat_name: z.string().nullable().optional(),
 });
 export type DeliverResult = z.infer<typeof deliverResult>;
 

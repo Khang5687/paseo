@@ -70,7 +70,7 @@ export const decideInput = z.object({
 });
 export type DecideInput = z.infer<typeof decideInput>;
 
-export const refusal = z.enum(["gone", "changed", "confirm-old", "confirm-again", "empty", "not-owner"]);
+export const refusal = z.enum(["gone", "changed", "files", "confirm-old", "confirm-again", "empty", "not-owner"]);
 export type Refusal = z.infer<typeof refusal>;
 
 /** The only way to answer a card. Called by the card's buttons. */

@@ -9,8 +9,6 @@ export const platformName = (platform: string): string => PLATFORM[platform] ?? 
 
 /** What the asking agent hears when a send changes, or null when it already knows. */
 export function noticeFor(r: SendRecord): string | null {
-  // The command that used an allow-once tap prints the result itself.
-  if (r.ahead) return null;
   const what = `${r.kind === "allow" ? "The allowance" : "The message"} to ${r.chatName ?? r.chatId} on ${platformName(r.platform)} (id ${r.id})`;
   const edited =
     r.originalText === null
@@ -19,7 +17,8 @@ export function noticeFor(r: SendRecord): string | null {
   switch (r.state) {
     case "sent":
       // A queued send that went out as written is what the agent already expects.
-      return r.qid && !edited ? null : `${what} was sent.${edited}`;
+      // The command that used an allow-once tap prints this end itself.
+      return (r.qid || r.ahead) && !edited ? null : `${what} was sent.${edited}`;
     case "allowed":
       return `${what} is given: one send of exactly this within 24 hours. Run the same command without --allow-once when it is ready.`;
     case "declined":
@@ -30,6 +29,8 @@ export function noticeFor(r: SendRecord): string | null {
         : `${what} was NOT sent: ${r.error}. The card stays up with "Try again", so do not ask for it a second time.`;
     case "unknown":
       return `${what} may or may not have gone out${r.msgIds.length > 0 ? ` (${r.msgIds.length} of ${r.parts} messages did)` : ""}: ${r.error}. Check the chat before you do anything. The owner settles it on the card; do not ask for it a second time.`;
+    case "withdrawn":
+      return r.error && `${what} was NOT sent and its card is gone: ${r.error}. If it still has to go out, ask for it again.`;
     default:
       return null;
   }

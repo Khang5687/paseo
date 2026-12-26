@@ -13,6 +13,7 @@ import { ageText, appName, chatName, clockText, lineText, problemText } from "./
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
   gone: "Already answered",
   changed: "The message changed. Look at it again.",
+  files: "Its files changed on that machine, so nothing went out. The agent has been told.",
   empty: "There is nothing to send",
   "not-owner": "Only you can answer this, from the Paseo app",
 };
@@ -153,7 +154,9 @@ function Head({
 }) {
   const count = card.attachments.length;
   const files = count === 0 ? "" : ` · ${count} file${count === 1 ? "" : "s"}`;
-  const planned = card.plannedAt === null ? "" : ` · planned for ${clockText(card.plannedAt, now)}`;
+  // A queued one is asked at its planned time; both would not fit on a phone.
+  const when =
+    card.plannedAt === null ? `asked ${ageText(card.askedAt, now)}` : `planned for ${clockText(card.plannedAt, now)}`;
   return (
     <View style={styles.head}>
       <AppIcon card={card} size={32} styles={styles} />
@@ -162,7 +165,7 @@ function Head({
           {card.chatName ?? "Unknown chat"}
         </Text>
         <Text numberOfLines={1} style={styles.small}>
-          {`${appName(card)}${files} · asked ${ageText(card.askedAt, now)}${planned}`}
+          {`${appName(card)}${files} · ${when}`}
         </Text>
       </View>
       {onFold ? (

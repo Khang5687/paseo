@@ -78,6 +78,8 @@ export type SendRecord = z.infer<typeof sendRecord>;
  */
 export class SendStore {
   private readonly root: string;
+  /** Sends on disk that `load` could not read. Their files stay for a look by hand. */
+  unreadable = 0;
 
   constructor(dataDir: string) {
     this.root = join(dataDir, "sends");
@@ -144,6 +146,7 @@ export class SendStore {
         const record = sendRecord.parse(JSON.parse(readFileSync(file, "utf8")));
         if (record.id === id) records.push(record);
       } catch (err) {
+        this.unreadable += 1;
         console.error(`chatbridge approval: cannot read ${file}; left alone`, err);
       }
     }

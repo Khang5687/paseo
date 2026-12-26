@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { DONE_LINE_MS, OLD_AFTER_MS, type DecideInput, type Refusal, type SendCard } from "../shared/approval";
-import type { Deliverer, DeliverResult } from "./deliver";
+import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
 import { digestOf, hashFile, hashParts, type SendBinding } from "./digest";
 import { noticeFor } from "./notices";
 import type { SendRecord, SendStore } from "./store";
@@ -33,11 +33,17 @@ export interface SendsOptions {
 const MAX_WAITING = 100;
 const OPEN = new Set<SendRecord["state"]>(["waiting", "sending", "failed", "unknown"]);
 
-/** What a tap covers, as the card shows it. A file allowed ahead of time counts by its path. */
-function contentDigest(r: Pick<SendRecord, "kind" | "platform" | "chatId" | "profile" | "text" | "attachments">): string {
-  if (r.kind === "send") return digestOf(bindingOf(r));
-  const paths = r.attachments.flatMap((a) => [a.kind, a.from]);
-  return hashParts(["allow", r.platform, r.chatId, r.profile, r.text, ...paths]);
+type Content = Pick<SendRecord, "kind" | "platform" | "chatId" | "chatName" | "profile" | "text" | "attachments">;
+
+/** What is asked for. A file allowed ahead of time counts by its path. */
+function contentDigest(r: Content): string {
+  const what = r.kind === "send" ? [digestOf(bindingOf(r))] : r.attachments.flatMap((a) => [a.kind, a.from]);
+  return hashParts([r.kind, r.platform, r.chatId, r.chatName ?? "", r.profile, r.text, ...what]);
+}
+
+/** What was on the screen. The attempt counts too: "Send again" for the first try is no yes to a third one. */
+function screenDigest(r: SendRecord): string {
+  return hashParts([contentDigest(r), String(r.attempt?.n ?? 0)]);
 }
 
 function bindingOf(r: Pick<SendRecord, "platform" | "chatId" | "text" | "attachments">): SendBinding {
@@ -80,6 +86,10 @@ export class Sends {
   request(req: SendRequest): Promise<SendRecord> {
     return this.oneAtATime(async () => {
       this.sweep();
+      // One queue entry is one card for good. The queue asks again when it did not hear the answer, and by then
+      // the owner may have sent it.
+      const queued = req.qid && [...this.records.values()].find((r) => r.qid === req.qid && r.profile === req.profile);
+      if (queued) return queued;
       const grant = req.kind === "send" ? this.takeGrant(req) : null;
       if (!grant && this.waitingCount() >= MAX_WAITING) throw new Error(`${MAX_WAITING} sends already wait for a tap`);
       const id = randomUUID();
@@ -133,8 +143,8 @@ export class Sends {
           this.store.remove(id);
           return same;
         }
+        this.store.save(record); // the agent hears "waits" only when it does, also after a restart
         this.records.set(id, record);
-        this.saveOrLog(record);
         if (grant) {
           record.ahead = true;
           this.start(record);
@@ -160,10 +170,12 @@ export class Sends {
       if (input.action === "close") return this.putAway(record);
       if (record.state !== "waiting" && record.state !== "failed" && record.state !== "unknown") return "gone";
       if (input.action === "decline") {
+        // From a screen that was behind: some of it may be in the chat, so "not sent" would be a lie.
+        if (record.state === "unknown" || record.msgIds.length > 0) return "gone";
         this.end(record, "declined");
         return null;
       }
-      if (input.seen !== contentDigest(record)) return "changed";
+      if (input.seen !== screenDigest(record)) return "changed";
       if (input.action === "sent-already") {
         if (record.state !== "unknown") return "gone";
         this.end(record, "sent");
@@ -180,8 +192,9 @@ export class Sends {
       const text = input.text ?? record.text;
       if (text.trim() === "" && record.attachments.length === 0) return "empty";
       if (!this.filesUntouched(record)) {
-        this.setState(record, "failed", "the files on this machine changed since the card came up; ask the agent to send again");
-        return "changed";
+        this.setState(record, "withdrawn", "the files on this machine changed after the card came up", true);
+        this.store.dropFiles(record.id);
+        return "files";
       }
       if (text !== record.text) {
         record.originalText ??= record.text;
@@ -295,17 +308,26 @@ export class Sends {
     });
     const paths = (kind: "image" | "file") =>
       record.attachments.flatMap((a) => (a.kind === kind && a.path ? [a.path] : []));
-    const run = this.deliverer.run(this.store.dir(record.id), n, {
+    const job: DeliverJob = {
       token,
       profile: record.profile,
       platform: record.platform,
       ref: record.ref,
       chat_id: record.chatId,
+      chat_name: record.chatName,
       text: record.text,
       images: paths("image"),
       files: paths("file"),
       qid: record.qid,
-    });
+    };
+    let run: ReturnType<Deliverer["run"]>;
+    try {
+      run = this.deliverer.run(this.store.dir(record.id), n, job);
+    } catch (err) {
+      this.tokens.delete(token);
+      this.settle(record, n, { ok: false, msg_ids: [], error: `the sender did not start (${String(err)})`, not_sent: true });
+      return;
+    }
     record.attempt.pid = run.pid;
     this.saveOrLog(record);
     void run.done.then((result) => {
@@ -322,6 +344,7 @@ export class Sends {
       this.end(record, "sent");
       return;
     }
+    if (result?.chat_name !== undefined) record.chatName = result.chat_name;
     const spent = record.attempt.consumedAt !== null;
     record.msgIds = spent ? (result?.msg_ids ?? []) : [];
     if (!spent || result?.not_sent) {
@@ -467,7 +490,7 @@ function toCard(r: SendRecord): SendCard {
     plannedAt: r.plannedAt,
     text: r.text,
     attachments: r.attachments.map(({ kind, name, size, path }) => ({ kind, name, size, path })),
-    digest: contentDigest(r),
+    digest: screenDigest(r),
     askedAt: r.askedAt,
     state: r.state as SendCard["state"], // isOnScreen lets only card states through
     stateAt: r.stateAt,
