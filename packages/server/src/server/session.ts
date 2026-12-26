@@ -1596,7 +1596,7 @@ export class Session {
     });
     this.usageStoreSession = this.createUsageStoreSession(usageStore, usageTaps);
     this.readyAtPushSession = new ReadyAtPushSession({
-      emit: (msg, source) => this.emit(msg, source),
+      emit: (msg, source) => this.emitForSource(msg, source),
       paseoHome,
       logger: this.sessionLogger,
     });
