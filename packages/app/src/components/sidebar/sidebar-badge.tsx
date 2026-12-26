@@ -1,5 +1,5 @@
 import type { PluginBadge } from "@getpaseo/plugin/client";
-import { Text, View } from "react-native";
+import { Text, View, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { bySizing } from "@/components/ui/control-geometry";
 import { knockoutRing } from "@/styles/surface-backdrop";
@@ -36,7 +36,7 @@ export function SidebarBadge({
   if (!badge) return null;
   const count = badge.count !== undefined && badge.count > 0 ? badge.count : null;
   const corner = placement !== "inline";
-  let shapeStyle = count === null ? styles.dot : styles.pill;
+  let shapeStyle: ViewStyle = count === null ? styles.dot : styles.pill;
   if (corner) shapeStyle = count === null ? styles.cornerDot(sidebar) : styles.cornerPill(sidebar);
   let glyphStyle = null;
   if (placement === "glyph") glyphStyle = count === null ? styles.glyphDot : styles.glyphPill;
