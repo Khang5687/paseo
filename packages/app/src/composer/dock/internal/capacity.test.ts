@@ -3,6 +3,7 @@ import {
   resolveCenteredClearance,
   resolveComposerBottomPlacement,
   resolveInlineComposerCapacity,
+  resolveComposerSlotCapacity,
   resolvePinnedCardCapacity,
   resolveComposerCapacity,
   updateComposerCapacity,
@@ -98,6 +99,32 @@ describe("composer viewport", () => {
     expect(closed.available).toBe(before.available);
     expect(closed.capacity).toBeLessThan(closed.available);
     expect(resolvePinnedCardCapacity(undefined)).toBeUndefined();
+    expect(resolveComposerSlotCapacity(closed, true)).toBe(closed.available);
+    // Without a card the message box keeps the size it had with the keyboard open.
+    expect(resolveComposerSlotCapacity(closed, false)).toBe(open.capacity);
+  });
+
+  it("fits a card and a message box of any height into the slot", () => {
+    const viewport = {
+      height: 700,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+    };
+    const header = 104;
+    const open = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 300 });
+    const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
+    for (const sizing of [open, closed]) {
+      const slot = resolveComposerSlotCapacity(sizing, true)!;
+      for (let below = 60; below < slot; below += 1) {
+        const card = resolvePinnedCardCapacity(sizing.available, header + below)!;
+        // Always something, or the slot would take the card for gone.
+        expect(card).toBeGreaterThanOrEqual(1);
+        expect(card + below).toBeLessThanOrEqual(slot);
+        if (card > 1) expect(card + below).toBeLessThanOrEqual(slot - header);
+      }
+    }
   });
 
   it("remeasures the viewport without forgetting the keyboard reservation", () => {
