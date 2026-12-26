@@ -196,10 +196,19 @@ function createFork(t) {
       "--draft",
       ...args,
     );
-  return { handoff, git, commit, branch, ready };
+  return { root, handoff, git, commit, branch, ready };
 }
 
 const PASSED_ON = /has no PR yet/;
+
+/** Runs the printed git commands, as the agent would. Nothing was pushed, so no push. */
+function takeWayOut(git, output) {
+  const commands = [...output.matchAll(/^ {4}git (.*?)(?: {2,}\(.*)?$/gm)].map((match) => match[1]);
+  assert.ok(commands.length > 0, output);
+  for (const command of commands) {
+    if (!command.startsWith("push")) git(...command.split(" "));
+  }
+}
 
 test("a branch with upstream commits main lacks is refused, unpushed, with a way out that works", (t) => {
   const { git, branch, ready } = createFork(t);
@@ -210,17 +219,36 @@ test("a branch with upstream commits main lacks is refused, unpushed, with a way
   assert.equal(git("ls-remote", "--heads", "origin", "fix/too-new"), "");
   assert.equal(git("log", "-1", "--format=%s"), "fix-too-new");
 
-  const rebase = /git (rebase --onto \S+ \S+)/.exec(output)[1];
-  git(...rebase.split(" "));
+  takeWayOut(git, output);
   assert.equal(git("log", "--format=%s", "synced..HEAD"), "fix-too-new");
   assert.match(ready("--dry-run").output, PASSED_ON);
+  assert.equal(git("log", "--format=%s", "upstream..fix/too-new-old"), "fix-too-new");
 });
 
-test("upstream merged into a branch by hand is refused too", (t) => {
-  const { git, branch, ready } = createFork(t);
+test("upstream merged into a branch by hand is refused, and work in the merge is named", (t) => {
+  const { root, git, branch, ready } = createFork(t);
   branch("fix/merged", "synced");
-  git("merge", "-q", "--no-edit", "upstream/main");
-  assert.match(ready().output, /holds 2 upstream commit\(s\)/);
+  git("merge", "-q", "--no-commit", "--no-ff", "upstream/main");
+  writeFileSync(path.join(root, "fix-merged"), "changed in the merge");
+  git("commit", "-qam", "merge upstream");
+  const merge = git("rev-parse", "--short", "HEAD");
+  const { output } = ready();
+  assert.match(output, /holds 2 upstream commit\(s\)/);
+  assert.ok(output.includes(`Merge commits do not come along: ${merge}.`), output);
+  assert.match(git("show", "--remerge-diff", merge), /\+changed in the merge/);
+});
+
+test("the way out of a branch that merged main holds its own commits only", (t) => {
+  const { git, commit, branch, ready } = createFork(t);
+  git("switch", "-q", "main");
+  commit("fork-change-2");
+  git("push", "-q", "origin", "main");
+  branch("fix/new", "upstream");
+  git("merge", "-q", "--no-edit", "origin/main");
+  commit("mine-2");
+  takeWayOut(git, ready().output);
+  assert.equal(git("log", "--format=%s", "synced..HEAD"), "mine-2\nfix-new");
+  assert.match(ready("--dry-run").output, PASSED_ON);
 });
 
 test("a branch from the synced base, from fork main, or with main merged in goes on", (t) => {
@@ -255,5 +283,17 @@ test("a stacked branch does not answer for the branch below it, only for its own
   );
   assert.match(ready().output, PASSED_ON);
   git("merge", "-q", "--no-edit", "upstream/main");
-  assert.match(ready().output, /holds 1 upstream commit\(s\)/);
+  const { output } = ready();
+  assert.match(output, /holds 1 upstream commit\(s\)/);
+  takeWayOut(git, output);
+  assert.equal(git("log", "--format=%s", "fix/below..HEAD"), "fix-above");
+  assert.match(ready().output, PASSED_ON);
+});
+
+test("a branch below that was never pushed is named", (t) => {
+  const { handoff, branch, ready } = createFork(t);
+  branch("fix/below", "synced");
+  branch("fix/above", "fix/below");
+  writeFileSync(handoff, "## Open\n\n### #7 fix/below\n\n- status: wip\n\n## Merged\n");
+  assert.match(ready("--stacked", "#7").output, /stacked on #7[\s\S]*Push fix\/below first/);
 });

@@ -57,19 +57,46 @@ const SYNC_BRANCH = "fork-sync";
  * Says how many upstream commits HEAD holds that fork main lacks, and the way out; null when there
  * are none. Merging such a branch would sync main with upstream by accident. What the branches in
  * `stackedOn` hold is theirs to answer for. `git(...args)` returns what git printed.
+ *
+ * The way out makes the branch again from its own commits, and keeps the old one under another name.
+ * A rebase would copy what came in with a merge of main or of the branch below, and drop work done
+ * inside a merge commit without a word.
  */
 export function strayUpstream({ git, branch, stackedOn }) {
   if (branch === SYNC_BRANCH) return null;
-  const shared = git("merge-base", "--all", "HEAD", "upstream/main").split("\n");
+  const lines = (...args) =>
+    git(...args)
+      .split("\n")
+      .filter(Boolean);
+  const shared = lines("merge-base", "--all", "HEAD", "upstream/main");
   const count = Number(git("rev-list", "--count", ...shared, "--not", "origin/main", ...stackedOn));
   if (count === 0) return null;
-  const base = git("merge-base", "origin/main", "upstream/main").slice(0, 10);
-  return `${branch} holds ${count} upstream commit(s) that fork main does not have yet. Merging it would bring them all in. Nothing was pushed or changed.
-- Nobody else builds on this branch: move your own commits to the newest upstream commit main has, then rerun this.
-    git rebase --onto ${base} ${shared[0].slice(0, 10)}
-    git push --force-with-lease      (only when it was pushed before)
-    node ~/git/paseo/scripts/fork-prepare.mjs --update      (the packages of the older base)
-- Another branch is stacked on it: do not rewrite it. Rerun this after the next sync has brought main up to upstream, or put your commits on a new branch from ${base} with \`git cherry-pick\`.`;
+  const own = ["HEAD", "--not", "origin/main", "upstream/main", ...stackedOn];
+  const commits = lines(
+    "rev-list",
+    "--reverse",
+    "--topo-order",
+    "--no-merges",
+    "--abbrev-commit",
+    ...own,
+  );
+  const merges = lines("rev-list", "--reverse", "--merges", "--abbrev-commit", ...own);
+  const start = stackedOn[0] ?? git("merge-base", "origin/main", "upstream/main").slice(0, 10);
+  return [
+    `${branch} holds ${count} upstream commit(s) that fork main does not have yet. Merging it would bring them all in. Nothing was pushed or changed.`,
+    `- Nobody else builds on this branch: make it again from ${stackedOn[0] ? "the branch it is stacked on" : "the newest upstream commit main has"}, with your own commits, then rerun this. The old one stays as ${branch}-old.`,
+    `    git branch -m ${branch}-old`,
+    `    git switch --no-track -c ${branch} ${start}`,
+    ...(commits.length > 0 ? [`    git cherry-pick ${commits.join(" ")}`] : []),
+    `    git push --force-with-lease origin ${branch}      (only when it was pushed before)`,
+    "    node ~/git/paseo/scripts/fork-prepare.mjs --update      (the packages of the older base)",
+    ...(merges.length > 0
+      ? [
+          `  Merge commits do not come along: ${merges.join(" ")}. Look at each with \`git show --remerge-diff <commit>\` and make by hand what was changed in it.`,
+        ]
+      : []),
+    "- Another branch is stacked on it: do not rewrite it. Rerun this after the next sync has brought main up to upstream.",
+  ].join("\n");
 }
 
 const isTest = (file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file);

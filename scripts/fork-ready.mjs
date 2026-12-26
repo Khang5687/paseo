@@ -123,7 +123,7 @@ function main() {
   const files = git("diff", "--name-only", "origin/main...HEAD").split("\n").filter(Boolean);
   if (files.length === 0) stop(`${branch} has no commits of its own yet. Commit first.`);
 
-  const stray = strayUpstream({ git, branch, stackedOn: stackedRefs(git, branch) });
+  const stray = strayUpstream({ git, branch, stackedOn: stackedRefs(root, branch) });
   if (stray) stop(stray);
 
   if (!dryRun) git("push", "--quiet", "--set-upstream", "origin", "HEAD");
@@ -199,7 +199,7 @@ function main() {
 }
 
 /** The branches this one is stacked on, by --stacked or else its handoff entry. */
-function stackedRefs(git, branch) {
+function stackedRefs(root, branch) {
   const entries = openEntries(readFileSync(HANDOFF, "utf8"));
   const prs =
     args.stacked === undefined
@@ -208,9 +208,14 @@ function stackedRefs(git, branch) {
   return entries
     .filter(({ pr }) => prs.includes(pr))
     .map((entry) => {
-      const ref = `refs/remotes/origin/${entry.branch}`;
-      git("fetch", "--quiet", "origin", `+refs/heads/${entry.branch}:${ref}`);
-      return ref;
+      const refspec = `+refs/heads/${entry.branch}:refs/remotes/origin/${entry.branch}`;
+      const fetched = run("git", ["fetch", "--quiet", "origin", refspec], { cwd: root });
+      if (!fetched.ok) {
+        stop(
+          `${branch} is stacked on #${entry.pr}, and git could not fetch that branch: ${fetched.err}\nPush ${entry.branch} first.`,
+        );
+      }
+      return `origin/${entry.branch}`;
     });
 }
 
