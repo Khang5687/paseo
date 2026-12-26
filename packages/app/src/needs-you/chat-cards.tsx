@@ -10,7 +10,6 @@ import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
 import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
@@ -60,7 +59,6 @@ export function NeedsYouChatSection({
   inColumn?: boolean;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(chat.serverId);
   const handleOpen = useCallback(() => {
     navigateToWorkspace(openChatInput(chat));
   }, [chat]);
@@ -116,7 +114,11 @@ export function NeedsYouChatSection({
         )),
       )}
       {chat.permissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          serverId={chat.serverId}
+        />
       ))}
       {chat.waitingCommandNames ? (
         <Text style={styles.sectionMeta} testID={`needs-you-commands-${chat.workspaceId}`}>

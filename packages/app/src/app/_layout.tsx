@@ -107,6 +107,7 @@ import { HorizontalScrollProvider } from "@/contexts/horizontal-scroll-context";
 import { SessionProvider } from "@/contexts/session-context";
 import { SidebarCalloutProvider } from "@/contexts/sidebar-callout-context";
 import { ToastProvider } from "@/contexts/toast-context";
+import { PermissionAnswerToasts } from "@/agent-stream/permission-answers";
 import { WorkspaceTabCloseErrorToasts } from "@/workspace-tabs/close";
 import { VoiceProvider } from "@/contexts/voice-context";
 import { VoiceStartedChatsCleanup } from "@/voice/voice-started-chats-cleanup";
@@ -1021,6 +1022,7 @@ function RootOverlayProviders({ children }: { children: ReactNode }) {
           {children}
           <WindowLayoutActionsHost />
           <WorkspaceTabCloseErrorToasts />
+          <PermissionAnswerToasts />
         </BottomSheetModalProvider>
       </PortalProvider>
     </ToastProvider>

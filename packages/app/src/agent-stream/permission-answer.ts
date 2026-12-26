@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import type {
   AgentPermissionAction,
   AgentPermissionDraft,
   AgentPermissionResponse,
 } from "@getpaseo/protocol/agent-types";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import type { PendingPermission } from "@/types/shared";
 import { recordTap } from "@/usage-store/taps";
+import {
+  answerPermission,
+  type GivenAnswer,
+  cancelPermissionAnswer,
+  usePermissionAnswerState,
+} from "./permission-answers";
 import { permissionRequestTitle } from "./permission-title";
 
 export function permissionActionTestId(action: AgentPermissionAction): string {
@@ -18,8 +23,9 @@ export function permissionActionTestId(action: AgentPermissionAction): string {
 }
 
 /** What a pending permission asks, in the words its card shows, and how he answers it. */
-export function usePermissionAnswer(permission: PendingPermission, client: DaemonClient | null) {
+export function usePermissionAnswer(serverId: string, permission: PendingPermission) {
   const { t } = useTranslation();
+  const client = useHostRuntimeClient(serverId);
   const { request } = permission;
   const isPlanRequest = request.kind === "plan";
   const title = isPlanRequest
@@ -77,65 +83,29 @@ export function usePermissionAnswer(permission: PendingPermission, client: Daemo
     return undefined;
   }, [request]);
 
-  const permissionMutation = useMutation({
-    mutationFn: async (input: {
-      agentId: string;
-      requestId: string;
-      response: AgentPermissionResponse;
-    }) => {
-      if (!client) {
-        throw new Error(t("common.errors.daemonClientUnavailable"));
-      }
-      return client.respondToPermissionAndWait(
-        input.agentId,
-        input.requestId,
-        input.response,
-        15000,
-      );
-    },
-  });
-  const {
-    reset: resetPermissionMutation,
-    mutateAsync: respondToPermission,
-    isPending: isResponding,
-  } = permissionMutation;
-
-  const [respondingActionId, setRespondingActionId] = useState<string | null>(null);
-
-  useEffect(() => {
-    resetPermissionMutation();
-    setRespondingActionId(null);
-  }, [permission.request.id, resetPermissionMutation]);
-  const respond = useCallback(
-    (response: AgentPermissionResponse) => {
-      recordTap("permission_answer");
-      respondToPermission({
-        agentId: permission.agentId,
-        requestId: permission.request.id,
-        response,
-      }).catch((error) => {
-        console.error("[permission] Failed to respond to permission:", error);
-      });
-    },
-    [permission.agentId, permission.request.id, respondToPermission],
+  const target = useMemo(
+    () => ({ serverId, agentId: permission.agentId, request }),
+    [permission.agentId, request, serverId],
   );
+  const answer = usePermissionAnswerState(target);
+  const send = useCallback(
+    (response: AgentPermissionResponse, given: GivenAnswer) => {
+      recordTap("permission_answer");
+      void answerPermission(target, response, given);
+    },
+    [target],
+  );
+  const cancel = useCallback(() => cancelPermissionAnswer(target), [target]);
   const takeAction = useCallback(
     (action: AgentPermissionAction) => {
-      setRespondingActionId(action.id);
+      const given = { kind: "action" as const, actionId: action.id };
       if (action.behavior === "allow") {
-        respond({
-          behavior: "allow",
-          selectedActionId: action.id,
-        });
+        send({ behavior: "allow", selectedActionId: action.id }, given);
         return;
       }
-      respond({
-        behavior: "deny",
-        selectedActionId: action.id,
-        message: "Denied by user",
-      });
+      send({ behavior: "deny", selectedActionId: action.id, message: "Denied by user" }, given);
     },
-    [respond],
+    [send],
   );
   // COMPAT(questionBoxDrafts): older hosts cannot keep a box's picks; they stay on this device.
   const saveDraft = useCallback(
@@ -154,10 +124,6 @@ export function usePermissionAnswer(permission: PendingPermission, client: Daemo
     [client, permission.agentId, permission.request.id],
   );
 
-  const failed =
-    permissionMutation.isError &&
-    permissionMutation.variables?.agentId === permission.agentId &&
-    permissionMutation.variables?.requestId === permission.request.id;
   return {
     isPlanRequest,
     title,
@@ -165,11 +131,14 @@ export function usePermissionAnswer(permission: PendingPermission, client: Daemo
     detail,
     planMarkdown,
     actions,
-    respondingActionId,
-    isResponding,
-    /** The last answer did not reach the host. */
-    failed,
-    respond,
+    /** The answer he gave, until the host took it. */
+    answer,
+    /** The button of that answer. */
+    pickedActionId: answer?.given.kind === "action" ? answer.given.actionId : null,
+    /** An answer is on its way or waits for the host, so the buttons take no other one. */
+    isLocked: answer !== null && answer.status !== "failed",
+    cancel,
+    respond: send,
     takeAction,
     saveDraft,
   };

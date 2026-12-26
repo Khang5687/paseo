@@ -130,6 +130,7 @@ export const vi: TranslationResources = {
       noOptionsMatchSearch: "Không có lựa chọn nào khớp.",
     },
     states: {
+      goesOutWhenBack: "Sẽ gửi khi {{host}} kết nối lại.",
       loading: "Đang tải...",
       starting: "Đang khởi động...",
       copied: "Đã sao chép",
@@ -487,6 +488,10 @@ export const vi: TranslationResources = {
       implement: "Triển khai",
       question: "Bạn muốn tiếp tục thế nào?",
       proposedPlan: "Kế hoạch đề xuất",
+      closedBeforeSent:
+        "Câu trả lời của bạn chưa được gửi: câu hỏi đã đóng trước khi {{host}} kết nối lại.",
+      closedUnsure:
+        "Câu hỏi đã đóng và câu trả lời của bạn có thể chưa tới {{host}}. Hãy xem lại cuộc trò chuyện.",
     },
     failure: {
       stopped: "Agent đã dừng: {{reason}}",

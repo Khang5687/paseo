@@ -4,11 +4,13 @@ import {
   boolean,
   constantFrom,
   integer,
+  nat,
   uniqueArray,
 } from "fast-check";
+import { act } from "react";
 import { afterEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
-import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
+import { find, mountInApp, press, unmountFromApp } from "@/test/mount-in-app";
 import type { PendingPermission } from "@/types/shared";
 import { PermissionRequestCard } from "./view";
 
@@ -56,7 +58,7 @@ function buttonOf(label: string): HTMLElement {
 
 async function openBox(choices: readonly string[], command: string | null): Promise<void> {
   await mountInApp(
-    <PermissionRequestCard permission={permissionWith(choices, command)} client={null} />,
+    <PermissionRequestCard permission={permissionWith(choices, command)} serverId="host" />,
   );
   await expect.poll(() => find("permission-request-question")).not.toBeNull();
 }
@@ -107,3 +109,100 @@ it("keeps the check mark on a plain Allow beside Deny", async () => {
     0,
   );
 });
+
+const isDisabled = (button: HTMLElement) =>
+  button.getAttribute("aria-disabled") === "true" || button.hasAttribute("disabled");
+
+it("rule: an answer that waits for its host keeps every choice readable and says it waits, and Cancel gives the choices back", async () => {
+  await assertProperty(
+    asyncProperty(
+      uniqueArray(constantFrom(...CHOICES), { minLength: 1, maxLength: 4 }),
+      nat({ max: 4 }),
+      integer({ min: 340, max: 1100 }),
+      async (choices, pick, width) => {
+        await page.viewport(width, 844);
+        await openBox(choices, null);
+        const labels = [...choices, "Cancel"];
+        const picked = labels[pick % labels.length];
+
+        await act(async () => buttonOf(picked).click());
+
+        await expect.poll(() => find("permission-answer-waiting")).not.toBeNull();
+        for (const label of labels) expect(isDisabled(buttonOf(label))).toBe(true);
+        const box = find("permission-answer-waiting")!.getBoundingClientRect();
+        expect(box.left).toBeGreaterThanOrEqual(0);
+        expect(box.right).toBeLessThanOrEqual(width);
+
+        await press("permission-answer-cancel");
+
+        await expect.poll(() => find("permission-answer-waiting")).toBeNull();
+        for (const label of labels) expect(isDisabled(buttonOf(label))).toBe(false);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+function questionBox(isOneTap: boolean): PendingPermission {
+  const option = (label: string) => ({
+    label,
+    ...(isOneTap ? {} : { description: `What ${label} does` }),
+  });
+  return {
+    key: "box",
+    agentId: "agent",
+    request: {
+      id: `box-${isOneTap}`,
+      provider: "mock",
+      name: "AskUserQuestion",
+      kind: "question",
+      title: "Question",
+      input: {
+        questions: [
+          {
+            question: "Which color?",
+            header: "Color",
+            options: [option("Red"), option("Green"), option("Blue")],
+            multiSelect: false,
+            ...(isOneTap ? { allowOther: false } : {}),
+          },
+        ],
+      },
+    },
+  };
+}
+
+const COLORS = ["Red", "Green", "Blue"];
+const colorOf = (label: string) => document.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
+
+/** The choices that look picked: a filled mark in a form, another color for a button. */
+function pickedLabels(isOneTap: boolean): string[] {
+  if (!isOneTap) return COLORS.filter((label) => colorOf(label).ariaChecked === "true");
+  const fills = COLORS.map((label) => getComputedStyle(colorOf(label)).backgroundColor);
+  return COLORS.filter((_, index) => fills.filter((fill) => fill === fills[index]).length === 1);
+}
+
+it.each([
+  { box: "one tap", isOneTap: true },
+  { box: "a form", isOneTap: false },
+])(
+  "shows what he picked while it waits, also after he left the chat: $box",
+  async ({ isOneTap }) => {
+    await page.viewport(390, 844);
+    const card = () => <PermissionRequestCard permission={questionBox(isOneTap)} serverId="host" />;
+    await mountInApp(card());
+    await expect.poll(() => document.querySelector('[aria-label="Green"]')).not.toBeNull();
+    await act(async () => document.querySelector<HTMLElement>('[aria-label="Green"]')!.click());
+    if (!isOneTap) await press("question-form-primary-action");
+    await expect.poll(() => find("permission-answer-waiting")).not.toBeNull();
+    expect(pickedLabels(isOneTap)).toEqual(["Green"]);
+
+    await unmountFromApp();
+    await mountInApp(card());
+    await expect.poll(() => find("permission-answer-waiting")).not.toBeNull();
+    expect(pickedLabels(isOneTap)).toEqual(["Green"]);
+
+    await press("permission-answer-cancel");
+    await expect.poll(() => find("permission-answer-waiting")).toBeNull();
+  },
+);

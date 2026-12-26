@@ -131,6 +131,7 @@ export const ar: TranslationResources = {
       noOptionsMatchSearch: "لا توجد خيارات تطابق بحثك.",
     },
     states: {
+      goesOutWhenBack: "سيُرسل عند عودة اتصال {{host}}.",
       loading: "تحميل...",
       starting: "جارٍ البدء...",
       copied: "منقول",
@@ -506,6 +507,8 @@ export const ar: TranslationResources = {
       implement: "ينفذ",
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
+      closedBeforeSent: "لم يُرسل ردك: أُغلق السؤال قبل عودة اتصال {{host}}.",
+      closedUnsure: "أُغلق السؤال، وربما لم يصل ردك إلى {{host}}. راجع المحادثة.",
     },
     failure: {
       stopped: "توقف الوكيل: {{reason}}",

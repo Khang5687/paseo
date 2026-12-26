@@ -132,6 +132,7 @@ export const es: TranslationResources = {
       noOptionsMatchSearch: "Ninguna opción coincide con su búsqueda.",
     },
     states: {
+      goesOutWhenBack: "Se enviará cuando {{host}} vuelva a estar conectado.",
       loading: "Cargando...",
       starting: "A partir de...",
       copied: "Copiado",
@@ -492,6 +493,10 @@ export const es: TranslationResources = {
       implement: "Implementar",
       question: "¿Cómo le gustaría proceder?",
       proposedPlan: "Plan propuesto",
+      closedBeforeSent:
+        "Tu respuesta no se envió: la pregunta se cerró antes de que {{host}} volviera a estar conectado.",
+      closedUnsure:
+        "La pregunta se cerró y puede que tu respuesta no haya llegado a {{host}}. Revisa el chat.",
     },
     failure: {
       stopped: "El agente se detuvo: {{reason}}",

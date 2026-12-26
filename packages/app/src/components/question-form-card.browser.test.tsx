@@ -87,8 +87,10 @@ function mountCard(
         <QuestionFormCard
           permission={permission}
           onRespond={onRespond}
-          isResponding={false}
-          responseError={null}
+          isLocked={false}
+          isSending={false}
+          given={null}
+          notice={null}
           onDraftChange={onDraftChange}
         />,
       ),
@@ -284,10 +286,10 @@ describe("QuestionFormCard one-tap answers", () => {
 
     act(() => card.view.getByRole("button", { name: "Dismiss" }).click());
 
-    expect(card.onRespond).toHaveBeenCalledWith({
-      behavior: "deny",
-      message: "Dismissed by user",
-    });
+    expect(card.onRespond).toHaveBeenCalledWith(
+      { behavior: "deny", message: "Dismissed by user" },
+      expect.objectContaining({ action: "dismiss" }),
+    );
   });
 });
 

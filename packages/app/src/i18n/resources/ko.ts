@@ -131,6 +131,7 @@ export const ko: TranslationResources = {
       noOptionsMatchSearch: "검색과 일치하는 옵션이 없습니다.",
     },
     states: {
+      goesOutWhenBack: "{{host}}이(가) 다시 연결되면 전송됩니다.",
       loading: "불러오는 중...",
       starting: "시작 중...",
       copied: "복사됨",
@@ -488,6 +489,10 @@ export const ko: TranslationResources = {
       implement: "구현",
       question: "어떻게 진행할까요?",
       proposedPlan: "제안된 계획",
+      closedBeforeSent:
+        "답변이 전송되지 않았습니다. {{host}}이(가) 다시 연결되기 전에 질문이 닫혔습니다.",
+      closedUnsure:
+        "질문이 닫혔고 답변이 {{host}}에 도착하지 않았을 수 있습니다. 채팅을 확인하세요.",
     },
     failure: {
       stopped: "에이전트가 중단되었습니다: {{reason}}",

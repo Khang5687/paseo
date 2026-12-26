@@ -132,6 +132,7 @@ export const fr: TranslationResources = {
       noOptionsMatchSearch: "Aucune option ne correspond à votre recherche.",
     },
     states: {
+      goesOutWhenBack: "Sera envoyé quand {{host}} sera de nouveau connecté.",
       loading: "Chargement…",
       starting: "Démarrage…",
       copied: "Copié",
@@ -492,6 +493,10 @@ export const fr: TranslationResources = {
       implement: "Implémenter",
       question: "Comment souhaitez-vous procéder ?",
       proposedPlan: "Plan proposé",
+      closedBeforeSent:
+        "Votre réponse n’a pas été envoyée : la question s’est fermée avant le retour de {{host}}.",
+      closedUnsure:
+        "La question s’est fermée et votre réponse n’est peut-être pas arrivée à {{host}}. Vérifiez la discussion.",
     },
     failure: {
       stopped: "L'agent s'est arrêté : {{reason}}",

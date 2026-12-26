@@ -14,7 +14,7 @@ import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import { questionHeading } from "@/questions/question-card";
 import { sendQuestionAnswers } from "@/questions/send-answers";
-import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { recordTap } from "@/usage-store/taps";
@@ -143,7 +143,6 @@ function PeekBody({
   testID: string;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(chat.serverId);
   const permission = chat.permissions[0];
   if (target) {
     return (
@@ -156,7 +155,7 @@ function PeekBody({
       />
     );
   }
-  if (permission) return <PermissionRequestCard permission={permission} client={client} />;
+  if (permission) return <PermissionRequestCard permission={permission} serverId={chat.serverId} />;
   if (chat.waitingCommandNames) {
     return (
       <Text style={styles.meta}>

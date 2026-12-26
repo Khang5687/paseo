@@ -129,6 +129,7 @@ export const en = {
       noOptionsMatchSearch: "No options match your search.",
     },
     states: {
+      goesOutWhenBack: "Goes out when {{host}} is back.",
       loading: "Loading...",
       starting: "Starting...",
       copied: "Copied",
@@ -484,6 +485,9 @@ export const en = {
       implement: "Implement",
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
+      closedBeforeSent: "Your answer was not sent: the question closed before {{host}} was back.",
+      closedUnsure:
+        "The question closed, and your answer may not have reached {{host}}. Check the chat.",
     },
     failure: {
       stopped: "The agent stopped: {{reason}}",
