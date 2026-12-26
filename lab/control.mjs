@@ -175,7 +175,8 @@ for (const variant of variants) {
     await sleep(3000);
     console.log("after Cancel:", await stateOf(id));
     await say("9-cancelled");
-    for (const done of (await ask("boxes", { pattern: "^post-card-X$" })).slice(0, 1)) if (done.box) await tap("post-card-X");
+    await post("/cancel", me, { id });
+    await sleep(1500);
 
     // Two quick taps are one post, and what the agent gets is the text on the card, to the byte.
     const now = await askPost({ text: SHORTER });
@@ -204,7 +205,7 @@ for (const variant of variants) {
     for (let i = 0; i < 4; i += 1) shell(`input tap ${Math.round((sx + sw / 2) * DP)} ${Math.round((sy + sh / 2) * DP)}`);
     await sleep(1500);
     console.log("a tap right after a new version:", await stateOf(swap.id));
-    await post("/withdraw", me, { id: swap.id });
+    await post("/cancel", me, { id: swap.id });
     await sleep(1500);
 
     const github = await askPost({ site: "github", to: "retro-ana", where: "throwback32 issue 12", page: "https://github.com/x/y/issues/12", their_words: "It crashes on my Pixel 9.", text: "Fixed in 0.4.1, thanks!" });
