@@ -1,0 +1,6 @@
+{
+  "pr": 659,
+  "title": "fix(app): Enter right after a picked command sends the message",
+  "tests": ["packages/app/src/hooks/use-agent-autocomplete.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/composer.spec.ts"]
+}

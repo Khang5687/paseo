@@ -132,6 +132,10 @@ function isSameSlashCommand(a: SlashCommandRange | null, b: SlashCommandRange | 
   return a?.start === b?.start && a?.query === b?.query;
 }
 
+function isSameSlashArgument(a: SlashArgumentRange | null, b: SlashArgumentRange | null): boolean {
+  return a?.commandName === b?.commandName && a?.start === b?.start && a?.query === b?.query;
+}
+
 interface DirectorySuggestionEntry {
   path: string;
   kind: "file" | "directory";
@@ -1072,25 +1076,21 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     (option: AutocompleteOption, event?: AgentAutocompleteKeyPressEvent) => {
       // The cursor reaches the menu after paint, so a key can land while the options still
       // belong to an older query. Never pick from that list. A click picks what the user sees.
-      if (
-        mode === "command" &&
-        event &&
-        !isSameSlashCommand(
-          findActiveSlashCommand({
-            text: event.input.text,
-            cursorIndex: event.input.selection.start,
-          }),
-          activeSlashCommand,
-        )
-      ) {
-        return;
+      if (event) {
+        const at = { text: event.input.text, cursorIndex: event.input.selection.start };
+        const isOlder =
+          (mode === "command" &&
+            !isSameSlashCommand(findActiveSlashCommand(at), activeSlashCommand)) ||
+          (mode === "argument" &&
+            !isSameSlashArgument(findActiveSlashArgument(at), activeSlashArgument));
+        if (isOlder) return;
       }
       onSelectOption(option, event?.input);
     },
-    [activeSlashCommand, mode, onSelectOption],
+    [activeSlashArgument, activeSlashCommand, mode, onSelectOption],
   );
 
-  const { selectedIndex, onKeyPress } = useAutocomplete({
+  const { selectedIndex, onKeyPress: onMenuKeyPress } = useAutocomplete({
     isVisible: isMenuVisible,
     options,
     query: resolveAutocompleteQuery({
@@ -1103,6 +1103,38 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     onSelectOption: selectOptionFromKeyPress,
     enterSelects: argumentAutocomplete.enterSelects,
   });
+  const onKeyPress = useCallback(
+    (event: AgentAutocompleteKeyPressEvent) => {
+      // The menu can still be up for a word that is finished, as it follows the cursor after paint.
+      // The key is the message's then: Enter sends it.
+      const { text, selection } = event.input;
+      const at = { text, cursorIndex: selection.start };
+      const argument = findActiveSlashArgument(at);
+      const choices = buildArgumentAutocomplete({
+        argument,
+        commands: commandsQuery.commands,
+        pluginCommands: pluginClientSlashCommands,
+        isDraftContext,
+        supportsAgentFork,
+      });
+      const takesArgument =
+        choices.options.length > 0 &&
+        (isSameSlashArgument(argument, activeSlashArgument) ||
+          choices.enterSelects ||
+          event.key !== "Enter");
+      const isWordOpen =
+        findActiveFileMention(at) !== null || findActiveSlashCommand(at) !== null || takesArgument;
+      return isWordOpen && onMenuKeyPress(event);
+    },
+    [
+      activeSlashArgument,
+      commandsQuery.commands,
+      isDraftContext,
+      onMenuKeyPress,
+      pluginClientSlashCommands,
+      supportsAgentFork,
+    ],
+  );
 
   // The command list counts as open from the `/` on, also while its commands still load.
   const isOpen = isMenuVisible || isCommandMenuOpen;
