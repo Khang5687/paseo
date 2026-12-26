@@ -76,7 +76,7 @@ const commands = {
         ({ fiber, words }) =>
           new Promise((resolve) => {
             setTimeout(() => resolve(null), 3000);
-            fiber.stateNode.canonical?.publicInstance?.measureInWindow((...box) =>
+            globalThis.nativeFabricUIManager.measureInWindow(fiber.stateNode.node, (...box) =>
               resolve({ words: words.slice(0, 60), box: box.map(Math.round) }),
             );
           }),
@@ -97,7 +97,7 @@ const commands = {
         (fiber) =>
           new Promise((resolve) => {
             setTimeout(() => resolve({ id: idOf(fiber), box: null }), 2000);
-            fiber.stateNode.canonical?.publicInstance?.measureInWindow((...box) =>
+            globalThis.nativeFabricUIManager.measureInWindow(fiber.stateNode.node, (...box) =>
               resolve({ id: idOf(fiber), box: box.map(Math.round) }),
             );
           }),
