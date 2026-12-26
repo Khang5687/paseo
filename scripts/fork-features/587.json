@@ -1,0 +1,6 @@
+{
+  "pr": 587,
+  "title": "fix(app): a chat goes back to where it was read when that place has to be loaded",
+  "tests": ["packages/app/src/agent-stream/reading-place/model.test.ts"],
+  "e2e": ["packages/app/e2e/browser/agent-scroll-return.spec.ts"]
+}
