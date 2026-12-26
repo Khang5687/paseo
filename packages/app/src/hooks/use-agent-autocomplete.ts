@@ -1090,7 +1090,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     [activeSlashCommand, mode, onSelectOption],
   );
 
-  const { selectedIndex, onKeyPress } = useAutocomplete({
+  const { selectedIndex, onKeyPress: onMenuKeyPress } = useAutocomplete({
     isVisible: isMenuVisible,
     options,
     query: resolveAutocompleteQuery({
@@ -1103,6 +1103,21 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     onSelectOption: selectOptionFromKeyPress,
     enterSelects: argumentAutocomplete.enterSelects,
   });
+  const onKeyPress = useCallback(
+    (event: AgentAutocompleteKeyPressEvent) => {
+      // The menu can still be up for a word that is finished, as it follows the cursor after paint.
+      // The key is the message's then: Enter sends it.
+      const { text, selection } = event.input;
+      const at = { text, cursorIndex: selection.start };
+      const argument = findActiveSlashArgument(at);
+      const isWordOpen =
+        findActiveFileMention(at) !== null ||
+        findActiveSlashCommand(at) !== null ||
+        (argument !== null && (mode === "argument" || argument.query === ""));
+      return isWordOpen && onMenuKeyPress(event);
+    },
+    [mode, onMenuKeyPress],
+  );
 
   // The command list counts as open from the `/` on, also while its commands still load.
   const isOpen = isMenuVisible || isCommandMenuOpen;

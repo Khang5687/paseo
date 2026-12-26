@@ -38,6 +38,7 @@ const DRAFT = { status: "ready", config: { provider: "omp", cwd: "/repo" } } as 
 interface Menu {
   isVisible: boolean;
   dismiss: () => boolean;
+  onKeyPress: ReturnType<typeof useAgentAutocomplete>["onKeyPress"];
   options: ReadonlyArray<{ id: string }>;
   status: object | null;
 }
@@ -84,6 +85,15 @@ function openComposer(isDraft: boolean) {
       return taken;
     },
     text: () => shown,
+    /** Whether an open list took the key, with `text` in the box and the cursor at its end. */
+    async press(key: string, text: string) {
+      let taken = false;
+      const input = { text, selection: { start: text.length, end: text.length } };
+      await act(async () => {
+        taken = menu?.onKeyPress({ key, preventDefault: () => {}, input }) ?? false;
+      });
+      return taken;
+    },
     menu() {
       if (!menu) throw new Error("The composer is not on screen");
       return menu;
@@ -203,6 +213,32 @@ it("rule: Escape closes an open / list once, loses no other word, and a new / op
         await composer.type(`${before}/`);
         await pass(2_000);
         expect(composer.menu().isVisible).toBe(true);
+        await composer.close();
+      },
+    ),
+  );
+});
+
+it("rule: Enter right after a picked command sends the message, also while the list is still up", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom("", "please ", 'Read @"docs/release notes.md" then '),
+      constantFrom("it", "it now", "the last change"),
+      async (before, more) => {
+        host.client.listCommands = async () => commandList(["review"]);
+        const composer = openComposer(false);
+        await composer.type(`${before}/rev`);
+        await pass(300);
+        expect(composer.menu().isVisible).toBe(true);
+
+        // The box is ahead of the list: it already holds the picked command and the next words.
+        expect(await composer.press("Enter", `${before}/review ${more}`)).toBe(false);
+        // A word still being typed is the list's, which never picks from an older search.
+        expect(await composer.press("Enter", `${before}/revi`)).toBe(true);
+        expect(composer.text()).toBe(`${before}/rev`);
+
+        expect(await composer.press("Enter", `${before}/rev`)).toBe(true);
+        expect(composer.text()).toBe(`${before}/review `);
         await composer.close();
       },
     ),
