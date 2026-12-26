@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
+import { returnFocusToMessageBox } from "@/keyboard/focus-return";
 import { overlays, type OverlayEntry, type KeyboardInputEvent } from "./overlays";
 import type { ResolvedOverlayRegistration } from "./overlay-contract";
 type WebOverlayKeyHandler = (event: KeyboardInputEvent) => boolean;
@@ -47,6 +48,8 @@ interface WebOverlayEntry {
   getScope: () => HTMLElement | null;
   getKeyHandler: () => WebOverlayKeyHandler;
   restoreFocus: FocusTarget | null;
+  /** No place of its own to go back to: whatever had focus when it opened. */
+  returnsToOpener: boolean;
   openerElement: Element | null;
   manageFocus: boolean;
   initialFocus: "first-control" | "container";
@@ -356,24 +359,24 @@ function addWebOverlay(entry: WebOverlayEntry): (options?: RemoveWebOverlayOptio
       topAfterRemove = overlays.getTop();
       detachWebOverlayListeners();
     }
-    if (
-      !entry.manageFocus ||
-      options?.restoreFocus === false ||
-      !entry.restoreFocus ||
-      !canRestoreFocusTo(entry.restoreFocus)
-    ) {
-      return;
-    }
+    if (!entry.manageFocus || options?.restoreFocus === false || !entry.restoreFocus) return;
 
     const target = entry.restoreFocus;
     const restore = () => {
       if (
-        overlays.getTop() === topAfterRemove &&
-        shouldRestoreFocusAfterRemoval(removedScope, entry.openerElement, activeAtRemove) &&
-        canRestoreFocusTo(target)
+        overlays.getTop() !== topAfterRemove ||
+        !shouldRestoreFocusAfterRemoval(removedScope, entry.openerElement, activeAtRemove)
       ) {
-        target.focus();
+        return;
       }
+      if (canRestoreFocusTo(target)) target.focus();
+      // An overlay that names its own place, such as a menu and its trigger, goes nowhere else.
+      if (!entry.returnsToOpener) return;
+      // The opener may be gone, such as the menu row that opened a dialog. The closing overlay can
+      // stay for its animation, so the keyboard has to leave it now.
+      const active = document.activeElement;
+      if (active instanceof HTMLElement && removedScope?.contains(active)) active.blur();
+      returnFocusToMessageBox(() => !overlays.hasActive());
     };
 
     if (options?.deferFocusRestore) {
@@ -405,6 +408,7 @@ export function useOverlayKeys({
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const layerRef = useRef(layer);
+  const returnsToOpener = preferredRestoreFocusRef === undefined;
   const keyHandlerRef = useRef(onKeyDown);
   const capturedFocusRef = useRef<Pick<WebOverlayEntry, "restoreFocus" | "openerElement"> | null>(
     null,
@@ -462,12 +466,13 @@ export function useOverlayKeys({
       getKeyHandler: () => keyHandlerRef.current,
       restoreFocus: capturedFocusRef.current?.restoreFocus ?? null,
       openerElement: capturedFocusRef.current?.openerElement ?? null,
+      returnsToOpener,
       manageFocus,
       initialFocus,
     };
     removeEntryRef.current = addWebOverlay(entry);
     registeredRef.current = true;
-  }, [initialFocus, manageFocus]);
+  }, [initialFocus, manageFocus, returnsToOpener]);
 
   const setScope = useCallback(
     (node: unknown) => {

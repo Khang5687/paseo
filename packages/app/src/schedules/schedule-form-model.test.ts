@@ -12,6 +12,7 @@ import {
   oneof,
   property,
   shuffledSubarray,
+  string,
 } from "fast-check";
 import { describe, expect, it } from "vitest";
 import { buildProjectOptionId, type ScheduleProjectTarget } from "./schedule-project-targets";
@@ -990,5 +991,27 @@ describe("schedule form model", () => {
       selectedMode: "load-test",
       isolation: "worktree",
     });
+  });
+});
+
+describe("closing the schedule form", () => {
+  it("rule: asks exactly while a value he typed differs from the one the form opened with", () => {
+    assertProperty(
+      property(
+        constantFrom("setName" as const, "setPrompt" as const, "setMaxRuns" as const),
+        string({ maxLength: 3 }),
+        (edit, value) => {
+          const model = open({
+            mode: "create",
+            defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+          });
+          expect(model.hasTypedChanges()).toBe(false);
+          model[edit](value);
+          expect(model.hasTypedChanges()).toBe(value !== "");
+          model[edit]("");
+          expect(model.hasTypedChanges()).toBe(false);
+        },
+      ),
+    );
   });
 });

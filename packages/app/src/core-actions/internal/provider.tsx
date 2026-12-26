@@ -19,6 +19,7 @@ import {
   KeybindingRegistryProvider,
   type KeybindingRegistry,
 } from "@/keyboard";
+import { registerMessageBoxFocus } from "@/keyboard/focus-return";
 import { useKeyboardShortcutOverrides } from "@/hooks/use-keyboard-shortcut-overrides";
 import { CORE_ACTIONS } from "./actions";
 import { APP_SHELL_ACTION_IDS, type AppShellActionId, type AppShellRuns } from "./app-shell-runs";
@@ -103,6 +104,11 @@ export function CoreActionsProvider({
   }, [core, overrides]);
 
   useEffect(() => () => core.keybindings.dispose(), [core]);
+
+  useEffect(
+    () => registerMessageBoxFocus(() => core.actions.dispatch("paseo/message-input.focus")),
+    [core],
+  );
 
   return (
     <ActionRegistryProvider actions={core.actions} scopes={core.scopes}>

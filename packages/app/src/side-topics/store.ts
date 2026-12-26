@@ -239,8 +239,15 @@ export function useAgentSideTopics(serverId: string, agentId: string): SideTopic
 export const useSideTopicSelectionStore = create<{
   selected: Record<string, string | null>;
   select: (serverId: string, agentId: string, topicId: string | null) => void;
+  /** The chat whose panel he just opened, until its reply box has the cursor. */
+  wantsCursor: string | null;
+  requestCursor: (serverId: string, agentId: string) => void;
+  cursorTaken: () => void;
 }>((set) => ({
   selected: {},
+  wantsCursor: null,
+  requestCursor: (serverId, agentId) => set({ wantsCursor: `${serverId}:${agentId}` }),
+  cursorTaken: () => set({ wantsCursor: null }),
   select: (serverId, agentId, topicId) =>
     set((state) => ({ selected: { ...state.selected, [`${serverId}:${agentId}`]: topicId } })),
 }));

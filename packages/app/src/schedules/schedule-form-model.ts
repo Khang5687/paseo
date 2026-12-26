@@ -1,3 +1,4 @@
+import equal from "fast-deep-equal";
 import type {
   AgentMode,
   AgentModelDefinition,
@@ -138,6 +139,8 @@ export interface ScheduleFormState {
 
 export interface ScheduleFormModel {
   getState: () => ScheduleFormState;
+  /** Whether closing the form would lose words or a time he put in. */
+  hasTypedChanges: () => boolean;
   subscribe: (listener: () => void) => () => void;
   close: () => void;
   applyHosts: (hosts: readonly ScheduleFormHost[]) => void;
@@ -945,6 +948,11 @@ function canonicalizeThinkingDrafts(
   }
 }
 
+/** What he puts in himself. The project and the model follow from defaults that load later. */
+function typedValues({ name, prompt, maxRuns, cadence }: ScheduleFormState) {
+  return { name, prompt, maxRuns, cadence };
+}
+
 export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormModel {
   const listeners = new Set<() => void>();
   const openingValues = normalizeInitialValues({
@@ -972,6 +980,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
   let userModified = { ...INITIAL_USER_MODIFIED, isolation: false };
   const timezone = snapshot.defaults.timezone ?? DEFAULT_TIMEZONE;
   let state = buildInitialState(snapshot);
+  const opened = typedValues(state);
 
   /** A project on another computer may not have the model of the chat he came from. */
   function initialValuesFor(serverId: string | null): FormInitialValues | undefined {
@@ -1054,6 +1063,7 @@ export function openScheduleForm(snapshot: ScheduleFormSnapshot): ScheduleFormMo
 
   return {
     getState: () => state,
+    hasTypedChanges: () => !equal(typedValues(state), opened),
     subscribe(listener) {
       if (closed) {
         return () => {};
