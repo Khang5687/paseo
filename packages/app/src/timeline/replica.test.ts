@@ -36,6 +36,7 @@ import {
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { StreamItem } from "@/types/stream";
+import { announcedNews } from "./news";
 import type { AgentStreamReducerEvent } from "./session-stream-reducers";
 import {
   planTimelineTailFetch,
@@ -1868,6 +1869,51 @@ describe("the turn footer changes together with its messages", () => {
       chat.owner.dispose();
     },
   );
+
+  // The last message held here is from 10:00:00.
+  it.each([
+    ["got a prompt since", { lastUserMessageAt: new Date("2026-08-26T10:05:00.000Z") }, true],
+    [
+      "finished since",
+      { requiresAttention: true, attentionTimestamp: new Date("2026-08-26T10:05:00.000Z") },
+      true,
+    ],
+    [
+      "finished a moment after its last message",
+      { requiresAttention: true, attentionTimestamp: new Date("2026-08-26T10:00:02.000Z") },
+      false,
+    ],
+  ])("a chat that %s asks for its news at once: %s", async (_when, row, asksAtOnce) => {
+    const chat = createCheckedChat("Done.");
+    idleSnapshotArrives();
+    useSessionStore.getState().setAgents(SERVER_ID, (previous) => {
+      const agent = previous.get(AGENT_ID);
+      return agent ? new Map(previous).set(AGENT_ID, { ...agent, ...row }) : previous;
+    });
+    chat.owner.setConnected(true);
+    chat.owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(chat.fetchCount()).toBe(asksAtOnce ? 1 : 0);
+    chat.owner.dispose();
+  });
+
+  it("a notification's chat asks for its news at once, and only that one time", async () => {
+    const chat = createCheckedChat("Done.");
+    idleSnapshotArrives();
+    announcedNews.add(SERVER_ID, AGENT_ID);
+    chat.owner.setConnected(true);
+    chat.owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await expect.poll(() => chat.fetchCount()).toBe(1);
+    chat.finishFetch();
+    await expect.poll(() => chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
+
+    leaveAndReturn(chat.owner, "reconnect");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chat.fetchCount()).toBe(1);
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("reattaching");
+    chat.owner.dispose();
+  });
 
   it("freshness check: an idle row carried by the current answer settles the footer in the same step", async () => {
     const chat = createCheckedChat("Done.");
