@@ -51,26 +51,7 @@ jobs:
       # GitHub runs 20 jobs at once for the whole account, so 20 is the most that start together.
       matrix:
         job:
-          - static
-          - unit 1/5
-          - unit 2/5
-          - unit 3/5
-          - unit 4/5
-          - unit 5/5
-          - e2e 1/14
-          - e2e 2/14
-          - e2e 3/14
-          - e2e 4/14
-          - e2e 5/14
-          - e2e 6/14
-          - e2e 7/14
-          - e2e 8/14
-          - e2e 9/14
-          - e2e 10/14
-          - e2e 11/14
-          - e2e 12/14
-          - e2e 13/14
-          - e2e 14/14
+          - e2e pictures
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -207,12 +188,11 @@ jobs:
         id: check
         run: |
           mkdir -p fork-check-results
-          node scripts/fork-check.mjs --job "$JOB" --results fork-check-results/results.json
-          echo "flaky=$(jq '.flaky | length' fork-check-results/results.json)" >> "$GITHUB_OUTPUT"
+          cd packages/app && npx playwright test --project=browser --retries=0 e2e/browser/send-card.spec.ts
         env:
           JOB: ${{ matrix.job }}
           FORK_CHECK_TIMES: ${{ inputs.times }}
-          E2E_WEB_DIST_DIR: packages/app/dist
+          E2E_WEB_DIST_DIR: ${{ github.workspace }}/packages/app/dist
           E2E_WORKERS: "3"
           NODE_COMPILE_CACHE: /tmp/node-compile-cache
 
@@ -232,12 +212,10 @@ jobs:
 
       # A test that needed its second try left its first try's error and trace here too.
       - name: Upload logs
-        if: failure() || steps.check.outputs.flaky > 0
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: logs-${{ steps.name.outputs.slug }}
           path: |
             packages/app/test-results/
-            packages/app/playwright-report/
-            /tmp/fork-check-*/
           retention-days: 7

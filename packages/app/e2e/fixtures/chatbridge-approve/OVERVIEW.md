@@ -1,0 +1,5 @@
+Gates every outgoing Chatbridge message behind a tap in Paseo. When Chatbridge is about to send to a Zalo or WhatsApp chat, this plugin shows a card with the platform, chat name and id, the exact text, attachment names and where the send came from. Only a tap on Send lets the message go; Cancel, no answer within 10 minutes, or the plugin being down refuse it.
+
+The plugin listens on `127.0.0.1:47821` (set `CHATBRIDGE_APPROVE_PORT` in the daemon's environment to change it). Chatbridge sends the request there and waits. A Send tap produces a one-time token bound to that chat, text and attachments, which Chatbridge's WhatsApp helper spends before sending.
+
+Needs Paseo 0.15.0-beta.1 or later with plugin subscriptions, and Chatbridge's send approval branch on the same machine. The card appears in a sidebar row on desktop and phone. Anything running as the same user can reach the loopback port and the daemon's plugin RPCs, so this stops accidental and agent-initiated sends, not a hostile local process.

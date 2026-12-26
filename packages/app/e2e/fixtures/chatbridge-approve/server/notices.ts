@@ -1,0 +1,105 @@
+import type { SendRecord } from "./store";
+import type { Sends } from "./sends";
+
+const PLATFORM: Record<string, string> = { wa: "WhatsApp", zalo: "Zalo" };
+const GIVE_UP_MS = 24 * 60 * 60 * 1000;
+const RETRY_MS = 30 * 1000;
+
+export const platformName = (platform: string): string => PLATFORM[platform] ?? platform;
+
+/** What the asking agent hears when a send changes, or null when it already knows. */
+export function noticeFor(r: SendRecord): string | null {
+  // The command that used an allow-once tap prints the result itself.
+  if (r.ahead) return null;
+  const what = `${r.kind === "allow" ? "The allowance" : "The message"} to ${r.chatName ?? r.chatId} on ${platformName(r.platform)} (id ${r.id})`;
+  const edited =
+    r.originalText === null
+      ? ""
+      : `\nThe owner changed the text on the card.\nYou wrote:\n${r.originalText}\n\nWhat went out:\n${r.text}`;
+  switch (r.state) {
+    case "sent":
+      // A queued send that went out as written is what the agent already expects.
+      return r.qid && !edited ? null : `${what} was sent.${edited}`;
+    case "allowed":
+      return `${what} is given: one send of exactly this within 24 hours. Run the same command without --allow-once when it is ready.`;
+    case "declined":
+      return `${what} was NOT sent: the owner tapped "Don't send". Do not send it again unless he asks.`;
+    case "failed":
+      return r.msgIds.length > 0
+        ? `${what} went out only in part: ${r.msgIds.length} of ${r.parts} messages, in the order text, pictures, files. Then: ${r.error}. Ask for a new send with only the missing parts.`
+        : `${what} was NOT sent: ${r.error}. The card stays up with "Try again", so do not ask for it a second time.`;
+    case "unknown":
+      return `${what} may or may not have gone out${r.msgIds.length > 0 ? ` (${r.msgIds.length} of ${r.parts} messages did)` : ""}: ${r.error}. Check the chat before you do anything. The owner settles it on the card; do not ask for it a second time.`;
+    default:
+      return null;
+  }
+}
+
+/** Paseo's form for a message that is not the owner's words. */
+export function asSystemMessage(text: string): string {
+  return `<paseo-system>\nFrom chatbridge, not from the owner.\n${text.replaceAll("</paseo-system>", "")}\n</paseo-system>`;
+}
+
+export interface AgentLine {
+  /** False when nobody is there to hear it: archived or gone. */
+  tell(agentId: string, text: string, messageId: string): Promise<boolean>;
+}
+
+/** Delivers the notices one by one, and tries again until each one arrived or is a day old. */
+export class NoticeRunner {
+  private busy = false;
+  private again = false;
+  private stopped = false;
+  private timer: NodeJS.Timeout | undefined;
+
+  constructor(
+    private readonly sends: Sends,
+    private readonly agents: AgentLine,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async flush(): Promise<void> {
+    if (this.stopped) return;
+    if (this.busy) {
+      this.again = true;
+      return;
+    }
+    this.busy = true;
+    let failed = false;
+    try {
+      do {
+        this.again = false;
+        failed = false;
+        for (const { record, notice } of this.sends.untold()) {
+          if (this.stopped) return;
+          if (!record.agentId || this.now() - notice.at > GIVE_UP_MS) {
+            this.sends.told(record, notice.id);
+            continue;
+          }
+          try {
+            // The id makes a second try after a crash the same message, not another one.
+            await this.agents.tell(record.agentId, asSystemMessage(notice.text), `chatbridge-${notice.id}`);
+            this.sends.told(record, notice.id);
+          } catch (err) {
+            failed = true;
+            console.error(`chatbridge approval: agent ${record.agentId} not told yet`, err);
+          }
+        }
+      } while (this.again);
+    } finally {
+      this.busy = false;
+    }
+    if (failed && !this.timer) {
+      this.timer = setTimeout(() => {
+        this.timer = undefined;
+        void this.flush();
+      }, RETRY_MS);
+      this.timer.unref();
+    }
+  }
+
+  stop(): void {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
+}

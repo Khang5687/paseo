@@ -1,0 +1,304 @@
+// Throwaway: drives the chatbridge plugin's send card with a fake sender and takes its pictures.
+import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { expect, isolatedHostTest as test, type Page } from "../support/fixtures";
+import type { IsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { openAgentChat, seedMockAgentWorkspace, type MockAgentWorkspace } from "../support/helpers/mock-agent";
+import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
+import { withInstalledPreparedPlugins } from "../support/helpers/plugin-fixture";
+
+const PORT = 47930 + Number(process.env.TEST_WORKER_INDEX ?? 0);
+const FIXTURES = path.resolve(__dirname, "../fixtures");
+process.env.CHATBRIDGE_APPROVE_PORT = String(PORT);
+process.env.CHATBRIDGE_BIN = path.join(FIXTURES, "fake-chat.mjs");
+
+const PHONE = { width: 390, height: 844 };
+const PHONE_KEYBOARD = { width: 390, height: 508 };
+const SCREENS = {
+  phone: PHONE,
+  "ipad-tall": { width: 820, height: 1180 },
+  "ipad-wide": { width: 1180, height: 820 },
+  mac: { width: 1440, height: 900 },
+};
+const LONG = `${"Hi Jordan, the crates left the dock this morning and they should be with you before Friday. ".repeat(14)}\n\nThanks, Ken`;
+
+let files: string;
+let fake: string;
+
+test.describe.configure({ mode: "parallel", timeout: 420_000 });
+
+test.beforeEach(async () => {
+  files = await mkdtemp(path.join(tmpdir(), "send-card-files-"));
+  fake = process.env.FAKE_CHAT_DIR!;
+  await writeFile(path.join(files, "price-list-december.pdf"), Buffer.alloc(284_000, 1));
+  await writeFile(path.join(files, "packing-notes.md"), "# Packing notes\n\nThe exact words of this file.\n");
+  await writeFile(path.join(files, "a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx"), Buffer.alloc(1_900_000, 2));
+});
+
+test.beforeAll(async () => {
+  process.env.FAKE_CHAT_DIR = await mkdtemp(path.join(tmpdir(), "fake-chat-"));
+  await writeFile(path.join(process.env.FAKE_CHAT_DIR, "mode"), "ok");
+  await chmod(process.env.CHATBRIDGE_BIN!, 0o755);
+});
+
+const mode = (name: string) => writeFile(path.join(fake, "mode"), name);
+const sent = async () =>
+  (await readFile(path.join(fake, "sent.jsonl"), "utf8").catch(() => ""))
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
+async function post(route: string, body: object) {
+  const res = await fetch(`http://127.0.0.1:${PORT}${route}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ v: 2, ...body }),
+  });
+  const json = await res.json();
+  expect(res.ok, JSON.stringify(json)).toBe(true);
+  return json;
+}
+
+function ask(agentId: string | null, over: object = {}) {
+  return post("/send", {
+    kind: "send",
+    platform: "wa",
+    ref: "15551234567@s.whatsapp.net",
+    chat_id: "15551234567@s.whatsapp.net",
+    chat_name: "Jordan Lee",
+    profile: "personal",
+    agent_id: agentId,
+    qid: null,
+    planned_at: null,
+    text: "Hi Jordan, the crates left this morning. See you Friday!",
+    images: [],
+    files: [],
+    ...over,
+  });
+}
+
+async function shoot(page: Page, name: string, focus?: string) {
+  const dir = path.resolve(__dirname, "../../test-results/pictures");
+  await mkdir(dir, { recursive: true });
+  if (focus) await expect(page.getByTestId(focus).first()).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(dir, `${name}-${colorScheme}.png`) });
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+}
+
+async function shootEverywhere(page: Page, name: string, focus?: string) {
+  for (const [screen, size] of Object.entries(SCREENS)) {
+    await page.setViewportSize(size);
+    await shoot(page, `${name}-${screen}`, focus);
+  }
+  await page.setViewportSize(PHONE);
+}
+
+/** A real PNG with something to see in it. */
+async function picture(page: Page, name: string, hue: number): Promise<string> {
+  const data = await page.evaluate((h) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 900;
+    canvas.height = 640;
+    const c = canvas.getContext("2d")!;
+    const sky = c.createLinearGradient(0, 0, 0, 640);
+    sky.addColorStop(0, `hsl(${h} 70% 75%)`);
+    sky.addColorStop(1, `hsl(${h + 60} 60% 45%)`);
+    c.fillStyle = sky;
+    c.fillRect(0, 0, 900, 640);
+    c.fillStyle = "rgba(20,30,40,.7)";
+    for (let i = 0; i < 6; i += 1) c.fillRect(60 + i * 135, 400 - i * 34, 110, 300);
+    return canvas.toDataURL("image/png").split(",")[1];
+  }, hue);
+  const file = path.join(files, name);
+  await writeFile(file, Buffer.from(data!, "base64"));
+  return file;
+}
+
+async function withCard(page: Page, title: string, run: (agent: MockAgentWorkspace) => Promise<void>) {
+  const agent = await seedMockAgentWorkspace({ repoPrefix: "send-card-", title });
+  try {
+    await agent.client.sendAgentMessage(agent.agentId, "Tell Jordan the crates left");
+    await agent.client.waitForFinish(agent.agentId, 30_000);
+    await page.setViewportSize(PHONE);
+    await openAgentChat(page, agent);
+    const plugin = { id: "chatbridge-approve", directory: path.join(FIXTURES, "chatbridge-approve") };
+    await withInstalledPreparedPlugins([plugin], async () => {
+      await approveClientPluginsInUi(page, [plugin.id]);
+      await run(agent);
+    });
+  } finally {
+    await agent.cleanup();
+  }
+}
+
+async function heard(agent: MockAgentWorkspace): Promise<string> {
+  return JSON.stringify(await agent.client.fetchAgentTimeline(agent.agentId, { limit: 200 } as never));
+}
+
+/** Moves a waiting send into the past while the daemon is down. */
+async function backdate(host: IsolatedHostDaemon, id: string, ms: number) {
+  const all = await readdir(host.paseoHome, { recursive: true });
+  const record = all.find((entry) => entry.endsWith(`${id}/send.json`))!;
+  const file = path.join(host.paseoHome, record);
+  const json = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...json, askedAt: json.askedAt - ms }));
+}
+
+test("ask, fold, find it again, restart, edit, send, tell the agent", async ({ page, isolatedHost }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const notes = path.join(files, "packing-notes.md");
+    const { id } = await ask(agent.agentId, { files: [notes] });
+    const card = page.getByTestId("send-card");
+    await expect(card).toBeVisible();
+    await expect(card).toContainText("Jordan Lee");
+    await expect(card.getByText("15551234567@s.whatsapp.net")).toHaveCount(0);
+    await card.getByTestId("send-card-Details").click();
+    await expect(card.getByText(/15551234567@s\.whatsapp\.net/)).toBeVisible();
+    await shoot(page, "flow-1-details-phone");
+    await card.getByTestId("send-card-Details").click();
+
+    // The file he opens is the plugin's own copy: changing the original afterwards changes nothing.
+    await writeFile(notes, "changed after the ask");
+    await card.getByTestId("send-card-file").click();
+    await expect(page.getByText("The exact words of this file.").first()).toBeVisible({ timeout: 30_000 });
+    await shoot(page, "flow-2-file-open-phone");
+    await openAgentChat(page, agent);
+
+    await card.getByTestId("send-card-fold").click();
+    const line = page.getByTestId("send-card-line");
+    await expect(line).toContainText("Message to Jordan Lee waits");
+    await shoot(page, "flow-3-folded-phone");
+    expect(await sent()).toEqual([]);
+
+    await page.goto("/needs-you");
+    await expect(page.getByTestId("send-card")).toBeVisible({ timeout: 60_000 });
+    await shoot(page, "flow-4-needs-you-phone");
+    await page.getByTestId("send-card-chat").click();
+    await expect(line.or(page.getByTestId("send-card"))).toBeVisible({ timeout: 30_000 });
+
+    await isolatedHost.restart(() => backdate(isolatedHost, id, 2 * 24 * 3_600_000 + 60_000));
+    await openAgentChat(page, agent);
+    await expect(card).toContainText("asked 2 days ago", { timeout: 60_000 });
+    expect(await sent()).toEqual([]);
+
+    await card.getByTestId("send-card-Edit").click();
+    const input = page.getByTestId("send-card-input");
+    await input.fill("Hi Jordan, crates left. See you Saturday!");
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await shoot(page, "flow-5-edit-keyboard-phone", "send-card-input");
+    await expect(card.getByTestId("send-card-main")).toBeInViewport({ ratio: 1 });
+    await page.setViewportSize(PHONE);
+    await card.getByTestId("send-card-main").click();
+    await expect(card).toContainText("Asked 2 days ago. Still send it?");
+    await shoot(page, "flow-6-old-confirm-phone");
+    expect(await sent()).toEqual([]);
+    await card.getByTestId("send-card-main").dblclick();
+    await expect(page.getByTestId("send-card-done")).toContainText(/Sent \d\d:\d\d to Jordan Lee/, { timeout: 30_000 });
+    await shoot(page, "flow-7-sent-phone");
+    expect(await sent()).toEqual([
+      { allowed: true, mode: "ok", text: "Hi Jordan, crates left. See you Saturday!", files: ["packing-notes.md"] },
+    ]);
+    await expect.poll(() => heard(agent), { timeout: 60_000 }).toContain("The owner changed the text on the card");
+    expect(await heard(agent)).toContain("Hi Jordan, the crates left this morning. See you Friday!");
+    const [status] = (await post("/status", { profile: "personal", id })).sends;
+    expect(status).toMatchObject({ state: "sent", text: "Hi Jordan, crates left. See you Saturday!" });
+  });
+});
+
+test("pictures: plain, long, files, pictures", async ({ page }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const again = async (name: string, over: object) => {
+      const { id } = await ask(agent.agentId, over);
+      await expect(page.getByTestId("send-card")).toBeVisible();
+      await page.waitForTimeout(800);
+      await shootEverywhere(page, name, "send-card-main");
+      await post("/withdraw", { profile: "personal", id });
+      await expect(page.getByTestId("send-card")).toHaveCount(0);
+    };
+    const pdf = path.join(files, "price-list-december.pdf");
+    await again("plain", {});
+    await again("long", { text: LONG });
+    await again("one-file", { platform: "zalo", chat_id: "g7712345678", ref: "g7712345678", chat_name: "Nhóm giao hàng Sài Gòn", text: "Chào cả nhà, bảng giá tháng 12 đây ạ.", files: [pdf] });
+    await again("one-picture", { images: [await picture(page, "dock.png", 200)] });
+    await again("five", {
+      text: LONG.slice(0, 330),
+      images: [await picture(page, "one.png", 20), await picture(page, "two.png", 120), await picture(page, "three.png", 260)],
+      files: [pdf, path.join(files, "a-very-long-file-name-that-nobody-should-ever-give-to-a-real-invoice-2026.xlsx")],
+    });
+    await again("allow", { kind: "allow", files: ["/tmp/not-there-yet/film.mp4"] });
+  });
+});
+
+test("pictures: failed, unclear, part, sending, several, Needs you", async ({ page }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const main = card.getByTestId("send-card-main");
+    const quiet = card.getByTestId("send-card-quiet");
+
+    await mode("blocked");
+    await ask(agent.agentId);
+    await main.click();
+    await expect(card).toContainText("Not sent. WhatsApp said no");
+    await shootEverywhere(page, "failed", "send-card-problem");
+    await mode("ok");
+    await main.click();
+    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 30_000 });
+    await shootEverywhere(page, "sent", "send-card-done");
+    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+    await expect(page.getByTestId("send-card-done")).toHaveCount(0);
+
+    await mode("timeout");
+    await ask(agent.agentId, { text: "Is the gate open?" });
+    await main.click();
+    await expect(card).toContainText("It may have gone out");
+    await shoot(page, "unclear-phone");
+    const before = (await sent()).length;
+    await quiet.click();
+    await expect(card).toContainText("Send it a second time?");
+    await shoot(page, "unclear-again-phone");
+    expect((await sent()).length).toBe(before);
+    await quiet.click();
+    await main.click();
+    await expect(page.getByTestId("send-card-done")).toBeVisible();
+    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+
+    await mode("part");
+    await ask(agent.agentId, { platform: "zalo", files: [path.join(files, "packing-notes.md"), path.join(files, "price-list-december.pdf")] });
+    await main.click();
+    await expect(card).toContainText("2 of 3 messages went out");
+    await expect(quiet).toHaveCount(0);
+    await shoot(page, "part-phone");
+    await main.click();
+    await expect(card).toHaveCount(0);
+
+    await mode("slow");
+    await ask(agent.agentId, { text: "One" });
+    await main.click();
+    await expect(card.getByRole("progressbar")).toBeVisible();
+    await shoot(page, "sending-phone");
+    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
+
+    await mode("ok");
+    await ask(agent.agentId);
+    await ask(agent.agentId, { platform: "zalo", chat_name: "Nhóm giao hàng Sài Gòn", text: "Chào cả nhà", files: [path.join(files, "price-list-december.pdf")] });
+    await ask(null, { chat_name: "Mai", text: "Queued from last night", qid: "q1", planned_at: Math.floor(Date.now() / 1000) - 600 });
+    await expect(page.getByTestId("send-card-line")).toHaveCount(1);
+    await shootEverywhere(page, "several", "send-card-line");
+    await card.getByTestId("send-card-Edit").click();
+    await shoot(page, "edit-phone", "send-card-input");
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await page.getByTestId("send-card-input").fill(LONG);
+    await shoot(page, "edit-long-keyboard-phone", "send-card-input");
+    await page.setViewportSize(SCREENS.mac);
+    await shoot(page, "edit-mac", "send-card-input");
+    await page.goto("/needs-you");
+    await expect(card).toHaveCount(3, { timeout: 60_000 });
+    await shootEverywhere(page, "needs-you", "send-card");
+  });
+});
