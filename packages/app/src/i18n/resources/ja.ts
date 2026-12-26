@@ -3176,7 +3176,6 @@ export const ja: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "ダウンロードトークンのリクエストに失敗しました。",
-    noDirectory: "ダウンロード先のフォルダーがありません。",
     hostUnavailable: "ダウンロードホストが利用できません。",
     cancelled: "ダウンロードがキャンセルされました。",
     failed: "ファイルのダウンロードに失敗しました。",
@@ -3189,6 +3188,9 @@ export const ja: TranslationResources = {
     showInFinder: "Finder で表示",
     savedNote: "{{fileName}} を保存しました",
     open: "開く",
+    openWith: "アプリで開く",
+    noAppOpens: "この種類のファイルを開けるアプリがこのスマートフォンにありません。",
+    notWhole: "ファイルが最後まで届かなかったため、保存しませんでした。もう一度お試しください。",
     install: "インストール",
     installFailed: "インストーラーを開けませんでした。",
     fileGone: "ファイルをダウンロードできませんでした。ファイルはもうありません。",

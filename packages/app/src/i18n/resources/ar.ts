@@ -3187,7 +3187,6 @@ export const ar: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "فشل طلب رمز التنزيل.",
-    noDirectory: "لا يوجد مجلد متاح للتنزيلات.",
     hostUnavailable: "مضيف التنزيل غير متاح.",
     cancelled: "تم إلغاء التنزيل.",
     failed: "فشل تنزيل الملف.",
@@ -3200,6 +3199,9 @@ export const ar: TranslationResources = {
     showInFinder: "إظهار في Finder",
     savedNote: "تم حفظ {{fileName}}",
     open: "فتح",
+    openWith: "فتح باستخدام",
+    noAppOpens: "لا يوجد تطبيق على هذا الهاتف يفتح هذا النوع من الملفات.",
+    notWhole: "لم يصل الملف كاملاً، لذلك لم يُحفظ. حاول مرة أخرى.",
     install: "تثبيت",
     installFailed: "تعذّر فتح أداة التثبيت.",
     fileGone: "تعذّر تنزيل الملف: لم يعد موجودًا.",

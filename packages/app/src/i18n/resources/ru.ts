@@ -3216,7 +3216,6 @@ export const ru: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Не удалось запросить токен загрузки.",
-    noDirectory: "Нет доступной папки для загрузок.",
     hostUnavailable: "Хост загрузки недоступен.",
     cancelled: "Загрузка отменена.",
     failed: "Не удалось загрузить файл.",
@@ -3229,6 +3228,9 @@ export const ru: TranslationResources = {
     showInFinder: "Показать в Finder",
     savedNote: "{{fileName}} сохранён",
     open: "Открыть",
+    openWith: "Открыть с помощью",
+    noAppOpens: "На этом телефоне нет приложения, которое открывает такие файлы.",
+    notWhole: "Файл пришёл не полностью, поэтому он не сохранён. Попробуйте ещё раз.",
     install: "Установить",
     installFailed: "Не удалось открыть установщик.",
     fileGone: "Не удалось скачать файл: его больше нет.",

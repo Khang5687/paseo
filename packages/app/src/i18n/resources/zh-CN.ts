@@ -3116,7 +3116,6 @@ export const zhCN: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "请求下载 token 失败。",
-    noDirectory: "没有可用的下载目录。",
     hostUnavailable: "下载主机不可用。",
     cancelled: "下载已取消。",
     failed: "下载文件失败。",
@@ -3129,6 +3128,9 @@ export const zhCN: TranslationResources = {
     showInFinder: "在 Finder 中显示",
     savedNote: "已保存 {{fileName}}",
     open: "打开",
+    openWith: "打开方式",
+    noAppOpens: "这部手机上没有能打开此类文件的应用。",
+    notWhole: "文件没有完整送达，因此未保存。请重试。",
     install: "安装",
     installFailed: "无法打开安装程序。",
     fileGone: "无法下载文件：文件已不存在。",

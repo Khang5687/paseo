@@ -3229,7 +3229,6 @@ export const fr: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Impossible d’obtenir le token de téléchargement.",
-    noDirectory: "Aucun dossier de téléchargement disponible.",
     hostUnavailable: "L’hôte de téléchargement est indisponible.",
     cancelled: "Téléchargement annulé.",
     failed: "Impossible de télécharger le fichier.",
@@ -3242,6 +3241,9 @@ export const fr: TranslationResources = {
     showInFinder: "Afficher dans le Finder",
     savedNote: "{{fileName}} enregistré",
     open: "Ouvrir",
+    openWith: "Ouvrir avec",
+    noAppOpens: "Aucune application de ce téléphone n'ouvre ce type de fichier.",
+    notWhole: "Le fichier n'est pas arrivé en entier, il n'a donc pas été enregistré. Réessayez.",
     install: "Installer",
     installFailed: "Impossible d'ouvrir le programme d'installation.",
     fileGone: "Impossible de télécharger le fichier : il n’existe plus.",

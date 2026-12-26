@@ -1,11 +1,12 @@
-import { Directory, File as FSFile, Paths } from "expo-file-system";
+import { Directory, File as FSFile, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
-import { resolveDownloadTargetFile } from "./cache-file";
+import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
-import { shareSavedFile } from "./share-file";
+import { shareFileUri } from "./share-file";
 import type { SaveOutcome, SaveRequest } from "./types";
+import { writeWhole } from "./write-whole";
 
 /** The folder inside the app's Documents that the Files app shows on iOS (Info.plist sharing keys). */
 const IOS_SAVE_DIRECTORY = "Downloads";
@@ -18,17 +19,25 @@ const IOS_SAVE_DIRECTORY = "Downloads";
  */
 export async function saveFile(request: SaveRequest): Promise<SaveOutcome> {
   const cached = await toCacheFile(request);
+  // What never arrived whole must not be handed on as the file.
+  if (request.byteLength !== null && cached.size !== request.byteLength) {
+    discardDownloadTargetFile(cached);
+    throw new Error(i18n.t("downloads.notWhole"));
+  }
   if (Platform.OS === "ios") {
     return request.preferences.askWhere
       ? shareFile(cached, request)
       : saveToFilesApp(cached, request.fileName);
   }
-  return saveToAndroidFolder(cached, request);
+  try {
+    return await saveToAndroidFolder(cached, request);
+  } finally {
+    discardDownloadTargetFile(cached);
+  }
 }
 
 async function toCacheFile({ content, fileName }: SaveRequest): Promise<FSFile> {
   if (content instanceof Uint8Array) {
-    // Resolve and write in one tick so two downloads of the same name cannot pick the same path.
     const file = resolveDownloadTargetFile(fileName);
     file.write(content);
     return file;
@@ -44,7 +53,7 @@ function nameExists(directory: Directory, name: string): boolean {
 }
 
 async function shareFile(file: FSFile, { fileName, mimeType }: SaveRequest): Promise<SaveOutcome> {
-  await shareSavedFile(file.uri, mimeType, fileName);
+  await shareFileUri(file.uri, mimeType, fileName);
   return { kind: "handedOff" };
 }
 
@@ -88,12 +97,17 @@ async function writeIntoFolder(
   file: FSFile,
   { fileName, mimeType }: SaveRequest,
 ): Promise<SaveOutcome> {
-  // A SAF folder renames the new document itself when the name is taken.
+  // The folder numbers the name itself when it is taken. It adds an extension when the type does
+  // not fit the name's own one, so the type comes from the name, not from the host.
   const target = directory.createFile(
     sanitizeDownloadFileName(fileName),
-    mimeType ?? "application/octet-stream",
+    file.type || "application/octet-stream",
   );
-  await file.copy(target, { overwrite: true });
-  file.delete();
-  return { kind: "saved", where: directory.name, revealPath: null };
+  await writeWhole({ size: file.size, open: () => file.open(FileMode.ReadOnly) }, target);
+  return {
+    kind: "saved",
+    where: directory.name,
+    revealPath: null,
+    openWith: { uri: target.uri, mimeType },
+  };
 }

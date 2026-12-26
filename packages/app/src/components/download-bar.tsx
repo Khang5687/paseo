@@ -15,11 +15,14 @@ import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout"
 import { getIsElectronMac } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
 import { canInstallPackage, installSavedPackage } from "@/downloads/install-package";
+import { canOpenWith, openSavedFileWith, openWith } from "@/downloads/open-with";
 import { canRevealSavedFile, revealSavedFile } from "@/downloads/reveal-file";
+import { useHasFilePanel } from "@/file-panels";
 import { OVERLAY_Z } from "@/lib/overlay-root";
-import { getOfflineFile } from "@/offline-files/store";
+import { getOfflineFile, useOfflineFiles, type OfflineFile } from "@/offline-files/store";
 import { useDownloadStore, type Download } from "@/stores/download-store";
 import { SPACING, type Theme } from "@/styles/theme";
+import { toErrorMessage } from "@/utils/error-messages";
 import { buildSavedFileRoute } from "@/utils/host-routes";
 
 const AUTO_DISMISS_DELAY = 3000;
@@ -69,7 +72,7 @@ export function DownloadBar() {
   const download = useActiveDownload();
   const dismissDownload = useDownloadStore((state) => state.dismissDownload);
 
-  const hasActions = Boolean(download?.saved || download?.revealPath);
+  const hasActions = Boolean(download?.saved || download?.revealPath || download?.openWith);
   useEffect(() => {
     if (!download || download.status === "downloading") return;
     const timeout = setTimeout(
@@ -167,6 +170,18 @@ function DownloadProgressRow({ download, floating }: { download: Download; float
   );
 }
 
+/** The Saved copy a note is about, once the index of saved files has loaded. */
+function useSavedFile(saved: Download["saved"]): OfflineFile | null {
+  const files = useOfflineFiles();
+  return useMemo(
+    () =>
+      (saved &&
+        files?.find((file) => file.serverId === saved.serverId && file.path === saved.path)) ??
+      null,
+    [files, saved],
+  );
+}
+
 function DownloadNoteRow({
   download,
   floating,
@@ -179,6 +194,12 @@ function DownloadNoteRow({
   const { t } = useTranslation();
   const toast = useToast();
   const { id, saved, revealPath, fileName } = download;
+  const savedFile = useSavedFile(saved);
+  const shownByPaseo = useHasFilePanel(download.serverId, savedFile);
+  const installs = Boolean(saved) && canInstallPackage(fileName);
+  // A file Paseo cannot show has one thing to do next: the app that can.
+  const opensElsewhere =
+    canOpenWith && !installs && (download.openWith || (savedFile && !shownByPaseo));
 
   const dismiss = useCallback(() => onDismiss(id), [id, onDismiss]);
   const open = useCallback(() => {
@@ -197,6 +218,15 @@ function DownloadNoteRow({
       toast.error(t("downloads.installFailed"));
     }
   }, [id, onDismiss, saved, t, toast]);
+  const openElsewhere = useCallback(async () => {
+    onDismiss(id);
+    try {
+      if (download.openWith) await openWith(download.openWith);
+      else if (savedFile) await openSavedFileWith(savedFile);
+    } catch (error) {
+      toast.error(toErrorMessage(error));
+    }
+  }, [download.openWith, id, onDismiss, savedFile, toast]);
   const reveal = useCallback(() => {
     if (revealPath) void revealSavedFile(revealPath);
   }, [revealPath]);
@@ -216,12 +246,22 @@ function DownloadNoteRow({
         <Text style={styles.noteText} numberOfLines={1} testID="download-note-text">
           {getNoteText(download, t)}
         </Text>
-        {saved ? (
+        {opensElsewhere ? (
+          <Button
+            variant="default"
+            size="sm"
+            onPress={openElsewhere}
+            testID="download-note-open-with"
+          >
+            {t("downloads.openWith")}
+          </Button>
+        ) : null}
+        {saved && !opensElsewhere ? (
           <Button variant="ghost" size="sm" onPress={open} testID="download-note-open">
             {t("downloads.open")}
           </Button>
         ) : null}
-        {saved && canInstallPackage(fileName) ? (
+        {installs ? (
           <Button variant="default" size="sm" onPress={install} testID="download-note-install">
             {t("downloads.install")}
           </Button>

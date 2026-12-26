@@ -15,7 +15,7 @@ Settings → Files → "Ask where to save" (`downloadAskWhere`) is on by default
 | iOS              | Share sheet (it has Save to Files and Save Video)       | `Documents/Downloads`, which Files shows as On My iPhone › Paseo                              |
 | Android          | System folder picker every time                         | A folder picked once (`downloadFolderUri`), then straight there                               |
 
-Share on the offline copy bar is a separate action. It always opens the share sheet on phones and the browser download on web, whatever this setting says.
+Share is a separate action. It always opens the share sheet on phones and the browser download on web, whatever this setting says. Nothing else on Android opens the share sheet.
 
 ## The download bar
 
@@ -24,7 +24,15 @@ Share on the offline copy bar is a separate action. It always opens the share sh
 - **Phone:** a full-width strip in its own row under the header (`DownloadStrip`, rendered by `CompactHeader`), so it pushes the screen down. Over the content it covered the chat's newest lines. While it shows, the chat's floating header stops floating (`FloatingHeaderLayout`). Every phone header can hold the strip, so it stays in view when the owner leaves the chat that started it; only the newest mounted header in an active panel draws it, so a screen under a pushed one or a kept workspace never shows a second copy.
 - **Wide window:** a centered box over the content, mounted once at the root, so it leaves the sidebar alone.
 
-The note says where the file went and what it can do next: Show in folder on desktop, and, for a file another device sent ([notifications.md](notifications.md)), Open, which goes to the Saved copy. An APK there also gets Install on Android.
+The note says where the file went and what it can do next: Show in folder on desktop, and, for a file another device sent ([notifications.md](notifications.md)), Open, which goes to the Saved copy. An APK there also gets Install on Android. A file Paseo has no panel for gets Open with instead of Open, and so does a file that went to a folder.
+
+## Open with
+
+On Android a file Paseo cannot show is handed to an app that can. `FileHandOff` (`downloads/file-hand-off.tsx`) is that page's main action, on the file page and on the Saved page, with Share as the small second choice. The offline copy bar above a file Paseo does show has both too. An APK gets Install in its place where the build may install packages.
+
+`downloads/open-with.android.ts` sends a plain `ACTION_VIEW` with read access to one file. Android shows its own list of apps, unless the owner picked "Always" for that kind of file. The type comes from `openWithType`: hosts report `application/octet-stream` for most binaries, and few apps claim that, so the type Android knows for the file's extension stands in. When no app claims the type, the same file goes out once more as `*/*`, which lists every app that opens anything.
+
+The app gets a copy in the cache folder with the file's own name (`copySavedFile`), because a Saved copy is named after an internal id. A file that is only on the host is saved here first, without a pin, so it ages out of Saved.
 
 ## Installing an APK
 
@@ -33,6 +41,8 @@ Install hands the Saved copy to Android's package installer: `ACTION_VIEW` with 
 The installer refuses apps that do not declare `REQUEST_INSTALL_PACKAGES`, and Google Play restricts that permission. `app.config.js` declares it only for the debug variant (`APP_VARIANT=development`, not F-Droid), and passes `extra.installPackages` so the app hides Install everywhere else (`canInstallPackages` in `constants/build-profile.ts`). The permission and the new module are native: they need a new Android build.
 
 ## Gotchas
+
+- **A file written to a picked folder is checked before the app says "saved".** The folder belongs to another app's document provider, and `file.copy(target, { overwrite: true })` in `expo-file-system` deletes the target document, then writes to its old address. `writeWhole` (`downloads/write-whole.ts`) writes the bytes into the new document itself, 1 MB at a time, and compares the sizes; on a mismatch it removes the document and the download fails. Do not go back to `copy` for a `content://` target.
 
 - **iOS shows all of Documents.** `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` (in `app.config.js`) expose the whole app Documents folder, including `SQLite/` and the skins cache. Downloads go in a `Downloads` subfolder so they stay apart from those. The keys are native config: they need a new iOS build.
 - **Android has no "save as" picker.** `expo-file-system` offers a folder picker (`Directory.pickDirectoryAsync`), not `ACTION_CREATE_DOCUMENT`, so "ask" picks a folder each time and keeps the file's own name. A real save-as dialog needs a small native module. The picked folder's permission is persisted by the library; when it is revoked or the folder is deleted, the next save asks again.

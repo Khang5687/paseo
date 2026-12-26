@@ -3167,7 +3167,6 @@ export const en = {
   },
   downloads: {
     requestTokenFailed: "Failed to request download token.",
-    noDirectory: "No download directory available.",
     hostUnavailable: "Download host is unavailable.",
     cancelled: "Download was cancelled.",
     failed: "Failed to download file.",
@@ -3180,6 +3179,9 @@ export const en = {
     showInFinder: "Show in Finder",
     savedNote: "{{fileName}} saved",
     open: "Open",
+    openWith: "Open with",
+    noAppOpens: "No app on this phone opens this kind of file.",
+    notWhole: "The file did not arrive whole, so it was not saved. Try again.",
     install: "Install",
     installFailed: "Could not open the installer.",
     fileGone: "Could not download the file: it is not there any more.",

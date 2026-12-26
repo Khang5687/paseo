@@ -3164,7 +3164,6 @@ export const vi: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Không thể lấy token tải xuống.",
-    noDirectory: "Không có thư mục để lưu tệp tải xuống.",
     hostUnavailable: "Máy chủ tải xuống không khả dụng.",
     cancelled: "Đã hủy tải xuống.",
     failed: "Không thể tải tệp xuống.",
@@ -3177,6 +3176,9 @@ export const vi: TranslationResources = {
     showInFinder: "Hiện trong Finder",
     savedNote: "Đã lưu {{fileName}}",
     open: "Mở",
+    openWith: "Mở bằng",
+    noAppOpens: "Không có ứng dụng nào trên điện thoại này mở được loại tệp này.",
+    notWhole: "Tệp chưa về đủ nên chưa được lưu. Hãy thử lại.",
     install: "Cài đặt",
     installFailed: "Không mở được trình cài đặt.",
     fileGone: "Không tải được tệp: tệp không còn ở đó.",

@@ -3190,7 +3190,6 @@ export const ptBR: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "Falha ao solicitar token de download.",
-    noDirectory: "Nenhuma pasta de download disponível.",
     hostUnavailable: "Host de download indisponível.",
     cancelled: "Download cancelado.",
     failed: "Falha ao baixar arquivo.",
@@ -3203,6 +3202,9 @@ export const ptBR: TranslationResources = {
     showInFinder: "Mostrar no Finder",
     savedNote: "{{fileName}} salvo",
     open: "Abrir",
+    openWith: "Abrir com",
+    noAppOpens: "Nenhum app deste celular abre este tipo de arquivo.",
+    notWhole: "O arquivo não chegou inteiro, por isso não foi salvo. Tente de novo.",
     install: "Instalar",
     installFailed: "Não foi possível abrir o instalador.",
     fileGone: "Não foi possível baixar o arquivo: ele não está mais lá.",
