@@ -526,8 +526,9 @@ test.describe("your messages on a phone", () => {
         await expect(row).toBeInViewport({ timeout: 300 });
       }).toPass();
       await row.click();
-      await expect.poll(() => jumps.heldCount()).toBe(2);
+      await expect(page.getByTestId("chat-outline-messages")).toHaveCount(0);
 
+      // The ask for the tapped message's page waits in line behind the held one.
       jumps.release();
       await expectTimelinePromptLandedBelowTop(page, agent.prompts[target - 1]);
       // The older rows come in after the jump has landed.
