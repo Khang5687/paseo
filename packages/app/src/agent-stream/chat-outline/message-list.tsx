@@ -189,11 +189,9 @@ function PlacedRows({
   const listRef = useRef<ReactNativeFlatList<OutlineMessage>>(null);
   const centered = (index: number) =>
     resolveListOffset({ index, count: rows.length, rowHeight, height });
+  const aim = () => (pointedSeq === null ? current : findCurrentMessage(rows, pointedSeq));
   // Rounded up to a whole row, so that at the end the last row is whole.
-  const [firstRow] = useState(() => {
-    const index = pointedSeq === null ? current : findCurrentMessage(rows, pointedSeq);
-    return Math.ceil(centered(index) / rowHeight);
-  });
+  const [firstRow] = useState(() => Math.ceil(centered(aim()) / rowHeight));
   const firstOffset = Math.min(firstRow * rowHeight, Math.max(0, rows.length * rowHeight - height));
   // Where the list was last put. Once the reader has moved it, new rows leave it alone.
   const placedRef = useRef(firstOffset);
@@ -240,7 +238,7 @@ function PlacedRows({
     const hasNewSize = shown.length !== rows.length;
     const hasMoved = Math.abs(offsetRef.current - placedRef.current) > rowHeight / 2;
     if (!hasMoved || shown.length === 0) {
-      place(centered(current), hasNewSize);
+      place(centered(aim()), hasNewSize);
       return;
     }
     if (shown === rows) return;
