@@ -177,7 +177,10 @@ it("rule: Save on a project page is on screen without scrolling, however long th
     asyncProperty(
       integer({ min: 320, max: 1700 }),
       integer({ min: 500, max: 1000 }),
-      array(string({ unit: "grapheme", maxLength: 200 }), { maxLength: 30 }),
+      array(string({ unit: "grapheme", maxLength: 200, size: "max" }), {
+        maxLength: 30,
+        size: "max",
+      }),
       async (width, height, names) => {
         await page.viewport(width, height);
         await openProjectPage(
