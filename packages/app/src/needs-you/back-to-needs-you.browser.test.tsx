@@ -1,41 +1,25 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { BackToBoardButton, BackToBoardPress } from "@/control-board/back-to-board-button";
+import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { leaveBoardFor } from "@/control-board/place-store";
 import { NO_VISITS, recordVisit, type VisitPlace } from "@/navigation/visit-history/model";
 import { useVisitStore } from "@/navigation/visit-history/store";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
-import { BackToNeedsYouButton, BackToNeedsYouPress } from "./back-to-needs-you";
+import { BackToNeedsYouButton } from "./back-to-needs-you";
 import { useNeedsYouLeftFor } from "./open";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const { phone } = vi.hoisted(() => ({
   phone: {
-    /** Android's own order: the newest listener first, until one takes the press. */
-    listeners: [] as (() => boolean)[],
     opened: [] as string[],
   },
 }));
 
-vi.mock("@/components/ui/isolated-bottom-sheet-modal/back-press", () => ({
-  systemBackPress: {
-    subscribe: (listener: () => boolean) => {
-      phone.listeners.push(listener);
-      return () => {
-        phone.listeners = phone.listeners.filter((entry) => entry !== listener);
-      };
-    },
-  },
-}));
 vi.mock("@/navigation/workspace-route-navigation", async (importActual) => ({
   ...(await importActual<typeof import("@/navigation/workspace-route-navigation")>()),
   navigateToRootPage: (_name: string, route: string) => phone.opened.push(route),
-}));
-vi.mock("expo-router/react-navigation", async (importActual) => ({
-  ...(await importActual<typeof import("expo-router/react-navigation")>()),
-  useIsFocused: () => true,
 }));
 
 const CHAT = { serverId: "srv", workspaceId: "ws" };
@@ -52,8 +36,6 @@ function openThrough(...places: VisitPlace[]) {
   act(() =>
     root?.render(
       <CompactViewportContext.Provider value>
-        <BackToBoardPress {...CHAT} isFocused />
-        <BackToNeedsYouPress {...CHAT} isFocused />
         <BackToBoardButton {...CHAT} />
         <BackToNeedsYouButton {...CHAT} />
       </CompactViewportContext.Provider>,
@@ -63,13 +45,6 @@ function openThrough(...places: VisitPlace[]) {
 
 const shownKeys = () =>
   [...container.querySelectorAll<HTMLElement>("[data-testid]")].map((key) => key.dataset.testid);
-function pressAndroidBack(): boolean {
-  let taken = false;
-  act(() => {
-    taken = phone.listeners.toReversed().some((listener) => listener());
-  });
-  return taken;
-}
 
 beforeEach(() => {
   phone.opened = [];
@@ -89,23 +64,18 @@ afterEach(() => {
 const cardOpened = (ref: typeof CHAT) =>
   act(() => useNeedsYouLeftFor.setState({ leftFor: `${ref.serverId}:${ref.workspaceId}` }));
 
-it("goes back to Needs you by the header's key, and by Android's Back", () => {
+it("goes back to Needs you by the header's key", () => {
   cardOpened(CHAT);
   openThrough(NEEDS_YOU, chat(CHAT));
   expect(shownKeys()).toEqual(["workspace-back-to-needs-you"]);
   act(() => container.querySelector<HTMLElement>("[data-testid]")?.click());
   expect(phone.opened).toEqual(["/needs-you"]);
-
-  openThrough(NEEDS_YOU, chat(CHAT));
-  expect(pressAndroidBack()).toBe(true);
-  expect(phone.opened).toEqual(["/needs-you", "/needs-you"]);
 });
 
 it("offers no way back in a chat that something else opened", () => {
   cardOpened(CHAT);
   openThrough(NEEDS_YOU, chat(OTHER), chat(CHAT));
   expect(shownKeys()).toEqual([]);
-  expect(pressAndroidBack()).toBe(false);
   openThrough(NEEDS_YOU, chat(OTHER));
   expect(shownKeys()).toEqual([]);
 });
