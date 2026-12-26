@@ -1,4 +1,5 @@
 import { findInlineRefTokens } from "@/composer/attachments/inline-refs";
+import { MessageWaitLine } from "@/composer/outbox/message-wait";
 import { AppearanceText } from "@/appearance/text";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import {
@@ -710,33 +711,35 @@ export const UserMessage = memo(function UserMessage({
         </View>
         {ownerRelay ? <MessageRelay relay={ownerRelay} serverId={serverId} /> : null}
         <PinChecklist serverId={serverId} agentId={agentId} itemId={itemId} images={images} />
-        <View
-          style={trailingRowStyle}
-          pointerEvents={showTrailingRow ? "auto" : "none"}
-          testID="user-message-trailing-row"
-        >
-          <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
-            {formattedTimestamp}
-          </Text>
-          {capabilities && isRewindableMessage(messageId, hasContent) ? (
-            <RewindMenu
-              capabilities={capabilities}
-              isPending={rewindMutation.isPending}
-              rewoundText={message}
-              onRewind={handleRewind}
-            />
-          ) : null}
-          {hasText ? (
-            <>
-              <MessageNoteControls getQuote={getMessageContent} />
-              <TurnCopyButton
-                getContent={getMessageContent}
-                containerStyle={userMessageStylesheet.copyButton}
-                accessibilityLabel={t("message.actions.copyMessage")}
+        <MessageWaitLine serverId={serverId} messageId={clientMessageId} isPending={isPending}>
+          <View
+            style={trailingRowStyle}
+            pointerEvents={showTrailingRow ? "auto" : "none"}
+            testID="user-message-trailing-row"
+          >
+            <Text style={userMessageStylesheet.timestampText} testID="user-message-timestamp">
+              {formattedTimestamp}
+            </Text>
+            {capabilities && isRewindableMessage(messageId, hasContent) ? (
+              <RewindMenu
+                capabilities={capabilities}
+                isPending={rewindMutation.isPending}
+                rewoundText={message}
+                onRewind={handleRewind}
               />
-            </>
-          ) : null}
-        </View>
+            ) : null}
+            {hasText ? (
+              <>
+                <MessageNoteControls getQuote={getMessageContent} />
+                <TurnCopyButton
+                  getContent={getMessageContent}
+                  containerStyle={userMessageStylesheet.copyButton}
+                  accessibilityLabel={t("message.actions.copyMessage")}
+                />
+              </>
+            ) : null}
+          </View>
+        </MessageWaitLine>
       </View>
       {hasAttachments ? (
         <View

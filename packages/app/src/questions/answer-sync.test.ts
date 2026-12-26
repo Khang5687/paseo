@@ -34,6 +34,7 @@ const runtime = vi.hoisted(() => ({
 vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({
     getSnapshot: () => runtime.snapshot,
+    getClient: () => (runtime.snapshot as { client: unknown } | null)?.client ?? null,
     subscribeAll: (listener: () => void) => {
       runtime.listeners.add(listener);
       return () => runtime.listeners.delete(listener);
@@ -56,6 +57,8 @@ class Host {
   heldAtMessage: string | undefined;
 
   readonly client = {
+    isConnected: true,
+    getLastServerInfoMessage: () => null,
     setAgentQuestionAnswer: async (input: { questionId: string; answer: AgentQuestionAnswer }) => {
       if (!this.online) throw new Error("Transport not connected");
       if (this.delay > 0) await new Promise((resolve) => setTimeout(resolve, this.delay));
@@ -186,7 +189,6 @@ async function typeAndSend(input: {
     await vi.advanceTimersByTimeAsync(pause);
   }
   const sending = sendQuestionAnswers({
-    client: host.client as unknown as Parameters<typeof sendQuestionAnswers>[0]["client"],
     serverId,
     agentId,
     questions: host.questions(),
@@ -201,7 +203,7 @@ async function typeAndSend(input: {
     typed("Q1", input.during[0]);
   }
   await vi.advanceTimersByTimeAsync(5_000);
-  expect(await sending).toBe(true);
+  expect(await sending).toBe("sent");
   return host;
 }
 

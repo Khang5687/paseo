@@ -1,3 +1,4 @@
+import type { NetworkState } from "expo-network";
 import type { AppState } from "react-native";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import type {
@@ -282,5 +283,20 @@ export function bindHostRuntimeAppState(
     store.setAppVisible(state === "active");
   });
   store.setAppVisible(appState.currentState === "active");
+  return () => subscription.remove();
+}
+
+/** Tries the hosts at once when the device is on a network again, or on another one. */
+export function bindHostRuntimeNetwork(
+  store: { reconnectNow: () => void },
+  onNetworkState: (listener: (state: NetworkState) => void) => { remove: () => void },
+): () => void {
+  let network: string | null = null;
+  const subscription = onNetworkState(({ isConnected, type }) => {
+    const next = isConnected ? String(type) : null;
+    // Android repeats the state whenever the signal changes a little.
+    if (next !== null && next !== network) store.reconnectNow();
+    network = next;
+  });
   return () => subscription.remove();
 }

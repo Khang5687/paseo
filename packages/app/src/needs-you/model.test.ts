@@ -14,6 +14,7 @@ import {
 import { describe, expect, test } from "vitest";
 import type { AgentOpenQuestion, AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
+import { answerKey } from "@/questions/answer-store";
 import type { PendingPermission } from "@/types/shared";
 import {
   chatListState,
@@ -24,6 +25,7 @@ import {
   listNeedsYouChats,
   listOwnerTodos,
   openChatInput,
+  withoutAnswersOnTheWay,
   type ChatPlaces,
   type ListedHost,
   type NeedsYouSessionInput,
@@ -481,6 +483,38 @@ test("rule: Open chat goes to the agent whose question or box waits, also beside
 });
 
 const minute = (count: number) => new Date(Date.UTC(2026, 0, 1, 0, count)).toISOString();
+
+test("answers on their way to a host that is away take their cards, and only those, off the list", () => {
+  const omen = session({
+    workspaces: [
+      workspace("answered", "needs_input", minute(1)),
+      workspace("half", "needs_input", minute(2)),
+      workspace("asks", "needs_input", minute(3)),
+    ],
+    agents: {
+      a: { workspaceId: "answered", openQuestions: [question("Q1")] },
+      b: { workspaceId: "half", openQuestions: [question("Q1"), question("Q2")] },
+      c: { workspaceId: "asks", openQuestions: [question("Q1")] },
+    },
+    permissions: [permissionBox("c", "p1")],
+  });
+  const onTheWay = new Set(["a", "b", "c"].map((agentId) => answerKey("omen", agentId, "Q1")));
+
+  const left = withoutAnswersOnTheWay(
+    listNeedsYouChats({ omen }, () => false),
+    onTheWay,
+  );
+
+  const cards = left.map((chat) => [
+    chat.workspaceId,
+    chat.questionGroups.flatMap((group) => group.questions).map(({ id }) => id),
+    chat.permissions.length,
+  ]);
+  expect(cards).toEqual([
+    ["half", ["Q2"], 0],
+    ["asks", [], 1],
+  ]);
+});
 
 describe("the list while he answers", () => {
   test("a card he types in stays when its agent goes to work, and where it is", () => {

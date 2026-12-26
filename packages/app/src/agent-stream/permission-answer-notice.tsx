@@ -4,7 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { useHosts } from "@/runtime/host-runtime";
+import { useGoesOutText } from "@/hosts/goes-out-text";
 import type { PermissionAnswer } from "./permission-answers";
 
 /** Where his answer is while the host does not have it: it waits for the host, or it failed. */
@@ -18,7 +18,7 @@ export function PermissionAnswerNotice({
   onCancel: () => void;
 }): ReactElement | null {
   const { t } = useTranslation();
-  const waitingText = useWaitingAnswerText(serverId);
+  const waitingText = useGoesOutText(serverId);
   const canCancel = answer?.canCancel === true;
   const waiting = useMemo(
     () => (
@@ -58,13 +58,6 @@ export function PermissionAnswerNotice({
       testID="permission-answer-failed"
     />
   );
-}
-
-export function useWaitingAnswerText(serverId: string): string {
-  const { t } = useTranslation();
-  const hosts = useHosts();
-  const host = hosts.find((candidate) => candidate.serverId === serverId)?.label ?? serverId;
-  return t("common.states.goesOutWhenBack", { host });
 }
 
 const styles = StyleSheet.create((theme) => ({

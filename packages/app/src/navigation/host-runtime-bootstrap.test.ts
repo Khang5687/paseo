@@ -7,6 +7,7 @@ import {
   resolveStartupRoute,
   startHostRuntimeBootstrap,
   bindHostRuntimeAppState,
+  bindHostRuntimeNetwork,
 } from "./host-runtime-bootstrap";
 import type { DaemonStartResult, StartDaemonIfEnabledInput } from "@/runtime/daemon-start-service";
 
@@ -552,4 +553,27 @@ describe("host runtime app lifecycle", () => {
       expect(subscribed).toBe(false);
     },
   );
+});
+
+it("tries the hosts when the device joins a network, not on every report of the same one", () => {
+  type Listener = Parameters<Parameters<typeof bindHostRuntimeNetwork>[1]>[0];
+  let report: Listener = () => {};
+  let tries = 0;
+  const unbind = bindHostRuntimeNetwork({ reconnectNow: () => (tries += 1) }, (listener) => {
+    report = listener;
+    return { remove: () => (report = () => {}) };
+  });
+  const after = (state: { isConnected: boolean; type: string }) => {
+    report(state as Parameters<Listener>[0]);
+    return tries;
+  };
+
+  expect(after({ isConnected: false, type: "NONE" })).toBe(0);
+  expect(after({ isConnected: true, type: "WIFI" })).toBe(1);
+  expect(after({ isConnected: true, type: "WIFI" })).toBe(1);
+  expect(after({ isConnected: true, type: "CELLULAR" })).toBe(2);
+  expect(after({ isConnected: false, type: "NONE" })).toBe(2);
+  expect(after({ isConnected: true, type: "CELLULAR" })).toBe(3);
+  unbind();
+  expect(after({ isConnected: true, type: "WIFI" })).toBe(3);
 });

@@ -18,6 +18,7 @@ import { askShowMe } from "@/markup/show-me";
 import { rememberMarkedPhoto } from "@/markup/store";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { goesOutText } from "@/hosts/goes-out-text";
 import { Key } from "./keycap";
 import { setBoardView, showRound, type BoardPad } from "./place-store";
 import { replyHasPicture, type ReadyChat } from "./ready";
@@ -128,9 +129,13 @@ export function BoardMarkUpPad({ pad, phone }: { pad: BoardPad; phone: boolean }
       showRound();
       const chat = { serverId: pad.serverId, agentId: pad.agentId };
       sendMarkedPicture(chat, result, resolveSendNowBehavior(settings)).then(
-        () => {
+        (outcome) => {
           forgetPadDrawing(pad, page);
-          toast.show(t("markup.sent", { title: pad.title }));
+          toast.show(
+            outcome === "waiting"
+              ? goesOutText(t, pad.serverId)
+              : t("markup.sent", { title: pad.title }),
+          );
           return undefined;
         },
         (error: unknown) => {

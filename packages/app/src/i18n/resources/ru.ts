@@ -407,7 +407,8 @@ export const ru: TranslationResources = {
       notice_other: "Отправка {{count}} фото в {{chat}}",
       notice_few: "Отправка {{count}} фото в {{chat}}",
       notice_many: "Отправка {{count}} фото в {{chat}}",
-      channel: "Отправка фото",
+      messageNotice: "Отправка сообщения в {{chat}}",
+      channel: "Отправка сообщений",
       untitledChat: "чат",
     },
     errors: {
@@ -3497,7 +3498,6 @@ export const ru: TranslationResources = {
     draft: "Не закончено, поэтому не будет отправлено.",
     useDraft: "Использовать",
     sentWaiting: "Вы отправили: «{{text}}». Ждём агента.",
-    notConnected: "Нет связи. Ответы сохранены, нажмите «Отправить» ещё раз.",
     pillNotSent_one: "{{count}} ответ не отправлен",
     pillNotSent_other: "Не отправлено ответов: {{count}}",
     pillNotSent_few: "{{count}} ответа не отправлены",
@@ -3823,7 +3823,6 @@ export const ru: TranslationResources = {
       more_many: "Ещё {{count}} для вас",
       openChat: "Открыть чат ›",
       send: "Отправить",
-      notConnected: "Нет связи. Ничего не отправлено, попробуйте ещё раз.",
     },
     loading: "Загружаем ваши чаты…",
     hostsAway: "Нет связи: {{hosts}}. Чаты оттуда могут здесь отсутствовать.",
@@ -4974,9 +4973,9 @@ export const ru: TranslationResources = {
           "Считает, какими экранами и кнопками вы пользуетесь на этом устройстве, для страницы расхода агентов. Только названия и числа, без текста.",
       },
       sendPhotosInBackground: {
-        label: "Отправлять фото в фоне",
+        label: "Отправлять в фоне",
         description:
-          "Сохраняет сообщения с фото на этом устройстве и досылает их после потери связи или выхода из приложения",
+          "Досылает фото и сообщения, которые ждут свой хост, когда вы выходите из приложения",
       },
       pluginExecutionBypass: {
         label: "Запускать плагины без запроса",

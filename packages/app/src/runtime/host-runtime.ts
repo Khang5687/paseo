@@ -1320,6 +1320,13 @@ export class HostRuntimeController {
     this.activeClient?.ensureConnected({ verify: true });
   }
 
+  /** The network is back, or he asks for the host: tries now instead of after the backoff. */
+  reconnectNow(): void {
+    if (!this.started || this.suspended) return;
+    this.ensureConnected({ verify: true });
+    if (this.snapshot.connectionStatus !== "online") void this.runProbeCycleNow();
+  }
+
   async reconnectVia(originServerId: string): Promise<void> {
     const routes = this.host.connections.filter(
       (connection) =>
@@ -3910,6 +3917,13 @@ export class HostRuntimeStore {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
     }
+  }
+
+  /** Tries one host, or every host, now. A host whose socket the app closed stays closed. */
+  reconnectNow(serverId?: string): void {
+    const controllers =
+      serverId === undefined ? this.controllers.values() : [this.controllers.get(serverId)];
+    for (const controller of controllers) controller?.reconnectNow();
   }
 
   setAppVisible(visible: boolean): void {

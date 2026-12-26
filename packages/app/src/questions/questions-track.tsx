@@ -4,13 +4,11 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
-import { isTransientSendError } from "@/composer/outbox/model";
 import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
-import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
 import { AnswersFooter } from "./answers-footer";
@@ -131,7 +129,6 @@ function OpenQuestionsPanel({
 }): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
-  const client = useHostRuntimeClient(serverId);
   const { settings } = useAppSettings();
   const [sending, setSending] = useState(false);
   const answeredCount = questions.filter((question) =>
@@ -139,23 +136,20 @@ function OpenQuestionsPanel({
   ).length;
 
   const handleSend = useCallback(() => {
-    if (!client) return;
     recordTap("questions_send");
     setSending(true);
     sendQuestionAnswers({
-      client,
       serverId,
       agentId,
       questions,
       answerFor: (question) => answers.get(question.id),
       activeTurnBehavior: resolveSendNowBehavior(settings),
     })
-      .catch((error: unknown) => {
-        if (isTransientSendError(error)) toast.error(t("questions.notConnected"));
-        else toast.error(error instanceof Error ? error.message : t("questions.sendFailed"));
-      })
+      .catch((error: unknown) =>
+        toast.error(error instanceof Error ? error.message : t("questions.sendFailed")),
+      )
       .finally(() => setSending(false));
-  }, [agentId, answers, client, questions, serverId, settings, t, toast]);
+  }, [agentId, answers, questions, serverId, settings, t, toast]);
 
   const getCopyText = useCallback(
     () => buildAnswerMessage(questions, (question) => answers.get(question.id))?.text ?? null,
@@ -186,7 +180,6 @@ function OpenQuestionsPanel({
         getCopyText={getCopyText}
         answered={answeredCount}
         sending={sending}
-        connected={client !== null}
         onSend={handleSend}
         style={styles.footer}
         ids="open-questions"

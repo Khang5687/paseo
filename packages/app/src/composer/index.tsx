@@ -1056,7 +1056,6 @@ function ComposerContentImpl({
   });
 
   const { settings: appSettings } = useAppSettings();
-  const sendPhotosInBackground = appSettings.sendPhotosInBackground;
   // The error of a send whose message came back to the composer; it offers Retry.
   const retryableSendErrorRef = useRef<string | null>(null);
 
@@ -1692,9 +1691,6 @@ function ComposerContentImpl({
       activeTurnBehavior: "interrupt" | "steer",
       spoken: boolean,
     ) => {
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
       const { currentProvider, currentModel, stagedProviderSwitch } = captureComposerTarget(
         serverId,
         targetAgentId,
@@ -1716,9 +1712,7 @@ function ComposerContentImpl({
           submission: createMessageSubmissionWriter(serverId),
           checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
           resendClient: () => getResendClient(serverId),
-          ...(sendPhotosInBackground
-            ? { outbox: createComposerOutbox(serverId, targetAgentId) }
-            : {}),
+          outbox: createComposerOutbox(serverId, targetAgentId),
           currentProvider,
           currentModel,
           stagedProviderSwitch: stagedProviderSwitch?.snapshot,
@@ -1731,7 +1725,7 @@ function ComposerContentImpl({
                 normalizeAgentSnapshot(agent, serverId),
               );
             }
-            if (stagedProviderSwitch) {
+            if (stagedProviderSwitch && client) {
               // A failure is kept as failed startup settings, which the error slot renders.
               await settleCommittedProviderSwitch({
                 serverId,
@@ -1756,15 +1750,7 @@ function ComposerContentImpl({
       }
       onAttentionPromptSend?.();
     };
-  }, [
-    client,
-    onAttentionPromptSend,
-    sendPhotosInBackground,
-    serverId,
-    setSendError,
-    supportsForgeSearch,
-    t,
-  ]);
+  }, [client, onAttentionPromptSend, serverId, setSendError, supportsForgeSearch]);
 
   useLayoutEffect(() => {
     onSubmitMessageRef.current = onSubmitMessage;
@@ -1817,9 +1803,6 @@ function ComposerContentImpl({
       activeTurnBehavior: ActiveTurnBehavior | undefined,
       ahead: readonly string[] | null,
     ) => {
-      if (!client) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
       const targetAgentId = agentIdRef.current;
       const { stagedProviderSwitch: sent } = captureComposerTarget(serverId, targetAgentId);
       const messageId = await enqueueComposerAgentMessage({
@@ -1836,9 +1819,7 @@ function ComposerContentImpl({
         stagedProviderSwitch: sent?.snapshot,
         checkDelivery: createMessageDeliveryCheck(serverId, targetAgentId),
         resendClient: () => getResendClient(serverId),
-        ...(sendPhotosInBackground
-          ? { outbox: createComposerOutbox(serverId, targetAgentId) }
-          : {}),
+        outbox: createComposerOutbox(serverId, targetAgentId),
         waitForAgentArchiveSettled: () =>
           getHostRuntimeStore().whenAgentArchiveSettled(serverId, targetAgentId),
         // The host owns the switch now. A choice made since then stays staged.
@@ -1846,13 +1827,13 @@ function ComposerContentImpl({
           if (sent) settleStagedProviderSwitch(serverId, targetAgentId, sent);
         },
       });
-      if (!messageId || !ahead || !canMoveQueued) return;
+      if (!messageId || !ahead || !canMoveQueued || !client) return;
       // The message is safe in the queue by now, so its place is no reason to call the send failed.
       await returnToPlaceInQueue({ client, agentId: targetAgentId, messageId, ahead }).catch(
         (error) => console.warn("[Composer] Failed to move the edited message back", error),
       );
     },
-    [canMoveQueued, client, sendPhotosInBackground, serverId, supportsForgeSearch, t],
+    [canMoveQueued, client, serverId, supportsForgeSearch],
   );
 
   // The error line shows only in the chat it belongs to, and he may be reading another one by now.
@@ -2761,11 +2742,12 @@ function ComposerContentImpl({
   // Focusing the composer on a touch screen raises the on-screen keyboard over the conversation.
   const messageInputAutoFocus = autoFocus && isDesktopWebBreakpoint && hasFinePointer;
   const submitLoadingPressHandler = isAgentRunning ? handleStopPress : undefined;
-  const restoreFailedOutboxEntry = useCallback(
+  const restoreOutboxEntry = useCallback(
     (entry: OutboxEntry) => {
-      returnToDraft(entry);
-      retryableSendErrorRef.current = entry.failure;
-      setSendError(entry.failure);
+      // Answers are still on their question cards, and those are back.
+      if (!entry.questionIds) returnToDraft(entry);
+      retryableSendErrorRef.current = entry.questionIds ? null : entry.failure;
+      setSendError(entry.failure || null);
     },
     [returnToDraft, setSendError],
   );
@@ -2773,7 +2755,7 @@ function ComposerContentImpl({
     serverId,
     agentId,
     canRestore: isAgentChat && !isProcessing,
-    restore: restoreFailedOutboxEntry,
+    restore: restoreOutboxEntry,
   });
   const sendingPhotosText = sendingPhotos
     ? t("composer.sendingPhotos", { count: sendingPhotos.total, current: sendingPhotos.current })

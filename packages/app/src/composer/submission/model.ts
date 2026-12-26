@@ -73,7 +73,7 @@ export interface MessageSubmissionRejectionResult {
 
 export function beginMessageSubmission(
   submissions: readonly MessageSubmissionRecord[],
-  input: PendingMessageSubmission,
+  input: PendingMessageSubmission & { waitsForHost?: boolean },
   hostPromptedAt: number | null = null,
 ): MessageSubmissionRecord[] {
   if (submissions.some((submission) => submission.clientMessageId === input.clientMessageId)) {

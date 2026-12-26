@@ -6,6 +6,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
+import { answerKey } from "@/questions/answer-store";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
@@ -334,6 +335,31 @@ export function listNeedsYouChats(
     }
   }
   return chats.sort(compareWaitingSince);
+}
+
+/**
+ * The chats without the questions whose answers wait on this device for their host. A chat with
+ * nothing else to ask leaves the list; its host still counts it as waiting until it is back.
+ * `onTheWay` holds the cards by `answerKey`.
+ */
+export function withoutAnswersOnTheWay(
+  chats: NeedsYouChat[],
+  onTheWay: ReadonlySet<string>,
+): NeedsYouChat[] {
+  if (onTheWay.size === 0) return chats;
+  return chats.flatMap((chat) => {
+    const questionGroups = chat.questionGroups.flatMap((group) => {
+      const questions = group.questions.filter(
+        (question) => !onTheWay.has(answerKey(chat.serverId, group.agentId, question.id)),
+      );
+      return questions.length > 0 ? [{ ...group, questions }] : [];
+    });
+    if (questionGroups.length > 0 || chat.questionGroups.length === 0) {
+      return [{ ...chat, questionGroups }];
+    }
+    const asksMore = chat.permissions.length > 0 || chat.waitingCommands.length > 0;
+    return asksMore ? [{ ...chat, questionGroups }] : [];
+  });
 }
 
 /** Since when each shown chat waits, as the page last placed it. */

@@ -398,7 +398,8 @@ export const fr: TranslationResources = {
     sendInBackground: {
       notice_one: "Envoi de {{count}} photo à {{chat}}",
       notice_other: "Envoi de {{count}} photos à {{chat}}",
-      channel: "Envoi de photos",
+      messageNotice: "Envoi d’un message à {{chat}}",
+      channel: "Envoi de messages",
       untitledChat: "une discussion",
     },
     errors: {
@@ -3499,7 +3500,6 @@ export const fr: TranslationResources = {
     draft: "Pas terminée, donc Envoyer l’ignore.",
     useDraft: "L’utiliser",
     sentWaiting: "Vous avez envoyé : « {{text}} ». En attente de l’agent.",
-    notConnected: "Non connecté. Vos réponses sont gardées, touchez à nouveau Envoyer.",
     pillNotSent_one: "{{count}} réponse non envoyée",
     pillNotSent_other: "{{count}} réponses non envoyées",
   },
@@ -3800,7 +3800,6 @@ export const fr: TranslationResources = {
       more_other: "{{count}} autres pour vous",
       openChat: "Ouvrir le chat ›",
       send: "Envoyer",
-      notConnected: "Non connecté. Rien n’a été envoyé, réessayez.",
     },
     loading: "Chargement de vos chats…",
     hostsAway: "Non connecté : {{hosts}}. Des chats peuvent manquer ici.",
@@ -4934,9 +4933,9 @@ export const fr: TranslationResources = {
           "Compte les écrans et boutons que vous utilisez sur cet appareil, pour Usage des agents. Noms et nombres seulement, jamais de texte.",
       },
       sendPhotosInBackground: {
-        label: "Continuer l’envoi des photos en arrière-plan",
+        label: "Continuer l’envoi en arrière-plan",
         description:
-          "Enregistre sur cet appareil les messages avec photos et termine leur envoi après une perte de connexion ou quand vous quittez l’app",
+          "Termine l’envoi des photos et des messages qui attendent leur hôte quand vous quittez l’app",
       },
       pluginExecutionBypass: {
         label: "Exécuter les plugins sans demander",

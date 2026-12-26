@@ -397,7 +397,8 @@ export const vi: TranslationResources = {
     sendInBackground: {
       notice_one: "Đang gửi {{count}} ảnh tới {{chat}}",
       notice_other: "Đang gửi {{count}} ảnh tới {{chat}}",
-      channel: "Gửi ảnh",
+      messageNotice: "Đang gửi tin nhắn tới {{chat}}",
+      channel: "Gửi tin nhắn",
       untitledChat: "cuộc trò chuyện",
     },
     errors: {
@@ -3439,7 +3440,6 @@ export const vi: TranslationResources = {
     draft: "Chưa viết xong, nên nút Gửi bỏ qua.",
     useDraft: "Dùng",
     sentWaiting: 'Bạn đã gửi: "{{text}}". Đang chờ agent.',
-    notConnected: "Chưa kết nối. Câu trả lời vẫn được giữ, hãy bấm Gửi lại.",
     pillNotSent_one: "{{count}} câu trả lời chưa gửi",
     pillNotSent_other: "{{count}} câu trả lời chưa gửi",
   },
@@ -3735,7 +3735,6 @@ export const vi: TranslationResources = {
       more_other: "Còn {{count}} cần bạn",
       openChat: "Mở chat ›",
       send: "Gửi",
-      notConnected: "Chưa kết nối. Chưa gửi gì cả, hãy thử lại.",
     },
     loading: "Đang tải các chat của bạn…",
     hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu chat ở đó.",
@@ -4852,9 +4851,8 @@ export const vi: TranslationResources = {
           "Đếm màn hình và nút bạn dùng trên thiết bị này, cho trang Mức dùng agent. Chỉ tên và số lần, không có chữ bạn gõ.",
       },
       sendPhotosInBackground: {
-        label: "Tiếp tục gửi ảnh khi chạy nền",
-        description:
-          "Lưu tin nhắn có ảnh trên thiết bị này và gửi nốt sau khi mất kết nối hoặc khi bạn rời ứng dụng",
+        label: "Tiếp tục gửi khi chạy nền",
+        description: "Gửi nốt ảnh và tin nhắn đang chờ máy chủ khi bạn rời ứng dụng",
       },
       pluginExecutionBypass: {
         label: "Chạy plugin không cần hỏi",

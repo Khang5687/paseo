@@ -3,14 +3,17 @@ import { z } from "zod";
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
-import { OutboxEntrySchema, type OutboxEntry } from "./model";
+import { countOutboxPhotos, OutboxEntrySchema, type OutboxEntry } from "./model";
 
 const OUTBOX_STORE_VERSION = 1;
 
 interface OutboxState {
   entries: Record<string, OutboxEntry>;
-  /** Ids of messages that wait for their host now. Not saved: a restart finds out again. */
-  waiting: Record<string, true>;
+  /**
+   * The messages no composer waits for: whether each waits for its host now. Not saved: a restart
+   * finds out again.
+   */
+  waiting: Record<string, boolean>;
   setWaiting: (id: string, waiting: boolean) => void;
   put: (entry: OutboxEntry) => void;
   remove: (id: string) => void;
@@ -27,17 +30,16 @@ export const useOutboxStore = create<OutboxState>()(
       entries: {},
       waiting: {},
       setWaiting: (id, waiting) =>
-        set((state) => {
-          if (id in state.waiting === waiting) return state;
-          const { [id]: _was, ...rest } = state.waiting;
-          return { waiting: waiting ? { ...rest, [id]: true } : rest };
-        }),
+        set((state) =>
+          state.waiting[id] === waiting ? state : { waiting: { ...state.waiting, [id]: waiting } },
+        ),
       put: (entry) => set((state) => ({ entries: { ...state.entries, [entry.id]: entry } })),
       remove: (id) =>
         set((state) => {
           if (!(id in state.entries)) return state;
-          const { [id]: _removed, ...rest } = state.entries;
-          return { entries: rest };
+          const { [id]: _removed, ...entries } = state.entries;
+          const { [id]: _was, ...waiting } = state.waiting;
+          return { entries, waiting };
         }),
     }),
     {
@@ -71,43 +73,59 @@ export function collectOutboxAttachmentIds(): Set<string> {
   return ids;
 }
 
-/**
- * One chat's newest entry still sending (`failed: false`, its composer's "Sending 2 of 4 photos"
- * line), or newest failed one (`failed: true`, handed back to its composer).
- */
-export function selectChatOutboxEntry(
+/** One chat's newest entry that ended without being sent; its composer gets it back. */
+export function selectReturnedEntry(
   state: Pick<OutboxState, "entries">,
-  chat: { serverId: string; agentId: string; failed: boolean },
+  chat: { serverId: string; agentId: string },
+): OutboxEntry | null {
+  return newestOf(state, chat, (entry) => entry.failure !== null);
+}
+
+/** One chat's newest entry whose photos are uploading now: "Sending 2 of 4 photos". */
+export function selectUploadingEntry(
+  state: Pick<OutboxState, "entries" | "waiting">,
+  chat: { serverId: string; agentId: string },
+): OutboxEntry | null {
+  return newestOf(
+    state,
+    chat,
+    (entry) => entry.failure === null && !state.waiting[entry.id] && countOutboxPhotos(entry) > 0,
+  );
+}
+
+function newestOf(
+  state: Pick<OutboxState, "entries">,
+  chat: { serverId: string; agentId: string },
+  matches: (entry: OutboxEntry) => boolean,
 ): OutboxEntry | null {
   let newest: OutboxEntry | null = null;
   for (const entry of Object.values(state.entries)) {
     if (entry.serverId !== chat.serverId || entry.agentId !== chat.agentId) continue;
-    if ((entry.failure !== null) !== chat.failed) continue;
+    if (!matches(entry)) continue;
     if (!newest || entry.createdAt > newest.createdAt) newest = entry;
   }
   return newest;
 }
 
 /**
- * Where a message is while it is on the list, or null once it is off: it waits for its host,
- * `waiting-for-answer` when it left once and may have arrived, or it is on its way.
+ * Whether a message waits for its host: `cancellable`, or `may-have-arrived` when it left the
+ * device once and only its answer is missing. Null when it does not wait.
  */
-export function selectOutboxMessage(
+export function selectMessageWait(
   state: Pick<OutboxState, "entries" | "waiting">,
   id: string | undefined,
-): "waiting" | "waiting-for-answer" | "sending" | null {
+): "cancellable" | "may-have-arrived" | null {
   const entry = id === undefined ? undefined : state.entries[id];
-  if (!entry || entry.failure !== null) return null;
-  if (!(entry.id in state.waiting)) return "sending";
-  return entry.sendStarted ? "waiting-for-answer" : "waiting";
+  if (!entry || entry.failure !== null || !state.waiting[entry.id]) return null;
+  return entry.sendStarted ? "may-have-arrived" : "cancellable";
 }
 
-/** The ❓ questions whose answers are on the list. */
+/** The ❓ questions whose answers go out by themselves, by chat: their cards are away until then. */
 export function listQuestionsOnTheWay(
-  state: Pick<OutboxState, "entries">,
+  state: Pick<OutboxState, "entries" | "waiting">,
 ): Array<{ serverId: string; agentId: string; questionId: string }> {
-  return Object.values(state.entries).flatMap(({ serverId, agentId, questionIds, failure }) =>
-    failure === null
+  return Object.values(state.entries).flatMap(({ id, serverId, agentId, questionIds, failure }) =>
+    failure === null && id in state.waiting
       ? (questionIds ?? []).map((questionId) => ({ serverId, agentId, questionId }))
       : [],
   );

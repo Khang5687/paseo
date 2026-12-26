@@ -5,6 +5,7 @@ import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
 import { composeRewoundAttachments } from "@/components/rewind/composer-restore";
 import { dispatchComposerAgentMessage } from "@/composer/actions";
 import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
+import { createComposerOutbox } from "@/composer/outbox";
 import {
   createMessageDeliveryCheck,
   getResendClient,
@@ -46,6 +47,7 @@ async function sendAgain(
       ),
     }),
     submission: createMessageSubmissionWriter(serverId),
+    outbox: createComposerOutbox(serverId, agentId),
     checkDelivery: createMessageDeliveryCheck(serverId, agentId),
     resendClient: () => getResendClient(serverId),
   });

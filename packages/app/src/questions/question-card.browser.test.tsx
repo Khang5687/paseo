@@ -61,12 +61,12 @@ vi.mock("@/runtime/host-runtime", () => ({
     subscribeAll: () => () => {},
   }),
   useHostRuntimeClient: () => null,
+  useHosts: () => [],
 }));
 
 // A card only shows and saves answers. What sends them loads the whole composer.
 vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
 vi.mock("@/composer/input/state", () => ({ resolveSendNowBehavior: vi.fn() }));
-vi.mock("@/composer/outbox/model", () => ({ isTransientSendError: vi.fn() }));
 vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
 vi.mock("@/hooks/use-settings", () => ({ useAppSettings: vi.fn() }));
 vi.mock("@/usage-store/taps", () => ({ recordTap: vi.fn() }));

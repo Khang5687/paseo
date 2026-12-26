@@ -22,6 +22,8 @@ export interface OutboxEntry {
   agentId: string;
   /** The words as typed, before the spoken-input tag. */
   text: string;
+  /** What the chat shows for a message with no words. */
+  shownText?: string;
   spoken: boolean;
   attachments: UserComposerAttachment[];
   attachmentSubmitFormat: ComposerAttachmentSubmitFormat;
@@ -34,17 +36,24 @@ export interface OutboxEntry {
   /** The end of the agent's history when it was sent; the message can only come after it. */
   since: { epoch: string; seq: number } | null;
   createdAt: number;
-  /** Why a send nobody waits for any more failed; the chat's composer hands it back. */
+  /**
+   * Why a send nobody waits for any more failed, or "" when he took it back. The chat's composer
+   * hands it back.
+   */
   failure: string | null;
   /** The ❓ questions the message answers. Their cards are away while it is on the list. */
   questionIds?: string[];
 }
+
+/** How a send ends: `waiting` when the host is away and the message goes out by itself later. */
+export type OutboxSendResult = "delivered" | "queued" | "waiting";
 
 export const OutboxEntrySchema = z.strictObject({
   id: z.string(),
   serverId: z.string(),
   agentId: z.string(),
   text: z.string(),
+  shownText: z.string().optional(),
   spoken: z.boolean(),
   attachments: z.array(UserComposerAttachmentSchema),
   attachmentSubmitFormat: z.enum(["forge", "legacy-github"]),

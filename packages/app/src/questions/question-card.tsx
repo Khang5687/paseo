@@ -12,6 +12,7 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { MarkdownRenderer } from "@/components/markdown/renderer";
 import { Button } from "@/components/ui/button";
+import { useQuestionsOnTheWay } from "./on-the-way";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
@@ -34,11 +35,16 @@ const EMPTY_FILES: AgentQuestionAnswerFile[] = [];
 
 /** An agent's open ❓ questions, with the answer each card shows: this device's or the host's. */
 export function useOpenQuestionAnswers(serverId: string, agentId: string) {
-  const questions = useSessionStore((state) => {
+  const open = useSessionStore((state) => {
     const session = state.sessions[serverId];
     const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
     return agent?.openQuestions ?? EMPTY_QUESTIONS;
   });
+  const onTheWay = useQuestionsOnTheWay();
+  const questions = useMemo(
+    () => open.filter((question) => !onTheWay.has(answerKey(serverId, agentId, question.id))),
+    [agentId, onTheWay, open, serverId],
+  );
   const answerFor = useAnswerFor();
   const answers = useMemo(() => {
     const result = new Map<string, AgentQuestionAnswer>();

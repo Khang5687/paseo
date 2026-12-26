@@ -1,12 +1,11 @@
 import type { AttachmentMetadata } from "@/attachments/types";
-import type { MessageSubmissionWriter } from "@/composer/actions";
+import type { MessageSubmissionWriter, SubmissionOptions } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
 import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import { useMarkupStore } from "@/markup/store";
 import {
   appendSubmittedUserMessage,
   removeSubmittedUserMessage,
-  type ProviderSwitchItem,
   type UserMessageItem,
 } from "@/types/stream";
 
@@ -39,7 +38,7 @@ function appendUntrackedSubmission(
   serverId: string,
   agentId: string,
   message: UserMessageItem,
-  options?: { providerSwitch?: ProviderSwitchItem },
+  options?: SubmissionOptions,
 ) {
   const session = useSessionStore.getState().sessions[serverId];
   if (!session) return;

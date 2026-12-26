@@ -1,6 +1,6 @@
 interface Send {
   createdAt: number;
-  /** Its message is on the connection, so the next one may follow behind it. */
+  /** The next one may follow behind it. */
   hasLeft: boolean;
 }
 

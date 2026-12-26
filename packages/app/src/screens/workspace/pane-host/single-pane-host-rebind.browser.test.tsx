@@ -582,6 +582,8 @@ async function connect(
     },
   });
   runtimeStore = await connectHostRuntime({ serverId: SERVER_ID, client });
+  // The to-send list asks the app's own store for the host.
+  vi.spyOn(getHostRuntimeStore(), "getClient").mockReturnValue(client);
   const store = useSessionStore.getState();
   store.initializeSession(SERVER_ID, client, 1);
   store.updateSessionServerInfo(SERVER_ID, {

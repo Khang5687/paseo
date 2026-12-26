@@ -397,7 +397,8 @@ export const ja: TranslationResources = {
     sendInBackground: {
       notice_one: "写真 {{count}} 枚を {{chat}} に送信中",
       notice_other: "写真 {{count}} 枚を {{chat}} に送信中",
-      channel: "写真の送信",
+      messageNotice: "{{chat}} にメッセージを送信中",
+      channel: "メッセージの送信",
       untitledChat: "チャット",
     },
     errors: {
@@ -3438,7 +3439,6 @@ export const ja: TranslationResources = {
     draft: "書きかけのため、送信の対象外です。",
     useDraft: "これを使う",
     sentWaiting: "送信済み：「{{text}}」。エージェントを待っています。",
-    notConnected: "接続されていません。回答は保存されています。もう一度送信してください。",
     pillNotSent_one: "未送信の回答 {{count}} 件",
     pillNotSent_other: "未送信の回答 {{count}} 件",
   },
@@ -3734,7 +3734,6 @@ export const ja: TranslationResources = {
       more_other: "ほかに {{count}} 件があなた待ち",
       openChat: "チャットを開く ›",
       send: "送信",
-      notConnected: "接続されていません。何も送信されていません。もう一度お試しください。",
     },
     loading: "チャットを読み込み中…",
     hostsAway: "未接続：{{hosts}}。そのチャットは表示されていない可能性があります。",
@@ -4820,9 +4819,8 @@ export const ja: TranslationResources = {
           "このデバイスで使う画面とボタンを数えて、エージェント使用量に表示します。名前と回数だけで、文字は保存しません。",
       },
       sendPhotosInBackground: {
-        label: "写真をバックグラウンドで送信し続ける",
-        description:
-          "写真付きメッセージをこのデバイスに保存し、接続が切れたりアプリを離れたりしても送信を完了します",
+        label: "バックグラウンドで送信し続ける",
+        description: "アプリを離れても、写真とホストを待っているメッセージの送信を完了します",
       },
       pluginExecutionBypass: {
         label: "確認せずにプラグインを実行",

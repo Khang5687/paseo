@@ -4215,6 +4215,24 @@ describe("HostRuntimeStore", () => {
     }
   });
 
+  it("tries the hosts now when asked, and leaves the ones it closed alone", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    const tries = () => world.clients.map((client) => client.connectionVerifications);
+    try {
+      world.store.reconnectNow("srv_a");
+      expect(tries()).toEqual([1, 0]);
+      world.store.reconnectNow();
+      expect(tries()).toEqual([2, 1]);
+
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      world.store.reconnectNow();
+      expect(tries()).toEqual([2, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
   it("on desktop, keeps host sockets and reconnect running while hidden", async () => {
     const world = await startTwoRelayHosts({
       suspendSocketsAfterMs: null,
