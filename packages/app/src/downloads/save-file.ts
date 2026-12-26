@@ -1,6 +1,7 @@
 import { Directory, File as FSFile, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
+import { androidTypeOf } from "./android-type";
 import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
@@ -114,12 +115,9 @@ async function writeIntoFolder(
   file: FSFile,
   { fileName, mimeType }: SaveRequest,
 ): Promise<SaveOutcome> {
-  // The folder numbers the name itself when it is taken. It adds an extension when the type does
-  // not fit the name's own one, so the type comes from the name, not from the host.
-  const target = directory.createFile(
-    sanitizeDownloadFileName(fileName),
-    file.type || "application/octet-stream",
-  );
+  // The folder numbers the name itself when it is taken.
+  const name = sanitizeDownloadFileName(fileName);
+  const target = directory.createFile(name, androidTypeOf(name));
   await writeWhole({ size: file.size, open: () => file.open(FileMode.ReadOnly) }, target);
   return {
     kind: "saved",
