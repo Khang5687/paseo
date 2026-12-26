@@ -46,8 +46,11 @@ contract above do not apply to it; it renders `ChangesSurface` with the `file` p
 
 - **When.** Touch screen, no mouse, no fold in the window, and at least 900 px wide
   (`canReadChangedFileBeside`). A touch laptop driven by its trackpad keeps tabs; an iPad does not
-  lose the reader when one is attached. Upright, the open file is hidden, not closed: turning the
-  iPad back shows it.
+  lose the reader when one is attached.
+- **Turning.** The file on screen stays on screen, once (`turn.ts`). Upright, or in a Split View with
+  no room, it is the Diff tab in front of the chat. With the room back it stands beside the chat
+  again: that tab closes and the tab it covered comes to the front. A Diff tab he already had stays.
+  Another file tapped meanwhile is the one that moves; a Diff tab closed meanwhile stays closed.
 - **Which taps.** Only a file row in Changes (`openPreferredWorkspacePreview`, source `diffs`). Open
   file, the file tree, chat links and Open to the side go where they went before. Here the reader
   wins over the "open in side pane" setting. With the full Diff tab already showing in the chat's
@@ -62,8 +65,8 @@ contract above do not apply to it; it renders `ChangesSurface` with the `file` p
   the way you put it. Asking for the Explorer (its button or Cmd+E) closes the file.
 
 To check it: `npx playwright test --project=browser e2e/browser/changed-file-beside-chat.spec.ts`
-from `packages/app`. It taps a file at 1180x820 with touch, steps to the next one, closes it, and
-checks that an upright iPad still opens a tab.
+from `packages/app`. It taps a file at 1180x820 with touch, steps to the next one, turns the iPad
+upright and back, closes the file, and checks that an upright iPad still opens a tab.
 
 ## Sheets
 
