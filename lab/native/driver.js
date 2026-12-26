@@ -535,7 +535,7 @@ function bootArrived(root, until) {
 
 /** For starts that end somewhere else than on the saved chat: when each thing was there, on the phone's own clock. */
 function lookForExpected() {
-  const { chat, agentId, ids, found, wanted, resolve } = expected;
+  const { chat, agentId, ids, found, wanted, resolve, words } = expected;
   if (inTree((node) => node.type?.name === "LaunchScreen" && node.child !== null)) return;
   const at = Date.now();
   for (const id of ids)
@@ -555,16 +555,27 @@ function lookForExpected() {
         (session) => session.agentAuthoritativeHistoryApplied.get(agentId) === true,
       );
       if (isNews) found.news ??= at;
+      const isIn = (text) => typeof text === "string" && text.includes(words);
+      if (
+        words &&
+        !found.words &&
+        walk(panel.child, ({ memoizedProps: props }) =>
+          typeof props === "string"
+            ? isIn(props)
+            : [props?.children, props?.text, props?.message].some(isIn),
+        )
+      )
+        found.words = at;
     }
   }
   if (!wanted.every((name) => found[name])) return;
   expected = null;
   resolve(found);
 }
-commands.expect = ({ chat, agentId, ids = [], wanted }) =>
+commands.expect = ({ chat, agentId, ids = [], wanted, words }) =>
   new Promise((resolve) => {
     const found = {};
-    expected = { chat, agentId, ids, found, wanted, resolve };
+    expected = { chat, agentId, ids, found, wanted, resolve, words };
     lookForExpected();
     setTimeout(() => {
       if (expected?.found === found) expected = null;

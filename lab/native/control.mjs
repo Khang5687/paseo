@@ -551,6 +551,7 @@ async function session(variant, count) {
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
   if (process.env.LABEL.includes("pushproof")) return proofSession(variant);
+  if (process.env.LABEL.includes("pushready")) return readySession(variant);
 
   if (process.env.LABEL.includes("methods")) {
     for (let time = 0; time < 4; time += 1)
@@ -1986,6 +1987,230 @@ const proofLog = (at) =>
       return `${Math.round(time - at)} ${line.trim().replace(/^\S+\s+/, "").slice(0, 600)}`;
     })
     .join("\n");
+/**
+ * The app is closed, a real push says that a chat needs him, and he taps it later or at once. "now" is
+ * the app without the work at the push.
+ */
+async function readySession(variant) {
+  if (isFar) roundTrip = 150;
+  const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
+  const client = new DaemonClient({
+    url: "ws://127.0.0.1:6812/ws",
+    clientId: `ready-${Date.now()}`,
+    clientType: "cli",
+    appVersion: "0.99.0",
+    reconnect: { enabled: false },
+  });
+  await client.connect();
+  const address = await pushAddress();
+  const isNew = variant !== "now";
+  const home = chats[3];
+  const saved = `/data/data/${APP}/shared_prefs/paseo-ready-at-push.xml`;
+  const pid = () => shell(`pidof ${APP} || true`).trim();
+  const jobs = () =>
+    shell(`dumpsys jobscheduler | grep -E "JOB #.*(73421|73422)" || true`).trim().split("\n").slice(0, 4).join(" | ");
+  const work = () => {
+    const xml = shell(`cat ${saved} 2>/dev/null || true`);
+    const list = /name="log">([^<]*)</.exec(xml)?.[1] ?? "[]";
+    return JSON.parse(list.replaceAll("&quot;", '"'));
+  };
+  const picture = (name) =>
+    writeFileSync(`${out}/${variant}-${name}.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  shell("settings put global auto_time 0");
+  /** Phone at home on the home chat, then ended as Android ends it when it needs the memory. */
+  const close = async ({ keepLimit = false, settings } = {}) => {
+    await launch();
+    await sleep(6000);
+    if (settings) {
+      await ask("settings", settings);
+      await sleep(1500);
+    }
+    await ask("go", { serverId, workspaceId: home.workspaceId });
+    // The app tells the host about earlier work five seconds after it is there.
+    await sleep(6000);
+    shell("cmd notification cancel_all 2>/dev/null || true; input keyevent HOME");
+    await sleep(3000);
+    shell(`am kill ${APP}`);
+    await sleep(1500);
+    if (pid()) throw new Error("the app is still there");
+    if (!keepLimit) shell(`rm -f ${saved}`);
+  };
+  const newMessage = async (chat) => {
+    const words = `News${Date.now()}`;
+    await client.sendAgentMessage(chat.agentId, `${words}: emit 1 coalesced agent stream updates`);
+    await client.waitForFinish(chat.agentId, 60_000);
+    return words;
+  };
+  /** The push, and how long until the app's process was there (null: it never was). */
+  const push = async (chat, reason = "permission", ms = 25_000) => {
+    shell("logcat -c");
+    const before = pid();
+    const sent = await sendPush(address, chat, reason);
+    let process = null;
+    while (process === null && Date.now() - sent.at < ms) {
+      if (pid() && pid() !== before) process = Date.now() - sent.at;
+      else await sleep(200);
+    }
+    return { sent, process };
+  };
+  const tap = (chat) => ({
+    extras: `--es google.message_id lab-${Date.now()} --es body '${JSON.stringify({ serverId, workspaceId: chat.workspaceId, agentId: chat.agentId, reason: "permission" })}'`,
+  });
+  const icon = { extras: "-a android.intent.action.MAIN -c android.intent.category.LAUNCHER" };
+  let isThere = Promise.resolve();
+  const willBeThere = () => {
+    isThere = new Promise((resolve) => (onHello = resolve));
+  };
+  const open = async (part, chat, words, { extras }, facts = {}, film = false) => {
+    let ended = null;
+    if (film) {
+      const recording = spawn("adb", ["shell", "screenrecord", "--time-limit", "12", "/sdcard/ready.mp4"]);
+      ended = new Promise((resolve) => recording.on("exit", resolve));
+      await sleep(1500);
+    }
+    const expect = { ...deck(chat.workspaceId), agentId: chat.agentId, words, wanted: words ? ["shown", "words"] : ["shown"] };
+    const early = pid() ? ask("expect", expect).catch(() => null) : null;
+    const memoryBefore = pid() ? memory() : 0;
+    shell(`logcat -c; am start -n ${APP}/.MainActivity ${extras}`);
+    if (!early) await Promise.race([isThere, sleep(40_000)]);
+    const found = (await early) ?? (await ask("expect", expect));
+    await sleep(2500);
+    const { zero, steps } = startSteps(`${APP}/.MainActivity`);
+    for (const [name, at] of Object.entries(found)) steps[name] = Math.round(at - zero);
+    if (film) {
+      await ended;
+      adb("pull", "/sdcard/ready.mp4", `${out}/${variant}-${part}-${Date.now()}.mp4`);
+    }
+    picture(part);
+    record(variant, part, { steps, memoryBefore, ...facts, work: work().at(-1) });
+  };
+  const later = async (part, chat, film) => {
+    await close();
+    const words = await newMessage(chat);
+    willBeThere();
+    const { process } = await push(chat, "permission", isNew ? 25_000 : 4000);
+    await sleep(isNew ? 22_000 : 6000);
+    await open(part, chat, words, tap(chat), { process, jobs: jobs() }, film);
+  };
+  const targets = chats.slice(5, 11);
+  // Saved on the phone, as after a day of use.
+  for (const chat of targets) {
+    await ask("go", { serverId, workspaceId: chat.workspaceId });
+    await sleep(3500);
+  }
+  for (const [index, chat] of targets.entries())
+    await attempt(variant, "later", () => later("later", chat, index > 3));
+  for (const [index, chat] of targets.entries())
+    await attempt(variant, "during", async () => {
+      await close();
+      const words = await newMessage(chat);
+      willBeThere();
+      const { process } = await push(chat, "permission", isNew ? 25_000 : 4000);
+      await sleep(isNew ? 700 + index * 500 : 2000);
+      await open("during", chat, words, tap(chat), { process, wait: 700 + index * 500 }, index > 4);
+    });
+  if (!isNew) return client.close();
+
+  const [first, second] = targets;
+  const forward = (minutes) => shell(`date @$(( $(date +%s) + ${minutes * 60} ))`);
+  const quietly = (name, run) => attempt(variant, name, run);
+  await quietly("icon", async () => {
+    await close();
+    const words = await newMessage(first);
+    willBeThere();
+    const { process } = await push(first);
+    await sleep(22_000);
+    await open("icon", home, null, icon, { process, words }, true);
+  });
+  await quietly("other", async () => {
+    await close();
+    const words = await newMessage(second);
+    willBeThere();
+    const { process } = await push(first);
+    await sleep(22_000);
+    await open("other", second, words, tap(second), { process }, true);
+  });
+  await quietly("let-go", async () => {
+    await close();
+    const words = await newMessage(first);
+    willBeThere();
+    const { process } = await push(first);
+    await sleep(22_000);
+    const built = memory();
+    console.log("let go:", jobs(), shell(`cmd jobscheduler run -f ${APP} 73422 2>&1 || true`));
+    await sleep(5000);
+    const rest = memory();
+    willBeThere();
+    await open("let-go", first, words, tap(first), { process, built, rest }, true);
+  });
+  await quietly("let-go-again", async () => {
+    await close();
+    willBeThere();
+    await push(first);
+    await sleep(22_000);
+    shell(`cmd jobscheduler run -f ${APP} 73422 2>&1 || true`);
+    await sleep(4000);
+    forward(11);
+    const words = await newMessage(second);
+    willBeThere();
+    await push(second, "permission", 6000);
+    await sleep(22_000);
+    await open("let-go-again", second, words, tap(second), { works: work().length }, true);
+  });
+  await quietly("again", async () => {
+    await close();
+    willBeThere();
+    await push(first);
+    await sleep(22_000);
+    forward(11);
+    const words = await newMessage(second);
+    willBeThere();
+    await push(second, "error", 6000);
+    await sleep(22_000);
+    await open("again", second, words, tap(second), { works: work().length }, true);
+  });
+  // None of these may do any work.
+  const none = async (name, how, run) =>
+    quietly(name, async () => {
+      await close(how);
+      const worksBefore = work().length;
+      const { sent, process } = await run();
+      await sleep(8000);
+      const shown = shell(`dumpsys notification --noredact | grep -c "pkg=${APP}" || true`).trim();
+      record(variant, name, { process, worksBefore, works: work().length, shown, receipt: await sent.receipt() });
+    });
+  await none("too-soon", { keepLimit: true }, () => push(first, "permission", 8000));
+  await none("finished", {}, () => push(first, "finished", 8000));
+  // The switch is kept beside the limit, so that stays and the clock goes on.
+  await none("switch-off", { keepLimit: true, settings: { readyAtPush: false } }, () => {
+    forward(11);
+    return push(first, "permission", 8000);
+  });
+  await close({ settings: { readyAtPush: true } });
+  await none("battery-saver", {}, () => {
+    shell("dumpsys battery unplug; cmd power set-mode 1");
+    return push(first, "permission", 8000);
+  });
+  shell("cmd power set-mode 0; dumpsys battery reset");
+  // How surely the notification comes, and how fast, with the host unreachable from the phone.
+  await quietly("host-away", async () => {
+    await close();
+    await adbAnyway("reverse", "--remove", "tcp:6812");
+    willBeThere();
+    const { process } = await push(first);
+    await sleep(28_000);
+    await open("host-away", first, null, tap(first), { process }, false);
+    adb("reverse", "tcp:6812", hostPort);
+  });
+  await launch();
+  await sleep(9000);
+  try {
+    writeFileSync(`${out}/${variant}-log.jsonl`, readFileSync("/tmp/speed-home/ready-at-push.jsonl"));
+  } catch (error) {
+    console.log("no log on the host", error.message);
+  }
+  await client.close();
+}
 /** Can a push from Google start work in an app that is closed? */
 async function proofSession(variant) {
   const address = await pushAddress();
