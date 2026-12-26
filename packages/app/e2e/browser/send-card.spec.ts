@@ -296,6 +296,7 @@ test("pictures: plain, long, files, pictures", async ({ page }) => {
     await again("plain", {});
     await again("no-name", { chat_name: null });
     await again("long", { text: LONG });
+    await again("long-file", { text: LONG, files: [pdf] });
     await again("one-file", {
       platform: "zalo",
       chat_id: "g7712345678",
@@ -522,10 +523,9 @@ test("a set: edit, remove, stop in the middle, restart, and no message twice", a
     await card.getByTestId("send-card-Put back").nth(1).click();
     await card.getByTestId("send-card-Put back").nth(1).click();
     await expect(main).toHaveText("Send 2 messages");
-    await expect(card).toContainText("please check these first");
-    await card.getByTestId("send-card-edit").first().click();
-    await page.getByTestId("send-card-input").fill("Two are fragile. Please check them first.");
-    await main.click();
+    // Put back with his words, not the agent's.
+    await expect(card).toContainText("Two are fragile. Please check them first.");
+    await expect(card.getByTestId("send-card-Undo edit")).toBeVisible();
     await shootEverywhere(page, "set-changed", "send-card-removed");
     expect(await sent()).toEqual([]);
 
@@ -620,6 +620,12 @@ test("pictures of a set: failed, unclear, part, long, Needs you", async ({ page 
     await main.click();
     await expect(card).toContainText("Message 1 of 3 went out only in part");
     await shoot(page, "set-part-phone", "send-card-problem");
+    // The lowest the card gets: the reason scrolls, the buttons stay.
+    await page.setViewportSize(PHONE_KEYBOARD);
+    await expect(main).toBeInViewport({ ratio: 1 });
+    await expect(quiet).toBeInViewport({ ratio: 1 });
+    await shoot(page, "set-part-keyboard-phone", "send-card-problem");
+    await page.setViewportSize(PHONE);
     await main.click();
     await expect(main).toHaveText("Close", { timeout: 30_000 });
     await shoot(page, "set-part-end-phone", "send-card-problem");
