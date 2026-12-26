@@ -187,7 +187,12 @@ jobs:
       - name: Check
         id: check
         run: |
-          mkdir -p fork-check-results
+          # The runner's own font is a tenth wider than a phone's.
+          sudo apt-get install -y -q fonts-roboto-unhinted > /dev/null
+          mkdir -p ~/.config/fontconfig fork-check-results
+          printf '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>%s</fontconfig>' \
+            "$(for f in system-ui sans-serif ui-sans-serif; do printf '<match target="pattern"><test name="family"><string>%s</string></test><edit name="family" mode="prepend" binding="strong"><string>Roboto</string></edit></match>' $f; done)" > ~/.config/fontconfig/fonts.conf
+          fc-cache -f; fc-match system-ui
           cd packages/app && npx playwright test --project=browser --retries=0 e2e/browser/send-card.spec.ts
         env:
           JOB: ${{ matrix.job }}

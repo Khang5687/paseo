@@ -710,7 +710,7 @@ test("on his phone: one, two, three and eight messages", async ({ page }) => {
     await expect(card).toContainText("You");
     const height = (await card.boundingBox())!.height;
     console.log("height of two one-line messages", height);
-    expect(height).toBeLessThan(225);
+    expect(height).toBeLessThan(210);
     expect(await body.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
     await textSize(18);
     await expect(card).toBeVisible({ timeout: 30_000 });
