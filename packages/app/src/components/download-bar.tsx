@@ -102,26 +102,37 @@ export function DownloadBar() {
 }
 
 // Several phone headers can be mounted at once: screens under a pushed one, kept workspaces. The
-// strip shows under the newest active one only, so there is one strip and it is on screen.
-const useStripSlots = create<{ slots: number[] }>(() => ({ slots: [] }));
+// strip shows under the newest active one only, so there is one strip and it is on screen. A sheet
+// covers those headers, also one that mounts again after the sheet opened, so a sheet goes first.
+interface StripSlot {
+  id: number;
+  inSheet: boolean;
+}
+
+const useStripSlots = create<{ slots: StripSlot[] }>(() => ({ slots: [] }));
 let lastStripSlot = 0;
 
-function useOwnsStrip(active: boolean): boolean {
-  const [slot] = useState(() => ++lastStripSlot);
+function stripOwner(slots: StripSlot[]): number | undefined {
+  const inSheets = slots.filter((slot) => slot.inSheet);
+  return (inSheets.at(-1) ?? slots.at(-1))?.id;
+}
+
+function useOwnsStrip(active: boolean, inSheet: boolean): boolean {
+  const [id] = useState(() => ++lastStripSlot);
   useEffect(() => {
     if (!active) return;
-    useStripSlots.setState((state) => ({ slots: [...state.slots, slot] }));
+    useStripSlots.setState((state) => ({ slots: [...state.slots, { id, inSheet }] }));
     return () => {
-      useStripSlots.setState((state) => ({ slots: state.slots.filter((id) => id !== slot) }));
+      useStripSlots.setState((state) => ({ slots: state.slots.filter((slot) => slot.id !== id) }));
     };
-  }, [active, slot]);
-  return useStripSlots((state) => state.slots.at(-1) === slot);
+  }, [active, id, inSheet]);
+  return useStripSlots((state) => stripOwner(state.slots) === id);
 }
 
 /** The phone's download strip: a full-width row under the header it sits in. */
-export function DownloadStrip() {
+export function DownloadStrip({ inSheet = false }: { inSheet?: boolean }) {
   const isCompact = useIsCompactFormFactor();
-  const ownsStrip = useOwnsStrip(useRetainedPanelActive() && isCompact);
+  const ownsStrip = useOwnsStrip(useRetainedPanelActive() && isCompact, inSheet);
   const download = useActiveDownload();
   const dismissDownload = useDownloadStore((state) => state.dismissDownload);
   if (!download || !ownsStrip) return null;
