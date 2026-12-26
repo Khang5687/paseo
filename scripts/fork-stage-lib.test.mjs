@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -14,7 +14,6 @@ const pr = (overrides = {}) => ({
   headRefOid: "aaa",
   baseRefName: "main",
   isDraft: false,
-  mergeable: "MERGEABLE",
   ...overrides,
 });
 const key = (overrides, base = "m1", prs = [5]) =>
@@ -22,7 +21,6 @@ const key = (overrides, base = "m1", prs = [5]) =>
 
 test("the key changes with main, the branch, the title, the order and the list", () => {
   const same = key({});
-  assert.equal(key({ mergeable: "UNKNOWN" }), same);
   assert.notEqual(key({ headRefOid: "bbb" }), same);
   assert.notEqual(key({ title: "fix: y" }), same);
   assert.notEqual(key({ isDraft: true }), same);
@@ -31,12 +29,61 @@ test("the key changes with main, the branch, the title, the order and the list",
   assert.notEqual(key({}, "m1", [5, 6]), key({}, "m1", [6, 5]));
 });
 
-test("only an open PR against main that GitHub can merge is built", () => {
-  assert.equal(skipReason(pr()), null);
-  assert.equal(skipReason(undefined), "not open");
-  assert.equal(skipReason(pr({ isDraft: true })), "draft");
-  assert.match(skipReason(pr({ baseRefName: "feat/y" })), /targets feat\/y/);
-  assert.match(skipReason(pr({ mergeable: "CONFLICTING" })), /CONFLICTING/);
+/** A checkout on main, with each branch of `branches` (its files) as origin has it. */
+function checkout(t, branches) {
+  const root = mkdtempSync(path.join(os.tmpdir(), "fork-stage-test-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const git = (...args) => {
+    const done = spawnSync("git", args, { cwd: root, encoding: "utf8" });
+    assert.equal(done.status, 0, done.stderr);
+    return done.stdout.trim();
+  };
+  const commit = (files, message) => {
+    for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text);
+    git("add", "--all");
+    git("commit", "--quiet", "-m", message);
+  };
+  git("init", "--quiet", "-b", "main");
+  git("config", "user.name", "t");
+  git("config", "user.email", "t@t");
+  commit({ "a.txt": "1\n2\n3\n4\n5\n6\n7\n8\n", "b.txt": "b\n" }, "base");
+  for (const [branch, files] of Object.entries(branches)) {
+    git("checkout", "--quiet", "-b", branch, "main");
+    commit(files, branch);
+    git("update-ref", `refs/remotes/origin/${branch}`, branch);
+  }
+  git("checkout", "--quiet", "main");
+  return { root, git, commit };
+}
+
+test("git decides whether a PR merges, whatever GitHub says about it", (t) => {
+  const { root, git, commit } = checkout(t, {
+    "fix/x": { "a.txt": "ONE\n2\n3\n4\n5\n6\n7\n8\n" },
+    "fix/clash": { "a.txt": "1\n2\n3\n4\n5\n6\n7\nCLASH\n", "b.txt": "CLASH\n", "c.txt": "c\n" },
+  });
+  commit({ "a.txt": "1\n2\n3\n4\n5\n6\n7\nMAIN\n", "b.txt": "MAIN\n" }, "main moved");
+  const main = git("rev-parse", "main");
+  const reason = (overrides, after) => skipReason(pr(overrides), { root, base: "main", after });
+
+  assert.equal(reason({ mergeable: "CONFLICTING" }), null);
+  const clash = { headRefName: "fix/clash", mergeable: "MERGEABLE" };
+  assert.equal(reason(clash), "conflicts with main in a.txt, b.txt");
+  assert.equal(reason(clash, "#4"), "conflicts with main after #4 in a.txt, b.txt");
+  assert.deepEqual([git("rev-parse", "HEAD"), git("status", "--porcelain")], [main, ""]);
+});
+
+test("a PR that is closed, a draft or against another PR's branch is left out", (t) => {
+  const { root } = checkout(t, { "fix/x": { "c.txt": "c\n" } });
+  const reason = (info) => skipReason(info, { root, base: "main" });
+  assert.equal(reason(pr()), null);
+  assert.equal(reason(undefined), "not open");
+  assert.equal(reason(pr({ isDraft: true })), "draft");
+  assert.equal(reason(pr({ baseRefName: "feat/y" })), "targets feat/y, not main");
+});
+
+test("a merge git could not try is an error, not a conflict", (t) => {
+  const { root } = checkout(t, {});
+  assert.throws(() => skipReason(pr(), { root, base: "main" }), /could not try origin\/fix\/x: \S/);
 });
 
 function stageSetup(t) {

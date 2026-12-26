@@ -21,7 +21,7 @@
 //    and only the push and steps 6 to 8 are left. When GitHub still builds them, this build takes
 //    over there.
 // 3. Merge each PR with `git merge --no-ff origin/<branch> -m "Merge #N: <title>"`. Drafts, closed
-//    PRs and conflicting ones are skipped and listed.
+//    PRs and those git cannot merge are skipped and listed, a conflict with its files.
 // 4. The check on the merged result: typecheck, lint, unit tests and e2e specs run on GitHub Actions
 //    (fork-check-github.mjs, .github/workflows/fork-check.yml: the merged commit goes to a throwaway
 //    branch fork-check/<time>, deleted afterwards). A merged tree that already passed there is not
@@ -309,38 +309,31 @@ let last = synced ? "the upstream sync" : null;
 const wouldMerge = [];
 for (const pr of early ? [] : prs) {
   const info = open.get(pr);
-  const reason = skipReason(info);
+  // A dry run tries each PR alone against origin/main; the real run merges them one after another.
+  const base = dryRun ? "origin/main" : "HEAD";
+  let reason;
+  try {
+    reason = skipReason(info, { root, base, after: last });
+  } catch (error) {
+    summary.push(
+      `- Stopped: ${error.message}. Nothing was pushed; local main still has the merges.` +
+        " Fix the cause, `git reset --hard origin/main` and rerun.",
+    );
+    finish(1);
+  }
   if (reason) {
     skipped.push(`#${pr}${info ? ` ${info.headRefName}` : ""}: ${reason}`);
     continue;
   }
   const ref = `origin/${info.headRefName}`;
   if (dryRun) {
-    // Each PR alone against origin/main; the real run merges them one after another.
-    // No --quiet: git before 2.45 (Ubuntu 24.04 ships 2.43) rejects it; exit code 1 means conflicts.
-    const probe = git(["merge-tree", "--write-tree", "origin/main", ref], {
-      allowFail: true,
-    });
-    if (probe.ok) {
-      merged.push(`#${pr} ${info.title} (would merge ${ref})`);
-      wouldMerge.push({ pr, title: info.title, head: ref });
-    } else skipped.push(`#${pr} ${info.headRefName}: conflicts with main as it is now`);
+    merged.push(`#${pr} ${info.title} (would merge ${ref})`);
+    wouldMerge.push({ pr, title: info.title, head: ref });
     continue;
   }
-  const merge = timer.run(`merge #${pr}`, () =>
-    git(["merge", "--quiet", "--no-ff", ref, "-m", `Merge #${pr}: ${info.title}`], {
-      allowFail: true,
-    }),
+  timer.run(`merge #${pr}`, () =>
+    git(["merge", "--quiet", "--no-ff", ref, "-m", `Merge #${pr}: ${info.title}`]),
   );
-  if (!merge.ok) {
-    const files = git(["diff", "--name-only", "--diff-filter=U"], { allowFail: true }).out;
-    git(["merge", "--abort"], { allowFail: true });
-    const where = files ? ` in ${files.split("\n").join(", ")}` : "";
-    skipped.push(
-      `#${pr} ${info.headRefName}: conflicts with main${last ? ` after ${last}` : ""}${where}`,
-    );
-    continue;
-  }
   merged.push(`#${pr} ${info.title}`);
   last = `#${pr}`;
 }
