@@ -7,10 +7,10 @@ import type { OpenWithFile } from "./open-with";
 import { ANY_TYPE, openWithType } from "./open-with-type";
 import { copySavedFile } from "./saved-content";
 
-// android.content.Intent: the other app may read the file, and gets its own place in the app
-// switcher, so Paseo stays where it was.
-const FLAG_GRANT_READ_URI_PERMISSION = 0x1;
-const FLAG_ACTIVITY_NEW_TASK = 0x10000000;
+// android.content.Intent: the other app may read the file. Not FLAG_ACTIVITY_NEW_TASK: Android
+// answers such a start at once, and expo-intent-launcher can miss an answer that comes before it
+// has stored its promise. The call then never ends, and every later one is refused.
+const FLAG_GRANT_READ_URI_PERMISSION = 1;
 
 export const canOpenWith: boolean = true;
 
@@ -31,7 +31,7 @@ async function view(uri: string, type: string): Promise<boolean> {
     await startActivityAsync("android.intent.action.VIEW", {
       data: uri,
       type,
-      flags: FLAG_GRANT_READ_URI_PERMISSION | FLAG_ACTIVITY_NEW_TASK,
+      flags: FLAG_GRANT_READ_URI_PERMISSION,
     });
     return true;
   } catch (error) {
