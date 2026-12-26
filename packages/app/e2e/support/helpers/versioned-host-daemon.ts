@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { getAvailableHostDaemonPort } from "./isolated-host-daemon";
+import { startOnFreePort } from "./isolated-host-daemon";
 import { killProcessTree, spawnTsx } from "./spawn-node";
 
 const VERSIONED_DAEMON_ENTRYPOINT = path.resolve(
@@ -24,7 +24,6 @@ export interface RestartableHostDaemon {
 
 export async function startRestartableHostDaemon(version: string): Promise<RestartableHostDaemon> {
   const paseoHomeRoot = await mkdtemp(path.join(tmpdir(), "paseo-e2e-restartable-host-"));
-  const port = await getAvailableHostDaemonPort();
   let current: VersionedHostDaemon | null = null;
   async function dispose(): Promise<void> {
     await current?.stop();
@@ -32,12 +31,14 @@ export async function startRestartableHostDaemon(version: string): Promise<Resta
     await rm(paseoHomeRoot, { recursive: true, force: true });
   }
   try {
-    current = await startVersionedHostDaemon({ version, port, paseoHomeRoot });
+    current = await startOnFreePort((port) =>
+      startVersionedHostDaemon({ version, port, paseoHomeRoot }),
+    );
   } catch (error) {
     await dispose();
     throw error;
   }
-  const { serverId } = current;
+  const { serverId, port } = current;
 
   return {
     serverId,
@@ -75,11 +76,9 @@ export async function startHostDaemon(options: {
 }): Promise<HostDaemon> {
   const paseoHomeRoot = await mkdtemp(path.join(tmpdir(), "paseo-e2e-host-"));
   try {
-    const daemon = await startVersionedHostDaemon({
-      ...options,
-      port: await getAvailableHostDaemonPort(),
-      paseoHomeRoot,
-    });
+    const daemon = await startOnFreePort((port) =>
+      startVersionedHostDaemon({ ...options, port, paseoHomeRoot }),
+    );
     return {
       serverId: daemon.serverId,
       port: daemon.port,
