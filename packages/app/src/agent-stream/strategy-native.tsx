@@ -567,7 +567,7 @@ function NativeStreamViewport(
   // - A user scroll: the finger. The controller detaches for the gesture, so streamed lines grow below
   //   the rows the user is dragging, and resumes following if the gesture ends at the end.
   // - A message the chat just landed on, by a jump or by find: its row, until the rows settle.
-  //   LegendList keeps that row in place, and the landing aims again when it moved all the same.
+  //   LegendList keeps that row in place. A match is aimed at again when it moved all the same.
   // - Detached: the visible rows. LegendList keeps the first visible row in place, so history loading
   //   above or rows growing below leave what the user is reading where it is.
   const isFollowingEnd = bottomAnchorController.mode === "sticky-bottom";
@@ -675,32 +675,12 @@ function NativeStreamViewport(
       viewOffset: readingLine,
     });
   });
-  /** How far the list is scrolled past the start of a message. */
-  const scrolledPast = useStableEvent((messageId: string) => {
-    const index = rows.findIndex((item) => getStreamItemMessageId(item) === messageId);
-    const state = listRef.current?.getState();
-    return state && index >= 0 ? state.scroll - state.positionAtIndex(index) : null;
-  });
-  // Rows may get their height after the last aim of a jump, and the list does not always keep the
-  // message where it was.
-  const keepInPlace = (messageId: string) => {
-    const landing = holdLanding(messageId, null);
-    let aimed = scrolledPast(messageId);
-    const watch = async () => {
-      if (settlingLanding() !== landing) return;
-      if (scrolledPast(messageId) !== aimed) {
-        await aimAtMessage(messageId, false);
-        aimed = scrolledPast(messageId);
-      }
-      requestAnimationFrame(() => void watch());
-    };
-    requestAnimationFrame(() => void watch());
-  };
   const scrollToMessage = useStableEvent((messageId: string) => {
     if (!rows.some((item) => getStreamItemMessageId(item) === messageId)) return;
     land(
       (isFirst) => aimAtMessage(messageId, isFirst),
-      () => keepInPlace(messageId),
+      // Rows may still get their height after the last aim.
+      () => holdLanding(messageId, null),
     );
   });
 
