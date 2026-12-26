@@ -294,7 +294,9 @@ function PointerHoverCard({
     if (!(trigger instanceof HTMLElement)) return;
     const { left, right } = trigger.getBoundingClientRect();
     const observer = new IntersectionObserver(
-      ([entry]) => {
+      (entries) => {
+        // A busy page hands over every place it saw at once; only the last one counts.
+        const entry = entries.at(-1);
         if (entry && Math.abs(entry.boundingClientRect.left - left) > 1) dismiss();
       },
       {
