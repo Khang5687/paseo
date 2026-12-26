@@ -80,8 +80,10 @@ import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { isNative, isWeb } from "@/constants/platform";
 import {
   connectToDaemon,
+  DaemonConnectionTestError,
   defaultDaemonConnectionDependencies,
   getConnectionHelloRejection,
+  growConnectTimeout,
   type DaemonProbeResult,
   probeClient,
 } from "@/utils/test-daemon-connection";
@@ -312,6 +314,8 @@ export interface HostRuntimeControllerDeps {
     host: HostProfile;
     connection: HostConnection;
     timeoutMs?: number;
+    /** How many tries before this one, in a row, ran out of time. */
+    timeouts?: number;
     invite?: string;
     enrollNewKey?: boolean;
     acceptServerId?: DaemonClientConfig["acceptServerId"];
@@ -898,7 +902,7 @@ function createDefaultDeps(
       ),
     connectToDaemon: async (input) => {
       const { host, connection, timeoutMs, invite, enrollNewKey, deviceKeys, signal } = input;
-      const { acceptServerId } = input;
+      const { acceptServerId, timeouts } = input;
       if (connection.type === "routed") {
         const client = new DaemonClient({
           ...(await buildRoutedProbeClientConfig({
@@ -926,6 +930,7 @@ function createDefaultDeps(
           ...(enrollNewKey ? { enrollNewKey } : {}),
           ...(acceptServerId ? { acceptServerId } : {}),
           ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+          ...(timeouts ? { timeouts } : {}),
           ...(signal ? { signal } : {}),
           capabilities: appCapabilities,
           holdDataUntil: untilSavedScreenShown,
@@ -986,6 +991,8 @@ export class HostRuntimeController {
   private suspended = false;
   private connectionFirstSeenAt = new Map<string, number>();
   private connectionLastProbedAt = new Map<string, number>();
+  /** Per connection, how many of its last tries in a row ran out of time. */
+  private readonly connectionTimeouts = new Map<string, number>();
   private switchCandidateConnectionId: string | null = null;
   private switchCandidateHitCount = 0;
   private inactiveOnlineProbeBackoffStep = 0;
@@ -1651,8 +1658,10 @@ export class HostRuntimeController {
               const { client, serverId } = await this.deps.connectToDaemon({
                 host: this.host,
                 connection,
+                timeouts: this.connectionTimeouts.get(connection.id) ?? 0,
                 deviceKeys: this.deviceKeys,
               });
+              this.connectionTimeouts.delete(connection.id);
               if (serverId !== this.host.serverId) {
                 if (isPlaceholderServerId(this.host.serverId) && this.onReconcileServerId) {
                   this.onReconcileServerId(this.host.serverId, serverId);
@@ -1706,6 +1715,7 @@ export class HostRuntimeController {
               latencyMs: rttMs,
             });
           } catch (error) {
+            this.countTimeout(connection.id, error);
             if (this.isCurrentProbeRequest(requestVersion)) {
               const rejection = getConnectionHelloRejection(error);
               if (rejection) {
@@ -1726,6 +1736,15 @@ export class HostRuntimeController {
         })();
       }
     });
+  }
+
+  private countTimeout(connectionId: string, error: unknown): void {
+    if (error instanceof DaemonConnectionTestError && error.timedOut) {
+      const timeouts = this.connectionTimeouts.get(connectionId) ?? 0;
+      this.connectionTimeouts.set(connectionId, timeouts + 1);
+    } else {
+      this.connectionTimeouts.delete(connectionId);
+    }
   }
 
   // One refused connection does not speak for the host while another one may still answer: a
@@ -2738,15 +2757,17 @@ export class HostRuntimeStore {
     connection: HostConnection,
   ): Promise<void> {
     let attempt = 0;
+    let timeouts = 0;
     while (!registryHasConnection(this.hosts, connection)) {
       attempt += 1;
       try {
         await this.probeAndUpsertConnection({
           connection,
-          timeoutMs: DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS,
+          timeoutMs: growConnectTimeout(DEFAULT_LOCALHOST_BOOTSTRAP_TIMEOUT_MS, timeouts),
         });
         return;
       } catch (error) {
+        if (error instanceof DaemonConnectionTestError && error.timedOut) timeouts += 1;
         if (attempt === 1 || attempt % 10 === 0) {
           console.warn("[HostRuntime] configured bootstrap probe failed", {
             endpoint,

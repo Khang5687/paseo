@@ -46,7 +46,11 @@ import {
   type HostRuntimeSnapshot,
   type HostRuntimeStorage,
 } from "./host-runtime";
-import type { DaemonProbeResult } from "@/utils/test-daemon-connection";
+import {
+  connectToDaemon,
+  defaultDaemonConnectionDependencies,
+  type DaemonProbeResult,
+} from "@/utils/test-daemon-connection";
 import { createAppDeviceKeyStore } from "@/devices/device-key-store";
 import { inMemoryDeviceKeyStorage } from "@/test-utils/device-key-storage";
 import { replicaPayloadBytes } from "./replica-cache/payload-bytes";
@@ -453,6 +457,8 @@ const relayAlternate: HostConnection = {
   relayEndpoint: "relay-next.paseo.sh:443",
   daemonPublicKeyB64: "pk_test",
 };
+
+const isDisposed = (client: FakeDaemonClient) => client.isDisposed();
 
 function makeHost(input?: Partial<HostProfile>): HostProfile {
   const direct: HostConnection = {
@@ -1941,6 +1947,47 @@ describe("HostRuntimeController", () => {
     expect(controller.getSnapshot().client).toBe(activeClient);
     expect(activeClient.isDisposed()).toBe(false);
     await controller.stop();
+  });
+
+  it("rule: a host whose sign-in takes up to 18 s is reached within a minute", async () => {
+    useHostRuntimeClock();
+    await assertProperty(
+      asyncProperty(integer({ min: 0, max: 18_000 }), async (signInMs) => {
+        const clients: FakeDaemonClient[] = [];
+        const createClient = () => {
+          const client = new FakeDaemonClient();
+          client.connect = async () => {
+            await new Promise<void>((resolve) => setTimeout(resolve, signInMs));
+            if (!client.isDisposed()) client.setConnectionState({ status: "connected" });
+          };
+          clients.push(client);
+          return client as unknown as DaemonClient;
+        };
+        const host = makeHost();
+        const controller = new HostRuntimeController({
+          host: { ...host, connections: [host.connections[0]!] },
+          deps: {
+            ...makeDeps({}, []),
+            connectToDaemon: async ({ connection, timeouts }) => {
+              const probe = await connectToDaemon(
+                connection,
+                { timeouts },
+                { ...defaultDaemonConnectionDependencies, createClient },
+              );
+              return { ...probe, serverId: host.serverId };
+            },
+          },
+        });
+        void controller.start();
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(controller.getSnapshot().connectionStatus).toBe("online");
+        const left = clients.map(isDisposed);
+        expect(left).toEqual([...left.slice(1).fill(true), false]);
+        await controller.stop();
+      }),
+      { numRuns: 50 },
+    );
   });
 
   it("does not hold the previous socket's RTT against a reconnected active connection", async () => {
