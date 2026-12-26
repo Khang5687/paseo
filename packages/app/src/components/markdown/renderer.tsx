@@ -31,9 +31,11 @@ import { createMarkdownStyles } from "./styles";
 import { PENDING_MARKDOWN_IMAGE, type MarkdownDestinations } from "./source";
 import {
   createStreamingMarkdownSplitter,
+  type StreamingMarkdownSplit,
   createStreamingMarkdownStabilizer,
   PENDING_MARKDOWN_LINK,
 } from "./streaming";
+import { MarkdownStackItem } from "./stack-item";
 import { MarkdownStreamingContext } from "./streaming-context";
 import {
   retainEphemeralMarkdownOccurrence,
@@ -128,6 +130,11 @@ export interface MarkdownRendererProps extends MarkdownImageContext {
   occurrenceKey?: string;
 }
 
+const WHOLE_MESSAGE: StreamingMarkdownSplit = {
+  head: [],
+  tail: { text: "", continuesList: false },
+};
+
 /** All Markdown surfaces share the same engine and source adaptation. */
 export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRendererProps) {
   const [split] = useState(createStreamingMarkdownSplitter);
@@ -143,13 +150,13 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
     [imageOccurrence, isEphemeral],
   );
   const Part = props.agentCommands ? CommandMarkdownPart : MarkdownPart;
-  const { head, tail } = props.streaming ? split(props.text) : { head: [], tail: "" };
+  const { head, tail } = props.streaming ? split(props.text) : WHOLE_MESSAGE;
   // Without a head, the whole message is the first part.
   const parts =
     head.length === 0
-      ? [{ text: props.text, streaming: props.streaming }]
-      : head.map((text) => ({ text, streaming: false }));
-  const stableTail = head.length === 0 ? "" : stabilizeTail(tail);
+      ? [{ text: props.text, continuesList: false, streaming: props.streaming }]
+      : head.map((part) => ({ ...part, streaming: false }));
+  const stableTail = head.length === 0 ? "" : stabilizeTail(tail.text);
   // The first part stays mounted from the first streamed frame to the completed message, so
   // completion and every boundary move re-render it instead of replacing it. That needs the same
   // children shape in every render: the parts, then the tail slot. Sealed head parts keep their
@@ -162,26 +169,28 @@ export const MarkdownRenderer = memo(function MarkdownRenderer(props: MarkdownRe
         const start = partStart;
         partStart += part.text.length;
         return (
-          <Part
-            key={start}
-            {...props}
-            text={part.text}
-            streaming={part.streaming}
-            imageOccurrence={imageOccurrence}
-            ephemeralOccurrence={isEphemeral}
-          />
+          <MarkdownStackItem key={start} continuesList={part.continuesList}>
+            <Part
+              {...props}
+              text={part.text}
+              streaming={part.streaming}
+              imageOccurrence={imageOccurrence}
+              ephemeralOccurrence={isEphemeral}
+            />
+          </MarkdownStackItem>
         );
       })}
       {stableTail.trim().length > 0 ? (
-        <Part
-          key="tail"
-          {...props}
-          text={stableTail}
-          streaming
-          preStabilized
-          imageOccurrence={imageOccurrence}
-          ephemeralOccurrence={isEphemeral}
-        />
+        <MarkdownStackItem key="tail" continuesList={tail.continuesList}>
+          <Part
+            {...props}
+            text={stableTail}
+            streaming
+            preStabilized
+            imageOccurrence={imageOccurrence}
+            ephemeralOccurrence={isEphemeral}
+          />
+        </MarkdownStackItem>
       ) : null}
     </MarkdownBlockStack>
   );
