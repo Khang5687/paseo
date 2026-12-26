@@ -758,6 +758,7 @@ commands.floor = async ({ kind, uri }) => {
   await quiet();
   return { committed: committed - start, drawn: drawn - start, loaded: loadedIn, pictureDrawn };
 };
+commands.path = (path) => require("expo-router").router.push(path);
 commands.settings = (updates) => require("./hooks/use-settings").persistAppSettings(updates);
 
 const loaded = performance.now();

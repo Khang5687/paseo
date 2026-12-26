@@ -2209,6 +2209,14 @@ async function readySession(variant) {
       picture(`race-${wait}-${Date.now()}`);
       record(variant, "race", { steps, wait, isThere: Boolean(found), work: work().at(-1) });
     });
+  // The switch as he sees it.
+  await quietly("switch", async () => {
+    await launch();
+    await sleep(4000);
+    await ask("path", "/settings/notifications");
+    await sleep(3000);
+    picture("switch");
+  });
   // None of these may do any work.
   const none = async (name, how, run) =>
     quietly(name, async () => {
