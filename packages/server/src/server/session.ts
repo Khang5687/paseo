@@ -1086,10 +1086,11 @@ export class Session {
   setHostSource(
     sourceId: string,
     producer: { serverId: string; sourceId: string } | null = null,
+    openedBy?: string,
   ): void {
     this.hostSourceId = sourceId;
     this.producer = producer;
-    this.connectedHostSession?.setSource(sourceId);
+    this.connectedHostSession?.setSource(sourceId, openedBy);
   }
   setRouted(routed: boolean): void {
     this.routed = routed;

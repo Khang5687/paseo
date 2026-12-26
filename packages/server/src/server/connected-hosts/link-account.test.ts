@@ -1,5 +1,6 @@
 import { once } from "node:events";
-import { mkdir, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { assert as assertProperty, asyncProperty, subarray } from "fast-check";
@@ -156,6 +157,18 @@ async function relayServer(): Promise<string> {
   return `127.0.0.1:${(relay.address() as AddressInfo).port}`;
 }
 
+async function installPlugin(client: DaemonClient, root: string, id: string, source: string) {
+  const directory = join(root, `plugin-${id}`);
+  await mkdir(directory);
+  await writeFile(
+    join(directory, "paseo-plugin.json"),
+    JSON.stringify({ id, requirements: { paseo: `>=${VERSION}` } }),
+  );
+  await writeFile(join(directory, "index.server.ts"), source);
+  await client.patchDaemonConfig({ pluginsEnabled: true });
+  await client.installDirectoryPlugin(directory);
+}
+
 /** Host B, reachable over TCP, its owner's socket and a relay, with a plugin that says who calls. */
 async function hostB() {
   const relayEndpoint = await relayServer();
@@ -173,20 +186,19 @@ async function hostB() {
   const tcp = `127.0.0.1:${b.port}`;
   const relay = `relay://${relayEndpoint}/${serverId}?key=${encodeURIComponent(daemonPublicKeyB64)}`;
 
-  const directory = join(b.workDir, "who-plugin");
-  await mkdir(directory);
-  await writeFile(
-    join(directory, "paseo-plugin.json"),
-    JSON.stringify({ id: PLUGIN_ID, requirements: { paseo: `>=${VERSION}` } }),
-  );
-  await writeFile(
-    join(directory, "index.server.ts"),
+  const owner = await clientOf(tcp);
+  await installPlugin(
+    owner,
+    b.workDir,
+    PLUGIN_ID,
     `import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
+import { existsSync, writeFileSync } from "node:fs";
 const input = z.object({});
 const output = z.object({ calls: z.array(z.any()) });
 const who = defineRpc({ name: "who", permissions: ["daemon.read"], input, output });
 const admitted = defineRpc({ name: "admitted", permissions: ["daemon.read"], input, output });
+const slow = defineRpc({ name: "slow", permissions: ["daemon.read"], input: z.object({ file: z.string() }), output: z.object({}) });
 const change = defineRpc({
   name: "change",
   permissions: ["daemon.read"],
@@ -197,6 +209,22 @@ export default function contribute(server) {
   const calls = [];
   server.addHook("access.admit.after", (_event, { account, origin }) => {
     calls.push({ account, origin });
+  });
+  for (const name of ["agent.message.before", "agent.turn.before"]) {
+    server.addHook(name, (_event, { account, origin }) => {
+      calls.push({ account, origin, name });
+    });
+  }
+  // Starts, waits for the test, then reads what its caller may still read.
+  server.handle(slow, async ({ file }, { paseo }) => {
+    writeFileSync(file + ".started", "");
+    while (!existsSync(file + ".go")) await new Promise((resolve) => setTimeout(resolve, 20));
+    const result = await paseo.workspaces.list().then(
+      (list) => ({ list }),
+      (error) => ({ error: String(error?.message ?? error) }),
+    );
+    writeFileSync(file, JSON.stringify(result));
+    return {};
   });
   server.handle(who, (_input, { account, origin }) => ({ calls: [{ account, origin }] }));
   server.handle(admitted, () => ({ calls }));
@@ -211,13 +239,12 @@ export default function contribute(server) {
   return () => {};
 }`,
   );
-  const owner = await clientOf(tcp);
-  await owner.patchDaemonConfig({ pluginsEnabled: true });
-  await owner.installDirectoryPlugin(directory);
   return { b, owner, serverId, tcp, relay };
 }
 
 interface Call {
+  /** The hook, except for an admission. */
+  name?: string;
   account: PluginAccount;
   origin: PluginCallOrigin;
 }
@@ -231,7 +258,7 @@ async function whoCalls(client: DaemonClient): Promise<Call> {
   return (await ask(client, "who"))[0]!;
 }
 
-async function inviteAlex(owner: DaemonClient, tcp: string, permissions: DaemonPermission[]) {
+async function invitePerson(owner: DaemonClient, tcp: string, permissions: DaemonPermission[]) {
   const invite = await owner.createAccessInvitation({
     targetKind: "new_account",
     targetLabel: "Alex",
@@ -256,7 +283,7 @@ async function connectHosts(a: TestPaseoDaemon, connection: string): Promise<Dae
 test("a plugin sees the same person whichever way that person came in", async () => {
   const { b, owner, serverId, tcp, relay } = await hostB();
   const alexGrants: DaemonPermission[] = ["daemon.read", "workspace.read", "workspace.write"];
-  const alex = await inviteAlex(owner, tcp, alexGrants);
+  const alex = await invitePerson(owner, tcp, alexGrants);
   const a1 = await daemon();
   const a2 = await daemon();
   const throughTcp = await routeOf(await connectHosts(a1, tcp), serverId);
@@ -331,29 +358,26 @@ test("software on the other host is not taken for the owner, and says what it is
   const app = await connectHosts(a, tcp);
   await routeOf(app, serverId);
 
-  const directory = join(a.workDir, "remote-plugin");
-  await mkdir(directory);
-  await writeFile(
-    join(directory, "paseo-plugin.json"),
-    JSON.stringify({ id: "remote", requirements: { paseo: `>=${VERSION}` } }),
-  );
-  await writeFile(
-    join(directory, "index.server.ts"),
+  await installPlugin(
+    app,
+    a.workDir,
+    "remote",
     `import { defineRpc } from "@getpaseo/plugin";
 import { z } from "zod";
 const reach = defineRpc({ name: "reach", input: z.object({ serverId: z.string() }), output: z.object({}) });
 export default function contribute(server) {
-  server.handle(reach, async ({ serverId }) => {
-    const remote = await server.paseo.hosts.client(serverId);
-    await remote.workspaces.list();
-    await remote.dispose();
+  server.handle(reach, async ({ serverId }, { paseo }) => {
+    // As itself, and as the owner who calls it.
+    for (const api of [server.paseo, paseo]) {
+      const remote = await api.hosts.client(serverId);
+      await remote.workspaces.list();
+      await remote.dispose();
+    }
     return {};
   });
   return () => {};
 }`,
   );
-  await app.patchDaemonConfig({ pluginsEnabled: true });
-  await app.installDirectoryPlugin(directory);
   await app.invokePluginRpc("remote", "reach", { serverId });
 
   const mcp = new Client({ name: "agent", version: "1" });
@@ -367,24 +391,62 @@ export default function contribute(server) {
   expect(listed.isError, JSON.stringify(listed)).not.toBe(true);
 
   const openers = async () =>
-    (await ask(owner, "admitted")).flatMap(({ account, origin }) =>
-      origin.via ? [[origin.via.openedBy, origin.via.serverId, account.id, account.service]] : [],
-    );
-  const from = a.daemon.getServerId();
-  await expect.poll(openers, { timeout: 10_000 }).toEqual(
-    expect.arrayContaining([
-      ["owner", from, "owner", false],
-      ["plugin:remote", from, "system", true],
-      ["mcp", from, "system", true],
-    ]),
-  );
+    (await ask(owner, "admitted"))
+      .flatMap(({ name, account, origin }) =>
+        origin.via && !name
+          ? [
+              `${origin.via.openedBy} is ${account.id}, ${account.service ? "software" : "a person"}`,
+            ]
+          : [],
+      )
+      .sort();
+  await expect
+    .poll(openers, { timeout: 10_000 })
+    .toEqual([
+      "mcp is system, software",
+      "owner is owner, a person",
+      "plugin:remote is system, software",
+      "plugin:remote is system, software",
+    ]);
 
   // Neither has a call for a plugin's RPC, so the hello that host writes for them makes one here.
-  for (const openedBy of ["plugin:remote", "mcp", "acct_someone"]) {
+  const from = a.daemon.getServerId();
+  for (const openedBy of ["plugin:remote", "mcp"]) {
     const call = await whoCalls(await channelOpenedBy(await clientOf(tcp), from, openedBy));
-    expect(call.account.service).toBe(true);
+    expect(call.account).toMatchObject({ id: "system", service: true });
     expect(call.origin.via).toEqual({ serverId: from, openedBy });
   }
+}, 90_000);
+
+test("another person on the other host is not taken for the owner, also in a queued message", async () => {
+  const { b, owner, serverId, tcp } = await hostB();
+  const a = await daemon();
+  const app = await connectHosts(a, tcp);
+  const bob = await invitePerson(app, `127.0.0.1:${a.port}`, [...DAEMON_PERMISSIONS]);
+  const route = await routeOf(bob.client, serverId);
+  const via = { serverId: a.daemon.getServerId(), openedBy: bob.id };
+  const call = await whoCalls(route);
+  expect(call.account).toMatchObject({ id: "system", label: "System", service: true });
+  expect(call.origin.via).toEqual(via);
+
+  const { workspace } = await owner.openProject(b.workDir);
+  const agent = await owner.createAgent({
+    workspaceId: workspace!.id,
+    config: { provider: "claude", model: "claude-test", cwd: b.workDir },
+  });
+  await route.sendAgentMessage(agent.id, "From Bob", { activeTurnBehavior: "queue" });
+  const hooks = async () =>
+    (await ask(owner, "admitted")).flatMap(({ name, account }) =>
+      name ? [[name, account.id, account.service]] : [],
+    );
+  await expect.poll(hooks, { timeout: 10_000 }).toEqual([
+    ["agent.message.before", "system", true],
+    ["agent.turn.before", "system", true],
+  ]);
+  const { entries } = await owner.fetchAgentTimeline(agent.id);
+  const messages = entries.flatMap(({ item }) => (item.type === "user_message" ? [item] : []));
+  expect(messages).toMatchObject([{ text: "From Bob" }]);
+  expect(messages[0]!.author).toBeUndefined();
 }, 90_000);
 
 test("a prompt sent through another host carries its writer's name", async () => {
@@ -411,7 +473,7 @@ test("a prompt sent through another host carries its writer's name", async () =>
 test("a link gives nobody more than the link, the session and the account all allow", async () => {
   const { owner, tcp } = await hostB();
   const allPermissions = [...DAEMON_PERMISSIONS];
-  const alex = await inviteAlex(owner, tcp, allPermissions);
+  const alex = await invitePerson(owner, tcp, allPermissions);
   const some = subarray(allPermissions);
   await assertProperty(
     asyncProperty(some, some, some, some, async (account, link, session, changed) => {
@@ -466,7 +528,7 @@ test("a link edits no account as the account it carries, and a revoked account c
   });
   expect((await whoCalls(route)).account.label).toBe("Ken");
 
-  const alex = await inviteAlex(owner, tcp, ["daemon.read", "workspace.read"]);
+  const alex = await invitePerson(owner, tcp, ["daemon.read", "workspace.read"]);
   const link = await clientOf(tcp, alex.device);
   const channel = await channelOf(link);
   await owner.revokeAccessAccount(alex.id);
@@ -499,3 +561,38 @@ test("a link limited to one folder opens no session outside it", async () => {
   await expect.poll(() => limited.isConnected, { timeout: 10_000 }).toBe(false);
   expect(await names(await channelOf(link, { clientId: "same" }))).toContain(outside.workspace!.id);
 }, 90_000);
+
+test.each(["scope", "evict", "credential"] as const)(
+  "a plugin call that still runs loses what its link loses: %s",
+  async (change) => {
+    const { b, owner, tcp } = await hostB();
+    const project = await owner.openProject(b.workDir);
+    const alex = await invitePerson(owner, tcp, [...DAEMON_PERMISSIONS]);
+    const link = await clientOf(tcp, alex.device);
+    const channel = await channelOf(link);
+    const run = async (name: string, meanwhile: () => Promise<unknown>) => {
+      const file = join(b.workDir, name);
+      void channel.invokePluginRpc(PLUGIN_ID, "slow", { file }).catch(() => {});
+      await expect.poll(() => existsSync(`${file}.started`), { timeout: 10_000 }).toBe(true);
+      await meanwhile();
+      await writeFile(`${file}.go`, "");
+      await expect.poll(() => existsSync(file), { timeout: 10_000 }).toBe(true);
+      return readFile(file, "utf8");
+    };
+    const workspaceId = project.workspace!.id;
+    expect(await run("before", async () => {})).toContain(workspaceId);
+
+    const after = await run("after", async () => {
+      const { sessions } = await owner.listConnectedClients({ includeInternal: true });
+      const { sessionId } = sessions.find((session) => session.servesHostLink)!;
+      if (change === "scope")
+        await owner.setAccessSessionScope(sessionId, { pathPrefixes: [join(b.workDir, "none")] });
+      if (change === "evict") await owner.evictAccessSessions({ sessionId });
+      if (change === "credential")
+        await owner.revokeAccessCredential(link.getLastServerInfoMessage()!.currentCredentialId!);
+      await expect.poll(() => channel.isConnected, { timeout: 10_000 }).toBe(false);
+    });
+    expect(after).not.toContain(workspaceId);
+  },
+  90_000,
+);
