@@ -911,8 +911,8 @@ download route takes single-use tokens and only works on a direct connection. So
 set `maxBytes` (100 MB for these panels, `MEDIA_PREVIEW_MAX_BYTES` in
 `packages/app/src/file-panels/catalog.ts`); a bigger file gets no panel from it and the tab shows
 Download with "too large". Web and desktop play with `<video>`/`<audio>`, native with `expo-video`
-for both. Android has no PDF panel because its WebView cannot show PDFs, so a PDF opens with
-Download there.
+for both. Android's WebView cannot show PDFs, so the app draws them itself there
+([downloads.md](downloads.md#pdfs-on-android)).
 
 The handle checks every write against the version it last read or wrote, so two panels or a panel
 and an agent cannot silently overwrite each other. The daemon reports the file's kind (text,
