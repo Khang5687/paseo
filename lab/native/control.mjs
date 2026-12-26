@@ -708,6 +708,29 @@ async function session(variant, count) {
       reconnect: { enabled: false },
     });
     await client.connect();
+    // "long": one reply of so many lines, to which more lines come while he types.
+    if (process.env.LABEL.includes("long")) {
+      const parts = [
+        ["reply-none", null],
+        ["reply-20", "one reply of 10 lines"],
+        ["reply-400", "one reply of 400 lines"],
+        ["reply-code-400", "one reply of 400 code lines"],
+      ];
+      for (let time = 0; time < 3; time += 1)
+        for (const [at, [part, prompt]] of parts.entries()) {
+          const { agentId, workspaceId } = world.streams[at];
+          if (prompt) {
+            await client.sendAgentMessage(agentId, `Write ${prompt}`);
+            // The app shows a lump bit by bit.
+            await sleep(4000);
+          }
+          await type(part, workspaceId, 150);
+          await client.cancelAgent(agentId).catch(() => {});
+          await sleep(1500);
+        }
+      await client.close();
+      return;
+    }
     try {
       await Promise.all(
         world.streaming.map((id) => client.sendAgentMessage(id, "Keep going until I stop you.")),
@@ -1195,6 +1218,49 @@ async function session(variant, count) {
         Promise.resolve(),
       );
     record(variant, "carried", { ...carried });
+    // "tap": the app a minute in the background, the message, then the tap on its notification.
+    const isTap = process.env.LABEL.includes("tap");
+    if (isTap) {
+      for (const workspaceId of targets.slice(0, 4)) {
+        await ask("go", { serverId, workspaceId });
+        await sleep(3500);
+      }
+      await ask("go", { serverId, workspaceId: home.workspaceId });
+      await sleep(3000);
+      await road("news-back-soon", 0, targets.slice(0, 4));
+      await launch();
+      await sleep(8000);
+      const tapped = async (part, workspaceId) => {
+        await ask("go", { serverId, workspaceId: home.workspaceId });
+        await sleep(4000);
+        shell("input keyevent HOME; logcat -c");
+        await sleep(60_000);
+        const news = `News${Date.now()}`;
+        const { agentId } = byWorkspace.get(workspaceId);
+        await client.sendAgentMessage(agentId, `${news}: emit 1 coalesced agent stream updates`);
+        await client.waitForFinish(agentId, 60_000);
+        await sleep(1500);
+        // Its answer comes when the words are there; the app hears of it before the tap.
+        const seen = ask("measure", { until: { ...deck(workspaceId), news } });
+        seen.catch(() => {});
+        await sleep(500);
+        const body = JSON.stringify({ serverId, workspaceId, agentId, reason: "finished" });
+        shell(
+          `am start -n ${APP}/.MainActivity --es google.message_id lab-${Date.now()} --es body '${body}'`,
+        );
+        const sample = await seen;
+        const { zero } = startSteps(`${APP}/.MainActivity`);
+        record(variant, part, { ...sample, tapAt: zero - sample.startedAt });
+        await sleep(3000);
+      };
+      // Saved on the phone and not opened since the app started, then opened a moment ago.
+      for (const id of targets.slice(0, 3))
+        await attempt(variant, "news-tap-saved", () => tapped("news-tap-saved", id));
+      for (const id of targets.slice(0, 3))
+        await attempt(variant, "news-tap-open", () => tapped("news-tap-open", id));
+      await client.close();
+      return;
+    }
     await road("news-new", 4000, targets);
     await road("news-back", 4000, targets.slice(0, 4));
     await road("news-back-soon", 0, targets.slice(0, 4));
@@ -1242,6 +1308,13 @@ async function session(variant, count) {
       for (const workspaceId of opened) {
         await drawer();
         await measure("saved", { ...opening(workspaceId), until: deck(workspaceId) });
+      }
+    });
+    // Nothing new, opened a moment ago in the same app.
+    await attempt(variant, "back", async () => {
+      for (const workspaceId of opened) {
+        await drawer();
+        await measure("back", { ...opening(workspaceId), until: deck(workspaceId) });
       }
     });
     return;

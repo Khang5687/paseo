@@ -185,6 +185,14 @@ function isSwitchCoverUp() {
   if (!switchCover) return false;
   return Boolean(inTree((fiber) => fiber.type === switchCover && fiber.memoizedProps.value));
 }
+/** What he sees: the app lifts its cover on Android's own thread, and React hears of the end of the switch later. */
+let coverRuntime = null;
+function isCoverDrawn() {
+  coverRuntime ??= inTree(
+    (fiber) => fiber.tag === 10 && Boolean(fiber.memoizedProps?.value?.covering && fiber.memoizedProps.value.controller),
+  )?.memoizedProps.value;
+  return coverRuntime ? coverRuntime.covering.value === true : isSwitchCoverUp();
+}
 function matches(root, until) {
   // The chat as he left it, in the cover under the sidebar: when it is there, before the real one.
   if (until.look && !until.lookAt && changed(root.current, (fiber) => testIdOf(fiber) === "lab-look")) {
@@ -213,10 +221,11 @@ function matches(root, until) {
       (node) => testIdOf(node) === until.chat && node.memoizedProps.active === true,
     );
     const covers = ["agent-initial-fill", "agent-history-overlay"];
-    const isCovered =
-      !now ||
-      Boolean(walk(now.child, (node) => covers.includes(testIdOf(node)))) ||
-      isSwitchCoverUp();
+    const isPlacing =
+      !now || Boolean(walk(now.child, (node) => covers.includes(testIdOf(node))));
+    if (!isPlacing) until.placedAt ??= performance.now();
+    if (!isPlacing && !until.unmaskedAt && !isCoverDrawn()) until.unmaskedAt = performance.now();
+    const isCovered = isPlacing || isSwitchCoverUp();
     if (!isCovered) until.shownAt ??= performance.now();
     if (isCovered || !until.news) return !isCovered;
     // The words that came to the host after the phone last had the chat.
@@ -288,10 +297,12 @@ function recordUiFrames() {
     "worklet";
     global.__frameGaps = [];
     global.__frameLast = 0;
+    global.__frameFirst = 0;
     global.__frameOn = true;
     const tick = (at) => {
       if (global.__frameLast) global.__frameGaps.push(Math.round(at - global.__frameLast));
       global.__frameLast = at;
+      global.__frameFirst ||= Date.now();
       if (global.__frameOn) requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -300,7 +311,7 @@ function recordUiFrames() {
     runOnUISync(() => {
       "worklet";
       global.__frameOn = false;
-      return global.__frameGaps;
+      return { gaps: global.__frameGaps, first: global.__frameFirst };
     });
 }
 
@@ -384,6 +395,7 @@ const commands = {
     const firstCommit = commits;
     const heaps = [heap()];
     const start = performance.now();
+    const startedAt = Date.now();
     let copyDrawn;
     if (copy) {
       // The screen as it last was, first; the real one only after that picture is on the screen.
@@ -402,7 +414,7 @@ const commands = {
     const handled = performance.now() - start;
     const result = await Promise.race([seen, wait(30000)]);
     armed = null;
-    const uiFrames = stopFrames();
+    const { gaps: uiFrames, first: uiFirst } = stopFrames();
     if (!result) throw new Error(`never saw ${JSON.stringify(until)}`);
     const { committed, drawn } = result;
     heaps.push(heap());
@@ -416,6 +428,10 @@ const commands = {
     traffic = null;
     return {
       copyDrawn,
+      startedAt,
+      uiFirst: uiFirst - startedAt,
+      placed: until.placedAt && until.placedAt - start,
+      unmasked: until.unmaskedAt && until.unmaskedAt - start,
       look: until.lookAt && until.lookAt - start,
       lookDrawn: until.lookDrawnAt && until.lookDrawnAt - start,
       handled,
