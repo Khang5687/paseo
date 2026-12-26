@@ -716,9 +716,19 @@ async function session(variant, count) {
         ["reply-400", "one reply of 400 lines"],
         ["reply-code-400", "one reply of 400 code lines"],
       ];
+      // "blocks": the other blocks that can grow without an end.
+      if (process.env.LABEL.includes("blocks"))
+        parts.splice(
+          2,
+          2,
+          ["reply-list-20", "one reply of 10 list items"],
+          ["reply-list-400", "one reply of 400 list items"],
+          ["reply-table-20", "one reply of 10 table rows"],
+          ["reply-table-100", "one reply of 100 table rows"],
+        );
       for (let time = 0; time < 3; time += 1)
         for (const [at, [part, prompt]] of parts.entries()) {
-          const { agentId, workspaceId } = world.streams[at];
+          const { agentId, workspaceId } = world.streams[at % world.streams.length];
           if (prompt) {
             await client.sendAgentMessage(agentId, `Write ${prompt}`);
             // The app shows a lump bit by bit.

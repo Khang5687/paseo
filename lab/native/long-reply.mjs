@@ -10,12 +10,15 @@ const change = (old, next) => {
 };
 
 function labReplyQueue(turn) {
-  const asked = /one reply of (\d+) (code )?lines/.exec(promptToText(turn.prompt));
+  const asked = /one reply of (\d+) (code lines|list items|table rows|lines)/.exec(promptToText(turn.prompt));
   if (!asked) return null;
   const first = Number(asked[1]);
   const fence = "\u0060".repeat(3);
   const line = (n) => {
-    if (asked[2]) return `${n === 0 ? `${fence}ts\n` : ""}const step${n} = check(list, ${n});\n`;
+    if (asked[2] === "list items") return `- Step ${n}: look at the list again\n`;
+    if (asked[2] === "table rows")
+      return `${n === 0 ? "| Step | File | Result |\n|---|---|---|\n" : ""}| ${n} | list ${n} | looks right |\n`;
+    if (asked[2] === "code lines") return `${n === 0 ? `${fence}ts\n` : ""}const step${n} = check(list, ${n});\n`;
     if (n % 10 === 0) return `\n## Part ${n / 10 + 1}\n\n`;
     if (n % 10 === 1) return "The list keeps its place while more words come in below.\n\n";
     return `- Step ${n}: look at the list again\n`;
