@@ -1,0 +1,10 @@
+{
+  "pr": 676,
+  "title": "test: three tests that failed now and then, and the check says why a unit test failed first",
+  "tests": [
+    "packages/app/src/components/markdown/streaming.test.ts",
+    "packages/server/src/server/plugins/agent-tools.e2e.test.ts",
+    "scripts/fork-lib.test.mjs"
+  ],
+  "e2e": ["packages/app/e2e/browser/workspace-lifecycle-and-archive.spec.ts"]
+}
