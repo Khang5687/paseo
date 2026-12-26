@@ -49,10 +49,21 @@ function makeRuntime(input: {
   };
 }
 
-function makeTransitionRuntime(initial: string, next: string, schedule: ScheduleSummary) {
+const HOST = {
+  online: { connectionStatus: "online", hasEverSettledConnection: true },
+  /** On its first try since the app opened. */
+  connecting: { connectionStatus: "connecting", hasEverSettledConnection: false },
+  "trying again": { connectionStatus: "connecting", hasEverSettledConnection: true },
+} as const satisfies Record<string, ScheduleRuntimeSnapshot>;
+
+function makeTransitionRuntime(
+  initial: keyof typeof HOST,
+  next: keyof typeof HOST,
+  schedule: ScheduleSummary,
+) {
   const snapshots: Record<string, ScheduleRuntimeSnapshot> = {
-    "host-a": { connectionStatus: "online" },
-    "host-b": { connectionStatus: initial },
+    "host-a": HOST.online,
+    "host-b": HOST[initial],
   };
   return makeRuntime({
     snapshots,
@@ -60,7 +71,7 @@ function makeTransitionRuntime(initial: string, next: string, schedule: Schedule
     beforeResponse: async () => {
       // Both hosts have been considered before the first response arrives.
       await Promise.resolve();
-      snapshots["host-b"] = { connectionStatus: next };
+      snapshots["host-b"] = HOST[next];
     },
   });
 }
@@ -74,8 +85,8 @@ describe("fetchAggregatedSchedules load state", () => {
       ],
       runtime: makeRuntime({
         snapshots: {
-          "host-a": { connectionStatus: "connecting" },
-          "host-b": { connectionStatus: "connecting" },
+          "host-a": HOST.connecting,
+          "host-b": HOST.connecting,
         },
       }),
     });
@@ -92,8 +103,8 @@ describe("fetchAggregatedSchedules load state", () => {
       ],
       runtime: makeRuntime({
         snapshots: {
-          "host-a": { connectionStatus: "online" },
-          "host-b": { connectionStatus: "online" },
+          "host-a": HOST.online,
+          "host-b": HOST.online,
         },
         schedules: {
           "host-a": [],
@@ -113,8 +124,8 @@ describe("fetchAggregatedSchedules load state", () => {
       ],
       runtime: makeRuntime({
         snapshots: {
-          "host-a": { connectionStatus: "online" },
-          "host-b": { connectionStatus: "connecting" },
+          "host-a": HOST.online,
+          "host-b": HOST.connecting,
         },
         schedules: {
           "host-a": [],
@@ -135,10 +146,18 @@ describe("fetchAggregatedSchedules load state", () => {
     });
   });
 
+  it("stops loading once no known host is reached on its first try", async () => {
+    const result = await fetchAggregatedSchedules({
+      hosts: [{ serverId: "host-a", serverName: "Host A" }],
+      runtime: makeRuntime({ snapshots: { "host-a": HOST["trying again"] } }),
+    });
+    expect(result).toEqual({ status: "away" });
+  });
+
   it.each([
     { initial: "connecting", next: "online", includedHosts: [], missingHosts: ["host-b"] },
     { initial: "online", next: "connecting", includedHosts: ["host-b"], missingHosts: [] },
-  ])(
+  ] as const)(
     "keeps warnings consistent when a host changes from $initial to $next",
     async ({ initial, next, includedHosts, missingHosts }) => {
       const schedule = makeSchedule();
@@ -170,8 +189,8 @@ describe("fetchAggregatedSchedules load state", () => {
         ],
         runtime: makeRuntime({
           snapshots: {
-            "host-a": { connectionStatus: "online" },
-            "host-b": { connectionStatus: "connecting" },
+            "host-a": HOST.online,
+            "host-b": HOST.connecting,
           },
           schedules: { "host-a": [] },
           errors: { "host-a": "Schedule storage unavailable" },
@@ -189,8 +208,8 @@ describe("fetchAggregatedSchedules load state", () => {
       ],
       runtime: makeRuntime({
         snapshots: {
-          "host-a": { connectionStatus: "online" },
-          "host-b": { connectionStatus: "connecting" },
+          "host-a": HOST.online,
+          "host-b": HOST.connecting,
         },
         schedules: {
           "host-a": [schedule],

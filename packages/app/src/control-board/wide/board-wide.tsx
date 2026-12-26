@@ -8,6 +8,7 @@ import { KeyboardRoom, useKeyboardIsOver } from "@/keyboard/shift";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { afterTyping, AnswerTypingArea } from "../answer-typing";
+import { useIdleWords } from "../away-line";
 import { BOARD } from "../board-colors";
 import { useBoardMessage } from "../board-send";
 import type { BoardChatTarget } from "../chat-side";
@@ -432,6 +433,7 @@ interface HeadPlace {
 /** Nothing waits: the time, over the whole street. */
 function IdleHead({ lists, ...place }: HeadPlace & { lists: BoardLists }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords();
   const words = [
     t("board.workingCount", { count: lists.working.length }),
     t("board.wide.finishedUnread", { total: lists.ready.length }),
@@ -440,7 +442,7 @@ function IdleHead({ lists, ...place }: HeadPlace & { lists: BoardLists }): React
     <WideHead
       {...place}
       tall={place.overStreet}
-      title={t("board.idle")}
+      title={idle ?? t("board.title")}
       sub={words.join(" · ")}
       lead={CLOCK}
       testID="board-idle"

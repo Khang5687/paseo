@@ -52,6 +52,7 @@ import {
   CardWithBoxes,
   useTypingInLittleRoom,
 } from "./answer-typing";
+import { BoardAwayLine } from "./away-line";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
@@ -593,6 +594,10 @@ function BoardContent(): ReactElement {
     keyboard: { below: number; covered: number },
   ) => (
     <BoardPage scrollRef={scrollRef} contentStyle={contentStyle} {...keyboard}>
+      <BoardAwayLine
+        numberOfLines={phone ? 2 : 1}
+        style={phone ? styles.awayPhone : styles.awayLow}
+      />
       <LeftReplies replies={leftReplies} />
       {big}
       {counts}
@@ -1805,6 +1810,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: 12,
     paddingTop: 12,
     paddingHorizontal: 10,
+  },
+  awayPhone: {
+    paddingHorizontal: 6,
+  },
+  // One line, close to the question: this window has no height to give.
+  awayLow: {
+    marginBottom: -8,
   },
   lowContent: {
     gap: 12,

@@ -270,8 +270,18 @@ the white page the key says Agent's picture and goes back.
 
 "6 waiting · 4 finished · 1 failed" (`catch-up.ts`), over a phone's counts and in its idle view. The
 wide board has no such line: its three lamps say the same. A part at zero is left out; all zero
-reads "Nothing needs you". Each number is a key: waiting opens the round, finished opens READY with
-only finished chats, failed READY with only failed ones. The READY count opens all of them.
+reads "Nothing needs you", unless [a host is away](#a-host-that-is-away). Each number is a key:
+waiting opens the round, finished opens READY with only finished chats, failed READY with only
+failed ones. The READY count opens all of them.
+
+## A host that is away
+
+The board draws a chat from the device's own copy, so without its host it looks as live as ever. A
+gray line names each host that is away and says chats there may be missing: under the tabs on the
+wide board, under the clock on a phone's page (one line on a phone on its side). It is the line
+[Needs you](needs-you.md) has. "Nothing needs you" shows only while every host has sent its chats:
+on a host's first try the board says it is loading, and while a host is away the line stands alone
+(`away-line.tsx`, `idleWords`). Beside a phone's question the chat's own Reconnecting pill says it.
 
 ## Act where the wait is
 
@@ -625,8 +635,9 @@ on the page record as `screen_board`.
   `readout.test.ts` (the copied line).
 - The whole board in a browser test, with random chats, words, screens and text sizes and with real
   clicks: `board-keys.browser.test.tsx` (each rule under [Keys and words](#keys-and-words), Next chat
-  in its place, the rows and lamps) and `board-typing.browser.test.tsx` (the box typed in is over the
-  keyboard). `board-testing.tsx` mounts it; use it for the next rule. `question-card.browser.test.tsx`
+  in its place, the rows and lamps), `board-typing.browser.test.tsx` (the box typed in is over the
+  keyboard) and `board-away.browser.test.tsx` ([a host that is away](#a-host-that-is-away)).
+  `board-testing.tsx` mounts it; use it for the next rule. `question-card.browser.test.tsx`
   has the card, `reply-box.browser.test.tsx` the reply box up to SEND and the replies an archived chat
   leaves behind, `reply-store.test.ts` the kept replies.
 - The wide board, e2e: `packages/app/e2e/browser/control-board-wide.spec.ts`. At 1180×820 and 820×1180

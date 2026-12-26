@@ -4,6 +4,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { PermissionRequestCard } from "@/agent-stream/view";
+import { HostsAwayLine } from "@/components/hosts/hosts-away-line";
 import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
@@ -31,11 +32,7 @@ export function ChatListNotice({ empty }: { empty: boolean }): ReactElement | nu
           {t("needsYou.loading")}
         </Text>
       ) : null}
-      {away.length > 0 ? (
-        <Text style={styles.notice} testID="needs-you-away">
-          {t("needsYou.hostsAway", { hosts: away.join(", ") })}
-        </Text>
-      ) : null}
+      <HostsAwayLine hosts={away} missing="chats" testID="needs-you-away" />
       {empty && whenEmpty === "nothingWaits" ? (
         <Text style={styles.notice} testID="needs-you-empty">
           {t("needsYou.empty")}

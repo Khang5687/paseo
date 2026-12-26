@@ -15,6 +15,7 @@ export const fr: TranslationResources = {
     noEnded: "Aucune planification terminée",
     loadFailed: "Impossible de charger les planifications",
     connecting: "Connexion en cours",
+    hostsAway: "Non connecté : {{hosts}}. Des planifications peuvent manquer ici.",
     docs: "Voir la documentation",
     new: "Nouvelle planification",
     edit: "Modifier la planification",
@@ -4254,6 +4255,7 @@ export const fr: TranslationResources = {
     screen: {
       title: "Notes",
       loadError: "{{host}} : impossible de charger les notes",
+      hostsAway: "Non connecté : {{hosts}}. Des notes peuvent manquer ici.",
       unsupportedHosts_one: "{{hosts}} doit être mis à jour pour afficher les notes",
       unsupportedHosts_other: "{{hosts}} doivent être mis à jour pour afficher les notes",
       filters: {

@@ -7,6 +7,7 @@ import Settings from "lucide-react-native/icons/settings";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { useSessionStore } from "@/stores/session-store";
+import { BoardAwayLine, useIdleWords } from "../away-line";
 import { BOARD } from "../board-colors";
 import type { BoardGauge } from "../gauges";
 import { Key } from "../keycap";
@@ -113,10 +114,9 @@ function useListRows(
 }
 
 const EMPTY = {
-  need: "board.idle",
   finished: "board.readyNone",
   working: "board.nothingRunning",
-} as const satisfies Record<WideTab, string>;
+} as const;
 
 const BACK_ICON = <ChevronLeft size={24} color={BOARD.keyInk} />;
 const SETTINGS_ICON = <Settings size={20} color={BOARD.keyInk} />;
@@ -168,6 +168,7 @@ export function ListPanel({
   const tab = useBoardPlace((state) => state.tab);
   const { rows, todoRows, olderRows } = useListRows(lists, tab, answerFor, hostLabels);
   const needYou = useMemo(() => countNeedYou(lists.waiting, answerFor), [answerFor, lists.waiting]);
+  const idle = useIdleWords();
   const lit = toSend.answers > 0;
   return (
     <View style={styles.panel} testID="board-list">
@@ -215,6 +216,7 @@ export function ListPanel({
           testID="board-count-working"
         />
       </View>
+      <BoardAwayLine numberOfLines={2} style={styles.away} />
       {jobs.length > 0 ? (
         <View style={styles.script}>
           <ScriptJobReadout jobs={jobs} onOpen={onScript} />
@@ -227,7 +229,7 @@ export function ListPanel({
         todoRows={todoRows}
         olderRows={olderRows}
         selectedKey={selectedKey}
-        empty={t(EMPTY[tab])}
+        empty={tab === "need" ? idle : t(EMPTY[tab])}
         leftReplies={leftReplies}
       />
       <View style={styles.foot}>
@@ -343,6 +345,10 @@ const styles = StyleSheet.create((theme) => ({
     gap: 6,
     paddingHorizontal: 10,
     paddingBottom: 10,
+  },
+  away: {
+    paddingHorizontal: 12,
+    paddingBottom: 8,
   },
   script: {
     paddingHorizontal: 10,

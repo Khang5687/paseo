@@ -1,5 +1,7 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
+import { hostReach } from "@/hosts/host-reach";
+import type { HostRuntimeSnapshot } from "@/runtime/host-runtime";
 
 export const schedulesQueryBaseKey = ["schedules"] as const;
 
@@ -16,9 +18,10 @@ export interface ScheduleHostInput {
   serverName: string;
 }
 
-export interface ScheduleRuntimeSnapshot {
-  connectionStatus: string;
-}
+export type ScheduleRuntimeSnapshot = Pick<
+  HostRuntimeSnapshot,
+  "connectionStatus" | "hasEverSettledConnection"
+>;
 
 export interface ScheduleRuntime {
   getClient(serverId: string): Pick<DaemonClient, "scheduleList"> | null;
@@ -36,8 +39,9 @@ export interface ScheduleHostWarning extends ScheduleHostInput {
   reason: "connecting" | "request-failed";
 }
 
-export interface FetchAggregatedSchedulesConnectingResult {
-  status: "connecting";
+export interface FetchAggregatedSchedulesUnansweredResult {
+  /** No host can be asked yet, or (`away`) none that this device knows is connected. */
+  status: "connecting" | "away";
 }
 
 export interface FetchAggregatedSchedulesResult {
@@ -47,12 +51,14 @@ export interface FetchAggregatedSchedulesResult {
 }
 
 export type FetchAggregatedSchedulesState =
-  | FetchAggregatedSchedulesConnectingResult
+  | FetchAggregatedSchedulesUnansweredResult
   | FetchAggregatedSchedulesResult;
 
 export type AggregateLoadState<T> =
   | { status: "connecting" }
   | { status: "loading" }
+  /** Every host is away, so there is nothing to say about what they hold. */
+  | { status: "away" }
   | { status: "loaded"; data: T[] };
 
 export interface FetchAggregatedSchedulesInput {
@@ -65,8 +71,8 @@ export interface FetchAggregatedSchedulesInput {
  * Connectivity is checked here at execution time, so explicit query refreshes
  * pick up the currently connected host set.
  *
- * Offline hosts are skipped. Hosts that are still connecting or fail to load
- * schedules contribute warnings. If every request fails, the screen shows
+ * Hosts that are away are skipped; the screen names them itself. Hosts on their first
+ * connection or that fail to load schedules contribute warnings. If every request fails, the screen shows
  * a full error instead.
  */
 export async function fetchAggregatedSchedules(
@@ -80,8 +86,8 @@ export async function fetchAggregatedSchedules(
     return snapshot?.connectionStatus === "online" && input.runtime.getClient(host.serverId);
   });
 
-  if (!hasAskableHost && hasSettlingHost) {
-    return { status: "connecting" };
+  if (!hasAskableHost && input.hosts.length > 0) {
+    return { status: hasSettlingHost ? "connecting" : "away" };
   }
 
   const schedules: AggregatedSchedule[] = [];
@@ -129,5 +135,6 @@ function isScheduleHostConnectionSettling(
   if (!snapshot) {
     return true;
   }
-  return snapshot.connectionStatus === "connecting" || snapshot.connectionStatus === "idle";
+  const { connectionStatus: status, hasEverSettledConnection } = snapshot;
+  return hostReach({ status, connectingFirst: !hasEverSettledConnection }) === "opening";
 }

@@ -15,6 +15,7 @@ export const ar: TranslationResources = {
     noEnded: "لا توجد جداول منتهية",
     loadFailed: "تعذّر تحميل الجداول",
     connecting: "جارٍ الاتصال",
+    hostsAway: "غير متصل: {{hosts}}. قد تنقص جداوله هنا.",
     docs: "عرض الوثائق",
     new: "جدول جديد",
     edit: "تعديل الجدول",
@@ -4343,6 +4344,7 @@ export const ar: TranslationResources = {
     screen: {
       title: "الملاحظات",
       loadError: "{{host}}: تعذر تحميل الملاحظات",
+      hostsAway: "غير متصل: {{hosts}}. قد تنقص ملاحظاته هنا.",
       unsupportedHosts_one: "{{hosts}} يحتاج إلى تحديث لعرض الملاحظات",
       unsupportedHosts_other: "{{hosts}} تحتاج إلى تحديث لعرض الملاحظات",
       unsupportedHosts_zero: "{{hosts}} تحتاج إلى تحديث لعرض الملاحظات",

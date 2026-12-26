@@ -1,10 +1,7 @@
 import { useMemo } from "react";
 import { useFetchQuery } from "@/data/query";
-import {
-  getHostRuntimeStore,
-  useHostRuntimeConnectionStatuses,
-  useHosts,
-} from "@/runtime/host-runtime";
+import { useHostReaches } from "@/hosts/use-host-reach";
+import { getHostRuntimeStore, useHosts } from "@/runtime/host-runtime";
 import {
   fetchAggregatedSchedules,
   schedulesQueryBaseKey,
@@ -61,26 +58,24 @@ function useScheduleList(
     [hosts],
   );
   const serverIds = useMemo(() => hostInputs.map((host) => host.serverId), [hostInputs]);
-  const connectionStatuses = useHostRuntimeConnectionStatuses(serverIds);
-  const connectionStatusKey = useMemo(
-    () => serverIds.map((serverId) => connectionStatuses.get(serverId) ?? "connecting").join("|"),
-    [connectionStatuses, serverIds],
+  const reaches = useHostReaches(serverIds);
+  const reachKey = useMemo(
+    () => serverIds.map((serverId) => reaches.get(serverId)).join("|"),
+    [reaches, serverIds],
   );
 
   const query = useFetchQuery({
-    queryKey: [...schedulesQueryKey(serverIds), connectionStatusKey],
+    queryKey: [...schedulesQueryKey(serverIds), reachKey],
     queryFn: () => fetchAggregatedSchedules({ hosts: hostInputs, runtime }),
     dataShape: "list",
     ...freshness,
   });
 
   let loadState: AggregateLoadState<AggregatedSchedule>;
-  if (query.data?.status === "connecting") {
-    loadState = { status: "connecting" };
-  } else if (query.data?.status === "loaded") {
+  if (query.data?.status === "loaded") {
     loadState = { status: "loaded", data: query.data.data };
   } else {
-    loadState = { status: "loading" };
+    loadState = { status: query.data?.status ?? "loading" };
   }
 
   return {

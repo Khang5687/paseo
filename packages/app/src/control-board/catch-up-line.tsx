@@ -3,6 +3,7 @@ import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { PressHighlight } from "@/components/ui/press-highlight";
+import { useIdleWords } from "./away-line";
 import { BOARD } from "./board-colors";
 import {
   catchUpPartWords,
@@ -16,7 +17,7 @@ import { Lamp, type LampTone } from "./parts";
 import { boardText } from "./text-size";
 
 // The catch-up line (docs/control-board.md): "6 waiting · 4 finished · 1 failed". Each number is a
-// key that opens its list; a part at zero is left out; all zero reads "Nothing needs you". `short`,
+// key that opens its list; a part at zero is left out; all zero reads what `useIdleWords` says. `short`,
 // for a thin strip, leaves the words to the lamp's colour and the screen reader.
 
 const TONE: Record<CatchUpKind, LampTone> = { waiting: "ask", finished: "green", failed: "red" };
@@ -58,13 +59,14 @@ export function CatchUpLine({
   onOpen: (kind: CatchUpKind) => void;
 }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords();
   const parts = catchUpParts(counts);
   if (parts.length === 0) {
-    if (short) return <View />;
+    if (short || idle === null) return <View />;
     return (
-      <View style={styles.line} testID="board-catch-up" accessibilityLabel={t("board.idle")}>
+      <View style={styles.line} testID="board-catch-up" accessibilityLabel={idle}>
         <Lamp on={false} small />
-        <Text style={[styles.partText, styles.idleText]}>{t("board.idle")}</Text>
+        <Text style={[styles.partText, styles.idleText]}>{idle}</Text>
       </View>
     );
   }
@@ -72,7 +74,7 @@ export function CatchUpLine({
     <View
       style={[styles.line, short ? styles.lineShort : null]}
       testID="board-catch-up"
-      accessibilityLabel={catchUpWords(counts, t)}
+      accessibilityLabel={catchUpWords(parts, t)}
     >
       {parts.map((part, index) => (
         <View key={part.kind} style={styles.partWrap}>
