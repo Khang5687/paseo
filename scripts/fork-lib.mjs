@@ -89,37 +89,35 @@ export function everyTestFile(files, named) {
   );
 }
 
-/** Folders of our own Android code, from the paths of their build.gradle files. */
-const androidFolders = (gradleFiles) => gradleFiles.map((file) => path.posix.dirname(file));
+const OUR_ANDROID_CODE =
+  /^packages\/(app\/modules\/)?[^/]+\/android\/(?!src\/(test|androidTest)\/)/;
 
 /** Whether one of the `changed` files is Android code of ours. Its tests are not compiled here. */
-export function touchesAndroidCode(changed, gradleFiles) {
-  const folders = androidFolders(gradleFiles);
-  return changed.some(
-    (file) =>
-      folders.some((folder) => file.startsWith(`${folder}/`)) &&
-      !/\/src\/(test|androidTest)\//.test(file),
-  );
-}
+export const touchesAndroidCode = (changed) => changed.some((file) => OUR_ANDROID_CODE.test(file));
 
 /**
  * The Gradle tasks that compile that code and pack nothing. The Java task of a project waits for its
  * Kotlin one. Autolinking names a project after its package.
  */
 export function androidCompileTasks(gradleFiles, packageNameOf) {
-  return androidFolders(gradleFiles).map((folder) => {
-    const name = packageNameOf(path.posix.dirname(folder));
+  return gradleFiles.map((file) => {
+    const name = packageNameOf(path.posix.dirname(path.posix.dirname(file)));
     return `:${name.replace("@", "").replace("/", "-")}:compileReleaseJavaWithJavac`;
   });
 }
 
-/** What the Kotlin and Java compilers called an error, each as "File.kt:12:5 message". */
+/**
+ * What the Kotlin and Java compilers called an error, each as "File.kt:12:5 message". Without one,
+ * what Gradle says went wrong.
+ */
 export function androidCompileErrors(log) {
-  return [
+  const errors = [
     ...log.matchAll(/^(?:e: file:\/\/)?\/\S*\/([^/\s]+\.(?:kt|java):\d+\S*) (?:error: )?(.*)$/gm),
   ]
     .filter(([line]) => line.startsWith("e: ") || line.includes(": error: "))
     .map(([, place, message]) => `${place.replace(/:$/, "")} ${message}`);
+  if (errors.length > 0) return errors;
+  return [...log.matchAll(/^\* What went wrong:\n(.+)$/gm)].map(([, reason]) => reason);
 }
 
 /**

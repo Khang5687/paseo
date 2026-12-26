@@ -228,13 +228,13 @@ const gitLines = (...gitArgs) => {
 
 // Nothing else here reads Kotlin or Java, so an error in it stayed unseen until the app was built.
 async function compileAndroid() {
-  const changed = gitLines("diff", "--name-only", "origin/main...HEAD");
+  // Without renames, a file that moved away is listed under its old name too.
+  const changed = gitLines("diff", "--name-only", "--no-renames", "origin/main...HEAD");
   if (changed === null) {
-    progress("origin/main not found; skipping the Android compile");
+    staticResults.push({ name: "Android compile (no origin/main to compare with)", ok: false });
     return;
   }
-  const gradleFiles = gitLines("ls-files", "packages/*/android/build.gradle");
-  if (!touchesAndroidCode(changed, gradleFiles)) return;
+  if (!touchesAndroidCode(changed)) return;
   const env = {
     // React Native's Gradle plugin asks for this one; a GitHub machine has several.
     JAVA_HOME: process.env.JAVA_HOME_21_X64 ?? process.env.JAVA_HOME,
@@ -244,16 +244,18 @@ async function compileAndroid() {
   const prebuild = ["expo", "prebuild", "--platform", "android", "--no-install", "--clean"];
   const app = "packages/app";
   let step = await run("android-prebuild", "npx", prebuild, { cwd: app, env });
+  let reasons = ["expo prebuild failed"];
   if (step.ok) {
+    const gradleFiles = gitLines("ls-files", "packages/*/android/build.gradle");
     const tasks = androidCompileTasks(
       gradleFiles,
       (folder) => readJson(path.join(root, folder, "package.json")).name,
     );
     const gradleArgs = ["--no-daemon", "--continue", ...tasks];
     step = await run("android-compile", "./gradlew", gradleArgs, { cwd: `${app}/android`, env });
+    reasons = androidCompileErrors(readFileSync(step.logPath, "utf8"));
   }
-  const errors = step.ok ? [] : androidCompileErrors(readFileSync(step.logPath, "utf8"));
-  const shown = errors.length > 0 ? ` (${errors.slice(0, 5).join("; ")})` : "";
+  const shown = step.ok ? "" : ` (${reasons.slice(0, 5).join("; ")})`;
   staticResults.push({ name: `Android compile${shown}`, ...step });
 }
 
