@@ -249,6 +249,7 @@ const STARTS = {
 };
 const LAST_MODEL_B: FormPreferences = {
   provider: "mock",
+  isolation: "worktree",
   providerPreferences: { mock: { model: "model-b" } },
 };
 const MODELS_OF = { "host-a": HOST_A_MODELS, "host-b": HOST_B_MODELS };
@@ -284,8 +285,11 @@ it("rule: a new schedule opens with the project and model of the chat he came fr
         const serverId = otherProject ?? (isOpen ? (start.serverId as "host-a" | "host-b") : null);
         if (!serverId) return;
         form.applyProviderSnapshot(serverId, providerSnapshot(MODELS_OF[serverId]));
+        // His saved choices can arrive again at any time.
+        form.applyPreferences({ ...preferences });
         const state = form.getState();
         expect(state.workingDir).toBe(CWD_OF[serverId]);
+        expect(state.isolation).toBe(preferences.isolation ?? "local");
         if (isOpen && start.serverId === serverId && "model" in start) {
           expect(state).toMatchObject({ selectedModel: start.model, canSubmit: true });
           if ("thinkingOptionId" in start) {

@@ -10,6 +10,7 @@ import { buildWorkspaceTabPersistenceKey } from "@/workspace-tabs/model";
  * What a new schedule starts with when he came to Schedules from a chat: its project, and the
  * provider, model and effort of the agent in front. Null when the last place was no chat, or a
  * chat without a project: a schedule in a project he did not come from would run in the wrong one.
+ * Settings or New in between are no place, so the chat before them still counts; the form shows it.
  */
 export function readScheduleStart(): ScheduleStart | null {
   const { places, index } = useVisitStore.getState();
@@ -29,6 +30,6 @@ export function readScheduleStart(): ScheduleStart | null {
     cwd,
     provider: agent.provider,
     model: extractAgentModel(agent) ?? undefined,
-    thinkingOptionId: agent.thinkingOptionId ?? undefined,
+    thinkingOptionId: agent.thinkingOptionId ?? agent.runtimeInfo?.thinkingOptionId ?? undefined,
   };
 }
