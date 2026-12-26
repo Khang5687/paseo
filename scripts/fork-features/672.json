@@ -2,6 +2,7 @@
   "pr": 672,
   "title": "fix(app): Android downloads land whole, and Open with hands a file to another app",
   "tests": [
+    "packages/app/src/components/download-bar.browser.test.tsx",
     "packages/app/src/downloads/open-with-type.test.ts",
     "packages/app/src/downloads/write-whole.test.ts",
     "packages/app/src/offline-files/saver.test.ts",
