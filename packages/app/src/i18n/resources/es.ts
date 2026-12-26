@@ -3210,7 +3210,6 @@ export const es: TranslationResources = {
   },
   downloads: {
     requestTokenFailed: "No se pudo solicitar el token de descarga.",
-    noDirectory: "No hay ninguna carpeta de descargas disponible.",
     hostUnavailable: "El host de descarga no está disponible.",
     cancelled: "La descarga fue cancelada.",
     failed: "No se pudo descargar el archivo.",
@@ -3223,6 +3222,9 @@ export const es: TranslationResources = {
     showInFinder: "Mostrar en Finder",
     savedNote: "{{fileName}} guardado",
     open: "Abrir",
+    openWith: "Abrir con",
+    noAppOpens: "Ninguna app de este teléfono abre este tipo de archivo.",
+    notWhole: "El archivo no llegó completo, así que no se guardó. Inténtalo de nuevo.",
     install: "Instalar",
     installFailed: "No se pudo abrir el instalador.",
     fileGone: "No se pudo descargar el archivo: ya no está ahí.",

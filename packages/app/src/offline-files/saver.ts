@@ -19,10 +19,10 @@ import {
 } from "./store";
 
 /**
- * The largest file a saved-on-purpose copy (Save offline, Download, Send to) may be. A file that
- * is only opened keeps the smaller "Largest file" setting instead.
+ * The largest file the owner can ask for (Save offline, Download, Send to, Open with). A file the
+ * app saves by itself keeps the smaller "Largest file" setting instead.
  */
-export const PINNED_FILE_MAX_MB = 500;
+export const ASKED_FILE_MAX_MB = 500;
 
 // A chat re-renders often; one check per file per window keeps that from refetching.
 const RECHECK_MS = 10 * 60 * 1000;
@@ -48,6 +48,8 @@ export interface OfflineSaveRequest {
   path: string;
   /** Saved on purpose: age never removes the copy. */
   pinned: boolean;
+  /** The owner asked for this file, so it may be up to `ASKED_FILE_MAX_MB`. */
+  asked?: boolean;
   /** Sent here from another device, so Saved can list it under "Sent to me". */
   sent?: boolean;
   onProgress?: OfflineSaveProgress;
@@ -55,7 +57,7 @@ export interface OfflineSaveRequest {
 
 export interface OfflineAutoSaveRequest extends Omit<
   OfflineSaveRequest,
-  "path" | "pinned" | "sent" | "onProgress"
+  "path" | "pinned" | "asked" | "sent" | "onProgress"
 > {
   /** The mention as the chat writes it; repeats within the recheck window are dropped. */
   mention: string;
@@ -105,8 +107,8 @@ export function autoSaveOfflineFile(request: OfflineAutoSaveRequest): Promise<vo
 
 /**
  * Adds a file to this device's Saved library, on any network: what Save offline, Download and
- * Send to call. The copy is pinned, so age never removes it, and may be up to
- * `PINNED_FILE_MAX_MB`. The file is written to the device as it arrives, never held whole in
+ * Send to call. The copy is pinned, so age never removes it, unless the caller only needs it now
+ * (Open with), and may be up to `ASKED_FILE_MAX_MB`. The file is written to the device as it arrives, never held whole in
  * memory. Without a connection to the host it fails with the host-disconnected message.
  */
 export function addSavedFile(input: {
@@ -114,6 +116,8 @@ export function addSavedFile(input: {
   /** Absolute, or relative to `workspaceRoot`. */
   path: string;
   workspaceRoot?: string;
+  /** False for a copy that is only opened: it ages out of Saved like any opened file. */
+  pinned?: boolean;
   /** Another device sent the file here. */
   sent?: boolean;
   onProgress?: OfflineSaveProgress;
@@ -131,7 +135,8 @@ export function addSavedFile(input: {
     canStat: session.serverInfo?.features?.workspaceFileEditing === true,
     workspaceRoot: input.workspaceRoot ?? "",
     path: input.path,
-    pinned: true,
+    pinned: input.pinned ?? true,
+    asked: true,
     sent: input.sent,
     onProgress: input.onProgress,
   };
@@ -172,7 +177,7 @@ async function download(request: OfflineSaveRequest): Promise<OfflineSaveResult>
   if (!target) return { status: "failed", error: i18n.t("panels.file.notFound") };
   const absolutePath = buildAbsoluteExplorerPath({ workspaceRoot, entryPath: path });
   const settings = await getAppSettings();
-  const maxFileMb = request.pinned ? PINNED_FILE_MAX_MB : settings.offlineFilesMaxFileMb;
+  const maxFileMb = request.asked ? ASKED_FILE_MAX_MB : settings.offlineFilesMaxFileMb;
   let writer: AttachmentWriter | null = null;
   let release = () => {};
   let committed = false;

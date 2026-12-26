@@ -7,6 +7,7 @@ import {
   seedMockAgentWorkspace,
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
+import { expectSheetAtSnap, promptMentioning, sheet, sheetHeader } from "../support/helpers/sheet";
 
 // The compact header: 8 px top padding plus the 56 px bar, with no safe area on web.
 const COMPACT_HEADER_BOTTOM = 64;
@@ -62,4 +63,40 @@ test.describe("files sent to this device", () => {
     await expect(page.getByText("Release notes for the build.")).toBeVisible();
     await expect(note).toHaveCount(0);
   });
+});
+
+test("a download from a file sheet shows its note in the sheet, which covers the header", async ({
+  page,
+}) => {
+  const fileName = "report.bin";
+  await page.setViewportSize({ width: 390, height: 844 });
+  const agent = await seedMockAgentWorkspace({
+    repoPrefix: "sheet-download-",
+    title: "Sheet download",
+    initialPrompt: promptMentioning(fileName),
+  });
+  try {
+    await writeFile(join(agent.cwd, fileName), Buffer.from([0, 1, 2, 3, 0, 255]));
+    await openAgentRoute(page, agent);
+    await page.getByText(fileName, { exact: true }).click();
+    await expect(sheet(page, fileName)).toBeVisible({ timeout: 15_000 });
+    await expectSheetAtSnap(page, fileName);
+
+    const downloaded = page.waitForEvent("download");
+    await sheet(page, fileName).getByRole("button", { name: "Download", exact: true }).click();
+    await downloaded;
+
+    const note = page.getByTestId("download-note");
+    await expect(note).toHaveCount(1);
+    await expect(note).toContainText(fileName);
+    const headerBox = (await sheetHeader(page, fileName).boundingBox())!;
+    const noteBox = (await note.boundingBox())!;
+    expect(noteBox.y).toBeGreaterThanOrEqual(headerBox.y + headerBox.height - 1);
+    await page.screenshot({ path: test.info().outputPath("sheet-download-note.png") });
+    // A click only lands when nothing covers the button.
+    await page.getByTestId("download-note-dismiss").click();
+    await expect(note).toHaveCount(0);
+  } finally {
+    await agent.cleanup();
+  }
 });
