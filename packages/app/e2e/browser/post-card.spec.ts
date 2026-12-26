@@ -1,5 +1,5 @@
 // Throwaway: drives the post card of agent-home as the owner would and takes its pictures.
-import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, isolatedHostTest as test, type Page } from "../support/fixtures";
@@ -9,6 +9,7 @@ import {
   type MockAgentWorkspace,
 } from "../support/helpers/mock-agent";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
+import type { IsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
 import { withInstalledPreparedPlugins } from "../support/helpers/plugin-fixture";
 
 const PORT = 47930 + Number(process.env.TEST_WORKER_INDEX ?? 0);
@@ -68,6 +69,7 @@ async function shoot(page: Page, name: string, focus?: string) {
   const dir = path.resolve(__dirname, "../../test-results/pictures");
   await mkdir(dir, { recursive: true });
   if (focus) await expect(page.getByTestId(focus).first()).toBeVisible();
+  await page.waitForTimeout(1100); // the buttons are awake again
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.waitForTimeout(400);
@@ -307,6 +309,9 @@ test("pictures: long, video, live change, wrong words, unclear, failed, several"
       }),
     );
     await drop(
+      await shootOne("other-site", { site: "lobsters", page: "https://lobste.rs/s/abc", where: null, text: "Yes, on both." }),
+    );
+    await drop(
       await shootOne("new-post", { to: null, their_words: null, site: "hn", page: "https://news.ycombinator.com/submit", where: null, title: "Show HN: Throwback32, run 32-bit Android games on 64-bit phones", text: "I made an app that runs old 32-bit games on phones that only do 64-bit." }),
     );
     const live = await shootOne("live-change", {
@@ -421,5 +426,58 @@ test("a tap never lands on words that just came up", async ({ page }) => {
     await expect(card).toHaveCount(2);
     await main.first().click();
     await expect(card).toHaveCount(1);
+  });
+});
+
+for (const [testID, name] of [
+  ["send-card-main", "Done is not Post"],
+  ["send-card-quiet", "Cancel is not Don't post"],
+] as const) {
+  test(`double tap: ${name}`, async ({ page }) => {
+    await withCard(page, async (agent) => {
+      await page.setViewportSize(SCREENS.mac);
+      const card = page.getByTestId("post-card");
+      const button = card.getByTestId(testID);
+      const { id } = await ask(agent.agentId);
+      await card.getByTestId("post-card-edit").click();
+      await page.getByTestId("post-card-input").fill("His words.");
+      await expect(button).toBeEnabled();
+      const box = (await button.boundingBox())!;
+      for (let tap = 0; tap < 2; tap += 1) {
+        await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await page.waitForTimeout(150);
+      }
+      await page.waitForTimeout(1500);
+      expect((await state(agent.agentId, id)).state).toBe("waiting");
+      await expect(card.getByTestId("send-card-main")).toHaveText("Post");
+    });
+  });
+}
+
+/** Moves a waiting post into the past while the daemon is down. */
+async function backdate(host: IsolatedHostDaemon, id: string, ms: number) {
+  const all = await readdir(host.paseoHome, { recursive: true });
+  const file = path.join(host.paseoHome, all.find((entry) => entry.endsWith(`${id}/post.json`))!);
+  const json = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(file, JSON.stringify({ ...json, askedAt: json.askedAt - ms }));
+}
+
+test("double tap on an old card: Post is not Yes, post", async ({ page, isolatedHost }) => {
+  await withCard(page, async (agent) => {
+    const card = page.getByTestId("post-card");
+    const main = card.getByTestId("send-card-main");
+    const { id } = await ask(agent.agentId);
+    await isolatedHost.restart(() => backdate(isolatedHost, id, 2 * 24 * 3_600_000));
+    await openAgentChat(page, agent);
+    await expect(card).toContainText("2 d", { timeout: 60_000 });
+    await expect(main).toBeEnabled();
+    const box = (await main.boundingBox())!;
+    for (let tap = 0; tap < 2; tap += 1) {
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+      await page.waitForTimeout(150);
+    }
+    await page.waitForTimeout(1500);
+    expect((await state(agent.agentId, id)).state).toBe("waiting");
+    await expect(main).toHaveText("Yes, post");
   });
 });
