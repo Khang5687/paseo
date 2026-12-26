@@ -206,4 +206,20 @@ describe("saving a file to the device", () => {
     expect(first.at(-1)).toBe(20 * MB);
     expect(second.at(-1)).toBe(20 * MB);
   });
+
+  it("does not hold a file someone opens to the cap of an automatic save of it", async () => {
+    hostSends(20 * MB);
+    const automatic = autoSaveOfflineFile({
+      serverId: "omen",
+      client: { readFileToSink: harness.readFileToSink } as never,
+      canStat: false,
+      workspaceRoot: "/home/k",
+      mention: "big.mp4",
+      resolvePath: async () => "big.mp4",
+    });
+    const opened = addSavedFile({ serverId: "omen", path: "/home/k/big.mp4", pinned: false });
+
+    await automatic;
+    await expect(opened).resolves.toMatchObject({ status: "saved" });
+  });
 });

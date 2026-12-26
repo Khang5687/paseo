@@ -3132,6 +3132,8 @@ export const zhCN: TranslationResources = {
     openWith: "打开方式",
     noAppOpens: "这部手机上没有能打开此类文件的应用。",
     notWhole: "文件没有完整送达，因此未保存。请重试。",
+    phoneFull: "手机存储空间已满。请腾出空间后重试。",
+    folderRefused: "Paseo 无法写入该文件夹。请换一个文件夹。",
     install: "安装",
     installFailed: "无法打开安装程序。",
     fileGone: "无法下载文件：文件已不存在。",

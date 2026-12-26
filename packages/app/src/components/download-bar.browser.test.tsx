@@ -7,7 +7,7 @@ import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useDownloadStore, type Download } from "@/stores/download-store";
 import type * as Router from "expo-router";
 import type * as Layout from "@/constants/layout";
-import { DownloadStrip } from "./download-bar";
+import { DownloadBar, DownloadStrip } from "./download-bar";
 
 void testI18n;
 
@@ -138,5 +138,34 @@ describe("the phone's download strip", () => {
     showDownload();
     render("again", false);
     expect(stripOwners()).toEqual(["header-chat"]);
+  });
+
+  it("lets the owner read why a download failed: up to three lines, for eight seconds", () => {
+    vi.useFakeTimers();
+    try {
+      container = document.createElement("div");
+      document.body.appendChild(container);
+      root = createRoot(container);
+      act(() =>
+        root?.render(
+          <>
+            <DownloadBar />
+            <Header name="header-chat" active />
+          </>,
+        ),
+      );
+      const message = testI18n.t("downloads.notWhole");
+      showDownload({ status: "error", message });
+
+      act(() => vi.advanceTimersByTime(7000));
+      const words = document.querySelector<HTMLElement>('[data-testid="download-note-text"]');
+      expect(words?.textContent).toContain(message);
+      expect(words && getComputedStyle(words).webkitLineClamp).toBe("3");
+
+      act(() => vi.advanceTimersByTime(1500));
+      expect(document.querySelector('[data-testid="download-note"]')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

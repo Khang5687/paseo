@@ -28,7 +28,7 @@ The note says where the file went and what it can do next: Show in folder on des
 
 ## Downloads/Paseo on Android
 
-`paseoFiles.saveToDownloads` (`packages/app/modules/paseo-files`) copies the file into the phone's own Downloads folder through MediaStore. That needs no permission and no picker from Android 10, the oldest version the app runs on. The file stays hidden from other apps until all its bytes are counted. An Android binary without the module picks a folder once instead.
+`paseoFiles.saveToDownloads` (`packages/app/modules/paseo-files`) copies the file into the phone's own Downloads folder through MediaStore. That needs no permission and no picker from Android 10, the oldest version the app runs on. The file stays hidden from other apps until all its bytes are counted. Android can still list a file that was deleted from the folder and then refuses a new one of that name, so the module has the folder scanned first. An Android binary without the module picks a folder once instead.
 
 ## Open with
 
@@ -59,7 +59,7 @@ The installer refuses apps that do not declare `REQUEST_INSTALL_PACKAGES`, and G
 
 ## Gotchas
 
-- **A file written to a picked folder is checked before the app says "saved".** The folder belongs to another app's document provider, and `file.copy(target, { overwrite: true })` in `expo-file-system` deletes the target document, then writes to its old address. `writeWhole` (`downloads/write-whole.ts`) writes the bytes into the new document itself, 1 MB at a time, and compares the sizes; on a mismatch it removes the document and the download fails. Do not go back to `copy` for a `content://` target.
+- **A file written to a picked folder is checked before the app says "saved".** The folder belongs to another app's document provider. `paseoFiles.saveToFolder` writes `<name>.part`, compares the size, and only then renames it, so an app that Android kills halfway leaves no cut file under the real name. A binary without the module uses `writeWhole` (`downloads/write-whole.ts`), which cannot rename. Do not use `file.copy(target, { overwrite: true })` of `expo-file-system` for a `content://` target: it deletes the document, then writes to its old address.
 
 - **iOS shows all of Documents.** `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` (in `app.config.js`) expose the whole app Documents folder, including `SQLite/` and the skins cache. Downloads go in a `Downloads` subfolder so they stay apart from those. The keys are native config: they need a new iOS build.
 - **Android has no "save as" picker.** `expo-file-system` offers a folder picker (`Directory.pickDirectoryAsync`), not `ACTION_CREATE_DOCUMENT`, so "ask" picks a folder each time and keeps the file's own name. A real save-as dialog needs a small native module. The picked folder's permission is persisted by the library; when it is revoked or the folder is deleted, the file goes to Downloads/Paseo, the note says so, and the setting returns to the default.
