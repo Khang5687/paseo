@@ -1120,6 +1120,25 @@ describe("web virtualizer reconcile stability", () => {
     }
   });
 
+  it("holds a message it went to while the rows get their height in steps", async () => {
+    const rows = (height: number) => Array.from({ length: 12 }, (_, index) => row(index, height));
+    const reported: (string | null)[] = [];
+    const timeline = mountTimeline(rows(40), {
+      onReadingPositionChange: (rowId) => {
+        reported.push(rowId);
+      },
+    });
+    await timeline.settle(8);
+    timeline.jumpTo("message-11");
+    await timeline.settle(8);
+    for (const height of [60, 80, 150]) {
+      timeline.render({ historyMounted: rows(height) });
+      await timeline.settle(8);
+      expect(reported.at(-1)).toBe("message-11");
+    }
+    expect(timeline.rowTop("message-11")).toBeCloseTo(8, 0);
+  });
+
   it("keeps the edge he pressed when a row opens after a jump", async () => {
     const rows = (openHeight: number) =>
       Array.from({ length: 20 }, (_, index) => row(index, index === 7 ? openHeight : 40));
