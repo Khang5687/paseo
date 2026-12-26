@@ -525,8 +525,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const [followOutput, setFollowOutputr] = useState(true);
   const [rangeProjectionEpoch, setRangeProjectionEpoch] = useState(0);
   const followOutputRef = useRef(followOutput);
-  // The row a jump put the chat at, until the reader scrolls or something else moves the chat.
-  const landingRef = useRef<{ rowId: string; at: number } | null>(null);
+  // The row a jump put the chat at, and where the chat stands since, until something else moves it.
+  const landingRef = useRef<{ rowId: string; at: number; scrollTop: number } | null>(null);
   const setFollowOutput = useStableEvent((value: boolean) => {
     landingRef.current = null;
     followOutputRef.current = value;
@@ -972,6 +972,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     scheduleStickToBottom();
   }, [cancelPendingStickToBottom, scheduleStickToBottom, scrollMessagesToBottom]);
 
+  // Compares where the chat stands: a slow scroll moves less in a frame than a scroll event counts,
+  // and the scroll event of a dragged scrollbar can come after the next layout.
+  const readLanding = (container: HTMLElement) => {
+    const landing = landingRef.current;
+    if (!landing) return null;
+    const moved = getUnclampedScrollTop(container, landing.scrollTop) - landing.scrollTop;
+    if (Math.abs(moved) > USER_SCROLL_DELTA_EPSILON) landingRef.current = null;
+    return landingRef.current;
+  };
+
   // Rows are laid out in DOM order, virtualized block first, so the first row whose bottom
   // clears the reading line is the one the reader is looking at.
   const reportReadingPosition = useStableEvent(() => {
@@ -992,7 +1002,8 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     }
     // Near the end of the chat, another row can be at the top of the screen than the one he went to.
     onReadingPositionChange(
-      landingRef.current?.rowId ?? readingAnchor.getReadingRowId(scrollContainer.scrollTop),
+      readLanding(scrollContainer)?.rowId ??
+        readingAnchor.getReadingRowId(scrollContainer.scrollTop),
     );
   });
 
@@ -1011,14 +1022,16 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
 
   // Diagrams, math and pictures get their height after the jump, so its row is held from here on.
   const holdLanding = useStableEvent((messageId: string | null) => {
+    const container = scrollContainerRef.current;
     const row =
       messageId === null
         ? null
-        : scrollContainerRef.current?.querySelector<HTMLElement>(
-            `[data-message-id="${CSS.escape(messageId)}"]`,
-          );
+        : container?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(messageId)}"]`);
     const rowId = row?.dataset.historyRowId;
-    landingRef.current = rowId === undefined ? null : { rowId, at: Date.now() };
+    landingRef.current =
+      container && rowId !== undefined
+        ? { rowId, at: Date.now(), scrollTop: container.scrollTop }
+        : null;
     reconcileReadingPosition();
     updateScrollMetrics();
   });
@@ -1142,13 +1155,23 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     return true;
   });
 
+  const noteLandingScrollTop = (container: HTMLElement) => {
+    if (landingRef.current) landingRef.current.scrollTop = container.scrollTop;
+  };
+
   // Rows below can be too short yet for the row to reach the top, so it is aimed at again. Not for
   // long: a reply that is being written would keep pulling the chat along.
-  const readLandedTop = (rows: readonly { id: string; top: number }[]): number | null => {
-    const landing = landingRef.current;
-    if (!landing || Date.now() - landing.at >= LANDING_SETTLES_MS) return null;
+  const readLandedTop = (
+    container: HTMLElement,
+    rows: readonly { id: string; top: number }[],
+  ): number | null => {
+    const landing = readLanding(container);
+    if (!landing) return null;
     const row = rows.find(({ id }) => id === landing.rowId);
-    return row ? row.top - PROMPT_JUMP_TOP_INSET_PX : null;
+    // The row can be folded away with its turn.
+    if (!row) landingRef.current = null;
+    if (!row || Date.now() - landing.at >= LANDING_SETTLES_MS) return null;
+    return row.top - PROMPT_JUMP_TOP_INSET_PX;
   };
 
   const reconcileReadingPosition = useStableEvent(() => {
@@ -1177,13 +1200,14 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       readingAnchor.reset();
       return;
     }
-    const landedTop = readLandedTop(rows);
+    const landedTop = readLandedTop(container, rows);
     const correctedTop = landedTop ?? anchoredTop;
     if (Math.abs(correctedTop - container.scrollTop) > 0.5) {
       container.scrollTop = correctedTop;
       lastKnownScrollTopRef.current = container.scrollTop;
     }
     if (landedTop !== null) readingAnchor.scroll(container.scrollTop);
+    noteLandingScrollTop(container);
     lastClampedBaselineScrollTopRef.current = container.scrollTop;
     const virtualizerOffset = rowVirtualizer.scrollOffset ?? 0;
     if (virtualOffsetListener.current && Math.abs(container.scrollTop - virtualizerOffset) > 0.5) {
@@ -1283,7 +1307,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     lastKnownScrollTopRef.current = currentScrollTop;
     lastClampedBaselineScrollTopRef.current = currentScrollTop;
     if (!followOutputRef.current && !isJumpSettling() && (scrolledUp || scrolledDown)) {
-      landingRef.current = null;
       readingAnchor.scroll(currentScrollTop);
     }
     updateScrollMetrics();
