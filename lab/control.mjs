@@ -89,7 +89,7 @@ async function middle() {
   return [Math.round(x - 160), Math.round(y + 40 + 140)];
 }
 /** A slow finger over the output. The sheet springs back, so its place is read all the way. */
-async function drag(name, dy) {
+async function drag(name, dy, dx = 0) {
   const [x, y] = await middle();
   const from = Math.round(y - dy / 2);
   const start = await where(`${name} start`);
@@ -103,7 +103,7 @@ async function drag(name, dy) {
       await sleep(60);
     }
   })();
-  await handLater("gesture", "pan", x, from, 0, dy, 1500);
+  await handLater("gesture", "pan", x, from, dx, dy, 1500);
   running = false;
   await watch;
   await sleep(1200);
@@ -156,6 +156,8 @@ async function sheet(s) {
   const back = await drag(s("03-down"), 110);
   check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
   check(s("the sheet stays while he drags down"), stays(back.held, first));
+  const slant = await drag(s("03-slanted"), 70, 70);
+  check(s("the sheet stays with a slanted drag"), stays(slant.held, first));
   await flick(s("04-flick-to-top"), 120);
   const top = await flick(s("04-flick-to-top-again"), 120);
   check(s("flicks reach the first line"), top.out.offset <= 2);
