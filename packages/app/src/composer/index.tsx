@@ -232,7 +232,7 @@ import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
-import { ComposerCardCap, ComposerInputCap } from "@/composer/dock";
+import { ComposerCardCap, ComposerInputCap, useMeasureBelowCard } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
@@ -541,6 +541,8 @@ function focusMessageInputWithPlatformStrategy(messageInputRef: {
 
 const DECLINED: ActionDeclined = { handled: false };
 
+const PAGE_KEYS: Readonly<Record<string, 1 | -1 | undefined>> = { PageUp: -1, PageDown: 1 };
+
 const COMPOSER_KEYBOARD_ACTIONS = [
   "paseo/agent.interrupt",
   "paseo/message-input.focus",
@@ -677,6 +679,8 @@ interface ComposerBaseProps {
   commandDraft?: DraftCommandTarget;
   /** Called when a message is about to be sent (any path: keyboard, dictation, queued). */
   onMessageSent?: () => void;
+  /** Page Up (-1) or Page Down (1) in an empty message box, which has nothing to page through. */
+  onPageChat?: (direction: 1 | -1) => void;
   onComposerHeightChange?: (height: number) => void;
   onAttentionInputFocus?: () => void;
   onAttentionPromptSend?: () => void;
@@ -1027,6 +1031,7 @@ function ComposerContentImpl({
   onFocusInput,
   commandDraft,
   onMessageSent,
+  onPageChat,
   onComposerHeightChange,
   onAttentionInputFocus,
   onAttentionPromptSend,
@@ -2304,6 +2309,12 @@ function ComposerContentImpl({
         return true;
       }
       if (list?.onKeyPress(event)) return true;
+      const page = PAGE_KEYS[event.key];
+      if (page && onPageChat && !event.hasModifier && event.input.text === "") {
+        event.preventDefault();
+        onPageChat(page);
+        return true;
+      }
       const recalledText = recall.handleKeyPress(event, () =>
         selectAgentSentMessages(useSessionStore.getState().sessions[serverId], agentId),
       );
@@ -2313,7 +2324,7 @@ function ComposerContentImpl({
       replaceUserInput(recalledText, undefined, { undoable: true });
       return true;
     },
-    [agentId, recall, replaceUserInput, serverId],
+    [agentId, onPageChat, recall, replaceUserInput, serverId],
   );
 
   const cancelButtonStyle = useCallback(
@@ -2659,6 +2670,7 @@ function ComposerContentImpl({
     () => [styles.inputAreaContainer, isFullscreen && styles.inputAreaFullscreen],
     [isFullscreen],
   );
+  const measureBelowCard = useMeasureBelowCard();
   const inputAreaContentStyle = useMemo(
     () => [styles.inputAreaContent, isFullscreen && styles.fullscreenFill],
     [isFullscreen],
@@ -3014,7 +3026,10 @@ function ComposerContentImpl({
               <ComposerCardCap>{pinnedCards}</ComposerCardCap>
             </View>
           )}
-          <View style={inputAreaContentStyle}>
+          <View
+            style={inputAreaContentStyle}
+            onLayout={isFullscreen ? undefined : measureBelowCard}
+          >
             {isFullscreen ? null : (
               <ComposerCardsAboveContext.Provider value={hasCardsAbove}>
                 {topAccessory}

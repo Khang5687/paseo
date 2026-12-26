@@ -123,6 +123,11 @@ export function ComposerInputCap({
   );
 }
 
+/** The browser lays the card out around what stands below it, so nothing is measured here. */
+export function useMeasureBelowCard(): undefined {
+  return undefined;
+}
+
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
   const viewportHeight = useContext(ViewportHeightContext);

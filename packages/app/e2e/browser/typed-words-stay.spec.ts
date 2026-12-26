@@ -2,7 +2,13 @@ import { buildSchedulesRoute } from "../../src/utils/host-routes";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { runCommandCenterItem } from "../support/helpers/command-center";
-import { composerLocator, expectComposerText } from "../support/helpers/composer";
+import {
+  composerLocator,
+  expectComposerFocused,
+  expectComposerText,
+} from "../support/helpers/composer";
+import { openFileExplorer, openFileFromExplorer } from "../support/helpers/file-explorer";
+import { clickNewTerminal } from "../support/helpers/launcher";
 import {
   openAgentRoute,
   seedMockAgentWorkspace,
@@ -122,6 +128,55 @@ test("Escape asks before it throws away a typed schedule", async ({ page }) => {
     await page.keyboard.press("Escape");
     await expect(sheet).toHaveCount(0);
     expect(asked).toHaveLength(2);
+  } finally {
+    await session.cleanup();
+  }
+});
+
+test("the message box shortcut goes to the chat from a file, a new tab and a terminal", async ({
+  page,
+}) => {
+  // A terminal keeps Ctrl+L for itself, so its case needs the Mac's Cmd+L.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
+  });
+  const session = await seedMockAgentWorkspace({
+    repoPrefix: "message-box-anywhere-",
+    title: "Message box from anywhere",
+  });
+  const otherTabs: Array<[string, () => Promise<void>]> = [
+    [
+      "file",
+      async () => {
+        await openFileExplorer(page);
+        await openFileFromExplorer(page, "README.md");
+      },
+    ],
+    ["new tab", () => page.keyboard.press("Meta+t")],
+    ["terminal", () => clickNewTerminal(page)],
+  ];
+  try {
+    await openAgentRoute(page, session);
+    await expectComposerFocused(page);
+    for (const [name, open] of otherTabs) {
+      await test.step(name, async () => {
+        await open();
+        await expect(composerLocator(page)).not.toBeVisible();
+        // The Command Center keeps the key while it is open, and leaves him on this tab.
+        await page.keyboard.press("Meta+k");
+        await expect(page.getByTestId("command-center-panel")).toBeVisible();
+        await page.keyboard.press("Meta+l");
+        await page.keyboard.press("Escape");
+        await expect(page.getByTestId("command-center-panel")).not.toBeVisible();
+        await page.waitForTimeout(700);
+        await expect(composerLocator(page)).not.toBeVisible();
+
+        await page.keyboard.press("Meta+l");
+        await expectComposerFocused(page);
+      });
+    }
+    await page.keyboard.type("Typed at once");
+    await expectComposerText(page, "Typed at once");
   } finally {
     await session.cleanup();
   }

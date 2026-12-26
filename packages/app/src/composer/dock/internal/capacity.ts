@@ -96,7 +96,26 @@ export function resolveInlineComposerCapacity(
 /** A pinned card may take this much of the room, so the chat above it stays readable. */
 const PINNED_CARD_SHARE = 0.6;
 
-export function resolvePinnedCardCapacity(available: number | undefined): number | undefined {
+/** `taken` is what else needs the room: the message box with its rows, and a header over the chat. */
+export function resolvePinnedCardCapacity(
+  available: number | undefined,
+  taken = 0,
+): number | undefined {
   "worklet";
-  return available === undefined ? undefined : available * PINNED_CARD_SHARE;
+  if (available === undefined) return undefined;
+  // Never 0: the card's height is what tells the slot that there is one.
+  return Math.max(1, Math.min(available * PINNED_CARD_SHARE, available - taken));
+}
+
+/**
+ * The slot that holds the pinned cards and the message box. Without a card a closed keyboard keeps
+ * its reserve, so the message box does not grow. A card needs that room back: the box has its own
+ * cap, so only the card uses it.
+ */
+export function resolveComposerSlotCapacity(
+  sizing: ComposerCapacity | undefined,
+  hasPinnedCard: boolean,
+): number | undefined {
+  "worklet";
+  return hasPinnedCard ? sizing?.available : sizing?.capacity;
 }

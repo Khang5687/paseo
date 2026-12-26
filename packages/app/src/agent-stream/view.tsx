@@ -288,6 +288,7 @@ function renderListEmptyComponent(input: {
 
 export interface AgentStreamViewHandle {
   scrollToBottom(reason?: BottomAnchorLocalRequest["reason"]): void;
+  scrollByPage(direction: 1 | -1): void;
   prepareForViewportChange(): void;
 }
 
@@ -893,6 +894,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => ({
         scrollToBottom(reason = "jump-to-bottom") {
           viewportRef.current?.scrollToBottom(reason);
+        },
+        scrollByPage(direction) {
+          viewportRef.current?.scrollByPage?.(direction);
         },
         prepareForViewportChange() {
           viewportRef.current?.prepareForViewportChange();

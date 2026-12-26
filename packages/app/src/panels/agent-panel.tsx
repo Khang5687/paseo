@@ -1488,6 +1488,10 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
     },
     [focusRestoredComposer, isAgentShown, streamViewRef],
   );
+  const handlePageChat = useCallback(
+    (direction: 1 | -1) => streamViewRef.current?.scrollByPage(direction),
+    [streamViewRef],
+  );
   const hasAgentComposer = showsComposer && hasActiveComposer && !draft;
   const parentAgentId = useParentAgentId(serverId, agentId);
   // With a composer the parent is a pill above it; without one, the box takes the composer's place.
@@ -1601,6 +1605,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={handleComposerHeightChange}
         onMessageSent={handleMessageSent}
+        onPageChat={handlePageChat}
         composerTopAccessory={composerTopAccessory}
       />
     </RenderProfile>
@@ -2280,6 +2285,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   onAttentionPromptSend,
   onComposerHeightChange,
   onMessageSent,
+  onPageChat,
   composerTopAccessory,
 }: {
   agentId?: string;
@@ -2297,6 +2303,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
   onAttentionPromptSend: () => void;
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
+  onPageChat: (direction: 1 | -1) => void;
   composerTopAccessory: ReactNode;
 }) {
   if (!agentId) {
@@ -2328,6 +2335,7 @@ const AgentComposerSection = memo(function AgentComposerSection({
     onAttentionPromptSend,
     onComposerHeightChange,
     onMessageSent,
+    onPageChat,
   };
   if (surface.kind === "embed") {
     return surface.composer ? (
@@ -2349,6 +2357,7 @@ interface AgentComposerProps {
   onAttentionPromptSend: () => void;
   onComposerHeightChange: (height: number) => void;
   onMessageSent: () => void;
+  onPageChat: (direction: 1 | -1) => void;
 }
 
 /** What differs between the composer of a workspace tab and that of an embed. */
@@ -2377,6 +2386,7 @@ function AgentComposer({
   onAttentionPromptSend,
   onComposerHeightChange,
   onMessageSent,
+  onPageChat,
   workspaceId,
   onClientSlashCommand,
   attachmentScopeKeys,
@@ -2423,6 +2433,7 @@ function AgentComposer({
         onAttentionPromptSend={onAttentionPromptSend}
         onComposerHeightChange={onComposerHeightChange}
         onMessageSent={onMessageSent}
+        onPageChat={onPageChat}
         onClientSlashCommand={onClientSlashCommand}
         inputMode={inputMode}
         placeholder={placeholder}

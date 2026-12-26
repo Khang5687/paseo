@@ -1,7 +1,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { assert as assertProperty, asyncProperty, constantFrom, integer } from "fast-check";
 import React, { useMemo } from "react";
-import { StyleSheet, Text, View, type TextInputProps } from "react-native";
+import { StyleSheet, Text, View, type TextInputProps, type ViewStyle } from "react-native";
 import { afterEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import {
@@ -44,7 +44,10 @@ vi.mock("@mattermost/react-native-paste-input", async () => {
       useImperativeHandle(ref, () => ({ focus() {}, blur() {}, isFocused: () => false }), []);
       const lines = (props.defaultValue ?? "").split("\n").length;
       return (
-        <View testID="editor" style={[StyleSheet.flatten(props.style), { overflow: "hidden" }]}>
+        <View
+          testID="editor"
+          style={[StyleSheet.flatten(props.style) as ViewStyle, { overflow: "hidden" }]}
+        >
           <Text style={LINES}>{"line\n".repeat(lines)}</Text>
         </View>
       );
