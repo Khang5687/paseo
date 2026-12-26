@@ -5,7 +5,10 @@ import type { ProviderSubagentDescriptor } from "../provider-subagents/store.js"
 import type { DaemonDatabase, ReadSql, WriteSql } from "../../database/index.js";
 import { MemoryTimelineBackend } from "./internal/memory-backend.js";
 import {
+  CHANGED_MESSAGES_SQL,
   FIND_SUBMITTED_PROMPT_RECORD_SQL,
+  readTimelineMessageHead,
+  readTimelineMessages,
   SqliteTimelineBackend,
 } from "./internal/sqlite-backend.js";
 import { nextTestDatabasePath } from "../../test-utils/test-database-path.js";
@@ -128,7 +131,8 @@ describe("SQLite timeline backend against the memory backend", () => {
     const memory = new MemoryTimelineBackend();
     // Use an in-memory SQLite DB so 4,800 differential transactions do not contend on NTFS fsync;
     // file durability is covered separately in "SQLite timeline durability" below.
-    const sqlite = new SqliteTimelineBackend(openTestTimelineDatabase(":memory:"));
+    const database = openTestTimelineDatabase(":memory:");
+    const sqlite = new SqliteTimelineBackend(database);
     const backends = [memory, sqlite] as const;
     for (let scenario = 0; scenario < 40; scenario++) {
       const scenarioScope: TimelineScope = { agentId: `agent-${scenario}` };
@@ -195,13 +199,46 @@ describe("SQLite timeline backend against the memory backend", () => {
         expect(results[1]).toEqual(results[0]);
       }
       expectSameHistory(memory, sqlite, scenarioScope);
+      expectChangedMessages(memory, database, scenarioScope);
       // Seeding from projected rows, as an import does, keeps both in step too.
       const rows = memory.readRows(scenarioScope);
       for (const backend of backends) backend.create(seededScope, { rows, epoch: "e" });
       expectSameHistory(memory, sqlite, seededScope);
+      expectChangedMessages(memory, database, seededScope);
     }
   });
 });
+
+/** The messages that took an event since any point are the rows whose end reached it. */
+function expectChangedMessages(
+  memory: MemoryTimelineBackend,
+  database: DaemonDatabase,
+  target: TimelineScope,
+): void {
+  const messages = memory
+    .readRows(target)
+    .filter(({ item }) => item.type === "user_message" || item.type === "assistant_message");
+  const next = memory.head(target)!.seq + 1;
+  for (let sinceSeq = 0; sinceSeq <= next; sinceSeq += 1) {
+    for (const afterSeqStart of [-1, Math.floor(next / 2)]) {
+      const changed = database.read((sql) =>
+        readTimelineMessages(sql, {
+          scopeId: readTimelineMessageHead(sql, target.agentId)!.scopeId,
+          sinceSeq,
+          afterSeqStart,
+          limit: 10,
+        }),
+      );
+      expect({ sinceSeq, changed: changed.map((message) => message.seqStart) }).toEqual({
+        sinceSeq,
+        changed: messages
+          .filter((row) => row.seqEnd >= sinceSeq && row.seqStart > afterSeqStart)
+          .slice(0, 10)
+          .map((row) => row.seqStart),
+      });
+    }
+  }
+}
 
 function expectSameHistory(
   memory: MemoryTimelineBackend,
@@ -524,6 +561,27 @@ describe("SQLite timeline reads", () => {
     const details = plan.map((row) => row.detail).join("\n");
     expect(details).toContain("timeline_rows_client_message");
     expect(details).not.toContain("timeline_rows_active");
+    database.close();
+  });
+
+  it("looks up the changed messages one by one instead of reading the chat", () => {
+    const database = openTestTimelineDatabase();
+    void new SqliteTimelineBackend(database);
+    const plan = database.read((sql) =>
+      sql.all<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${CHANGED_MESSAGES_SQL}`,
+        1,
+        0,
+        1,
+        7,
+        1,
+        7,
+        100,
+      ),
+    );
+    const steps = plan.map((row) => row.detail).filter((step) => step.includes("timeline_rows"));
+    expect(steps).toHaveLength(1);
+    expect(steps[0]).toContain("scope_id=? AND seq_start=?");
     database.close();
   });
 
