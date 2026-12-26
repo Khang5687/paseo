@@ -1,4 +1,4 @@
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, render } from "@testing-library/react";
 import {
   assert as assertProperty,
   asyncProperty,
@@ -35,6 +35,8 @@ const KEY = "run-1";
 const CHAT = { serverId: "host-a", agentId: "agent-1" };
 const TARGET = { kind: "offline", serverId: "host-a", hostLabel: "omen" } as CodeRunTarget;
 const noop = vi.fn();
+/** Longer than the 64 ms the card waits between two scroll events. */
+const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
 const ICON = "[data-icon]";
 const ICON_SIZE = 14;
 
@@ -156,4 +158,65 @@ it("fits a finished run on the board of a 390 px phone", async () => {
     durationSeconds: 0,
     inDrawer: true,
   });
+});
+
+const linesUpTo = (last: number) => Array.from({ length: last }, (_, at) => `line ${at + 1}`);
+
+it("opens at the newest line and follows it, until he scrolls up to read", async () => {
+  await page.viewport(360, 792);
+  rememberCodeRun(KEY, {
+    terminalId: "term-1",
+    workspaceId: "ws-1",
+    command: "echo hi",
+    nonce: "paseo-run-abc12345",
+    startedAt: 1,
+    exitCode: null,
+    durationSeconds: 0,
+    stopped: false,
+  });
+  const show = (last: number) =>
+    act(() => setCodeRunLive(KEY, { kind: "output", lines: linesUpTo(last) }));
+  // The lines came before the card: he opened the sheet after the run began.
+  show(30);
+  // Android may run a scroll before the text has its new height. Then it goes nowhere.
+  const early = vi.spyOn(Element.prototype, "scroll").mockImplementationOnce(noop);
+  const { getByTestId } = render(
+    <CodeRunCard
+      runKey={KEY}
+      target={TARGET}
+      openTerminal={noop}
+      chat={CHAT}
+      command="echo hi"
+      onClose={noop}
+    />,
+  );
+  const scroller = () => {
+    let node: Element | null = getByTestId("code-run-output");
+    while (node && node.scrollHeight <= node.clientHeight + 1) node = node.parentElement;
+    if (!node) throw new Error("the output does not scroll");
+    return node;
+  };
+  const below = () => {
+    const view = scroller();
+    return Math.round(view.scrollHeight - view.clientHeight - view.scrollTop);
+  };
+  await expect.poll(below).toBe(0);
+  expect(early).toHaveBeenCalled();
+
+  early.mockImplementationOnce(noop);
+  show(40);
+  await expect.poll(below).toBe(0);
+  expect(getByTestId("code-run-output").textContent).toContain("line 40");
+
+  // The card learns where he is from the scroll event.
+  const read = new Promise((resolve) => scroller().addEventListener("scroll", resolve));
+  scroller().scrollTop = 60;
+  await read;
+  await settled();
+  const long = scroller().scrollHeight;
+  show(50);
+  await expect.poll(() => scroller().scrollHeight).toBeGreaterThan(long);
+  await settled();
+  expect(scroller().scrollTop).toBe(60);
+  early.mockRestore();
 });

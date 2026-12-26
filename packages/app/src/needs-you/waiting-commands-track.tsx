@@ -1,9 +1,9 @@
 import { memo, useMemo, type ReactElement } from "react";
-import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { AgentOwnerTodo } from "@getpaseo/protocol/messages";
 import { ComposerTrackPill } from "@/composer/tracks";
+import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
 import { commandName, pendingCommands } from "./command-steps";
@@ -72,12 +72,13 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
       testID="waiting-commands-pill"
       accessibilityLabel={more ? `${text} ${more}` : text}
       roomy
+      ownScroll
     >
-      <View style={waitingPanelStyles.panel} testID="waiting-commands-panel">
+      <ComposerTrackScroll contentStyle={waitingPanelStyles.panel} testID="waiting-commands-panel">
         {rows.map((row) => (
           <OwnerTodoRowView key={row.key} row={row} inChat />
         ))}
-      </View>
+      </ComposerTrackScroll>
     </ComposerTrackPill>
   );
 });
