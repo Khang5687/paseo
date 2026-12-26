@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { UserComposerAttachment } from "@/attachments/types";
 import type { TextReplacement } from "@/composer/types";
@@ -176,7 +176,9 @@ export function useAgentInputDraft(input: UseAgentInputDraftInput): AgentInputDr
     (state) => state.textReplacementRequestByDraftKey[draftKey] ?? 0,
   );
   const shownReplacementRequestRef = useRef({ draftKey, request: replacementRequest });
-  useEffect(() => {
+  // The store holds this text already, so the box must show it before the next key: a letter typed
+  // into the old text would be in the store but gone from the box.
+  useLayoutEffect(() => {
     const shown = shownReplacementRequestRef.current;
     if (shown.draftKey === draftKey && shown.request === replacementRequest) return;
     shownReplacementRequestRef.current = { draftKey, request: replacementRequest };
