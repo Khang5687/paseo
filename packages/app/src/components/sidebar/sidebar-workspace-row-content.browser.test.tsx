@@ -15,6 +15,7 @@ import {
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { sidebarMetrics } from "./sidebar-metrics";
 import {
+  resolveTrailingActionVisibility,
   SidebarWorkspaceRowContent,
   SidebarWorkspaceRowFrame,
 } from "./sidebar-workspace-row-content";
@@ -83,7 +84,7 @@ const newRow = (
   <View testID="row" style={newRowStyle}>
     <SidebarWorkspaceRowContent
       workspace={newWorkspace}
-      backdrop="surfaceSidebar"
+      backdrop="canvasSidebar"
       isHovered={false}
       isLoading={false}
     />
@@ -127,6 +128,32 @@ describe("SidebarWorkspaceRowContent", () => {
 
     expect(byTestId(row, "sidebar-workspace-title-srv-1:ws-1")!.offsetHeight).toBe(TITLE_LINE);
     expect(byTestId(row, "sidebar-workspace-new-srv-1:ws-1")!.textContent).toBe("New");
+  });
+});
+
+describe("resolveTrailingActionVisibility", () => {
+  const archivingRow = {
+    workspace: makeWorkspace(),
+    trailing: "none",
+    hasArchiveAction: true,
+    isHovered: false,
+    isTouchPlatform: false,
+    showShortcut: false,
+    showArchiveIndicator: true,
+  } as const;
+
+  it("ends the name before the spinner of a row that a background picture shows through", () => {
+    // The scrim that hides the name's end has no color to paint with there.
+    expect(resolveTrailingActionVisibility({ ...archivingRow, isSeeThrough: true })).toMatchObject({
+      showArchivingSpinner: true,
+      showScrim: false,
+      reserveSlotWidth: "actions",
+    });
+    expect(resolveTrailingActionVisibility(archivingRow)).toMatchObject({
+      showArchivingSpinner: true,
+      showScrim: true,
+      reserveSlotWidth: "none",
+    });
   });
 });
 
