@@ -256,7 +256,7 @@ test.describe("Schedules project target", () => {
     await openAgentRoute(page, chat);
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
     await page.getByTestId("sidebar-more").click();
-    await page.getByTestId("sidebar-more-schedules").click();
+    await page.getByTestId("sidebar-schedules").click();
     await expect(page.getByTestId("schedules-empty-new")).toBeVisible({ timeout: 30_000 });
     await openNewScheduleSheet(page);
     await expect(page.getByTestId("schedule-project-trigger")).toContainText("schedule-from-chat-");
