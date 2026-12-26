@@ -37,7 +37,7 @@ const simctl = (...args) => execFileSync("xcrun", ["simctl", ...args], { encodin
 const hand = (...args) => {
   const all = [...args.map(String), "--platform", "ios", "--udid", process.env.DEVICE, "--session", "lab"];
   try {
-    return execFileSync("agent-device", all, { encoding: "utf8", maxBuffer: 1 << 26, timeout: 240_000 });
+    return execFileSync("agent-device", all, { encoding: "utf8", maxBuffer: 1 << 26, timeout: 400_000 });
   } catch (error) {
     throw new Error(`agent-device ${args.join(" ")}: ${error.stdout ?? ""} ${error.stderr ?? ""}`.slice(0, 1200));
   }

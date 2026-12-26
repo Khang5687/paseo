@@ -23,6 +23,9 @@ for try in 1 2 3; do
   agent-device prepare ios-runner --platform ios --udid "$DEVICE" --session lab --timeout 900000 && break
   sleep 10
 done
+# Its end may switch the simulator off.
+xcrun simctl boot "$DEVICE" 2> /dev/null
+xcrun simctl bootstatus "$DEVICE" -b | tail -1
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
