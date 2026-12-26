@@ -5,7 +5,13 @@
     "packages/app/src/tool-calls/presentation.test.ts",
     "packages/app/src/components/ui/menu/menu-sheet.browser.test.tsx",
     "packages/app/src/components/highlighted-code-block.browser.test.tsx",
-    "packages/app/src/agent-stream/chat-find/typing.test.ts"
+    "packages/app/src/agent-stream/chat-find/typing.test.ts",
+    "packages/app/src/components/ui/menu/menu-overlay.browser.test.tsx"
   ],
-  "e2e": ["packages/app/e2e/browser/chat-find.spec.ts", "packages/app/e2e/browser/code-run.spec.ts"]
+  "e2e": [
+    "packages/app/e2e/browser/chat-find.spec.ts",
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/tool-call-overview-sheet.spec.ts",
+    "packages/app/e2e/browser/tool-call-file-path-menu.spec.ts"
+  ]
 }

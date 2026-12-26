@@ -208,6 +208,27 @@ function tap(target: HTMLElement): void {
   });
 }
 
+describe("a menu beside its button on a phone", () => {
+  it("shows a long label whole, on a second line", async () => {
+    await page.viewport(360, 792);
+    mount(
+      <MenuRoot>
+        <MenuTrigger testID="pill" accessibilityLabel="Open menu">
+          <Text>Open menu</Text>
+        </MenuTrigger>
+        <MenuSurface testID="panel">
+          <MenuItem>Remove the messages and put the files back as they were before it</MenuItem>
+        </MenuSurface>
+      </MenuRoot>,
+    );
+    act(() => element("pill").click());
+    const label = page.getByText(/^Remove the messages/).element();
+    expect(label.scrollHeight).toBeLessThanOrEqual(label.clientHeight);
+    expect(label.scrollWidth).toBeLessThanOrEqual(label.clientWidth);
+    expect(element("panel").getBoundingClientRect().right).toBeLessThanOrEqual(360);
+  });
+});
+
 describe("submenu flyout on a touch screen", () => {
   beforeEach(async () => {
     await page.viewport(1280, 900);
