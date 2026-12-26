@@ -49,10 +49,10 @@ function openComposer(isDraft: boolean) {
   const setText = (next: string) => {
     shown = next;
   };
-  function Composer({ text }: { text: string }) {
+  function Composer({ text, cursor }: { text: string; cursor: number }) {
     menu = useAgentAutocomplete({
       userInput: text,
-      cursorIndex: text.length,
+      cursorIndex: cursor,
       setUserInput: setText,
       serverId: "host",
       agentId: "chat",
@@ -62,12 +62,12 @@ function openComposer(isDraft: boolean) {
   }
   const queries = new QueryClient();
   const root = createRoot(document.createElement("div"));
-  const type = (text: string) => {
+  const type = (text: string, cursor = text.length) => {
     shown = text;
     return act(async () =>
       root.render(
         <QueryClientProvider client={queries}>
-          <Composer text={text} />
+          <Composer text={text} cursor={cursor} />
         </QueryClientProvider>,
       ),
     );
@@ -182,6 +182,15 @@ it("rule: Escape closes an open / list once, loses no other word, and a new / op
         // The next Escape is free to stop the agent, and going on with the word opens nothing.
         await composer.type(`${composer.text()}${before === "" ? "" : "x"}`);
         expect(await composer.escape()).toBe(false);
+
+        // Nor does a look at an earlier word, or a fix in it.
+        if (before !== "") {
+          await composer.type(composer.text(), 2);
+          await composer.type(`oh ${composer.text()}`, 3);
+          await composer.type(composer.text());
+          await pass(2_000);
+          expect(composer.menu().isVisible).toBe(false);
+        }
 
         await composer.type(before);
         await composer.type(`${before}/`);

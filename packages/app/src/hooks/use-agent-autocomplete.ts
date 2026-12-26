@@ -542,9 +542,14 @@ function useLoadingRevealed(isMenuOpen: boolean): boolean {
   return revealed;
 }
 
+function countMarks(text: string, mark: string): number {
+  return text.split(mark).length - 1;
+}
+
 /**
- * Closes the list and keeps it closed for the `/` or `@` that opened it; a new one opens a list
- * again. A message that is only a half command goes with its list.
+ * Closes the list and keeps it closed for the `/` or `@` that opened it, also after the cursor was
+ * elsewhere; a new one opens a list again. A message that is only a half command goes with its
+ * list.
  */
 function useListDismissal(input: {
   targetKey: string;
@@ -554,15 +559,28 @@ function useListDismissal(input: {
   clear: () => void;
 }) {
   const { targetKey, mode, text, range } = input;
-  const opener = range && `${mode}:${range.start}`;
+  const mark = mode === "file" ? "@" : "/";
+  // Which of the marks in the text it is: its place moves when he fixes a word before it.
+  const before = range ? countMarks(text.slice(0, range.start), mark) : 0;
+  const nth = mode === "argument" ? before - 1 : before;
+  const opener = range && (mode === "argument" ? `argument:${range.start}` : `${mark}:${nth}`);
   const holdsOnlyCommand = mode === "command" && range?.start === 0 && range.end === text.length;
-  const [dismissed, setDismissed] = useKeyedState<string | null>(targetKey, null);
+  const [dismissed, setDismissed] = useKeyedState<{
+    opener: string;
+    mark: string;
+    nth: number;
+  } | null>(targetKey, null);
+  const isGone = dismissed !== null && countMarks(text, dismissed.mark) <= dismissed.nth;
+  const isOther = dismissed !== null && opener !== null && dismissed.opener !== opener;
   useEffect(() => {
-    if (dismissed !== null && dismissed !== opener) setDismissed(null);
-  }, [dismissed, opener, setDismissed]);
+    if (isGone || isOther) setDismissed(null);
+  }, [isGone, isOther, setDismissed]);
   return {
-    isDismissed: opener !== null && dismissed === opener,
-    closeList: () => (holdsOnlyCommand ? input.clear() : setDismissed(opener)),
+    isDismissed: opener !== null && dismissed?.opener === opener,
+    closeList: () => {
+      if (holdsOnlyCommand) input.clear();
+      else if (opener !== null) setDismissed({ opener, mark, nth });
+    },
   };
 }
 

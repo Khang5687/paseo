@@ -74,12 +74,13 @@ export function RewindCommandCenterRegistration({
       groupRank: 1.5,
       rank,
       visibility: "query",
-      keywords: ["rewind last turn", ...(item.mode === "files" ? [] : ["rewind chat"])],
+      // Everyday words such as "last", "chat" or "answer" look for a chat, not for this. The
+      // explaining line holds them, so it is not searched either.
+      keywords: ["rewind"],
       presentation: {
         kind: "action",
         title: item.label,
         subtitle: item.description,
-        // Everyday words such as "answer" stand in that line. They look for a chat, not for this.
         searchSubtitle: false,
         icon: getCommandCenterIcon(Undo2),
       },

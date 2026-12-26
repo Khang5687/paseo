@@ -90,7 +90,7 @@ async function rewindMessageWithImage(page: Page, prompt: string): Promise<void>
 async function searchRewindActions(page: Page): Promise<Locator> {
   const palette = await openCommandCenter(page);
   await selectCommandCenterTab(palette, "Actions");
-  await palette.getByRole("textbox").fill("rewind last turn");
+  await palette.getByRole("textbox").fill("rewind");
   return palette;
 }
 
@@ -374,7 +374,7 @@ test.describe("Rewind sheet", () => {
         await palette.getByRole("textbox").fill("answer");
         await expect(palette.getByText("Rewind conversation", { exact: true })).toHaveCount(0);
 
-        await palette.getByRole("textbox").fill("rewind last turn");
+        await palette.getByRole("textbox").fill("rewind");
         await rewindFromCommandCenter(page, palette, false);
         await expectUserMessageVisible(page, latestPrompt);
         await rewindFromCommandCenter(page, await searchRewindActions(page));
