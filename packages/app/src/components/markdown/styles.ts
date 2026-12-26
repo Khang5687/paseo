@@ -1,4 +1,5 @@
 import type { MarkdownStyle } from "react-native-enriched-markdown";
+import { MARKDOWN_LIST_ITEM_GAP } from "@/styles/density";
 import type { Theme } from "@/styles/theme";
 import { isWeb } from "@/constants/platform";
 
@@ -45,7 +46,7 @@ export function createMarkdownStyles(
         bulletColor: theme.colors.foregroundMuted,
         markerColor: theme.colors.foregroundMuted,
         gapWidth: 7,
-        itemSpacing: 4,
+        itemSpacing: MARKDOWN_LIST_ITEM_GAP,
         marginLeft: 20,
       },
       blockquote: {

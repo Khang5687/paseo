@@ -27,13 +27,13 @@ afterEach(() => {
   container.remove();
 });
 
-function render(text: string) {
+function render(text: string, streaming = false) {
   flushSync(() => {
     root.render(
       <QueryClientProvider client={queryClient}>
         <I18nextProvider i18n={i18n}>
           <ToastApiProvider api={toast}>
-            <MarkdownRenderer text={text} />
+            <MarkdownRenderer text={text} streaming={streaming} />
           </ToastApiProvider>
         </I18nextProvider>
       </QueryClientProvider>,
@@ -97,4 +97,23 @@ it.each([
   const style = getComputedStyle(code);
   expect(style.direction).toBe("ltr");
   expect(style.unicodeBidi).toBe(embedding);
+});
+
+it("shows a long list that is still growing the same as the finished one", () => {
+  const list = Array.from({ length: 150 }, (_, index) => `${index + 1}. Item ${index}\n`).join("");
+  const itemTops = () => {
+    const top = container.getBoundingClientRect().top;
+    return [...container.querySelectorAll("li")].map((item) => [
+      item.innerText.trim(),
+      Math.round(item.getBoundingClientRect().top - top),
+    ]);
+  };
+  render(`Intro.\n\n${list}`);
+  const finished = itemTops();
+  expect(finished).toHaveLength(150);
+  expect(container.querySelectorAll("ol")).toHaveLength(1);
+
+  render(`Intro.\n\n${list}`, true);
+  expect(container.querySelectorAll("ol").length).toBeGreaterThan(1);
+  expect(itemTops()).toEqual(finished);
 });
