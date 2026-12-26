@@ -26,6 +26,9 @@ const draftSyncMedia: AgentDraftSyncMedia = {
     persistAttachmentFromBytes({ bytes: base64ToUint8Array(base64), mimeType, fileName }),
 };
 
+// Per draft, for as long as the app is open: the sync stops each time the app leaves the screen.
+const sharedDrafts = new Map<string, string>();
+
 export function createDraftStoreLocal(
   draftKey: string,
   showRemoteText: (text: string) => void,
@@ -53,6 +56,14 @@ export function createDraftStoreLocal(
     apply: (input, updatedAt) => {
       store.getState().applySyncedDraftInput({ draftKey, draft: input, updatedAt });
       showRemoteText(input.text);
+    },
+    replace: (input) => {
+      store.getState().saveDraftInput({ draftKey, draft: input });
+      showRemoteText(input.text);
+    },
+    readShared: () => sharedDrafts.get(draftKey) ?? null,
+    saveShared: (contentKey) => {
+      sharedDrafts.set(draftKey, contentKey);
     },
     markSynced: (version) => store.getState().markDraftSynced({ draftKey, version }),
     setImageUploadId: (imageId, uploadId) => {

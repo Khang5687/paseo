@@ -1,3 +1,14 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  record as recordOf,
+  string,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentDraft,
@@ -32,6 +43,7 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
         synced: initial.synced,
       }
     : null;
+  let shared: string | null = null;
   const listeners = new Set<() => void>();
   const shown: string[] = [];
   const notify = () => {
@@ -58,6 +70,14 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
       write(input, true, updatedAt);
       shown.push(input.text);
     },
+    replace: (input) => {
+      write(input, false);
+      shown.push(input.text);
+    },
+    readShared: () => shared,
+    saveShared: (contentKey) => {
+      shared = contentKey;
+    },
     markSynced: (version) => {
       if (record && record.version === version) record = { ...record, synced: true };
     },
@@ -65,6 +85,7 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
   };
 
   const pushes: SetInput[] = [];
+  let isOffline = false;
   let serverDraft: AgentDraft | null = null;
   let observer: {
     snapshot(response: { state: AgentDraftState | null }): void;
@@ -81,6 +102,7 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
       release: async () => {},
     }),
     setAgentDraft: async (input) => {
+      if (isOffline) throw new Error("Transport not connected");
       pushes.push(input);
       const stale = serverDraft !== null && input.baseRevision !== serverDraft.revision;
       if (serverDraft && stale && input.updatedAt < serverDraft.updatedAt) {
@@ -99,21 +121,35 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
     getAgentDraftUpload: async () => ({ data: "" }),
     uploadFile: async () => ({ file: null, error: "unused" }),
   };
-  const controller = new AgentDraftSyncController({
-    agentId: AGENT_ID,
-    client,
-    local,
-    media: {
-      readImageBytes: async () => new Uint8Array(),
-      saveImage: async () => {
-        throw new Error("unused");
+  const createController = () =>
+    new AgentDraftSyncController({
+      agentId: AGENT_ID,
+      client,
+      local,
+      media: {
+        readImageBytes: async () => new Uint8Array(),
+        saveImage: async () => {
+          throw new Error("unused");
+        },
       },
-    },
-    onHistory: () => {},
-  });
+      onHistory: () => {},
+    });
 
   return {
-    controller,
+    controller: createController(),
+    /** The chat opened again, as after the app was off the screen. */
+    createController,
+    /** The app was closed: only the draft itself is kept. */
+    forgetShared: () => {
+      shared = null;
+    },
+    goOffline: () => {
+      isOffline = true;
+    },
+    goOnline: () => {
+      isOffline = false;
+    },
+    serverText: () => serverDraft?.text ?? "",
     pushes,
     shown,
     text: () => (record?.lifecycle === "active" ? record.input.text : ""),
@@ -231,14 +267,15 @@ describe("AgentDraftSyncController", () => {
     harness.controller.stop();
   });
 
-  it("loses an older offline edit to a newer server draft", async () => {
+  it("keeps an offline edit in front of words another device saved meanwhile", async () => {
     const harness = createHarness({ text: "older offline edit", synced: false });
     harness.setServerDraft(remoteDraft("newer from the phone", 3, Date.now() + 60_000));
     harness.controller.start();
     harness.snapshot();
     await vi.advanceTimersByTimeAsync(DRAFT_PUSH_INTERVAL_MS + DRAFT_TYPING_GUARD_MS);
 
-    expect(harness.text()).toBe("newer from the phone");
+    expect(harness.text()).toBe("older offline edit\n\nnewer from the phone");
+    expect(harness.serverText()).toBe(harness.text());
     harness.controller.stop();
   });
 
@@ -269,4 +306,69 @@ describe("AgentDraftSyncController", () => {
 
     expect(harness.pushes.at(-1)?.text).toBe("first and last");
   });
+});
+
+const anyWords = oneof(
+  constantFrom("ship it", "Gọi lại cho Ý lúc 9 giờ", "🚢 today?", "two\n\nparts", "a"),
+  string({ minLength: 1, maxLength: 40 }).filter((text) => text.trim() === text),
+);
+
+it("rule: words typed with no signal stay in the box, before the words of the other device", async () => {
+  await assertProperty(
+    asyncProperty(
+      recordOf({
+        before: oneof(constant(""), anyWords),
+        mine: anyWords,
+        addsToBefore: boolean(),
+        other: oneof(
+          recordOf({ kind: constant("writes" as const), text: anyWords }),
+          constant({ kind: "empties its box" as const }),
+          constant({ kind: "nothing" as const }),
+        ),
+        // A clock of another device runs ahead or behind.
+        otherClock: integer({ min: -600_000, max: 600_000 }),
+        away: constantFrom("in the chat", "off the screen", "app closed"),
+      }),
+      async ({ before, mine, addsToBefore, other, otherClock, away }) => {
+        const harness = createHarness(null);
+        let { controller } = harness;
+        controller.start();
+        harness.snapshot();
+        if (before) harness.type(before);
+        await vi.advanceTimersByTimeAsync(DRAFT_TYPING_GUARD_MS);
+
+        const typed = addsToBefore ? before + mine : mine;
+        if (away !== "in the chat") controller.stop();
+        harness.goOffline();
+        if (typed !== before) harness.type(typed);
+        await vi.advanceTimersByTimeAsync(DRAFT_TYPING_GUARD_MS);
+        const theirs = other.kind === "writes" ? other.text : "";
+        if (other.kind !== "nothing") {
+          harness.setServerDraft(remoteDraft(theirs, 50, Date.now() + otherClock));
+        }
+        harness.goOnline();
+        if (away === "app closed") harness.forgetShared();
+        if (away !== "in the chat") {
+          controller = harness.createController();
+          controller.start();
+        }
+        harness.snapshot();
+        await vi.advanceTimersByTimeAsync(2 * DRAFT_TYPING_GUARD_MS);
+
+        const box = harness.text();
+        if (typed !== before) expect(box).toContain(typed);
+        // Both, each once, his own first. Closed apps no longer know what the host had before.
+        const bothAreNew = typed !== before && theirs !== "" && theirs !== before;
+        if (bothAreNew && away !== "app closed") {
+          const holdsOther = typed.includes(theirs);
+          const isHeld = theirs.includes(typed);
+          const both = isHeld ? theirs : `${typed}\n\n${theirs}`;
+          expect(box).toBe(holdsOther ? typed : both);
+        }
+        if (other.kind === "nothing") expect(box).toBe(typed);
+        expect(harness.serverText()).toBe(box);
+        controller.stop();
+      },
+    ),
+  );
 });

@@ -6,6 +6,7 @@ import type {
   SessionOutboundMessage,
 } from "@getpaseo/protocol/messages";
 import type { AttachmentMetadata, UserComposerAttachment } from "@/attachments/types";
+import { joinDrafts } from "@/composer/draft/join-drafts";
 import { UserComposerAttachmentSchema } from "@/stores/draft-store/state";
 import type { DraftInput, DraftLifecycleState } from "@/stores/draft-store";
 import { z } from "zod";
@@ -67,6 +68,11 @@ export interface AgentDraftSyncLocal {
   subscribe(listener: () => void): () => void;
   /** Stores the daemon's draft as already synced and shows its text in the editor. */
   apply(input: DraftInput, updatedAt: number): void;
+  /** Stores a draft the daemon does not have yet, and shows its text in the editor. */
+  replace(input: DraftInput): void;
+  /** `draftContentKey` of the last draft this device and the daemon both had; null: not known. */
+  readShared(): string | null;
+  saveShared(contentKey: string): void;
   markSynced(version: number): void;
   setImageUploadId(imageId: string, uploadId: string): void;
 }
@@ -145,6 +151,31 @@ function localContentKey(input: DraftInput): string {
   return draftContentKey({ text: input.text, attachments: toWireAttachments(input.attachments) });
 }
 
+const EMPTY_KEY = localContentKey(EMPTY_INPUT);
+
+/**
+ * Words typed here that the daemon never got, and other words another device saved meanwhile: his
+ * own first, then the others. One that already holds the other is enough.
+ */
+export function mergeDrafts(mine: DraftInput, theirs: DraftInput): DraftInput {
+  if (holdsDraft(mine, theirs)) return mine;
+  if (holdsDraft(theirs, mine)) return theirs;
+  return joinDrafts(mine, theirs);
+}
+
+function holdsDraft(outer: DraftInput, inner: DraftInput): boolean {
+  if (!outer.text.includes(inner.text.trim())) return false;
+  const held = new Set(outer.attachments.map(attachmentKey));
+  return inner.attachments.every((attachment) => held.has(attachmentKey(attachment)));
+}
+
+function attachmentKey(attachment: UserComposerAttachment): string {
+  if (attachment.kind === "image") {
+    return `image:${attachment.metadata.uploadId ?? attachment.metadata.id}`;
+  }
+  return JSON.stringify(sortKeysDeep(attachment));
+}
+
 function isPendingImage(
   attachment: UserComposerAttachment,
 ): attachment is Extract<UserComposerAttachment, { kind: "image" }> {
@@ -153,8 +184,8 @@ function isPendingImage(
 
 /**
  * Keeps one agent chat draft in step with the daemon while the chat is on screen.
- * Last write wins; local typing holds off remote text for a moment; offline edits
- * push on reconnect and the daemon decides by `updatedAt`.
+ * Last write wins; local typing holds off remote text for a moment. Words typed offline push on
+ * reconnect; when another device wrote other words meanwhile, the box keeps both.
  */
 export class AgentDraftSyncController {
   private readonly agentId: string;
@@ -178,6 +209,8 @@ export class AgentDraftSyncController {
   private pushInFlight = false;
   private pushAgain = false;
   private readonly recentPushKeys: string[] = [];
+  /** Words of two devices wait to be put together, so neither copy may go out alone. */
+  private isMerging = false;
 
   private deferredRemote: AgentDraft | null = null;
   private guardTimer: ReturnType<typeof setTimeout> | null = null;
@@ -265,23 +298,55 @@ export class AgentDraftSyncController {
     const remoteKey = remote ? draftContentKey(remote) : localContentKey(EMPTY_INPUT);
     if (localKey === remoteKey) {
       if (remote) this.lastSeenRevision = remote.revision;
+      this.local.saveShared(localKey);
       if (local) this.local.markSynced(local.version);
       return;
     }
-    if (local && !local.synced) {
-      // Edits the daemon has not seen. Keep the last revision this device saw: if the
-      // daemon moved on meanwhile, the push competes on updatedAt and the loser is kept
-      // in the restore history.
-      this.schedulePush();
+    if (!local || local.synced) {
+      if (remote) this.receiveRemote(remote);
       return;
     }
-    if (remote) this.receiveRemote(remote);
+    // Edits the daemon has not seen.
+    if (remote && this.isSharedDraft(remoteKey)) {
+      this.seeRevision(remote.revision);
+    } else if (remote && this.isOtherDevicesWork(remote, local)) {
+      this.isMerging = true;
+      this.receiveRemote(remote);
+      return;
+    }
+    // Otherwise the push names the last revision this device saw: if the daemon moved on meanwhile,
+    // it competes on updatedAt and the loser is kept in the restore history.
+    this.schedulePush();
+  }
+
+  /** After a reconnect: whether the box and the daemon's draft hold words of two devices. */
+  private isOtherDevicesWork(remote: AgentDraft, local: LocalDraft): boolean {
+    if (!this.hasUnsavedWords(local)) return false;
+    // Not known what the daemon had before: an older draft there is most likely where his words
+    // started from.
+    return this.local.readShared() !== null || remote.updatedAt >= local.updatedAt;
+  }
+
+  /** The daemon's draft is one this device wrote or showed. */
+  private isSharedDraft(remoteKey: string): boolean {
+    return remoteKey === this.local.readShared() || this.recentPushKeys.includes(remoteKey);
+  }
+
+  private hasUnsavedWords(local: LocalDraft | null): local is LocalDraft {
+    if (!local || local.synced) return false;
+    const key = localContentKey(contentOf(local));
+    return key !== EMPTY_KEY && key !== this.local.readShared();
   }
 
   private receiveRemote(remote: AgentDraft, options?: { force?: boolean }): void {
     this.applyChain = this.applyChain
       .then(() => this.applyRemote(remote, options?.force ?? false))
-      .catch((error) => console.warn("[DraftSync] Failed to apply remote draft", error));
+      .catch((error) => console.warn("[DraftSync] Failed to apply remote draft", error))
+      .finally(() => {
+        if (!this.isMerging || this.guardTimer) return;
+        this.isMerging = false;
+        this.schedulePush();
+      });
   }
 
   private async applyRemote(remote: AgentDraft, force: boolean): Promise<void> {
@@ -296,10 +361,18 @@ export class AgentDraftSyncController {
       this.defer(remote);
       return;
     }
-    // Images still uploading from this device stay in its draft.
-    const pending = contentOf(current).attachments.filter(isPendingImage);
     this.seeRevision(remote.revision);
     this.deferredRemote = null;
+    if (!force && this.hasUnsavedWords(current)) {
+      const mine = contentOf(current);
+      const both = mergeDrafts(mine, { text: remote.text, attachments });
+      if (both !== mine) this.local.replace(both);
+      this.schedulePush();
+      return;
+    }
+    // Images still uploading from this device stay in its draft.
+    const pending = contentOf(current).attachments.filter(isPendingImage);
+    this.local.saveShared(draftContentKey(remote));
     this.local.apply(
       { text: remote.text, attachments: [...attachments, ...pending] },
       remote.updatedAt,
@@ -316,6 +389,7 @@ export class AgentDraftSyncController {
     const remoteKey = draftContentKey(remote);
     if (remoteKey === localContentKey(contentOf(local))) {
       this.seeRevision(remote.revision);
+      this.local.saveShared(remoteKey);
       if (local) this.local.markSynced(local.version);
       return true;
     }
@@ -323,6 +397,7 @@ export class AgentDraftSyncController {
     if (this.recentPushKeys.includes(remoteKey)) {
       // Our own earlier push coming back after the user typed on.
       this.seeRevision(remote.revision);
+      this.schedulePush();
       return true;
     }
     if (this.now() - this.lastLocalEditAt < DRAFT_TYPING_GUARD_MS) {
@@ -414,7 +489,7 @@ export class AgentDraftSyncController {
   private async push(): Promise<void> {
     if (!this.ready) return;
     const local = this.local.read();
-    if (!local || local.synced) return;
+    if (!local || local.synced || this.isMerging) return;
     const input = contentOf(local);
     const attachments = toWireAttachments(input.attachments);
     const key = draftContentKey({ text: input.text, attachments });
@@ -436,6 +511,7 @@ export class AgentDraftSyncController {
       if (state) this.onHistory(state.history);
       if (result.accepted && state?.draft) {
         this.seeRevision(state.draft.revision);
+        this.local.saveShared(key);
         if (!input.attachments.some(isPendingImage)) this.local.markSynced(local.version);
       } else if (state?.draft) {
         // A newer draft won; this one went to the restore history.
