@@ -1,43 +1,22 @@
-import { useCallback, useId } from "react";
-import type { LayoutChangeEvent } from "react-native";
-import Animated, {
+import { useCallback, useState, type ReactNode } from "react";
+import type { LayoutChangeEvent, StyleProp, ViewStyle } from "react-native";
+import {
+  useAnimatedReaction,
   useAnimatedScrollHandler,
-  useAnimatedStyle,
   useSharedValue,
-  type AnimatedStyle,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
-import { StyleSheet, withUnistyles } from "react-native-unistyles";
-import type { Theme } from "@/styles/theme";
+import { ContentFade } from "@/components/ui/content-fade";
+import type { ScrollFade } from "@/components/ui/content-fade/types";
 
 const EDGE_EPSILON = 1;
-const SHADE_WIDTH = 24;
+const FADE_WIDTH = 24;
 
-function ScrollBoundaryShadeSvg({ side, color }: { side: "left" | "right"; color: string }) {
-  const gradientId = `horizontal-scroll-boundary-${side}-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  return (
-    <Svg width="100%" height="100%" preserveAspectRatio="none">
-      <Defs>
-        <LinearGradient
-          id={gradientId}
-          x1={side === "left" ? "100%" : "0%"}
-          y1="0%"
-          x2={side === "left" ? "0%" : "100%"}
-          y2="0%"
-        >
-          <Stop offset="0%" stopColor={color} stopOpacity={0} />
-          <Stop offset="100%" stopColor={color} stopOpacity={1} />
-        </LinearGradient>
-      </Defs>
-      <Rect x="0" y="0" width="100%" height="100%" fill={`url(#${gradientId})`} />
-    </Svg>
-  );
+/** The sides where more of the row is scrolled out of sight. */
+interface HiddenSides {
+  left: boolean;
+  right: boolean;
 }
-
-const ThemedScrollBoundaryShadeSvg = withUnistyles(ScrollBoundaryShadeSvg);
-const surfaceColorMapping = (theme: Theme) => ({ color: theme.colors.surface0 });
-const sidebarColorMapping = (theme: Theme) => ({ color: theme.colors.surfaceSidebar });
 
 export interface HorizontalViewportRange {
   x: number;
@@ -80,60 +59,41 @@ export function useHorizontalScrollBoundary(options?: {
     },
     [onViewportChange],
   );
-  const leftShadeStyle = useAnimatedStyle(() => ({
-    opacity: Number(offset.value > EDGE_EPSILON),
-  }));
-  const rightShadeStyle = useAnimatedStyle(() => ({
-    opacity: Number(offset.value + viewportWidth.value < contentWidth.value - EDGE_EPSILON),
-  }));
-  return { onLayout, onContentSizeChange, onScroll, leftShadeStyle, rightShadeStyle };
+  const [hidden, setHidden] = useState<HiddenSides>({ left: false, right: false });
+  const showHidden = useCallback((left: boolean, right: boolean) => setHidden({ left, right }), []);
+  // The row renders when it reaches or leaves an end, not while it scrolls between them.
+  useAnimatedReaction(
+    () => ({
+      left: offset.value > EDGE_EPSILON,
+      right: offset.value + viewportWidth.value < contentWidth.value - EDGE_EPSILON,
+    }),
+    (now, before) => {
+      if (now.left === before?.left && now.right === before.right) return;
+      scheduleOnRN(showHidden, now.left, now.right);
+    },
+    [contentWidth, offset, showHidden, viewportWidth],
+  );
+  return { onLayout, onContentSizeChange, onScroll, hidden };
 }
 
-export function HorizontalScrollBoundaryShades({
-  visible,
-  backdrop,
-  leftStyle,
-  rightStyle,
-  testIDPrefix = "horizontal-scroll-boundary",
-  bottomInset = 1,
+/** Fades a scrolling row out at each side where it goes on. */
+export function HorizontalScrollFade({
+  hidden,
+  style,
+  children,
 }: {
-  visible: boolean;
-  backdrop: "surface" | "sidebar";
-  leftStyle: AnimatedStyle<{ opacity: number }>;
-  rightStyle: AnimatedStyle<{ opacity: number }>;
-  testIDPrefix?: string;
-  /** Set to 0 when the scrolled content's own border reaches the bottom edge and must fade too. */
-  bottomInset?: number;
+  hidden: HiddenSides;
+  /** The scroll view's size in its parent. */
+  style: StyleProp<ViewStyle>;
+  children: (fade: ScrollFade) => ReactNode;
 }) {
-  if (!visible) return null;
-  const colorMapping = backdrop === "sidebar" ? sidebarColorMapping : surfaceColorMapping;
   return (
-    <>
-      <Animated.View
-        pointerEvents="none"
-        testID={`${testIDPrefix}-left`}
-        style={[styles.shade(bottomInset), styles.left, leftStyle]}
-      >
-        <ThemedScrollBoundaryShadeSvg side="left" uniProps={colorMapping} />
-      </Animated.View>
-      <Animated.View
-        pointerEvents="none"
-        testID={`${testIDPrefix}-right`}
-        style={[styles.shade(bottomInset), styles.right, rightStyle]}
-      >
-        <ThemedScrollBoundaryShadeSvg side="right" uniProps={colorMapping} />
-      </Animated.View>
-    </>
+    <ContentFade
+      left={hidden.left ? FADE_WIDTH : 0}
+      right={hidden.right ? FADE_WIDTH : 0}
+      style={style}
+    >
+      {children}
+    </ContentFade>
   );
 }
-
-const styles = StyleSheet.create(() => ({
-  shade: (bottomInset: number) => ({
-    position: "absolute",
-    top: 0,
-    bottom: bottomInset,
-    width: SHADE_WIDTH,
-  }),
-  left: { left: 0 },
-  right: { right: 0 },
-}));
