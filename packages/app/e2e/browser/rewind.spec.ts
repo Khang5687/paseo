@@ -438,14 +438,14 @@ test.describe("Rewind sheet", () => {
       await expectComposerVisible(page);
 
       const cases = [
-        // Two names: a second file with the same name gets a number, so the pills stay apart.
+        // Names no other test attaches: the host numbers a name it already has that day.
         {
           label: "with text",
           prompt: "Review these attachments",
-          fileName: "notes.txt",
+          fileName: "rewind-notes.txt",
           expectedCount: 1,
         },
-        { label: "attachments only", prompt: "", fileName: "summary.txt", expectedCount: 2 },
+        { label: "attachments only", prompt: "", fileName: "rewind-summary.txt", expectedCount: 2 },
       ];
       for (const { label, prompt, fileName, expectedCount } of cases) {
         await test.step(`restores images and files after rewind (${label})`, async () => {
