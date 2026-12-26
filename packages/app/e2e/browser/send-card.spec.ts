@@ -681,11 +681,11 @@ test("on his phone: one, two, three and eight messages", async ({ page }) => {
       "See you Friday!",
     ];
     const all = async (count: number, name: string) => {
-      const { id } = await askSet(
-        agent.agentId,
-        texts.slice(0, count).map((text) => ({ text })),
-        { chat_name: "self" },
-      );
+      const words = texts.slice(0, count).map((text) => ({ text }));
+      const { id } =
+        count === 1
+          ? await ask(agent.agentId, { ...words[0], chat_name: "self" })
+          : await askSet(agent.agentId, words, { chat_name: "self" });
       await expect(card).toHaveCount(1);
       await page.waitForTimeout(600);
       await shoot(page, name, "send-card-main");

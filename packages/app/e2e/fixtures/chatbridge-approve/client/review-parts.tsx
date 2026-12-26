@@ -151,20 +151,18 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
       {at > 1 ? <EdgeFade edge="top" styles={styles} /> : null}
       {room > 0 && length - bottom > 1 ? <EdgeFade edge="bottom" styles={styles} /> : null}
       {below > 0 ? (
-        <View pointerEvents="box-none" style={styles.moreRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={`${below} more below`}
-            onPress={() => list.current?.scrollTo({ y: at + room * 0.8, animated: true })}
-            style={styles.moreTouch}
-            testID="send-card-more"
-          >
-            <View style={styles.more}>
-              <Text style={styles.moreText}>{`${below} more`}</Text>
-              <Icon name="ChevronDown" size={14} color={styles.note.color} />
-            </View>
-          </Pressable>
-        </View>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`${below} more below`}
+          onPress={() => list.current?.scrollTo({ y: at + room * 0.8, animated: true })}
+          style={styles.moreTouch}
+          testID="send-card-more"
+        >
+          <View style={styles.more}>
+            <Text style={styles.moreText}>{`${below} more`}</Text>
+            <Icon name="ChevronDown" size={14} color={styles.note.color} />
+          </View>
+        </Pressable>
       ) : null}
     </View>
   );
