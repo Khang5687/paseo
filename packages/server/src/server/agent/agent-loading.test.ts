@@ -20,6 +20,7 @@ import { AgentManager } from "./agent-manager.js";
 import {
   AgentNotFoundError,
   ensureAgentLoaded,
+  findStoredAgentHistory,
   loadAgentHistory,
   readHistoryInBackground,
 } from "./agent-loading.js";
@@ -447,6 +448,10 @@ test("reads stored history without starting or requiring the provider, and impor
       }),
     ).rejects.toThrow("references unavailable provider 'codex'");
     const restarted = startDaemon();
+    expect(
+      await findStoredAgentHistory(agentId, { agentManager: restarted, agentStorage: storage }),
+    ).toBeNull();
+    expect(resumes).toBe(0);
     const loaded = await loadAgentHistory(agentId, {
       agentManager: restarted,
       agentStorage: storage,
@@ -639,6 +644,32 @@ test.each([
   },
   30000,
 );
+
+test("a stored-only timeline read answers from what the host holds and starts nothing", async () => {
+  const ctx = await createDaemonTestContext();
+  const cwd = await mkdtemp(path.join(tmpdir(), "timeline-stored-only-"));
+  const { agentManager } = ctx.daemon.daemon;
+  try {
+    const agent = await ctx.client.createAgent({ provider: "codex", cwd });
+    await ctx.client.sendMessage(agent.id, "remember this conversation");
+    await ctx.client.waitForFinish(agent.id, 15000);
+    const live = await ctx.client.fetchAgentTimeline(agent.id, { storedOnly: true });
+    await agentManager.closeAgent(agent.id);
+    await agentManager.flush();
+
+    const stored = await ctx.client.fetchAgentTimeline(agent.id, { storedOnly: true });
+    expect(stored.entries.length).toBeGreaterThan(0);
+    expect(stored.entries).toEqual(live.entries);
+    expect(agentManager.getAgent(agent.id)).toBeNull();
+
+    await expect(
+      ctx.client.fetchAgentTimeline("00000000-0000-4000-8000-000000000603", { storedOnly: true }),
+    ).rejects.toThrow("No stored history");
+  } finally {
+    await ctx.cleanup();
+    await rm(cwd, { recursive: true, force: true });
+  }
+}, 30000);
 
 test("timeline reads of stored history leave the provider closed until a prompt resumes it interactively", async () => {
   const clients = createTestAgentClients();
