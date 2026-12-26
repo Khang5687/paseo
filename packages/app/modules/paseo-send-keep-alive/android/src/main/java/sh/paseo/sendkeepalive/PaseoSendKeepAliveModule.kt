@@ -1,7 +1,6 @@
 package sh.paseo.sendkeepalive
 
 import android.content.Context
-import android.content.Intent
 import android.util.Log
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -22,12 +21,8 @@ class PaseoSendKeepAliveModule : Module() {
     // does for an app already in the background; the send then resumes when the app is back.
     Function("start") { title: String, channelName: String ->
       val context = context ?: return@Function false
-      val intent =
-        Intent(context, PaseoSendService::class.java)
-          .putExtra(PaseoSendService.EXTRA_TITLE, title)
-          .putExtra(PaseoSendService.EXTRA_CHANNEL_NAME, channelName)
       try {
-        context.startForegroundService(intent)
+        PaseoSendService.start(context, title, channelName)
         true
       } catch (error: Exception) {
         Log.w(TAG, "Could not start the sending service", error)
@@ -36,7 +31,7 @@ class PaseoSendKeepAliveModule : Module() {
     }
 
     Function("stop") {
-      context?.let { it.stopService(Intent(it, PaseoSendService::class.java)) }
+      context?.let(PaseoSendService::stop)
       Unit
     }
   }

@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
@@ -11,9 +12,11 @@ import android.util.Log
 import com.facebook.react.HeadlessJsTaskService
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.jstasks.HeadlessJsTaskConfig
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * A foreground service of type `shortService` that lives while photos upload. It does two things:
+ * A foreground service of type `shortService` that lives while the to-send list needs the process.
+ * It does two things:
  *
  * - The notice keeps the process out of Android's freezer and its network up after Home.
  * - It runs the JS task `PaseoSendInBackground` (registered in the app's to-send list) until the
@@ -38,6 +41,13 @@ class PaseoSendService : HeadlessJsTaskService() {
     } catch (error: Exception) {
       Log.w(TAG, "Could not show the sending notice", error)
       stopSelf()
+      return START_NOT_STICKY
+    } finally {
+      // Only now, with the notice there, may a stop end the service from outside.
+      startsOnTheirWay.decrementAndGet()
+    }
+    if (startsOnTheirWay.get() == 0 && stopAsked) {
+      stopSelf(startId)
       return START_NOT_STICKY
     }
     if (!taskRunning) {
@@ -99,11 +109,40 @@ class PaseoSendService : HeadlessJsTaskService() {
   }
 
   companion object {
-    const val EXTRA_TITLE = "title"
-    const val EXTRA_CHANNEL_NAME = "channelName"
+    private const val EXTRA_TITLE = "title"
+    private const val EXTRA_CHANNEL_NAME = "channelName"
     private const val TASK_NAME = "PaseoSendInBackground"
     private const val CHANNEL_ID = "paseo-sending"
     private const val NOTIFICATION_ID = 7341
     private const val TAG = "PaseoSendService"
+
+    private val startsOnTheirWay = AtomicInteger()
+    @Volatile private var stopAsked = false
+
+    fun start(context: Context, title: String, channelName: String) {
+      val intent =
+        Intent(context, PaseoSendService::class.java)
+          .putExtra(EXTRA_TITLE, title)
+          .putExtra(EXTRA_CHANNEL_NAME, channelName)
+      stopAsked = false
+      startsOnTheirWay.incrementAndGet()
+      try {
+        context.startForegroundService(intent)
+      } catch (error: Exception) {
+        startsOnTheirWay.decrementAndGet()
+        throw error
+      }
+    }
+
+    /**
+     * Android ends the app when a service stops before it showed its notice, and a message can
+     * arrive that fast. A start on its way then stops itself.
+     */
+    fun stop(context: Context) {
+      stopAsked = true
+      if (startsOnTheirWay.get() == 0) {
+        context.stopService(Intent(context, PaseoSendService::class.java))
+      }
+    }
   }
 }
