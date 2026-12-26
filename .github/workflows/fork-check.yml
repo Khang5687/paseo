@@ -183,7 +183,6 @@ jobs:
       - run: bash /tmp/lab/native/ios/run.sh
         env:
           PARTS: ${{ inputs.extra }}
-        env:
           VARIANTS: ${{ inputs.sha }}
           LABEL: ${{ inputs.build }}
           ROUNDS: ${{ inputs.rounds }}
