@@ -1,4 +1,4 @@
-import { useCallback, useMemo, type ReactNode, type Ref } from "react";
+import { useCallback, useMemo, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import {
   Text,
   View,
@@ -23,6 +23,9 @@ import { StyleSheet } from "react-native-unistyles";
 import { useComposerFullscreenExit } from "./fullscreen-exit";
 import { resolveGlyphRailOffset } from "./state";
 
+/** How far a finger may move, in points, and still tap. */
+const TAP_SLOP = 10;
+
 function keepEditorFocused(event: PointerEvent) {
   if (isWeb) event.preventDefault();
 }
@@ -30,9 +33,13 @@ function keepEditorFocused(event: PointerEvent) {
 /**
  * A press on the frame itself, beside the text and the buttons, belongs to the text. A mouse
  * focuses it on the way down, so a cursor already there never leaves; a finger on the way up, or
- * a phone's browser would not open its keyboard.
+ * a phone's browser would not open its keyboard, and only when it did not travel.
  */
-function framePressProps(focusText: (() => void) | undefined): ViewProps {
+function framePressProps(
+  focusText: (() => void) | undefined,
+  /** Outlives a render between the finger's down and up. */
+  touchStart: RefObject<{ x: number; y: number } | null>,
+): ViewProps {
   if (!focusText) return {};
   return {
     onPointerDown: (event) => {
@@ -43,7 +50,17 @@ function framePressProps(focusText: (() => void) | undefined): ViewProps {
     },
     onStartShouldSetResponder: (event: GestureResponderEvent) =>
       event.target === event.currentTarget,
-    onResponderRelease: focusText,
+    onResponderGrant: (event) => {
+      touchStart.current = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY };
+    },
+    onResponderRelease: (event) => {
+      const start = touchStart.current;
+      const { pageX, pageY } = event.nativeEvent;
+      if (!start || Math.hypot(pageX - start.x, pageY - start.y) > TAP_SLOP) return;
+      // The browser's own mouse press after a tap would take the cursor away again.
+      if (isWeb) event.preventDefault();
+      focusText();
+    },
   };
 }
 
@@ -99,7 +116,8 @@ export function ComposerInputPresentation({
   // action (Escape, hardware back) belongs only to the pane the user is in.
   const { isActiveComposer } = useComposerKeyboardScope();
   const exitScopeRef = useComposerFullscreenExit(fullscreen && isActiveComposer, onExit);
-  const framePress = useMemo(() => framePressProps(onPressFrame), [onPressFrame]);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const framePress = useMemo(() => framePressProps(onPressFrame, touchStartRef), [onPressFrame]);
   const glyphSize = iconSizeFor("md")[controlSizing];
   const railOffset = resolveGlyphRailOffset({
     controlSize: TOOLBAR_CONTROL_SIZES[controlSizing],

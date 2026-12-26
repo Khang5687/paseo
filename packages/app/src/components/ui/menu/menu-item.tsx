@@ -629,7 +629,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
   },
   itemTextDestructive: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   itemTextSuccess: {
     color: theme.colors.palette.green[500],

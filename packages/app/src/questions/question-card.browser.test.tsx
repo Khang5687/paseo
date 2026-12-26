@@ -4,7 +4,6 @@ import {
   array,
   assert as assertProperty,
   asyncProperty,
-  boolean,
   commands,
   constant,
   constantFrom,
@@ -124,7 +123,8 @@ function open(question: Partial<AgentOpenQuestion> = {}) {
 }
 
 const find = (testID: string) => container.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
-const field = () => find("open-question-Q1-text") as HTMLInputElement | HTMLTextAreaElement | null;
+const field = (id = "Q1") =>
+  find(`open-question-${id}-text`) as HTMLInputElement | HTMLTextAreaElement | null;
 
 function tap(testID: string) {
   const button = find(testID);
@@ -132,8 +132,8 @@ function tap(testID: string) {
   act(() => button.click());
 }
 
-function type(text: string) {
-  const input = field();
+function type(text: string, id?: string) {
+  const input = field(id);
   if (!input) throw new Error("the card shows no field");
   const proto =
     input instanceof HTMLTextAreaElement
@@ -186,28 +186,33 @@ afterEach(() => {
 
 it("rule: with several questions open, no two buttons or fields sound the same", () => {
   assertProperty(
-    property(array(boolean(), { minLength: 2, maxLength: 5 }), (answered) => {
-      open();
-      const questions = answered.map((_, index) => ({
-        id: `Q${index + 1}`,
-        label: `Q${index + 1}`,
-        // The titles may be the same; the number is not.
-        title: "Theme",
-        body: "Which one?",
-        pick: "dark blue",
-        askedAt: "2026-12-20T00:00:00Z",
-      }));
-      const agent = { id: agentId, serverId, openQuestions: questions } as unknown as Agent;
-      act(() => useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]])));
-      answered.forEach((isAnswered, index) => {
-        if (isAnswered) tap(`open-question-Q${index + 1}-pick`);
-      });
-      const names = [...container.querySelectorAll("button, [role=button], textarea, input")]
-        .map((element) => element.getAttribute("aria-label"))
-        .filter((name) => name !== null);
-      expect(names.length).toBeGreaterThanOrEqual(answered.length);
-      expect(new Set(names).size).toBe(names.length);
-    }),
+    property(
+      array(constantFrom("answered", "typed", "open"), { minLength: 2, maxLength: 5 }),
+      (states) => {
+        open();
+        const questions = states.map((_, index) => ({
+          id: `Q${index + 1}`,
+          label: `Q${index + 1}`,
+          // The titles may be the same; the number is not.
+          title: "Theme",
+          body: "Which one?",
+          pick: "dark blue",
+          askedAt: "2026-12-20T00:00:00Z",
+        }));
+        const agent = { id: agentId, serverId, openQuestions: questions } as unknown as Agent;
+        act(() => useSessionStore.getState().setAgents(serverId, new Map([[agentId, agent]])));
+        states.forEach((state, index) => {
+          if (state === "answered") tap(`open-question-Q${index + 1}-pick`);
+          if (state === "typed") type("round, like the avatars", `Q${index + 1}`);
+        });
+        // The paperclip is a stand-in here, with no name of its own.
+        const names = [...container.querySelectorAll("button, [role=button], textarea, input")]
+          .filter((element) => element.getAttribute("data-testid") !== "attach")
+          .map((element) => element.getAttribute("aria-label") ?? element.textContent);
+        expect(names.length).toBeGreaterThanOrEqual(states.length);
+        expect(new Set(names).size).toBe(names.length);
+      },
+    ),
     { numRuns: 20 },
   );
 });

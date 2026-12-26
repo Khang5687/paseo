@@ -233,7 +233,7 @@ Imperative errors are `Alert.alert("Error", "Unable to ...")` (the React Native 
 
 Disabled state is `opacity: theme.opacity[50]` on the outer pressable. Color changes for disabled state are wrong; a disabled button is the same button, dimmer.
 
-Partial failure (a list mostly fine but one source errored) is a bordered banner above the list, listing each failure in red-300 `xs` (`packages/app/src/screens/projects-screen.tsx:151-159`). The list still renders.
+Partial failure (a list mostly fine but one source errored) is a bordered banner above the list, listing each failure in `statusDanger` `xs` (`packages/app/src/screens/projects-screen.tsx:151-159`). The list still renders.
 
 State surfaces at the smallest scope it affects. Field error stays under the field; page error is a banner; flow-stopping error is an `Alert`.
 

@@ -252,6 +252,7 @@ export function QuestionCard({
             variant="ghost"
             size="sm"
             onPress={handleFinishText}
+            accessibilityLabel={`${t("questions.useDraft")}: ${heading}`}
             testID={`open-question-${question.id}-use-draft`}
           >
             {t("questions.useDraft")}
