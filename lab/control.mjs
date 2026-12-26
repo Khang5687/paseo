@@ -73,7 +73,9 @@ const box = async (testID, nth = 0) => {
 /** A finger, not a call into the app. */
 async function tap(testID, nth) {
   const [x, y, w, h] = await box(testID, nth);
-  shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+  // In the message box the words are at the top and the buttons below them.
+  const down = testID === "message-input-root" ? 24 : h / 2;
+  shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + down) * DP)}`);
   await sleep(1500);
 }
 const post = async (route, body) => {
@@ -117,13 +119,13 @@ const sent = () => {
     return [];
   }
 };
-const keyboardUp = () => shell("dumpsys input_method | grep -m1 mInputShown || true").includes("mInputShown=true");
+const keyboardUp = () => shell("dumpsys input_method").includes("mInputShown=true");
 
 let failed = false;
 for (const variant of variants) {
   const say = async (name) => {
     picture(`${variant}-${name}`);
-    const rows = await ask("boxes", { pattern: "^send-card(-body|-more|-main|-quiet|-edit|-input|-problem|-fade-.*)?$|^message-input-root$|^composer-queue-(pause-toggle|clear)$" });
+    const rows = await ask("boxes", { pattern: "^send-card(-body|-more|-main|-details|-quiet|-edit|-input|-problem|-fade-.*)?$|^message-input-root$|^composer-queue-(pause-toggle|clear)$" });
     console.log(variant, name, JSON.stringify(rows.map(({ id, box: b }) => [id.replace("send-card", "card"), ...(b ?? [])])));
   };
   try {
@@ -164,7 +166,7 @@ for (const variant of variants) {
 
     const [x, y, w, h] = await box("send-card-body");
     const mid = Math.round((x + w / 2) * DP);
-    shell(`input swipe ${mid} ${Math.round((y + h - 30) * DP)} ${mid} ${Math.round((y + 20) * DP)} 400`);
+    shell(`input swipe ${mid} ${Math.round((y + h - 80) * DP)} ${mid} ${Math.round((y + 40) * DP)} 900`);
     await sleep(2000);
     await say("ten-scrolled");
     await post("/withdraw", { profile: "personal", id: many.id });
@@ -189,12 +191,15 @@ for (const variant of variants) {
     await sleep(4000);
     picture(`${variant}-sent`);
     console.log(variant, "went out", JSON.stringify(sent().slice(before)));
-    await tap("send-card-done").catch(() => {});
+    // What went out stays ten minutes; the next build starts without it.
+    const [dx, dy, dw, dh] = await box("send-card-done");
+    shell(`input tap ${Math.round((dx + dw - 22) * DP)} ${Math.round((dy + dh / 2) * DP)}`);
+    await sleep(1000);
 
     // A chat with one queued message, and the keyboard open: the least room a card ever gets.
     await ask("go", { serverId, workspaceId: chats.Busy });
     await sleep(4000);
-    await askSet(1, agents.Busy);
+    await askSet(2, agents.Busy);
     await box("send-card");
     await sleep(2000);
     await tap("send-card-quiet");
