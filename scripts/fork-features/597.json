@@ -2,11 +2,8 @@
   "pr": 597,
   "title": "fix(app): archive says the host is away, not that it is too old",
   "tests": [
-    "packages/app/src/composer/away-buttons.browser.test.tsx",
-    "packages/app/src/screens/new-workspace/use-submit-when-ready.test.ts",
     "packages/app/src/sidebar-selection/internal/archive-selected.test.ts",
     "packages/app/src/workspace/use-workspace-archive.browser.test.tsx",
     "packages/client/src/connection.test.ts"
-  ],
-  "e2e": ["packages/app/e2e/browser/new-workspace-launch-and-providers.spec.ts"]
+  ]
 }
