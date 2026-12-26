@@ -21,6 +21,8 @@
 //                                                (FORK_CHECK_TIMES, JSON of file to seconds)
 //   node scripts/fork-check.mjs --job list       only the feature list, which reads the merge history
 //   node scripts/fork-check.mjs --shard 3/8      the same as --job "e2e 3/8"
+//   node scripts/fork-check.mjs --all            every unit and browser test of the repo, listed or
+//                                                not (with --job "unit 2/8" on GitHub)
 //
 // Workspace declarations must be built first (npm run build:server && npm run build:plugin).
 import { spawn, spawnSync } from "node:child_process";
@@ -38,6 +40,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { waitForTurn } from "./fork-heavy.mjs";
 import {
+  everyTestFile,
   featureVerdicts,
   loadFeatures,
   memAvailableGb,
@@ -64,6 +67,7 @@ const { values: args } = parseArgs({
     results: { type: "string" },
     job: { type: "string" },
     shard: { type: "string" },
+    all: { type: "boolean", default: false },
   },
 });
 
@@ -166,6 +170,27 @@ const active = features.filter((f) => f.retired === undefined);
 const listedFiles = (field) =>
   [...new Set(active.flatMap((f) => f[field] ?? []))].filter((f) => existsSync(path.join(root, f)));
 
+/** The server's integration tests that need no login: the ones its `npm test` names. */
+const integrationTests = () =>
+  (readJson(path.join(root, "packages/server/package.json")).scripts["test:integration"] ?? "")
+    .split(" ")
+    .filter((word) => word.endsWith(".test.ts") && !/\.(real|live|local)\./.test(word))
+    .map((file) => `packages/server/${file}`);
+
+const unitFiles = () => {
+  const listed = listedFiles("tests");
+  if (!args.all) return listed;
+  const tracked = spawnSync("git", ["ls-files"], {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 2 ** 26,
+  });
+  return everyTestFile(tracked.stdout.split("\n"), listed.concat(integrationTests()));
+};
+const isNodeTest = (file) =>
+  file.endsWith(".mjs") &&
+  /from ["']node:test["']/.test(readFileSync(path.join(root, file), "utf8"));
+
 // The browser binary lives outside node_modules (~/.cache/ms-playwright) and npm ci does not
 // fetch it; without it every browser test fails at launch. A no-op when this version is installed.
 let browserInstall = null;
@@ -197,7 +222,7 @@ const vitestWorkers = job === null ? 2 : os.availableParallelism();
 // its files one by one and leaves most of the machine idle. Each half is split over the jobs alone,
 // so every job gets its share of both.
 async function unitStep() {
-  const files = listedFiles("tests");
+  const files = unitFiles();
   if (job === null) return runTests("", files);
   const isServer = (file) => file.startsWith("packages/server/");
   await Promise.all([
@@ -207,7 +232,7 @@ async function unitStep() {
 }
 
 async function runTests(prefix, testFiles) {
-  for (const [index, testRun] of planTestRuns(testFiles).entries()) {
+  for (const [index, testRun] of planTestRuns(testFiles, isNodeTest).entries()) {
     if (testRun.kind === "node-test") {
       for (const file of testRun.files) {
         const nodeTest = await run(`node-test-${path.basename(file)}`, "node", ["--test", file]);
@@ -217,7 +242,10 @@ async function runTests(prefix, testFiles) {
       continue;
     }
     if (testRun.project === "browser") await installBrowser();
-    const name = `vitest-${prefix}${index}-${path.basename(testRun.cwd)}${testRun.project ? `-${testRun.project}` : ""}`;
+    // As its `npm test` does. Else two test files that load Electron unpack it over each other.
+    if (testRun.cwd === "packages/desktop")
+      await run("install-electron", "npx", ["install-electron"]);
+    const name = `vitest-${prefix}${index}-${path.basename(path.resolve(root, testRun.cwd))}${testRun.project ? `-${testRun.project}` : ""}`;
     const vitest = async (attempt, files) => {
       const jsonPath = path.join(logDir, `${attempt}.json`);
       const { seconds } = await run(
@@ -361,14 +389,17 @@ const verdicts = featureVerdicts(features, results);
 const failing = verdicts.filter((v) => v.status === "fail");
 const notRun = verdicts.filter((v) => v.status === "not-run");
 const staticFailures = staticResults.filter((r) => !r.ok);
+// A feature names the files it lists. With `--all` a red file that nobody lists counts too.
+const redFiles = args.all ? [...results].filter(([, passed]) => !passed).map(([file]) => file) : [];
 const ok =
   listErrors.length === 0 &&
   staticFailures.length === 0 &&
   failing.length === 0 &&
-  jobProblems.length === 0;
+  jobProblems.length === 0 &&
+  redFiles.length === 0;
 const passing = verdicts.filter((v) => v.status === "pass").length;
 const head = spawnSync("git", ["log", "-1", "--format=%h %s"], { cwd: root, encoding: "utf8" });
-let scope = " (unit only; e2e not run)";
+let scope = args.all ? " (every unit test; e2e not run)" : " (unit only; e2e not run)";
 if (e2eSkipped) scope = " (unit only; e2e skipped after a failure)";
 else if (args.e2e) scope = " (unit + e2e)";
 
@@ -390,6 +421,7 @@ for (const problem of jobProblems) lines.push(`- ${problem}`);
 for (const verdict of failing) {
   lines.push(`- FAIL #${verdict.pr} ${verdict.title}: ${verdict.failed.join(", ")}`);
 }
+for (const file of redFiles) lines.push(`- FAIL ${file}`);
 if (notRun.length > 0 && job === null) {
   lines.push(`- Not run: ${notRun.map((v) => `#${v.pr}`).join(" ")}`);
 }

@@ -69,12 +69,34 @@ export function validateFeatures(features, { exists, mergedPrs }) {
   return errors;
 }
 
+// Their own runners start these: Playwright, the CLI's run-all.ts, the GPUI app with its own install
+// (ghostty-vt.yml), and the repo a store screenshot shows.
+const OTHER_RUNNER = /^(packages\/[^/]+\/e2e|packages\/cli\/tests|packages\/app\/gpui|assets)\//;
+// They need a provider's login, a local model or a built app, or start a real daemon each.
+const NEEDS_MORE = /\.(e2e|real|live|local)\.test\.\w+$/;
+
+/**
+ * Every unit and browser test among the repo's `files`: what `npm test` runs in each package. Of the
+ * tests that need more than the code, only the `named` ones: those a fork PR lists, and the server's
+ * integration list.
+ */
+export function everyTestFile(files, named) {
+  const always = new Set(named);
+  return files.filter(
+    (file) =>
+      always.has(file) ||
+      (/\.test\.(ts|tsx|mjs)$/.test(file) && !OTHER_RUNNER.test(file) && !NEEDS_MORE.test(file)),
+  );
+}
+
 /**
  * Groups test files into the runs fork-check makes: one Vitest run per workspace package
  * (`packages/<name>`, and `plugins`, which is one package), app browser tests through the
- * browser project, root scripts through node --test.
+ * browser project, and the files `isNodeTest` names through node --test. Scripts written for Vitest,
+ * the website and the plugin examples have no Vitest config of their own; upstream's CI runs them
+ * with the one of the repo.
  */
-export function planTestRuns(files) {
+export function planTestRuns(files, isNodeTest = (file) => file.startsWith("scripts/")) {
   const runs = new Map();
   const add = (key, init, file) => {
     if (!runs.has(key)) runs.set(key, { ...init, files: [] });
@@ -82,8 +104,10 @@ export function planTestRuns(files) {
   };
   for (const file of [...new Set(files)].sort()) {
     const cwd = /^(packages\/[^/]+|plugins)\//.exec(file)?.[1];
-    if (cwd === undefined) {
+    if (isNodeTest(file)) {
       add("node-test", { kind: "node-test", cwd: "." }, file);
+    } else if (cwd === undefined || cwd === "packages/website") {
+      add("root", { kind: "vitest", cwd: "." }, file);
     } else if (cwd === "packages/app" && /\.browser\.(test|spec)\.tsx?$/.test(file)) {
       add("app-browser", { kind: "vitest", cwd, project: "browser" }, file);
     } else {

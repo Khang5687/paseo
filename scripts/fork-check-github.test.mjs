@@ -12,6 +12,7 @@ import {
   planNextBuild,
   practiceMerge,
 } from "./fork-check-github.mjs";
+import { checksByTurn } from "./fork-build-lib.mjs";
 import { runUrl } from "./fork-ready-lib.mjs";
 import {
   array,
@@ -137,6 +138,32 @@ test("a build's check stops only the checks that can wait, and never the one it 
   assert.deepEqual(JSON.parse(readFileSync(wayFile, "utf8")), { build: 4, stopped: [1, 2] });
 });
 
+test("a pull request's check stops a full run and nothing else, and the build keeps its place", async (t) => {
+  const run = (databaseId, displayTitle) => ({
+    databaseId,
+    displayTitle: `Fork check ${displayTitle}`,
+    status: "in_progress",
+    url: "u",
+  });
+  const { runGh, calls } = fakeGh([
+    [run(1, "ahead-1 tree abc"), run(2, "yield-pr-7-1 tree def"), run(3, "full-1")],
+  ]);
+  const lab = { ...run(4, ""), displayTitle: "App lab phonefarm" };
+  const { others, full } = checksByTurn([run(1, "ahead-1 tree abc"), run(3, "full-1"), lab]);
+  assert.deepEqual(
+    [others, full].map((runs) => runs.map((one) => one.databaseId)),
+    [[1], [3]],
+  );
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wayFile = path.join(dir, "way.json");
+  writeFileSync(wayFile, JSON.stringify({ build: 1, stopped: [9] }));
+  await makeWay({ repo: "o/r", onlyFull: true, log: () => {}, runGh, wayFile });
+  const cancelled = calls.filter((args) => args[1] === "cancel").map((args) => args[2]);
+  assert.deepEqual(cancelled, ["3"]);
+  assert.deepEqual(JSON.parse(readFileSync(wayFile, "utf8")), { build: 1, stopped: [9, 3] });
+});
+
 /** A repo with main and one branch per entry of `branches`, each changing files off main. */
 function repoWithBranches(t, branches) {
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
@@ -236,11 +263,23 @@ const treeUnderTest = "a".repeat(40);
  * is stopped by a build, unless `byHand`. A build starts a check of its own or, when `joins`, waits
  * for one that was started ahead; `building` is whether one is going when we come. `refusals` are the minutes at which the
  * request limit is used up, for `limitMin` minutes; `resetKnown` is whether GitHub says until when.
- * `hiccups` are the first answers that are a 502, `badDownloads` how many downloads are.
+ * At `strangerAt` minutes somebody starts a check that stops nobody. `hiccups` are the first answers that are a 502, `badDownloads` how many downloads are.
  */
 function fakeGithub(
   t,
-  { ahead, fates, byHand, joins, building, refusals, limitMin, resetKnown, hiccups, badDownloads },
+  {
+    ahead,
+    fates,
+    byHand,
+    joins,
+    building,
+    strangerAt = Infinity,
+    refusals,
+    limitMin,
+    resetKnown,
+    hiccups,
+    badDownloads,
+  },
 ) {
   const github = { nowMs: Date.now(), requests: 0, runs: [], logs: [] };
   const startMs = github.nowMs;
@@ -262,7 +301,7 @@ function fakeGithub(
       endMs: startedMs + minutes * minute + seconds * 1000,
     };
     github.runs.push(run);
-    if (fate === "stopped" && title.includes("yield-") && !byHand) {
+    if (fate === "stopped" && /yield-|full-/.test(title) && !byHand) {
       buildsAt = run.endMs;
       run.endMs = Infinity;
     }
@@ -287,6 +326,10 @@ function fakeGithub(
       github.nowMs = Math.max(github.nowMs, buildsAt);
       buildsAt = Infinity;
       await build();
+    }
+    const strangerMs = startMs + strangerAt * minute;
+    if (github.nowMs <= strangerMs && strangerMs < untilMs) {
+      add("Fork check by-hand", { fate: "passed", minutes: 12 }, strangerMs - github.nowMs);
     }
     github.nowMs = untilMs;
   };
@@ -365,7 +408,13 @@ function fakeGithub(
         return null;
       },
     ],
-    "run cancel": [2, () => null],
+    "run cancel": [
+      2,
+      (_args, run) => {
+        if (!ended(run)) Object.assign(run, { endMs: github.nowMs, fate: "stopped" });
+        return null;
+      },
+    ],
   };
   const waiting = [...hiccups];
   let downloadsToFail = badDownloads;
@@ -394,7 +443,7 @@ function fakeGithub(
     const said = say(args, github.runs[Number(args[2]) - 1]);
     return answer(said === null ? "" : JSON.stringify(said));
   };
-  github.check = async () => {
+  github.check = async ({ full = false } = {}) => {
     if (building) {
       await build();
       await pass(30_000);
@@ -406,6 +455,7 @@ function fakeGithub(
       prs: ["7"],
       features: [{ pr: 7, title: "seven", tests: ["a.test.ts"] }],
       head: "c main with #7",
+      full,
       log: (line) => github.logs.push(line),
       newLogDir: () => mkdtempSync(path.join(dir, "check-")),
       runGh: github.runGh,
@@ -472,6 +522,45 @@ test("rule: whatever stops or refuses a check, it ends with what the tests of th
         const beside = builds.find((b) => b.startedMs < run.endMs && run.startedMs < b.endMs);
         assert.equal(beside, undefined, "a check that can wait ran beside a build's");
       }
+    }),
+  );
+});
+
+test("rule: a full run is beside no other check, and ends with what its tests said", async (t) => {
+  await assertProperty(
+    asyncProperty(anyGithub("passed", "failed"), async (world) => {
+      const github = fakeGithub(t, world);
+      const { code, output } = await github.check({ full: true });
+      const isFull = (run) => run.title.startsWith("Fork check full-");
+      const own = github.runs.filter(isFull);
+      assert.equal(code, own.at(-1).fate === "passed" ? 0 : 1, output);
+      assert.match(output, /all 1 unit and browser test files/);
+      for (const run of own) {
+        assert.doesNotMatch(run.title, new RegExp(treeUnderTest), "it would pass for a check");
+        const beside = github.runs.find(
+          (other) => !isFull(other) && other.startedMs < run.endMs && run.startedMs < other.endMs,
+        );
+        assert.equal(beside, undefined, "a full run held a machine another check wanted");
+      }
+    }),
+  );
+});
+
+test("rule: a full run that another check did not see gives way within three minutes, and still ends", async (t) => {
+  await assertProperty(
+    asyncProperty(integer({ min: 0, max: 40 }), runThat("passed", "failed"), async (at, fate) => {
+      const world = { ...calmGithub, fates: [{ ...fate, minutes: 40 }, fate], strangerAt: at };
+      const github = fakeGithub(t, world);
+      const { code, output } = await github.check({ full: true });
+      const own = github.runs.filter((run) => run.title.startsWith("Fork check full-"));
+      const stranger = github.runs.find((run) => run.title === "Fork check by-hand");
+      for (const run of own) {
+        const together =
+          Math.min(run.endMs, stranger?.endMs ?? 0) -
+          Math.max(run.startedMs, stranger?.startedMs ?? 0);
+        assert.ok(together <= 3 * minute, `side by side for ${together / minute} min`);
+      }
+      assert.equal(code, own.at(-1).fate === "passed" ? 0 : 1, output);
     }),
   );
 });

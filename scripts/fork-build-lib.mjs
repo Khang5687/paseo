@@ -671,15 +671,20 @@ export function runsOfTree(runs, tree, now, workflowRef = "main") {
  * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
  * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
  * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
+ * A `full-` run, every test of main once a week, makes way for each other check. A run of the workflow
+ * with another title is a lab's: hours on one machine, so nobody waits for it.
  * `joined` is the id of the run a build waits for instead of starting its own.
  */
 export function checksByTurn(runs, joined = null) {
   const going = runs.filter((run) => run.status !== "completed");
+  const isFull = (run) => run.displayTitle.startsWith("Fork check full-");
   const isBuild = (run) =>
     run.databaseId === joined || /^Fork check \d{4}-\d\d-\d\dT/.test(run.displayTitle);
   return {
     build: going.find(isBuild) ?? null,
-    canWait: going.filter((run) => /^Fork check (ahead|yield)-/.test(run.displayTitle)),
+    canWait: going.filter((run) => /^Fork check (ahead|yield|full)-/.test(run.displayTitle)),
+    full: going.filter(isFull),
+    others: going.filter((run) => run.displayTitle.startsWith("Fork check ") && !isFull(run)),
   };
 }
 
@@ -753,9 +758,10 @@ function mergeCheckResults(results) {
  * Reads a finished GitHub check run. `jobs` is `[{ name, conclusion, url }]` from `gh run view`;
  * `results` is every job's `fork-check --results` JSON that could be downloaded. Passes only when
  * every job succeeded. Failed spec and unit files are mapped back to fork PRs through `features`,
- * in the report shape fork-check prints, so the summary reads the same as a local check.
+ * in the report shape fork-check prints, so the summary reads the same as a local check. `full` is a
+ * run of every unit test, which starts no spec.
  */
-export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
+export function githubCheckOutcome({ runUrl, head, jobs, results, features, full = false }) {
   const { files, staticFailures, listErrors, flaky } = mergeCheckResults(results);
   const verdicts = featureVerdicts(features, files);
   // The jobs split the files between them; one that is in no job's result was lost on the way.
@@ -778,7 +784,7 @@ export function githubCheckOutcome({ runUrl, head, jobs, results, features }) {
   const lines = [
     `## Fork check: ${ok ? "PASS" : "FAIL"} (GitHub Actions)`,
     "",
-    `Commit ${head}. ${passing} of ${verdicts.length} features pass (unit + e2e).`,
+    `Commit ${head}. ${passing} of ${verdicts.length} features pass (${full ? `all ${files.size} unit and browser test files` : "unit + e2e"}).`,
     "",
     `Run: ${runUrl}`,
     `- ${jobs

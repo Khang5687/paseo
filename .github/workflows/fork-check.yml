@@ -10,6 +10,9 @@
 # first job fails unless the name is true. A dispatch runs the workflow file from `main` and checks
 # out the commit it is given: a change to this file takes effect once it is on main, and the commit
 # must contain the scripts this file calls. Tags and pushes never trigger it.
+#
+# With `full` it runs every unit and browser test instead of the listed ones, and no specs. The name
+# then carries no tree, so such a run never spares another check (scripts/fork-check-weekly.mjs).
 name: Fork Check
 
 run-name: Fork check ${{ inputs.build }}${{ inputs.tree && format(' tree {0}', inputs.tree) }}
@@ -34,6 +37,12 @@ on:
         required: false
         type: string
 
+      full:
+        description: "Every unit and browser test of the repo, also those no fork PR lists; no specs"
+        required: false
+        default: false
+        type: boolean
+
 permissions:
   contents: read
 
@@ -48,35 +57,25 @@ jobs:
     timeout-minutes: 40
     strategy:
       fail-fast: false
-      # GitHub runs 20 jobs at once for the whole account, so 20 is the most that start together.
+      # GitHub runs 20 jobs at once for the whole account, so 20 is the most that start together. A
+      # full run takes fewer: a check that starts while it makes way has machines at once.
       matrix:
-        job:
-          - static
-          - unit 1/5
-          - unit 2/5
-          - unit 3/5
-          - unit 4/5
-          - unit 5/5
-          - e2e 1/14
-          - e2e 2/14
-          - e2e 3/14
-          - e2e 4/14
-          - e2e 5/14
-          - e2e 6/14
-          - e2e 7/14
-          - e2e 8/14
-          - e2e 9/14
-          - e2e 10/14
-          - e2e 11/14
-          - e2e 12/14
-          - e2e 13/14
-          - e2e 14/14
+        job: >-
+          ${{ fromJSON(inputs.full && '[
+            "unit 1/8", "unit 2/8", "unit 3/8", "unit 4/8", "unit 5/8", "unit 6/8", "unit 7/8",
+            "unit 8/8"
+          ]' || '[
+            "static", "unit 1/5", "unit 2/5", "unit 3/5", "unit 4/5", "unit 5/5", "e2e 1/14",
+            "e2e 2/14", "e2e 3/14", "e2e 4/14", "e2e 5/14", "e2e 6/14", "e2e 7/14", "e2e 8/14",
+            "e2e 9/14", "e2e 10/14", "e2e 11/14", "e2e 12/14", "e2e 13/14", "e2e 14/14"
+          ]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ inputs.sha }}
-          # The feature-list check in `static` reads the merge history back to upstream/main.
-          fetch-depth: ${{ matrix.job == 'static' && '0' || '1' }}
+          # The feature-list check in `static` reads the merge history back to upstream/main; some
+          # upstream worktree tests of a full run need origin/main.
+          fetch-depth: ${{ (inputs.full || matrix.job == 'static') && '0' || '1' }}
 
       - name: The run name says what is checked
         if: matrix.job == 'static'
@@ -167,8 +166,18 @@ jobs:
             wait "$chromium"
             wait "$installed"
           fi
+          # The grammars its C++ test compiles come with an install, not with the cached modules. That
+          # variable only leaves out the iOS math library.
+          # It ends well when a download failed, so a missing registry is the sign to try once more.
+          if [[ -n "$FULL" ]]; then
+            registry=packages/react-native-enriched-markdown/cpp/highlight/vendor/generated/generated_registry.cpp
+            for _ in 1 2; do
+              [[ -f "$registry" ]] || PASEO_FDROID_BUILD=1 node packages/react-native-enriched-markdown/postinstall.mjs
+            done
+          fi
         env:
           JOB: ${{ matrix.job }}
+          FULL: ${{ inputs.full && '1' || '' }}
 
       - name: Save Metro cache
         if: startsWith(matrix.job, 'e2e 1/')
@@ -207,10 +216,11 @@ jobs:
         id: check
         run: |
           mkdir -p fork-check-results
-          node scripts/fork-check.mjs --job "$JOB" --results fork-check-results/results.json
+          node scripts/fork-check.mjs --job "$JOB" ${FULL:+--all} --results fork-check-results/results.json
           echo "flaky=$(jq '.flaky | length' fork-check-results/results.json)" >> "$GITHUB_OUTPUT"
         env:
           JOB: ${{ matrix.job }}
+          FULL: ${{ inputs.full && '1' || '' }}
           FORK_CHECK_TIMES: ${{ inputs.times }}
           E2E_WEB_DIST_DIR: packages/app/dist
           E2E_WORKERS: "3"
