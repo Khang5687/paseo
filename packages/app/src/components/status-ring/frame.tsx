@@ -55,6 +55,10 @@ export function StatusMarkFrame({
 
 function getBackdropStyle(backdrop: SurfaceBackdrop | null | undefined) {
   switch (backdrop) {
+    case "canvas":
+      return styles.backdropCanvas;
+    case "canvasSidebar":
+      return styles.backdropCanvasSidebar;
     case "surface0":
       return styles.backdropSurface0;
     case "surface1":
@@ -105,6 +109,8 @@ export const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
+    backdropCanvas: { backgroundColor: theme.colors.canvas },
+    backdropCanvasSidebar: { backgroundColor: theme.colors.canvasSidebar },
     backdropSurface0: { backgroundColor: theme.colors.surface0 },
     backdropSurface1: { backgroundColor: theme.colors.surface1 },
     backdropSurfaceHover: { backgroundColor: theme.colors.surfaceHover },

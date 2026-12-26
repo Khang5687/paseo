@@ -1,0 +1,10 @@
+{
+  "pr": 669,
+  "title": "fix(app): a phone's header and find bar leave a background picture alone",
+  "tests": [
+    "packages/app/src/agent-stream/chat-find/native.test.tsx",
+    "packages/app/src/agent-stream/strategy-native.browser.test.tsx",
+    "packages/app/src/skins/over-picture.browser.test.tsx"
+  ],
+  "e2e": []
+}

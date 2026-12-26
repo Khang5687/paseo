@@ -1,4 +1,5 @@
 import { UnistylesRuntime } from "react-native-unistyles";
+import { create } from "zustand";
 import { REGISTERED_THEMES, type Theme } from "@/styles/theme";
 
 const ALL_THEME_KEYS = Object.keys(REGISTERED_THEMES) as (keyof typeof REGISTERED_THEMES)[];
@@ -9,6 +10,24 @@ type CanvasToken = "canvas" | "canvasSidebar" | "canvasWorkspace";
 export interface SkinSurfacesInput {
   showBehindSidebar: boolean;
   showBehindContent: boolean;
+}
+
+const useDrawnSkinSurfaces = create<{ behindContent: boolean; behindSidebar: boolean }>()(() => ({
+  behindContent: false,
+  behindSidebar: false,
+}));
+
+/**
+ * Whether art shows behind the pages now. For chrome that lies over a page's content: on a plain
+ * page it can paint the page's color over that content, over art the content has to end under it.
+ */
+export function useArtBehindContent(): boolean {
+  return useDrawnSkinSurfaces((state) => state.behindContent);
+}
+
+/** Whether art shows behind the sidebar now. The phone's sidebar sheet is solid all the same. */
+export function useArtBehindSidebar(): boolean {
+  return useDrawnSkinSurfaces((state) => state.behindSidebar);
 }
 
 function buildCanvasColors(t: Theme, input: SkinSurfacesInput | null): Record<CanvasToken, string> {
@@ -46,4 +65,8 @@ export function applySkinSurfaces(input: SkinSurfacesInput | null): void {
       return { ...t, colors: { ...t.colors, ...canvas } };
     });
   }
+  useDrawnSkinSurfaces.setState({
+    behindContent: input?.showBehindContent ?? false,
+    behindSidebar: input?.showBehindSidebar ?? false,
+  });
 }

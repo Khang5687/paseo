@@ -34,7 +34,7 @@ describe("a relative timestamp", () => {
 
     const view = render(
       <CommittedText>
-        <WorkspaceTimestamp enteredAt={recent} backdrop="surfaceSidebar" />
+        <WorkspaceTimestamp enteredAt={recent} backdrop="canvasSidebar" />
       </CommittedText>,
     );
     expect(view.getByTestId("sidebar-workspace-timestamp").textContent).toBe(recentLabel);
@@ -42,7 +42,7 @@ describe("a relative timestamp", () => {
     committed.length = 0;
     view.rerender(
       <CommittedText>
-        <WorkspaceTimestamp enteredAt={older} backdrop="surfaceSidebar" />
+        <WorkspaceTimestamp enteredAt={older} backdrop="canvasSidebar" />
       </CommittedText>,
     );
 

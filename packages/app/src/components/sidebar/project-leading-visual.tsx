@@ -27,6 +27,7 @@ import {
 import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { getStatusRingOffset } from "@/components/status-ring/geometry";
+import { useArtBehindSidebar } from "@/skins/apply-surfaces";
 import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 
 // Every surfaced status shares one badge shell, so the badge never changes size or position
@@ -213,6 +214,7 @@ function ProjectStatusBadge({
   commandsOnly: boolean;
 }) {
   const { t } = useTranslation();
+  const signBackdrop = useSignBackdrop(backdrop);
   const isRunning = content.kind === "dot" && content.bucket === "running";
   // Waiting does not move, so it sits in the shell like the other glyphs.
   if (isRunning && waiting) {
@@ -220,7 +222,7 @@ function ProjectStatusBadge({
       <View
         role="status"
         accessibilityLabel={getStatusBucketLabel(statusBucket, t)}
-        style={[styles.statusBadge, getStatusBadgeBackdropStyle(backdrop)]}
+        style={[styles.statusBadge, getStatusBadgeBackdropStyle(signBackdrop)]}
         testID="project-status-badge-waiting"
       >
         <ThemedHourglass size={WAITING_GLYPH_SIZE} uniProps={waitingColorMapping} />
@@ -279,11 +281,12 @@ function ProjectStatusBadgeMark({
 
 function ProjectDraftBadge({ backdrop }: { backdrop: SidebarSurfaceBackdrop }) {
   const { t } = useTranslation();
+  const signBackdrop = useSignBackdrop(backdrop);
   return (
     <View
       role="status"
       accessibilityLabel={t("sidebar.unsentDraft")}
-      style={[styles.statusBadge, getStatusBadgeBackdropStyle(backdrop)]}
+      style={[styles.statusBadge, getStatusBadgeBackdropStyle(signBackdrop)]}
       testID="project-draft-badge"
     >
       <ThemedPencilLine size={DRAFT_GLYPH_SIZE} uniProps={foregroundMutedColorMapping} />
@@ -291,8 +294,19 @@ function ProjectDraftBadge({ backdrop }: { backdrop: SidebarSurfaceBackdrop }) {
   );
 }
 
+/**
+ * A dot reads without its gap; a sign drawn in thin lines does not, straight on a project's icon.
+ * Where background art leaves nothing to fill the gap with, it gets a chip of its own.
+ */
+function useSignBackdrop(backdrop: SidebarSurfaceBackdrop): SidebarSurfaceBackdrop {
+  const hasArtBehind = useArtBehindSidebar();
+  return hasArtBehind && backdrop === "canvasSidebar" ? "surface2" : backdrop;
+}
+
 function getStatusBadgeBackdropStyle(backdrop: SidebarSurfaceBackdrop): ViewStyle {
   switch (backdrop) {
+    case "canvasSidebar":
+      return styles.statusBadgeOnCanvas;
     case "surfaceSidebar":
       return styles.statusBadgeOnSidebar;
     case "surfaceSidebarHover":
@@ -391,6 +405,7 @@ const styles = StyleSheet.create((theme) => {
       right: getStatusRingOffset(STATUS_BADGE_OFFSET, STATUS_BADGE_SIZE),
       bottom: getStatusRingOffset(STATUS_BADGE_OFFSET, STATUS_BADGE_SIZE),
     },
+    statusBadgeOnCanvas: { backgroundColor: theme.colors.canvasSidebar },
     statusBadgeOnSidebar: { backgroundColor: theme.colors.surfaceSidebar },
     statusBadgeOnSidebarHover: { backgroundColor: theme.colors.surfaceSidebarHover },
     statusBadgeOnSidebarSelected: { backgroundColor: theme.colors.surfaceSidebarSelected },
