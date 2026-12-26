@@ -67,7 +67,7 @@ export function lineText(card: SendCard, now: number): string {
     case "failed":
       return card.partsSent > 0 ? `Only part went out to ${to}` : `Message to ${to} did not go out`;
     case "missed":
-      return `Planned message to ${to} was not sent`;
+      return card.maybeOut ? `Did the message to ${to} go out?` : `Not sent to ${to}`;
     case "unknown":
       return `Did the message to ${to} go out?`;
     default:
@@ -81,6 +81,7 @@ export function problemText(card: SendCard): string | null {
   if (card.state === "unknown") {
     return `It may have gone out. Look in ${appName(card)} before you send it again.${reason}`;
   }
+  if (card.state === "missed" && card.maybeOut) return `It may have gone out. Look in ${appName(card)}.${reason}`;
   if (card.state !== "failed" && card.state !== "missed") return null;
   if (card.partsSent > 0) {
     return `${card.partsSent} of ${plural(card.parts, "message")} went out, then it stopped.${reason}`;

@@ -47,6 +47,8 @@ export const sendCard = z.object({
   error: z.string().nullable(),
   partsSent: z.number(),
   parts: z.number(),
+  /** An earlier try may have gone out, or on a `missed` card, the send itself. */
+  maybeOut: z.boolean(),
   allowedUntil: z.number().nullable(),
 });
 export type SendCard = z.infer<typeof sendCard>;

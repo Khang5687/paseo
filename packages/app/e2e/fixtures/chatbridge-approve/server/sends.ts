@@ -172,9 +172,10 @@ export class Sends {
 
   /**
    * A queued send that never got to its card: refused at its planned time, or too late. Tells the agent and puts
-   * up a card that only says so. The queue asks until it hears an answer, so once per entry.
+   * up a card that only says so. `maybeOut`: the queue lost track of it, so it may have gone out. The queue asks
+   * until it hears an answer, so once per entry.
    */
-  missed(req: SendRequest, reason: string): Promise<SendRecord> {
+  missed(req: SendRequest, reason: string, maybeOut: boolean): Promise<SendRecord> {
     return this.oneAtATime(async () => {
       this.sweep();
       const known = this.ofQueue(req);
@@ -182,6 +183,7 @@ export class Sends {
       const record = newRecord(randomUUID(), req, namesOf(req), this.options.now());
       record.state = "missed";
       record.error = reason;
+      record.maybeOut = maybeOut;
       this.addNotice(record);
       this.store.save(record);
       this.records.set(record.id, record);
@@ -533,6 +535,7 @@ function toCard(r: SendRecord): SendCard {
     error: r.error,
     partsSent: r.msgIds.length,
     parts: r.parts,
+    maybeOut: r.maybeOut,
     allowedUntil: r.allowedUntil,
   };
 }

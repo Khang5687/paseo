@@ -31,6 +31,7 @@ const missedBody = sendBody.omit({ kind: true }).extend({
   images: z.array(z.string()),
   files: z.array(z.string()),
   reason: z.string().min(1),
+  maybe_out: z.boolean(),
 });
 type AskBody = Omit<z.infer<typeof sendBody>, "v">;
 const toRequest = (b: AskBody): SendRequest => ({
@@ -110,6 +111,7 @@ function toWire(r: SendRecord) {
     files: r.attachments.map((a) => a.name),
     msg_ids: r.msgIds,
     parts: r.parts,
+    maybe_out: r.maybeOut,
     error: r.error,
   };
 }
@@ -146,7 +148,7 @@ export function startServer(sends: Sends, port: number): Promise<{ port: number;
     }
     if (route === "POST /missed") {
       const b = parse(missedBody, await readJson(req));
-      return reply(res, 200, toWire(await sends.missed(toRequest({ ...b, kind: "send" }), b.reason)));
+      return reply(res, 200, toWire(await sends.missed(toRequest({ ...b, kind: "send" }), b.reason, b.maybe_out)));
     }
     if (route === "POST /status") {
       const b = parse(lookupBody, await readJson(req));

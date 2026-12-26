@@ -335,11 +335,12 @@ test("missed: a queued send that got no card", async ({ page }) => {
         agent_id: agent.agentId,
         planned_at: Math.floor(Date.now() / 1000) - 60,
         text: "Hi Jordan, here is the December report.",
+        maybe_out: false,
         images: [],
         files: ["/gone/december-report.pdf"],
         ...over,
       });
-    await missed({ qid: "m1", reason: "the project's own check (.chatbridge-pre-send) said no: money report not checked: december-report.pdf" });
+    await missed({ qid: "m1", reason: "the project's own check said no: money report not checked: december-report.pdf" });
     await expect(card).toContainText("money report not checked");
     await expect(card.getByTestId("send-card-main")).toHaveText("Close");
     await expect(card.getByTestId("send-card-quiet")).toHaveCount(0);
@@ -347,9 +348,9 @@ test("missed: a queued send that got no card", async ({ page }) => {
     await shootEverywhere(page, "missed", "send-card-problem");
     await expect.poll(() => heard(agent), { timeout: 60_000 }).toContain("was NOT sent at its planned time");
     await card.getByTestId("send-card-fold").click();
-    await expect(page.getByTestId("send-card-line")).toContainText("Planned message to Jordan Lee was not sent");
+    await expect(page.getByTestId("send-card-line")).toContainText("Not sent to Jordan Lee");
     await shoot(page, "missed-folded-phone", "send-card-line");
-    await missed({ qid: "m2", agent_id: null, chat_name: "Mai", files: [], reason: "179 minutes late; the limit is 2 hours" });
+    await missed({ qid: "m2", agent_id: null, chat_name: "Mai", files: [], reason: "Paseo no longer knows how this send ended", maybe_out: true });
     await page.goto("/needs-you");
     await expect(card).toHaveCount(2, { timeout: 60_000 });
     await shootEverywhere(page, "missed-needs-you", "send-card");
