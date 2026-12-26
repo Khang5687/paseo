@@ -86,12 +86,18 @@ internal class CodeLinesView(
       }
     }
 
+    // A part never ends on an empty line: Android draws the empty last line of a text without its
+    // line height, so the block would be shorter than as one text.
     fun endOfPart(
       code: String,
       start: Int,
     ): Int {
       var end = start - 1
       repeat(LINES_PER_PART) {
+        end = code.indexOf('\n', end + 1)
+        if (end < 0) return code.length
+      }
+      while (end == start || code[end - 1] == '\n') {
         end = code.indexOf('\n', end + 1)
         if (end < 0) return code.length
       }

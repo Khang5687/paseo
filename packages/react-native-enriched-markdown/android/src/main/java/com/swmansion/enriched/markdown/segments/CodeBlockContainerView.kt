@@ -357,6 +357,7 @@ class CodeBlockContainerView(
     }
 
     // A streaming block is measured for each new piece of text; only its last part is new then.
+    // A block of more than 64 parts, over 2,500 lines, is measured whole each time.
     private val partHeights = LruCache<Pair<CodeBlockStyle, String>, Int>(64)
 
     private fun partHeight(
