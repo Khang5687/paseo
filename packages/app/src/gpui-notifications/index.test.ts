@@ -83,6 +83,7 @@ function routeTaps(source: NotificationOpenSource) {
     openRoute: (route) => opened.push(route),
     openTerminal: (target) => opened.push(target),
     whenReadyToNavigate: async () => {},
+    callHost: () => {},
   }).start();
   return { opened, acknowledged };
 }
