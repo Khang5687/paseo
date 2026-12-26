@@ -562,9 +562,16 @@ test("a link limited to one folder opens no session outside it", async () => {
   expect(await names(await channelOf(link, { clientId: "same" }))).toContain(outside.workspace!.id);
 }, 90_000);
 
-test.each(["scope", "evict", "credential"] as const)(
-  "a plugin call that still runs loses what its link loses: %s",
-  async (change) => {
+test.each([
+  ["scope", "open"],
+  ["evict", "open"],
+  ["credential", "open"],
+  ["scope", "closed"],
+  ["evict", "closed"],
+  ["credential", "closed"],
+] as const)(
+  "a plugin call that still runs loses what its link loses: %s, with its channel %s",
+  async (change, state) => {
     const { b, owner, tcp } = await hostB();
     const project = await owner.openProject(b.workDir);
     const alex = await invitePerson(owner, tcp, [...DAEMON_PERMISSIONS]);
@@ -585,6 +592,14 @@ test.each(["scope", "evict", "credential"] as const)(
     const after = await run("after", async () => {
       const { sessions } = await owner.listConnectedClients({ includeInternal: true });
       const { sessionId } = sessions.find((session) => session.servesHostLink)!;
+      if (state === "closed") {
+        const channels = async () =>
+          (await owner.listConnectedClients({ includeInternal: true })).sessions.filter(
+            (session) => session.viaSessionId,
+          ).length;
+        await channel.close();
+        await expect.poll(channels, { timeout: 10_000 }).toBe(0);
+      }
       if (change === "scope")
         await owner.setAccessSessionScope(sessionId, { pathPrefixes: [join(b.workDir, "none")] });
       if (change === "evict") await owner.evictAccessSessions({ sessionId });
