@@ -144,6 +144,12 @@ Paseo 默认以 1.2 倍速朗读回答。在 **设置 > 语音 > 朗读速度** 
 
 使用 ElevenLabs 时，速度同样从下一句开始生效；0.7x 到 1.2x 的限制见 [ElevenLabs 语音选项](#elevenlabs-voice-option)。
 
+## 听写跟随语音模式 {#dictation-follows-voice-mode}
+
+除非你为听写单独设置，消息框里的听写使用与语音模式聆听相同的语音转文字。在 **设置 > 语音 > 听写 > 语音转文字** 中，它对应第一个选项，也是默认值：**与语音模式相同**。它沿用语音模式聆听的全部设置：Provider、模型、语言；使用 ElevenLabs Scribe 或 Mistral Voxtral 时，还包括词表和背后的本地模型。修改聆听设置，听写也随之改变，语音模式关闭时同样如此。只有麦克风的录音方式保持独立。
+
+在配置中，这对应不设置 `features.dictation.stt`，或设为 `{ "provider": "voice" }`（`PASEO_DICTATION_STT_PROVIDER=voice`）。在那里填写任何其他 Provider，听写就会像以前一样使用自己的语音转文字。听写跟随语音模式时，仅用于听写的环境变量 `PASEO_DICTATION_LOCAL_STT_MODEL` 和 `PASEO_DICTATION_LANGUAGE` 让位于语音模式的对应变量。
+
 ## 本地语音 {#local-speech}
 
 本地语音默认使用 `parakeet-tdt-0.6b-v2-int8` 作为语音转文字模型，使用 `kokoro-en-v0_19`（`speakerId: 0`）作为文字转语音模型。
@@ -333,6 +339,24 @@ Paseo 会在文字送入语音引擎之前先清理它。围栏代码块会被�
 - **权限提示**：会朗读并提示“Answer it on screen”。语音永远不会批准或拒绝它们，因为听错的一声“yes”不应该执行命令。如果你在提示等待时开口，Paseo 会提醒你在屏幕上回答；你的话不会发给 Agent，提示也会保持打开。
 
 每个聊天同一时间只能在一台设备上使用语音模式。第二台设备尝试启动时会看到“此聊天的语音已在另一台设备上开启”。
+
+## 长时间说话 {#long-talks}
+
+你可以一口气说上几分钟。使用本地语音时，Paseo 会在你说话的同时分段转成文字，所以停下后约一秒文字就准备好了；语音面板会随时显示目前已识别的内容。如果你在一句话中途关闭语音，或者文字一直没有出来，录音会保留在主机上（见[语音记录](#the-voice-trace)）。
+
+如果你已经说了 10 秒，而 Paseo 还没有得到任何文字，手机会振动，Paseo 会说一次 “I'm not getting your words.”。继续之前请检查麦克风或耳机。可以在 **设置 > 语音 > 收不到文字时提醒** 中关闭，或将 `features.voiceMode.noTextWarning` 设为 `false`。主机运行支持该功能的版本后，才会出现这一行。
+
+麦克风被唤醒时，手机会在播放唤醒提示音的同时短促振动一下。
+
+## 语音记录 {#the-voice-trace}
+
+主机会记下每一轮语音和消息框中的每一次听写：听到了什么、麦克风音量多大、你停顿了多久、提示音有没有播放，以及你的话去了哪里。在主机上运行 `paseo voice trace <agentId>` 查看，每轮一行；或运行 `paseo voice events <agentId>` 查看每个步骤。记录保留 14 天，并且不会离开主机。
+
+默认还会保留每一轮的录音，方便你回放识别有误的那一轮。可以在 **设置 > 语音 > 保留每轮录音** 中关闭，或将 `features.voiceMode.traceAudio` 设为 `false`。录音总量上限为 5 GB，先删除最旧的。主机运行支持该功能的版本后，才会出现这一行。
+
+文字始终没有出来的一轮会显示为 `lost`，并附上原因。运行 `paseo voice recover <agentId>` 可以把最近的一轮重新转成文字；用 `--turn <id>` 选择其他轮次，用 `--send` 把文字发送给 Agent。
+
+在消息框中，失败的听写会把录音保留在你的设备上，直到你点按重试或 X，即使关闭应用也不会丢失。几秒钟的听写如果没有得到任何文字，现在会说明原因（“The mic sent only silence” 或 “Speech-to-text heard no words”），而不是让输入框保持空白。
 
 ## 转录提示词 {#transcription-prompt}
 

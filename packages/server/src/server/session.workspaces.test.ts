@@ -1542,7 +1542,7 @@ test("create_agent_request does not title an existing workspace from the agent p
       initialPrompt: "Fix login bug\nwith better validation",
       attachments: [],
     });
-    await vi.runAllTimersAsync();
+    await vi.runOnlyPendingTimersAsync();
 
     const [createdAgent] = agentManager.listAgents();
     expect(createdAgent?.workspaceId).toBe("ws-existing");
@@ -1674,7 +1674,7 @@ test("create_agent_request does not publish the pre-prompt snapshot after the pr
       initialPrompt: "Print the report",
       attachments: [],
     });
-    await vi.runAllTimersAsync();
+    await vi.runOnlyPendingTimersAsync();
 
     const [createdAgent] = agentManager.listAgents();
     expect(createdAgent?.lifecycle).toBe("running");
@@ -11633,7 +11633,7 @@ test("failed local create_agent_request does not schedule workspace title genera
       initialPrompt: "This create will fail before an agent exists",
       attachments: [],
     });
-    await vi.runAllTimersAsync();
+    await vi.runOnlyPendingTimersAsync();
 
     expect(findByType(emitted, "status")?.payload).toMatchObject({
       status: "agent_create_failed",
@@ -11694,7 +11694,7 @@ test("workspace auto-name keeps a manual title written before the scheduled titl
       title: "User rename",
       updatedAt: "2026-03-01T12:01:00.000Z",
     });
-    await vi.runAllTimersAsync();
+    await vi.runOnlyPendingTimersAsync();
 
     expect(stored.get(workspace.workspaceId)?.title).toBe("User rename");
     expect(emittedWorkspaceIds).toEqual([workspace.workspaceId]);
@@ -11744,7 +11744,7 @@ test("workspace auto-name replaces the unchanged prompt title", async () => {
       cwd: workspace.cwd,
       firstAgentContext: { prompt: "Fix login bug" },
     });
-    await vi.runAllTimersAsync();
+    await vi.runOnlyPendingTimersAsync();
 
     expect(stored.get(workspace.workspaceId)?.title).toBe("Generated login fix");
   } finally {
@@ -11828,7 +11828,7 @@ test("workspace auto-name uses the backing root for a nested worktree", async ()
       workspace,
       firstAgentContext: { prompt: "Fix checkout title" },
     });
-    await vi.runAllTimersAsync();
+    await vi.runOnlyPendingTimersAsync();
     await vi.waitFor(() => expect(emittedCwds).toEqual([workspaceCwd]));
 
     expect(generateCalls).toBe(1);

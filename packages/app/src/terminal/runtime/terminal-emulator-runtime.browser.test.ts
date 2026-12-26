@@ -538,11 +538,10 @@ describe("terminal emulator runtime in a real browser", () => {
     dispatchTerminalKey({ host: mounted.host, key: "v", ctrlKey: true });
 
     expect(mounted.filePastes).toHaveLength(1);
-    await expect(mounted.filePastes[0]).resolves.toEqual({
-      fileName: "clipboard.jpg",
-      mimeType: "image/jpeg",
-      bytes: new Uint8Array([1, 2, 3]),
-    });
+    const pasted = await mounted.filePastes[0];
+    expect(pasted).toMatchObject({ fileName: "clipboard.jpg", mimeType: "image/jpeg" });
+    expect(pasted!.source.size).toBe(3);
+    expect(await pasted!.source.read(0, 3)).toEqual(new Uint8Array([1, 2, 3]));
     expect(mounted.inputs).toEqual([]);
   });
 
@@ -561,11 +560,10 @@ describe("terminal emulator runtime in a real browser", () => {
 
     expect(event.defaultPrevented).toBe(true);
     expect(mounted.filePastes).toHaveLength(1);
-    await expect(mounted.filePastes[0]).resolves.toEqual({
-      fileName: "shot.png",
-      mimeType: "image/png",
-      bytes: new Uint8Array([1, 2, 3]),
-    });
+    const pasted = await mounted.filePastes[0];
+    expect(pasted).toMatchObject({ fileName: "shot.png", mimeType: "image/png" });
+    expect(pasted!.source.size).toBe(3);
+    expect(await pasted!.source.read(0, 3)).toEqual(new Uint8Array([1, 2, 3]));
     await nextFrame();
     expect(mounted.inputs).toEqual([]);
   });

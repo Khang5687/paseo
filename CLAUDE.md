@@ -167,7 +167,7 @@ Everything else is a short-lived work branch.
 
 ### Finishing a change
 
-1. Typecheck, lint, format, and run the specific test files you touched. Say what you ran in the PR body. For any change under `packages/app`, also fill in the platform table from [docs/qa.md](docs/qa.md#every-platform-it-affects). The owner's Mac has no iOS simulator or Android emulator, so the mobile check is the web app at phone width (390×844): `useIsCompactFormFactor()` is breakpoint-based, so that renders the compact layout phones get. Reach the change by tapping, not hovering or right-clicking, and attach the screenshot. The iOS and Android rows then read `Not run (no device); phone-width web checked`, plus anything native-only you could not check: `.native` files, the soft keyboard, safe areas.
+1. Typecheck, lint, format, and run the specific test files you touched. Say what you ran in the PR body. For any change under `packages/app`, also fill in the platform table from [docs/qa.md](docs/qa.md#every-platform-it-affects). The owner's Mac has no iOS simulator or Android emulator, so the mobile check is the web app at the owner's phone's size, 360×792 with text size 15, and once more at 18 ([docs/qa.md](docs/qa.md#every-platform-it-affects) says where to set it): `useIsCompactFormFactor()` is breakpoint-based, so that renders the compact layout phones get. Reach the change by tapping, not hovering or right-clicking, and attach the screenshot. The iOS and Android rows then read `Not run (no device); phone-width web checked`, plus anything native-only you could not check: `.native` files, the soft keyboard, safe areas.
 2. Write the PR body to a file, upstream-ready from the first draft: what was broken, why, what changed, how it was verified. The same branch is later opened against upstream with the body unchanged, so do not mention fork-only details in it.
 3. Commit, then run one command in the PR's worktree and end your turn:
    ```bash
@@ -232,7 +232,7 @@ Task: <one sentence: what is broken or missing, and what done looks like>.
 Branch: <type>/<area>-<what>, cut from the newest upstream commit fork main has, the default of `fork-worktree.mjs` (or "stacked on <branch>").
 Worktree: ../paseo-<slug>; if it does not exist yet, `node scripts/fork-worktree.mjs add <slug> <branch>` in the main checkout.
 Scope: only this. Note anything else you find in the PR body under "Seen but not fixed".
-Mobile: check the change in the web app at phone width (390×844), reached by tapping, and fill in the docs/qa.md platform table in the PR body.
+Mobile: check the change in the web app at 360×792 with text size 15, and once more at 18, reached by tapping, and fill in the docs/qa.md platform table in the PR body.
 Done: PR against Khang5687/paseo main, body upstream-ready, green check, marked ready for review. Do not merge.
 Finish: `node ~/git/paseo/scripts/fork-ready.mjs --notify "$PASEO_AGENT_ID" --title "..." --body-file <file>` (CLAUDE.md "Finishing a change"). It does the feature file, the handoff entry, the GitHub check and the ready mark.
 Read CLAUDE.md "Fork workflow" first.
