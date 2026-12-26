@@ -54,6 +54,7 @@ const notificationRouter = createNotificationOpenRouter({
           .some((host) => host.serverId === targetServerId),
       focusHost: (targetServerId) => useSidebarViewStore.getState().focusHost(targetServerId),
     }),
+  callHost: (serverId) => getHostRuntimeStore().callHost(serverId),
   openRoute: (route) => {
     if (!route.startsWith("/settings")) {
       clearSettingsSidebarVisit();

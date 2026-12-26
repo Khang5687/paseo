@@ -94,12 +94,20 @@ interface NotificationOpenRouterDeps {
     target: Extract<NotificationOpenTarget, { kind: "plugin" }>,
   ) => void | Promise<void>;
   whenReadyToNavigate: () => Promise<void>;
+  /** Connects to the host now if its link is gone. */
+  callHost: (serverId: string) => void;
 }
 
 /** Before the app can navigate: the chat it restores at a start can be the one of the notification. */
 function announceNews(tap: NotificationTap): void {
   const target = parseNotificationOpenTarget(tap.data);
   if (target?.kind === "agent") announcedNews.add(target.serverId, target.agentId);
+}
+
+/** At the tap: drawing the chat holds up the news that the app is in front. */
+function callHostOf(tap: NotificationTap, deps: NotificationOpenRouterDeps): void {
+  const target = parseNotificationOpenTarget(tap.data);
+  if (target) deps.callHost(target.serverId);
 }
 
 export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
@@ -109,6 +117,7 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
     if (handledIds.has(tap.id)) return;
     handledIds.add(tap.id);
     announceNews(tap);
+    callHostOf(tap, deps);
     await deps.whenReadyToNavigate();
     const target = parseNotificationOpenTarget(tap.data);
     if (target?.kind === "agent") {

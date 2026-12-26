@@ -2371,3 +2371,22 @@ test("a tail fetch does not run ahead of an attach that compares cursors", async
   expect((await world.nextFetch("agent-b")).request.direction).toBe("tail");
   world.sync.dispose();
 });
+
+test("after a reconnect the chat on screen asks in the same turn, before the app draws again", async () => {
+  const asked: string[][] = [];
+  const world = new TimelineWorld((agentIds) => {
+    asked.push(agentIds);
+    return { ready: new Promise(() => {}), release: async () => {} };
+  }, true);
+  world.cursors.set("chat", { epoch: "epoch-chat", endSeq: 4 });
+  world.withNews.add("chat");
+  world.sync.setConnected(true);
+  world.sync.replaceVisibleAgentIds("pane", ["chat"]);
+  await vi.waitFor(() => expect(asked).toEqual([["chat"]]));
+  world.sync.setConnected(false);
+
+  world.sync.setConnected(true);
+
+  expect(asked).toEqual([["chat"], ["chat"]]);
+  world.sync.dispose();
+});

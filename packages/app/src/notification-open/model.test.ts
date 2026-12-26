@@ -34,6 +34,8 @@ async function flush() {
 }
 
 describe("notification open", () => {
+  const calledHosts: string[] = [];
+
   it.each([
     [undefined, null],
     [null, null],
@@ -114,6 +116,9 @@ describe("notification open", () => {
         routes.push(route);
       },
       whenReadyToNavigate,
+      callHost: (serverId) => {
+        calledHosts.push(serverId);
+      },
     });
     return { source, agents, routes, terminals, router };
   }
@@ -147,12 +152,14 @@ describe("notification open", () => {
       ready = resolve;
     });
     const { source, agents, router } = setup(() => readiness);
+    calledHosts.length = 0;
     const stop = router.start();
     await flush();
     expect(agents).toEqual([]);
     expect(source.acknowledged).toEqual([]);
     // The chat restored at a start can be this one, and it asks the host before the tap opens it.
     expect(announcedNews.has("host", "agent")).toBe(true);
+    expect(calledHosts).toEqual(["host"]);
     ready();
     await flush();
     expect(agents).toEqual([{ serverId: "host", agentId: "agent" }]);
