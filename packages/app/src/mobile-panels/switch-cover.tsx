@@ -47,6 +47,7 @@ import { selectVisibleAgentIds } from "@/screens/workspace/visible-agent-ids";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import type { WorkspaceRef } from "@/workspace/ref";
 import { SettledPanelContext } from "./settled-panel";
+import { publishSwitchActivity, runAfterActiveSwitch } from "./switch-activity";
 import { subscribeMobilePanelSelection } from "./selection";
 import {
   createWorkspaceSwitch,
@@ -166,6 +167,8 @@ export function WorkspaceSwitchProvider({
   const [runtime] = useState(() => createRuntime(covering, spinnerOpacity, overrides));
   const { controller } = runtime;
   const settled = useContext(SettledPanelContext);
+
+  useLayoutEffect(() => publishSwitchActivity(controller), [controller]);
 
   useLayoutEffect(() => {
     const stopSelection = subscribeMobilePanelSelection(controller.select);
@@ -334,23 +337,8 @@ export function AfterWorkspaceSwitch({
  * runner returns drops work that has not run. Never subscribes the caller to switch state.
  */
 export function useRunAfterWorkspaceSwitch(): (work: () => void) => () => void {
-  const subscribe = useSubscribeToWorkspaceSwitchActivity();
-  const getIsActive = useGetIsWorkspaceSwitchActive();
-  return useCallback(
-    (work: () => void) => {
-      if (!getIsActive()) {
-        work();
-        return noopUnsubscribe;
-      }
-      const stop = subscribe(() => {
-        if (getIsActive()) return;
-        stop();
-        work();
-      });
-      return stop;
-    },
-    [subscribe, getIsActive],
-  );
+  const controller = useContext(SwitchContext)?.controller ?? null;
+  return useCallback((work: () => void) => runAfterActiveSwitch(work, controller), [controller]);
 }
 
 /** The same wait as a promise, for a read that is already asynchronous. */
