@@ -1339,13 +1339,20 @@ export class HostRuntimeController {
   /** The device joined another network, which carries nothing of the tries on their way. */
   networkChanged(): void {
     if (this.snapshot.connectionStatus !== "online") this.dropProbeCycle();
-    this.reconnectNow();
+    this.connectNow({ replaceTry: true });
   }
 
   /** He asks for the host: tries now instead of after the backoff. */
   reconnectNow(): void {
+    // A sign-in on its way is left to finish: on a slow link a new one would start from zero.
+    this.connectNow({ replaceTry: false });
+  }
+
+  private connectNow({ replaceTry }: { replaceTry: boolean }): void {
     if (!this.started || this.suspended) return;
-    this.ensureConnected({ verify: true });
+    if (replaceTry || this.activeClient?.getConnectionState().status !== "connecting") {
+      this.ensureConnected({ verify: true });
+    }
     if (this.snapshot.connectionStatus === "online") return;
     // Each connection waits up to 30 s between tries. One on its way now is left to finish, and
     // the next one follows at once.

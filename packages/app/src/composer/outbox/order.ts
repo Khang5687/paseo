@@ -6,8 +6,11 @@ interface Send {
 
 /** One send's place among the sends of its chat. */
 export interface SendPlace {
-  /** Resolves once every earlier message of the chat left the device or came off the list. */
-  myTurn: () => Promise<void>;
+  /**
+   * Resolves with true once every earlier message of the chat left the device or came off the
+   * list, or with false when it stops waiting for that.
+   */
+  myTurn: (stop: AbortSignal) => Promise<boolean>;
   setLeft: (hasLeft: boolean) => void;
   /** The send ended. */
   leave: () => void;
@@ -30,11 +33,16 @@ export function createSendOrder(): (chatKey: string, createdAt: number) => SendP
     const later = sends.findIndex((other) => other.createdAt > createdAt);
     sends.splice(later === -1 ? sends.length : later, 0, send);
     return {
-      myTurn: async () => {
+      myTurn: async (stop) => {
         while (sends.slice(0, sends.indexOf(send)).some((earlier) => !earlier.hasLeft)) {
+          if (stop.aborted) return false;
           // Executor form: no shipped app code relies on Promise.withResolvers under Hermes.
-          await new Promise<void>((resolve) => waiters.push(resolve));
+          await new Promise<void>((resolve) => {
+            waiters.push(resolve);
+            stop.addEventListener("abort", () => resolve());
+          });
         }
+        return true;
       },
       setLeft: (hasLeft) => {
         send.hasLeft = hasLeft;

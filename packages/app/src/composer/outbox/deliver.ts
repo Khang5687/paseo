@@ -26,7 +26,10 @@ export type OutboxClient = DeliveryCheckClient &
 export interface OutboxDeliveryPorts {
   /** Resolves with a client once the host is connected, or with null once he took it back. */
   waitForClient: () => Promise<OutboxClient | null>;
-  place: Pick<SendPlace, "myTurn" | "setLeft">;
+  place: Pick<SendPlace, "setLeft"> & {
+    /** Resolves with true at its turn in the chat, or with false when the host went away first. */
+    myTurn: () => Promise<boolean>;
+  };
   /** Runs right before the message goes, on every try. */
   beforeSend?: (entry: OutboxEntry) => Promise<void>;
   readBytes: (image: AttachmentMetadata) => Promise<Uint8Array>;
@@ -59,12 +62,14 @@ export async function deliverOutboxEntry(
     ports.save(next);
   };
   let lastError: unknown = null;
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+  let attempt = 0;
+  while (attempt < MAX_ATTEMPTS) {
     const client = await ports.waitForClient();
     if (!client) return "cancelled";
+    if (!(await ports.place.myTurn())) continue;
+    attempt += 1;
     const mayHaveArrived = entry.sendStarted;
     try {
-      await ports.place.myTurn();
       if (entry.sendStarted) {
         const delivery = await findMessageDelivery(client, {
           agentId: entry.agentId,

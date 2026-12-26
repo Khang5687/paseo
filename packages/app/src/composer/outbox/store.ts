@@ -1,11 +1,6 @@
-import AsyncStorage from "@react-native-async-storage/async-storage";
-import { z } from "zod";
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
-import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
-import { countOutboxPhotos, OutboxEntrySchema, type OutboxEntry } from "./model";
-
-const OUTBOX_STORE_VERSION = 1;
+import { countOutboxPhotos, type OutboxEntry } from "./model";
+import { dropEntry, readSavedList, saveEntry } from "./saved-list";
 
 interface OutboxState {
   entries: Record<string, OutboxEntry>;
@@ -22,65 +17,41 @@ interface OutboxState {
   remove: (id: string) => void;
 }
 
-const PersistedSchema = z.strictObject({
-  entries: z.record(z.string(), OutboxEntrySchema),
-});
-
-/** The device's to-send list: messages not yet taken by their host. */
-export const useOutboxStore = create<OutboxState>()(
-  persist(
-    (set) => ({
-      entries: {},
-      waiting: {},
-      setWaiting: (id, waiting) =>
-        set((state) =>
-          state.waiting[id] === waiting ? state : { waiting: { ...state.waiting, [id]: waiting } },
-        ),
-      unanswered: {},
-      setUnanswered: (id, isUnanswered) =>
-        set((state) => {
-          if (id in state.unanswered === isUnanswered) return state;
-          const { [id]: _was, ...unanswered } = state.unanswered;
-          return { unanswered: isUnanswered ? { ...unanswered, [id]: true } : unanswered };
-        }),
-      put: (entry) => set((state) => ({ entries: { ...state.entries, [entry.id]: entry } })),
-      remove: (id) =>
-        set((state) => {
-          if (!(id in state.entries)) return state;
-          const { [id]: _removed, ...entries } = state.entries;
-          const { [id]: _was, ...waiting } = state.waiting;
-          return { entries, waiting };
-        }),
+/** This window's part of the device's to-send list: messages not yet taken by their host. */
+export const useOutboxStore = create<OutboxState>()((set, get) => ({
+  entries: {},
+  waiting: {},
+  setWaiting: (id, waiting) =>
+    set((state) =>
+      state.waiting[id] === waiting ? state : { waiting: { ...state.waiting, [id]: waiting } },
+    ),
+  unanswered: {},
+  setUnanswered: (id, isUnanswered) =>
+    set((state) => {
+      if (id in state.unanswered === isUnanswered) return state;
+      const { [id]: _was, ...unanswered } = state.unanswered;
+      return { unanswered: isUnanswered ? { ...unanswered, [id]: true } : unanswered };
     }),
-    {
-      name: "paseo-send-outbox",
-      version: OUTBOX_STORE_VERSION,
-      storage: createValidatedPersistStorage(AsyncStorage, PersistedSchema),
-      partialize: ({ entries }) => ({ entries }),
-    },
-  ),
-);
-
-export function waitForOutboxHydration(): Promise<void> {
-  const { persist: persistApi } = useOutboxStore;
-  if (persistApi.hasHydrated()) return Promise.resolve();
-  return new Promise((resolve) => {
-    const unsubscribe = persistApi.onFinishHydration(() => {
-      unsubscribe();
-      resolve();
+  put: (entry) => {
+    set((state) => ({ entries: { ...state.entries, [entry.id]: entry } }));
+    void saveEntry(entry);
+  },
+  remove: (id) => {
+    if (!(id in get().entries)) return;
+    set((state) => {
+      const { [id]: _removed, ...entries } = state.entries;
+      const { [id]: _was, ...waiting } = state.waiting;
+      return { entries, waiting };
     });
-  });
-}
+    void dropEntry(id);
+  },
+}));
 
-/** Photos the to-send list still has to upload; attachment GC keeps them. */
-export function collectOutboxAttachmentIds(): Set<string> {
-  const ids = new Set<string>();
-  for (const entry of Object.values(useOutboxStore.getState().entries)) {
-    for (const attachment of entry.attachments) {
-      if (attachment.kind === "image") ids.add(attachment.metadata.id);
-    }
-  }
-  return ids;
+/** Photos the to-send list still has to upload, in every window; attachment GC keeps them. */
+export async function readOutboxAttachmentIds(): Promise<string[]> {
+  return Object.values(await readSavedList()).flatMap((entry) =>
+    entry.attachments.flatMap((it) => (it.kind === "image" ? [it.metadata.id] : [])),
+  );
 }
 
 /** One chat's newest entry that ended without being sent; its composer gets it back. */

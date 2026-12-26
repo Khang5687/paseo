@@ -7,7 +7,7 @@ Code: `packages/app/src/composer/outbox/` and the native module `packages/app/mo
 ## What the user sees
 
 - **Host is there**: as with any send. Photos count up above the composer ("Sending 2 of 4 photos…").
-- **No answer for 3 s**: the line under the message says "Sending…" until the host has it. A link can die without a word, and the regular sign of life takes up to 45 s to notice. So the app also asks for one right then (`awaitAnswer` in `outbox/index.ts`), and about 10 s later the message says when it goes out. While a photo uploads it does not ask: the question waits behind the photo, and a slow photo would end the connection.
+- **No answer for 3 s**: the line under the message says "Sending…" until the host has it. A link can die without a word, and the regular sign of life takes up to 45 s to notice. So the app also asks for one right then (`awaitAnswer` in `outbox/index.ts`), and about 10 s later the message says when it goes out. While a file uploads to that host it does not ask: the question waits behind the file, and a slow file would end the connection.
 - **Host is away**: the message is in the chat at once, the composer is free, and the line under the message says "Goes out when omen is back." with Cancel (`outbox/message-wait.tsx`). It waits as long as it takes. Cancel puts the words and photos back in the composer.
 - **It left once and the answer got lost**: the same line without Cancel, because the host may have it.
 - **Real failure** (the host refuses it, a file is over the upload limit): the composer gets the message back with the host's reason and Retry.
@@ -29,7 +29,7 @@ While the to-send list has work, it holds the sockets open (`holdSocketsOpen`); 
 
 ## The to-send list
 
-`composer/outbox/store.ts` is a persisted zustand store (AsyncStorage). One entry per message, written before the first upload and after each photo:
+`composer/outbox/store.ts` holds the list and `composer/outbox/saved-list.ts` saves it on the device (AsyncStorage). One entry per message, written before the first upload and after each photo:
 
 - `id` is the message id on the wire, the same on every try. The optimistic timeline row uses it too.
 - `uploads` holds the photos already on the host, in order. A retry starts at the next photo. The daemon never prunes uploads (`packages/server/src/server/upload-location.ts`), so saved upload ids stay valid after hours.
@@ -39,13 +39,17 @@ While the to-send list has work, it holds the sockets open (`holdSocketsOpen`); 
 
 A send with a staged provider switch, a voice upload override or a workspace attachment (a browser element, a review) cannot be stored and keeps the old path below. So do photos for a host without `uploadedImageAttachments`.
 
+## Several windows
+
+On web and desktop all windows and tabs share the saved list. Each entry belongs to one window, the one that holds its Web Lock, and only that window shows it, sends it and takes it back. Without that, a message cancelled in one window went out from the other. The browser frees the locks of a window that closes or reloads, and an open window then takes over what it left. A page over plain http has no Web Locks: there, a second tab sends the list too.
+
 ## Order
 
 The messages of a chat arrive in the order they were sent (`outbox/order.ts`). On a live connection the next one follows as soon as the one before is on the socket. Messages that waited go one after the other, each after the host's answer to the one before: the host works on several at once, and one with photos takes longer than the words behind it. An interrupting send behind a waiting message becomes a steer, so it does not cut off the turn that message started.
 
 ## When it tries again
 
-The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtime/host-runtime.ts`) skips it: on Send with the host away and on a tap on the Reconnecting pill. A device that joins a network or changes to another one (`bindHostRuntimeNetwork`) also drops the tries on their way (`networkChanged`), because the new network carries nothing of them. It does nothing for sockets the app itself closed in the background.
+The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtime/host-runtime.ts`) skips it: on Send with the host away and on a tap on the Reconnecting pill. A device that joins a network or changes to another one (`bindHostRuntimeNetwork`) also drops the tries on their way (`networkChanged`), because the new network carries nothing of them. A Send or a tap leaves a try on its way alone: on a slow link a sign-in takes seconds, and one started over with each message never ends. Neither does anything for sockets the app itself closed in the background.
 
 ## Sends that cannot be stored
 
@@ -63,9 +67,9 @@ After a wait `deliverPermissionAnswer` asks the host first whether the request i
 
 ## Retries and restarts
 
-`deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host with no limit; only Cancel ends the wait.
+`deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host with no limit; only Cancel ends the wait. A message that stands behind earlier ones when the host goes away waits for its host again, with its own line and Cancel.
 
-A message cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). A row lives in memory only, so the chat shows its waiting messages again once it is loaded (`showLeftMessages`). If a send nobody waits for fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. Its photos stay out of attachment GC while the entry exists (`collectOutboxAttachmentIds`).
+A message cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). A row lives in memory only, so the chat shows its waiting messages again once it is loaded (`showLeftMessages`). If a send nobody waits for fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. Its photos stay out of attachment GC while the entry exists (`readOutboxAttachmentIds`).
 
 ## Keeping the process alive
 

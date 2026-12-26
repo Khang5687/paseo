@@ -4405,11 +4405,18 @@ describe("HostRuntimeStore", () => {
       world.store.networkChanged();
       expect(tries()).toEqual([2, 1]);
 
+      // On a slow link a sign-in takes longer than the time to his next message.
+      world.clients[0]!.setConnectionState({ status: "connecting", attempt: 1 });
+      world.store.reconnectNow("srv_a");
+      expect(tries()).toEqual([2, 1]);
+      world.store.networkChanged();
+      expect(tries()).toEqual([3, 2]);
+
       world.changeAppState("background");
       vi.advanceTimersByTime(60_000);
       world.store.reconnectNow("srv_a");
       world.store.networkChanged();
-      expect(tries()).toEqual([2, 1]);
+      expect(tries()).toEqual([3, 2]);
     } finally {
       world.dispose();
     }

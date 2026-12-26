@@ -35,6 +35,7 @@ vi.mock("@/runtime/host-runtime", () => ({
   getHostRuntimeStore: () => ({
     getSnapshot: () => runtime.snapshot,
     getClient: () => (runtime.snapshot as { client: unknown } | null)?.client ?? null,
+    subscribe: () => () => {},
     subscribeAll: (listener: () => void) => {
       runtime.listeners.add(listener);
       return () => runtime.listeners.delete(listener);

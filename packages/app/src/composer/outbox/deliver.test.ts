@@ -111,7 +111,7 @@ function ports(host: FakeHost, saved: OutboxEntry[] = []): OutboxDeliveryPorts {
     readBytes: async () => new Uint8Array([1, 2, 3]),
     uploadLimitBytes: async () => 1024,
     save: (next) => saved.push(next),
-    place: { myTurn: async () => {}, setLeft: () => {} },
+    place: { myTurn: async () => true, setLeft: () => {} },
   };
 }
 
