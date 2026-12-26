@@ -7,6 +7,8 @@ import { WebSocketServer } from "ws";
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const OUT = "/tmp/out";
+/** o...: Open with. f...: every way to write a file, then downloads. d...: downloads. */
+const LAB = process.env.LAB ?? "";
 const { serverId, chats, dir, files, offer } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
 const shell = (command) => adb("shell", command);
@@ -125,6 +127,119 @@ const landed = () =>
   shell("find /sdcard/Download /sdcard/Documents -type f -exec stat -c '%s %n' {} + || true").trim();
 const inFront = () => shell("dumpsys activity activities | grep -m1 topResumedActivity");
 
+const texts = () => nodes().map((n) => n.text || n.desc).filter(Boolean);
+/** Launches a fresh app on one connection. */
+async function fresh(variant, link) {
+  shell(`pm uninstall ${APP} || true`);
+  adb("install", "-g", `/tmp/apk/${variant}.apk`);
+  shell("wm size 1080x2376");
+  shell("wm density 480");
+  shell("cmd uimode night yes");
+  shell("rm -rf /sdcard/Download/Paseo; mkdir -p /sdcard/Download/Paseo /sdcard/Documents");
+  adb("reverse", "tcp:6813", "tcp:6813");
+  await launch();
+  if (link === "direct") await ask("addHost", { serverId, endpoint: "localhost:6812" });
+  else console.log("relay", JSON.stringify(await ask("addRelay", { url: offer })));
+  await sleep(6000);
+}
+const LETTER = "letter to Ken #1.docx";
+/** Taps a file's link in the chat, as the owner does. */
+async function openFromChat(name) {
+  await ask("go", { serverId, workspaceId: chats.Files });
+  await sleep(3000);
+  await tapText(new RegExp(name.replace(/[.#]/g, "\\$&")), { side: "left" });
+  await sleep(3500);
+}
+async function listOfApps(name) {
+  await sleep(2500);
+  picture(name);
+  console.log(name, "in front:", inFront().trim(), "\n  shows", JSON.stringify(texts()).slice(0, 700));
+}
+/** Every place that offers Open with, on the phone the owner has, with a picture behind the app. */
+async function opens(variant, link) {
+  const at = (step) => `${variant}-${link}-open-${step}`;
+  const back = async () => {
+    for (let left = 5; left > 0 && !inFront().includes(APP); left -= 1) {
+      shell("input keyevent 4");
+      await sleep(1500);
+    }
+  };
+  const step = async (name, run) => {
+    try {
+      await run();
+    } catch (error) {
+      failed = true;
+      console.log(at(name), "FAILED", error.message);
+      picture(at(`${name}-failed`));
+      await launch();
+      await ask("skin", { skin: "bright" });
+    }
+    await back();
+  };
+  await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+  await ask("skin", { skin: "bright" });
+  await step("letter", async () => {
+    await openFromChat(LETTER);
+    picture(at("1-page"));
+    console.log(at("1-page"), JSON.stringify(texts()));
+    await tapText(/^Open with$/);
+    await listOfApps(at("2-list"));
+    await tapText(/LibreOffice/);
+    await sleep(1000);
+    await tapText(/^just once$/i, { left: 3 }).catch(() => {});
+    await sleep(12_000);
+    picture(at("3-libreoffice"));
+    console.log(at("3"), "in front:", inFront().trim(), JSON.stringify(texts()).slice(0, 400));
+  });
+  await step("share", async () => {
+    await openFromChat(LETTER);
+    await tapText(/^Share$/);
+    await listOfApps(at("4-share"));
+  });
+  await step("unknown", async () => {
+    await openFromChat("model.xyz");
+    await tapText(/^Open with$/);
+    await listOfApps(at("5-unknown-type"));
+  });
+  await step("sent", async () => {
+    await ask("go", { serverId, workspaceId: chats.Files });
+    await sleep(2000);
+    await ask("sentFile", { serverId, path: `${dir}/${LETTER}` });
+    await sleep(2500);
+    picture(at("6-sent-note"));
+    await tapText(/^Open with$/, { left: 2 });
+    await listOfApps(at("7-sent-list"));
+  });
+  await step("saved", async () => {
+    await ask("route", { path: "/saved" });
+    await sleep(3000);
+    picture(at("8-saved"));
+    await tapText(/letter to Ken/);
+    await sleep(2500);
+    picture(at("9-saved-file"));
+    await tapText(/^Open with$/);
+    await listOfApps(at("10-saved-list"));
+  });
+  await step("downloaded", async () => {
+    await openFromChat(LETTER);
+    await tapText(/^Download$/);
+    for (let left = 30; left > 0 && !inFront().includes("documentsui"); left -= 1) await sleep(1000);
+    await pickFolder(...PLACES.storage, at("download"));
+    await sleep(500);
+    picture(at("11-download-note"));
+    console.log("on disk", landed());
+    await tapText(/^Open with$/, { left: 2 });
+    await listOfApps(at("12-download-list"));
+    await tapText(/OpenDocument|Document Reader/i);
+    await sleep(1000);
+    await tapText(/^just once$/i, { left: 3 }).catch(() => {});
+    await sleep(10_000);
+    picture(at("13-other-reader"));
+    console.log(at("13"), "in front:", inFront().trim(), JSON.stringify(texts()).slice(0, 600));
+  });
+  await ask("skin", { skin: "off" });
+}
+
 let failed = false;
 const PLACES = {
   storage: [/^(sdk_gphone.*|Android SDK.*|Internal storage|Pixel.*)$/i, ["Download", "Paseo"]],
@@ -133,19 +248,12 @@ const PLACES = {
 for (const variant of variants) {
   for (const link of ["direct", "relay"]) {
     try {
-      shell(`pm uninstall ${APP} || true`);
-      adb("install", "-g", `/tmp/apk/${variant}.apk`);
-      shell("wm size 1080x2376");
-      shell("wm density 480");
-      shell("cmd uimode night yes");
-      shell("rm -rf /sdcard/Download/Paseo; mkdir -p /sdcard/Download/Paseo /sdcard/Documents");
-      adb("reverse", "tcp:6813", "tcp:6813");
-      await launch();
-      if (link === "direct") await ask("addHost", { serverId, endpoint: "localhost:6812" });
-      else console.log("relay", JSON.stringify(await ask("addRelay", { url: offer })));
-      await sleep(6000);
-
-      if (link === "direct") {
+      await fresh(variant, link);
+      if (LAB.startsWith("o")) {
+        await opens(variant, link);
+        continue;
+      }
+      if (link === "direct" && LAB.startsWith("f")) {
         for (const [place, [root, folder]] of Object.entries(PLACES)) {
           try {
             await ask("pick");

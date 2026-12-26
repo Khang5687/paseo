@@ -28,6 +28,12 @@ env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
 node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" || exit 1
+# Two real apps that open Word files, for Android's list of apps.
+for app in org.documentfoundation.libreoffice_133:4c1162398ce8d96ff9dad91165945892f7f57428f3a59a08085d9dd39c125469 \
+  at.tomtasche.reader_43000:d84c26417d4af6a8a5c6a0aefe21d380eccd20be59f897b888726485bf2d9e77; do
+  curl -sfL --retry 3 -o /tmp/reader.apk "https://f-droid.org/repo/${app%%:*}.apk"
+  echo "${app##*:}  /tmp/reader.apk" | sha256sum -c - && adb install /tmp/reader.apk
+done
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 timeout 4800 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"

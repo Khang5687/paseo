@@ -1,7 +1,7 @@
 // Lab only. Chats that show each row whose text stands beside its buttons. Writes /tmp/world.json.
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 
 const { DaemonClient } = await import(process.argv[2]);
 async function connect(left = 60) {
@@ -27,12 +27,32 @@ mkdirSync(dir, { recursive: true });
 writeFileSync(`${dir}/README.md`, "# Files\n");
 const FILES = { "one-kb.docx": 1024, "report.docx": 606_489, "big.zip": 60 * 1024 * 1024 };
 for (const [name, size] of Object.entries(FILES)) writeFileSync(`${dir}/${name}`, randomBytes(size));
+// A Word file a real app can open, and one no app claims.
+const parts = mkdtempSync("/tmp/docx-");
+mkdirSync(`${parts}/_rels`);
+mkdirSync(`${parts}/word`);
+const XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>';
+writeFileSync(
+  `${parts}/[Content_Types].xml`,
+  `${XML}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+);
+writeFileSync(
+  `${parts}/_rels/.rels`,
+  `${XML}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
+);
+writeFileSync(
+  `${parts}/word/document.xml`,
+  `${XML}<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Every word of this letter came from the host.</w:t></w:r></w:p></w:body></w:document>`,
+);
+execFileSync("zip", ["-q", "-X", "-r", `${dir}/letter to Ken #1.docx`, "."], { cwd: parts });
+writeFileSync(`${dir}/model.xyz`, randomBytes(5000));
+const OPENS = ["letter to Ken #1.docx", "model.xyz"];
 const git = (...rest) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
 git("init", "-q", "-b", "main");
 git("add", "README.md");
 git("commit", "-qm", "init");
-const reply = ["The files are ready.", ...Object.keys(FILES).map((name) => `[${name}](${dir}/${name})`)];
+const reply = ["The files are ready.", ...[...OPENS, ...Object.keys(FILES)].map((name) => `[${name}](<${dir}/${name}>)`)];
 const made = await client.createWorkspace({
   source: { kind: "directory", path: dir },
   title: "Files",
