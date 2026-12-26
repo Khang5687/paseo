@@ -1046,7 +1046,7 @@ function sameAgentIds(left: string[], right: string[]): boolean {
 export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): ViewedTimelineMembership {
   const whenRevealed = ports.whenRevealed ?? runNow;
   /** Answers with nothing new, waiting for the chat being opened to be on screen. */
-  const heldAnswers: { checked: string[]; take(): void }[] = [];
+  let heldAnswers: { checked: string[]; take(): void }[] = [];
   let stopWaitingForReveal = () => {};
   const sources = new Map<string, string[]>();
   const catchUps = new Map<string, CatchUpState>();
@@ -1561,24 +1561,29 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     timelines: Record<string, TimelineFreshness> | undefined,
   ) =>
     timelines !== undefined &&
-    requested.every(
-      (agentId) =>
-        !pendingCatchUps.has(agentId) &&
-        (agentId in timelines
-          ? timelines[agentId] === "current"
-          : catchUps.get(agentId)?.status === "complete"),
-    );
+    // The chat he leaves is often gone from the membership before the answer is here.
+    requested
+      .filter(isDesired)
+      .every(
+        (agentId) =>
+          !pendingCatchUps.has(agentId) &&
+          (agentId in timelines
+            ? timelines[agentId] === "current"
+            : catchUps.get(agentId)?.status === "complete"),
+      );
 
   const takeHeldAnswers = () => {
     stopWaitingForReveal();
     stopWaitingForReveal = () => {};
-    for (const answer of heldAnswers.splice(0)) answer.take();
+    const answers = heldAnswers;
+    heldAnswers = [];
+    for (const answer of answers) answer.take();
   };
 
   const dropHeldAnswers = () => {
     stopWaitingForReveal();
     stopWaitingForReveal = () => {};
-    heldAnswers.length = 0;
+    heldAnswers = [];
   };
 
   const reconcileMembership = async (): Promise<void> => {
@@ -1640,9 +1645,14 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       return;
     }
     if (disposed || !connected) return;
+    // This answer speaks for the chats of an older one, so taking both in would do the work twice.
+    heldAnswers = heldAnswers.filter(
+      (older) => !older.checked.every((agentId) => checked.includes(agentId)),
+    );
     heldAnswers.push({ checked, take });
-    if (!waits) takeHeldAnswers();
-    else if (heldAnswers.length === 1) stopWaitingForReveal = whenRevealed(takeHeldAnswers);
+    stopWaitingForReveal();
+    if (waits) stopWaitingForReveal = whenRevealed(takeHeldAnswers);
+    else takeHeldAnswers();
   };
 
   const retryVisibleAgentTimeline = (agentId: string) => {

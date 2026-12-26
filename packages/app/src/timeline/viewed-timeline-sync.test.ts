@@ -1868,6 +1868,33 @@ test("an answer that waits for the opened chat still ends the subscription it re
   world.sync.dispose();
 });
 
+test("an answer waits also when the chat he came from left before it came", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("a", { epoch: "epoch", endSeq: 1 });
+  world.cursors.set("b", { epoch: "epoch", endSeq: 1 });
+  world.show("a", ["a"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ a: "current" });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a")).toBe("ready"));
+
+  world.opening = new Set();
+  world.show("b", ["b"]);
+  const both = await world.nextMembership();
+  world.show("a", []);
+  world.sync.replaceOpenTabAgentIds(["b"]);
+  const only = await world.nextMembership();
+  both.succeed({ b: "current" });
+  only.succeed({ b: "current" });
+  await vi.waitFor(() => expect(world.releasedMemberships).toHaveLength(2));
+  expect(world.appliedCurrent).toEqual(["a"]);
+
+  world.revealed();
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("b")).toBe("ready"));
+  expect(world.appliedCurrent).toEqual(["a", "b"]);
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
 test("an answer does not wait when another chat of the request still needs its page", async () => {
   const world = new TimelineWorld(undefined, true);
   world.cursors.set("saved", { epoch: "epoch", endSeq: 1 });
