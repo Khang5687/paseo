@@ -5462,13 +5462,13 @@ describe("session stash mutation handling", () => {
       getSnapshot: vi.fn().mockResolvedValue({}),
     };
     const session = createSessionForTest({ workspaceGitService, messages });
-    gitCommandMocks.runGitCommand.mockResolvedValue({
-      stdout: "",
+    gitCommandMocks.runGitCommand.mockImplementation(async (args: string[]) => ({
+      stdout: args.includes("--show-toplevel") ? "/tmp/repo\n" : "",
       stderr: "",
       exitCode: 0,
       signal: null,
       truncated: false,
-    });
+    }));
 
     await session.handleMessage({
       type: "stash_pop_request",
