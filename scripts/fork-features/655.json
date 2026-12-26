@@ -1,0 +1,8 @@
+{
+  "pr": 655,
+  "title": "fix(app): a chat opened from a notification asks the host first",
+  "tests": [
+    "packages/app/src/notification-open/model.test.ts",
+    "packages/app/src/timeline/viewed-timeline-sync.test.ts"
+  ]
+}
