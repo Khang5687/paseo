@@ -186,7 +186,7 @@ async function repeat(variant, link) {
 /** How long after the tap the bar, the note and the file are there. */
 async function waits(variant, link) {
   await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
-  for (const name of ["one-kb.docx", LETTER, LETTER, "report.docx", "one-kb.docx"]) {
+  for (const name of ["one-kb.docx", LETTER, "report.docx"]) {
     await clean();
     await openFromChat(name);
     const before = landed();
@@ -200,6 +200,14 @@ async function waits(variant, link) {
       if (seen["download-note"] && seen.file) break;
       await sleep(100);
     }
+    const noteAt = Date.now();
+    let gone = 0;
+    while (seen["download-note"] && !gone && Date.now() - noteAt < 20_000) {
+      const left = await ask("boxes", { pattern: "^download-note$" });
+      if (left.length === 0) gone = Date.now() - at;
+      await sleep(200);
+    }
+    seen["note gone"] = gone;
     console.log(variant, link, name, "ms after the tap", JSON.stringify(seen));
   }
   console.log(landed());
