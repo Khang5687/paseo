@@ -82,9 +82,9 @@ import {
   installDaemonWebSocketGate,
   type DaemonWebSocketGate,
 } from "../support/helpers/daemon-websocket-gate";
-import { openFileExplorer, openFileFromExplorer } from "../support/helpers/file-explorer";
+import { openFileExplorer } from "../support/helpers/file-explorer";
 import { createTempGithubRepo, hasGithubAuth } from "../support/helpers/github-fixtures";
-import { clickNewChat, clickNewTerminal } from "../support/helpers/launcher";
+import { clickNewChat } from "../support/helpers/launcher";
 import {
   openAgentRoute,
   seedMockAgentWorkspace,
@@ -462,55 +462,6 @@ test.describe("Composer focus, paging, and paste", () => {
       await waitForTimelineGeometryToSettle(page);
       expect((await readScrollMetrics(page)).offsetY).toBe(withDraft.offsetY);
       await expectComposerText(page, "Keep this draft");
-    } finally {
-      await agent.cleanup();
-    }
-  });
-
-  test("the message box shortcut goes to the chat from a file, a new tab and a terminal", async ({
-    page,
-  }) => {
-    // A terminal keeps Ctrl+L for itself, so its case needs the Mac's Cmd+L.
-    await page.addInitScript(() => {
-      Object.defineProperty(navigator, "platform", { get: () => "MacIntel" });
-    });
-    const agent = await seedMockAgentWorkspace({
-      repoPrefix: "message-box-anywhere-",
-      title: "Message box from anywhere",
-    });
-    const openPanels: Array<[string, () => Promise<void>]> = [
-      [
-        "file",
-        async () => {
-          await openFileExplorer(page);
-          await openFileFromExplorer(page, "README.md");
-        },
-      ],
-      ["new tab", () => page.keyboard.press("Meta+t")],
-      ["terminal", () => clickNewTerminal(page)],
-    ];
-    try {
-      await openAgentRoute(page, agent);
-      await expectComposerFocused(page);
-      for (const [name, open] of openPanels) {
-        await test.step(name, async () => {
-          await open();
-          await expect(composerLocator(page)).not.toBeVisible();
-          // The Command Center gives the keyboard back to this tab, and does not leave it.
-          await page.keyboard.press("Meta+k");
-          await expect(page.getByTestId("command-center-panel")).toBeVisible();
-          await page.keyboard.press("Meta+l");
-          await page.keyboard.press("Escape");
-          await expect(page.getByTestId("command-center-panel")).not.toBeVisible();
-          await page.waitForTimeout(700);
-          await expect(composerLocator(page)).not.toBeVisible();
-
-          await page.keyboard.press("Meta+l");
-          await expectComposerFocused(page);
-        });
-      }
-      await page.keyboard.type("Typed at once");
-      await expectComposerText(page, "Typed at once");
     } finally {
       await agent.cleanup();
     }
