@@ -164,6 +164,25 @@ async function listOfApps(name) {
   picture(name);
   console.log(name, "in front:", inFront().trim(), "\n  shows", JSON.stringify(texts()).slice(0, 700));
 }
+/** Why Android says the app went away: a crash, a kill, or this script's own force-stop. */
+const exits = () =>
+  shell(`dumpsys activity exit-info ${APP} | grep -E 'timestamp=|reason=|description=' | head -24`);
+/** Opens one file again and again, to see whether the app ever goes away by itself. */
+async function repeat(variant, link) {
+  await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+  for (let round = 1; round <= 12; round += 1) {
+    await clean();
+    await openFromChat("model.xyz");
+    const there = inFront().includes(APP);
+    console.log(variant, link, "round", round, there ? "in front" : "GONE", inFront().trim());
+    if (there) continue;
+    failed = true;
+    picture(`${variant}-${link}-gone-${round}`);
+    console.log(exits());
+    console.log(shell("logcat -b crash -d -t 80"));
+    console.log(shell("logcat -d -t 1500 | grep -iE 'sh.paseo.debug|ActivityTaskManager|WindowManager' | tail -60"));
+  }
+}
 /** Every place that offers Open with, on the phone the owner has, with a picture behind the app. */
 async function opens(variant, link) {
   const at = (step) => `${variant}-${link}-open-${step}`;
@@ -181,6 +200,8 @@ async function opens(variant, link) {
       failed = true;
       console.log(at(name), "FAILED", error.message);
       picture(at(`${name}-failed`));
+      console.log(exits());
+      console.log(shell("logcat -b crash -d -t 80"));
       await clean();
     }
     await back();
@@ -428,6 +449,10 @@ for (const variant of variants) {
   for (const link of ["direct", "relay"]) {
     try {
       await fresh(variant, link);
+      if (LAB.startsWith("x")) {
+        await repeat(variant, link);
+        continue;
+      }
       if (LAB.startsWith("p")) {
         await pdfs(variant, link);
         continue;

@@ -38,5 +38,6 @@ names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 timeout 4800 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
-adb logcat -d -t 2000 > "$out/logcat.txt"
+adb logcat -d -t 20000 > "$out/logcat.txt"
+adb logcat -b crash -d > "$out/crash.txt"
 exit "$status"
