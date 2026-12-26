@@ -223,7 +223,7 @@ it("rule: Enter right after a picked command sends the message, also while the l
   await assertProperty(
     asyncProperty(
       constantFrom("", "please ", 'Read @"docs/release notes.md" then '),
-      constantFrom("it", "it now", "the last change"),
+      constantFrom("", "it", "it now", "the last change"),
       async (before, more) => {
         host.client.listCommands = async () => commandList(["review"]);
         const composer = openComposer(false);
@@ -239,6 +239,42 @@ it("rule: Enter right after a picked command sends the message, also while the l
 
         expect(await composer.press("Enter", `${before}/rev`)).toBe(true);
         expect(composer.text()).toBe(`${before}/review `);
+        await composer.close();
+      },
+    ),
+  );
+});
+
+it("rule: Enter right after /goal never sends a goal that is not whole", async () => {
+  const choice = (name: string) => ({ name, description: "" });
+  const goal = {
+    name: "goal",
+    description: "",
+    argumentHint: "<pause|resume>",
+    kind: "command",
+    subcommands: [choice("pause"), choice("resume")],
+  };
+  host.client.listCommands = async () => ({ error: null, commands: [goal] });
+  await assertProperty(
+    asyncProperty(
+      constantFrom(
+        { text: "/goal ", isWhole: false },
+        { text: "/goal p", isWhole: false },
+        { text: "/goal pause", isWhole: true },
+        { text: "/goal win the race", isWhole: true },
+      ),
+      async ({ text, isWhole }) => {
+        const composer = openComposer(false);
+        await composer.type("/go");
+        await pass(300);
+        expect(composer.menu().isVisible).toBe(true);
+
+        // The same answer while the list still shows /goal and once it shows its choices.
+        expect(await composer.press("Enter", text)).toBe(!isWhole);
+        expect(composer.text()).toBe("/go");
+        await composer.type(text);
+        await pass(300);
+        expect(await composer.press("Enter", text)).toBe(!isWhole);
         await composer.close();
       },
     ),

@@ -1109,14 +1109,28 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       // The key is the message's then: Enter sends it.
       const { text, selection } = event.input;
       const at = { text, cursorIndex: selection.start };
-      const argument = findActiveSlashArgument(at);
+      const choices = buildArgumentAutocomplete({
+        argument: findActiveSlashArgument(at),
+        commands: commandsQuery.commands,
+        pluginCommands: pluginClientSlashCommands,
+        isDraftContext,
+        supportsAgentFork,
+      });
+      const takesArgument =
+        choices.options.length > 0 &&
+        (mode === "argument" || choices.enterSelects || event.key !== "Enter");
       const isWordOpen =
-        findActiveFileMention(at) !== null ||
-        findActiveSlashCommand(at) !== null ||
-        (argument !== null && (mode === "argument" || argument.query === ""));
+        findActiveFileMention(at) !== null || findActiveSlashCommand(at) !== null || takesArgument;
       return isWordOpen && onMenuKeyPress(event);
     },
-    [mode, onMenuKeyPress],
+    [
+      commandsQuery.commands,
+      isDraftContext,
+      mode,
+      onMenuKeyPress,
+      pluginClientSlashCommands,
+      supportsAgentFork,
+    ],
   );
 
   // The command list counts as open from the `/` on, also while its commands still load.
