@@ -77,6 +77,8 @@ export interface Download {
   message?: string;
   /** Where a finished download went, when Paseo put it in a known folder. */
   savedTo?: string;
+  /** Android: the folder the owner picked is gone, so the file went to the default one. */
+  folderGone?: boolean;
   /** Desktop: the saved file, so the bar can show it in the file manager. */
   revealPath?: string;
   /** Android: the file in the folder it was saved to, so the bar can open it with another app. */
@@ -301,6 +303,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
               savedTo: outcome.where,
               ...(outcome.revealPath ? { revealPath: outcome.revealPath } : {}),
               ...(outcome.openWith ? { openWith: outcome.openWith } : {}),
+              ...(outcome.folderGone ? { folderGone: true } : {}),
             }
           : {}),
       });

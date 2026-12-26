@@ -1,0 +1,23 @@
+// Android only; index.android.ts has the real module.
+
+/**
+ * What Android can do with a file that expo-file-system and expo-intent-launcher cannot. Kotlin
+ * in android/src/main/java/sh/paseo/files; docs/downloads.md says when each is used.
+ */
+export interface PaseoFilesModule {
+  /**
+   * Copies a file of this app to `Downloads/<folder>/<name>` and answers its `content://` address.
+   * Android numbers a taken name. Rejects, and leaves nothing, unless all `size` bytes land.
+   */
+  saveToDownloads(
+    fileUri: string,
+    size: number,
+    folder: string,
+    name: string,
+    mimeType: string,
+  ): Promise<string>;
+  /** Lists the apps that open the file; false when there is none for the type. */
+  chooseApp(contentUri: string, mimeType: string): Promise<boolean>;
+}
+
+export const paseoFiles: PaseoFilesModule | null = null;
