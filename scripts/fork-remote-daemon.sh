@@ -178,7 +178,7 @@ stopped_pid=0
 # Waits until the unit serves again after a start; $1 is the main pid before the switch. Gives up at
 # once when the daemon ended: systemd starts it again every few seconds, and it ends the same way.
 wait_until_serving() {
-  local before="$1" after version state started="" expected=""
+  local before="$1" after version state started="" expected="" lost=0
   if [[ -f $dropin ]]; then
     expected="$(node -p 'require(process.argv[1]).version' "$root/current/packages/cli/package.json" 2>/dev/null || true)"
   fi
@@ -186,6 +186,12 @@ wait_until_serving() {
     sleep 1
     after="$(daemon_pid)"
     state="$(systemctl --user show -p ActiveState -p SubState --value paseo.service)"
+    if [[ $state == *inactive* && -z $started && $lost == 0 ]]; then
+      # The old daemon was still on its way down, so the start did nothing. Once more.
+      lost=1
+      systemctl --user start paseo.service || true
+      continue
+    fi
     if [[ $state == *failed* || $state == *inactive* || $state == *auto-restart* ]] ||
       [[ -n $started && $after != "0" && $after != "$started" ]]; then
       say "the daemon ended right after its start; see: journalctl --user -u paseo.service -n 50"
@@ -194,7 +200,7 @@ wait_until_serving() {
     [[ $after != "0" && $after != "$before" ]] || continue
     started="$after"
     version="$("$(running_cli)" daemon status --json 2>/dev/null |
-      node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const j=JSON.parse(s);if(j.localDaemon==="running")console.log(j.daemonVersion)}catch{}})')"
+      node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{try{const j=JSON.parse(s);if(j.localDaemon==="running"&&(j.daemonVersion||/^auth_/.test(j.connectedDaemon)))console.log(j.daemonVersion??"unknown")}catch{}})')"
     if [[ -n $version ]]; then
       if [[ -f $dropin ]]; then
         say "daemon running: version $version, pid $after, from $(readlink "$root/current")"
@@ -229,61 +235,130 @@ wait_until_stopped() {
   return 1
 }
 
-# Between the stop and the start of a switch back from build $1 to $2: a build from before v0.22.4
-# cannot open a paseo.db with chats in it, so they go back to the JSON files it reads
-# (docs/fork-integrator.md, "Going back past the move into paseo.db").
+# With the daemon stopped, on a switch back from build $1 to the one with the CLI $2: one from before
+# v0.22.4 cannot open a paseo.db with chats in it, so they go back to the JSON files it reads
+# (docs/fork-integrator.md, "Going back past the move into paseo.db"). Returns 1 when they could not.
 storage_back() {
-  local from="$1" to="$2"
-  [[ -f $from/scripts/fork-storage-back.mjs && ! -f $to/scripts/fork-storage-back.mjs ]] || return 0
+  local script="$1/scripts/fork-storage-back.mjs" version
+  [[ -f $script && -f $HOME/.paseo/paseo.db ]] || return 0
+  [[ ! -f ${2%/packages/cli/bin/paseo}/scripts/fork-storage-back.mjs ]] || return 0
+  version="$("$2" --version 2>/dev/null || true)"
+  [[ $(printf '%s\n' "$version" 0.22.4 | sort -V | head -n 1) != 0.22.4 ]] || return 0
+  node "$script" "$HOME/.paseo"
+}
+
+# Whether a daemon runs, answering or not; one that systemd keeps starting does not.
+daemon_runs() { [[ "$(systemctl --user show -p ActiveState --value paseo.service)" == active ]]; }
+
+# Whether the CLI $1 belongs to a build that opens a paseo.db with chats in it.
+reads_moved_chats() {
+  local version
+  version="$("$1" --version 2>/dev/null || true)"
+  [[ $(printf '%s\n' "$version" 0.22.4 | sort -V | head -n 1) == 0.22.4 ]]
+}
+
+# Stops the daemon with main pid $1 (0: it is down already) through the CLI $2, keeping its terminals.
+stop_daemon() {
+  [[ $1 != "0" ]] || return 0
   stopping=1
-  systemctl --user stop paseo.service || true
-  node "$from/scripts/fork-storage-back.mjs" "$HOME/.paseo" ||
-    say "could not make ~/.paseo fit $(basename "$to"); see docs/fork-integrator.md"
-}
-
-# Stops the running daemon keeping its terminals, then starts the unit with what the drop-in
-# (or its absence) now points at. On the way back, $2 is the build it leaves and $3 the older one.
-restart_daemon() {
-  local before stop_cli
-  before="$(daemon_pid)"
-  stop_cli="${1:-$(running_cli)}"
-  if [[ $before != "0" ]]; then
-    stopping=1
-    stopped_pid="$before"
-    say "stopping daemon pid $before (terminals stay)"
-    if ! "$stop_cli" daemon stop --keep-terminals --json >/dev/null 2>&1; then
-      say "stop with --keep-terminals failed; restarting the unit (this closes terminals)"
-      systemctl --user restart paseo.service
-    elif ! wait_until_stopped "$before"; then
-      say "paseo.service still up 30s after the stop; restarting the unit (this closes terminals)"
-      systemctl --user restart paseo.service
-    fi
+  stopped_pid="$1"
+  say "stopping daemon pid $1 (terminals stay)"
+  if ! "$2" daemon stop --keep-terminals --json >/dev/null 2>&1; then
+    say "stop with --keep-terminals failed; stopping the unit (this closes terminals)"
+  elif wait_until_stopped "$1"; then
+    return 0
+  else
+    say "paseo.service still up 30s after the stop; stopping the unit (this closes terminals)"
   fi
-  if [[ $# -ge 3 ]]; then storage_back "$2" "$3"; fi
-  say "starting paseo.service"
-  systemctl --user start paseo.service
-  stopping=0
-  wait_until_serving "$before"
+  # When this fails as well, a start is lost while the unit still goes down.
+  systemctl --user stop paseo.service || wait_until_stopped "$1" || true
 }
 
-# Exit guard of every switch: releases the lock, and starts the unit when the switch dies between
-# stopping the daemon and starting it again (a signal, a failing command under set -e). It waits for
-# the stop to land first, for the same reason restart_daemon does; a start on a unit that already
-# runs does nothing.
+# Starts the unit with what the drop-in (or its absence) points at; $1 is the main pid before.
+start_daemon() {
+  say "starting paseo.service"
+  systemctl --user start paseo.service || true
+  # Until the daemon serves, the exit guard still has to start it: this start may have been lost.
+  wait_until_serving "$1" || return 1
+  stopping=0
+}
+
+restart_daemon() {
+  local before
+  before="$(daemon_pid)"
+  stop_daemon "$before" "$1"
+  start_daemon "$before"
+}
+
+# Switches back from build $1 to the older one with the CLI $2: stops the daemon through the CLI $3,
+# hands the chats back, and only then runs the rest of the arguments, which make it the one the unit
+# starts. Systemd and the exit guard can start the unit at any moment, and the older build must never
+# start on chats that were not handed back. When they cannot be, build $1 stays.
+go_back() {
+  local from="$1" to="$2" stop_cli="$3" before went_back=1
+  shift 3
+  before="$(daemon_pid)"
+  stop_daemon "$before" "$stop_cli"
+  stopping=1
+  # Also ends systemd's own restarts of a build that crashes.
+  systemctl --user stop paseo.service || systemctl --user stop paseo.service || true
+  if storage_back "$from" "$to"; then
+    "$@"
+  else
+    say "could not make ~/.paseo fit $to, so $(basename "$from") stays, also when it does not run; by hand: docs/fork-integrator.md, \"Going back past the move into paseo.db\""
+    went_back=0
+  fi
+  start_daemon "$before" && [[ $went_back == 1 ]]
+}
+
+# After a switch back: when the older daemon ended, build $1, which ran until then and reads every
+# chat, comes back, with $2 as the previous one. Always returns 1: the switch did not do what it was
+# asked.
+go_forward_again() {
+  ! daemon_runs || return 1
+  say "the older daemon does not stay up; going back to $(basename "$1")"
+  point_at_previous "$1" "$2"
+  write_dropin
+  restart_daemon "$(cli_of "$1")" || true
+  return 1
+}
+
+point_at() {
+  link "$1" "$root/current"
+  link "$1" "$root/next"
+}
+
+point_at_previous() {
+  point_at "$1"
+  link "$2" "$root/previous"
+}
+
+drop_the_fork() {
+  rm -f "$dropin"
+  systemctl --user daemon-reload
+}
+
+# Exit guard of every switch: releases the lock, and starts the unit when the switch ends before the
+# daemon serves (a signal, a failing command under set -e, a start that was lost). It waits for the
+# stop to land first, longer than the 90 s systemd gives a stop; a start on a unit that already runs
+# does nothing.
 on_exit() {
   if [[ $stopping == 1 ]]; then
-    wait_until_stopped "$stopped_pid" || true
-    say "switch ended with the daemon stopped; starting paseo.service"
+    for _ in 1 2 3 4; do
+      if wait_until_stopped "$stopped_pid"; then break; fi
+    done
+    say "switch ended before the daemon served; starting paseo.service if it is down"
     systemctl --user start paseo.service ||
       say "could not start paseo.service; see: journalctl --user -u paseo.service -n 50"
   fi
   rm -rf "$lock_dir"
 }
 
-# Points the symlink $2 at $1, or ends the switch with a line in the log. Every switch moves its
-# links before it stops the daemon, so a failure there leaves the old daemon running.
+# Points the symlink $2 at $1, or ends the switch with a line in the log. A switch forward moves its
+# links before it stops the daemon, so a failure there leaves the old daemon running; one back
+# writes the link to the running build again first, to fail at the same moment.
 link() {
-  ln -sfn "$1" "$2" || { say "switch failed: could not point $2 at $1; stopping here, the daemon was not restarted"; exit 1; }
+  ln -sfn "$1" "$2" || { say "switch failed: could not point $2 at $1; stopping here"; exit 1; }
 }
 
 switch() {
@@ -311,15 +386,21 @@ switch() {
       stop_cli="$(running_cli)"
       next="$(readlink "$root/next")"
       current="$(readlink "$root/current" 2>/dev/null || true)"
+      if [[ -f $HOME/.paseo/paseo.db ]] && reads_moved_chats "$stop_cli" && ! reads_moved_chats "$(cli_of "$next")"; then
+        say "$(basename "$next") cannot read the chats of the daemon that runs now; build a newer one first"
+        return 1
+      fi
       link "$next" "$root/current"
       if [[ -n $current && $current != "$next" ]]; then link "$current" "$root/previous"; fi
       write_dropin
       restart_daemon "$stop_cli" && return 0
       [[ -n $current && $current != "$next" ]] || return 1
       say "$(basename "$next") did not come up; rolling back to $(basename "$current")"
-      link "$current" "$root/current"
-      link "$current" "$root/next"
-      restart_daemon "$(cli_of "$next")" "$next" "$current" || true
+      # A build that runs and is only silent may just be slow: better than an older one that ends.
+      local only_silent=0
+      if daemon_runs; then only_silent=1; fi
+      go_back "$next" "$(cli_of "$current")" "$(cli_of "$next")" point_at "$current" || true
+      if [[ $only_silent == 1 ]]; then go_forward_again "$next" "$current"; fi
       return 1
       ;;
     rollback)
@@ -328,18 +409,23 @@ switch() {
       stop_cli="$(running_cli)"
       previous="$(readlink "$root/previous")"
       current="$(readlink "$root/current")"
-      link "$previous" "$root/current"
-      link "$current" "$root/previous"
-      link "$previous" "$root/next"
+      link "$current" "$root/current"
       write_dropin
-      restart_daemon "$stop_cli" "$current" "$previous"
+      go_back "$current" "$(cli_of "$previous")" "$stop_cli" point_at_previous "$previous" "$current" && return 0
+      go_forward_again "$current" "$previous"
       ;;
     npm)
       local stop_cli
       stop_cli="$(running_cli)"
-      rm -f "$dropin"
-      systemctl --user daemon-reload
-      restart_daemon "$stop_cli"
+      if [[ -f $dropin ]]; then
+        local current previous
+        current="$(readlink "$root/current")"
+        previous="$(readlink "$root/previous" 2>/dev/null || echo "$current")"
+        go_back "$current" "$(command -v paseo || true)" "$stop_cli" drop_the_fork && return 0
+        go_forward_again "$current" "$previous"
+      else
+        restart_daemon "$stop_cli"
+      fi
       ;;
   esac
 }

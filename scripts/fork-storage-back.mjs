@@ -53,13 +53,19 @@ if (isRunning(path.join(home, "paseo.pid"))) fail("the daemon still runs; stop i
 
 const db = new DatabaseSync(file);
 db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+if (!db.prepare("SELECT 1 FROM sqlite_master WHERE name = 'schema_versions'").get()) {
+  console.log("Nothing to do: this home was not moved into paseo.db.");
+  process.exit(0);
+}
 const versions = Object.fromEntries(
   db
     .prepare("SELECT module, version FROM schema_versions")
     .all()
     .map((row) => [row.module, row.version]),
 );
-if (versions.agents === undefined && versions.workspaces === undefined && versions.access === 1) {
+// Builds from before v0.22.0 have no access store.
+const access = versions.access ?? 1;
+if (versions.agents === undefined && versions.workspaces === undefined && access === 1) {
   console.log("Nothing to do: this home was not moved into paseo.db.");
   process.exit(0);
 }
