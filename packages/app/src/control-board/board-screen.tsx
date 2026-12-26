@@ -39,7 +39,7 @@ import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { isQuestionAnswered } from "@/questions/answer-message";
 import { KeyboardRoom } from "@/keyboard/shift";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import { useHostRuntimeClient, useHosts } from "@/runtime/host-runtime";
+import { useHosts } from "@/runtime/host-runtime";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { useLastWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useSessionStore } from "@/stores/session-store";
@@ -1300,7 +1300,6 @@ function RoundBody({
   onOpenChat: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
-  const client = useHostRuntimeClient(chat.serverId);
   const failure = useBoardPlace((state) => findSendFailure(state.sendFailures, chat));
   const hasCards = questions.length > 0 || chat.permissions.length > 0;
   return (
@@ -1312,7 +1311,7 @@ function RoundBody({
         <CardWithBoxes key={permission.key} style={styles.permission}>
           <Engraved>{t("board.permission")}</Engraved>
           {/* In the app's own theme, as in the chat: a dark one is lost where the card redraws alone. */}
-          <PermissionRequestCard permission={permission} client={client} isUncapped />
+          <PermissionRequestCard permission={permission} serverId={chat.serverId} isUncapped />
         </CardWithBoxes>
       ))}
       {chat.waitingCommands.length > 0 && bigTodos.length === 0 ? (

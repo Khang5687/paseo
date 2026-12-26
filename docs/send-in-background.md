@@ -33,6 +33,12 @@ Only sends with at least one photo, to a host with `uploadedImageAttachments`, w
 
 A steer the agent process took counts as sent even when the turn ended while it answered. A steer it did not take starts its own turn when the chat is idle by then.
 
+## Answers to a permission, a plan or a question box
+
+The to-send list does not carry these. `answerPermission` (`agent-stream/permission-answers.ts`) keeps the answer in memory, outside the card, so it goes out after the user left the chat, and every card of that request (chat, board, Needs you) shows the same line. It waits as long as the app is open, with Cancel until it left the device once. It is not saved: an OK that goes out days later, after a restart of the app, is worse than being asked again.
+
+After a wait `deliverPermissionAnswer` asks the host first whether the request is still open. When it ended in the meantime (another device answered, the daemon restarted), nothing is sent and a toast says so, since the card is gone by then.
+
 ## Retries and real failures
 
 `deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host to come back for up to 5 minutes with the app on screen; background time does not count (`waitForConnectedClient` in `composer/submission/host-delivery-check.ts`). A host refusing an upload, a file over the upload limit, or 5 minutes offline is a real failure: the composer gets its message back with one Retry.

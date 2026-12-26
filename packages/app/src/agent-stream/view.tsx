@@ -1,6 +1,7 @@
 import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import type { ChatFindProps } from "@/agent-stream/chat-find/types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
+import { PermissionAnswerNotice } from "@/agent-stream/permission-answer-notice";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   forwardRef,
@@ -58,7 +59,6 @@ import { resolveContentMaxWidth, useSettings } from "@/hooks/use-settings";
 import type { ToastApi } from "@/components/toast-host";
 import { isPromptInActiveSegment } from "@/components/rewind/use-rewind-capabilities";
 import { returnToTimelineTail } from "./timeline-tail-navigation";
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { ToolCallDetailsContent } from "@/components/tool-call-details";
 import { QuestionFormCard } from "@/components/question-form-card";
 import {
@@ -107,7 +107,11 @@ import { useNewMessageCount } from "./new-messages";
 import { ChatOutline } from "@/agent-stream/chat-outline/outline";
 import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
 import { CHAT_COLUMN_RAIL_DATASET, useChatOutlineRail } from "@/chat-rail";
-import { getHostRuntimeStore, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  useHostRuntimeClient,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import {
   CompletedTurnFooterRow,
@@ -182,7 +186,7 @@ function renderLiveAuxiliaryNode(input: {
 
 function renderPendingPermissionsNode(input: {
   pendingPermissions: PendingPermission[];
-  client: DaemonClient | null;
+  serverId: string;
 }): ReactNode {
   if (input.pendingPermissions.length === 0) {
     return null;
@@ -190,7 +194,11 @@ function renderPendingPermissionsNode(input: {
   return (
     <View style={stylesheet.permissionsContainer}>
       {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard key={permission.key} permission={permission} client={input.client} />
+        <PermissionRequestCard
+          key={permission.key}
+          permission={permission}
+          serverId={input.serverId}
+        />
       ))}
     </View>
   );
@@ -1344,9 +1352,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () =>
         renderPendingPermissionsNode({
           pendingPermissions: hidesPermissionCards ? [] : pendingPermissionItems,
-          client,
+          serverId: resolvedServerId,
         }),
-      [client, hidesPermissionCards, pendingPermissionItems],
+      [hidesPermissionCards, pendingPermissionItems, resolvedServerId],
     );
     const turnFooterNode = useMemo(() => {
       if (hasCompactionLineLast) return <View style={stylesheet.compactionFooter} />;
@@ -1937,6 +1945,11 @@ const mutedColorMapping = (theme: Theme) => ({
   color: theme.colors.foregroundMuted,
 });
 
+const passedOverStyle = () => [
+  permissionStyles.optionButton,
+  permissionStyles.optionButtonPassedOver,
+];
+
 const pressableStyle = ({
   pressed,
   hovered = false,
@@ -1948,8 +1961,11 @@ const pressableStyle = ({
 
 interface PermissionActionButtonProps {
   action: AgentPermissionAction;
-  isRespondingAction: boolean;
-  isResponding: boolean;
+  /** His answer is on its way to the host. */
+  isSending: boolean;
+  /** Another answer waits for the host. */
+  isPassedOver: boolean;
+  isLocked: boolean;
   isPrimary: boolean;
   /** Null draws the label alone, from the left like every row of a list. */
   Icon: typeof ThemedCheckIcon | null;
@@ -1959,8 +1975,9 @@ interface PermissionActionButtonProps {
 
 function PermissionActionButton({
   action,
-  isRespondingAction,
-  isResponding,
+  isSending,
+  isPassedOver,
+  isLocked,
   isPrimary,
   Icon,
   testID,
@@ -1975,11 +1992,11 @@ function PermissionActionButton({
     <Pressable
       accessibilityRole="button"
       testID={testID}
-      style={pressableStyle}
+      style={isPassedOver ? passedOverStyle : pressableStyle}
       onPress={handlePress}
-      disabled={isResponding}
+      disabled={isLocked}
     >
-      {isRespondingAction ? (
+      {isSending ? (
         <ThemedLoadingSpinner size="small" uniProps={colorMapping} />
       ) : (
         <View style={[permissionStyles.optionContent, Icon ? null : permissionStyles.optionInList]}>
@@ -1998,11 +2015,11 @@ function PermissionActionButton({
 /** A pending permission or question box, as the chat shows it. Needs you draws the same card. */
 export function PermissionRequestCard({
   permission,
-  client,
+  serverId,
   isUncapped,
 }: {
   permission: PendingPermission;
-  client: DaemonClient | null;
+  serverId: string;
   /** A box of questions is as high as its words: the screen around it scrolls the whole card. */
   isUncapped?: boolean;
 }) {
@@ -2010,9 +2027,10 @@ export function PermissionRequestCard({
   const isMobile = useIsCompactFormFactor();
 
   const { request } = permission;
-  const answer = usePermissionAnswer(permission, client);
-  const { isPlanRequest, title, description, detail, actions, planMarkdown } = answer;
-  const { isResponding, respondingActionId, respond, takeAction } = answer;
+  const client = useHostRuntimeClient(serverId);
+  const given = usePermissionAnswer(serverId, permission);
+  const { isPlanRequest, title, description, detail, actions, planMarkdown } = given;
+  const { answer, isLocked, respond, takeAction } = given;
 
   // Several ways to say yes are a list to pick from: one per row, with no mark that reads as picked.
   const isChoiceList = actions.filter((action) => action.behavior === "allow").length > 1;
@@ -2034,17 +2052,23 @@ export function PermissionRequestCard({
     [permission.agentId, permission.request.id],
   );
 
+  const { cancel } = given;
+  const notice = useMemo(
+    () => <PermissionAnswerNotice serverId={serverId} answer={answer} onCancel={cancel} />,
+    [answer, cancel, serverId],
+  );
+
   if (request.kind === "question") {
-    const responseError = answer.failed ? t("message.question.responseFailed") : null;
     return (
       <MarkdownOccurrenceContext.Provider value={occurrenceContext}>
         <QuestionFormCard
           permission={permission}
           onRespond={respond}
-          isResponding={isResponding}
-          responseError={responseError}
+          isLocked={isLocked}
+          isSending={answer?.status === "sending"}
+          notice={notice}
           client={client}
-          onDraftChange={answer.saveDraft}
+          onDraftChange={given.saveDraft}
           isUncapped={isUncapped}
         />
       </MarkdownOccurrenceContext.Provider>
@@ -2061,7 +2085,7 @@ export function PermissionRequestCard({
         {actions.map((action) => {
           const isAllow = action.behavior === "allow";
           const isPrimary = action.variant === "primary" || (isChoiceList && isAllow);
-          const isRespondingAction = respondingActionId === action.id;
+          const isPicked = answer?.actionId === action.id;
           const allowIcon = isChoiceList ? null : ThemedCheckIcon;
           const Icon = isAllow ? allowIcon : ThemedXIcon;
 
@@ -2069,8 +2093,9 @@ export function PermissionRequestCard({
             <PermissionActionButton
               key={action.id}
               action={action}
-              isRespondingAction={isRespondingAction}
-              isResponding={isResponding}
+              isSending={isPicked && answer.status === "sending"}
+              isPassedOver={!isPicked && answer?.status === "waiting"}
+              isLocked={isLocked}
               isPrimary={isPrimary}
               Icon={Icon}
               testID={permissionActionTestId(action)}
@@ -2079,6 +2104,7 @@ export function PermissionRequestCard({
           );
         })}
       </View>
+      {notice}
     </>
   );
 
@@ -2301,6 +2327,9 @@ const permissionStyles = StyleSheet.create((theme) => ({
   },
   optionButtonPressed: {
     opacity: 0.9,
+  },
+  optionButtonPassedOver: {
+    opacity: 0.5,
   },
   optionContent: {
     flexShrink: 1,

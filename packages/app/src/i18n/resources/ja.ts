@@ -132,6 +132,7 @@ export const ja: TranslationResources = {
       noOptionsMatchSearch: "検索に一致するオプションがありません。",
     },
     states: {
+      goesOutWhenBack: "{{host}} が復帰したら送信します。",
       loading: "読み込み中...",
       starting: "起動中...",
       copied: "コピーしました",
@@ -492,6 +493,7 @@ export const ja: TranslationResources = {
       implement: "実装",
       question: "どのように続けますか？",
       proposedPlan: "提案されたプラン",
+      closedBeforeSent: "回答は送信されませんでした。{{host}} が復帰する前に質問が閉じられました。",
     },
     failure: {
       stopped: "エージェントが停止しました: {{reason}}",

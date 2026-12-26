@@ -87,8 +87,9 @@ function mountCard(
         <QuestionFormCard
           permission={permission}
           onRespond={onRespond}
-          isResponding={false}
-          responseError={null}
+          isLocked={false}
+          isSending={false}
+          notice={null}
           onDraftChange={onDraftChange}
         />,
       ),
