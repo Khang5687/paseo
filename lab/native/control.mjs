@@ -9,12 +9,15 @@ import { WebSocketServer } from "ws";
 const isFar = process.env.LABEL.includes("far");
 let roundTrip = 0;
 const carried = { up: 0, down: 0 };
+/** When each page of messages went to the phone. */
+const pages = [];
 if (isFar)
   createServer((phone) => {
     const host = connect(6812, "127.0.0.1");
     const carry = (from, to, way) => {
       from.on("data", (chunk) => {
         carried[way] += chunk.length;
+        if (way === "down" && chunk.includes("fetch_agent_timeline_response")) pages.push(performance.now());
         setTimeout(() => to.destroyed || to.write(chunk), roundTrip / 2);
       });
       from.on("close", () => setTimeout(() => to.destroy(), roundTrip / 2));
@@ -541,6 +544,7 @@ async function session(variant, count) {
   await launch();
   await sleep(4000);
   await ask("addHost", { serverId, endpoint: "localhost:6812" });
+  const pairedAt = performance.now();
   await sleep(6000);
   const home = chats[3];
   await ask("go", { serverId, workspaceId: home.workspaceId });
@@ -1155,6 +1159,11 @@ async function session(variant, count) {
   }
   const opened = [];
   await attempt(variant, "open-short", async () => {
+    // "far": the app has been open for a minute, as when he reads one chat before he taps the next.
+    if (isFar) {
+      await sleep(60_000);
+      record(variant, "pages", { at: pages.filter((at) => at > pairedAt).map((at) => Math.round(at - pairedAt)) });
+    }
     await drawer();
     const rows = isTablet
       ? chats.map((chat) => chat.workspaceId)
