@@ -40,11 +40,11 @@ function showDownload(): void {
 }
 
 // A header as a screen holds it: kept but hidden (a workspace the owner left), or on screen.
-function Header({ name, active }: { name: string; active: boolean }) {
+function Header({ name, active, inSheet }: { name: string; active: boolean; inSheet?: boolean }) {
   return (
     <RetainedPanelActivity active={active}>
       <div data-testid={name}>
-        <DownloadStrip />
+        <DownloadStrip inSheet={inSheet} />
       </div>
     </RetainedPanelActivity>
   );
@@ -79,6 +79,29 @@ describe("the phone's download strip", () => {
 
     // Back from the pushed screen: the chat's header holds it again.
     render(false);
+    expect(stripOwners()).toEqual(["header-chat"]);
+  });
+
+  it("stays in an open sheet when the header under it mounts again", () => {
+    showDownload();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const render = (headerKey: string, sheet: boolean) =>
+      act(() =>
+        root?.render(
+          <>
+            <Header key={headerKey} name="header-chat" active />
+            {sheet ? <Header key="sheet" name="header-sheet" active inSheet /> : null}
+          </>,
+        ),
+      );
+
+    render("first", true);
+    render("again", true);
+    expect(stripOwners()).toEqual(["header-sheet"]);
+
+    render("again", false);
     expect(stripOwners()).toEqual(["header-chat"]);
   });
 });
