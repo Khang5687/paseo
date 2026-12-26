@@ -21,6 +21,7 @@ import {
 } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { selectMacDockBadgeCount } from "@/utils/desktop-badge-state";
+import { deriveFaviconStatus } from "@/utils/favicon-status";
 import { deriveEffectiveWorkspaceStatus } from ".";
 
 const HOST = "host-1";
@@ -316,6 +317,7 @@ function showsAsk(host: Host): boolean {
   expect(selectMacDockBadgeCount({ sessions })).toBe(
     ["needs_input", "failed", "attention"].includes(status) ? 1 : undefined,
   );
+  if (asks) expect(deriveFaviconStatus({ sessions })).toBe("attention");
   return asks;
 }
 
