@@ -2,6 +2,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { setTimeout as delay } from "node:timers/promises";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestLogger } from "../../test-utils/test-logger.js";
@@ -598,9 +599,9 @@ it("checkpoints the WAL off the daemon thread with a 10,000-page writer backstop
   const fileSize = () => statSync(databasePath).size;
   const before = fileSize();
   const writeBatch = (sql: WriteSql) => {
-    for (let row = 0; row < 50; row++) insert(sql, "x".repeat(1000));
+    for (let row = 0; row < 50; row++) insert(sql, "x".repeat(4000));
   };
-  for (let batch = 0; batch < 20; batch++) database.write(writeBatch);
+  for (let batch = 0; batch < 100; batch++) database.write(writeBatch);
   // Writes go to the WAL. Only a checkpoint copies them into the database file.
   await vi.waitFor(() => expect(fileSize()).toBeGreaterThan(before + 500_000), {
     timeout: 10_000,
@@ -660,6 +661,46 @@ describe("the WAL checkpointer", () => {
     expect(checkpointer.stop()).toBe(true);
   });
 
+  it.each([
+    { due: "the WAL is long", checkpointAfterMs: Number.MAX_VALUE, checkpointAfterPages: 100 },
+    { due: "commits have waited", checkpointAfterMs: 2_000, checkpointAfterPages: 1_000_000 },
+  ])("leaves the WAL to grow until $due, again after each checkpoint", async (limits) => {
+    const writer = new DatabaseSync(databasePath);
+    writer.exec("PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;");
+    writer.exec("CREATE TABLE notes_items (id INTEGER PRIMARY KEY, text TEXT NOT NULL)");
+    const insertRow = writer.prepare("INSERT INTO notes_items (text) VALUES (?)");
+    const fileSize = () => statSync(databasePath).size;
+    const checkpointer = new WalCheckpointer({
+      path: databasePath,
+      logger: createTestLogger(),
+      onExit: () => {},
+      intervalMs: 5,
+      ...limits,
+    });
+    try {
+      for (let round = 0; round < 2; round++) {
+        const before = fileSize();
+        for (let row = 0; row < 10; row++) insertRow.run("x".repeat(4000));
+        await delay(150);
+        expect(fileSize()).toBe(before);
+        if (limits.checkpointAfterPages === 100) {
+          writer.exec("BEGIN");
+          for (let row = 0; row < 100; row++) insertRow.run("x".repeat(4000));
+          writer.exec("COMMIT");
+        }
+        await vi.waitFor(() => expect(fileSize()).toBeGreaterThan(before), {
+          timeout: 10_000,
+          interval: 5,
+        });
+        // The pages are in the file; the checkpoint still has to sync it and say it is done.
+        await delay(300);
+      }
+    } finally {
+      checkpointer.stop();
+      writer.close();
+    }
+  });
+
   it("keeps retrying with capped exponential backoff across transient locks, logs degraded and recovered diagnostics, and recovers without exiting", async () => {
     const events: Array<{
       level: number;
@@ -690,6 +731,7 @@ describe("the WAL checkpointer", () => {
         exited = true;
       },
       intervalMs: 15,
+      checkpointAfterMs: 0,
       maxBackoffMs: 60,
       degradedThreshold: 3,
       busyTimeoutMs: 0,
@@ -767,6 +809,7 @@ describe("the WAL checkpointer", () => {
         exited = true;
       },
       intervalMs: 20,
+      checkpointAfterMs: 0,
     });
 
     try {
