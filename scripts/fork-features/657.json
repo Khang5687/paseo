@@ -1,5 +1,5 @@
 {
   "pr": 657,
-  "title": "fix(server): Git works in a folder with a line break in its name",
+  "title": "fix(server): merge, update, commit and discard work in a folder with a line break in its name",
   "tests": ["packages/server/src/utils/checkout-git.test.ts"]
 }
