@@ -5230,23 +5230,38 @@ async function explainRefusedCommit(cwd: string, error: unknown): Promise<Error 
   if (!(error instanceof GitStoppedError)) return null;
   const gitDir = await resolveAbsoluteGitDir(cwd);
   if (!gitDir) return null;
-  const merge = await readOpenMerge(gitDir);
-  if (!merge.isOpen) {
-    if (error.command === "merge" && !error.isKilled) return null;
-    const staged = await runGitCommand(["diff", "--cached", "--quiet"], {
-      cwd,
-      envOverlay: READ_ONLY_GIT_ENV,
-      acceptExitCodes: [0, 1],
-    });
-    if (staged.exitCode === 0) return null;
+  const { isOpen, hasAutostash } = await readOpenMerge(gitDir);
+  if (error.command === "merge" && !(isOpen || hasAutostash || error.isKilled)) return null;
+  const succeeds = async (...args: string[]) =>
+    (await runGitCommand(args, { cwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] }))
+      .exitCode === 0;
+  const nothingStaged = await succeeds("diff", "--cached", "--quiet");
+
+  // Killed in a hook after the commit, before git closed the merge.
+  if (
+    isOpen &&
+    nothingStaged &&
+    error.isKilled &&
+    (await succeeds("merge-base", "--is-ancestor", "MERGE_HEAD", "HEAD"))
+  ) {
+    const aside = hasAutostash ? " It puts your own changes in the stash list." : "";
+    return new Error(
+      `The merge is done, but a hook after it did not finish: ${error.message}\nGit still calls it open in ${cwd}. Run "git merge --quit" there.${aside}`,
+    );
+  }
+
+  let state = `The changes are staged in ${cwd}`;
+  if (isOpen) state = `The merge is still open in ${cwd}`;
+  else if (nothingStaged) {
+    if (!hasAutostash) return null;
+    state = `The changes are in ${cwd}, not staged`;
   }
   const what = error.isKilled ? "Git did not finish the commit" : "Git refused the commit";
-  const state = merge.isOpen ? "The merge is still open" : "The changes are staged";
-  const aside = merge.hasAutostash
+  const aside = hasAutostash
     ? " Your own changes are put aside and come back when you commit."
     : "";
   return new Error(
-    `${what}: ${error.message}\n${state} in ${cwd}, on ${await getCurrentBranch(cwd)}. Commit there, or undo the merge.${aside}`,
+    `${what}: ${error.message}\n${state}, on ${await getCurrentBranch(cwd)}. Commit there, or undo the merge.${aside}`,
   );
 }
 

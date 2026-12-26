@@ -420,6 +420,37 @@ exit 1
     expect(readFileSync(join(cwd, "remote.txt"), "utf8")).toBe("edited\n");
   });
 
+  it.skipIf(process.platform === "win32" || name === "squash into base")(
+    "says that the merge is done when only the hook after it is killed",
+    async () => {
+      const cwd = action.checkout();
+      const hook = join(repo, ".git", "hooks", "post-merge");
+      writeFileSync(hook, "#!/bin/sh\nkill -9 $PPID; sleep 0.2\n", { mode: 0o755 });
+      const before = git(cwd, "rev-parse", "HEAD");
+      const text = await fail();
+      expect(git(cwd, "rev-parse", "HEAD^")).toBe(before);
+      expect(text).toMatch(/^Error: The merge is done, but a hook after it did not finish: \S/);
+      expect(text).toContain(`open in ${cwd}. Run "git merge --quit" there.`);
+      git(cwd, "merge", "--quit");
+      expect(git(cwd, "status", "--porcelain")).toBe("");
+    },
+  );
+
+  it.skipIf(process.platform === "win32" || name !== "squash into base")(
+    "says where the changes are when the hook takes them out of the index",
+    async () => {
+      const cwd = action.checkout();
+      commit(cwd, "remote.txt", "in git\n");
+      git(cwd, "config", "merge.autostash", "true");
+      writeFileSync(join(cwd, "remote.txt"), "edited\n");
+      const hook = join(repo, ".git", "hooks", "pre-commit");
+      writeFileSync(hook, "#!/bin/sh\ngit restore --staged .\nexit 1\n", { mode: 0o755 });
+      const text = await fail();
+      expect(text).toContain(`The changes are in ${cwd}, not staged, on main. Commit there`);
+      expect(text).toContain("Your own changes are put aside");
+    },
+  );
+
   it("says so when signing fails", async () => {
     git(repo, "config", "commit.gpgsign", "true");
     git(repo, "config", "gpg.program", join(root, "no-such-program"));
