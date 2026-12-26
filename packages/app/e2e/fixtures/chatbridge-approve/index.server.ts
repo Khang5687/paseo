@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
-import type { PluginHandlerContext, PluginServerContext } from "@getpaseo/plugin/server";
+import type { PluginServerContext } from "@getpaseo/plugin/server";
+import { isOwner } from "./server/caller";
 import { ChatDeliverer, chatBinary } from "./server/deliver";
 import { startServer } from "./server/http";
 import { NoticeRunner, platformName } from "./server/notices";
@@ -11,12 +12,6 @@ const DEFAULT_PORT = 47821;
 const TEN_MINUTES = 10 * 60 * 1000;
 const ONE_DAY = 24 * 60 * 60 * 1000;
 const PREVIEW_MAX_BYTES = 3 * 1024 * 1024;
-
-/** A person in a Paseo app. An agent, a schedule or another plugin that reaches the RPC is not one. */
-function isOwner({ account, origin }: PluginHandlerContext): boolean {
-  const byMachine = origin.agentId || origin.scheduleId || origin.transport === "plugin" || origin.transport === "hub";
-  return !account.service && !byMachine;
-}
 
 /** A picture as a data URI, from its first bytes and not its name. Null when it is large or not one. */
 function pictureUri(path: string | null): string | null {
@@ -60,7 +55,17 @@ export default function contribute(server: PluginServerContext) {
 
   // The tap. Only the card's buttons in the Paseo UI call this.
   server.handle(decideCard, async (input, context) => {
-    const reason = isOwner(context) ? await sends.decide(input) : ("not-owner" as const);
+    const owner = isOwner(context);
+    if (!owner) {
+      const { account, origin } = context;
+      console.warn("chatbridge approval: answer refused, not the owner", {
+        account: account.id,
+        service: account.service,
+        transport: origin.transport,
+        agentId: origin.agentId,
+      });
+    }
+    const reason = owner ? await sends.decide(input) : ("not-owner" as const);
     return { ok: reason === null, reason };
   });
 

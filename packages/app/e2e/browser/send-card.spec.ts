@@ -1,9 +1,15 @@
 // Throwaway: drives the chatbridge plugin's send card with a fake sender and takes its pictures.
+import { randomUUID } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { expect, isolatedHostTest as test, type Page } from "../support/fixtures";
 import type { IsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
+import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { keepStorageOnNextLoad, replaceHostsAndReload } from "../support/helpers/hosts";
+import { startIsolatedHostDaemon } from "../support/helpers/isolated-host-daemon";
+import { getServerId } from "../support/helpers/server-id";
 import { openAgentChat, seedMockAgentWorkspace, type MockAgentWorkspace } from "../support/helpers/mock-agent";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import { withInstalledPreparedPlugins } from "../support/helpers/plugin-fixture";
@@ -358,4 +364,68 @@ test("missed: a queued send that got no card", async ({ page }) => {
     await expect(card).toHaveCount(1);
     expect(await sent()).toEqual([]);
   });
+});
+
+// The Mac app: it knows only the Mac's Paseo, which holds a link to the machine with the chat.
+test("Send from an app that reaches this machine through a second daemon", async ({ page }) => {
+  const agent = await seedMockAgentWorkspace({ repoPrefix: "send-card-", title: "Dock crates" });
+  const mac = await startIsolatedHostDaemon(`srv_mac_${randomUUID().replaceAll("-", "").slice(0, 12)}`);
+  const macClient = await connectDaemonClient<{
+    close(): Promise<void>;
+    addHost(input: { connection: string }): Promise<unknown>;
+    listHosts(): Promise<{ hosts: { status: string }[] }>;
+  }>({ clientIdPrefix: "send-card-mac", port: mac.port });
+  const omen = await connectDaemonClient<{
+    close(): Promise<void>;
+    listConnectedClients(options: { includeInternal: boolean }): Promise<{
+      sessions: { viaSessionId?: string; accountLabel?: string }[];
+    }>;
+  }>({ clientIdPrefix: "send-card-omen" });
+  const overTheLink = async () =>
+    (await omen.listConnectedClients({ includeInternal: true })).sessions.filter((s) => s.viaSessionId);
+  const plugin = { id: "chatbridge-approve", directory: path.join(FIXTURES, "chatbridge-approve") };
+  try {
+    await agent.client.sendAgentMessage(agent.agentId, "Tell Jordan the crates left");
+    await agent.client.waitForFinish(agent.agentId, 30_000);
+    await macClient.addHost({ connection: `127.0.0.1:${getE2EDaemonPort()}` });
+    await expect
+      .poll(async () => (await macClient.listHosts()).hosts[0]?.status, { timeout: 30_000 })
+      .toBe("online");
+
+    await page.setViewportSize(SCREENS.mac);
+    await page.goto("/");
+    await replaceHostsAndReload(page, [{ serverId: mac.serverId, label: "Mac", port: mac.port }]);
+    await expect(page.getByTestId("sidebar-hosts-trigger")).toBeVisible({ timeout: 60_000 });
+    // From here on every socket of the page must go to the Mac.
+    const sockets: string[] = [];
+    page.on("websocket", (socket) => {
+      if (socket.url().includes("/ws")) sockets.push(new URL(socket.url()).port);
+    });
+    await expect.poll(async () => (await overTheLink()).length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await withInstalledPreparedPlugins([plugin], async () => {
+      await keepStorageOnNextLoad(page);
+      await openAgentChat(page, agent, getServerId());
+      await approveClientPluginsInUi(page, [plugin.id]);
+      const { id } = await ask(agent.agentId);
+      const card = page.getByTestId("send-card");
+      await expect(card).toBeVisible({ timeout: 60_000 });
+      await shoot(page, "second-daemon-1-card", "send-card-main");
+      await card.getByTestId("send-card-main").click();
+      await expect(page.getByTestId("send-card-done")).toContainText(/Sent \d\d:\d\d to Jordan Lee/, { timeout: 30_000 });
+      await expect(page.getByText(/Only you can answer/)).toHaveCount(0);
+      await shoot(page, "second-daemon-2-sent", "send-card-done");
+      expect(await sent()).toEqual([
+        { allowed: true, mode: "ok", text: "Hi Jordan, the crates left this morning. See you Friday!", files: [] },
+      ]);
+      const [status] = (await post("/status", { profile: "personal", id })).sends;
+      expect(status).toMatchObject({ state: "sent" });
+    });
+    expect([...new Set(sockets)]).toEqual([String(mac.port)]);
+    console.log("sessions over the link", JSON.stringify(await overTheLink()));
+  } finally {
+    await omen.close();
+    await macClient.close();
+    await agent.cleanup();
+    await mac.close();
+  }
 });
