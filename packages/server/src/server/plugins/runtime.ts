@@ -150,6 +150,8 @@ export interface PluginScopedSessionIdentity {
   scope?: import("@getpaseo/protocol/session-scope").SessionScope;
   parentSessionId?: string;
   transport?: AccessTransport;
+  /** The connected host the caller came through, kept for what the plugin does in its name. */
+  via?: PluginCallOrigin["via"];
 }
 
 export interface PluginRpcCaller {

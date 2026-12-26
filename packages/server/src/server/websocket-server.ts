@@ -240,7 +240,6 @@ import {
   AccessError,
   isValidEd25519PublicKeyB64,
   type AccessCallerContext,
-  type AccessCallerIdentity,
   type AccessChallenge,
   type AccessService,
   type AccessSessionEvictTarget,
@@ -266,6 +265,7 @@ import type { DaemonRuntimeConfig } from "./session/daemon/daemon-session.js";
 import { DirectorySyncService } from "./directory-sync/index.js";
 import {
   intersectPermissions,
+  intersectSessionScopes,
   OWNER_PERMISSIONS,
   toWireSessionScope,
   type DaemonPermission,
@@ -359,6 +359,19 @@ export interface SessionAdmission {
   provenDevice?: ProvenDeviceIdentity;
   expiresAt?: number;
   sessionMetadata?: Record<string, JsonValue>;
+  /** Set for a channel of a connected-host link: the most its session may ever do. */
+  link?: LinkLimits;
+  /** The connected host the session came through. */
+  via?: PluginCallOrigin["via"];
+}
+
+/**
+ * What a link itself may do when one of its channels opens. Unlike a plugin's limits these are
+ * replaced, not merged, on resume: a link that gets a permission back gives it back to its channels.
+ */
+interface LinkLimits {
+  permissions: readonly DaemonPermission[];
+  scope?: SessionScope;
 }
 
 interface PendingChallengeState {
@@ -770,7 +783,14 @@ export interface WebSocketLike {
 
 interface SessionConnectionBase {
   hubExecutionAgents?: HubExecutionAgents;
-  /** Effective ceiling across caller `sessionPermissions` and any plugin-imposed ceiling. */
+  /** Set for a session on a connected-host link. */
+  link?: LinkLimits;
+  /** The connected host the session, or the caller a plugin acts for, came through. */
+  via?: PluginCallOrigin["via"];
+  /**
+   * Effective ceiling across caller `sessionPermissions`, the link the session came through, and
+   * any plugin-imposed ceiling.
+   */
   permissionCeiling?: readonly DaemonPermission[];
   /** Plugin-imposed ceiling retained monotonically across reconnect resumes. */
   pluginPermissionCeiling?: readonly DaemonPermission[];
@@ -2040,6 +2060,7 @@ export class VoiceAssistantWebSocketServer {
         authMethod: caller.authMethod,
         permissions: livePermissions,
         scope: liveScope,
+        via: caller.via,
       },
     );
   }
@@ -2083,7 +2104,10 @@ export class VoiceAssistantWebSocketServer {
     }
     for (const pending of this.pendingConnections.values()) {
       if (pending.admission?.principalId === principalId) {
-        pending.admission = { ...pending.admission, permissions };
+        pending.admission = {
+          ...pending.admission,
+          permissions: intersectPermissions(permissions, pending.admission.link?.permissions),
+        };
       }
     }
     for (const connection of this.snapshotSessionConnections()) {
@@ -2720,6 +2744,8 @@ export class VoiceAssistantWebSocketServer {
       principalId: admission.principalId,
       accountId: admission.accountId,
       accountLabel: admission.accountLabel,
+      link: admission.link,
+      via: admission.via,
       credentialId: admission.credentialId,
       expiresAt: admission.expiresAt,
       expiryTimer: null,
@@ -3140,7 +3166,7 @@ export class VoiceAssistantWebSocketServer {
     const isCallerScopedPlugin = pluginRegistration?.kind === "caller";
 
     const admitted = applySessionPermissionCeiling(
-      pending.admission,
+      describeRoute(pending.admission, message),
       isCallerScopedPlugin ? undefined : message.sessionPermissions,
     );
     pending.admission = admitted;
@@ -3301,12 +3327,16 @@ export class VoiceAssistantWebSocketServer {
       : admission.permissionCeiling;
     connection.permissionCeiling = isCallerScopedPlugin
       ? pluginRegistration.permissionCeiling
-      : intersectOptionalCeilings(message.sessionPermissions, connection.pluginPermissionCeiling);
+      : sessionPermissionCeiling(message, connection.pluginPermissionCeiling, admission.link);
     connection.session.setPermissions(
       intersectPermissions(admission.permissions, connection.permissionCeiling),
     );
     connection.pluginSessionScope = isCallerScopedPlugin ? undefined : admission.scope;
-    connection.session.setScope(isCallerScopedPlugin ? pluginRegistration.scope : admission.scope);
+    connection.session.setScope(
+      isCallerScopedPlugin
+        ? pluginRegistration.scope
+        : intersectSessionScopes(admission.scope, admission.link?.scope),
+    );
     this.scheduleSessionExpiry(connection);
   }
 
@@ -3483,7 +3513,8 @@ export class VoiceAssistantWebSocketServer {
     }
     return {
       ...admitted,
-      permissions: finalized.permissions,
+      // The account's live permissions were just read again; the link's limit still holds.
+      permissions: intersectPermissions(finalized.permissions, admitted.link?.permissions),
       ...(finalized.permissionCeiling !== undefined
         ? { permissionCeiling: finalized.permissionCeiling }
         : {}),
@@ -3872,9 +3903,12 @@ export class VoiceAssistantWebSocketServer {
       },
     );
     existing.pluginPermissionCeiling = merged.permissionCeiling;
-    existing.permissionCeiling = intersectOptionalCeilings(
-      message.sessionPermissions,
+    existing.link = admission.link;
+    existing.via = admission.via;
+    existing.permissionCeiling = sessionPermissionCeiling(
+      message,
       existing.pluginPermissionCeiling,
+      existing.link,
     );
     existing.pluginSessionScope = merged.scope;
     existing.expiresAt = merged.expiresAt;
@@ -3882,11 +3916,12 @@ export class VoiceAssistantWebSocketServer {
     existing.session.setPermissions(
       intersectPermissions(admission.permissions, existing.permissionCeiling),
     );
-    existing.session.setScope(merged.scope);
+    const scope = intersectSessionScopes(merged.scope, existing.link?.scope);
+    existing.session.setScope(scope);
     const parentId = existing.session.getSessionId();
     for (const candidate of this.snapshotSessionConnections()) {
       if (isScopedPluginConnectionOf(candidate, parentId)) {
-        candidate.session.setScope(merged.scope);
+        candidate.session.setScope(scope);
       }
     }
     this.scheduleSessionExpiry(existing);
@@ -3939,10 +3974,7 @@ export class VoiceAssistantWebSocketServer {
       clearTimeout(existing.externalDisconnectCleanupTimeout);
       existing.externalDisconnectCleanupTimeout = null;
     }
-    for (const socket of existing.sockets) {
-      this.hostLinks.get(socket)?.close("permission_denied");
-      this.hostLinks.delete(socket);
-    }
+    this.closeHostLinks(existing);
     this.syncResumedConnectionIdentity({ ws, existing, message, pending });
     const newAppVersion = message.appVersion ?? null;
     if (newAppVersion && newAppVersion !== existing.appVersion) {
@@ -4724,9 +4756,12 @@ export class VoiceAssistantWebSocketServer {
     return 0;
   }
 
-  private accessCallerOf(connection: SessionConnection): AccessCallerIdentity {
+  private accessCallerOf(connection: SessionConnection): Omit<AccessCallerContext, "permissions"> {
     return {
-      accountId: connection.accountId,
+      // Another daemon's word is enough to name who did something, not to edit their account.
+      ...(connection.via
+        ? { actorAccountId: connection.accountId, via: connection.via }
+        : { accountId: connection.accountId }),
       provenDevice: connection.provenDevice,
       transport: this.accessTransportOf(connection),
       sessionId: connection.session.getSessionId(),
@@ -4747,15 +4782,9 @@ export class VoiceAssistantWebSocketServer {
           label: connection.accountLabel ?? connection.principalId,
           permissions: effectivePermissions,
         };
-    const transport = this.accessTransportOf(connection);
-    const origin: PluginCallOrigin = {
-      sessionId: connection.session.getSessionId(),
-      transport,
-      ...(connection.sessionMetadata ? { sessionMetadata: { ...connection.sessionMetadata } } : {}),
-    };
     return {
       account,
-      origin,
+      origin: this.auditOriginOf(connection),
       scopedSession: {
         principalId: connection.principalId,
         accountId: connection.accountId,
@@ -4766,7 +4795,8 @@ export class VoiceAssistantWebSocketServer {
         permissionCeiling: connection.permissionCeiling,
         scope: connection.session.getScope(),
         parentSessionId: connection.session.getSessionId(),
-        transport,
+        transport: this.accessTransportOf(connection),
+        via: connection.via,
       },
     };
   }
@@ -4822,6 +4852,7 @@ export class VoiceAssistantWebSocketServer {
       sessionId: connection.session.getSessionId(),
       transport,
       ...(connection.sessionMetadata ? { sessionMetadata: { ...connection.sessionMetadata } } : {}),
+      ...(connection.via ? { via: connection.via } : {}),
     };
   }
 
@@ -4953,11 +4984,14 @@ export class VoiceAssistantWebSocketServer {
       caller,
       matched.map((connection) => connection.accountId ?? connection.principalId),
     );
-    const normalized = toWireSessionScope(scope ?? undefined);
-    for (const connection of matched) {
-      if (!isScopedPluginConnectionOf(connection, sessionId)) {
-        connection.pluginSessionScope = normalized ?? undefined;
-      }
+    const target = matched.find((connection) => !isScopedPluginConnectionOf(connection, sessionId));
+    const requested = toWireSessionScope(scope ?? undefined);
+    const normalized =
+      toWireSessionScope(intersectSessionScopes(requested ?? undefined, target?.link?.scope)) ??
+      null;
+    if (target) {
+      target.pluginSessionScope = requested ?? undefined;
+      this.closeHostLinks(target);
     }
     await Promise.all(matched.map((connection) => connection.session.applyScope(normalized)));
     return { sessionId, updated: matched.length > 0, scope: normalized };
@@ -5032,6 +5066,14 @@ export class VoiceAssistantWebSocketServer {
       connection.authMethod === "plugin" ||
       loginSurvivesPasswordChange(connection)
     );
+  }
+
+  /** Ends every channel on the session's links. Their hosts reconnect under its new authority. */
+  private closeHostLinks(connection: SessionConnection): void {
+    for (const socket of connection.sockets) {
+      this.hostLinks.get(socket)?.close("permission_denied");
+      this.hostLinks.delete(socket);
+    }
   }
 
   private detachEvictedSessionConnection(connection: SessionConnection, closeReason: string): void {
@@ -5704,9 +5746,15 @@ export class VoiceAssistantWebSocketServer {
         delivery: connection.session.delivery,
         admit: (socket, permissions) => {
           this.socketViaSessionIds.set(socket, connection.session.getSessionId());
-          return this.attachSocket(socket, undefined, undefined, false, {
+          const metadata = this.connectionUsesRelayTransport(connection)
+            ? { transport: "relay" as const }
+            : undefined;
+          return this.attachSocket(socket, undefined, metadata, false, {
             principalId: connection.principalId,
+            accountId: connection.accountId,
+            accountLabel: connection.accountLabel,
             permissions,
+            link: { permissions, scope: connection.session.getScope() },
             authMethod: connection.authMethod,
           });
         },
@@ -6681,6 +6729,34 @@ function applySessionPermissionCeiling(
     ...admission,
     permissions: intersectPermissions(admission.permissions, sessionPermissions),
   };
+}
+
+/**
+ * Reads who opened a connected-host route from its hello. The link's account is the person at the
+ * other host only when that host's owner opened the route, or when the link's client opened it
+ * itself. A plugin, an agent tool or another person there keeps the link's authority without its
+ * name, so nobody mistakes them for the account.
+ */
+function describeRoute(
+  admission: SessionAdmission | null,
+  hello: WSHelloMessage,
+): SessionAdmission | null {
+  if (!admission?.link) return admission;
+  const { producer } = hello;
+  const via = producer ? { serverId: producer.serverId, openedBy: producer.sourceId } : {};
+  if (!producer || producer.sourceId === "owner") return { ...admission, via };
+  return { ...admission, via, accountId: undefined, accountLabel: undefined };
+}
+
+function sessionPermissionCeiling(
+  hello: Pick<WSHelloMessage, "sessionPermissions">,
+  pluginCeiling: readonly DaemonPermission[] | undefined,
+  link: LinkLimits | undefined,
+): readonly DaemonPermission[] | undefined {
+  return intersectOptionalCeilings(
+    intersectOptionalCeilings(hello.sessionPermissions, link?.permissions),
+    pluginCeiling,
+  );
 }
 
 // A client id is chosen by the client, so two devices of one account can send the same one. The

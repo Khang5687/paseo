@@ -3963,7 +3963,10 @@ export class Session {
   }): void {
     if (!this.pluginRuntime) return;
     const caller = this.getAccessCallerContext?.();
-    const account = resolvePluginActorAccount(this.accessService, caller?.accountId);
+    const account = resolvePluginActorAccount(
+      this.accessService,
+      caller?.accountId ?? caller?.actorAccountId,
+    );
     const origin =
       this.getAuditOrigin?.() ??
       (caller

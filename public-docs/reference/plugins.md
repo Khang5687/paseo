@@ -5396,7 +5396,7 @@ Inside an RPC or subscription handler, `context` carries `{ paseo, account, orig
 
 - `context.paseo` acts as the calling `account` over the daemon's IPC channel. The daemon enforces the caller's live permissions (intersected with its session ceiling) and stamps the caller's account automatically. Changes to the caller's permissions or revocation take effect immediately, including mid-subscription. It works until the RPC handler returns, or until the subscription is released. Later calls on it, or on a handle you got from it, fail with `Caller-scoped context.paseo cannot be used after its handler returned`.
 - `context.account` is the calling `PluginAccount` (`{ id, service, label, permissions, metadata }`).
-- `context.origin` is the `PluginCallOrigin` (`{ sessionId?, agentId?, scheduleId?, transport? }`).
+- `context.origin` is the `PluginCallOrigin` (`{ sessionId?, agentId?, scheduleId?, transport?, via? }`). `via` is set when the call came through another connected host: `via.serverId` is that host, and `via.openedBy` is who opened the route there (`"owner"`, another account ID, `"plugin:<id>"`, or `"mcp"` for agent tools). The other host reports both; an older one may leave them out.
 
 For background timers, webhooks, or explicitly privileged work, use `server.paseo` on `PluginServerContext`. It authenticates as the plugin's own `plugin:<id>` service account (`service: true`) with owner permissions. Service accounts never stamp human chat message attribution.
 
