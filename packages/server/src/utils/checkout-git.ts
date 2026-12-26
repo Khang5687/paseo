@@ -66,6 +66,7 @@ import {
 import type { CheckoutReadSession } from "./checkout-read-session.js";
 import {
   assertNoOpenGitOperation,
+  assertNothingStaged,
   cancelConflictedSquash,
   cancelOwnGitOperation,
   readFetchedCommits,
@@ -5151,20 +5152,23 @@ export async function mergeToBase(
   await requireNoOpenGitOperation(operationCwd, context);
   const merged = [await resolveMergedCommit(operationCwd, sourceRef), sourceRef];
   let cancel = () => abortConflictedMerge(operationCwd, merged);
+  const target = { cwd: operationCwd, runGit: runGitCommand };
+  if (mode === "squash") await assertNothingStaged(target);
   try {
     await runGitCommand(["checkout", normalizedBaseRef], {
       cwd: operationCwd,
       timeout: 120_000,
     });
     if (mode === "squash") {
+      // An agent may have staged something during the checkout.
+      await assertNothingStaged(target);
       const squash = await runGitCommand(["merge", "--squash", sourceRef], {
         cwd: operationCwd,
         timeout: 120_000,
         acceptExitCodes: [0, 1],
       });
-      // Git exits with 1 after a conflict, and with another code when it did not start.
       if (squash.exitCode === 1) {
-        cancel = () => cancelConflictedSquash({ cwd: operationCwd, runGit: runGitCommand });
+        cancel = () => cancelConflictedSquash(target);
         throw new Error(`Squash merge failed\n${squash.stderr}\n${squash.stdout}`);
       }
       const message =

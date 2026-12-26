@@ -60,6 +60,22 @@ async function readOpenGitOperation({
   return next.startsWith("revert") ? "revert" : "cherry-pick";
 }
 
+/** Git can add what the user staged to a squash, and nothing tells the two apart afterwards. */
+export async function assertNothingStaged({
+  cwd,
+  runGit,
+}: Omit<GitCheckout, "gitDir">): Promise<void> {
+  const { exitCode } = await runGit(["diff", "--cached", "--quiet", "--ignore-submodules=none"], {
+    cwd,
+    envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
+    acceptExitCodes: [0, 1],
+  });
+  if (exitCode === 0) return;
+  throw new Error(
+    `Nothing was changed: files are staged in ${cwd}. Commit or unstage them, then try again.`,
+  );
+}
+
 /**
  * Cancels the merge or rebase that stopped at a conflict, but only one that brings in what one of
  * `revisions` names: an agent or a terminal may have opened another in the same checkout meanwhile.
@@ -99,8 +115,8 @@ export async function cancelOwnGitOperation(
 }
 
 /**
- * Takes back a squash that stopped at a conflict. Git starts one only when nothing is staged, so all
- * that is staged now came from the squash, and changes in other files stay as they are.
+ * Takes back a squash that stopped at a conflict. Only after `assertNothingStaged`: all that is
+ * staged now then came from the squash, and changes in other files stay as they are.
  */
 export async function cancelConflictedSquash({
   cwd,
@@ -109,14 +125,21 @@ export async function cancelConflictedSquash({
   try {
     // `merge --abort` knows no squash. With merge.autostash git put the user's own changes aside,
     // and the reset moves them to the stash.
-    const autostash = await runGit(["rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH"], {
-      cwd,
-      envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
-      acceptExitCodes: [0, 1],
-    });
+    const readStash = async (ref: string): Promise<string> => {
+      const { stdout } = await runGit(["rev-parse", "--verify", "--quiet", ref], {
+        cwd,
+        envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
+        acceptExitCodes: [0, 1],
+      });
+      return stdout.trim();
+    };
+    const autostash = await readStash("MERGE_AUTOSTASH");
     await runGit(["reset", "--merge"], { cwd, timeout: 120_000 });
-    if (autostash.exitCode === 0) {
-      await runGit(["stash", "pop", "--index"], { cwd, timeout: 120_000 });
+    if (!autostash) return;
+    // All worktrees share one list of stashes, so the newest can be someone else's by now.
+    await runGit(["stash", "apply", autostash], { cwd, timeout: 120_000 });
+    if ((await readStash("refs/stash")) === autostash) {
+      await runGit(["stash", "drop"], { cwd, timeout: 120_000 });
     }
   } catch {
     // The conflict that stopped the squash says more than this error.
