@@ -51,6 +51,17 @@ export function makePostStyles(theme: PluginTheme, compact: boolean, site?: stri
       newWords: { backgroundColor: `${c.statusSuccess}40`, textDecorationLine: "underline" },
       oldWords: { color: c.foregroundMuted, textDecorationLine: "line-through" },
       footNote: { color: c.foregroundMuted, fontSize: small + 1, paddingHorizontal: 12, paddingTop: 6 },
+      // Stopping never looks like the go button.
+      stop: {
+        flexGrow: 1,
+        minHeight: 44,
+        borderRadius: 12,
+        borderWidth: 1,
+        borderColor: c.border,
+        alignItems: "center",
+        justifyContent: "center",
+      },
+      stopText: { color: c.foreground, fontSize: base, fontWeight: "500" },
       linePress: { flex: 1, minWidth: 0, minHeight: 44, flexDirection: "row", alignItems: "center", gap: 10 },
       lineButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 14 },
       lineButtonText: { color: c.foreground, fontSize: small + 1, fontWeight: "600" },

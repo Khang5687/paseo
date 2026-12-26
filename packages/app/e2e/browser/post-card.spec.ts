@@ -2,7 +2,7 @@
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { expect, isolatedHostTest as test, type Page } from "../support/fixtures";
+import { expect, isolatedHostTest as test, type Locator, type Page } from "../support/fixtures";
 import {
   openAgentChat,
   seedMockAgentWorkspace,
@@ -76,6 +76,13 @@ async function shoot(page: Page, name: string, focus?: string) {
     await page.screenshot({ path: path.join(dir, `${name}-${colorScheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: "light" });
+}
+
+/** No line of the card is cut without a "More" that says so. */
+async function expectNothingCut(card: Locator) {
+  const body = card.getByTestId("send-card-body");
+  const hidden = () => body.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+  if ((await hidden()) > 8) await expect(card.getByTestId("send-card-more")).toBeVisible();
 }
 
 async function shootEverywhere(page: Page, name: string, focus?: string) {
@@ -177,6 +184,7 @@ test("ask for a change, edit, post later, restart, post, done", async ({ page, i
     await expect(card).toContainText("v2");
     await expect(card).toContainText("does it hide itself", { ignoreCase: true });
     await shootEverywhere(page, "4-new-version", "send-card-main");
+    await expectNothingCut(card);
     await card.getByText("Show the old words").click();
     await shoot(page, "4-new-version-old-words-phone");
     await card.getByText("Hide the old words").click();
@@ -201,6 +209,10 @@ test("ask for a change, edit, post later, restart, post, done", async ({ page, i
     await expect(line).toBeVisible();
     await line.getByTestId("post-card-line-open").click();
     await shoot(page, "7-planned-open-phone", "post-card");
+    await card.getByTestId("post-card-stop").click();
+    await expect(main).toHaveText("Post");
+    await main.click();
+    await expect(line).toBeVisible();
 
     await isolatedHost.restart();
     await page.goto("/needs-you");

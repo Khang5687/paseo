@@ -151,11 +151,11 @@ export function Problem({ text, styles }: { text: string | null; styles: CardSty
 const FADE_STEPS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
 
 /** The bubbles dissolve into the card at an edge that hides some of them. Plugins get no gradient, so thin strips. */
-function EdgeFade({ edge, overMore = false, styles }: { edge: "top" | "bottom"; overMore?: boolean; styles: CardStyles }) {
+function EdgeFade({ edge, styles }: { edge: "top" | "bottom"; styles: CardStyles }) {
   return (
     <View
       pointerEvents="none"
-      style={[styles.fade, edge === "top" ? styles.fadeTop : styles.fadeBottom, overMore ? styles.fadeOverMore : null]}
+      style={[styles.fade, edge === "top" ? styles.fadeTop : styles.fadeBottom]}
       testID={`send-card-fade-${edge}`}
     >
       {FADE_STEPS.map((step) => (
@@ -167,6 +167,8 @@ function EdgeFade({ edge, overMore = false, styles }: { edge: "top" | "bottom"; 
 
 /** A message with less than this in view shows no word he could read through the fade: it counts as out of sight. */
 const GLIMPSE = 40;
+/** Under the last line, whatever it is, there is this much of plain card. Hiding more cuts letters. */
+const BLANK = 8;
 
 /**
  * The bubbles, in the room there is. Both edges fade while something is behind them, and a pill says that there is
@@ -183,7 +185,7 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
   // The pill's own row hides a little more, and what it hides counts too.
   const below = hidden(bottom) > 0 ? hidden(bottom - MORE) : 0;
   // No whole message, but the end of one: a file under a long text must not go out unseen.
-  const more = below > 0 ? `${below} more` : room > 0 && length - bottom > FADE ? "More" : null;
+  const more = below > 0 ? `${below} more` : room > 0 && length - bottom > BLANK ? "More" : null;
   return (
     <View style={styles.body}>
       <ScrollView
@@ -210,7 +212,7 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
         ))}
       </ScrollView>
       {at > 1 ? <EdgeFade edge="top" styles={styles} /> : null}
-      {room > 0 && length - bottom > 1 ? <EdgeFade edge="bottom" overMore={more !== null} styles={styles} /> : null}
+      {more !== null ? <EdgeFade edge="bottom" styles={styles} /> : null}
       {more !== null ? (
         <View style={styles.moreRow}>
           <Pressable

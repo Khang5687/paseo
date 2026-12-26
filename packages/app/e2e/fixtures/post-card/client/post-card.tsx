@@ -343,6 +343,24 @@ function Body({
   return <BubbleList styles={styles} items={parts.flatMap((node, index) => (node ? [{ key: index, node }] : []))} />;
 }
 
+function StopButton({ acts, busy, onStop, styles }: { acts: string; busy: boolean; onStop: () => void; styles: PostStyles }) {
+  const { resting, finger, guard } = useRest(acts);
+  const off = busy || resting;
+  return (
+    <View style={styles.buttons} {...finger}>
+      <Pressable
+        accessibilityRole="button"
+        disabled={off}
+        onPress={guard(onStop)}
+        style={off ? [styles.stop, styles.faded] : styles.stop}
+        testID="post-card-stop"
+      >
+        <Text style={styles.stopText}>Cancel the post</Text>
+      </Pressable>
+    </View>
+  );
+}
+
 /** The buttons that fit what the card is. */
 function Choices({
   acts,
@@ -374,7 +392,7 @@ function Choices({
       return row(does("Don't post", "decline"), does("Keep this one", "take-back"));
     case "planned":
     case "ready":
-      return row(null, does("Cancel the post", "cancel"));
+      return <StopButton acts={acts} busy={busy} onStop={() => onAnswer("cancel")} styles={styles} />;
     case "copied":
       return row(does("Not yet", "not-yet"), does("I posted it", "posted"));
     case "unclear":

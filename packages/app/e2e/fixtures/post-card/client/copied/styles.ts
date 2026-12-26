@@ -69,10 +69,9 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     listContent: { paddingHorizontal: PAD, paddingVertical: 2 },
     fade: { position: "absolute", left: 0, right: 0, height: FADE },
     fadeTop: { top: 0 },
-    fadeBottom: { bottom: 0, transform: [{ scaleY: -1 }] },
+    // Over the row of the pill, which is plain card, so the pill lies on no word and no pencil.
+    fadeBottom: { bottom: MORE, transform: [{ scaleY: -1 }] },
     fadeStrip: { flex: 1, backgroundColor: c.surface1 },
-    // Plain card under the pill and the fade above it, so the pill lies on no word and no pencil.
-    fadeOverMore: { bottom: MORE },
     moreRow: { position: "absolute", left: 0, right: 0, bottom: 0, height: MORE, alignItems: "center", backgroundColor: c.surface1 },
     moreTouch: { position: "absolute", bottom: 0, minHeight: 44, minWidth: 120, alignItems: "center", justifyContent: "flex-end" },
     more: {
