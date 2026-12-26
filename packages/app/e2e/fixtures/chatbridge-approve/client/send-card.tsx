@@ -48,10 +48,12 @@ interface SendCardViewProps {
   openFile: OpenFile;
   /** Null where the card always shows in full. */
   onFold: (() => void) | null;
+  /** Changes when the card moves. */
+  place?: string;
 }
 
 /** One ask that waits for the owner. Its buttons are the only code that answers one. */
-export function SendCardView({ card, now, theme, compact, openFile, onFold }: SendCardViewProps) {
+export function SendCardView({ card, now, theme, compact, openFile, onFold, place = "" }: SendCardViewProps) {
   const styles = useMemo(() => makeStyles(theme, compact, APP_BUBBLES[card.platform]), [card.platform, compact, theme]);
   const allChanges = useChanges(card.id);
   const draft = useDraft(card.id);
@@ -74,6 +76,7 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
     answer("send", { changes: [...changes].map(([index, text]) => ({ index, text })), confirm: again });
 
   const [details, setDetails] = useState(false);
+  const acts = `${card.digest} ${place}`;
   const question = confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still send ${alone ? "it" : "them"}?` : againText(card);
   return (
     <View style={styles.card} testID="send-card">
@@ -105,6 +108,7 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
       )}
       {typing && typingIn && !alone ? (
         <Buttons
+          acts={acts}
           styles={styles}
           busy={busy}
           blocked={isEmpty(typingIn, typing.text)}
@@ -126,6 +130,7 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
         <>
           <Text style={styles.question}>{question}</Text>
           <Buttons
+            acts={acts}
             styles={styles}
             busy={busy}
             quiet={{ label: "Not now", onPress: dropConfirm }}
@@ -134,6 +139,7 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
         </>
       ) : (
         <Choices
+          acts={acts}
           card={card}
           changes={changes}
           styles={styles}
@@ -373,6 +379,7 @@ function Message({
 
 /** The two buttons that fit what the card is. */
 function Choices({
+  acts,
   card,
   changes,
   styles,
@@ -380,6 +387,7 @@ function Choices({
   onAnswer,
   onUndoEdit,
 }: {
+  acts: string;
   card: SendCard;
   changes: Changes;
   styles: CardStyles;
@@ -392,6 +400,7 @@ function Choices({
   if (card.messages.some(isUnclear) && card.state !== "missed") {
     return (
       <Buttons
+        acts={acts}
         styles={styles}
         busy={busy}
         quiet={{ label: "Send again", onPress: () => onAnswer("send") }}
@@ -403,11 +412,12 @@ function Choices({
   // this card's to send.
   const unsent = card.messages.filter(isUnsent);
   if (unsent.length === 0 || card.state === "missed") {
-    return <Buttons styles={styles} busy={busy} quiet={null} main={{ label: "Close", onPress: () => onAnswer("close") }} />;
+    return <Buttons acts={acts} styles={styles} busy={busy} quiet={null} main={{ label: "Close", onPress: () => onAnswer("close") }} />;
   }
   if (card.kind === "allow") {
     return (
       <Buttons
+        acts={acts}
         styles={styles}
         busy={busy}
         quiet={{ label: "Don't allow", onPress: () => onAnswer("decline") }}
@@ -420,6 +430,7 @@ function Choices({
   const stop = { label: started ? "Stop here" : "Don't send", onPress: () => onAnswer("decline") };
   return (
     <Buttons
+      acts={acts}
       styles={styles}
       busy={busy}
       blocked={kept.length === 0 || kept.some((m) => isEmpty(m, changes.get(m.index) ?? m.text))}
