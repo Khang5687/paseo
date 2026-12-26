@@ -116,7 +116,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: /tmp/apk
-          key: speed-lab-apk-${{ contains(inputs.build, 'boot') && format('{0} {1}', hashFiles('lab/native/boot/*', 'lab/native/blank/*'), inputs.sha) || contains(inputs.build, 'own') && inputs.sha || (contains(inputs.build, 'snap') && '5' || '4') }}
+          key: speed-lab-apk-${{ contains(inputs.build, 'boot') && format('{0} {1}', hashFiles('lab/native/boot/*', 'lab/native/blank/*'), inputs.sha) || contains(inputs.build, 'own') && inputs.sha || (contains(inputs.build, 'snap') && '5' || contains(inputs.build, 'main27') && '7' || '4') }}
       - if: steps.apk.outputs.cache-hit != 'true'
         run: bash /tmp/lab/native/apk.sh
         env:
@@ -126,7 +126,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/apk
-          key: speed-lab-apk-${{ contains(inputs.build, 'boot') && format('{0} {1}', hashFiles('lab/native/boot/*', 'lab/native/blank/*'), inputs.sha) || contains(inputs.build, 'own') && inputs.sha || (contains(inputs.build, 'snap') && '5' || '4') }}
+          key: speed-lab-apk-${{ contains(inputs.build, 'boot') && format('{0} {1}', hashFiles('lab/native/boot/*', 'lab/native/blank/*'), inputs.sha) || contains(inputs.build, 'own') && inputs.sha || (contains(inputs.build, 'snap') && '5' || contains(inputs.build, 'main27') && '7' || '4') }}
       - run: bash /tmp/lab/native/bundle.sh
         env:
           VARIANTS: ${{ inputs.sha }}

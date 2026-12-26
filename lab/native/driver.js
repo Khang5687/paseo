@@ -321,11 +321,11 @@ let trafficStart = 0;
 const PlainWebSocket = globalThis.WebSocket;
 const kindOf = (data) =>
   typeof data === "string"
-    ? data
+    ? (data
         .slice(0, 400)
         .match(/"type":"[^"]+"/g)
         ?.map((found) => found.slice(8, -1))
-        .join("/")
+        .join("/") ?? data)
     : "binary";
 const note = (direction, data) =>
   traffic?.push([
@@ -337,8 +337,10 @@ const note = (direction, data) =>
 globalThis.WebSocket = class extends PlainWebSocket {
   constructor(url, ...rest) {
     super(url, ...rest);
-    if (!String(url).includes(":6900"))
-      this.addEventListener("message", ({ data }) => note("<", data));
+    if (String(url).includes(":6900")) return;
+    note("*", "call");
+    this.addEventListener("open", () => note("*", "open"));
+    this.addEventListener("message", ({ data }) => note("<", data));
   }
   send(data) {
     note(">", data);
@@ -363,6 +365,20 @@ for (const kind of ["setInterval", "setTimeout"]) {
       ...rest,
     );
 }
+
+/** When the app hears of a tap on a notification and that it is in front, and how long its script is busy. */
+setTimeout(() => {
+  require("react-native").AppState.addEventListener("change", (state) => note("*", `app ${state}`));
+  require("expo-notifications").addNotificationResponseReceivedListener(() => note("*", "tap"));
+  let last = performance.now();
+  const beat = () => {
+    const now = performance.now();
+    if (now - last > 60) note("*", `busy ${Math.round(now - last)}`);
+    last = now;
+    setTimeout(beat, 10);
+  };
+  beat();
+}, 0);
 
 const hostRuntime = () => require("./runtime/host-runtime").getHostRuntimeStore();
 const navigation = () => require("./stores/navigation-active-workspace-store");

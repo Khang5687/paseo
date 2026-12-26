@@ -7,7 +7,7 @@ df -h / | tail -1
 mkdir -p /tmp/apk
 for pair in $pairs; do
 # now-empty has the native code of now.
-[[ ${pair%%=*} != *-* ]] || continue
+[[ ${pair%%=*} != *-* || $pairs != *" "* ]] || continue
 # Its own shell: NODE_ENV=production of one app would leave tools out of the next install.
 (
 cd "$GITHUB_WORKSPACE"
