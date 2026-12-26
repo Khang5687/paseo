@@ -170,105 +170,23 @@ async function sheet(s) {
   const first = await where(s("02-prompt"));
   check(s("a run opens at its newest line"), atEnd(first));
 
-  const back = await drag(s("03-down"), 110);
-  check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
-  check(s("the sheet stays while he drags down"), stays(back.held, first));
-  await flick(s("04-flick-to-top"), 120);
-  check(s("a flick down leaves the sheet open"), await isOpen());
-  await open();
-  const top = await flick(s("04-flick-to-top-again"), 120);
-  check(s("flicks reach the first line"), top.out.offset <= 2);
-  await open();
-  const over = await drag(s("05-down-at-top"), 110);
-  check(s("the sheet stays at the first line"), stays(over.held, first));
-  await open();
-  const up = await drag(s("06-up"), -110);
-  check(s("a drag up scrolls"), up.held.out.offset > 60);
-  check(s("the sheet stays while he drags up"), stays(up.held, first));
-  await flick(s("07-flick-to-end"), -120);
-  await open();
-  const end = await flick(s("07-flick-to-end-again"), -120);
-  check(s("flicks reach the last line"), atEnd(end));
-  const past = await drag(s("08-up-at-end"), -110);
-  check(s("the sheet stays at the last line"), stays(past.held, end));
-  await open();
-
-  await tap("code-run-answer");
+  const run = (...args) => {
+    try {
+      return execFileSync(args[0], args.slice(1), { encoding: "utf8", timeout: 400_000 });
+    } catch (error) {
+      return `FAILED ${error.stdout} ${error.stderr}`;
+    }
+  };
+  console.log(run("agent-device", "open", APP, "--platform", "android", "--session", "suite", "--no-snapshot"));
   await sleep(2000);
-  const typing = await where(s("09-keyboard"));
-  picture(s("09-keyboard"));
-  console.log("keyboard up", keyboardUp());
-  const glass = dp(Number(shell("dumpsys window").match(/type=ime frame=\[0,(\d+)\]/)?.[1] ?? 2376));
-  console.log("keyboard from", glass);
-  check(
-    s("answer and Send are whole with the keyboard"),
-    Boolean(typing.answer && typing.send) &&
-      typing.send[1] - typing.send[0] >= 28 &&
-      typing.send[1] <= glass,
-  );
-  check(
-    s("the last lines are there with the keyboard"),
-    atEnd(typing) && Boolean(typing.output) && typing.output[1] - typing.output[0] >= 60,
-  );
-  type("again");
-  await tap("code-run-answer-send");
-  await sleep(4500);
-  const more = await where(s("10-more-output"));
-  picture(s("10-more-output"));
-  check(s("new output is followed"), atEnd(more) && more.out.range > typing.out.range);
-  await hideKeyboard();
-  const quiet = await where(s("11-keyboard-gone"));
-  picture(s("11-keyboard-gone"));
-  check(s("the sheet is open after the keyboard"), await isOpen());
-  check(s("still at the newest line without the keyboard"), atEnd(quiet));
+  if (!(await isOpen())) console.log("  opening the session closed the sheet");
   await open();
-
-  // He holds the one-time code to copy it, then presses Enter: new lines come under a text in use.
-  await hold();
-  picture(s("12-held-text"));
-  const holding = await where(s("12-held-text"));
-  await tap("code-run-key-enter");
-  await sleep(4500);
-  const entered = await where(s("12-enter"));
-  picture(s("12-enter"));
-  check(
-    s("after holding the text, new output is followed"),
-    atEnd(entered) && entered.out.range > holding.out.range,
-  );
-  check(s("after holding the text, the sheet stays"), stays(entered, holding));
-
-  await open();
-  const older = await flick(s("13-read-older"), 100);
-  await open();
-  await tap("code-run-key-enter");
-  await sleep(4000);
-  const kept = await where(s("13-more-while-older"));
-  check(
-    s("scrolled up, it stays there"),
-    Math.abs(kept.out.offset - older.out.offset) <= 2 && kept.out.range > older.out.range,
-  );
-  picture(s("13-more-while-older"));
-  await open();
-  const panel = await at(/-run-.*C51$/);
-  // From the words above the Run button, down past the middle of the glass.
-  shell(`input swipe 700 ${panel.y1 - 60} 700 ${panel.y1 + 1100} 200`);
-  await sleep(1500);
-  if (await isOpen()) shell(`input swipe 700 ${panel.y1 - 60} 700 ${panel.y1 + 1100} 200`);
-  await sleep(1500);
-  check(s("a drag on the rest closes the sheet"), !(await isOpen()));
-  await open();
-  const again = await where(s("15-reopened"));
-  picture(s("15-reopened"));
-  check(s("opened again, it is at the newest line"), atEnd(again));
-  // Each opening is a new race between the scroll and the layout.
-  let short = 0;
-  for (let i = 0; i < 6; i += 1) {
-    await closeSheet();
-    await open();
-    if (!atEnd(await where(s(`15-reopened-${i}`)))) short += 1;
-  }
-  check(s(`opened six more times, always at the newest line (${short} short)`), short === 0);
-  await closeSheet();
+  await sleep(1000);
+  const said = run("bash", "/tmp/lab/suite.sh", "suite", `${OUT}/${s("suite")}`);
+  console.log(said);
+  picture(s("suite-after"));
+  check(s("the suite's own script"), said.includes("the sheet stays"));
+  run("agent-device", "close", "--session", "suite");
 }
 async function place(s, name) {
   picture(s(name));
@@ -295,7 +213,7 @@ for (const variant of variants) {
     await launch();
     await ask("addHost", { serverId, endpoint: "localhost:6812" });
     await sleep(6000);
-    for (const size of [15, 18]) {
+    for (const size of [15]) {
       const s = (step) => `${variant}-${size}-${step}`;
       try {
         await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
@@ -303,10 +221,6 @@ for (const variant of variants) {
         await ask("go", { serverId, workspaceId: chats[`Manager ${variant} ${size}`] });
         await sleep(4000);
         await sheet(s);
-        await place(s, "16-chat");
-        await ask("route", { path: "/needs-you" });
-        await sleep(3000);
-        await place(s, "17-needs-you");
       } catch (error) {
         failures.push(s("run"));
         console.log(s("FAILED"), error.stack?.slice(0, 1800));

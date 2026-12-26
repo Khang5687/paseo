@@ -24,6 +24,7 @@ env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812
   >> "$out/daemon.log" 2>&1 &
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" $names || exit 1
+npm install -g agent-device@0.22.15
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 timeout 3600 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
