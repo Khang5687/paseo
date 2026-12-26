@@ -17,7 +17,7 @@ const foregroundMapping = (theme: Theme) => ({ color: theme.colors.foreground })
 const BOARD_ICON = <ThemedJoystick size={controlIconSize.sm} uniProps={foregroundMapping} />;
 
 /** False when he opened the chat again since, from Needs you: then the way back is that page. */
-function useCameFromBoard(serverId: string, workspaceId: string): boolean {
+export function useCameFromBoard(serverId: string, workspaceId: string): boolean {
   const boardLeftForIt = useBoardPlace((state) => state.leftFor === `${serverId}:${workspaceId}`);
   const cameFromNeedsYou = useCameFromNeedsYou({ serverId, workspaceId });
   return boardLeftForIt && !cameFromNeedsYou;

@@ -1,9 +1,9 @@
 import { memo, useCallback, useMemo, type ReactNode } from "react";
 import { useChatFindTitleAction } from "@/agent-stream/chat-find/reach";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { BackToBoardButton } from "@/control-board/back-to-board-button";
+import { BackToBoardButton, useCameFromBoard } from "@/control-board/back-to-board-button";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
-import { BackToNeedsYouButton } from "@/needs-you/back-to-needs-you";
+import { BackToNeedsYouButton, useCameFromNeedsYou } from "@/needs-you/back-to-needs-you";
 import type { WorkspaceCompactHeaderTabs } from "@/screens/workspace/adaptive-workspace-chrome";
 import {
   CompactWorkspaceHeader,
@@ -11,6 +11,7 @@ import {
   WorkspaceWindowActions,
 } from "@/screens/workspace/compact-workspace-header";
 import { WorkspaceHeaderMenuMobile } from "@/screens/workspace/workspace-header-menu";
+import { resolveWorkspaceActionPlacement, useWindowLayout } from "@/window-layout";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import { usePanelStore } from "@/stores/panel-store";
 import { useWorkspaceRef, useWorkspaceScreenModel } from "@/workspace/context";
@@ -40,6 +41,15 @@ export interface WorkspaceCompactHeaderProps {
   showWorkspaceSetup: boolean;
   onOpenSetupTab: () => void;
   onReloadAgent: (agentId: string) => Promise<void> | void;
+}
+
+/**
+ * The chat of a workspace with only that tab. There is nothing to switch to then, so a phone gives
+ * the tab switcher's place to the title, and the ⋯ menu offers what the switcher did.
+ */
+function getSoleChatId(tabs: readonly WorkspaceTabDescriptor[]): string | null {
+  const target = tabs.length === 1 ? tabs[0].target : null;
+  return target?.kind === "agent" ? target.agentId : null;
 }
 
 /**
@@ -95,20 +105,18 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
     [chatTerminalToggle, explorerAction],
   );
   const subtitle = useHeaderProjectRow(fields, activeChat?.agentId ?? null);
-  const hostNotice = useMemo(
-    () => (
-      <>
-        {headerVariant === "compact" ? (
-          <>
-            <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
-            <BackToNeedsYouButton serverId={serverId} workspaceId={workspaceId} />
-          </>
-        ) : null}
-        <HostRefusalHeaderButton serverId={serverId} />
-      </>
-    ),
-    [headerVariant, serverId, workspaceId],
-  );
+  const cameFromNeedsYou = useCameFromNeedsYou(workspace);
+  const cameFromBoard = useCameFromBoard(serverId, workspaceId);
+  // Beside the menu button it would leave the title a few letters. A swipe still opens the sidebar.
+  let leading: ReactNode;
+  if (cameFromNeedsYou) {
+    leading = <BackToNeedsYouButton serverId={serverId} workspaceId={workspaceId} />;
+  } else if (cameFromBoard) {
+    leading = <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />;
+  }
+  const hostNotice = useMemo(() => <HostRefusalHeaderButton serverId={serverId} />, [serverId]);
+  const actionsInBar = resolveWorkspaceActionPlacement(useWindowLayout()) === "vertical-bar";
+  const soleChatId = isCompact && !actionsInBar && paneTabs ? getSoleChatId(paneTabs.tabs) : null;
   const tabSwitcher = useMemo(
     () =>
       paneTabs ? (
@@ -130,9 +138,10 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
           onCloseTabsAbove={paneTabs.actions.closeAbove}
           onCloseTabsBelow={paneTabs.actions.closeBelow}
           onCloseOtherTabs={paneTabs.actions.closeOthers}
+          hasNothingToSwitch={soleChatId !== null}
         />
       ) : null,
-    [paneTabs, workspace, commands, dialogs, createTerminalDisabled, onReloadAgent],
+    [paneTabs, soleChatId, workspace, commands, dialogs, createTerminalDisabled, onReloadAgent],
   );
   const showCreateBrowserTab = commands.create.isBrowserSupported();
   const menu = useMemo(
@@ -148,12 +157,18 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
         canReopenClosedTab={canReopenClosedTab}
         onReopenClosedTab={commands.tabs.reopenClosed}
         onCreateTerminal={commands.create.terminal}
+        onCreateDraft={commands.create.draft}
+        soleChatId={soleChatId}
+        onReloadAgent={onReloadAgent}
+        onCopyResumeCommand={commands.copy.resumeCommand}
         onCreateBrowser={commands.create.browser}
         activeChat={activeChat}
       />
     ),
     [
       activeChat,
+      soleChatId,
+      onReloadAgent,
       menuActions,
       paneTabs?.actions.pane,
       isFocusModeEnabled,
@@ -174,6 +189,7 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
       title={fields.title}
       subtitle={subtitle}
       titleAction={titleAction}
+      leading={leading}
       inDesktopTitlebar={inDesktopTitlebar}
       hostNotice={hostNotice}
       tabSwitcher={tabSwitcher}

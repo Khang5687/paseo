@@ -6,7 +6,11 @@ import { useTranslation } from "react-i18next";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
 import Globe from "lucide-react-native/icons/globe";
 import LayoutGrid from "lucide-react-native/icons/layout-grid";
+import Copy from "lucide-react-native/icons/copy";
 import RotateCcw from "lucide-react-native/icons/rotate-ccw";
+import RotateCw from "lucide-react-native/icons/rotate-cw";
+import SquarePen from "lucide-react-native/icons/square-pen";
+import SquareTerminal from "lucide-react-native/icons/square-terminal";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import type { TerminalProfile } from "@getpaseo/protocol/messages";
 import { useActionRegistry } from "@/actions";
@@ -63,12 +67,20 @@ const ThemedEllipsis = withUnistyles(Ellipsis);
 const ThemedGlobe = withUnistyles(Globe);
 const ThemedLayoutGrid = withUnistyles(LayoutGrid);
 const ThemedRotateCcw = withUnistyles(RotateCcw);
+const ThemedRotateCw = withUnistyles(RotateCw);
+const ThemedCopy = withUnistyles(Copy);
+const ThemedSquarePen = withUnistyles(SquarePen);
+const ThemedSquareTerminal = withUnistyles(SquareTerminal);
 
 const mutedColorMapping = (theme: Theme) => ({ color: theme.colors.foregroundMuted });
 
 const MENU_NEW_BROWSER_ICON = <ThemedGlobe size={16} uniProps={mutedColorMapping} />;
 const MENU_REOPEN_CLOSED_ICON = <ThemedRotateCcw size={16} uniProps={mutedColorMapping} />;
 const MENU_TOOLS_ICON = <ThemedLayoutGrid size={16} uniProps={mutedColorMapping} />;
+const MENU_NEW_AGENT_ICON = <ThemedSquarePen size={16} uniProps={mutedColorMapping} />;
+const MENU_NEW_TERMINAL_ICON = <ThemedSquareTerminal size={16} uniProps={mutedColorMapping} />;
+const MENU_COPY_ICON = <ThemedCopy size={16} uniProps={mutedColorMapping} />;
+const MENU_RELOAD_ICON = <ThemedRotateCw size={16} uniProps={mutedColorMapping} />;
 const TOOLS_PAGE_ID = "workspaceHeaderTools";
 const NO_LABELS: readonly string[] = [];
 function WorkspaceHeaderMenuTriggerIcon() {
@@ -390,6 +402,40 @@ function HeaderMenuProfileItem({
   );
 }
 
+/** The rows the tab switcher has for a chat and the chat menu does not. */
+function SoleChatRows({
+  agentId,
+  onReloadAgent,
+  onCopyResumeCommand,
+}: {
+  agentId: string;
+} & Pick<WorkspaceHeaderMenuMobileProps, "onReloadAgent" | "onCopyResumeCommand">) {
+  const { t } = useTranslation();
+  const handleReload = useCallback(() => void onReloadAgent(agentId), [agentId, onReloadAgent]);
+  const handleCopy = useCallback(
+    () => void onCopyResumeCommand(agentId),
+    [agentId, onCopyResumeCommand],
+  );
+  return (
+    <>
+      <DropdownMenuItem
+        testID="workspace-header-copy-resume-command"
+        leading={MENU_COPY_ICON}
+        onSelect={handleCopy}
+      >
+        {t("workspace.tabs.menu.copyResumeCommand")}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        testID="workspace-header-reload-agent"
+        leading={MENU_RELOAD_ICON}
+        onSelect={handleReload}
+      >
+        {t("workspace.tabs.menu.reloadAgent")}
+      </DropdownMenuItem>
+    </>
+  );
+}
+
 export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDesktopProps {
   pane?: WorkspaceCompactHeaderActions["pane"];
   onExitFocusMode?: () => void;
@@ -399,12 +445,21 @@ export interface WorkspaceHeaderMenuMobileProps extends WorkspaceHeaderMenuDeskt
   createTerminalDisabled: boolean;
   canReopenClosedTab: boolean;
   onReopenClosedTab: () => void;
-  onCreateTerminal: (input: { profile: TerminalProfile; paneId?: string }) => void;
+  onCreateTerminal: (input: { profile?: TerminalProfile; paneId?: string }) => void;
+  onCreateDraft: (input: { paneId?: string }) => void;
+  /**
+   * The workspace's only tab, when the header shows no tab switcher for it: the menu then offers
+   * what the switcher did.
+   */
+  soleChatId: string | null;
+  onReloadAgent: (agentId: string) => Promise<void> | void;
+  onCopyResumeCommand: (agentId: string) => Promise<void> | void;
   onCreateBrowser: (input?: { paneId?: string }) => void;
 }
 
 /**
- * Compact layouts have no tab strip. New agent and New terminal sit in the tab switcher's footer;
+ * Compact layouts have no tab strip. New agent and New terminal sit in the tab switcher's footer,
+ * and with one chat open, when a phone shows no switcher, at the top of this menu;
  * the rarer launches, the pane controls, scripts and plugin buttons sit on one "Tabs and tools"
  * page under the chat menu (owner decision Q475), so the chat menu reads the same as everywhere
  * else.
@@ -420,6 +475,10 @@ export function WorkspaceHeaderMenuMobile({
   canReopenClosedTab,
   onReopenClosedTab,
   onCreateTerminal,
+  onCreateDraft,
+  soleChatId,
+  onReloadAgent,
+  onCopyResumeCommand,
   onCreateBrowser,
   pane,
   onExitFocusMode,
@@ -436,6 +495,11 @@ export function WorkspaceHeaderMenuMobile({
   );
   const handleCreateTerminalWithProfile = useCallback(
     (profile: TerminalProfile) => onCreateTerminal({ profile, paneId }),
+    [onCreateTerminal, paneId],
+  );
+  const handleNewAgent = useCallback(() => onCreateDraft({ paneId }), [onCreateDraft, paneId]);
+  const handleNewTerminal = useCallback(
+    () => onCreateTerminal({ paneId }),
     [onCreateTerminal, paneId],
   );
   const { t } = useTranslation();
@@ -485,6 +549,13 @@ export function WorkspaceHeaderMenuMobile({
           >
             {t("workspace.tabs.actions.reopenClosedTab")}
           </DropdownMenuItem>
+          {soleChatId ? (
+            <SoleChatRows
+              agentId={soleChatId}
+              onReloadAgent={onReloadAgent}
+              onCopyResumeCommand={onCopyResumeCommand}
+            />
+          ) : null}
           {onExitFocusMode ? (
             <DropdownMenuItem onSelect={onExitFocusMode}>
               {t("workspace.tabs.actions.exitFocusMode")}
@@ -536,8 +607,11 @@ export function WorkspaceHeaderMenuMobile({
       handleCreateTerminalWithProfile,
       handleEditProfiles,
       onExitFocusMode,
+      onCopyResumeCommand,
+      onReloadAgent,
       onReopenClosedTab,
       pane,
+      soleChatId,
       pluginMenu.rows,
       profiles,
       reopenShortcut,
@@ -591,6 +665,27 @@ export function WorkspaceHeaderMenuMobile({
         pages={pages}
         sheetTitle={t("workspace.header.actions.workspaceActions")}
       >
+        {/* First, because the chat's own rows fill a phone's screen. */}
+        {soleChatId ? (
+          <>
+            <DropdownMenuItem
+              testID="workspace-header-new-agent"
+              leading={MENU_NEW_AGENT_ICON}
+              onSelect={handleNewAgent}
+            >
+              {t("workspace.header.actions.newAgent")}
+            </DropdownMenuItem>
+            <DropdownMenuItem
+              testID="workspace-header-new-terminal"
+              leading={MENU_NEW_TERMINAL_ICON}
+              disabled={createTerminalDisabled}
+              onSelect={handleNewTerminal}
+            >
+              {t("workspace.header.actions.newTerminal")}
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         {chatMenu.workspaceId ? (
           <WorkspaceHeaderChatMenuItems
             {...workspaceActions}

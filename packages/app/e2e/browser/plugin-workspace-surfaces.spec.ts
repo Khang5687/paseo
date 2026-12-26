@@ -1047,7 +1047,7 @@ test("workspace layout example opens over a phone's chat", async ({ page }) => {
       await closeMobileExplorer(page);
       await expectMobileExplorerHidden(page);
       await expect(
-        page.getByRole("button", { name: "Switch tabs (1 open)" }).filter({ visible: true }),
+        page.getByTestId("workspace-header-menu-trigger").filter({ visible: true }),
       ).toBeVisible();
     });
 

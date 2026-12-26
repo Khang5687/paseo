@@ -8,6 +8,7 @@ import {
 } from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
+import { swipeTouchHorizontal } from "../support/helpers/settings";
 
 // Back and Forward on an iPad held sideways: through chats, the Board and Needs you, the held list,
 // and an archived chat that both step over. On a phone, the way back to Needs you. Driven by taps.
@@ -193,7 +194,15 @@ test.describe("phone width", () => {
       await page.getByTestId("sidebar-project-chip-needs-you").tap();
       const top = await openLastFromNeedsYou(page, last);
       await expect(backKey).toBeVisible();
+      // It takes the menu button's place, so the title keeps its room. A swipe still opens the
+      // sidebar.
+      await expect(page.locator('[data-testid="menu-button"]:visible')).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath("phone-chat-from-needs-you.png") });
+      const sidebarChip = page.getByTestId("sidebar-project-chip-needs-you");
+      await swipeTouchHorizontal(page, { startX: 8, endX: 300 });
+      await expect(sidebarChip).toBeInViewport();
+      await swipeTouchHorizontal(page, { startX: 320, endX: 20 });
+      await expect(sidebarChip).not.toBeInViewport();
 
       await backKey.tap();
       await expect(page.getByTestId("needs-you-screen")).toBeVisible({ timeout: 30_000 });

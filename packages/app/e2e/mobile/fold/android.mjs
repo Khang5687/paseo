@@ -41,7 +41,8 @@ function stateId(name) {
 
 async function expectLayout(posture) {
   const compact = posture === "CLOSED";
-  const expectedId = compact ? "workspace-tab-switcher-trigger" : "workspace-tabs-scroll";
+  // A phone header with one chat open has no tab switcher, so the menu button stands for it.
+  const expectedId = compact ? "workspace-header-menu-trigger" : "workspace-tabs-scroll";
   const unexpectedId = compact ? "workspace-tabs-scroll" : "workspace-tab-switcher-trigger";
   const deadline = Date.now() + 15_000;
   let nodes = [];
