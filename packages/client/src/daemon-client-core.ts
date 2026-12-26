@@ -1188,6 +1188,8 @@ export interface FetchAgentTimelineOptions {
   limit?: number;
   projection?: FetchAgentTimelineProjection;
   mergeWindow?: boolean;
+  /** Never starts the agent: fails when the host holds no history. Gate on `server_info.features.timelineStoredOnly`. */
+  storedOnly?: boolean;
   requestId?: string;
   timeout?: number;
 }
@@ -4867,6 +4869,7 @@ export class DaemonClientCore {
       ...(typeof options.limit === "number" ? { limit: options.limit } : {}),
       ...(options.projection ? { projection: options.projection } : {}),
       ...(options.mergeWindow === true ? { mergeWindow: true } : {}),
+      ...(options.storedOnly === true ? { storedOnly: true } : {}),
     });
 
     const payload = await this.sendRequest({

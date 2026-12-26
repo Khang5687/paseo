@@ -131,6 +131,8 @@ export interface TimelineReplica {
   readCursor(agentId: string): { epoch: string; endSeq: number } | undefined;
   readRange(agentId: string): AgentTimelineCursorState | undefined;
   timelineUpdated(agentId: string): void;
+  /** Saves a tail page of a chat nobody has opened. Memory and the screen stay as they are. */
+  saveAhead(page: TimelineResponsePayload): void;
   catchUpOwed(agentId: string): void;
   catchUpSettled(agentId: string): void;
   /** Forgets a released chat's cached range, so showing it again reads the cache afresh. */
@@ -255,6 +257,30 @@ class TimelineReplicaOwner implements TimelineReplica {
       range: timeline.status === "synced" ? timeline.range : null,
       hasOlder: timeline.status === "synced" && timeline.older === "available",
       unsettledTurn: selectAgentUnsettledTurn(session, agentId),
+    });
+  }
+
+  saveAhead(page: TimelineResponsePayload): void {
+    const { agentId } = page;
+    // A chat opened meanwhile saves its own messages, and they are newer.
+    const session = useSessionStore.getState().sessions[this.serverId];
+    if (selectAgentTimelineState(session, agentId).status !== "cold") return;
+    if (page.error || page.entries.length === 0) return;
+    const result = processTimelineResponse({
+      payload: page,
+      currentTail: [],
+      currentHead: [],
+      currentCursor: undefined,
+      isInitializing: true,
+      hasActiveInitDeferred: true,
+      initRequestDirection: "tail",
+      sendingClientMessageIds: [],
+    });
+    this.storage.commitTimeline(this.serverId, agentId, {
+      agentId,
+      items: [...result.tail, ...result.head],
+      range: result.cursor ?? null,
+      hasOlder: result.older === "available",
     });
   }
 

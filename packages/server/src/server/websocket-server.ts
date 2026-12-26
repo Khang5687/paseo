@@ -3950,6 +3950,8 @@ export class VoiceAssistantWebSocketServer {
         selectiveAgentTimeline: true,
         // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.
         timelineFreshnessCheck: true,
+        // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+        timelineStoredOnly: true,
         explicitEventSubscriptions: true,
         // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
         canonicalSubmittedPrompts: true,

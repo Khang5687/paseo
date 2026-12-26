@@ -136,6 +136,7 @@ import {
 import {
   ensureAgentLoaded,
   loadAgentCommands,
+  findStoredAgentHistory,
   loadAgentHistory,
   type AgentHistorySource,
 } from "./agent/agent-loading.js";
@@ -974,6 +975,35 @@ function toScopeTarget(record: PersistedWorkspaceRecord): WorkspaceScopeTarget {
     projectId: record.projectId,
     cwd: record.cwd,
     createdAt: record.createdAt,
+  };
+}
+
+function failedTimelineResponse(
+  msg: Extract<SessionInboundMessage, { type: "fetch_agent_timeline_request" }>,
+  direction: AgentTimelineFetchDirection,
+  error: string,
+): SessionOutboundMessage {
+  return {
+    type: "fetch_agent_timeline_response",
+    payload: {
+      requestId: msg.requestId,
+      agentId: msg.agentId,
+      agent: null,
+      direction,
+      projection: "projected",
+      epoch: "",
+      reset: false,
+      staleCursor: false,
+      gap: false,
+      window: { minSeq: 0, maxSeq: 0, nextSeq: 0 },
+      startCursor: null,
+      endCursor: null,
+      hasOlder: false,
+      hasNewer: false,
+      ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
+      entries: [],
+      error,
+    },
   };
 }
 
@@ -10949,7 +10979,17 @@ export class Session {
     const cursor = msg.cursor ? this.readWireCursor(msg.cursor, source) : undefined;
 
     try {
-      const historySource = await this.resolveAgentHistorySource(msg.agentId);
+      const historySource =
+        msg.storedOnly === true
+          ? await findStoredAgentHistory(msg.agentId, {
+              agentManager: this.agentManager,
+              agentStorage: this.agentStorage,
+            })
+          : await this.resolveAgentHistorySource(msg.agentId);
+      if (!historySource) {
+        this.emitForSource(failedTimelineResponse(msg, direction, "No stored history"), source);
+        return;
+      }
       const historyProvider =
         historySource.kind === "live"
           ? historySource.agent.provider
@@ -11055,28 +11095,11 @@ export class Session {
         "Failed to handle fetch_agent_timeline_request",
       );
       this.emitForSource(
-        {
-          type: "fetch_agent_timeline_response",
-          payload: {
-            requestId: msg.requestId,
-            agentId: msg.agentId,
-            agent: null,
-            direction,
-            projection,
-            epoch: "",
-            reset: false,
-            staleCursor: false,
-            gap: false,
-            window: { minSeq: 0, maxSeq: 0, nextSeq: 0 },
-            startCursor: null,
-            endCursor: null,
-            hasOlder: false,
-            hasNewer: false,
-            ...(msg.mergeWindow === true ? { mergeWindow: true } : {}),
-            entries: [],
-            error: error instanceof Error ? error.message : String(error),
-          },
-        },
+        failedTimelineResponse(
+          msg,
+          direction,
+          error instanceof Error ? error.message : String(error),
+        ),
         source,
       );
     }

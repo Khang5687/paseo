@@ -180,6 +180,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     viewedTimelineSyncRef.current?.setActive(isAppVisible);
   }, [isAppVisible]);
 
+  // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+  const canReadAhead = useHostFeature(serverId, "timelineStoredOnly");
+  useEffect(() => {
+    if (!canReadAhead || !isConnected || !isAppVisible) return undefined;
+    return getHostRuntimeStore().readTimelinesAhead(serverId);
+  }, [canReadAhead, isAppVisible, isConnected, serverId]);
+
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
     client,
