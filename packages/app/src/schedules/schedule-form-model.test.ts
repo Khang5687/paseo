@@ -272,6 +272,7 @@ it("rule: a new schedule opens with the project and model of the chat he came fr
             preferences,
           },
         });
+        expect(form.getState().isolation).toBe(preferences.isolation ?? "local");
         form.setPrompt("Look at the tests.");
         form.applyProjectTargets(PROJECT_TARGETS);
         const isOpen = start !== null && start.serverId !== "host-c";

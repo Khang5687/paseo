@@ -36,7 +36,7 @@ beforeEach(() => {
           serverId: HOST,
           provider: "mock",
           model: "asked-for",
-          runtimeInfo: { model: "runs-on" },
+          runtimeInfo: { model: "runs-on", thinkingOptionId: "low" },
           thinkingOptionId: "high",
         } as unknown as Agent,
       ],
@@ -64,8 +64,7 @@ it("starts with the chat's project folder, not its worktree, and the model its a
 it("takes the effort its agent runs with when the chat saved none", () => {
   const sessions = useSessionStore.getState();
   const agent = sessions.sessions[HOST]!.agents.get("agent")!;
-  const runtimeInfo = { ...agent.runtimeInfo!, thinkingOptionId: "low" };
-  sessions.setAgents(HOST, new Map([["agent", { ...agent, thinkingOptionId: null, runtimeInfo }]]));
+  sessions.setAgents(HOST, new Map([["agent", { ...agent, thinkingOptionId: null }]]));
   came(CHAT);
   expect(readScheduleStart()?.thinkingOptionId).toBe("low");
 });
