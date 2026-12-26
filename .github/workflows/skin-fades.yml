@@ -1,0 +1,61 @@
+# Throwaway lab: draws a picture behind the whole app and lists what paints over it. Never merged.
+name: Skin fades
+on: { push: { branches: ["scratch/skin-fades-audit*"] } }
+permissions: { contents: read }
+env: { ONNXRUNTIME_NODE_INSTALL: skip }
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: { shard: [1, 2, 3, 4, 5, 6, 7, 8] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - id: modules
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - if: steps.modules.outputs.cache-hit == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules/.fork-packages-stamp
+            packages/*/dist
+            packages/expo-two-way-audio/build
+            packages/highlight/src/generated
+            packages/protocol/codegen/generated
+            packages/protocol/src/generated
+          key: fork-check-packages-${{ steps.keys.outputs.packages }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+      - run: |
+          bash lab/skin-on.sh
+          cp lab/lab-skin.ts packages/app/src/skins/lab-skin.ts
+          cp lab/audit.ts packages/app/e2e/support/audit.ts
+          node lab/audit-on.mjs
+          (cd packages/app && npx playwright install chromium) &
+          node scripts/npm-retry.mjs install -g @anthropic-ai/claude-code @openai/codex@0.105.0 &
+          NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+          (cd packages/app && PASEO_WEB_PROFILING=1 npx expo export --platform web)
+          wait
+      - run: cd packages/app && timeout 1500 npx playwright test --project=browser --retries=0 --shard=${{ matrix.shard }}/8 --reporter=line || true
+        env:
+          E2E_WEB_DIST_DIR: packages/app/dist
+          E2E_WORKERS: "3"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audit-${{ matrix.shard }}
+          path: /tmp/audit
+          retention-days: 7
