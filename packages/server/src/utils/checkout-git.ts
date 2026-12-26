@@ -5168,7 +5168,13 @@ export async function mergeToBase(
         acceptExitCodes: [0, 1],
       });
       if (squash.exitCode === 1) {
-        cancel = () => cancelConflictedSquash(target);
+        // Where it could fast-forward it met no conflict: a file was in the way and nothing started.
+        // An agent may have staged a file since the check, and a reset would delete it.
+        const fastForward = await runGitCommand(
+          ["merge-base", "--is-ancestor", "HEAD", sourceRef],
+          { cwd: operationCwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+        );
+        if (fastForward.exitCode === 1) cancel = () => cancelConflictedSquash(target);
         throw new Error(`Squash merge failed\n${squash.stderr}\n${squash.stdout}`);
       }
       const message =

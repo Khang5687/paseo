@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pino from "pino";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGitMutationService } from "../server/session/git-mutation/git-mutation-service.js";
 import { createNoopWorkspaceGitService } from "../server/test-utils/workspace-git-service-stub.js";
 import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
@@ -59,7 +59,10 @@ beforeEach(() => {
   }
   git(repo, "worktree", "add", "-q", mainWorktree, "main");
 });
-afterEach(() => removeTempDirSync(root));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  removeTempDirSync(root);
+});
 
 const OPEN: Record<GitOperation, (cwd: string) => void> = {
   merge: (cwd) => stop(cwd, ["merge", "side"]),
@@ -285,6 +288,26 @@ describe("rule: a squash into base that does not finish leaves the base as it wa
       write("work.txt", "mine\n");
       hook("post-checkout", "git add work.txt");
       await expect(squash()).rejects.toThrow(STAGED);
+      expect(git(mainWorktree, "status", "--porcelain")).toBe(
+        "A  work.txt\n?? merge-conflict.txt\n",
+      );
+      expect(read("work.txt")).toBe("mine\n");
+    });
+
+    it("who stages a file right before git starts", async () => {
+      git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+      commit(repo, "merge-conflict.txt", "from the branch\n");
+      write("merge-conflict.txt", "mine\n");
+      write("work.txt", "mine\n");
+      const realGit = execFileSync("sh", ["-c", "command -v git"]).toString().trim();
+      mkdirSync(join(root, "bin"));
+      writeFileSync(
+        join(root, "bin", "git"),
+        `#!/bin/sh\ncase "$*" in *--squash*) '${realGit}' add work.txt ;; esac\nexec '${realGit}' "$@"\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+      await expect(squash()).rejects.toThrow();
       expect(git(mainWorktree, "status", "--porcelain")).toBe(
         "A  work.txt\n?? merge-conflict.txt\n",
       );
