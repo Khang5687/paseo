@@ -482,10 +482,11 @@ test("double tap on an old card: Post is not Yes, post", async ({ page, isolated
   });
 });
 
-test("double tap in Needs you: a card that gets shorter does not post", async ({ page }) => {
+test("double tap in Needs you: a card that gets shorter takes no second tap", async ({ page }) => {
   await withCard(page, async (agent) => {
     const card = page.getByTestId("post-card");
     const main = card.getByTestId("send-card-main");
+    const quiet = card.getByTestId("send-card-quiet");
     const hide = card.getByText("Hide the old words");
     const middle = async (of: typeof main) => {
       const box = (await of.boundingBox())!;
@@ -509,8 +510,8 @@ test("double tap in Needs you: a card that gets shorter does not post", async ({
     // As many old lines as bring the button to where the link was.
     const id = await withOldLines(lines);
     const link = (await hide.boundingBox())!;
-    const button = (await main.boundingBox())!;
-    console.log("lines", lines, "link", JSON.stringify(link), "button", JSON.stringify(button));
+    // On his phone the link stands over "Don't post".
+    const button = (await quiet.boundingBox())!;
     await page.screenshot({ path: path.resolve(__dirname, "../../test-results/pictures/shorter-before.png") });
     const spot = [Math.max(link.x, button.x) + 8, link.y + link.height / 2] as const;
     expect(spot[0]).toBeLessThan(link.x + link.width);
@@ -518,9 +519,9 @@ test("double tap in Needs you: a card that gets shorter does not post", async ({
     await page.waitForTimeout(150);
     await page.mouse.click(...spot);
     await page.waitForTimeout(1500);
-    const moved = (await main.boundingBox())!;
+    expect((await state(agent.agentId, id)).state).toBe("waiting");
+    const moved = (await quiet.boundingBox())!;
     expect(moved.y).toBeLessThan(spot[1]);
     expect(moved.y + moved.height).toBeGreaterThan(spot[1]);
-    expect((await state(agent.agentId, id)).state).toBe("waiting");
   });
 });
