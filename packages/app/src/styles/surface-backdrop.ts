@@ -1,3 +1,5 @@
+import { isWeb } from "@/constants/platform";
+
 /**
  * The surface something is drawn on top of.
  *
@@ -33,14 +35,15 @@ export type SidebarSurfaceBackdrop = Extract<
 >;
 
 /**
- * The ring a dot or a count carries to stand clear of what it overlaps: `width` wide, drawn inside
- * the `size` box. A transparent border would show the mark's own fill underneath and make the mark
- * bigger, so where the surface is transparent the ring becomes empty room around it instead.
+ * The ring a dot or a count carries to stand clear of what it overlaps: `width` wide, inside the
+ * `size` box. Under a transparent border the mark's own fill would show and make the mark bigger.
+ * So on the web the ring is a shadow around a smaller mark; the color cannot tell whether to leave
+ * it out, as theme colors are CSS variables there. On native it is a border, or empty room.
  */
 export function knockoutRing(surface: string, { size, width }: { size: number; width: number }) {
-  if (surface !== "transparent") {
-    return { minWidth: size, height: size, margin: 0, borderWidth: width, borderColor: surface };
-  }
   const mark = size - 2 * width;
-  return { minWidth: mark, height: mark, margin: width, borderWidth: 0, borderColor: surface };
+  const alone = { minWidth: mark, height: mark, margin: width };
+  if (isWeb) return { ...alone, boxShadow: `0 0 0 ${width}px ${surface}` };
+  if (surface === "transparent") return alone;
+  return { minWidth: size, height: size, borderWidth: width, borderColor: surface };
 }
