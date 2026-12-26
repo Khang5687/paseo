@@ -5,6 +5,7 @@ import { readSavedContent } from "@/downloads/saved-content";
 import { saveFile } from "@/downloads/save-file";
 import type { OpenWithFile } from "@/downloads/open-with";
 import type { SaveOutcome, SavePreferences } from "@/downloads/types";
+import type { OfflineFile } from "@/offline-files/store";
 import type { OfflineSaveProgress, OfflineSaveResult } from "@/offline-files/saver";
 import type { HostProfile } from "@/types/host-connection";
 import { buildDaemonWebSocketUrl } from "@/utils/daemon-endpoints";
