@@ -1,10 +1,6 @@
 import { File, Paths } from "expo-file-system";
 import { useEffect } from "react";
-import {
-  useSafeAreaFrame,
-  useSafeAreaInsets,
-  type Metrics,
-} from "react-native-safe-area-context";
+import { useSafeAreaFrame, useSafeAreaInsets, type Metrics } from "react-native-safe-area-context";
 import { nativeReadyAtPush } from "../modules/paseo-ready-at-push";
 import { readyAtPush } from "@/ready-at-push";
 

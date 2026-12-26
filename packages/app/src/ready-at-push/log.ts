@@ -22,7 +22,12 @@ export async function sendReadyLog(port: ReadyLogPort): Promise<void> {
   });
   for (const serverId of new Set(log.map(({ data }) => data.serverId))) {
     const own = log.filter(({ data }) => data.serverId === serverId);
-    if (await port.send(serverId, own.map(({ data }) => data))) {
+    if (
+      await port.send(
+        serverId,
+        own.map(({ data }) => data),
+      )
+    ) {
       port.sent(JSON.stringify(own.map(({ raw }) => raw)));
     }
   }
