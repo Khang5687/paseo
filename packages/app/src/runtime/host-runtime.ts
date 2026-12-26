@@ -1311,6 +1311,11 @@ export class HostRuntimeController {
     if (!this.started || this.suspended) return;
     this.suspended = true;
     this.probeRequestVersion += 1;
+    // Its results no longer count, so the first round after resume does not wait for it.
+    this.probeCycleInFlight = null;
+    this.connectionTimeouts.clear();
+    // Nor for the wait between tries, which grows to 30 s.
+    if (this.snapshot.connectionStatus !== "online") this.connectionLastProbedAt.clear();
     if (this.probeIntervalHandle) {
       clearInterval(this.probeIntervalHandle);
       this.probeIntervalHandle = null;
@@ -1634,6 +1639,11 @@ export class HostRuntimeController {
       });
     };
 
+    // A round waits for its slowest try, so a dead address must not make the tries longer while
+    // another one fails for a different reason and may be back at any moment.
+    const timeouts = Math.min(
+      ...this.host.connections.map(({ id }) => this.connectionTimeouts.get(id) ?? 0),
+    );
     await new Promise<void>((resolve) => {
       const settleProbe = (): void => {
         remaining -= 1;
@@ -1658,7 +1668,7 @@ export class HostRuntimeController {
               const { client, serverId } = await this.deps.connectToDaemon({
                 host: this.host,
                 connection,
-                timeouts: this.connectionTimeouts.get(connection.id) ?? 0,
+                timeouts,
                 deviceKeys: this.deviceKeys,
               });
               this.connectionTimeouts.delete(connection.id);
@@ -1715,8 +1725,8 @@ export class HostRuntimeController {
               latencyMs: rttMs,
             });
           } catch (error) {
-            this.countTimeout(connection.id, error);
             if (this.isCurrentProbeRequest(requestVersion)) {
+              this.countTimeout(connection.id, error);
               const rejection = getConnectionHelloRejection(error);
               if (rejection) {
                 this.refusedConnectionIds.add(connection.id);

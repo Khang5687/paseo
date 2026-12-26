@@ -1,4 +1,4 @@
-import { array, assert as assertProperty, asyncProperty, integer } from "fast-check";
+import { array, assert as assertProperty, asyncProperty, boolean, integer } from "fast-check";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppStateStatus } from "react-native";
 import {
@@ -1949,44 +1949,117 @@ describe("HostRuntimeController", () => {
     await controller.stop();
   });
 
+  /** Signs in for real, over sockets that run `signIn` with the connection's id. */
+  function startWithSignIn(
+    connections: HostConnection[],
+    signIn: (connectionId: string) => Promise<void>,
+    triesGrow = true,
+  ) {
+    const clients: FakeDaemonClient[] = [];
+    const host = { ...makeHost(), connections };
+    const controller = new HostRuntimeController({
+      host,
+      deps: {
+        ...makeDeps({}, []),
+        connectToDaemon: async ({ connection, timeouts }) => {
+          const createClient = () => {
+            const client = new FakeDaemonClient();
+            client.connect = async () => {
+              await signIn(connection.id);
+              if (!client.isDisposed()) client.setConnectionState({ status: "connected" });
+            };
+            clients.push(client);
+            return client as unknown as DaemonClient;
+          };
+          const probe = await connectToDaemon(
+            connection,
+            { timeouts: triesGrow ? timeouts : 0 },
+            { ...defaultDaemonConnectionDependencies, createClient },
+          );
+          return { ...probe, serverId: host.serverId };
+        },
+      },
+    });
+    void controller.start();
+    return { controller, clients };
+  }
+
+  const liveAddress: HostConnection = { id: "live", type: "directTcp", endpoint: "live:6767" };
+  const deadAddress: HostConnection = { id: "dead", type: "directTcp", endpoint: "dead:6767" };
+  const never = () => new Promise<void>(() => {});
+
   it("rule: a host whose sign-in takes up to 18 s is reached within a minute", async () => {
     useHostRuntimeClock();
+    const signInTaking = (ms: number) => async (id: string) => {
+      if (id === "dead") await never();
+      await new Promise<void>((resolve) => setTimeout(resolve, ms));
+    };
     await assertProperty(
-      asyncProperty(integer({ min: 0, max: 18_000 }), async (signInMs) => {
-        const clients: FakeDaemonClient[] = [];
-        const createClient = () => {
-          const client = new FakeDaemonClient();
-          client.connect = async () => {
-            await new Promise<void>((resolve) => setTimeout(resolve, signInMs));
-            if (!client.isDisposed()) client.setConnectionState({ status: "connected" });
-          };
-          clients.push(client);
-          return client as unknown as DaemonClient;
-        };
-        const host = makeHost();
-        const controller = new HostRuntimeController({
-          host: { ...host, connections: [host.connections[0]!] },
-          deps: {
-            ...makeDeps({}, []),
-            connectToDaemon: async ({ connection, timeouts }) => {
-              const probe = await connectToDaemon(
-                connection,
-                { timeouts },
-                { ...defaultDaemonConnectionDependencies, createClient },
-              );
-              return { ...probe, serverId: host.serverId };
-            },
-          },
-        });
-        void controller.start();
+      asyncProperty(integer({ min: 0, max: 18_000 }), boolean(), async (signInMs, besideDead) => {
+        const { controller, clients } = startWithSignIn(
+          besideDead ? [liveAddress, deadAddress] : [liveAddress],
+          signInTaking(signInMs),
+        );
         await vi.advanceTimersByTimeAsync(60_000);
 
         expect(controller.getSnapshot().connectionStatus).toBe("online");
-        const left = clients.map(isDisposed);
-        expect(left).toEqual([...left.slice(1).fill(true), false]);
+        if (!besideDead) {
+          const left = clients.map(isDisposed);
+          expect(left).toEqual([...left.slice(1).fill(true), false]);
+        }
         await controller.stop();
       }),
       { numRuns: 50 },
+    );
+  });
+
+  it("rule: a dead address does not keep the app longer from a host that started again", async () => {
+    useHostRuntimeClock();
+    const msUntilOnline = async (startedAfterMs: number, triesGrow: boolean) => {
+      let hasStarted = false;
+      const signIn = async (id: string) => {
+        if (id === "dead") await never();
+        if (!hasStarted) throw new Error("refused");
+      };
+      const { controller } = startWithSignIn([liveAddress, deadAddress], signIn, triesGrow);
+      await vi.advanceTimersByTimeAsync(startedAfterMs);
+      hasStarted = true;
+      let ms = 0;
+      for (; controller.getSnapshot().connectionStatus !== "online" && ms < 60_000; ms += 500) {
+        await vi.advanceTimersByTimeAsync(500);
+      }
+      await controller.stop();
+      return ms;
+    };
+    await assertProperty(
+      asyncProperty(integer({ min: 0, max: 90_000 }), async (startedAfterMs) => {
+        const withFirstLimits = await msUntilOnline(startedAfterMs, false);
+        expect(await msUntilOnline(startedAfterMs, true)).toBeLessThanOrEqual(withFirstLimits);
+      }),
+      { numRuns: 100 },
+    );
+  });
+
+  it("rule: opening the app does not wait for a try from before it was put away", async () => {
+    useHostRuntimeClock();
+    let isReachable = false;
+    const signIn = async () => {
+      if (!isReachable) await never();
+    };
+    await assertProperty(
+      asyncProperty(integer({ min: 0, max: 90_000 }), async (awayAfterMs) => {
+        isReachable = false;
+        const { controller } = startWithSignIn([liveAddress, deadAddress], signIn);
+        await vi.advanceTimersByTimeAsync(awayAfterMs);
+        controller.suspend();
+        isReachable = true;
+        controller.resume();
+        await vi.advanceTimersByTimeAsync(3000);
+
+        expect(controller.getSnapshot().connectionStatus).toBe("online");
+        await controller.stop();
+      }),
+      { numRuns: 100 },
     );
   });
 
