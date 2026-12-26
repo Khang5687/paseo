@@ -15,6 +15,9 @@ function messageLines(r: SendRecord): string {
   const lines = r.messages.map((m) => {
     if (m.state === "removed") return `the owner removed it, so it was not sent. You wrote:\n${m.originalText ?? m.text}`;
     if (m.state === "sent") return m.originalText === null ? "sent" : `sent, with the owner's text. ${editOf(m)}`;
+    if (m.msgIds.length > 0 && m.state === "unknown") {
+      return `${m.msgIds.length} of ${m.parts} parts went out, in the order text, pictures, files. The next one may or may not have gone out: ${m.error}`;
+    }
     if (m.msgIds.length > 0) {
       return `went out only in part: ${m.msgIds.length} of ${m.parts}, in the order text, pictures, files. Then: ${m.error}`;
     }
@@ -38,7 +41,11 @@ function setNoticeFor(r: SendRecord): string | null {
     case "failed":
       return r.messages.some((m) => isUnsent({ state: m.state, partsSent: m.msgIds.length }))
         ? told(`stopped: ${r.error}. The owner can send the rest from the card, so do not ask for it a second time.`)
-        : told("went out only in part. Ask for a new send with only the missing parts.");
+        : told(
+            r.messages.some((m) => m.state === "unknown")
+              ? "went out only in part, and nobody can say how much. Check the chat before you ask for the rest of it."
+              : "went out only in part. Ask for a new send with only the missing parts.",
+          );
     case "unknown":
       return told(
         `stopped, and one may or may not have gone out: ${r.error}. Check the chat before you do anything. The owner settles it on the card; do not ask for it a second time.`,

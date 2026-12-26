@@ -117,6 +117,9 @@ export function markOf(card: SendCard, message: CardMessage): Mark | null {
   if (card.messages.length === 1 || card.state === "waiting" || card.state === "missed") return null;
   if (message.state === "sent") return { label: "Sent", tone: "good" };
   if (message.state === "sending") return { label: "Sending", tone: "busy" };
+  if (message.partsSent > 0 && message.state === "unknown") {
+    return { label: `At least ${message.partsSent} of ${message.parts} parts went out`, tone: "bad" };
+  }
   if (message.partsSent > 0) return { label: `${message.partsSent} of ${message.parts} parts went out`, tone: "bad" };
   if (message.state === "unknown") return { label: "May have gone out", tone: "bad" };
   if (card.state === "sending") return { label: "Waits its turn", tone: "quiet" };

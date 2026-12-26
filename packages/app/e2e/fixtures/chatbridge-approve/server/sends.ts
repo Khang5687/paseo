@@ -361,6 +361,7 @@ export class Sends {
   }
 
   told(record: SendRecord, noticeId: string): void {
+    if (this.disposed) return; // it is told once more, under the same id, and this record is no longer the true one
     const notice = record.notices.find((n) => n.id === noticeId);
     if (!notice) return;
     notice.done = true;
@@ -396,6 +397,7 @@ export class Sends {
       // The disk refused it, so no token exists and nothing goes out.
       Object.assign(record, before.record);
       Object.assign(message, before.message);
+      this.changed(); // his edits stay, so the screen has to show them
       throw err;
     }
     this.next.set(record.id, rest);
