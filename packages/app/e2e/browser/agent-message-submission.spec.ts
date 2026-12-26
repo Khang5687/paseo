@@ -407,12 +407,6 @@ async function queueMessage(page: Page, prompt: string): Promise<void> {
   await sendDraftToQueue(page);
 }
 
-async function expectFailedSubmissionRestored(page: Page, prompt: string): Promise<void> {
-  await expectComposerText(page, prompt);
-  await expectComposerEditable(page);
-  await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
-}
-
 async function expectInterruptedTurnOrderAfterReconnect(
   page: Page,
   testInfo: { workerIndex: number },
@@ -1418,7 +1412,7 @@ test.describe("Agent message submission", () => {
     await replaySteeredSleepTurnInBrowser(page, testInfo, "codex");
   });
 
-  test("repeats a queued message that loses the connection, then restores the draft", async ({
+  test("repeats a queued message that loses the connection until the host has it", async ({
     page,
   }, testInfo) => {
     test.setTimeout(120_000);
@@ -1428,7 +1422,7 @@ test.describe("Agent message submission", () => {
       model: "one-minute-stream",
       prompt: "Keep the agent running while a message queues.",
     });
-    const prompt = "Keep this draft if queueing fails.";
+    const prompt = "Queue this however often the link drops.";
     try {
       await fillComposerDraft(page, prompt);
       await sendDraftToQueue(page);
@@ -1436,13 +1430,16 @@ test.describe("Agent message submission", () => {
       expect(first.messageId).toBeTruthy();
       await gate.disconnect();
       // The host does not have it, so the app sends it again under the same id.
-      for (const count of [2, 3]) {
+      for (const count of [2, 3, 4]) {
         const repeat = await gate.waitForRequest(count);
         expect(repeat).toMatchObject({ text: prompt, messageId: first.messageId });
         await gate.disconnect();
       }
-      await expectFailedSubmissionRestored(page, prompt);
-      expect(gate.requestCount()).toBe(3);
+      await gate.waitForRequest(5);
+      gate.accept(4);
+      await expectQueuedMessageButton(page);
+      await expectComposerText(page, "");
+      expect(gate.requestCount()).toBe(5);
     } finally {
       await agent.cleanup();
     }

@@ -16,7 +16,7 @@ import {
 import {
   acceptMessageSubmission,
   beginMessageSubmission,
-  hasActiveMessageSubmission,
+  hasSubmissionOnItsWay,
   hasSubmissionAwaitingHost,
   observeMessageSubmissionCanonical,
   rejectMessageSubmission,
@@ -666,7 +666,7 @@ export function selectAgentTimelineTurnPresentation(
   return resolveTimelineTurnPresentation(
     selectAgentTurnPresentation(session, agentId),
     session?.agentTimelineUnsettledTurn.get(agentId),
-    hasActiveMessageSubmission(session?.messageSubmissions.get(agentId)),
+    hasSubmissionOnItsWay(session?.messageSubmissions.get(agentId)),
   );
 }
 

@@ -29,6 +29,15 @@ export function hasActiveMessageSubmission(
   );
 }
 
+/** Sends that left this device and that the host's messages do not show yet. */
+export function hasSubmissionOnItsWay(
+  submissions: readonly MessageSubmissionRecord[] | null | undefined,
+): boolean {
+  return (submissions ?? EMPTY_MESSAGE_SUBMISSIONS).some(
+    (submission) => !submission.providerAcknowledged && !submission.waitsForHost,
+  );
+}
+
 /**
  * Sends that may still start a turn. A host whose last message is newer than the one known when
  * the send began has taken it, so from then on the agent's own status speaks for that send. On a
