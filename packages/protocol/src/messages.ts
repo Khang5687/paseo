@@ -3044,6 +3044,9 @@ export const FetchAgentTimelineRequestMessageSchema = z.object({
   projection: z.enum(["projected", "canonical"]).optional(),
   // Allow the client to merge this bounded page outside its contiguous loaded range.
   mergeWindow: z.boolean().optional(),
+  // Answer only from history the host already holds, and fail instead of starting the agent for it.
+  // Gate on `server_info.features.timelineStoredOnly`: an older host starts it.
+  storedOnly: z.boolean().optional(),
 });
 
 export const AgentTimelineSearchRequestMessageSchema = z.object({
@@ -6433,6 +6436,8 @@ export const ServerInfoStatusPayloadSchema = z
         selectiveAgentTimeline: z.boolean().optional(),
         // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.
         timelineFreshnessCheck: z.boolean().optional(),
+        // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+        timelineStoredOnly: z.boolean().optional(),
         explicitEventSubscriptions: z.boolean().optional(),
         ownedSubscriptions: z.boolean().optional(),
         providerOptionControls: z.boolean().optional(),

@@ -640,6 +640,55 @@ test.each([
   30000,
 );
 
+test("a read of stored history only answers from what the host holds and starts nothing", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "timeline-stored-only-"));
+  const notStoredId = "00000000-0000-4000-8000-000000000603";
+  const now = new Date().toISOString();
+  try {
+    await withHomeAgentStorage(path.join(root, ".paseo"), (storage) =>
+      storage.upsert({
+        id: notStoredId,
+        provider: "codex",
+        cwd: root,
+        createdAt: now,
+        updatedAt: now,
+        labels: {},
+        lastStatus: "closed",
+        archivedAt: null,
+        persistence: { provider: "codex", sessionId: "legacy-session" },
+      }),
+    );
+    // The background search reader would open the chat by itself.
+    const ctx = await createDaemonTestContext({
+      paseoHomeRoot: root,
+      messageSearchBackfill: false,
+    });
+    const { agentManager } = ctx.daemon.daemon;
+    try {
+      const agent = await ctx.client.createAgent({ provider: "codex", cwd: root });
+      await ctx.client.sendMessage(agent.id, "remember this conversation");
+      await ctx.client.waitForFinish(agent.id, 15000);
+      const live = await ctx.client.fetchAgentTimeline(agent.id, { storedOnly: true });
+      await agentManager.closeAgent(agent.id);
+      await agentManager.flush();
+
+      const stored = await ctx.client.fetchAgentTimeline(agent.id, { storedOnly: true });
+      expect(stored.entries.length).toBeGreaterThan(0);
+      expect(stored.entries).toEqual(live.entries);
+      expect(agentManager.getAgent(agent.id)).toBeNull();
+
+      await expect(
+        ctx.client.fetchAgentTimeline(notStoredId, { storedOnly: true }),
+      ).rejects.toThrow("No stored history");
+      expect(agentManager.getAgent(notStoredId)).toBeNull();
+    } finally {
+      await ctx.cleanup();
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 30000);
+
 test("timeline reads of stored history leave the provider closed until a prompt resumes it interactively", async () => {
   const clients = createTestAgentClients();
   const base = clients.codex!;
