@@ -8,6 +8,7 @@ import {
   constant,
   constantFrom,
   nat,
+  option,
   tuple,
 } from "fast-check";
 import { expect, it } from "vitest";
@@ -40,12 +41,17 @@ class App {
   private place!: ReadingPlace;
   private isBack = false;
   private isConnected = true;
-  private answer: Promise<void> = Promise.resolve();
+  private answer: Promise<unknown> = Promise.resolve();
   private changes = 0;
 
   constructor(private messages: number) {}
 
-  async open(foldsOldMessages: boolean, connection: Connection = "at once") {
+  /** `tapped` is the message he goes to in the moment after the chat is drawn. */
+  async open(
+    foldsOldMessages: boolean,
+    connection: Connection = "at once",
+    tapped: number | null = null,
+  ) {
     this.top = "end";
     const all = Array.from({ length: this.messages }, (_, seq) => seq);
     this.loaded = all.slice(-PAGE);
@@ -62,14 +68,16 @@ class App {
       load: (place) => {
         if (isLost) this.isConnected = false;
         isLost = false;
-        if (this.isConnected) {
-          this.loaded = all.slice(Math.max(0, place.seq - 1));
-          this.changes += 1;
-          this.answer = Promise.resolve();
-        } else {
-          this.answer = Promise.reject(new Error("The host is not connected"));
-        }
-        return this.answer;
+        const answer = this.isConnected
+          ? Promise.resolve(async () => {
+              this.loaded = all.slice(Math.max(0, place.seq - 1));
+              this.changes += 1;
+              // The chat stands somewhere already, so the rows that come in push it away.
+              if (this.isBack && this.top !== "end") this.top += 3;
+            })
+          : Promise.reject(new Error("The host is not connected"));
+        this.answer = answer;
+        return answer;
       },
       reveal: (id) => {
         this.folded.delete(Number(id.slice(1)));
@@ -80,24 +88,41 @@ class App {
         this.top = Number(id.slice(1));
       },
     });
-    await this.draw();
+    this.draw();
+    if (tapped !== null) this.goTo(tapped);
+    await this.settle();
     if (this.isConnected) return;
     this.isConnected = true;
-    await this.draw();
+    this.draw();
+    await this.settle();
+  }
+
+  private draw() {
+    this.changes = 1;
+    this.redraw();
   }
 
   /**
    * The view asks again only when its rows change: with the rows of a page, which it draws before
    * the load itself has settled, and after a turn opened.
    */
-  private async draw() {
-    this.changes = 1;
+  private redraw() {
     while (this.changes > 0) {
       this.changes -= 1;
       this.change();
     }
+  }
+
+  private async settle() {
     // The place hears of the answer first, because it was the first to wait for it.
     await this.answer.catch(() => undefined);
+    this.redraw();
+    await Promise.resolve();
+  }
+
+  private goTo(target: number) {
+    this.isBack = this.place.stop();
+    this.scrollTo(target);
   }
 
   scrollTo(top: number | "end") {
@@ -165,15 +190,20 @@ const steps = [
   tuple(
     boolean(),
     constantFrom<Connection>("at once", "after the chat is drawn", "lost while it loads"),
-  ).map(([folds, connection]) =>
+    option(nat({ max: 30 })),
+  ).map(([folds, connection, tap]) =>
     step(
-      `the app opens again, connected ${connection}${folds ? ", old turns folded" : ""}`,
-      (_, app) => app.open(folds, connection),
+      `the app opens again, connected ${connection}${folds ? ", old turns folded" : ""}${tap === null ? "" : `, and he taps message ${tap}`}`,
+      (reader, app) => {
+        const tapped = tap === null ? null : tap % reader.messages;
+        if (tapped !== null) reader.at = tapped;
+        return app.open(folds, connection, tapped);
+      },
     ),
   ),
 ];
 
-it("rule: a chat opens again at the message he was reading, or at its end when he was there", async () => {
+it("rule: a chat opens again at the message he was reading, at its end when he was there, or at the one he taps meanwhile", async () => {
   await assertProperty(
     asyncProperty(nat({ max: 20 }), commands(steps, { maxCommands: 20 }), async (extra, run) => {
       const messages = extra + 1;
@@ -195,7 +225,7 @@ it("opens at answer 285 of 300 after a restart", async () => {
 
 it("stays where it is once the host has refused the place, also when a jump brings it along", async () => {
   const scrolled: string[] = [];
-  const refusal = Promise.reject(new Error("The host has no such page"));
+  const refusal = Promise.reject<never>(new Error("The host has no such page"));
   const place = new ReadingPlace({
     read: () => ({ epoch: "epoch", seq: 1 }),
     save: () => {},
@@ -217,7 +247,7 @@ it("opens at the end when the host numbered the history anew", () => {
     read: () => ({ epoch: "before", seq: 1 }),
     save: () => {},
     isConnected: () => true,
-    load: async () => {},
+    load: async () => async () => {},
     reveal: () => {},
     isShown: () => true,
     scrollTo: (id) => scrolled.push(id),

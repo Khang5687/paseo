@@ -1441,6 +1441,10 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       shownMessageIds: mountedMessageIds,
       revealLoadedMessage,
     });
+    const jumpToPrompt = useStableEvent((seq: number) => {
+      readingPlace.leave();
+      chatOutline.jumpToPrompt(seq);
+    });
     // Not a stable event: a listener that arrives late hears the state by its new identity
     // (`useInitialHistoryVisibilityReport`).
     const { onShown } = readingPlace;
@@ -1659,7 +1663,7 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                 nearBottom={nearBottom}
                 viewportRef={viewportRef}
                 bottomOffset={scrollToBottomOffset}
-                onJump={chatOutline.jumpToPrompt}
+                onJump={jumpToPrompt}
                 onCancelJump={chatOutline.cancelJump}
               />
               <ScrollToBottomButton
