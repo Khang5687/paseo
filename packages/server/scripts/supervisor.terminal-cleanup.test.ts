@@ -3,14 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  array,
-  assert as assertProperty,
-  asyncProperty,
-  constantFrom,
-  oneof,
-  record,
-} from "fast-check";
+import { array, assert as assertProperty, asyncProperty, constant, constantFrom } from "fast-check";
 import { describe, expect, test } from "vitest";
 
 // A real supervisor with scripted workers. Each worker generation logs what it sees to an
@@ -106,10 +99,19 @@ function scriptedWorker(firstIntent: string, secondIntent = "") {
 
 const stopKeeping = `process.send({ type: "paseo:shutdown", reason: "test", keepTerminals: true });`;
 
-/** How one daemon ends: the first two before it was ready. */
-const beforeReady = constantFrom("fails to start", "is stopped too early");
 const oneRestart = constantFrom("crashes", "restarts and keeps", "restarts and closes");
-const lastEnd = constantFrom("stops and keeps", "stops and closes");
+// One crash at most: a second one soon after makes the supervisor give up.
+const maybeRestarts = array(oneRestart, { maxLength: 2 }).filter(
+  (ends) => ends.filter((end) => end === "crashes").length < 2,
+);
+/** How the last daemon ends, the first three before it was ready, and what came before it. */
+const lastEnds = [
+  ["fails to start", maybeRestarts],
+  ["is stopped too early", constant([])],
+  ["is stopped too early", maybeRestarts.filter((ends) => ends.length > 0)],
+  ["stops and keeps", maybeRestarts],
+  ["stops and closes", maybeRestarts],
+] as const;
 
 /** The worker of a run whose daemons end as `ends` says, one after the other. */
 function workerEnding(ends: readonly string[]) {
@@ -132,15 +134,9 @@ function workerEnding(ends: readonly string[]) {
 }
 
 test("rule: open terminals close only when a daemon that ran is told to close them", async () => {
-  const life = record({
-    // One crash at most: a second one soon after makes the supervisor give up.
-    restarts: array(oneRestart, { maxLength: 2 }).filter(
-      (ends) => ends.filter((end) => end === "crashes").length < 2,
-    ),
-    last: oneof(beforeReady, lastEnd),
-  });
-  await assertProperty(
-    asyncProperty(life, async ({ restarts, last }) => {
+  // Each run starts real processes, so every end gets its own run and none is left to chance.
+  for (const [last, before] of lastEnds) {
+    const run = asyncProperty(before, async (restarts) => {
       const ends = [...restarts, last];
       const result = await runSupervisorWith(workerEnding(ends), 20_000);
       const told = ends.filter((end) => end.endsWith("and closes")).length;
@@ -149,9 +145,9 @@ test("rule: open terminals close only when a daemon that ran is told to close th
       const closed = result.events.filter((event) => event === "cleanup").length;
       expect(closed, result.output).toBe(told + stoppedEarly);
       expect(result.events.filter((event) => event !== "cleanup")).toHaveLength(ends.length);
-    }),
-    { numRuns: 6, interruptAfterTimeLimit: 40_000 },
-  );
+    });
+    await assertProperty(run, { numRuns: last === "is stopped too early" ? 1 : 2 });
+  }
 }, 90_000);
 
 describe("supervisor terminal cleanup", () => {

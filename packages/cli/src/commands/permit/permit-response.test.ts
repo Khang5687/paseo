@@ -10,6 +10,7 @@ import { createAllowCommand, type PermitClient } from "./allow.js";
 import { createDenyCommand } from "./deny.js";
 
 const agentId = "2d85f428-fdaf-4d98-906f-c583de2b805f";
+const otherAgentId = "2d85f428-0b1c-4e6e-9a53-6f1f4f6f9c11";
 const requests: AgentPermissionRequest[] = [
   {
     id: "permission-write",
@@ -130,16 +131,21 @@ async function runInShell(input: {
   return { code, sent: client.responses.size };
 }
 
-it("rule: the shell of the agent that asked sends no answer, however it names the agent or the request", async () => {
+it("rule: only the shell of the agent that asked sends no answer, however it names the agent or the request", async () => {
   const ask = record({
     action: constantFrom(...actions),
-    shell: constantFrom(agentId, ` ${agentId} `),
+    // The agent itself, another agent, or the user's own terminal.
+    shell: constantFrom(agentId, ` ${agentId} `, otherAgentId, ""),
     agent: integer({ min: 4, max: agentId.length }).map((length) => agentId.slice(0, length)),
     request: constantFrom("all", requests[0].id, requests[1].id, requests[1].id.slice(0, 12)),
   });
   await assertProperty(
     asyncProperty(ask, async (input) => {
-      expect(await runInShell(input)).toEqual({ code: "OWN_REQUEST", sent: 0 });
+      const own = input.shell.trim() === agentId;
+      const sent = input.request === "all" ? requests.length : 1;
+      expect(await runInShell(input)).toEqual(
+        own ? { code: "OWN_REQUEST", sent: 0 } : { code: "answered", sent },
+      );
     }),
   );
 });
