@@ -755,6 +755,7 @@ interface WorkspaceGitServiceDependencies {
   getWorkspaceGitSelfHealPhaseMs: typeof getWorkspaceGitObservationReensurePhaseMs;
   createWatcherLivenessCanary: typeof createWatcherLivenessCanary;
   workspaceFolderExists: (cwd: string) => Promise<boolean>;
+  readFolderIdentity: typeof readFolderIdentity;
   now: () => Date;
   monotonicNow: () => number;
   /** Uniform in [0, 1); spreads watcher recovery retries. */
@@ -1075,6 +1076,7 @@ function buildDefaultWorkspaceGitServiceDeps(
     getWorkspaceGitSelfHealPhaseMs: getWorkspaceGitObservationReensurePhaseMs,
     createWatcherLivenessCanary,
     workspaceFolderExists,
+    readFolderIdentity,
     now: () => new Date(),
     monotonicNow: () => performance.now(),
     random: Math.random,
@@ -2107,7 +2109,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
   private async discardWorkingTreeWatchOfOtherFolder(
     target: WorkingTreeWatchTarget,
   ): Promise<void> {
-    const identity = await readFolderIdentity(target.watchPath);
+    const identity = await this.deps.readFolderIdentity(target.watchPath);
     if (identity !== target.folderIdentity) this.discardWorkingTreeWatchTarget(target);
   }
 
@@ -2853,7 +2855,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     };
     try {
       // Before the watch: a folder that is swapped in between then reads as another one.
-      target.folderIdentity = await readFolderIdentity(target.watchPath);
+      target.folderIdentity = await this.deps.readFolderIdentity(target.watchPath);
       const admitted = await this.subscribeWhenAdmitted(
         { target, admit: options?.admit },
         target.watchPath,

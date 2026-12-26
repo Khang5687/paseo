@@ -339,6 +339,7 @@ function buildDefaultTestServiceDeps() {
     })),
     getWorkspaceGitSelfHealPhaseMs: vi.fn(() => 30_000),
     workspaceFolderExists: vi.fn(async () => true),
+    readFolderIdentity: async () => "same folder",
     createWatcherLivenessCanary: vi.fn(() => ({
       path: "",
       filterEvents: (events) => events,

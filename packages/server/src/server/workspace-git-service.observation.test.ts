@@ -1,10 +1,8 @@
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import { mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type pino from "pino";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { createTempDir, removeTempDir } from "../test-utils/temp-dir.js";
 import type { CheckoutSnapshotFacts, CheckoutStatusGit } from "../utils/checkout-git.js";
 import { FileObservationLimitError, type FileObserver } from "./file-observer/index.js";
 import { parseGitConfigSections } from "./git-config-sections.js";
@@ -294,6 +292,8 @@ function createService(
       })),
       readSharedGitConfig: vi.fn(async () => null),
       workspaceFolderExists: vi.fn(async () => true),
+      // At once: a real read does not run on the fake clock of these tests.
+      readFolderIdentity: async () => "same folder",
       ...overrides,
       getCheckoutStatus,
     } as never,
@@ -1085,47 +1085,43 @@ describe("WorkspaceGitService checkout observation", () => {
   });
 
   test("two clients that come back at once to a folder that was swapped share one new watch, and hear it", async () => {
-    const root = await createTempDir("paseo-swapped-");
-    const checkout = path.join(root, "repo");
-    const makeCheckout = async () => {
-      await rename(checkout, `${checkout}-old`).catch(() => {});
-      await mkdir(checkout);
-    };
-    await makeCheckout();
+    let folder = "first folder";
     const watcher = createWatcherHarness();
     const service = createService(watcher, {
-      runGitCommand: createGitWithRoot(() => checkout),
+      readFolderIdentity: async () => folder,
     });
     try {
-      (await service.requestWorkingTreeWatch(checkout, vi.fn())).unsubscribe();
-      await makeCheckout();
+      (await service.requestWorkingTreeWatch(REPO_CWD, vi.fn())).unsubscribe();
+      folder = "second folder";
 
       const listeners = [vi.fn(), vi.fn()];
       await Promise.all(
-        listeners.map((listener) => service.requestWorkingTreeWatch(checkout, listener)),
+        listeners.map((listener) => service.requestWorkingTreeWatch(REPO_CWD, listener)),
       );
 
       expect(watcher.subscribe).toHaveBeenCalledTimes(2);
       expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
-      watcher.records[1]?.callback(null, [createEdit(checkout, "a.txt")]);
+      watcher.records[1]?.callback(null, [createEdit(REPO_CWD, "a.txt")]);
       for (const listener of listeners) expect(listener).toHaveBeenCalledTimes(1);
     } finally {
       await service.dispose();
-      await removeTempDir(root);
     }
   });
 
   test("an unused working-tree watch does not run out while a client takes it up", async () => {
     vi.useFakeTimers();
     const watcher = createWatcherHarness();
-    const service = createService(watcher);
+    const slowRead = createDeferred<string>();
+    const readFolderIdentity = vi.fn(async () => "same folder");
+    const service = createService(watcher, { readFolderIdentity });
     try {
       (await service.requestWorkingTreeWatch(REPO_CWD, vi.fn())).unsubscribe();
+      readFolderIdentity.mockReturnValueOnce(slowRead.promise);
       const listener = vi.fn();
       const taken = service.requestWorkingTreeWatch(REPO_CWD, listener);
-      await Promise.resolve();
-      await Promise.resolve();
+      await vi.waitFor(() => expect(readFolderIdentity).toHaveBeenCalledTimes(2));
       vi.advanceTimersByTime(60 * 60_000);
+      slowRead.resolve("same folder");
       await taken;
 
       expect(watcher.subscribe).toHaveBeenCalledTimes(1);
