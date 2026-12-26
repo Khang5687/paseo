@@ -5,6 +5,7 @@
     "packages/app/src/composer/actions.test.ts",
     "packages/app/src/composer/outbox/deliver.test.ts",
     "packages/app/src/composer/outbox/outbox.test.ts",
+    "packages/app/src/composer/outbox/outbox.windows.test.ts",
     "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
     "packages/app/src/needs-you/model.test.ts",
     "packages/app/src/needs-you/send-every-chat.test.ts",

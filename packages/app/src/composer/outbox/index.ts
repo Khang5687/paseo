@@ -16,8 +16,9 @@ import { useSessionStore } from "@/stores/session-store";
 import { deliverOutboxEntry, type OutboxClient, type OutboxDelivery } from "./deliver";
 import { startSendKeepAlive, stopSendKeepAlive, registerSendKeepAliveTask } from "./keep-alive";
 import { countOutboxPhotos, type OutboxEntry, type OutboxSendResult } from "./model";
-import { createSendOrder } from "./order";
-import { useOutboxStore, waitForOutboxHydration } from "./store";
+import { createSendOrder, type SendPlace } from "./order";
+import { takeOverSavedEntries } from "./saved-list";
+import { useOutboxStore } from "./store";
 
 export type { OutboxEntry } from "./model";
 
@@ -69,6 +70,22 @@ function waitForClient(serverId: string, cancelled: AbortSignal): Promise<Outbox
   });
 }
 
+/** Stops waiting for the turn when the host goes away, so the message waits for its host again. */
+async function myTurnWhileConnected(serverId: string, place: SendPlace): Promise<boolean> {
+  const store = getHostRuntimeStore();
+  const hostAway = new AbortController();
+  const check = () => {
+    if (!store.getClient(serverId)?.isConnected) hostAway.abort();
+  };
+  const unsubscribe = store.subscribe(serverId, check);
+  check();
+  try {
+    return await place.myTurn(hostAway.signal);
+  } finally {
+    unsubscribe();
+  }
+}
+
 function setWaiting(send: RunningSend, waiting: boolean): void {
   const { id, serverId, agentId } = send.entry;
   clearTimeout(send.restTimer);
@@ -109,7 +126,7 @@ async function run(entry: OutboxEntry, onWaiting?: () => void): Promise<OutboxDe
         return client;
       },
       place: {
-        ...place,
+        myTurn: () => myTurnWhileConnected(serverId, place),
         // Messages that waited go one after the other: a host works on several at once, and one
         // with photos takes longer than the words behind it.
         setLeft: (hasLeft) => place.setLeft(hasLeft && !(id in useOutboxStore.getState().waiting)),
@@ -228,7 +245,7 @@ export function showLeftMessages(serverId: string, agentId: string): void {
     ].flatMap((item) => (item.kind === "user_message" ? [item.clientMessageId ?? item.id] : [])),
   );
   const { entries, waiting } = useOutboxStore.getState();
-  for (const entry of Object.values(entries)) {
+  for (const entry of Object.values(entries).sort((a, b) => a.createdAt - b.createdAt)) {
     if (entry.serverId !== serverId || entry.agentId !== agentId) continue;
     if (entry.failure !== null || !(entry.id in waiting) || shown.has(entry.id)) continue;
     if (session.messageSubmissions.get(agentId)?.some((it) => it.clientMessageId === entry.id)) {
@@ -252,18 +269,14 @@ export function createComposerOutbox(serverId: string, agentId: string): Compose
   return { serverId, since: readDeliveryCursor(serverId, agentId), send: sendThroughOutbox };
 }
 
-/** Sends what was left on the to-send list when the app closed. */
-async function resumeOutbox(): Promise<void> {
-  await waitForOutboxHydration();
-  const left = Object.values(useOutboxStore.getState().entries).sort(
-    (a, b) => a.createdAt - b.createdAt,
-  );
-  for (const entry of left) {
-    if (entry.failure !== null || running.has(entry.id)) continue;
-    // From the start, so its card or row does not say that nothing was sent.
-    useOutboxStore.getState().setWaiting(entry.id, false);
-    void settleAlone(entry, run(entry));
-  }
+/** Sends what a closed app or window left on the to-send list. */
+function resumeSend(entry: OutboxEntry): void {
+  const store = useOutboxStore.getState();
+  store.put(entry);
+  if (entry.failure !== null) return;
+  // From the start, so its card or row does not say that nothing was sent.
+  store.setWaiting(entry.id, false);
+  void settleAlone(entry, run(entry));
 }
 
 /** Resolves once nothing on the to-send list needs the process: the Android service's JS task. */
@@ -316,5 +329,5 @@ async function keepAlive(): Promise<void> {
 /** Starts the to-send list at app launch: the Android service's task, then what was left. */
 export function startSendOutbox(): void {
   registerSendKeepAliveTask(whenOutboxIdle);
-  void resumeOutbox();
+  takeOverSavedEntries(resumeSend);
 }

@@ -176,6 +176,12 @@ it("rule: every message reaches the agent once and in order, or he took it back"
             await vi.advanceTimersByTimeAsync(action.pass);
           }
           await vi.advanceTimersByTimeAsync(0);
+          if (host.isConnected) continue;
+          // With the host away, each message it does not have says that it waits.
+          const waits = Object.values(useOutboxStore.getState().entries).filter(
+            ({ text, failure }) => failure === null && !host.taken.includes(text),
+          );
+          expect(waits.map(({ id }) => waitOf(id))).not.toContain(null);
         }
         host.setConnected(true);
         await vi.advanceTimersByTimeAsync(60_000);
