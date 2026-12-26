@@ -338,6 +338,7 @@ async function pdfs(variant, link) {
   await ask("skin", { skin: "bright" });
   for (const name of ["one-page.pdf", "hundred-pages.pdf", "broken.pdf"]) {
     try {
+      await clean();
       await openFromChat(name);
       await sleep(2500);
       picture(at(`${name}-1-open`));
