@@ -52,8 +52,9 @@ Left to do:
 `;
 const chats = {};
 const agents = {};
-for (const title of ["Manager 15", "Manager 18"]) {
-  const dir = `/tmp/lab-projects/${title.toLowerCase().replace(" ", "-")}`;
+const names = process.argv.slice(3);
+for (const title of names.flatMap((name) => [`Manager ${name} 15`, `Manager ${name} 18`])) {
+  const dir = `/tmp/lab-projects/${title.toLowerCase().replaceAll(" ", "-")}`;
   mkdirSync(dir, { recursive: true });
   writeFileSync(`${dir}/README.md`, "# Paseo\n");
   const git = (...rest) =>

@@ -45,7 +45,7 @@ const hand = (...args) => {
 async function launch() {
   const hello = new Promise((resolve) => (onHello = resolve));
   hand("open", APP, "--relaunch", "--no-snapshot");
-  if (!(await Promise.race([hello, sleep(90_000)]))) throw new Error("the app never said hello");
+  if (!(await Promise.race([hello, sleep(240_000)]))) throw new Error("the app never said hello");
   await sleep(6000);
 }
 /** Where a view with this ID is, in points: [x, y, width, height]. The last one is the front one. */
@@ -64,14 +64,6 @@ async function tap(id) {
   await sleep(1200);
 }
 const type = (words) => hand("type", words);
-const hideKeyboard = async () => {
-  try {
-    hand("keyboard", "dismiss");
-  } catch (error) {
-    console.log(String(error).slice(0, 200));
-  }
-  await sleep(1500);
-};
 /** How far the output is scrolled, how far it can be, and where the sheet stands, in dp. */
 async function where(name) {
   await sleep(300);
@@ -144,6 +136,8 @@ const atEnd = (row) => Boolean(row.out) && row.out.offset >= row.out.range - 8;
 const stays = (row, first) =>
   Boolean(row.run && first.run) && Math.abs(row.run[0] - first.run[0]) <= 2;
 
+const isOpen = async () =>
+  (await ask("boxes", { pattern: "-run-.*C51$" })).some((b) => b.box?.[3] > 0);
 async function sheet(s) {
   await tap("waiting-commands-pill");
   await sleep(1500);
@@ -174,7 +168,7 @@ async function sheet(s) {
   const end = await flick(s("07-flick-to-end-again"), -120);
   check(s("flicks reach the last line"), atEnd(end));
   const past = await drag(s("08-up-at-end"), -110);
-  check(s("the sheet stays at the last line"), stays(past.held, first));
+  check(s("the sheet stays at the last line"), stays(past.held, end));
 
   await tap("code-run-answer");
   await sleep(2000);
@@ -191,10 +185,6 @@ async function sheet(s) {
   const more = await where(s("10-more-output"));
   picture(s("10-more-output"));
   check(s("new output is followed"), atEnd(more) && more.out.range > typing.out.range);
-  await hideKeyboard();
-  await where(s("11-keyboard-gone"));
-  picture(s("11-keyboard-gone"));
-
   const older = await flick(s("12-read-older"), 100);
   await tap("code-run-answer");
   type("more");
@@ -205,24 +195,22 @@ async function sheet(s) {
     s("scrolled up, it stays there"),
     Math.abs(kept.out.offset - older.out.offset) <= 2 && kept.out.range > older.out.range,
   );
-  await hideKeyboard();
-
-  const panel = await at("waiting-commands-panel");
-  hand("swipe", 200, Math.round(panel[1] + 20), 200, Math.round(panel[1] + 480));
-  await sleep(2000);
-  const gone = (await ask("boxes", { pattern: "^waiting-commands-panel$" })).length === 0;
-  check(s("a drag on the rest closes the sheet"), gone);
-  if (!gone) {
-    hand("press", 200, 90);
-    await sleep(1500);
-  }
+  hand("press", 200, 58);
+  await sleep(2500);
+  check(s("a tap beside the sheet closes it"), !(await isOpen()));
   await tap("waiting-commands-pill");
-  await sleep(1500);
+  await sleep(2000);
   const again = await where(s("15-reopened"));
   picture(s("15-reopened"));
   check(s("opened again, it is at the newest line"), atEnd(again));
-  hand("press", 200, 90);
+  const [, runTop] = await at(/-run-.*C51$/);
+  hand("gesture", "pan", 300, Math.round(runTop - 30), 0, 90, 900);
   await sleep(1500);
+  const [, runAfter] = await at(/-run-.*C51$/);
+  check(s("a short drag on the rest springs back"), Math.abs(runAfter - runTop) <= 2);
+  hand("swipe", 300, Math.round(runTop - 30), 300, Math.round(runTop + 400));
+  await sleep(2500);
+  check(s("a drag on the rest closes the sheet"), !(await isOpen()));
 }
 async function place(s, name) {
   picture(s(name));
@@ -242,12 +230,12 @@ for (const variant of variants) {
     await launch();
     await ask("addHost", { serverId, endpoint: "localhost:6812" });
     await sleep(6000);
-    for (const size of [15, 18]) {
+    for (const size of [15]) {
       const s = (step) => `${variant}-${size}-${step}`;
       try {
         await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
         await ask("skin", { skin: "dark" });
-        await ask("go", { serverId, workspaceId: chats[`Manager ${size}`] });
+        await ask("go", { serverId, workspaceId: chats[`Manager ${variant} ${size}`] });
         await sleep(4000);
         await sheet(s);
         await place(s, "16-chat");

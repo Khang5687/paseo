@@ -12,13 +12,13 @@ env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
 curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors http://127.0.0.1:6812/api/health
-if ! node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js"; then
+names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
+if ! node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" $names; then
   tail -40 "$out/daemon.log"
   exit 1
 fi
 defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
 export DEVICE="$device"
-names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
