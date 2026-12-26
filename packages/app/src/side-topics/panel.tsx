@@ -145,8 +145,7 @@ function PanelHeader({ chatTitle }: { chatTitle: string }) {
  */
 function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: string }) {
   const { t } = useTranslation();
-  if (!topic)
-    return <Text style={styles.meta}>{t("btw.meta.new", { chat: t("btw.thisChat") })}</Text>;
+  if (!topic) return <Text style={styles.meta}>{t("btw.meta.new")}</Text>;
   const age = sideTopicAge(topic);
   if (age.kind === "behind") {
     return (
@@ -156,10 +155,7 @@ function MetaLine({ topic, chatTitle }: { topic: SideTopic | null; chatTitle: st
     );
   }
   const questions = topic.entries.filter((entry) => entry.kind === "question").length;
-  const parts = [
-    t("btw.meta.copyOf", { chat: t("btw.thisChat") }),
-    t("btw.meta.questions", { count: questions }),
-  ];
+  const parts = [t("btw.meta.copyOf"), t("btw.meta.questions", { count: questions })];
   if (age.kind === "asleep") parts.push(t("btw.meta.asleep"));
   if (age.kind === "fresh" && topic.copyMadeAt) {
     parts.push(t("btw.meta.fresh", { ago: formatTimeAgo(new Date(topic.copyMadeAt)) }));

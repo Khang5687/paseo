@@ -4080,8 +4080,8 @@ export const ja: TranslationResources = {
     undoClose: "元に戻す",
     newTopic: "新しいトピック",
     meta: {
-      new: "新しいトピックは {{chat}} のコピーに質問します。コピーは読むだけで、何も変更しません。",
-      copyOf: "{{chat}} のコピー · 読み取り専用",
+      new: "新しいトピックはこのチャットのコピーに質問します。コピーは読むだけで、何も変更しません。",
+      copyOf: "このチャットのコピー · 読み取り専用",
       questions_one: "質問 {{count}} 件",
       questions_other: "質問 {{count}} 件",
       fresh: "コピー作成 {{ago}}",

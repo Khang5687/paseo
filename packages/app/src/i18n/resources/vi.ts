@@ -4077,8 +4077,8 @@ export const vi: TranslationResources = {
     undoClose: "Hoàn tác",
     newTopic: "Chủ đề mới",
     meta: {
-      new: "Chủ đề mới sẽ hỏi một bản sao của {{chat}}. Bản sao chỉ đọc, không thay đổi gì.",
-      copyOf: "Bản sao của {{chat}} · chỉ đọc",
+      new: "Chủ đề mới sẽ hỏi một bản sao của chat này. Bản sao chỉ đọc, không thay đổi gì.",
+      copyOf: "Bản sao của chat này · chỉ đọc",
       questions_one: "{{count}} câu hỏi",
       questions_other: "{{count}} câu hỏi",
       fresh: "bản sao tạo {{ago}}",

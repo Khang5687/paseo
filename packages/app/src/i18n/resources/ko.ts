@@ -4070,8 +4070,8 @@ export const ko: TranslationResources = {
     undoClose: "실행 취소",
     newTopic: "새 주제",
     meta: {
-      new: "새 주제는 {{chat}}의 복사본에 묻습니다. 복사본은 읽기만 하고 아무것도 바꾸지 않습니다.",
-      copyOf: "{{chat}}의 복사본 · 읽기 전용",
+      new: "새 주제는 이 채팅의 복사본에 묻습니다. 복사본은 읽기만 하고 아무것도 바꾸지 않습니다.",
+      copyOf: "이 채팅의 복사본 · 읽기 전용",
       questions_one: "질문 {{count}}개",
       questions_other: "질문 {{count}}개",
       fresh: "복사본 생성 {{ago}}",
