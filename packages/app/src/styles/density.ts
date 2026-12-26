@@ -35,6 +35,8 @@ export const TIGHT_ROW_HEIGHTS = { touch: TOUCH_TARGET, pointer: 28 } satisfies 
  * Reading rhythm, not a touch target, so it follows the layout alone.
  */
 export const MARKDOWN_BLOCK_GAP = { compact: 12, wide: 16 } as const;
+/** The space between two items of a Markdown list. */
+export const MARKDOWN_LIST_ITEM_GAP = 4;
 
 export function markdownBlockGapForLayout(isCompact: boolean): number {
   return isCompact ? MARKDOWN_BLOCK_GAP.compact : MARKDOWN_BLOCK_GAP.wide;

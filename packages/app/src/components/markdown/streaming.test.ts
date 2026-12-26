@@ -9,6 +9,7 @@ import {
   createStreamingMarkdownSplitter,
   createStreamingMarkdownStabilizer,
   PENDING_MARKDOWN_LINK,
+  type StreamingMarkdownSplit,
   stabilizeStreamingMarkdown,
 } from "./streaming";
 
@@ -19,14 +20,17 @@ function streamSplits(source: string, step = 1) {
   for (let end = 0; end <= source.length; end += step) {
     const text = source.slice(0, end);
     const { head, tail } = split(text);
-    splits.push({ text, parts: head, head: head.join(""), tail });
+    const parts = head.map((part) => part.text);
+    splits.push({ text, parts, head: parts.join(""), tail: tail.text });
   }
   return splits;
 }
 
+const headTexts = ({ head }: StreamingMarkdownSplit) => head.map((part) => part.text);
+
 function splitOnce(text: string) {
   const { head, tail } = createStreamingMarkdownSplitter()(text);
-  return { head: head.join(""), tail };
+  return { head: head.map((part) => part.text).join(""), tail: tail.text };
 }
 
 // The shape of a long agent reply: sections of headings, nested lists, task lists, quotes,
@@ -138,7 +142,7 @@ describe("streaming Markdown split", () => {
     const split = createStreamingMarkdownSplitter();
     let longestTail = 0;
     for (let end = reply.indexOf("\n") + 1; end > 0; end = reply.indexOf("\n", end) + 1) {
-      longestTail = Math.max(longestTail, split(reply.slice(0, end)).tail.length);
+      longestTail = Math.max(longestTail, split(reply.slice(0, end)).tail.text.length);
     }
     // The longest block is one section's task list or table, not the reply.
     expect(reply.length).toBeGreaterThan(20_000);
@@ -160,6 +164,41 @@ describe("streaming Markdown split", () => {
     // One sealed part's worth plus a block, not the reply.
     expect(mostInOneFrame).toBeLessThan(2500);
   }, 15000);
+  it("hands the closed items of a long list over to the head, in parts that show the same list", () => {
+    const ordered = Array.from(
+      { length: 300 },
+      (_, index) => `${index + 7}. Item ${index}\n${index % 9 === 0 ? "     - nested\n" : ""}`,
+    ).join("");
+    const bullets = Array.from({ length: 300 }, (_, index) => `- Item ${index}\n`).join("");
+    for (const list of [ordered, bullets]) {
+      const source = `Intro.\n\n${list}`;
+      const split = createStreamingMarkdownSplitter();
+      let longestTail = 0;
+      for (let end = source.indexOf("\n") + 1; end > 0; end = source.indexOf("\n", end) + 1) {
+        const { head, tail } = split(source.slice(0, end));
+        longestTail = Math.max(longestTail, tail.text.length);
+        const continued = [...head, tail].map((part) => part.continuesList);
+        // The part with the intro starts the list; every later one goes on with it.
+        if (tail.text !== "" && head.length > 0 && head[0].text !== "Intro.\n\n")
+          expect(continued).toEqual(continued.map((_, index) => index > 0));
+      }
+      expect(longestTail).toBeLessThan(1100);
+      expect(split(source).head.length).toBeGreaterThan(1);
+    }
+    const { head, tail } = createStreamingMarkdownSplitter()(`${bullets}\nAfter.\n\nEnd.\n`);
+    expect(tail).toEqual({ text: "End.\n", continuesList: false });
+    expect(head.map((part) => part.text).join("")).toBe(`${bullets}\nAfter.\n\n`);
+  });
+  it("keeps a long list whole when its items would not look the same on their own", () => {
+    const items = (item: (index: number) => string) =>
+      `Intro.\n\n${Array.from({ length: 200 }, (_, index) => item(index)).join("")}`;
+    for (const source of [
+      items((index) => `- Item ${index}\n\n`),
+      items((index) => `1. Item ${index}\n`),
+      items((index) => `- <b>Item ${index}</b>\n`),
+    ])
+      expect(splitOnce(source).head).toBe("Intro.\n\n");
+  });
   it("finds the same split incrementally as from scratch at every prefix", () => {
     const fixture = readFileSync(new URL("./streaming.fixture.md", import.meta.url), "utf8");
     for (const source of [
@@ -167,6 +206,7 @@ describe("streaming Markdown split", () => {
       longReply(3),
       "Intro.\n\n[label]\n\nNext.\n\n[label]: /target\n\nEnd.\n",
       "Intro.\n\n- one\n\n  continued\n\nAfter.\n\n<div>\nbody\n</div>\n\nTail.\n",
+      `${"- A long list with a gap and a formula\n".repeat(60)}\n- gap\n- $$\n  x\n  $$\n- more\n`,
     ]) {
       for (const { text, head } of streamSplits(source)) {
         expect(head, `prefix ${text.length}`).toBe(splitOnce(text).head);
@@ -182,7 +222,7 @@ describe("streaming Markdown split", () => {
     const blocks = Array.from({ length: 200 }, (_, index) => `Paragraph ${index}.\n\n`).join("");
     split(blocks);
     parsed.length = 0;
-    expect(split(`${blocks}Next.\n`).head.join("")).toBe(blocks);
+    expect(headTexts(split(`${blocks}Next.\n`)).join("")).toBe(blocks);
     expect(parsed).toEqual(["Paragraph 199.\n\nNext.\n"]);
     parsed.length = 0;
     split(`${blocks}Next.\nmore`);
@@ -190,10 +230,10 @@ describe("streaming Markdown split", () => {
   });
   it("starts over when the source no longer extends what it split", () => {
     const split = createStreamingMarkdownSplitter();
-    expect(split("First.\n\nSecond.\n").head).toEqual(["First.\n\n"]);
-    expect(split("Other.\n\nText.\n").head).toEqual(["Other.\n\n"]);
-    expect(split("[a]: /b\n\nOther.\n").head).toEqual([]);
-    expect(split("Fresh.\n\nText.\n").head).toEqual(["Fresh.\n\n"]);
+    expect(headTexts(split("First.\n\nSecond.\n"))).toEqual(["First.\n\n"]);
+    expect(headTexts(split("Other.\n\nText.\n"))).toEqual(["Other.\n\n"]);
+    expect(headTexts(split("[a]: /b\n\nOther.\n"))).toEqual([]);
+    expect(headTexts(split("Fresh.\n\nText.\n"))).toEqual(["Fresh.\n\n"]);
   });
 });
 
