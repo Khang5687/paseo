@@ -498,7 +498,8 @@ function NativeStreamViewport(
         return;
       }
       const anchor = disclosureAnchor(rows, rowId, triggerEdge);
-      // The held row owns the offset now, also when it is the message find landed on.
+      // The held row owns the offset now, also when a jump or find is still aiming.
+      jumpIdRef.current += 1;
       landingRef.current = null;
       bottomAnchorController.holdForDisclosure();
       if (anchor.kind === "row" || !isListPlacedRef.current) {
