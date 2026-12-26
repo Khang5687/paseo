@@ -75,6 +75,7 @@ it("starts catalog sync, discards only orphaned drafts, and hydrates workspace s
       };
     },
     sweepOrphanedWorkspaceDrafts,
+    startReopenPage: () => () => {},
     hydrateLastWorkspaceSelection: async () => {
       hydrateCalls += 1;
     },

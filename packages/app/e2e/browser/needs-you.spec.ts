@@ -251,3 +251,42 @@ test("a card and a notification open the chat at its question, not where he was 
     await chat.cleanup();
   }
 });
+
+test("the app starts on Needs you when he left it there, and a link still wins", async ({
+  page,
+}) => {
+  const chat = await seedMockAgentWorkspace({
+    repoPrefix: "needs-you-reopen-",
+    title: "Reopen chat",
+    initialPrompt: "Plan the pier.",
+    featureValues: {
+      mockAssistantResponses: [
+        questionsReply([{ label: "Q500", title: "Pier colors", pick: "blue" }]),
+      ],
+    },
+  });
+  const onChat = new RegExp(`/workspace/${chat.workspaceId}`);
+  try {
+    await chat.client.waitForFinish(chat.agentId, 30_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentRoute(page, chat);
+    await page.goto("/needs-you");
+    const card = page.getByTestId("open-question-Q500");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+
+    // The app is shut and opened again: a start at the root.
+    await page.goto("/");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(/\/needs-you$/);
+
+    // Shut on Needs you once more, but opened from a link to the chat.
+    await openAgentRoute(page, chat);
+    await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+
+    // Shut in the chat: the last chat, as before.
+    await page.goto("/");
+    await expect(page).toHaveURL(onChat, { timeout: 30_000 });
+  } finally {
+    await chat.cleanup();
+  }
+});

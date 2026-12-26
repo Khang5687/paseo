@@ -194,6 +194,7 @@ describe("resolveStartupRoute", () => {
     isWaitingForHost: true,
     isWaitingForSetup: false,
     startInBoard: false,
+    pageToReopen: null,
   };
   const baseHostInput = {
     route: { kind: "host" as const, serverId: "server-saved" },
@@ -233,6 +234,41 @@ describe("resolveStartupRoute", () => {
         startInBoard: true,
       }),
     ).toEqual({ kind: "redirect", href: "/board" });
+  });
+
+  it("opens the page he just left instead of the last chat, once there is a host", () => {
+    const input = {
+      ...baseIndexInput,
+      hosts: [{ serverId: "server-1" }],
+      workspaceSelection: { serverId: "server-1", workspaceId: "workspace-a" },
+      workspaceSelectionStatus: "exists" as const,
+    };
+    expect(resolveStartupRoute({ ...input, pageToReopen: "needs-you" })).toEqual({
+      kind: "redirect",
+      href: "/needs-you",
+    });
+    expect(resolveStartupRoute({ ...input, pageToReopen: "board" })).toEqual({
+      kind: "redirect",
+      href: "/board",
+    });
+    expect(resolveStartupRoute({ ...input, pageToReopen: "reading" })).toEqual({ kind: "splash" });
+    expect(
+      resolveStartupRoute({ ...input, pageToReopen: "needs-you", startInBoard: true }),
+    ).toEqual({ kind: "redirect", href: "/board" });
+    expect(
+      resolveStartupRoute({ ...input, hosts: [], isWaitingForHost: false, pageToReopen: "board" }),
+    ).toEqual({ kind: "redirect", href: "/welcome" });
+  });
+
+  it("leaves a link to a chat alone when he left the app on Needs you", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        route: { kind: "index", pathname: "/h/server-1/workspace/workspace-a" },
+        hosts: [{ serverId: "server-1" }],
+        pageToReopen: "needs-you",
+      }),
+    ).toEqual({ kind: "render" });
   });
 
   it("waits for settings before choosing between the board and the last chat", () => {
