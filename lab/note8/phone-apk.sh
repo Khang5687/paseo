@@ -18,6 +18,7 @@ main=$(find app/src/main/java -name MainApplication.kt)
 { grep -m1 '^package' "$main"; cat "$lab/native/SpeedProfile.kt"; } > "$(dirname "$main")/SpeedProfile.kt"
 sed -i 's/^    loadReactNative(this)$/    loadReactNative(this)\n    SpeedProfile.start(this)/' "$main"
 LABEL=warm node "$lab/native/boot/patch.mjs" "$PWD" "$name"
+[[ $name != typ* ]] || node "$lab/note8/keys-patch.mjs" "$PWD"
 build() { ./gradlew assembleRelease --no-daemon --max-workers=4 -PreactNativeArchitectures=arm64-v8a,x86_64 -x lintVitalRelease; }
 build || { sleep 60; build; }
 mkdir -p /tmp/out

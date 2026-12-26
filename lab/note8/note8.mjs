@@ -303,6 +303,9 @@ async function attempt(part, run) {
     if (error instanceof Stop) throw error;
     console.log(clock(), current, part, "FAILED", error.message.slice(0, 300), JSON.stringify(state));
     shot(`FAILED-${current}-${part}-${Date.now()}`);
+    // The sidebar may still be open: away with it, or the next one fails too.
+    await ask("go", { serverId, workspaceId: home.workspaceId }).catch(() => {});
+    await sleep(2500);
   }
 }
 const go = async (workspaceId, ms = 3000) => {
@@ -328,7 +331,13 @@ const blocks = {
     await sleep(8000);
     await drawer();
     const rows = (await ask("ids", { prefix: row("") })).map((id) => id.slice(row("").length));
-    writeFileSync(`${T}/rows.json`, JSON.stringify(rows.filter((id) => byWorkspace.has(id))));
+    // The sidebar folds the older chats of a project once they are read, so only the first three of each.
+    const perProject = {};
+    const usable = rows.filter((id) => {
+      const project = byWorkspace.get(id)?.project;
+      return project && (perProject[project] = (perProject[project] ?? 0) + 1) <= 3;
+    });
+    writeFileSync(`${T}/rows.json`, JSON.stringify(usable));
     shot(`setup-${current}`);
     noteOpened(current, home.workspaceId);
     console.log(current, "rows", rows.length, "in front:", inFront(), "memory", pss(), "MB, free", freeMB());
@@ -477,7 +486,7 @@ const blocks = {
         const took = performance.now() - start;
         const js = await typing;
         const letters = [
-          ...shell(`logcat -d -T ${from} -s SPEEDLETTER:I || true`).matchAll(/SPEEDLETTER\s*: (\d+)/g),
+          ...shell(`logcat -d -T ${from} -s SPEEDLETTER:I SPEEDKEY:I || true`).matchAll(/SPEED(?:LETTER|KEY)\s*: (\d+)/g),
         ].map((match) => Number(match[1]));
         shot(`${current}-${part}-${turn}`);
         record(part, { letters, count, pause: took / count, js });
