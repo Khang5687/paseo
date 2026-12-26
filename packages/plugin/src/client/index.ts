@@ -48,6 +48,8 @@ export type {
   PluginSidebarContribution,
   PluginChatFooterItemProps,
   PluginChatFooterItemContribution,
+  PluginComposerCardProps,
+  PluginComposerCardContribution,
   PluginTimelineTransformerContribution,
   PluginTimelineItemProps,
   PluginTimelineRendererContribution,

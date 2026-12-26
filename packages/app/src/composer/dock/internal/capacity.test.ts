@@ -3,6 +3,7 @@ import {
   resolveCenteredClearance,
   resolveComposerBottomPlacement,
   resolveInlineComposerCapacity,
+  resolvePinnedCardCapacity,
   resolveComposerCapacity,
   updateComposerCapacity,
 } from "./capacity";
@@ -80,6 +81,23 @@ describe("composer viewport", () => {
     expect(open.capacity).toBe(245);
     expect(closed.capacity).toBe(open.capacity);
     expect(updateComposerCapacity(closed, { ...viewport, keyboardShift: 250 }).capacity).toBe(303);
+  });
+
+  it("gives a pinned card its room back when the keyboard closes", () => {
+    const viewport = {
+      height: 700,
+      bottomInset: 0,
+      safeAreaBottom: 34,
+      keyboardGap: 16,
+      centered: false,
+    };
+    const before = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 0 });
+    const open = updateComposerCapacity(before, { ...viewport, keyboardShift: 300 });
+    const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
+    expect(resolvePinnedCardCapacity(open.available)).toBeCloseTo((700 - 300 - 16 - 5) * 0.6);
+    expect(closed.available).toBe(before.available);
+    expect(closed.capacity).toBeLessThan(closed.available);
+    expect(resolvePinnedCardCapacity(undefined)).toBeUndefined();
   });
 
   it("remeasures the viewport without forgetting the keyboard reservation", () => {

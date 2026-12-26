@@ -23,6 +23,7 @@ nav: 插件 API
 - 在 daemon 旁运行、经过 schema 校验的 RPC 处理函数和事件流；
 - 修改或观察工作区、worktree 和 Agent 操作的[钩子](#hooks)；
 - [Agent Provider](/docs/plugins/providers)、[用量来源](#usage-sources)和 [worktree 管理器](#worktree-managers)；
+- 固定在 Agent 标签页消息输入框上方的[卡片](#composer-cards)；
 - 通过 TypeScript SDK 执行的普通 Paseo 操作。
 
 插件代码是受信任的，没有沙盒。客户端界面在 Paseo 应用中运行。后端贡献在一个子进程中运行，可以访问 daemon 所在的机器，包括它的文件、进程、凭据和网络。
@@ -2657,6 +2658,50 @@ export default function contribute(client: PluginClientContext) {
   };
 }
 ```
+
+## Composer 卡片 {#composer-cards}
+
+`client.addComposerCard({ id, Component })` 会在插件所在主机上每个 Agent 标签页的消息输入框上方固定一张卡片，并返回一个清理函数。对话滚动时卡片始终可见。适用于在该对话中等待用户处理的内容；可以随对话滚走的卡片请使用[聊天底部栏项](#chat-footer-items)。
+
+`Component` 接收 `PluginComposerCardProps`：
+
+| 字段                      | 含义                                                                    |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `theme`、`host`、`layout` | 同 `PluginScreenProps`。                                                |
+| `workspaceId`、`agentId`  | 该标签页的工作区 ID 和 Agent ID。                                       |
+| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知界面 ID 会抛出错误。 |
+
+所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
+
+```tsx
+import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
+
+function ReviewCard({ agentId, theme, openScreen }: PluginComposerCardProps) {
+  const text = { color: theme.colors.foreground };
+  return (
+    <View style={{ flexShrink: 1, minHeight: 0, marginBottom: 12, gap: 8 }}>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+        <Text style={text}>A long plan that waits for a yes.</Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => openScreen({ screenId: "plan", params: { agentId } })}
+      >
+        <Text style={text}>Open the plan</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  if (!client.addComposerCard) return () => {};
+  return client.addComposerCard({ id: "review", Component: ReviewCard });
+}
+```
+
+早于此 API 的应用没有 `addComposerCard`，调用前请先检查。
 
 ## 时间线条目 {#timeline-items}
 

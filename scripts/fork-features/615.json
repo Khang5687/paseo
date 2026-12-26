@@ -1,0 +1,10 @@
+{
+  "pr": 615,
+  "title": "feat(plugin): pin plugin cards above the message box",
+  "tests": [
+    "packages/app/src/composer/dock/internal/capacity.test.ts",
+    "packages/app/src/plugins/composer-cards/index.browser.test.tsx",
+    "packages/app/src/plugins/evaluate.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/plugin-composer-and-chat.spec.ts"]
+}

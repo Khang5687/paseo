@@ -392,6 +392,33 @@ describe("evaluatePluginClientBundle", () => {
     ).toThrow("Needs you item tasks has no useCount");
   });
 
+  it("collects composer cards and rejects duplicate and malformed ones", () => {
+    const plugin = evaluatePluginClientBundle(
+      "example",
+      bundle(`
+        function Card() { return null; }
+        plugin.addComposerCard({ id: "review", Component: Card });
+      `),
+    );
+    expect(plugin.composerCards?.map(({ id }) => id)).toEqual(["review"]);
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`
+          function Card() { return null; }
+          plugin.addComposerCard({ id: "review", Component: Card });
+          plugin.addComposerCard({ id: "review", Component: Card });
+        `),
+      ),
+    ).toThrow("Duplicate composer card: review");
+    expect(() =>
+      evaluatePluginClientBundle(
+        "example",
+        bundle(`plugin.addComposerCard({ id: "review", Component: "card" });`),
+      ),
+    ).toThrow("Composer card review is not a component");
+  });
+
   it("collects project rail items and rejects duplicate and malformed ones", () => {
     const plugin = evaluatePluginClientBundle(
       "example",

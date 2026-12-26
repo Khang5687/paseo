@@ -510,6 +510,11 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
    */
   applySkin(id: string): Promise<void>;
   addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
+  /**
+   * Pins a card above the message box of every agent tab on the plugin's host. It stays in view
+   * while the chat scrolls. Feature-detect with `client.addComposerCard?.(…)` on older apps.
+   */
+  addComposerCard(contribution: PluginComposerCardContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
     contribution: PluginTimelineTransformerContribution<ItemType>,
   ): PluginCleanup;
@@ -656,6 +661,18 @@ export interface PluginChatFooterItemProps extends PluginHostProps {
 export interface PluginChatFooterItemContribution {
   id: string;
   Component: ComponentType<PluginChatFooterItemProps>;
+}
+
+/** A card pinned above the message box of an agent's tab. */
+export interface PluginComposerCardProps extends PluginHostProps {
+  workspaceId: string;
+  agentId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginComposerCardContribution {
+  id: string;
+  Component: ComponentType<PluginComposerCardProps>;
 }
 
 export type PluginTimelineTransformerContribution<
