@@ -6,12 +6,12 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { ZoomableImage } from "@/components/zoomable-viewport/image";
 import { useSessionStore } from "@/stores/session-store";
-import { DocumentFrame } from "./document-frame";
 import { FileHtmlPreview } from "./html-preview";
 import { FilePanelLoading } from "./loading";
 import { LIVE_MARKDOWN_EDITOR_SUPPORTED, MarkdownLiveEditor } from "./markdown-editor";
 import { FileMarkdownPreview } from "./markdown-preview";
 import { MediaPlayer } from "./media-player";
+import { PdfPages } from "./pdf";
 import { TextFilePanel, type TextFilePreviewProps } from "./source/panel";
 import type { RenderingFilePanel, SourceFilePanel } from "./catalog";
 
@@ -113,7 +113,7 @@ function PdfPanel({ file }: BuiltinFilePanelProps) {
   if (url.status === "error") return <FilePanelError message={url.error.message} />;
   return (
     <View style={styles.container}>
-      <DocumentFrame url={url.url} testID="pdf-file-preview" />
+      <PdfPages url={url.url} />
     </View>
   );
 }

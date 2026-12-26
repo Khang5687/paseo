@@ -67,8 +67,8 @@ export type SourceFilePanel = typeof sourceFilePanel;
  * Every panel a host offers, in resolver order: the built-ins that render a file, then plugin
  * panels, then Source. Source is last so a plugin panel is the default over it.
  *
- * `inlinePdf` is false where the device has no PDF viewer to embed (Android's WebView), so a PDF
- * opens with Download there unless a plugin panel claims it.
+ * `inlinePdf` is false where the device has no PDF viewer to embed (an Android binary without the
+ * app's own), so a PDF opens with Download there unless a plugin panel claims it.
  */
 export function filePanelCatalog<Plugin extends FilePanelCandidate>(
   pluginPanels: readonly Plugin[],
