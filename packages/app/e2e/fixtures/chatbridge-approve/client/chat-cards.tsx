@@ -60,10 +60,19 @@ export function ChatCards({ agentId, theme, layout }: PluginChatFooterItemProps)
 /** Every send on this host that still needs him, in Needs you. */
 export function NeedsYouCards({ theme, layout, navigation }: PluginNeedsYouItemProps) {
   const { cards, now } = useCards();
+  const open = cards.filter((card) => !isDone(card));
   return (
     <View style={makeStyles(theme, layout.compact).page}>
-      {cards.filter((card) => !isDone(card)).map((card) => (
-        <NeedsYouCard key={card.id} card={card} now={now} theme={theme} layout={layout} navigation={navigation} />
+      {open.map((card, index) => (
+        <NeedsYouCard
+          key={card.id}
+          card={card}
+          above={open.slice(0, index).map(({ digest }) => digest).join()}
+          now={now}
+          theme={theme}
+          layout={layout}
+          navigation={navigation}
+        />
       ))}
     </View>
   );
@@ -71,11 +80,17 @@ export function NeedsYouCards({ theme, layout, navigation }: PluginNeedsYouItemP
 
 function NeedsYouCard({
   card,
+  above,
   now,
   theme,
   layout,
   navigation,
-}: Pick<PluginNeedsYouItemProps, "theme" | "layout" | "navigation"> & { card: SendCard; now: number }) {
+}: Pick<PluginNeedsYouItemProps, "theme" | "layout" | "navigation"> & {
+  card: SendCard;
+  /** Names the cards over this one. When it changes, this one moved. */
+  above: string;
+  now: number;
+}) {
   const agent = useAgent(card.agentId ?? "");
   const styles = makeStyles(theme, layout.compact, APP_BUBBLES[card.platform]);
   const draw = (openFile: OpenFile) => (
@@ -86,6 +101,7 @@ function NeedsYouCard({
       compact={layout.compact}
       openFile={openFile}
       onFold={null}
+      place={above}
     />
   );
   return (
