@@ -1,5 +1,6 @@
 import { setImmediate as waitForCommandContinuations } from "node:timers/promises";
 import { Command } from "commander";
+import { assert as assertProperty, asyncProperty, constantFrom, integer, record } from "fast-check";
 import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
@@ -9,6 +10,7 @@ import { createAllowCommand, type PermitClient } from "./allow.js";
 import { createDenyCommand } from "./deny.js";
 
 const agentId = "2d85f428-fdaf-4d98-906f-c583de2b805f";
+const otherAgentId = "2d85f428-0b1c-4e6e-9a53-6f1f4f6f9c11";
 const requests: AgentPermissionRequest[] = [
   {
     id: "permission-write",
@@ -95,6 +97,57 @@ const actions = [
 ];
 afterEach(() => {
   vi.unstubAllEnvs();
+});
+
+/** Confirms every answer at once, so a command that does send one ends too. */
+class ConfirmingClient extends PermissionClient {
+  override async respondToPermissionAndWait(
+    ...answer: Parameters<PermissionClient["respondToPermission"]>
+  ): Promise<void> {
+    await this.respondToPermission(...answer);
+  }
+}
+
+/** What `permit allow` or `permit deny` answers from the shell of an agent, and what it sent. */
+async function runInShell(input: {
+  action: (typeof actions)[number];
+  shell: string;
+  agent: string;
+  request: string;
+}) {
+  vi.stubEnv("PASEO_AGENT_ID", input.shell);
+  const client = new ConfirmingClient();
+  const all = input.request === "all";
+  const command = input.action.create(async () => client)(
+    input.agent,
+    all ? undefined : input.request,
+    { ...options, ...(all ? { all } : {}) },
+    new Command(),
+  );
+  const code = await command.then(
+    () => "answered",
+    (error: { code: string }) => error.code,
+  );
+  return { code, sent: client.responses.size };
+}
+
+it("rule: only the shell of the agent that asked sends no answer, however it names the agent or the request", async () => {
+  const ask = record({
+    action: constantFrom(...actions),
+    // The agent itself, another agent, or the user's own terminal.
+    shell: constantFrom(agentId, ` ${agentId} `, otherAgentId, ""),
+    agent: integer({ min: 4, max: agentId.length }).map((length) => agentId.slice(0, length)),
+    request: constantFrom("all", requests[0].id, requests[1].id, requests[1].id.slice(0, 12)),
+  });
+  await assertProperty(
+    asyncProperty(ask, async (input) => {
+      const own = input.shell.trim() === agentId;
+      const sent = input.request === "all" ? requests.length : 1;
+      expect(await runInShell(input)).toEqual(
+        own ? { code: "OWN_REQUEST", sent: 0 } : { code: "answered", sent },
+      );
+    }),
+  );
 });
 
 for (const action of actions) {
