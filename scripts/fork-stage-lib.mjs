@@ -81,13 +81,17 @@ export function skipReason(info, { root, base, after = null }) {
   if (info.isDraft) return "draft";
   if (info.baseRefName !== "main") return `targets ${info.baseRefName}, not main`;
   const ref = `origin/${info.headRefName}`;
-  const tryMerge = ["merge-tree", "--write-tree", "--name-only", "--no-messages", base, ref];
+  const tryMerge = ["merge-tree", "--write-tree", "--name-only", base, ref];
   const merge = spawnSync("git", tryMerge, { cwd: root, encoding: "utf8" });
   if (merge.status === 0) return null;
-  const [, ...files] = merge.stdout.trim().split("\n");
-  // Only a conflict names files; anything else is a fault of this machine, not of the PR.
-  if (files.length === 0) throw new Error(`git could not try ${ref}: ${merge.stderr.trim()}`);
-  return `conflicts with main${after ? ` after ${after}` : ""} in ${files.join(", ")}`;
+  // The merged tree and the files that clash, an empty line, then what git says about them. A merge
+  // git could not try exits with 1 too, but prints no tree.
+  const [result, ...messages] = merge.stdout.trim().split("\n\n");
+  const [tree, ...files] = result.split("\n");
+  if (!tree) throw new Error(`git could not try ${ref}: ${merge.stderr.trim()}`);
+  // No file clashes when main split a folder in two and the PR adds a file to the old one.
+  const where = files.length > 0 ? ` in ${files.join(", ")}` : `: ${messages.join(" ")}`;
+  return `conflicts with main${after ? ` after ${after}` : ""}${where}`;
 }
 
 /**

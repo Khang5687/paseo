@@ -176,7 +176,9 @@ function finish(code) {
 function git(gitArgs, { allowFail = false } = {}) {
   const result = spawnSync("git", gitArgs, { cwd: root, encoding: "utf8" });
   if (result.status !== 0 && !allowFail) {
-    summary.push(`- git ${gitArgs.join(" ")} failed: ${result.stderr.trim()}`);
+    // `git merge` names a conflict on stdout.
+    const why = result.stderr.trim() || result.stdout.trim();
+    summary.push(`- git ${gitArgs.join(" ")} failed: ${why}`);
     finish(1);
   }
   return { ok: result.status === 0, out: result.stdout.trim(), err: result.stderr.trim() };

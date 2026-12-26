@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -70,6 +70,26 @@ test("git decides whether a PR merges, whatever GitHub says about it", (t) => {
   assert.equal(reason(clash), "conflicts with main in a.txt, b.txt");
   assert.equal(reason(clash, "#4"), "conflicts with main after #4 in a.txt, b.txt");
   assert.deepEqual([git("rev-parse", "HEAD"), git("status", "--porcelain")], [main, ""]);
+});
+
+test("a conflict without a clashing file is a conflict, in git's words", (t) => {
+  const { root, git, commit } = checkout(t, {});
+  const text = (name) => Array.from({ length: 30 }, (_, line) => `${name} ${line}\n`).join("");
+  mkdirSync(path.join(root, "old"));
+  commit({ "old/a": text("a"), "old/b": text("b") }, "a folder");
+  git("checkout", "--quiet", "-b", "fix/x");
+  commit({ "old/c": text("c") }, "adds a file");
+  git("update-ref", "refs/remotes/origin/fix/x", "fix/x");
+  git("checkout", "--quiet", "main");
+  for (const folder of ["one", "two"]) mkdirSync(path.join(root, folder));
+  git("mv", "old/a", "one/a");
+  git("mv", "old/b", "two/b");
+  git("commit", "--quiet", "-m", "splits the folder");
+
+  assert.match(
+    skipReason(pr(), { root, base: "main" }),
+    /^conflicts with main: CONFLICT \(directory rename split\).* old /,
+  );
 });
 
 test("a PR that is closed, a draft or against another PR's branch is left out", (t) => {
