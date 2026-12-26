@@ -124,7 +124,7 @@ async function session(variant) {
         if (part === "reply-code-20" && time === 0) {
           rmSync("/tmp/lab-blocks-done", { force: true });
           writeFileSync("/tmp/lab-blocks", "");
-          for (let wait = 0; !existsSync("/tmp/lab-blocks-done") && wait < 150; wait += 1)
+          for (let wait = 0; !existsSync("/tmp/lab-blocks-done") && wait < 450; wait += 1)
             await sleep(200);
           console.log(variant, "blocks:", readFileSync("/tmp/lab-blocks-done", "utf8"));
           for (const name of readdirSync("/tmp").filter((name) => /^lab-block-.*png$/.test(name)))

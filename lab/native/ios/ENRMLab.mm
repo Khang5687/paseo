@@ -111,7 +111,7 @@ static UIView *findBlock(UIView *view)
         if (!shown && (shown = (ENRMCodeBlockContainerView *)findBlock(each)))
           window = each;
   NSMutableArray<NSString *> *lines = [NSMutableArray new];
-  for (int i = 1; i <= 137; i++) {
+  for (int i = 1; i <= 460; i++) {
     NSString *line = [NSString stringWithFormat:@"  const value%d = compute(\"gjpqy %d\", { deep: [%d, null] });", i, i, i];
     if (i % 40 == 0 || i % 40 == 1 || i % 17 == 0)
       line = @"";
@@ -128,7 +128,7 @@ static UIView *findBlock(UIView *view)
     ENRMCodeBlockContainerView *block = [[ENRMCodeBlockContainerView alloc] initWithConfig:shown.config];
     block.pending = ![name isEqual:@"once"];
     [window insertSubview:block atIndex:0];
-    for (NSUInteger count = [name isEqual:@"once"] ? lines.count : 1; count <= lines.count; count++) {
+    for (NSUInteger count = [name isEqual:@"once"] ? lines.count : 1; count <= lines.count; count += count == lines.count ? 1 : MIN(9, lines.count - count)) {
       MarkdownASTNode *node = [[MarkdownASTNode alloc] initWithType:MarkdownNodeTypeCodeBlock];
       [node setAttribute:@"language" value:@"typescript"];
       MarkdownASTNode *text = [[MarkdownASTNode alloc] initWithType:MarkdownNodeTypeText];
