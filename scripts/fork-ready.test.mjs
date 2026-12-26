@@ -152,8 +152,12 @@ function createFork(t) {
     GIT_COMMITTER_NAME: "t",
     GIT_COMMITTER_EMAIL: "t@t",
   };
+  // Every command runs a second after the last, so a commit made again never gets the same id.
+  let clock = 1_800_000_000;
   const run = (cwd, command, ...args) => {
-    const result = spawnSync(command, args, { cwd, env, encoding: "utf8" });
+    clock += 1;
+    const now = { GIT_AUTHOR_DATE: `${clock} +0000`, GIT_COMMITTER_DATE: `${clock} +0000` };
+    const result = spawnSync(command, args, { cwd, env: { ...env, ...now }, encoding: "utf8" });
     return { ok: result.status === 0, output: `${result.stdout}${result.stderr}`.trim() };
   };
   const git = (...args) => {
@@ -201,12 +205,14 @@ function createFork(t) {
 
 const PASSED_ON = /has no PR yet/;
 
-/** Runs the printed git commands, as the agent would. Nothing was pushed, so no push. */
+/** Runs the printed git commands, as the agent would. The push is for a branch pushed before. */
 function takeWayOut(git, output) {
   const commands = [...output.matchAll(/^ {4}git (.*?)(?: {2,}\(.*)?$/gm)].map((match) => match[1]);
   assert.ok(commands.length > 0, output);
   for (const command of commands) {
-    if (!command.startsWith("push")) git(...command.split(" "));
+    const words = command.split(" ");
+    if (words[0] === "push" && !git("ls-remote", "--heads", "origin", words.at(-1))) continue;
+    git(...words);
   }
 }
 
