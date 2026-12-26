@@ -1,0 +1,38 @@
+# Throwaway lab: iPhone simulator pictures with a background picture on. Never merged.
+name: Skin fades iPhone
+on: { push: { branches: ["scratch/skin-fades-iphone*"] } }
+permissions: { contents: read, actions: read }
+env:
+  ONNXRUNTIME_NODE_INSTALL: skip
+  VARIANTS: "after=6c02edd53cf2eb7bb37de850bfd3033460f70d92 before=287c218e5079d632c88722f6a634240329cc01b6"
+jobs:
+  ios:
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - id: native
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/native-apps
+          key: skin-fades-ios-1
+      - run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          cp -r lab /tmp/lab
+          git switch --quiet --detach --force origin/main
+          GITHUB_REF_NAME=main node scripts/fork-kept.mjs restore ios-kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: bash /tmp/lab/build.sh
+      - if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/native-apps
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - run: bash /tmp/lab/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: iphone, path: /tmp/out, retention-days: 7 }
