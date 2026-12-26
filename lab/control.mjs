@@ -358,7 +358,7 @@ async function straight(variant, link) {
     const ms = Date.now() - start;
     picture(at(`${name}-note`));
     const all = await ask("texts");
-    const note = all.map((text) => text.words).filter((words) => /Saved to|Downloads\/Paseo|not saved|failed/i.test(words));
+    const note = all.map((text) => text.words).filter((words) => /Saved to|Downloads\/Paseo|not saved|failed|Call to function/i.test(words));
     console.log(at(name), "note after", ms, "ms", JSON.stringify(note), inFront().includes(APP) ? "" : "NOT IN FRONT");
     for (const line of landed().split("\n").filter(Boolean)) {
       const path = line.replace(/^\d+ /, "");
@@ -378,6 +378,12 @@ async function straight(variant, link) {
     await download(LETTER);
     await clean();
     await download(LETTER);
+  });
+  await step("deleted, then downloaded again", async () => {
+    shell("rm -rf /sdcard/Download/Paseo/one-kb.docx /sdcard/Download/Paseo/report.docx");
+    await download("one-kb.docx");
+    await clean();
+    await download("report.docx");
   });
   await step("open from the note", async () => {
     await download(LETTER);
