@@ -542,6 +542,10 @@ test("rule: a list of routes an older app left behind never reaches the type che
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   execFileSync("git", ["init", "--quiet", root]);
+  const git = (...words) => execFileSync("git", ["-C", root, ...words]);
+  const author = ["-c", "user.name=t", "-c", "user.email=t@t"];
+  git(...author, "commit", "--quiet", "--no-verify", "--allow-empty", "-m", "main");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
   mkdirSync(path.join(root, FEATURES_DIR), { recursive: true });
   const types = path.join(root, "packages/app/.expo/types");
   const seen = path.join(root, "seen");
