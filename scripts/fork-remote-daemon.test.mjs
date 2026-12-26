@@ -520,6 +520,25 @@ test("a new build that does not answer gives way to the old one, also when its p
   }
 });
 
+test("a switch stays on a daemon that asks for a password", (t) => {
+  for (const connectedDaemon of ["auth_required", "auth_failed"]) {
+    const host = setup(t);
+    addStorageBack(host);
+    const runs = slowToStop(host, { looks: 0 });
+    // It serves, but tells its version only to who logs in.
+    writeExecutable(
+      path.join(host.root, "releases/new/packages/cli/bin/paseo"),
+      `[[ "$*" != "daemon status"* ]] || echo '{"localDaemon":"running","connectedDaemon":"${connectedDaemon}"}'`,
+    );
+
+    const result = host.run("nightly-check");
+
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(host.current(), "new");
+    assert.equal(runs(), true);
+  }
+});
+
 test("a switch back to a daemon that crashes ends on the newer build again", (t) => {
   for (const action of ["now-rollback", "now-npm"]) {
     leavesTheDaemonRunning(t, { ...calmSwitch, action, olderBuild: "crashes" });
