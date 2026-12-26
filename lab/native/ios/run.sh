@@ -3,7 +3,7 @@
 set -uo pipefail
 out=/tmp/out
 xcrun simctl list runtimes
-runtime=$(xcrun simctl list runtimes | grep '^iOS' | grep -v unavailable | tail -1 | awk '{print $NF}')
+runtime=$(xcrun simctl list runtimes | grep '^iOS' | grep -v 'unavailable\|-iPhone' | tail -1 | awk '{print $NF}')
 device=$(xcrun simctl create lab "iPhone 17" "$runtime" || xcrun simctl create lab "iPhone 16" "$runtime")
 echo "$runtime $device"
 xcrun simctl boot "$device"
