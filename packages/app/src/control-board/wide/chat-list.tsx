@@ -224,7 +224,8 @@ export function ChatList({
   /** Chats with old asks only, folded at the end. */
   olderRows: readonly ListRow[];
   selectedKey: string | null;
-  empty: string;
+  /** Said when there are no rows; null says nothing. */
+  empty: string | null;
   /** Over the rows of every list. */
   leftReplies: readonly BoardReply[];
 }): ReactElement {
@@ -246,7 +247,8 @@ export function ChatList({
       onLayout={onLayout}
     >
       <LeftReplies replies={leftReplies} />
-      {rows.length > 0 ? draw(rows) : <Text style={styles.empty}>{empty}</Text>}
+      {draw(rows)}
+      {rows.length === 0 && empty !== null ? <Text style={styles.empty}>{empty}</Text> : null}
       {todoRows.length > 0 ? (
         <Text style={styles.group}>{`${t("board.toDo")} · ${todoRows.length}`}</Text>
       ) : null}

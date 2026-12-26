@@ -13,6 +13,7 @@ import CalendarClock from "lucide-react-native/icons/calendar-clock";
 import Plus from "lucide-react-native/icons/plus";
 import { StyleSheet } from "react-native-unistyles";
 import { MenuHeader } from "@/components/headers/menu-header";
+import { HostsAwayLine } from "@/components/hosts/hosts-away-line";
 import { ExternalLink } from "@/components/ui/external-link";
 import { HostFilter } from "@/components/hosts/host-filter";
 import { ALL_HOSTS_OPTION_ID } from "@/components/hosts/host-picker";
@@ -24,6 +25,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { useAggregatedAgents } from "@/hooks/use-aggregated-agents";
 import { useProjects } from "@/hooks/use-projects";
+import { useAwayHosts } from "@/hosts/use-host-reach";
 import {
   useSchedules,
   type AggregateLoadState,
@@ -223,6 +225,7 @@ function SchedulesScreenBody({
 }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
+  const awayHosts = useAwayHosts(selectedHost === ALL_HOSTS_OPTION_ID ? undefined : selectedHost);
   const statusOptions = useMemo<{ value: ScheduleBucket; label: string; testID: string }[]>(
     () => [
       { value: "runnable", label: t("schedules.active"), testID: "schedules-filter-active" },
@@ -251,20 +254,35 @@ function SchedulesScreenBody({
     );
   }
 
+  if (bodyState.kind === "away") {
+    return (
+      <View style={styles.centered}>
+        <SchedulesAwayLine hosts={awayHosts} />
+      </View>
+    );
+  }
+
   if (bodyState.kind === "empty") {
     return (
       <View style={styles.centered}>
         {hostWarnings.length > 0 ? <ScheduleHostWarningsBanner warnings={hostWarnings} /> : null}
-        <SchedulesEmptyState onCreate={onCreate} testID="schedules-empty" />
+        <SchedulesEmptyState awayHosts={awayHosts} onCreate={onCreate} testID="schedules-empty" />
       </View>
     );
   }
 
   let schedulesContent: ReactElement;
   if (rows.length > 0) {
-    schedulesContent = <SchedulesTable rows={rows} onEditSchedule={onEdit} />;
+    schedulesContent = (
+      <>
+        <View style={isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide}>
+          <SchedulesAwayLine hosts={awayHosts} aboveList />
+        </View>
+        <SchedulesTable rows={rows} onEditSchedule={onEdit} />
+      </>
+    );
   } else if (statusFilter === "ended") {
-    schedulesContent = <SchedulesEndedEmptyState />;
+    schedulesContent = <SchedulesEndedEmptyState awayHosts={awayHosts} />;
   } else {
     schedulesContent = (
       <View
@@ -273,7 +291,7 @@ function SchedulesScreenBody({
           isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide,
         ]}
       >
-        <SchedulesEmptyState onCreate={onCreate} testID="schedules-empty" />
+        <SchedulesEmptyState awayHosts={awayHosts} onCreate={onCreate} testID="schedules-empty" />
       </View>
     );
   }
@@ -320,10 +338,41 @@ function SchedulesScreenBody({
   );
 }
 
+function SchedulesAwayLine({
+  hosts,
+  aboveList = false,
+}: {
+  hosts: readonly string[];
+  aboveList?: boolean;
+}): ReactElement {
+  return (
+    <HostsAwayLine
+      hosts={hosts}
+      missing="schedules"
+      style={aboveList ? undefined : styles.awayLine}
+      testID="schedules-away"
+    />
+  );
+}
+
+/** There are none, or which hosts are away: then nobody knows that. */
+function NoSchedulesTitle({
+  awayHosts,
+  none,
+}: {
+  awayHosts: readonly string[];
+  none: string;
+}): ReactElement {
+  if (awayHosts.length > 0) return <SchedulesAwayLine hosts={awayHosts} />;
+  return <Text style={styles.emptyTitle}>{none}</Text>;
+}
+
 function SchedulesEmptyState({
+  awayHosts,
   onCreate,
   testID,
 }: {
+  awayHosts: readonly string[];
   onCreate: () => void;
   testID?: string;
 }): ReactElement {
@@ -332,7 +381,7 @@ function SchedulesEmptyState({
     <View style={styles.emptyState} testID={testID}>
       <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
       <View style={styles.emptyTextStack}>
-        <Text style={styles.emptyTitle}>{t("schedules.empty")}</Text>
+        <NoSchedulesTitle awayHosts={awayHosts} none={t("schedules.empty")} />
         <Text style={styles.emptyDescription}>{t("schedules.emptyHint")}</Text>
         <ExternalLink href="https://paseo.sh/docs/schedules" label={t("schedules.docs")} />
       </View>
@@ -343,7 +392,7 @@ function SchedulesEmptyState({
   );
 }
 
-function SchedulesEndedEmptyState(): ReactElement {
+function SchedulesEndedEmptyState({ awayHosts }: { awayHosts: readonly string[] }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   return (
@@ -355,7 +404,7 @@ function SchedulesEndedEmptyState(): ReactElement {
     >
       <View style={styles.endedEmptyState}>
         <CalendarClock size={styles.emptyIcon.width} color={styles.emptyIcon.color} />
-        <Text style={styles.emptyTitle}>{t("schedules.noEnded")}</Text>
+        <NoSchedulesTitle awayHosts={awayHosts} none={t("schedules.noEnded")} />
       </View>
     </View>
   );
@@ -468,6 +517,9 @@ const styles = StyleSheet.create((theme) => ({
   emptyDescription: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
+    textAlign: "center",
+  },
+  awayLine: {
     textAlign: "center",
   },
   message: {

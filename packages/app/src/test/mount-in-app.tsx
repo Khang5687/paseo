@@ -31,6 +31,8 @@ const KEYBOARD = {
 interface MountOptions {
   navigation?: unknown;
   keyboard?: keyof typeof KEYBOARD;
+  /** The app's own, for a page that hears from it that a computer is back. */
+  queryClient?: QueryClient;
 }
 
 let mounted: { root: Root; container: HTMLDivElement; queryClient: QueryClient } | null = null;
@@ -101,7 +103,8 @@ export async function mountInApp(
   unmountFromApp();
   vi.stubGlobal("React", React);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient =
+    options.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const container = document.createElement("div");
   container.style.cssText = "width:100vw;height:100vh;display:flex;flex-direction:column;";
   document.body.appendChild(container);

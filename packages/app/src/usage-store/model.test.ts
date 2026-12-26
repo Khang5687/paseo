@@ -35,10 +35,10 @@ function limit(overrides: Partial<UsageStoreLimit>): UsageStoreLimit {
 
 const NO_REPORT = { host: null, report: null, loading: false, failed: false };
 const usageHost = constantFrom(
-  { state: "answered", status: "online" as const, connectingFirst: false, listed: true },
-  { state: "greeting", status: "online" as const, connectingFirst: false, listed: false },
-  { state: "connecting", status: "connecting" as const, connectingFirst: true, listed: false },
-  { state: "away", status: "offline" as const, connectingFirst: false, listed: false },
+  { state: "answered", reach: "here" as const, listed: true },
+  { state: "greeting", reach: "here" as const, listed: false },
+  { state: "connecting", reach: "opening" as const, listed: false },
+  { state: "away", reach: "away" as const, listed: false },
 );
 
 it("rule: the usage page says there is nothing only after every computer has answered", () => {
@@ -57,10 +57,10 @@ it("rule: the usage page says there is nothing only after every computer has ans
 });
 
 describe("usageStoreStatus", () => {
-  const omen = { label: "Omen", connectingFirst: false, listed: true } as const;
+  const omen = { label: "Omen", reach: "here", listed: true } as const;
 
   it("says which computer is away", () => {
-    const hosts = [{ ...omen, status: "offline" as const, listed: false }];
+    const hosts = [{ ...omen, reach: "away" as const, listed: false }];
     expect(usageStoreStatus({ report: NO_REPORT, hosts, hostListLoaded: true })).toEqual({
       kind: "away",
       hosts: ["Omen"],
@@ -68,10 +68,9 @@ describe("usageStoreStatus", () => {
   });
 
   it("loads, fails and shows the numbers of the computer that has them", () => {
-    const hosts = [{ ...omen, status: "online" as const }];
     const host = { serverId: "omen", label: "Omen" };
     const read = (report: Parameters<typeof usageStoreStatus>[0]["report"]) =>
-      usageStoreStatus({ report, hosts, hostListLoaded: true });
+      usageStoreStatus({ report, hosts: [omen], hostListLoaded: true });
     expect(read({ ...NO_REPORT, host, loading: true })).toEqual({ kind: "loading" });
     expect(read({ ...NO_REPORT, host, failed: true })).toEqual({ kind: "failed" });
     const report = {} as NonNullable<Parameters<typeof read>[0]["report"]>;

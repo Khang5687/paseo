@@ -61,17 +61,17 @@ describe("schedule mutation cache updates", () => {
     expect(result).toBeUndefined();
   });
 
-  it("leaves connecting cache entries untouched while updating loaded entries", () => {
+  it("leaves unanswered cache entries untouched while updating loaded entries", () => {
     const queryClient = new QueryClient();
-    const connectingKey = [...schedulesQueryBaseKey, "connecting"];
+    const unansweredKey = [...schedulesQueryBaseKey, "unanswered"];
     const loadedKey = [...schedulesQueryBaseKey, "loaded"];
-    const connecting = { status: "connecting" } as const;
+    const unanswered = { status: "unanswered" } as const;
     const loaded: FetchAggregatedSchedulesResult = {
       status: "loaded",
       data: [schedule()],
       hostWarnings: [],
     };
-    queryClient.setQueryData(connectingKey, connecting);
+    queryClient.setQueryData(unansweredKey, unanswered);
     queryClient.setQueryData(loadedKey, loaded);
 
     expect(() => {
@@ -81,7 +81,7 @@ describe("schedule mutation cache updates", () => {
       );
     }).not.toThrow();
 
-    expect(queryClient.getQueryData(connectingKey)).toEqual(connecting);
+    expect(queryClient.getQueryData(unansweredKey)).toEqual(unanswered);
     expect(queryClient.getQueryData(loadedKey)).toEqual({
       status: "loaded",
       data: [schedule({ status: "paused" })],
