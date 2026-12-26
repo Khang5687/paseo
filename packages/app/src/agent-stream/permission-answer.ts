@@ -10,6 +10,7 @@ import type { PendingPermission } from "@/types/shared";
 import { recordTap } from "@/usage-store/taps";
 import {
   answerPermission,
+  type GivenAnswer,
   cancelPermissionAnswer,
   usePermissionAnswerState,
 } from "./permission-answers";
@@ -83,26 +84,26 @@ export function usePermissionAnswer(serverId: string, permission: PendingPermiss
   }, [request]);
 
   const target = useMemo(
-    () => ({ serverId, agentId: permission.agentId, requestId: permission.request.id }),
-    [permission.agentId, permission.request.id, serverId],
+    () => ({ serverId, agentId: permission.agentId, request }),
+    [permission.agentId, request, serverId],
   );
   const answer = usePermissionAnswerState(target);
   const send = useCallback(
-    (response: AgentPermissionResponse, actionId: string | null) => {
+    (response: AgentPermissionResponse, given: GivenAnswer) => {
       recordTap("permission_answer");
-      void answerPermission(target, response, actionId);
+      void answerPermission(target, response, given);
     },
     [target],
   );
-  const respond = useCallback((response: AgentPermissionResponse) => send(response, null), [send]);
   const cancel = useCallback(() => cancelPermissionAnswer(target), [target]);
   const takeAction = useCallback(
     (action: AgentPermissionAction) => {
+      const given = { kind: "action" as const, actionId: action.id };
       if (action.behavior === "allow") {
-        send({ behavior: "allow", selectedActionId: action.id }, action.id);
+        send({ behavior: "allow", selectedActionId: action.id }, given);
         return;
       }
-      send({ behavior: "deny", selectedActionId: action.id, message: "Denied by user" }, action.id);
+      send({ behavior: "deny", selectedActionId: action.id, message: "Denied by user" }, given);
     },
     [send],
   );
@@ -132,10 +133,12 @@ export function usePermissionAnswer(serverId: string, permission: PendingPermiss
     actions,
     /** The answer he gave, until the host took it. */
     answer,
+    /** The button of that answer. */
+    pickedActionId: answer?.given.kind === "action" ? answer.given.actionId : null,
     /** An answer is on its way or waits for the host, so the buttons take no other one. */
     isLocked: answer !== null && answer.status !== "failed",
     cancel,
-    respond,
+    respond: send,
     takeAction,
     saveDraft,
   };

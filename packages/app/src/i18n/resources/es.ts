@@ -495,6 +495,8 @@ export const es: TranslationResources = {
       proposedPlan: "Plan propuesto",
       closedBeforeSent:
         "Tu respuesta no se envió: la pregunta se cerró antes de que {{host}} volviera a estar conectado.",
+      closedUnsure:
+        "La pregunta se cerró y puede que tu respuesta no haya llegado a {{host}}. Revisa el chat.",
     },
     failure: {
       stopped: "El agente se detuvo: {{reason}}",

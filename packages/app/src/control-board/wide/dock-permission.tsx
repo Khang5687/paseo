@@ -50,7 +50,7 @@ function QuestionBoxDock({ serverId, permission }: PermissionDockProps): ReactEl
 function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
   const { t } = useTranslation();
   const given = usePermissionAnswer(serverId, permission);
-  const { answer } = given;
+  const { answer, pickedActionId } = given;
   const isWaiting = answer?.status === "waiting";
   const waitingText = useWaitingAnswerText(serverId);
   // Allow first, as his thumb expects it on every ask; the rest as the agent listed them.
@@ -67,11 +67,11 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
       action={action}
       lit={
         isWaiting
-          ? action.id === answer.actionId
+          ? action.id === pickedActionId
           : action === actions[0] && action.behavior === "allow"
       }
       disabled={given.isLocked}
-      isPassedOver={isWaiting && action.id !== answer.actionId}
+      isPassedOver={isWaiting && action.id !== pickedActionId}
       onTake={given.takeAction}
     />
   );
