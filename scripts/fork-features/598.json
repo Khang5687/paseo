@@ -1,0 +1,20 @@
+{
+  "pr": 598,
+  "title": "feat(app): every message goes out by itself when the host is back",
+  "tests": [
+    "packages/app/src/composer/actions.test.ts",
+    "packages/app/src/composer/outbox/deliver.test.ts",
+    "packages/app/src/composer/outbox/outbox.test.ts",
+    "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
+    "packages/app/src/needs-you/model.test.ts",
+    "packages/app/src/needs-you/send-every-chat.test.ts",
+    "packages/app/src/questions/answer-sync.test.ts",
+    "packages/app/src/questions/question-card.browser.test.tsx",
+    "packages/app/src/runtime/host-runtime.test.ts",
+    "packages/app/src/screens/workspace/pane-host/single-pane-host-rebind.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-message-submission.spec.ts",
+    "packages/app/e2e/browser/messages-offline.spec.ts"
+  ]
+}
