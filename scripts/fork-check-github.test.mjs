@@ -137,6 +137,26 @@ test("a build's check stops only the checks that can wait, and never the one it 
   assert.deepEqual(JSON.parse(readFileSync(wayFile, "utf8")), { build: 4, stopped: [1, 2] });
 });
 
+test("a pull request's check stops a full run and nothing else, and the build keeps its place", async (t) => {
+  const run = (databaseId, displayTitle) => ({
+    databaseId,
+    displayTitle: `Fork check ${displayTitle}`,
+    status: "in_progress",
+    url: "u",
+  });
+  const { runGh, calls } = fakeGh([
+    [run(1, "ahead-1 tree abc"), run(2, "yield-pr-7-1 tree def"), run(3, "full-1")],
+  ]);
+  const dir = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const wayFile = path.join(dir, "way.json");
+  writeFileSync(wayFile, JSON.stringify({ build: 1, stopped: [9] }));
+  await makeWay({ repo: "o/r", onlyFull: true, log: () => {}, runGh, wayFile });
+  const cancelled = calls.filter((args) => args[1] === "cancel").map((args) => args[2]);
+  assert.deepEqual(cancelled, ["3"]);
+  assert.deepEqual(JSON.parse(readFileSync(wayFile, "utf8")), { build: 1, stopped: [9, 3] });
+});
+
 /** A repo with main and one branch per entry of `branches`, each changing files off main. */
 function repoWithBranches(t, branches) {
   const root = mkdtempSync(path.join(os.tmpdir(), "fork-check-github-test-"));
@@ -262,7 +282,7 @@ function fakeGithub(
       endMs: startedMs + minutes * minute + seconds * 1000,
     };
     github.runs.push(run);
-    if (fate === "stopped" && title.includes("yield-") && !byHand) {
+    if (fate === "stopped" && /yield-|full-/.test(title) && !byHand) {
       buildsAt = run.endMs;
       run.endMs = Infinity;
     }
@@ -394,7 +414,7 @@ function fakeGithub(
     const said = say(args, github.runs[Number(args[2]) - 1]);
     return answer(said === null ? "" : JSON.stringify(said));
   };
-  github.check = async () => {
+  github.check = async ({ full = false } = {}) => {
     if (building) {
       await build();
       await pass(30_000);
@@ -406,6 +426,7 @@ function fakeGithub(
       prs: ["7"],
       features: [{ pr: 7, title: "seven", tests: ["a.test.ts"] }],
       head: "c main with #7",
+      full,
       log: (line) => github.logs.push(line),
       newLogDir: () => mkdtempSync(path.join(dir, "check-")),
       runGh: github.runGh,
@@ -471,6 +492,26 @@ test("rule: whatever stops or refuses a check, it ends with what the tests of th
       for (const run of ours.filter((one) => one.title.includes("yield-"))) {
         const beside = builds.find((b) => b.startedMs < run.endMs && run.startedMs < b.endMs);
         assert.equal(beside, undefined, "a check that can wait ran beside a build's");
+      }
+    }),
+  );
+});
+
+test("rule: a full run is beside no other check, and ends with what its tests said", async (t) => {
+  await assertProperty(
+    asyncProperty(anyGithub("passed", "failed"), async (world) => {
+      const github = fakeGithub(t, world);
+      const { code, output } = await github.check({ full: true });
+      const isFull = (run) => run.title.startsWith("Fork check full-");
+      const own = github.runs.filter(isFull);
+      assert.equal(code, own.at(-1).fate === "passed" ? 0 : 1, output);
+      assert.match(output, /all 1 unit and browser test files/);
+      for (const run of own) {
+        assert.doesNotMatch(run.title, new RegExp(treeUnderTest), "it would pass for a check");
+        const beside = github.runs.find(
+          (other) => !isFull(other) && other.startedMs < run.endMs && run.startedMs < other.endMs,
+        );
+        assert.equal(beside, undefined, "a full run held a machine another check wanted");
       }
     }),
   );

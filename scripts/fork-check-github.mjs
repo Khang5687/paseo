@@ -7,6 +7,8 @@
 //
 //   node scripts/fork-check-github.mjs --pr 58            fork main with #58 merged into it
 //   node scripts/fork-check-github.mjs --pr 58 --pr 61    both, in this order
+//   node scripts/fork-check-github.mjs --full             every unit and browser test of fork main, also
+//                                                         those no fork PR lists; --pr adds PRs to it
 //   ... --force            check even when this exact tree already passed
 //   ... --workflow-ref b   take the workflow file from branch b instead of main (to try a change to
 //                          it); such a run never counts as proof for a build
@@ -14,6 +16,7 @@
 // A tree that already passed is not checked again, and a check of it that is still going is joined.
 // When whoever started that one stops it, this starts its own. A fork build's own check goes first:
 // it stops these, which start again by themselves after it.
+// A full run waits until no other check runs, and stops for any that starts.
 // fork-check-ahead.mjs keeps the merge the next build will make checked before anyone asks. Exit
 // codes: 0 passed, 1 a test of this tree failed, 2 the PRs conflict, 3 GitHub did not check it.
 //
@@ -136,24 +139,40 @@ export async function findTreeRuns({
 /**
  * Stops the checks that can wait, all but `keep`, so a build's check gets the 20 machines. `keep` is
  * the run the build joins: from here on it goes first too, though its title is that of a check that
- * can wait.
+ * can wait. A check that is not a build's stops `onlyFull` runs.
  */
-export async function makeWay({ repo, keep = null, log, runGh = gh, wayFile = WAY_FILE }) {
+export async function makeWay({
+  repo,
+  keep = null,
+  onlyFull = false,
+  log,
+  runGh = gh,
+  wayFile = WAY_FILE,
+}) {
   const runs = await listRuns({ repo, limit: 40, runGh, log });
-  const inTheWay = checksByTurn(runs ?? []).canWait.filter((run) => run.databaseId !== keep);
+  const { canWait, full } = checksByTurn(runs ?? []);
+  const inTheWay = (onlyFull ? full : canWait).filter((run) => run.databaseId !== keep);
+  if (onlyFull && inTheWay.length === 0) return;
   // Written first: a check that sees itself stopped reads here who did it.
   const ids = inTheWay.map((run) => run.databaseId);
-  const stopped = [...readWay(wayFile).stopped, ...ids].slice(-200);
+  const before = readWay(wayFile);
+  const stopped = [...before.stopped, ...ids].slice(-200);
+  const build = onlyFull ? before.build : keep;
   mkdirSync(path.dirname(wayFile), { recursive: true });
-  writeFileSync(wayFile, `${JSON.stringify({ build: keep, stopped })}\n`);
+  writeFileSync(wayFile, `${JSON.stringify({ build, stopped })}\n`);
   for (const run of inTheWay) {
-    log(`stopping ${run.displayTitle.split(" tree ")[0]}, so the build's check goes first`);
+    log(
+      `stopping ${run.displayTitle.split(" tree ")[0]}, so ${onlyFull ? "this" : "the build's"} check goes first`,
+    );
     await runGh(["run", "cancel", String(run.databaseId), "--repo", repo]);
   }
 }
 
-/** Waits until no fork build waits for a check, its own or one it joined. */
-async function letBuildPass({ repo, log, runGh, pause, wayFile }) {
+/**
+ * Waits until no fork build waits for a check, its own or one it joined. A `full` run waits for every
+ * other check.
+ */
+async function letBuildPass({ repo, full, log, runGh, pause, wayFile }) {
   let waited = false;
   let refusals = 0;
   for (;;) {
@@ -162,12 +181,27 @@ async function letBuildPass({ repo, log, runGh, pause, wayFile }) {
       await pause(30_000);
       continue;
     }
-    const { build } = checksByTurn(runs ?? [], readWay(wayFile).build);
-    if (build === null) return;
-    if (!waited) log(`a fork build's check goes first: ${build.url}`);
+    const { build, others } = checksByTurn(runs ?? [], readWay(wayFile).build);
+    const first = full ? (others[0] ?? null) : build;
+    if (first === null) return;
+    if (!waited) log(`${full ? "another" : "a fork build's"} check goes first: ${first.url}`);
     waited = true;
     await pause(60_000);
   }
+}
+
+/** The answer that needs no new run: this tree passed, or is being checked. Null when there is none. */
+async function earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile }) {
+  const { passed, going } = await findTreeRuns({ repo, tree, log, workflowRef, runGh });
+  if (passed) return { kind: "proven", runUrl: passed.url };
+  if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh, wayFile });
+  if (going) {
+    log(`these exact files are being checked already: ${going.url}`);
+    const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
+    // Whoever started it owns its branch and may still want its result.
+    return { kind: "started", joined: true, handle: { ...joined, cleanup: () => {} } };
+  }
+  return null;
 }
 
 /**
@@ -175,7 +209,7 @@ async function letBuildPass({ repo, log, runGh, pause, wayFile }) {
  * `{ kind: "fallback", reason }` or `{ kind: "started", handle }`; a check of this tree that is still
  * going is joined, not started twice. A pass covers every file but not the history, so on "proven"
  * the caller still runs `fork-check --job list`. `first` is for a fork build's own check: the checks
- * that can wait are stopped.
+ * that can wait are stopped. `full` runs every unit test; it is no proof for a tree, so it names none.
  * The handle's `cleanup()` deletes the throwaway branch and cancels an unfinished run; it is
  * synchronous and idempotent so the caller can run it from a process exit handler.
  */
@@ -188,6 +222,7 @@ export async function startGithubCheck({
   findAttempts = 60,
   force = false,
   first = false,
+  full = false,
   wayFile = WAY_FILE,
   workflowRef = "main",
   runGh = gh,
@@ -195,17 +230,11 @@ export async function startGithubCheck({
   pause = sleep,
 }) {
   const tree = runGit(["rev-parse", `${sha}^{tree}`]).stdout.trim();
-  if (!force) {
-    const { passed, going } = await findTreeRuns({ repo, tree, log, workflowRef, runGh });
-    if (passed) return { kind: "proven", runUrl: passed.url };
-    if (first) await makeWay({ repo, keep: going?.databaseId, log, runGh, wayFile });
-    if (going) {
-      log(`these exact files are being checked already: ${going.url}`);
-      const joined = { repo, runId: going.databaseId, runUrl: going.url, finished: false, log };
-      // Whoever started it owns its branch and may still want its result.
-      return { kind: "started", joined: true, handle: { ...joined, cleanup: () => {} } };
-    }
+  if (!force && !full) {
+    const earlier = await earlierRun({ repo, tree, first, log, workflowRef, runGh, wayFile });
+    if (earlier !== null) return earlier;
   }
+  if (!full && !first) await makeWay({ repo, onlyFull: true, log, runGh, wayFile });
 
   const branch = `fork-check/${stamp}`;
   const handle = { repo, sha, stamp, branch, runId: null, runUrl: null, finished: false, log };
@@ -244,7 +273,7 @@ export async function startGithubCheck({
     "-f",
     `build=${stamp}`,
     "-f",
-    `tree=${tree}`,
+    ...(full ? ["full=true"] : [`tree=${tree}`]),
     "-f",
     `times=${timesInput(readTimes())}`,
   ]);
@@ -364,6 +393,7 @@ export async function waitGithubCheck(
     features,
     logDir,
     head,
+    full = false,
     pollMs = 30_000,
     timeoutMin = 60,
     maxPollFailures = 10,
@@ -438,6 +468,7 @@ export async function waitGithubCheck(
       jobs,
       results,
       features,
+      full,
     });
     return { kind: "done", ...outcome, cancelled, runUrl: view.url ?? handle.runUrl };
   } finally {
@@ -515,6 +546,7 @@ export async function checkCommit({
   prs,
   features,
   head,
+  full = false,
   log,
   newLogDir,
   onStart = () => {},
@@ -525,7 +557,7 @@ export async function checkCommit({
   ...start
 }) {
   const github = patientGh({ log, runGh, pause, now });
-  const turn = { repo, log, runGh: github, pause, wayFile };
+  const turn = { repo, full, log, runGh: github, pause, wayFile };
   await letBuildPass(turn);
   for (;;) {
     const time = new Date(now())
@@ -535,7 +567,7 @@ export async function checkCommit({
     const started = await startGithubCheck({
       ...start,
       ...turn,
-      stamp: `yield-pr-${prs.join("-")}-${time}`,
+      stamp: full ? `full-${time}` : `yield-pr-${prs.join("-")}-${time}`,
     });
     if (started.kind === "proven") {
       return { code: 0, output: `PASS: these exact files already passed in ${started.runUrl}\n` };
@@ -548,6 +580,7 @@ export async function checkCommit({
       features,
       logDir: newLogDir(),
       head,
+      full,
       runGh: github,
       pause,
     });
@@ -576,12 +609,15 @@ export async function checkCommit({
 async function main() {
   const { values: args } = parseArgs({
     options: {
-      pr: { type: "string", multiple: true },
+      pr: { type: "string", multiple: true, default: [] },
       force: { type: "boolean", default: false },
+      full: { type: "boolean", default: false },
       "workflow-ref": { type: "string", default: "main" },
     },
   });
-  if (args.pr === undefined) throw new Error("Name the PRs to check: --pr <N> [--pr <M>]");
+  if (args.pr.length === 0 && !args.full) {
+    throw new Error("Name the PRs to check: --pr <N> [--pr <M>], or --full for every test of main");
+  }
   const repo = "Khang5687/paseo";
   const log = (line) => process.stderr.write(`${line}\n`);
   const root = path.resolve(import.meta.dirname, "..");
@@ -611,12 +647,19 @@ async function main() {
   process.on("exit", () => cleanup());
   for (const signal of ["SIGINT", "SIGTERM"]) process.on(signal, () => process.exit(130));
 
+  const features = featuresOf({ root, sha: merged.sha, dir: newLogDir() });
   const { code, output } = await checkCommit({
     root,
     repo,
     sha: merged.sha,
     prs: args.pr,
-    features: featuresOf({ root, sha: merged.sha, dir: newLogDir() }),
+    // A full run starts no spec, so a feature with nothing else has no say in it.
+    features: args.full
+      ? features.flatMap(({ pr, title, tests, retired }) =>
+          tests.length > 0 ? [{ pr, title, tests, retired }] : [],
+        )
+      : features,
+    full: args.full,
     head: git("log", "-1", "--format=%h %s", merged.sha),
     log,
     newLogDir,

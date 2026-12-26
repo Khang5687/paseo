@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "node:test";
 import {
   conflictBlocks,
+  everyTestFile,
   FEATURES_DIR,
   featureVerdicts,
   forkOwnersAt,
@@ -94,6 +95,46 @@ test("test runs split by package, with app browser tests in the browser project"
       ["vitest", "packages/server", undefined, ["packages/server/src/c.test.ts"]],
       ["vitest", "plugins", undefined, ["plugins/muse-provider/test/provider.test.ts"]],
       ["node-test", ".", undefined, ["scripts/fork-lib.test.mjs"]],
+    ],
+  );
+});
+
+test("a full run takes every unit and browser test, and only the named ones that need more", () => {
+  const unit = [
+    "packages/app/src/a.test.ts",
+    "packages/app/src/b.browser.test.tsx",
+    "packages/server/src/c.posix.test.ts",
+    "packages/website/src/d.test.tsx",
+    "plugins/muse-provider/test/provider.test.ts",
+    "packages/desktop/scripts/e.test.mjs",
+    "scripts/fork-lib.test.mjs",
+  ];
+  const named = ["packages/server/src/server/f.e2e.test.ts"];
+  const other = [
+    "packages/server/src/server/makes-repos.e2e.test.ts",
+    "packages/server/src/server/login.real.e2e.test.ts",
+    "packages/server/src/server/model.local.e2e.test.ts",
+    "packages/app/src/page.live.test.tsx",
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/cli/tests/01-foundation.test.ts",
+    "packages/app/src/a.ts",
+    "packages/app/src/a.test.ts.snap",
+    "",
+  ];
+  assert.deepEqual(everyTestFile([...other, ...unit, ...named], named), [...unit, ...named]);
+});
+
+test("the website and files written for node --test run with their own runner", () => {
+  const runs = planTestRuns(
+    ["packages/website/src/a.test.ts", "packages/x/b.test.mjs", "packages/x/c.test.ts"],
+    (file) => file.endsWith(".mjs"),
+  );
+  assert.deepEqual(
+    runs.map((run) => [run.kind, run.cwd, run.files]),
+    [
+      ["vitest", ".", ["packages/website/src/a.test.ts"]],
+      ["node-test", ".", ["packages/x/b.test.mjs"]],
+      ["vitest", "packages/x", ["packages/x/c.test.ts"]],
     ],
   );
 });
