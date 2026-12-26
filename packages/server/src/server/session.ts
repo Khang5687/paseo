@@ -1086,10 +1086,11 @@ export class Session {
   setHostSource(
     sourceId: string,
     producer: { serverId: string; sourceId: string } | null = null,
+    openedBy?: string,
   ): void {
     this.hostSourceId = sourceId;
     this.producer = producer;
-    this.connectedHostSession?.setSource(sourceId);
+    this.connectedHostSession?.setSource(sourceId, openedBy);
   }
   setRouted(routed: boolean): void {
     this.routed = routed;
@@ -3963,7 +3964,10 @@ export class Session {
   }): void {
     if (!this.pluginRuntime) return;
     const caller = this.getAccessCallerContext?.();
-    const account = resolvePluginActorAccount(this.accessService, caller?.accountId);
+    const account = resolvePluginActorAccount(
+      this.accessService,
+      caller?.accountId ?? caller?.actorAccountId,
+    );
     const origin =
       this.getAuditOrigin?.() ??
       (caller

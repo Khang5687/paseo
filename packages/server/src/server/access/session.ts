@@ -119,7 +119,8 @@ export class AccessSession {
    * accounts the daemon no longer knows.
    */
   promptAuthor(): UserMessageAuthor | undefined {
-    const { accountId } = this.caller();
+    const caller = this.caller();
+    const accountId = caller.accountId ?? caller.actorAccountId;
     if (!accountId) {
       return undefined;
     }

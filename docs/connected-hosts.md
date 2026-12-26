@@ -20,8 +20,16 @@ Each enabled registration owns one physical daemon link, shared by status monito
 routed API scope. Each scope owns an isolated virtual session on B. A derives its identity from the
 admitted origin session, producer, and logical SDK scope. B admits virtual sessions under the actual
 physical link principal, then intersects forwarded caller grants with that link's current authority.
-Changing or resuming a parent's grants closes its existing channels; reconnect re-admits demand with
+Changing or resuming a parent's grants or scope closes its existing channels; reconnect re-admits demand with
 current authority. A routed API cannot select a second hop, and saving a host grants no reverse access.
+
+A virtual session carries the account of the link when A's owner opened it, so a person is the same
+account on B whether they connect directly or through A: to plugins, as the author of a message, in the
+access audit and in the client list. A plugin, agent tools or another person on A use the same link but
+are not that person, so B gives them the link's authority without its account, and plugins see `system`.
+That holds for a plugin on A that acts for A's owner too: it opens the route as `plugin:<id>`. Plugins on B read who
+opened the route in `origin.via`. A tells B this; B trusts A's word because A holds the link's credential.
+The account is a name here, not a way in: account management over a link stays refused.
 
 A producer that registers a host through a routed API is qualified on B as
 `route:<B principal>:<A serverId>:<A producer>`, with each component percent-encoded. This namespace belongs to the authenticated link

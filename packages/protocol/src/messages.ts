@@ -11796,7 +11796,12 @@ export const WSHelloMessageSchema = z.object({
   routed: z.boolean().optional(),
   hostLink: z.boolean().optional(),
   producer: z
-    .object({ serverId: z.string().min(1).max(256), sourceId: z.string().min(1).max(1024) })
+    .object({
+      serverId: z.string().min(1).max(256),
+      sourceId: z.string().min(1).max(1024),
+      // Who opened the route, when that is not `sourceId`: a plugin that acts for its caller.
+      openedBy: z.string().min(1).max(1024).optional(),
+    })
     .optional(),
   clientId: z.string().min(1),
   clientType: WSClientTypeSchema,

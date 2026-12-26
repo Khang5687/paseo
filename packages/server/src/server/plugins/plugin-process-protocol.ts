@@ -434,6 +434,10 @@ const pluginCallOriginSchema = z
     scheduleId: z.string().optional(),
     transport: z.enum(["local_ipc", "direct", "relay", "hub", "plugin"]).optional(),
     sessionMetadata: z.record(z.string(), z.custom<JsonValue>()).optional(),
+    via: z
+      .object({ serverId: z.string().optional(), openedBy: z.string().optional() })
+      .strict()
+      .optional(),
   })
   .strict();
 
