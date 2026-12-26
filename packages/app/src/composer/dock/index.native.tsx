@@ -32,6 +32,7 @@ import {
   resolveCenteredClearance,
   resolveInlineComposerCapacity,
   resolveComposerSlotCapacity,
+  resolveCompactPinnedCardCapacity,
   resolvePinnedCardCapacity,
   updateComposerCapacity,
   type ComposerCapacity,
@@ -42,6 +43,9 @@ interface ViewportSizingValue {
   sizing: SharedValue<ComposerCapacity | undefined>;
   /** Whether a pinned card draws anything right now. */
   hasPinnedCard: SharedValue<boolean>;
+  /** The height of what stands below the pinned cards, the resting padding aside. */
+  belowCard: SharedValue<number | undefined>;
+  restingPadding: number;
 }
 
 const ViewportSizing = createContext<ViewportSizingValue | null>(null);
@@ -49,6 +53,7 @@ const ViewportSizing = createContext<ViewportSizingValue | null>(null);
 interface ComposerViewportProps extends ViewProps {
   bottomInset?: number;
   keyboardGap?: number;
+  restingPadding?: number;
   centered?: boolean;
   fullscreen?: boolean;
 }
@@ -63,6 +68,7 @@ function ComposerViewport({
   onLayout,
   bottomInset = 0,
   keyboardGap = 0,
+  restingPadding = 0,
   centered = false,
   fullscreen = false,
   ...props
@@ -70,7 +76,11 @@ function ComposerViewport({
   const measuredHeight = useSharedValue(0);
   const sizing = useSharedValue<ComposerCapacity | undefined>(undefined);
   const hasPinnedCard = useSharedValue(false);
-  const viewport = useMemo(() => ({ sizing, hasPinnedCard }), [hasPinnedCard, sizing]);
+  const belowCard = useSharedValue<number | undefined>(undefined);
+  const viewport = useMemo(
+    () => ({ sizing, hasPinnedCard, belowCard, restingPadding }),
+    [belowCard, hasPinnedCard, restingPadding, sizing],
+  );
   const { layoutShift, bottomInset: safeAreaBottom } = useKeyboardShift();
   useAnimatedReaction(
     () => ({
@@ -107,20 +117,13 @@ function ComposerViewportContent({ style, ...props }: ViewProps) {
   const viewport = useContext(ViewportSizing);
   if (!viewport) throw new Error("ComposerViewportContent requires ComposerViewport");
   const { sizing, hasPinnedCard } = viewport;
-  const compact = useIsCompactFormFactor();
-  const topClearance = clearOfHeaderFade(useStreamTopOverlayInset());
   const constraint = useAnimatedStyle(() => ({
     // Only viewport changes and keyboard start/end events trigger layout. Motion
     // stays in KeyboardTranslateView and never changes this constraint per frame.
     // Fullscreen styles override it with a static minHeight instead of feeding the mode
     // in here: Reanimated applies a dependency change frames after the React commit,
     // so the fullscreen slot would paint clamped to the inline cap first.
-    maxHeight: resolveComposerSlotCapacity(sizing.value, {
-      hasPinnedCard: hasPinnedCard.value,
-      compact,
-      topClearance,
-      topFade: topClearance > 0 ? FADE_OVERHANG : 0,
-    }),
+    maxHeight: resolveComposerSlotCapacity(sizing.value, hasPinnedCard.value),
   }));
 
   return (
@@ -177,6 +180,19 @@ function ConstrainedComposerInputCap({
   );
 }
 
+/** For the view that holds all that stands below the pinned cards. */
+export function useMeasureBelowCard(): ((event: LayoutChangeEvent) => void) | undefined {
+  const belowCard = useContext(ViewportSizing)?.belowCard;
+  return useMemo(
+    () =>
+      belowCard &&
+      ((event: LayoutChangeEvent) => {
+        belowCard.value = event.nativeEvent.layout.height;
+      }),
+    [belowCard],
+  );
+}
+
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
   const compact = useIsCompactFormFactor();
@@ -190,7 +206,7 @@ export function ComposerCardCap({ children }: { children: ReactNode }) {
 }
 
 function ConstrainedComposerCardCap({
-  viewport: { sizing, hasPinnedCard },
+  viewport: { sizing, hasPinnedCard, belowCard, restingPadding },
   compact,
   children,
 }: {
@@ -198,8 +214,15 @@ function ConstrainedComposerCardCap({
   compact: boolean;
   children: ReactNode;
 }) {
+  const topClearance = clearOfHeaderFade(useStreamTopOverlayInset());
   const constraint = useAnimatedStyle(() => ({
-    maxHeight: resolvePinnedCardCapacity(sizing.value?.available, compact),
+    maxHeight: compact
+      ? resolveCompactPinnedCardCapacity(sizing.value, {
+          below: belowCard.value === undefined ? undefined : belowCard.value + restingPadding,
+          topClearance,
+          topFade: topClearance > 0 ? FADE_OVERHANG : 0,
+        })
+      : resolvePinnedCardCapacity(sizing.value?.available, false),
   }));
   // A card that returns null leaves this wrapper behind, so only its height tells.
   const measureCard = useCallback(
@@ -356,6 +379,7 @@ export function ComposerDock({
     <ComposerViewport
       style={dockStyles.viewport}
       keyboardGap={placement.keyboardGap}
+      restingPadding={placement.restingPadding}
       fullscreen={fullscreen}
     >
       <View style={dockStyles.surface}>

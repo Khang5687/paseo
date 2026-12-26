@@ -6,6 +6,7 @@ import {
   createContext,
   useCallback,
   useContext,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -23,7 +24,13 @@ import { useFullscreenSlotFrame } from "./internal/fullscreen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
 
-const ViewportHeightContext = createContext<number | undefined>(undefined);
+interface ViewportValue {
+  height: number | undefined;
+  /** Whether there are pinned cards. */
+  onCards: (present: boolean) => void;
+}
+
+const Viewport = createContext<ViewportValue | null>(null);
 
 interface ComposerDockProps {
   children: [ReactNode, ReactNode, ReactNode?];
@@ -41,6 +48,8 @@ export function ComposerDock({
   // width, and holding it would re-render the dock at every step of a sidebar resize, so `width`
   // is null until the dock is fullscreen.
   const [surfaceSize, setSurfaceSize] = useState<{ width: number | null; height: number }>();
+  const [hasCards, setHasCards] = useState(false);
+  const compact = useIsCompactFormFactor();
   const surfaceRef = useRef<View>(null);
   const panelActive = useRetainedPanelActive();
   const followsWidth = fullscreen && panelActive;
@@ -85,7 +94,7 @@ export function ComposerDock({
     </View>
   ) : (
     <View ref={surfaceRef} style={styles.surface} onLayout={measureViewport}>
-      <View style={styles.content}>{content}</View>
+      <View style={hasCards && compact ? styles.contentAboveCard : styles.content}>{content}</View>
       <View
         style={
           fullscreen ? [styles.fullscreenComposer, fullscreenFrame] : [styles.composer, constraint]
@@ -96,11 +105,11 @@ export function ComposerDock({
       {overlay}
     </View>
   );
-  return (
-    <ViewportHeightContext.Provider value={surfaceSize?.height}>
-      {body}
-    </ViewportHeightContext.Provider>
+  const viewport = useMemo(
+    () => ({ height: surfaceSize?.height, onCards: setHasCards }),
+    [surfaceSize?.height],
   );
+  return <Viewport.Provider value={viewport}>{body}</Viewport.Provider>;
 }
 
 /** Cap the inline editing box below the viewport capacity so tracks above it keep room. */
@@ -112,7 +121,7 @@ export function ComposerInputCap({
   children: ReactNode;
 }) {
   const compact = useIsCompactFormFactor();
-  const viewportHeight = useContext(ViewportHeightContext);
+  const viewportHeight = useContext(Viewport)?.height;
   const cap = useMemo(
     () =>
       !fullscreen && viewportHeight !== undefined
@@ -127,10 +136,21 @@ export function ComposerInputCap({
   );
 }
 
+/** The browser lays the card out around what stands below it, so nothing is measured here. */
+export function useMeasureBelowCard(): undefined {
+  return undefined;
+}
+
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
   const compact = useIsCompactFormFactor();
-  const viewportHeight = useContext(ViewportHeightContext);
+  const viewport = useContext(Viewport);
+  const viewportHeight = viewport?.height;
+  const onCards = viewport?.onCards;
+  useLayoutEffect(() => {
+    onCards?.(true);
+    return () => onCards?.(false);
+  }, [onCards]);
   const cap = useMemo(
     () => inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight, compact) }),
     [compact, viewportHeight],
@@ -140,8 +160,9 @@ export function ComposerCardCap({ children }: { children: ReactNode }) {
 
 const styles = StyleSheet.create((theme) => ({
   surface: { flex: 1, overflow: "hidden" },
-  // The composer shrinks to leave this much: a tall pinned card never hides the whole chat.
-  content: { flex: 1, minHeight: CHAT_GLIMPSE, justifyContent: "flex-end" },
+  content: { flex: 1, justifyContent: "flex-end" },
+  // On a phone a tall pinned card shrinks to leave this much of the chat.
+  contentAboveCard: { flex: 1, minHeight: CHAT_GLIMPSE, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1, paddingBottom: theme.spacing[4] },
   inputCap: { width: "100%", flexShrink: 1 },
   // Gives way long before the message box does when both want more than the slot has.

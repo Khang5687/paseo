@@ -100,13 +100,37 @@ const PINNED_CARD_SHARE = 0.6;
 /** On a phone it may take all but this: about two lines of the chat, to see what it belongs to. */
 export const CHAT_GLIMPSE = 44;
 
-/** Undefined where the slot around the card and the message box is the only limit. */
+/** Undefined where only the space around the card limits it. */
 export function resolvePinnedCardCapacity(
   available: number | undefined,
   compact: boolean,
 ): number | undefined {
   "worklet";
   return available === undefined || compact ? undefined : available * PINNED_CARD_SHARE;
+}
+
+/** On a phone the card gets what the header, a glimpse of the chat and the message box leave. */
+export function resolveCompactPinnedCardCapacity(
+  sizing: ComposerCapacity | undefined,
+  input: {
+    /** What stands below the card: the rows on the message box and the box. Undefined until measured. */
+    below: number | undefined;
+    /** What a header over the chat covers, its fade included. */
+    topClearance: number;
+    /** The part of `topClearance` that is only fade. */
+    topFade: number;
+  },
+): number | undefined {
+  "worklet";
+  if (!sizing) return undefined;
+  if (input.below === undefined) return sizing.available * PINNED_CARD_SHARE;
+  // With the keyboard open there is no room for a glimpse, and the card may reach into the fade.
+  const kept = sizing.keyboardOpen
+    ? input.topClearance - input.topFade / 2
+    : input.topClearance + CHAT_GLIMPSE;
+  // Never 0: the card's height tells the slot that there is one, and a card that the slot itself
+  // shrank to nothing would make the two sizes take turns.
+  return Math.max(1, sizing.available - kept - input.below);
 }
 
 /**
@@ -116,21 +140,8 @@ export function resolvePinnedCardCapacity(
  */
 export function resolveComposerSlotCapacity(
   sizing: ComposerCapacity | undefined,
-  input: {
-    hasPinnedCard: boolean;
-    compact: boolean;
-    /** What a header over the chat covers, its fade included. */
-    topClearance: number;
-    /** The part of `topClearance` that is only fade. */
-    topFade: number;
-  },
+  hasPinnedCard: boolean,
 ): number | undefined {
   "worklet";
-  if (!sizing || !input.hasPinnedCard) return sizing?.capacity;
-  if (!input.compact) return sizing.available;
-  // With the keyboard open there is no room for a glimpse, and the card may reach into the fade.
-  const kept = sizing.keyboardOpen
-    ? input.topClearance - input.topFade / 2
-    : input.topClearance + CHAT_GLIMPSE;
-  return Math.max(0, sizing.available - kept);
+  return hasPinnedCard ? sizing?.available : sizing?.capacity;
 }
