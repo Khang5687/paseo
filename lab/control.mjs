@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const OUT = "/tmp/out";
-/** o...: Open with. f...: every way to write a file, then downloads. d...: downloads. */
+/** o...: Open with. s...: straight to Downloads. f...: every way to write a file, then downloads. d...: downloads. */
 const LAB = process.env.LAB ?? "";
 const { serverId, chats, dir, files, offer } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
@@ -109,14 +109,13 @@ async function tapText(wanted, { left = 15, side } = {}) {
   throw new Error(`no ${wanted} on the screen: ${JSON.stringify(words).slice(0, 900)}`);
 }
 /** Android's own folder picker, by finger: `root` is the entry in its drawer, then the folder. */
-async function pickFolder(root, folder, name) {
+async function pickFolder(folder, name) {
   await sleep(3000);
   picture(`${name}-picker`);
-  await tapText(/^Show roots$/);
-  picture(`${name}-roots`);
-  await tapText(root);
-  await sleep(1500);
-  for (const step of folder) await tapText(new RegExp(`^${step}$`));
+  for (const step of folder) {
+    await tapText(new RegExp(`^${step}$`));
+    await sleep(1500);
+  }
   picture(`${name}-folder`);
   await tapText(/^use this folder$/i);
   await tapText(/^allow$/i);
@@ -135,16 +134,21 @@ async function fresh(variant, link) {
   shell("wm size 1080x2376");
   shell("wm density 480");
   shell("cmd uimode night yes");
-  shell("rm -rf /sdcard/Download/Paseo; mkdir -p /sdcard/Download/Paseo /sdcard/Documents");
+  shell("rm -rf /sdcard/Download/Paseo; mkdir -p /sdcard/Download/Paseo /sdcard/Documents/Work");
   adb("reverse", "tcp:6813", "tcp:6813");
   await launch();
   if (link === "direct") await ask("addHost", { serverId, endpoint: "localhost:6812" });
   else console.log("relay", JSON.stringify(await ask("addRelay", { url: offer })));
   await sleep(6000);
+  await ask("settings", { updates: { offlineFilesAutoSave: false } });
 }
 const LETTER = "letter to Ken #1.docx";
 /** Taps a file's link in the chat, as the owner does. */
 async function openFromChat(name) {
+  // With a saved copy, the link opens that one, on a page without Download.
+  await ask("forget");
+  // The folder picker starts where it was left; start it at the top each time.
+  shell("pm clear com.google.android.documentsui");
   await ask("go", { serverId, workspaceId: chats.Files });
   await sleep(3000);
   await tapText(new RegExp(name.replace(/[.#]/g, "\\$&")), { side: "left" });
@@ -224,7 +228,7 @@ async function opens(variant, link) {
     await openFromChat(LETTER);
     await tapText(/^Download$/);
     for (let left = 30; left > 0 && !inFront().includes("documentsui"); left -= 1) await sleep(1000);
-    await pickFolder(...PLACES.storage, at("download"));
+    await pickFolder(PLACES.download, at("download"));
     await sleep(500);
     picture(at("11-download-note"));
     console.log("on disk", landed());
@@ -240,24 +244,103 @@ async function opens(variant, link) {
   await ask("skin", { skin: "off" });
 }
 
+/** Downloads that ask nothing: Downloads/Paseo, a folder of his own, and that folder gone. */
+async function straight(variant, link) {
+  const at = (step) => `${variant}-${link}-straight-${step}`;
+  const step = async (name, run) => {
+    try {
+      await run();
+    } catch (error) {
+      failed = true;
+      console.log(at(name), "FAILED", error.message);
+      picture(at(`${name}-failed`));
+      await launch();
+      await ask("skin", { skin: "bright" });
+    }
+  };
+  /** Taps Download on the file's page, waits for the note, and compares what is on disk. */
+  const download = async (name, wait = 2500) => {
+    await openFromChat(name);
+    await tapText(/^Download$/);
+    await sleep(wait);
+    picture(at(`${name}-note`));
+    const all = await ask("texts");
+    const note = all.map((text) => text.words).filter((words) => /Saved to|not saved|failed/i.test(words));
+    console.log(at(name), "in front:", inFront().trim(), "note", JSON.stringify(note));
+    for (const line of landed().split("\n").filter(Boolean)) {
+      const path = line.replace(/^\d+ /, "");
+      const same = shell(`sha256sum '${path}'`).slice(0, 64) === sha(`${dir}/${name}`);
+      console.log("  ", line, same ? "same bytes as " + name : "OTHER BYTES than " + name);
+    }
+  };
+  await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+  await ask("skin", { skin: "bright" });
+  for (const name of ["one-kb.docx", "report.docx", "big.zip"]) {
+    await step(name, async () => {
+      shell("rm -rf /sdcard/Download/Paseo");
+      await download(name, name === "big.zip" ? 12_000 : 2500);
+    });
+  }
+  await step("same name twice", () => download("report.docx"));
+  await step("open from the note", async () => {
+    await download(LETTER);
+    await tapText(/^Open with$/, { left: 2 });
+    await listOfApps(at("list"));
+    await tapText(/LibreOffice/);
+    await sleep(12_000);
+    picture(at("libreoffice"));
+    console.log(at("libreoffice"), "in front:", inFront().trim());
+    for (let left = 5; left > 0 && !inFront().includes(APP); left -= 1) {
+      shell("input keyevent 4");
+      await sleep(1500);
+    }
+  });
+  await step("settings", async () => {
+    await ask("route", { path: "/settings/files" });
+    await sleep(3000);
+    picture(at("settings"));
+    shell("pm clear com.google.android.documentsui");
+    await tapText(/^(Change|Choose)$/);
+    shell("mkdir -p /sdcard/Documents/Work");
+    await pickFolder(PLACES.documents, at("picker"));
+    await sleep(2000);
+    picture(at("settings-own-folder"));
+    console.log("own folder", JSON.stringify((await ask("texts")).map((text) => text.words)).slice(0, 900));
+  });
+  await step("own folder", async () => {
+    await download("report.docx");
+    console.log("work holds", shell("ls -l /sdcard/Documents/Work"));
+  });
+  await step("own folder gone", async () => {
+    shell("rm -rf /sdcard/Documents/Work /sdcard/Download/Paseo");
+    await download("one-kb.docx");
+    await ask("route", { path: "/settings/files" });
+    await sleep(2500);
+    picture(at("settings-after-gone"));
+  });
+  await ask("skin", { skin: "off" });
+}
+
 let failed = false;
-const PLACES = {
-  storage: [/^(sdk_gphone.*|Android SDK.*|Internal storage|Pixel.*)$/i, ["Download", "Paseo"]],
-  downloads: [/^Downloads$/, ["Paseo"]],
-};
+const PLACES = { download: ["Download", "Paseo"], documents: ["Documents", "Work"] };
 for (const variant of variants) {
   for (const link of ["direct", "relay"]) {
     try {
       await fresh(variant, link);
+      if (LAB.startsWith("s")) {
+        await straight(variant, link);
+        continue;
+      }
       if (LAB.startsWith("o")) {
         await opens(variant, link);
         continue;
       }
       if (link === "direct" && LAB.startsWith("f")) {
-        for (const [place, [root, folder]] of Object.entries(PLACES)) {
+        for (const [place, folder] of Object.entries(PLACES)) {
           try {
+            shell("pm clear com.google.android.documentsui");
             await ask("pick");
-            await pickFolder(root, folder, `${variant}-${place}`);
+            await pickFolder(folder, `${variant}-${place}`);
             const { uri, error } = await ask("picked");
             console.log(variant, place, "picked", uri, error);
             if (!uri) throw new Error("no folder came back");
@@ -272,25 +355,22 @@ for (const variant of variants) {
             shell("am force-stop com.google.android.documentsui");
             await launch();
           }
-          shell("rm -rf /sdcard/Download/Paseo/*");
+          shell("rm -rf /sdcard/Download/Paseo/* /sdcard/Documents/Work/*");
         }
       }
 
       for (const [name, size] of Object.entries(files)) {
-        for (const [place, [root, folder]] of Object.entries(PLACES)) {
+        for (const [place, folder] of Object.entries(PLACES)) {
           const step = `${variant}-${link}-${place}-${name}`;
           try {
-            shell("rm -rf /sdcard/Download/Paseo/*");
-            await ask("go", { serverId, workspaceId: chats.Files });
-            await sleep(3000);
-            await tapText(new RegExp(name.replace(".", "\\.")), { side: "left" });
-            await sleep(3000);
+            shell("rm -rf /sdcard/Download/Paseo/* /sdcard/Documents/Work/*");
+            await openFromChat(name);
             picture(`${step}-1-file`);
             await tapText(/^Download$/);
             // The bytes come first, then the picker.
             for (let left = 60; left > 0 && !inFront().includes("documentsui"); left -= 1)
               await sleep(1000);
-            await pickFolder(root, folder, step);
+            await pickFolder(folder, step);
             await sleep(size > 1e7 ? 4000 : 500);
             const all = await ask("texts");
             const note = all.map((text) => text.words).filter((words) => words.includes(name));

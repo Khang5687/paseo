@@ -136,6 +136,7 @@ const commands = {
     return out;
   },
   skin: ({ skin }) => globalThis.__labSkin(skin),
+  forget: () => require("./offline-files/store").clearOfflineFiles().then(() => null),
   settings: ({ updates }) => require("./hooks/use-settings").persistAppSettings(updates).then(() => null),
   /** What the tap on "<file> is ready" does. */
   sentFile: (args) => require("./send-to/store").useSendToStore.getState().tap(args),

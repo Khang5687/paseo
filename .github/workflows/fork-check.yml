@@ -40,11 +40,19 @@ jobs:
           path: /tmp/metro-cache
           key: fork-check-metro-${{ github.run_id }}
           restore-keys: fork-check-metro-
+      - id: native
+        run: |
+          first="$(echo "$VARIANTS" | cut -d' ' -f1)"
+          tree=$(git rev-parse "${first#*=}:packages/app/modules")
+          [ "$tree" = "$(git rev-parse 2fafd71e2c:packages/app/modules)" ] && tree=1
+          echo "cache=files-apk-$tree" >> "$GITHUB_OUTPUT"
+        env:
+          VARIANTS: ${{ inputs.sha }}
       - id: apk
         uses: actions/cache/restore@v4
         with:
           path: /tmp/apk
-          key: files-apk-1
+          key: ${{ steps.native.outputs.cache }}
       - if: steps.apk.outputs.cache-hit != 'true'
         run: bash /tmp/lab/apk.sh
         env:
@@ -53,7 +61,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: /tmp/apk
-          key: files-apk-1
+          key: ${{ steps.native.outputs.cache }}
       - run: bash /tmp/lab/bundle.sh
         env:
           VARIANTS: ${{ inputs.sha }}

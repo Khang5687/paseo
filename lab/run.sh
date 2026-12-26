@@ -19,7 +19,7 @@ adb shell settings put global package_verifier_enable 0
 adb shell svc power stayon true
 adb shell wm dismiss-keyguard
 
-wrangler=$(cd packages/app && node -p 'require.resolve("wrangler/bin/wrangler.js")')
+wrangler=$(ls "$PWD"/{packages/app/,}node_modules/wrangler/bin/wrangler.js 2>/dev/null | head -1)
 (cd packages/relay && exec node "$wrangler" dev --local --var PASEO_RELAY_UPSTREAM: --ip 127.0.0.1 --port 6813 \
   --live-reload=false --show-interactive-dev-session=false) > "$out/relay.log" 2>&1 &
 for _ in $(seq 60); do curl -s -o /dev/null http://127.0.0.1:6813/ && break; sleep 1; done
