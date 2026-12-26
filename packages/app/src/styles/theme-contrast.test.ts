@@ -251,6 +251,10 @@ describe.each(themes)("$name", ({ theme }) => {
     expect(onPageSelected).toBeGreaterThanOrEqual(onPage * SELECTED_TEXT_KEEPS);
   });
 
+  it("keeps the [Image #1] chip in a sent message readable", () => {
+    expect(contrastRatio(colors.statusSuccess, colors.surface1)).toBeGreaterThanOrEqual(4.5);
+  });
+
   it("keeps the neutral fill apart from the page and readable under text", () => {
     expect(contrastRatio(colors.surface0, colors.surface3)).toBeGreaterThanOrEqual(
       NEUTRAL_FILL_STEP,

@@ -57,6 +57,7 @@ import type {
   ScheduleFormModel,
   ScheduleFormSnapshot,
   ScheduleFormState,
+  ScheduleStart,
   ScheduleSubmitBlocker,
 } from "@/schedules/schedule-form-model";
 import { parseScheduleMaxRuns } from "@/schedules/schedule-form-model";
@@ -70,6 +71,8 @@ export interface ScheduleFormSheetProps {
   onClose: () => void;
   mode: "create" | "edit";
   schedule?: ScheduleSummary;
+  /** Create only: what he came from (`schedule-start.ts`). */
+  start?: ScheduleStart | null;
 }
 
 // canSubmit stays false while Max runs is invalid, so a submit only ever sees a valid value.
@@ -141,6 +144,7 @@ function buildSnapshot(input: {
   mode: "create" | "edit";
   serverId: string | undefined;
   schedule: ScheduleSummary | undefined;
+  start: ScheduleStart | null | undefined;
   hosts: readonly ScheduleFormHost[];
   projectTargets: ReturnType<typeof buildScheduleProjectTargets>;
   preferences: FormPreferences;
@@ -159,6 +163,7 @@ function buildSnapshot(input: {
         serverId: input.serverId,
         hosts: input.hosts,
       }),
+      start: input.start,
       projectTargets: input.projectTargets,
       preferences: input.preferences,
       timezone: input.timezone,
@@ -251,6 +256,7 @@ function OpenScheduleFormSheet({
   onDismiss,
   mode,
   schedule,
+  start,
 }: ScheduleFormSheetProps & { onDismiss: () => void }): ReactElement {
   const { t } = useTranslation();
   const controlSize: ControlSize = "md";
@@ -270,12 +276,13 @@ function OpenScheduleFormSheet({
         mode,
         serverId,
         schedule,
+        start,
         hosts,
         projectTargets,
         preferences,
         timezone,
       }),
-    [hosts, mode, preferences, projectTargets, schedule, serverId, timezone],
+    [hosts, mode, preferences, projectTargets, schedule, serverId, start, timezone],
   );
   const model = useScheduleFormModel(snapshot);
   const state = useSyncExternalStore(model.subscribe, model.getState, model.getState);
