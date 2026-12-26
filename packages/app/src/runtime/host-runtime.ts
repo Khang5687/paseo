@@ -117,6 +117,7 @@ import {
   type WorkspaceDescriptor,
   type ProjectDescriptor,
 } from "@/stores/session-store";
+import { selectReadAheadChats, timelineReadAhead } from "@/timeline/read-ahead";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
@@ -4184,6 +4185,50 @@ export class HostRuntimeStore {
         },
       },
     });
+  }
+
+  /**
+   * Reads the last messages of the chats he is likely to open next and saves them on this device.
+   * The host answers from what it holds, so no agent starts for it. Runs until the returned
+   * function is called.
+   */
+  readTimelinesAhead(serverId: string): () => void {
+    const directory = this.directorySyncByServer.get(serverId);
+    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
+    const session = () => useSessionStore.getState().sessions[serverId];
+    const reader = timelineReadAhead.start({
+      serverId,
+      candidates: () => {
+        const { agents, viewedTimelineSync } = session() ?? {};
+        return selectReadAheadChats(agents?.values() ?? [], Date.now()).filter(
+          ({ agentId }) => !viewedTimelineSync?.isVisible(agentId),
+        );
+      },
+      isQuiet: () =>
+        Object.values(useSessionStore.getState().sessions).every(
+          ({ initializingAgents }) => ![...initializingAgents.values()].includes(true),
+        ),
+      read: async (agentId) => {
+        let chars = 0;
+        await session()?.viewedTimelineSync?.readAhead(agentId, async (request) => {
+          const page = await directory.fetchTimeline(agentId, { ...request, storedOnly: true });
+          chars += JSON.stringify(page.entries).length;
+          return page;
+        });
+        return chars;
+      },
+    });
+    let agents = session()?.agents;
+    const stopListening = useSessionStore.subscribe((state) => {
+      const next = state.sessions[serverId]?.agents;
+      if (next === agents) return;
+      agents = next;
+      reader.wake();
+    });
+    return () => {
+      stopListening();
+      reader.stop();
+    };
   }
 
   private emit(serverId: string): void {

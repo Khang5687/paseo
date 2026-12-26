@@ -773,6 +773,128 @@ describe("viewed timeline persistence", () => {
     owner.dispose();
   });
 
+  describe("a chat read ahead", () => {
+    const reply = (seq: number, text: string) =>
+      ({
+        provider: "codex",
+        item: { type: "assistant_message", text, messageId: `reply-${seq}` },
+        timestamp: `2026-08-26T10:00:0${seq}.000Z`,
+        seqStart: seq,
+        seqEnd: seq,
+        sourceSeqRanges: [{ startSeq: seq, endSeq: seq }],
+        collapsed: [],
+      }) as TimelineResponsePayload["entries"][number];
+    const page = (
+      direction: "after" | "tail",
+      entries: TimelineResponsePayload["entries"],
+      hasNewer = false,
+    ) =>
+      projectedPage({
+        direction,
+        epoch: "epoch-1",
+        startSeq: entries[0].seqStart,
+        endSeq: entries.at(-1)!.seqEnd,
+        maxSeq: 9,
+        hasNewer,
+        entries,
+      });
+
+    /** An owner over a cache, and a host that answers with the given pages in turn. */
+    function reader(answers: TimelineResponsePayload[], stored?: CachedTimeline) {
+      useSessionStore.getState().initializeSession(SERVER_ID, null);
+      const saved: CachedTimeline[] = stored ? [stored] : [];
+      const asked: unknown[] = [];
+      const owner = createOwner({
+        readTimeline: async () => saved.at(-1),
+        readTimelineSync: () => saved.at(-1) ?? null,
+        commitTimeline: (_serverId, _agentId, timeline) => saved.push(timeline),
+      });
+      const readAhead = (onAnswer: () => void = () => undefined) =>
+        owner.readAhead(AGENT_ID, async (request) => {
+          asked.push(request.direction === "after" ? request.cursor.seq : "tail");
+          onAnswer();
+          return answers.shift()!;
+        });
+      const savedTexts = () =>
+        saved.at(-1)?.items.flatMap((entry) => ("text" in entry ? [entry.text] : []));
+      const open = () => {
+        owner.replaceVisibleAgentIds("workspace", [AGENT_ID]);
+        applySynced(AGENT_ID, 5);
+      };
+      return { owner, asked, saved, readAhead, savedTexts, open };
+    }
+
+    it("saves the last page of a new chat, then only what came after it, and shows neither", async () => {
+      const chat = reader([
+        page("tail", [reply(2, "Working.")]),
+        page("after", [reply(3, "Done.")]),
+      ]);
+
+      await chat.readAhead();
+      expect(chat.savedTexts()).toEqual(["Working."]);
+      expect(chat.saved.at(-1)).toMatchObject({
+        range: { startSeq: 2, endSeq: 2 },
+        hasOlder: true,
+      });
+
+      await chat.readAhead();
+      expect(chat.asked).toEqual(["tail", 2]);
+      expect(chat.savedTexts()).toEqual(["Working.", "Done."]);
+      expect(chat.saved.at(-1)).toMatchObject({
+        range: { startSeq: 2, endSeq: 3 },
+        hasOlder: true,
+      });
+      expect(shownAssistantTexts()).toEqual([]);
+      chat.owner.dispose();
+    });
+
+    it("keeps what is saved when the answer is empty", async () => {
+      const empty = { ...page("tail", [reply(2, "Gone.")]), entries: [] };
+      const chat = reader([empty]);
+
+      await chat.readAhead();
+      expect(chat.saved).toEqual([]);
+      chat.owner.dispose();
+    });
+
+    it("takes the last page when too much is new", async () => {
+      const chat = reader([
+        page("tail", [reply(2, "Old.")]),
+        page("after", [reply(3, "Next.")], true),
+        page("tail", [reply(8, "Latest.")]),
+      ]);
+
+      await chat.readAhead();
+      await chat.readAhead();
+      expect(chat.asked).toEqual(["tail", 2, "tail"]);
+      expect(chat.savedTexts()).toEqual(["Latest."]);
+      chat.owner.dispose();
+    });
+
+    it("brings a chat opened before up to date in memory", async () => {
+      const chat = reader([page("after", [reply(3, "News.")])]);
+      chat.owner.applyTimelineResponse(page("tail", [reply(2, "Old.")]));
+      expect(shownAssistantTexts()).toEqual(["Old."]);
+
+      await chat.readAhead();
+      expect(chat.asked).toEqual([2]);
+      expect(shownAssistantTexts()).toEqual(["Old.", "News."]);
+      chat.owner.dispose();
+    });
+
+    it("drops the answer when the chat is opened meanwhile, and asks nothing while it is open", async () => {
+      const chat = reader([page("tail", [reply(2, "Late.")])]);
+
+      await chat.readAhead(chat.open);
+      const commits = chat.saved.length;
+      await chat.readAhead();
+      expect(chat.asked).toEqual(["tail"]);
+      expect(chat.saved).toHaveLength(commits);
+      expect(chat.savedTexts() ?? []).not.toContain("Late.");
+      chat.owner.dispose();
+    });
+  });
+
   it("applies and persists authoritative pages inside the owner", () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     const keys: string[] = [];
