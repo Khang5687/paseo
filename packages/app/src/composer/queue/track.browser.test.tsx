@@ -243,20 +243,14 @@ test("a message queued right after the last one left is a tap away", async () =>
   expect(host.taken).toEqual(["message-0", "message-1"]);
 });
 
-test("a phone's row leaves its text the room, and cancels from its menu", async () => {
+test("a phone's row leaves its text the room, with nothing beside Send now but its menu", async () => {
   await screenOf(360, 792);
   container.style.width = "336px";
-  fakeClock();
   await showQueue(2);
   expect(buttons("edit")[0]!.getBoundingClientRect().width).toBeGreaterThan(220);
-  await act(async () => buttons("menu")[1]!.click());
-  const cancel = () =>
-    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-      (item) => item.textContent === "Cancel queued message",
-    );
-  await expect.poll(cancel).toBeDefined();
-  await act(async () => cancel()!.click());
-  await expect.poll(() => host.taken).toEqual(["message-1"]);
+  const row = container.querySelector('[role="listitem"]')!;
+  const labels = [...row.querySelectorAll("[aria-label]")].map((e) => e.getAttribute("aria-label"));
+  expect(labels).toEqual(["Drag to reorder", "Queued message actions", "Send queued message now"]);
 });
 
 test("rule: with the keyboard up a queue is one line until he opens it, and one message stays", async () => {
