@@ -11,6 +11,8 @@ export interface ReadingPlaceOperations {
   read(): Place | null;
   /** Null forgets it: the reader is at the end. */
   save(place: Place | null): void;
+  /** The app draws a chat from what the device kept before its host is connected. */
+  isConnected(): boolean;
   load(place: Place): Promise<unknown>;
   /** Opens a folded turn or older rows so the message can be drawn. */
   reveal(messageId: string): void;
@@ -42,7 +44,7 @@ export class ReadingPlace {
 
   constructor(private operations: ReadingPlaceOperations) {}
 
-  /** The chat shows. Call it on every change of its history until it returns true. */
+  /** The chat shows. Call it on every change of its history or connection until it returns true. */
   open(epoch: string | null, items: readonly StreamItem[]): boolean {
     if (this.returning === undefined) this.returning = this.operations.read();
     const place = this.returning;
@@ -55,12 +57,21 @@ export class ReadingPlace {
     if (!message) {
       if (this.isLoading) return false;
       if (this.hasLoaded) return this.stop();
+      if (!this.operations.isConnected()) return false;
       this.isLoading = true;
-      const settle = () => {
-        this.isLoading = false;
-        this.hasLoaded = true;
-      };
-      this.operations.load(place).then(settle, settle);
+      this.operations.load(place).then(
+        () => {
+          this.isLoading = false;
+          this.hasLoaded = true;
+          return undefined;
+        },
+        () => {
+          this.isLoading = false;
+          // Lost with the connection, it is asked for again once the host is back. Else the chat
+          // stays where it is, also when a later jump brings the place along.
+          if (this.operations.isConnected()) this.stop();
+        },
+      );
       return false;
     }
     const messageId = getStreamItemMessageId(message);
