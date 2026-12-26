@@ -110,6 +110,7 @@ import { ICON_SIZE, type Theme } from "@/styles/theme";
 import type { DraftCommandTarget } from "@/agent-commands";
 import { normalizePickedImageAssets } from "@/hooks/image-attachment-picker";
 import { focusWithRetries } from "@/utils/web-focus";
+import { isReturningFocus } from "@/keyboard/focus-return";
 import {
   cancelComposerAgent,
   dispatchComposerAgentMessage,
@@ -527,7 +528,7 @@ function attemptStartRealtimeVoice(args: AttemptStartRealtimeVoiceArgs): void {
 function focusMessageInputWithPlatformStrategy(messageInputRef: {
   current: MessageInputRef | null;
 }): void {
-  if (isNative) {
+  if (isNative || isReturningFocus()) {
     messageInputRef.current?.focus();
     return;
   }

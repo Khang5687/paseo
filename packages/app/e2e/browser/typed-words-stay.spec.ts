@@ -74,14 +74,17 @@ test.describe("Words typed right after a box closes or opens", () => {
   test("go after the words that came from another device", async ({ page }) => {
     const box = composerLocator(page);
     await box.focus();
-    await session.client.setAgentDraft({
-      agentId: session.agentId,
-      text: "Words from the phone",
-      attachments: [],
-      updatedAt: Date.now(),
-      baseRevision: null,
-    });
-    await expectComposerText(box, "Words from the phone", { timeout: 30_000 });
+    // The other device sends its words in pieces while he types them.
+    for (const text of ["Wor", "Words fr", "Words from the phone"]) {
+      await session.client.setAgentDraft({
+        agentId: session.agentId,
+        text,
+        attachments: [],
+        updatedAt: Date.now(),
+        baseRevision: null,
+      });
+      await expectComposerText(box, text, { timeout: 30_000 });
+    }
     await page.keyboard.type(" and the Mac");
     await expectComposerText(box, "Words from the phone and the Mac");
   });

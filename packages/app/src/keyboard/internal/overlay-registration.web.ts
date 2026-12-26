@@ -48,6 +48,8 @@ interface WebOverlayEntry {
   getScope: () => HTMLElement | null;
   getKeyHandler: () => WebOverlayKeyHandler;
   restoreFocus: FocusTarget | null;
+  /** No place of its own to go back to: whatever had focus when it opened. */
+  returnsToOpener: boolean;
   openerElement: Element | null;
   manageFocus: boolean;
   initialFocus: "first-control" | "container";
@@ -368,6 +370,8 @@ function addWebOverlay(entry: WebOverlayEntry): (options?: RemoveWebOverlayOptio
         return;
       }
       if (canRestoreFocusTo(target)) target.focus();
+      // An overlay that names its own place, such as a menu and its trigger, goes nowhere else.
+      if (!entry.returnsToOpener) return;
       // The opener may be gone, such as the menu row that opened a dialog. The closing overlay can
       // stay for its animation, so the keyboard has to leave it now.
       const active = document.activeElement;
@@ -404,6 +408,7 @@ export function useOverlayKeys({
   const keysRef = useRef(keys);
   keysRef.current = keys;
   const layerRef = useRef(layer);
+  const returnsToOpener = preferredRestoreFocusRef === undefined;
   const keyHandlerRef = useRef(onKeyDown);
   const capturedFocusRef = useRef<Pick<WebOverlayEntry, "restoreFocus" | "openerElement"> | null>(
     null,
@@ -461,12 +466,13 @@ export function useOverlayKeys({
       getKeyHandler: () => keyHandlerRef.current,
       restoreFocus: capturedFocusRef.current?.restoreFocus ?? null,
       openerElement: capturedFocusRef.current?.openerElement ?? null,
+      returnsToOpener,
       manageFocus,
       initialFocus,
     };
     removeEntryRef.current = addWebOverlay(entry);
     registeredRef.current = true;
-  }, [initialFocus, manageFocus]);
+  }, [initialFocus, manageFocus, returnsToOpener]);
 
   const setScope = useCallback(
     (node: unknown) => {

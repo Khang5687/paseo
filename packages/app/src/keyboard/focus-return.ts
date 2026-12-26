@@ -2,6 +2,9 @@ import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { focusWithRetries } from "@/utils/web-focus";
 
 let focusMessageBox: (() => void) | null = null;
+let isReturning = false;
+/** What got the keyboard only because no place had it, until he uses it. */
+let standIn: Element | null = null;
 
 /** The app shell says how the open chat's message box gets the keyboard. */
 export function registerMessageBoxFocus(focus: () => void): () => void {
@@ -9,6 +12,37 @@ export function registerMessageBoxFocus(focus: () => void): () => void {
   return () => {
     if (focusMessageBox === focus) focusMessageBox = null;
   };
+}
+
+/** During one try here, which has its own retries: the message box must not add a second set. */
+export function isReturningFocus(): boolean {
+  return isReturning;
+}
+
+/** He never chose this place, so a terminal that opens can take the keyboard from it. */
+export function holdsKeyboardAsStandIn(element: Element): boolean {
+  return element === standIn;
+}
+
+function letGoOfStandIn(): void {
+  standIn = null;
+  for (const type of ["keydown", "pointerdown", "beforeinput"]) {
+    window.removeEventListener(type, letGoOfStandIn, true);
+  }
+}
+
+function tryMessageBox(): void {
+  isReturning = true;
+  try {
+    focusMessageBox?.();
+  } finally {
+    isReturning = false;
+  }
+  if (isKeyboardNowhere()) return;
+  standIn = document.activeElement;
+  for (const type of ["keydown", "pointerdown", "beforeinput"]) {
+    window.addEventListener(type, letGoOfStandIn, true);
+  }
 }
 
 function isKeyboardNowhere(): boolean {
@@ -29,7 +63,7 @@ export function returnFocusToMessageBox(isStillWanted: () => boolean = () => tru
     deferInitialAttempt: true,
     timeoutMs: 500,
     focus: () => {
-      if (!isDone()) focusMessageBox?.();
+      if (!isDone()) tryMessageBox();
     },
     isFocused: isDone,
   });
