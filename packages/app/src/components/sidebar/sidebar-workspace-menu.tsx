@@ -262,7 +262,7 @@ export function SidebarWorkspaceMenu({
         hitSlop={KEBAB_HIT_SLOP}
         style={triggerStyle}
         accessibilityRole={isWeb ? undefined : "button"}
-        accessibilityLabel={t("sidebar.workspace.actions.menu")}
+        accessibilityLabel={`${t("sidebar.workspace.actions.menu")}: ${workspace.name}`}
         testID={`sidebar-workspace-kebab-${workspace.workspaceKey}`}
       >
         {renderTriggerIcon}

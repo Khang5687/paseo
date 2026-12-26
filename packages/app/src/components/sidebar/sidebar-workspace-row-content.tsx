@@ -6,6 +6,7 @@ import {
 import { memo, useMemo, useCallback, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View, type PointerEvent, type ViewStyle } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import CircleAlert from "lucide-react-native/icons/circle-alert";
@@ -748,7 +749,7 @@ export const sidebarWorkspaceRowStyles = StyleSheet.create((theme) => {
       color: theme.colors.foregroundMuted,
       fontSize: theme.fontSize.sm,
       fontWeight: theme.fontWeight.medium,
-      lineHeight: 14,
+      lineHeight: textLine(theme, 14),
     },
     hidden: { opacity: 0 },
     // The time or diff ends on the rail's visible edge, past the slot's; the kebab overlay keeps the

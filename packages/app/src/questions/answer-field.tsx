@@ -16,6 +16,7 @@ export function AnswerField({
   text,
   resetKey,
   placeholder,
+  about,
   onChangeText,
   onSubmit,
   testID,
@@ -26,6 +27,8 @@ export function AnswerField({
   /** A new value puts `text` in the field; the field owns its words otherwise. */
   resetKey: string;
   placeholder: string;
+  /** The question, for a screen reader: the placeholder is the same in every card. */
+  about: string;
   onChangeText: (text: string) => void;
   onSubmit: () => void;
   testID: string;
@@ -49,7 +52,7 @@ export function AnswerField({
       submitBehavior="blurAndSubmit"
       returnKeyType="done"
       placeholder={placeholder}
-      accessibilityLabel={placeholder}
+      accessibilityLabel={`${placeholder}: ${about}`}
       frameStyle={styles.frame}
       inputStyle={styles.input}
       testID={testID}

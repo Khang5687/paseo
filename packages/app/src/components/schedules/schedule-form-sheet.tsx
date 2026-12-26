@@ -1178,7 +1178,7 @@ const styles = StyleSheet.create((theme) => {
       textAlign: "right",
     },
     submitError: {
-      color: theme.colors.palette.red[300],
+      color: theme.colors.statusDanger,
       fontSize: theme.fontSize.sm,
     },
     providerIcon: {

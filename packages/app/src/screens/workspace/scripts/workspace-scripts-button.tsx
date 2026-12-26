@@ -10,6 +10,7 @@ import Play from "lucide-react-native/icons/play";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
 import Square from "lucide-react-native/icons/square";
 import SquareTerminal from "lucide-react-native/icons/square-terminal";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import type { WorkspaceDescriptor } from "@/stores/session-store";
@@ -763,7 +764,7 @@ const styles = StyleSheet.create((theme) => ({
   scriptName: {
     fontSize: theme.fontSize.base,
     fontWeight: theme.fontWeight.normal,
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
     flexShrink: 1,
     minWidth: 0,
     color: theme.colors.foregroundMuted,
@@ -806,7 +807,7 @@ const styles = StyleSheet.create((theme) => ({
   hostLabel: {
     flexShrink: 1,
     fontSize: theme.fontSize.sm,
-    lineHeight: 14,
+    lineHeight: textLine(theme, 16),
     color: theme.colors.foregroundMuted,
   },
   hostLabelActive: {

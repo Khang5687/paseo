@@ -2,6 +2,7 @@ import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, View } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import type { PluginListItem } from "@getpaseo/protocol/messages";
 import {
@@ -292,7 +293,7 @@ const styles = StyleSheet.create((theme) => ({
   authorBio: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
-    lineHeight: 19,
+    lineHeight: textLine(theme, 19),
   },
   authorLinks: { flexDirection: "row", flexWrap: "wrap", gap: theme.spacing[3] },
   fundingStack: { gap: theme.spacing[2] },

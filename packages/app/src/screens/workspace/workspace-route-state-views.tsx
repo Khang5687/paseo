@@ -388,7 +388,7 @@ const styles = StyleSheet.create((theme) => ({
     textAlign: "center",
   },
   error: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.base,
     lineHeight: Math.round(theme.fontSize.base * 1.4),
     textAlign: "center",

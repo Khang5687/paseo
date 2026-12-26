@@ -2233,7 +2233,7 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: theme.spacing[3],
     paddingBottom: theme.spacing[1],
     fontSize: theme.fontSize.sm,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   forgeSetupCallout: {
     marginHorizontal: theme.spacing[3],
@@ -2279,7 +2279,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   errorText: {
     fontSize: theme.fontSize.base,
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
     textAlign: "center",
   },
   emptyContainer: {

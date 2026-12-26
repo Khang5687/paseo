@@ -660,7 +660,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.statusDanger,
   },
   destructiveText: {
-    color: theme.colors.destructive,
+    color: theme.colors.statusDanger,
   },
   confirmText: {
     color: theme.colors.foregroundMuted,

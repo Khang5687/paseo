@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/control-geometry";
 import { initialUiBaseFontSize } from "@/constants/presentation";
 import { density, TIGHT_ROW_HEIGHTS } from "@/styles/density";
+import { textScale } from "@/styles/text-line";
 import { SPACING } from "@/styles/theme";
 
 /**
@@ -25,18 +26,6 @@ import { SPACING } from "@/styles/theme";
  * Pointer-sized, a rule sets sections apart, and a folded bar stacks on the next one. Touch-sized
  * there are no rules, and a folded bar ends its section like an open one.
  */
-
-/**
- * Keep rows at their default size when text is made smaller. Scale 1 is this platform's default
- * interface size (`initialUiBaseFontSize`), so the sidebar matches the unscaled layout at every
- * platform's default.
- */
-function sidebarScale(
-  baseFontSize: number,
-  defaultFontSize: number = initialUiBaseFontSize,
-): number {
-  return Math.max(1, baseFontSize / defaultFontSize);
-}
 
 function scaleSidebarMetric(value: number, scale: number): number {
   return Math.round(value * scale);
@@ -106,7 +95,9 @@ const SIDEBAR_ITEM_GAP = SPACING[0.5];
 export const SIDEBAR_ITEM_HIT_SLOP = { top: SIDEBAR_ITEM_GAP / 2, bottom: SIDEBAR_ITEM_GAP / 2 };
 
 export function sidebarMetrics(baseFontSize: number, defaultFontSize = initialUiBaseFontSize) {
-  const scale = sidebarScale(baseFontSize, defaultFontSize);
+  // Rows keep their default size when text is made smaller. Scale 1 is this platform's default
+  // interface size, so the sidebar matches the unscaled layout at every platform's default.
+  const scale = textScale(baseFontSize, defaultFontSize);
   const px = (value: number) => scaleSidebarMetric(value, scale);
   const scaled = (values: SizingValue) => perSizing((sizing) => px(values[sizing]));
   const titleLine = px(SIDEBAR_ROW_TITLE_LINE);
@@ -159,7 +150,8 @@ export function sidebarMetrics(baseFontSize: number, defaultFontSize = initialUi
     textLine,
     lead,
     tail,
-    metaLine: px(SIDEBAR_ROW_META_LINE),
+    // Rounded up as `textLine` is, which the host badge and the labels on this line use.
+    metaLine: Math.ceil(SIDEBAR_ROW_META_LINE * scale),
     groupFontSize: px(13),
     compactPadding: px(SPACING[1]),
     groupPadding: px(SPACING[3.5]),

@@ -8,6 +8,7 @@ import {
   type ScrollViewProps,
 } from "react-native";
 import { ScrollView as GHScrollView } from "react-native-gesture-handler";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet } from "react-native-unistyles";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -692,7 +693,7 @@ const styles = StyleSheet.create((theme) => {
       fontFamily: theme.fontFamily.ui,
       fontSize: theme.fontSize.base,
       color: theme.colors.foreground,
-      lineHeight: 22,
+      lineHeight: textLine(theme, 22),
       overflowWrap: "anywhere",
     },
     sectionTitle: {
@@ -772,7 +773,7 @@ const styles = StyleSheet.create((theme) => {
       padding: insets.padding,
     },
     errorText: {
-      color: theme.colors.destructive,
+      color: theme.colors.statusDanger,
     },
     emptyStateText: {
       padding: insets.padding,

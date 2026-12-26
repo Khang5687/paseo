@@ -15,6 +15,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { useTranslation } from "react-i18next";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import Check from "lucide-react-native/icons/check";
 import Copy from "lucide-react-native/icons/copy";
@@ -425,7 +426,7 @@ const styles = StyleSheet.create((theme) => ({
   prBadgeText: {
     fontSize: theme.fontSize.sm,
     fontWeight: theme.fontWeight.normal,
-    lineHeight: 14,
+    lineHeight: textLine(theme, 14),
     color: theme.colors.foregroundMuted,
   },
   prBadgeTextHovered: {

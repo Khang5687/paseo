@@ -26,6 +26,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
@@ -2295,12 +2296,12 @@ const permissionStyles = StyleSheet.create((theme) => ({
   },
   title: {
     fontSize: theme.fontSize.base,
-    lineHeight: 22,
+    lineHeight: textLine(theme, 22),
     color: theme.colors.foreground,
   },
   description: {
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
     color: theme.colors.foregroundMuted,
   },
   section: {

@@ -17,6 +17,7 @@ import ChevronDown from "lucide-react-native/icons/chevron-down";
 import Inbox from "lucide-react-native/icons/inbox";
 import Layers from "lucide-react-native/icons/layers";
 import RotateCw from "lucide-react-native/icons/rotate-cw";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import {
   AdaptiveModalSheet,
@@ -1095,7 +1096,7 @@ const styles = StyleSheet.create((theme) => ({
   rowPreview: {
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
   rowFolder: {
     color: theme.colors.foregroundMuted,
@@ -1134,7 +1135,7 @@ const styles = StyleSheet.create((theme) => ({
   errorText: {
     flexShrink: 1,
     minWidth: 0,
-    color: theme.colors.palette.red[300],
+    color: theme.colors.statusDanger,
     fontSize: theme.fontSize.sm,
   },
   errorDetail: {
