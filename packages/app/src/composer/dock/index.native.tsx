@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
 import { resolveContentMaxWidth, useAppSettings } from "@/hooks/use-settings";
-import { clearOfHeaderFade, useStreamTopOverlayInset } from "@/agent-stream/top-overlay";
+import { useStreamTopOverlayInset } from "@/agent-stream/top-overlay";
 import { FADE_OVERHANG } from "@/components/floating-header";
 import { KeyboardTranslateView } from "@/keyboard/shift";
 import {
@@ -43,7 +43,7 @@ interface ViewportSizingValue {
   /** Whether a pinned card draws anything right now. */
   hasPinnedCard: SharedValue<boolean>;
   /** The height of what stands below the pinned cards, the resting padding aside. */
-  belowCard: SharedValue<number | undefined>;
+  belowCard: SharedValue<number>;
   restingPadding: number;
 }
 
@@ -75,7 +75,7 @@ function ComposerViewport({
   const measuredHeight = useSharedValue(0);
   const sizing = useSharedValue<ComposerCapacity | undefined>(undefined);
   const hasPinnedCard = useSharedValue(false);
-  const belowCard = useSharedValue<number | undefined>(undefined);
+  const belowCard = useSharedValue(0);
   const viewport = useMemo(
     () => ({ sizing, hasPinnedCard, belowCard, restingPadding }),
     [belowCard, hasPinnedCard, restingPadding, sizing],
@@ -194,33 +194,26 @@ export function useMeasureBelowCard(): ((event: LayoutChangeEvent) => void) | un
 
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
-  const compact = useIsCompactFormFactor();
   const viewport = useContext(ViewportSizing);
   if (!viewport) return <View style={dockStyles.cardCap}>{children}</View>;
-  return (
-    <ConstrainedComposerCardCap viewport={viewport} compact={compact}>
-      {children}
-    </ConstrainedComposerCardCap>
-  );
+  return <ConstrainedComposerCardCap viewport={viewport}>{children}</ConstrainedComposerCardCap>;
 }
 
 function ConstrainedComposerCardCap({
   viewport: { sizing, hasPinnedCard, belowCard, restingPadding },
-  compact,
   children,
 }: {
   viewport: ViewportSizingValue;
-  compact: boolean;
   children: ReactNode;
 }) {
-  const topClearance = clearOfHeaderFade(useStreamTopOverlayInset());
+  // Its name stays clear of a header that lies over the chat. It may reach into the header's fade.
+  const topInset = useStreamTopOverlayInset();
+  const header = topInset > 0 ? topInset + FADE_OVERHANG / 2 : 0;
   const constraint = useAnimatedStyle(() => ({
-    maxHeight: resolvePinnedCardCapacity(sizing.value, {
-      compact,
-      below: belowCard.value === undefined ? undefined : belowCard.value + restingPadding,
-      topClearance,
-      topFade: topClearance > 0 ? FADE_OVERHANG : 0,
-    }),
+    maxHeight: resolvePinnedCardCapacity(
+      sizing.value?.available,
+      header + restingPadding + belowCard.value,
+    ),
   }));
   // A card that returns null leaves this wrapper behind, so only its height tells. The measured view
   // never shrinks: a slot that is still too low for the card would otherwise hide that there is one.

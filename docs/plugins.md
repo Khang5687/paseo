@@ -1066,12 +1066,12 @@ chat cannot nest itself.
 `ComposerCardCap` (`packages/app/src/composer/dock/`) bounds the height. On native it follows the
 live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`: a card has
 to grow back when the keyboard closes. The slot around the card and the message box drops that
-reserve too while a card draws something (`resolveComposerSlotCapacity`). On a phone the card gets
-what the header, its fade, two lines of the chat and the message box leave
-(`resolvePinnedCardCapacity`). The view that says whether a card draws something never shrinks. If
-the slot could squeeze it to nothing, that would read as no card, and the slot would stay too low
-for one. When both want more room than there is, the card scrolls and the box keeps its size. No spacing comes from the host, because
-a card that returns `null` still leaves the wrapper behind.
+reserve too while a card draws something (`resolveComposerSlotCapacity`). The cap also leaves room
+for a floating header, so a card never shows its buttons while its name is covered. The view whose
+height says that a card draws something never shrinks: squeezed to nothing by a tall message box, it
+would read as no card, and the slot would stay too low for one. When both want more room than there
+is, the card scrolls and the box keeps its size. No spacing comes from the host, because a card that
+returns `null` still leaves the wrapper behind.
 
 ## Open a chat draft
 

@@ -95,15 +95,13 @@ describe("composer viewport", () => {
     const before = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 0 });
     const open = updateComposerCapacity(before, { ...viewport, keyboardShift: 300 });
     const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
-    const card = (sizing: typeof open, compact = true) =>
-      resolvePinnedCardCapacity(sizing, { compact, below: 160, topClearance: 96, topFade: 48 });
-    expect(resolveComposerSlotCapacity(closed, true)).toBe(700 - 5);
+    expect(resolvePinnedCardCapacity(open.available)).toBeCloseTo((700 - 300 - 16 - 5) * 0.6);
+    expect(closed.available).toBe(before.available);
+    expect(closed.capacity).toBeLessThan(closed.available);
+    expect(resolvePinnedCardCapacity(undefined)).toBeUndefined();
+    expect(resolveComposerSlotCapacity(closed, true)).toBe(closed.available);
     // Without a card the message box keeps the size it had with the keyboard open.
     expect(resolveComposerSlotCapacity(closed, false)).toBe(open.capacity);
-    expect(card(closed)).toBe(700 - 5 - 96 - 44 - 160);
-    // The card stays clear of the header, also where that leaves too little for its buttons.
-    expect(card(open)).toBe(700 - 300 - 16 - 5 - 72 - 160);
-    expect(card(closed, false)).toBeCloseTo((700 - 5) * 0.6);
   });
 
   it("fits a card and a message box of any height into the slot", () => {
@@ -114,21 +112,17 @@ describe("composer viewport", () => {
       keyboardGap: 16,
       centered: false,
     };
+    const header = 104;
     const open = updateComposerCapacity(undefined, { ...viewport, keyboardShift: 300 });
     const closed = updateComposerCapacity(open, { ...viewport, keyboardShift: 0 });
     for (const sizing of [open, closed]) {
       const slot = resolveComposerSlotCapacity(sizing, true)!;
-      for (const compact of [true, false]) {
-        for (let below = 60; below < slot; below += 1) {
-          const card = resolvePinnedCardCapacity(sizing, {
-            compact,
-            below,
-            topClearance: 128,
-            topFade: 48,
-          })!;
-          expect(card).toBeGreaterThanOrEqual(1);
-          expect(card + below).toBeLessThanOrEqual(slot);
-        }
+      for (let below = 60; below < slot; below += 1) {
+        const card = resolvePinnedCardCapacity(sizing.available, header + below)!;
+        // Always something, or the slot would take the card for gone.
+        expect(card).toBeGreaterThanOrEqual(1);
+        expect(card + below).toBeLessThanOrEqual(slot);
+        if (card > 1) expect(card + below).toBeLessThanOrEqual(slot - header);
       }
     }
   });

@@ -6,7 +6,6 @@ import {
   createContext,
   useCallback,
   useContext,
-  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -15,22 +14,12 @@ import {
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import {
-  CHAT_GLIMPSE,
-  resolveInlineComposerCapacity,
-  resolvePinnedCardShare,
-} from "./internal/capacity";
+import { resolveInlineComposerCapacity, resolvePinnedCardCapacity } from "./internal/capacity";
 import { useFullscreenSlotFrame } from "./internal/fullscreen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
 
-interface ViewportValue {
-  height: number | undefined;
-  /** Whether a place for pinned cards is mounted, also when no plugin draws one. */
-  onCards: (present: boolean) => void;
-}
-
-const Viewport = createContext<ViewportValue | null>(null);
+const ViewportHeightContext = createContext<number | undefined>(undefined);
 
 interface ComposerDockProps {
   children: [ReactNode, ReactNode, ReactNode?];
@@ -48,8 +37,6 @@ export function ComposerDock({
   // width, and holding it would re-render the dock at every step of a sidebar resize, so `width`
   // is null until the dock is fullscreen.
   const [surfaceSize, setSurfaceSize] = useState<{ width: number | null; height: number }>();
-  const [hasCards, setHasCards] = useState(false);
-  const compact = useIsCompactFormFactor();
   const surfaceRef = useRef<View>(null);
   const panelActive = useRetainedPanelActive();
   const followsWidth = fullscreen && panelActive;
@@ -94,7 +81,7 @@ export function ComposerDock({
     </View>
   ) : (
     <View ref={surfaceRef} style={styles.surface} onLayout={measureViewport}>
-      <View style={hasCards && compact ? styles.contentAboveCard : styles.content}>{content}</View>
+      <View style={styles.content}>{content}</View>
       <View
         style={
           fullscreen ? [styles.fullscreenComposer, fullscreenFrame] : [styles.composer, constraint]
@@ -105,11 +92,11 @@ export function ComposerDock({
       {overlay}
     </View>
   );
-  const viewport = useMemo(
-    () => ({ height: surfaceSize?.height, onCards: setHasCards }),
-    [surfaceSize?.height],
+  return (
+    <ViewportHeightContext.Provider value={surfaceSize?.height}>
+      {body}
+    </ViewportHeightContext.Provider>
   );
-  return <Viewport.Provider value={viewport}>{body}</Viewport.Provider>;
 }
 
 /** Cap the inline editing box below the viewport capacity so tracks above it keep room. */
@@ -121,7 +108,7 @@ export function ComposerInputCap({
   children: ReactNode;
 }) {
   const compact = useIsCompactFormFactor();
-  const viewportHeight = useContext(Viewport)?.height;
+  const viewportHeight = useContext(ViewportHeightContext);
   const cap = useMemo(
     () =>
       !fullscreen && viewportHeight !== undefined
@@ -143,17 +130,13 @@ export function useMeasureBelowCard(): undefined {
 
 /** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
 export function ComposerCardCap({ children }: { children: ReactNode }) {
-  const compact = useIsCompactFormFactor();
-  const viewport = useContext(Viewport);
-  const viewportHeight = viewport?.height;
-  const onCards = viewport?.onCards;
-  useLayoutEffect(() => {
-    onCards?.(true);
-    return () => onCards?.(false);
-  }, [onCards]);
+  const viewportHeight = useContext(ViewportHeightContext);
   const cap = useMemo(
-    () => inlineUnistylesStyle({ maxHeight: resolvePinnedCardShare(viewportHeight, compact) }),
-    [compact, viewportHeight],
+    () =>
+      viewportHeight === undefined
+        ? undefined
+        : inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight) }),
+    [viewportHeight],
   );
   return <View style={[styles.cardCap, cap]}>{children}</View>;
 }
@@ -161,9 +144,6 @@ export function ComposerCardCap({ children }: { children: ReactNode }) {
 const styles = StyleSheet.create((theme) => ({
   surface: { flex: 1, overflow: "hidden" },
   content: { flex: 1, justifyContent: "flex-end" },
-  // On a phone a tall pinned card shrinks to leave this much of the chat. Where cards can be, not where
-  // one is drawn: reading its height here would make the two sizes take turns.
-  contentAboveCard: { flex: 1, minHeight: CHAT_GLIMPSE, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1, paddingBottom: theme.spacing[4] },
   inputCap: { width: "100%", flexShrink: 1 },
   // Gives way long before the message box does when both want more than the slot has.
