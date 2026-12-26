@@ -12,7 +12,7 @@ jobs:
       matrix:
         include:
           - { variant: before, sha: 287c218e5079d632c88722f6a634240329cc01b6 }
-          - { variant: after, sha: 6c02edd53cf2eb7bb37de850bfd3033460f70d92 }
+          - { variant: after, sha: 56c87e650a3c75de488f2372b92e557ebda3ad73 }
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }

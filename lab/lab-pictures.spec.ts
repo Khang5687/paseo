@@ -2,7 +2,7 @@
 import { mkdirSync } from "node:fs";
 import { test } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
-import { createWorkspaceTabs, selectFirstWorkspaceTab } from "../support/helpers/workspace-tabs-wheel-scroll";
+import { createWorkspaceTabs } from "../support/helpers/workspace-tabs-wheel-scroll";
 import { waitForSidebarHydration } from "../support/helpers/workspace-ui";
 
 const OUT = "/tmp/pictures";
@@ -48,10 +48,16 @@ for (const theme of ["dark", "light"] as const)
         await shot("mac-chat");
         await openAgentRoute(page, work);
         await shot("mac-working");
-        await createWorkspaceTabs(page, 12);
+        // The first moment of a page: what covers the chat until its words are there.
+        await page.reload({ waitUntil: "commit" });
+        for (let at = 0; at < 8; at += 1) {
+          await page.waitForTimeout(250);
+          await page.screenshot({ path: `${OUT}/mac-open${at}-${theme}-${skin}.png` });
+        }
+        await createWorkspaceTabs(page, 24);
         await shot("mac-tabs-end");
-        await selectFirstWorkspaceTab(page);
-        await shot("mac-tabs-start");
+        await page.getByTestId("workspace-tabs-scroll").evaluate((strip) => (strip.scrollLeft = 300));
+        await shot("mac-tabs-middle");
         await page.goto("/needs-you");
         await shot("mac-needs-you");
         await page.setViewportSize({ width: 390, height: 844 });
