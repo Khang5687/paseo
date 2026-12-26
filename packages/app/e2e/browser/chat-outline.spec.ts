@@ -1,4 +1,4 @@
-import { expect, test } from "../support/fixtures";
+import { expect, test, type Page } from "../support/fixtures";
 import { scrollChatAwayFromBottom } from "../support/helpers/agent-bottom-anchor";
 import { trackPromptJumpRequests } from "../support/helpers/agent-timeline-gate";
 import {
@@ -496,26 +496,31 @@ test.describe("your messages on a phone", () => {
     }
   });
 
+  /** Opens a chat whose old place, his message 5, is still on its way until `release`. */
+  async function openBeforeOldPlace(page: Page, agent: LongTimelineAgent) {
+    const jumps = await trackPromptJumpRequests(page, agent.agentId);
+    await openAgentChat(page, agent);
+    await expectTimelinePromptVisible(page, agent.newestPrompt);
+    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+    const readPlaces = () => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? "");
+    await expect.poll(readPlaces).toContain(agent.agentId);
+    // A jump would leave its page on the device, so the place is written by hand.
+    const places = (await readPlaces()).replace(/"seq":\d+/, '"seq":9');
+    await page.evaluate((value) => localStorage.setItem("chat-reading-places", value), places);
+
+    jumps.hold();
+    await page.reload();
+    await expect.poll(() => jumps.heldCount(), { timeout: 60_000 }).toBe(1);
+    return jumps;
+  }
+
   test("a tap in the list holds while the place the chat was read at still loads", async ({
     page,
   }) => {
     test.setTimeout(150_000);
     const agent = await seedLongMockAgentTimeline({ turns: TURNS });
     try {
-      const jumps = await trackPromptJumpRequests(page, agent.agentId);
-      await openAgentChat(page, agent);
-      await expectTimelinePromptVisible(page, agent.newestPrompt);
-      await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
-      const readPlaces = () =>
-        page.evaluate(() => localStorage.getItem("chat-reading-places") ?? "");
-      await expect.poll(readPlaces).toContain(agent.agentId);
-      // A jump would leave its page on the device, so the place is written by hand: his message 5.
-      const places = (await readPlaces()).replace(/"seq":\d+/, '"seq":9');
-      await page.evaluate((value) => localStorage.setItem("chat-reading-places", value), places);
-
-      jumps.hold();
-      await page.reload();
-      await expect.poll(() => jumps.heldCount(), { timeout: 60_000 }).toBe(1);
+      const jumps = await openBeforeOldPlace(page, agent);
       const target = Math.round(TURNS / 2);
       await page.getByTestId("workspace-header-menu-trigger").click();
       await page.getByTestId("workspace-header-own-messages").click();
@@ -538,6 +543,34 @@ test.describe("your messages on a phone", () => {
       await agent.cleanup();
     }
   });
+
+  test("a found message holds while the place the chat was read at still loads", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const agent = await seedLongMockAgentTimeline({ turns: TURNS });
+    try {
+      const jumps = await openBeforeOldPlace(page, agent);
+      const prompt = agent.prompts[Math.round(TURNS / 2) - 1];
+      await page.getByTestId("workspace-header-menu-trigger").click();
+      await page.getByTestId("workspace-header-find").click();
+      await page.getByRole("textbox", { name: "Find in this chat", exact: true }).fill(prompt);
+      // The host has named the match, and the ask for its page waits in line behind the held one.
+      const status = page.getByRole("status", { name: "Find matches" });
+      await expect(status).toHaveText(/loading/i);
+
+      jumps.release();
+      await expect(status).toHaveText(/^1 of/, { timeout: 30_000 });
+      const message = page.getByTestId("user-message").filter({ hasText: prompt, visible: true });
+      await expect(message).toBeInViewport();
+      // The older rows come in after the match has landed.
+      await page.waitForTimeout(1_500);
+      await expect(message).toBeInViewport();
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("the chat menu opens the list, and scripts are out of it until asked for", async ({
     page,
   }, testInfo) => {

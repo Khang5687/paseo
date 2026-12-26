@@ -64,11 +64,13 @@ export function ChatFind({
   viewportRef,
   revealLoadedMessage,
   visibleMessageIds,
+  onLeaveForMatch,
   children,
 }: ChatFindProps) {
   const root = useRef<HTMLDivElement>(null);
-  const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
-  bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
+  const latest = { viewportRef, revealLoadedMessage, visibleMessageIds, onLeaveForMatch };
+  const bindings = useRef(latest);
+  bindings.current = latest;
   useInsertionEffect(() => {
     installHighlightRules(HIGHLIGHT_NAME, fadingHighlightRule(HIGHLIGHT_NAME, styles.highlight));
   }, []);
@@ -82,6 +84,7 @@ export function ChatFind({
           getRoot: () => root.current,
           highlightName: HIGHLIGHT_NAME,
         }),
+        leaveForMatch: () => bindings.current.onLeaveForMatch(),
       }),
     [agentId, serverId],
   );

@@ -54,6 +54,7 @@ function createModel(operations: Partial<ChatFindOperations>): ChatFindModel {
       return { count: 1, occurrence: 0 };
     },
     clear() {},
+    leaveForMatch() {},
     ...operations,
   });
   return open;
@@ -348,6 +349,39 @@ it("stays on a message that still matches while the reader types on, and leaves 
   await searched(model);
   expect(model.getSnapshot()).toMatchObject({ selectedItemId: "row-2", occurrence: 0, count: 1 });
 });
+
+it.each(["typed words", "a search result"])(
+  "leaves for a match of %s before it asks for its page, and not while it reads ahead",
+  async (way) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const calls: string[] = [];
+    const model = createModel({
+      async search() {
+        return response(inReplies(1, 5));
+      },
+      leaveForMatch: () => void calls.push("leave"),
+      async load(_epoch, seq) {
+        calls.push(`load ${seq}`);
+        model.updateHistory("epoch", [message(5), message(9, "none")], null);
+      },
+      async readAhead(_epoch, seq) {
+        calls.push(`read ${seq}`);
+        return async () => {};
+      },
+    });
+    model.updateHistory("epoch", [message(9, "none")], null);
+    if (way === "typed words") {
+      model.open();
+      expect(calls).toEqual([]);
+      model.setQuery("target");
+    } else {
+      model.land({ query: "target", epoch: "epoch", seq: 5, role: "assistant" });
+    }
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(model.getSnapshot()).toMatchObject({ phase: "ready", selectedItemId: "row-5" });
+    expect(calls).toEqual(["leave", "load 5", ...(way === "typed words" ? ["read 1"] : [])]);
+  },
+);
 
 it("reads the page of the next older match ahead, and shows it only on the press", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
