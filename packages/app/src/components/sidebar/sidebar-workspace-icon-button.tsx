@@ -1,6 +1,7 @@
 import { useCallback, type ReactNode } from "react";
 import { Text, type GestureResponderEvent, type PressableStateCallbackType } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { densityIconProps } from "@/styles/density";
@@ -31,6 +32,7 @@ export function SidebarWorkspaceIconButton({
   onPress: () => void;
   testID: string;
 }) {
+  const isCompact = useIsCompactFormFactor();
   const handlePress = useCallback(
     (event: GestureResponderEvent) => {
       // The row underneath navigates on press.
@@ -44,7 +46,7 @@ export function SidebarWorkspaceIconButton({
     <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
       <TooltipTrigger
         hitSlop={4}
-        style={buttonStyle}
+        style={isCompact ? compactButtonStyle : wideButtonStyle}
         disabled={disabled}
         onPress={handlePress}
         accessibilityRole={isWeb ? undefined : "button"}
@@ -60,11 +62,14 @@ export function SidebarWorkspaceIconButton({
   );
 }
 
-function buttonStyle({
-  hovered = false,
-  pressed,
-}: PressableStateCallbackType & { hovered?: boolean }) {
-  return [styles.button, (hovered || pressed) && styles.buttonActive];
+type ButtonState = PressableStateCallbackType & { hovered?: boolean };
+
+function compactButtonStyle({ hovered = false, pressed }: ButtonState) {
+  return [styles.button, styles.buttonCompact, (hovered || pressed) && styles.buttonActive];
+}
+
+function wideButtonStyle({ hovered = false, pressed }: ButtonState) {
+  return [styles.button, styles.buttonWide, (hovered || pressed) && styles.buttonActive];
 }
 
 const styles = StyleSheet.create((theme) => ({
@@ -72,12 +77,19 @@ const styles = StyleSheet.create((theme) => ({
   // tap size. The negative trailing margin on compact pulls the kebab's padded hit box back
   // under this one, so the glyphs sit as close as they do on desktop.
   button: {
-    width: { xs: 32, md: 18 },
-    height: { xs: 32, md: 18 },
     alignItems: "center",
     justifyContent: "center",
     borderRadius: 4,
-    marginRight: { xs: -12, md: 0 },
+  },
+  buttonCompact: {
+    width: 32,
+    height: 32,
+    marginRight: -12,
+  },
+  buttonWide: {
+    width: 18,
+    height: 18,
+    marginRight: 0,
   },
   buttonActive: {
     backgroundColor: theme.colors.surface2,

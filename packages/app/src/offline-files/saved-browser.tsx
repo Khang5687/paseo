@@ -25,6 +25,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { SearchField } from "@/components/ui/search-field";
 import { useToast } from "@/contexts/toast-context";
 import { shareFileBytes } from "@/stores/download-store";
+import { usePageGutter } from "@/styles/page-gutter";
 import type { Theme } from "@/styles/theme";
 import { formatFileSize } from "@/utils/format-file-size";
 import { buildSavedFileRoute } from "@/utils/host-routes";
@@ -72,6 +73,7 @@ export function SavedFilesBrowser({ files }: { files: readonly OfflineFile[] }) 
   const toast = useToast();
   const insets = useSafeAreaInsets();
   const items = useSavedFileItems(files);
+  const contentStyle = usePageGutter(styles.scrollContent);
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<SavedKindFilter>("all");
   const [project, setProject] = useState<string | null>(null);
@@ -193,7 +195,7 @@ export function SavedFilesBrowser({ files }: { files: readonly OfflineFile[] }) 
     <View style={styles.container}>
       <ScrollView
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={contentStyle}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
@@ -549,7 +551,6 @@ const styles = StyleSheet.create((theme) => ({
   scrollContent: {
     paddingTop: theme.spacing[3],
     paddingBottom: theme.spacing[6],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     gap: theme.spacing[2],
   },
   searchRow: {

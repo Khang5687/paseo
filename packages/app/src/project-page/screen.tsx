@@ -19,6 +19,7 @@ import { countAnswers, useAnswerFor, useSendEveryChat } from "@/needs-you/send-e
 import { useProjectIcons } from "@/projects/icons";
 import { QuestionCard } from "@/questions/question-card";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
+import { usePageGutter } from "@/styles/page-gutter";
 import { resolveSidebarProjectIconTargets } from "@/utils/sidebar-project-row-model";
 import { openExternalUrl } from "@/utils/open-external-url";
 import { formatCompactTimeAgo } from "@/utils/time";
@@ -83,6 +84,7 @@ function ProjectPageHeader({ title }: { title: string }): ReactElement {
 }
 
 function ProjectPageBody({ project }: { project: SidebarProjectEntry }): ReactElement {
+  const contentStyle = usePageGutter(styles.scrollContent);
   const hosts: readonly ProjectPageHost[] = project.hosts;
   const { managers, subagents, newestChat } = useProjectPageAgents(hosts);
   const primary = managers[0] ?? null;
@@ -100,7 +102,7 @@ function ProjectPageBody({ project }: { project: SidebarProjectEntry }): ReactEl
   return (
     <ScrollView
       style={styles.scroll}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={contentStyle}
       keyboardShouldPersistTaps="handled"
     >
       <ManagersSection
@@ -674,7 +676,6 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
