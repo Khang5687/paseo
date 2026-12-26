@@ -166,6 +166,10 @@ near-empty bundle:
 ./gradlew :paseo-saved-state:connectedDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.parallel=false
 ```
 
+`plugins/with-android-old-start-link.js` makes `MainActivity` forget the link of an intent Android hands
+it a second time. Without it, an app that was opened by a link, shut by Android and opened with its
+icon opens that old link again.
+
 ### Diagnostic logs without ADB
 
 In a dogfood build, open Android's Files app → Downloads → **Paseo diagnostics** and share all
