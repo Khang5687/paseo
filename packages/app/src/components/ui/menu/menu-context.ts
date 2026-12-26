@@ -39,6 +39,8 @@ export interface MenuContextValue {
   anchorRect: Rect | null;
   setAnchorRect: (rect: Rect | null) => void;
   presentation: MenuPresentation;
+  /** A phone is narrower than some rows' words, and the end can be what matters most. */
+  labelLines: 1 | 2;
   path: MenuPath;
   openSub: (sub: { id: string; depth: number }) => void;
   closeSub: (depth: number) => void;
@@ -118,6 +120,7 @@ export function useMenuState({
   const [path, setPath] = useState<MenuPath>(MENU_ROOT_PATH);
   const isCompact = useIsCompactFormFactor();
   const presentation: MenuPresentation = isCompact && compactMode === "sheet" ? "sheet" : "popover";
+  const labelLines = isCompact ? 2 : 1;
 
   const [isOpen, setIsOpenState] = useControllableOpenState({ open, defaultOpen, onOpenChange });
   useDismissKeyboardOnOpen(isOpen, !startsInField);
@@ -187,6 +190,7 @@ export function useMenuState({
       anchorRect,
       setAnchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,
@@ -199,6 +203,7 @@ export function useMenuState({
       selectItem,
       anchorRect,
       presentation,
+      labelLines,
       path,
       openSub,
       closeSub,

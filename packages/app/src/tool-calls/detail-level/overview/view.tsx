@@ -51,6 +51,7 @@ function resolveBadgeDisplay(input: {
   aggregateSummary: string;
   loneDescriptor: CallDescription;
   lonePresentation: ReturnType<typeof buildToolCallPresentation>;
+  isCompact: boolean;
 }) {
   if (input.group) {
     return {
@@ -66,7 +67,9 @@ function resolveBadgeDisplay(input: {
   return {
     testID: "tool-call-badge",
     label: input.lonePresentation.displayName,
-    secondaryLabel: input.lonePresentation.summary,
+    secondaryLabel: input.isCompact
+      ? input.lonePresentation.narrowSummary
+      : input.lonePresentation.summary,
     icon: input.lonePresentation.icon,
     isLoading:
       input.loneDescriptor.status === "running" || input.loneDescriptor.status === "executing",
@@ -280,6 +283,7 @@ export const ToolCallRunRow = memo(function ToolCallRunRow({
     aggregateSummary,
     loneDescriptor,
     lonePresentation,
+    isCompact,
   });
 
   const renderBadge = (onFileContextMenu?: (point: FilePathMenuPoint) => void) => (

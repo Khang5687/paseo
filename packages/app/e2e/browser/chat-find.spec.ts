@@ -711,13 +711,19 @@ test("the magnifier after a phone's chat title opens find", async ({ page }, tes
     await openAgentRoute(page, agent);
     await expect(page.getByTestId("assistant-message").first()).toBeVisible();
     await expect(findInTitle).toHaveAccessibleName("Find in this chat");
+    const messageBox = page.getByTestId("message-input-root").filter({ visible: true });
+    await expect(messageBox).toHaveCount(1);
     await findInTitle.click();
     await expect(query(page)).toBeInViewport({ ratio: 1 });
     await expect(query(page)).toBeFocused();
+    // The keyboard is up now, and the message box under it would leave the chat a few lines.
+    await expect(messageBox).toHaveCount(0);
     await page.keyboard.type("Closing paragraph");
     await expect(status(page)).toHaveText("1 of 1");
     await expectHighlight(page, "Closing paragraph");
     await page.screenshot({ path: testInfo.outputPath("chat-find-phone-title.png") });
+    await query(page).blur();
+    await expect(messageBox).toHaveCount(1);
 
     // A wide window with a mouse has Cmd+F / Ctrl+F instead.
     await page.setViewportSize({ width: 1280, height: 844 });

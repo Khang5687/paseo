@@ -3,10 +3,11 @@ import { View } from "react-native";
 import Play from "lucide-react-native/icons/play";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { HighlightedCodeBlock } from "@/components/highlighted-code-block";
+import { copyFenceCode, HighlightedCodeBlock } from "@/components/highlighted-code-block";
 import { markdownCodeStyle } from "@/components/markdown/code-style";
 import { MarkdownStreamingContext } from "@/components/markdown/streaming-context";
 import { Button } from "@/components/ui/button";
+import { CopyIconButton } from "@/components/ui/copy-icon-button";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import { useHostRuntimeIsConnected, useHosts } from "@/runtime/host-runtime";
@@ -139,7 +140,8 @@ function RunnableFence({
   const closeDraft = useCallback(() => setDrafting(false), []);
   const cardOpen = hasRun || drafting;
   const available = !streaming && !cardOpen;
-  // Touch layouts get a labeled 44pt button under the block; hover layouts keep the icon by Copy.
+  // Touch layouts get a labeled 44pt button under the block, with Copy beside it so the block
+  // keeps no empty line for it; hover layouts keep the icon by Copy.
   const compact = useIsCompactFormFactor();
   const touch = isNative || compact;
   const run = useMemo(() => ({ onPress: openDraft, available }), [openDraft, available]);
@@ -149,9 +151,10 @@ function RunnableFence({
         code={code}
         language={language}
         run={touch ? undefined : run}
+        hidesCopy={touch && available}
         uniProps={markdownCodeStyle}
       />
-      {touch && available ? <TouchRunButton command={command} onPress={openDraft} /> : null}
+      {touch && available ? <TouchRunRow code={code} command={command} onRun={openDraft} /> : null}
       {cardOpen ? (
         <CodeRunCard
           runKey={runKey}
@@ -166,21 +169,33 @@ function RunnableFence({
   );
 }
 
-function TouchRunButton({ command, onPress }: { command: string; onPress: () => void }) {
+function TouchRunRow({
+  code,
+  command,
+  onRun,
+}: {
+  code: string;
+  command: string;
+  onRun: () => void;
+}) {
   const { t } = useTranslation();
+  const copy = useCallback(() => copyFenceCode(code), [code]);
   return (
     <View style={styles.touchRow}>
       <Button
         variant="secondary"
         size="md"
         leftIcon={Play}
-        onPress={onPress}
+        onPress={onRun}
         accessibilityLabel={t("codeRun.runCommand")}
         testID="code-block-run"
       >
         {t("codeRun.run")}
       </Button>
-      <CommandRiskLabel command={command} />
+      <View style={styles.risk}>
+        <CommandRiskLabel command={command} />
+      </View>
+      <CopyIconButton onCopy={copy} label={t("message.actions.copyCode")} />
     </View>
   );
 }
@@ -191,5 +206,9 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[3],
     marginTop: theme.spacing[2],
+  },
+  risk: {
+    flex: 1,
+    minWidth: 0,
   },
 }));

@@ -182,6 +182,7 @@ import type { MessageInputKeyboardActionKind } from "./input/state";
 import { resolveActiveSendBehavior, resolveSendNowBehavior } from "./input/state";
 import type { ActionDeclined, ActionInvocation } from "@/actions";
 import { submitAgentInput } from "@/composer/submit";
+import { useIsTypingInChatFind } from "@/agent-stream/chat-find/typing";
 import { ComposerRecall } from "@/composer/recall";
 import { ReturnedWords } from "@/composer/draft/returned-words";
 import {
@@ -2666,9 +2667,16 @@ function ComposerContentImpl({
 
   // Fullscreen fills the dock slot: the chain down to the input stretches and drops
   // the inline padding, which the fullscreen presentation supplies itself.
+  // Under a phone's keyboard the box and the find bar together leave the chat a few lines. It is
+  // hidden, not removed, so its draft and its own state stay.
+  const stepsAside = useIsTypingInChatFind({ serverId, agentId }) && isCompactFormFactor;
   const inputAreaContainerStyle = useMemo(
-    () => [styles.inputAreaContainer, isFullscreen && styles.inputAreaFullscreen],
-    [isFullscreen],
+    () => [
+      styles.inputAreaContainer,
+      isFullscreen && styles.inputAreaFullscreen,
+      stepsAside && styles.inputAreaAside,
+    ],
+    [isFullscreen, stepsAside],
   );
   const measureBelowCard = useMeasureBelowCard();
   const inputAreaContentStyle = useMemo(
@@ -3005,7 +3013,7 @@ function ComposerContentImpl({
       >
         <AfterWorkspaceSwitch needed={lightboxSource !== null}>
           <AttachmentLightbox source={lightboxSource} onClose={handleLightboxClose} />
-        </AfterWorkspaceSwitch>{" "}
+        </AfterWorkspaceSwitch>
         <PhotoEditor
           metadata={editingPhoto}
           title={editingPhotoTitle}
@@ -3129,6 +3137,9 @@ const styles = StyleSheet.create((theme: Theme) => ({
     width: "100%",
     overflow: "visible",
     paddingHorizontal: theme.spacing[4],
+  },
+  inputAreaAside: {
+    display: "none",
   },
   inputLocked: {
     opacity: 0.6,

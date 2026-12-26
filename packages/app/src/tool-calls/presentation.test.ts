@@ -47,6 +47,7 @@ describe("tool-call presentation", () => {
     expect(presentation).toMatchObject({
       displayName: "Read",
       summary: "src/index.ts",
+      narrowSummary: "index.ts · src",
       icon: fakeIcons.eye,
       isLoadingDetails: false,
       hasDetails: true,
