@@ -71,11 +71,15 @@ function keepOnDisk() {
   pendingSince ??= performance.now();
   if (performance.now() - pendingSince >= workerData.checkpointAfterMs || isLong()) {
     const result = connection.prepare("PRAGMA wal_checkpoint(PASSIVE)").get();
-    if (result.checkpointed === result.log) {
+    // Busy means another connection is checkpointing. It then answers -1 for both counts.
+    if (!result.busy && result.checkpointed === result.log) {
       checkpointedVersion = version;
       pendingSince = undefined;
+      return;
     }
-  } else if (version !== syncedVersion) {
+  }
+  // Also when a reader holds the checkpoint back, which then may not have synced the WAL.
+  if (version !== syncedVersion) {
     fs.fdatasyncSync(wal);
     syncedVersion = version;
   }
