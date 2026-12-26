@@ -115,6 +115,8 @@ interface PromptEditorBaseProps {
   autoFocus: boolean;
   minHeight: number;
   maxHeight: number;
+  /** Exactly this tall, whatever the text. It still shrinks, to `minHeight`, in a smaller space. */
+  height?: number;
   /** Fills its container and ignores the height bounds. */
   fullscreen: boolean;
   appearance: PromptEditorAppearance;

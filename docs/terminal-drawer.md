@@ -35,7 +35,9 @@ Phone web (`hasTouch` with `deviceScaleFactor: 2` in Chrome device emulation) pa
 
 Half has no room for the chat, the terminal and the keyboard at once: the terminal pane pads its bottom by the keyboard height, so a half sheet left the terminal zero rows tall behind a loading spinner. While the keyboard is up, `resolveShownPhoneDrawerSnap` shows a half sheet as the side touched last: the terminal goes full screen, or the chat keeps the screen and the terminal folds to its bar. The stored snap stays `half`, so closing the keyboard brings the split back, whichever way the keyboard opened (tapping the terminal, expanding the bar while typing in the composer). A drag with the keyboard up settles on the bar or full screen only.
 
-The keyboard state comes from `useKeyboardShift().layoutShift`, which changes only at a keyboard motion's start and end and stays up until a closing keyboard is gone. Do not add a second keyboard listener; the terminal pane itself keeps using `useKeyboardShiftStyle` padding, the same as a workspace terminal tab.
+On a wide touch screen the docked drawer does the same for the terminal: with the keyboard up and the terminal touched last it covers the chat, and the split comes back when the keyboard goes. The chat never folds the terminal there. Check: `terminal-drawer/keyboard-room.browser.test.tsx`; the real keyboard needs an iPad.
+
+The keyboard state comes from `useKeyboardOpen`, which reads `useKeyboardShift().layoutShift`, which changes only at a keyboard motion's start and end and stays up until a closing keyboard is gone. Do not add a second keyboard listener; the terminal pane itself keeps using `useKeyboardShiftStyle` padding, the same as a workspace terminal tab.
 
 ## Run cards
 

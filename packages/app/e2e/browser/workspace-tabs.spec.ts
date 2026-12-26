@@ -1019,7 +1019,7 @@ test.describe("Workspace tabs on a phone", () => {
         await expectTabCount(page, 1);
         await expectAgentTitle(session.client, session.agentId, renamed);
         await expectOneSheetOpen(page);
-        await expect(page.getByText("Rename agent", { exact: true })).toBeHidden();
+        await expect(page.getByText("Rename chat", { exact: true })).toBeHidden();
       });
 
       await test.step("closing the only agent shows an Undo toast and Reopen closed tab brings it back", async () => {
@@ -1077,4 +1077,36 @@ test.describe("Workspace tabs on a phone", () => {
       await session.cleanup();
     }
   });
+});
+
+test("Rename chat in the header keeps the typed name when the window goes to Split View", async ({
+  page,
+}) => {
+  const workspace = await seedWorkspace({ repoPrefix: "rename-split-", title: "Before" });
+  try {
+    const agent = await workspace.client.createAgent({
+      provider: "mock",
+      cwd: workspace.repoPath,
+      workspaceId: workspace.workspaceId,
+      title: "Before",
+      modeId: "load-test",
+      model: "e2e-fast-stream",
+    });
+    await page.setViewportSize({ width: 1180, height: 820 });
+    await openAgentRoute(page, { workspaceId: workspace.workspaceId, agentId: agent.id });
+    await page.getByTestId("workspace-header-menu-trigger").click();
+    await page.getByTestId("workspace-header-rename-chat").click();
+    const field = renameModalInput(page, `workspace-tab-rename-modal-agent-${agent.id}`);
+    await expect(field).toHaveValue("Before");
+    await field.fill("Plan the trip");
+
+    await page.setViewportSize({ width: 590, height: 820 });
+    await expect(page.getByRole("button", { name: /Switch tabs/ })).toBeVisible();
+    await expect(field).toHaveValue("Plan the trip");
+    await renameModalSubmit(page, `workspace-tab-rename-modal-agent-${agent.id}`).click();
+    await expect(field).toHaveCount(0);
+    await expect(page.getByTestId("workspace-header-title")).toHaveText("Plan the trip");
+  } finally {
+    await workspace.cleanup();
+  }
 });

@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Text, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  useAnimatedReaction,
-  useAnimatedStyle,
-  useSharedValue,
-  withTiming,
-} from "react-native-reanimated";
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 import { useTranslation } from "react-i18next";
 import ChevronUp from "lucide-react-native/icons/chevron-up";
@@ -18,7 +13,6 @@ import { mutedIconColorMapping } from "@/components/ui/icon-color";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useKeyedState } from "@/hooks/use-keyed-state";
-import { useKeyboardShift } from "@/keyboard/shift";
 import { usePaneContext } from "@/panels/pane-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { ICON_SIZE } from "@/styles/theme";
@@ -32,6 +26,7 @@ import {
   type PhoneDrawerSnap,
 } from "./model";
 import type { ChatTerminalDrawer } from "./use-chat-terminal-drawer";
+import { useKeyboardOpen } from "./use-keyboard-open";
 
 const ThemedTerminalIcon = withUnistyles(SquareTerminal);
 const ThemedExpand = withUnistyles(ChevronUp);
@@ -68,17 +63,7 @@ export function PhoneTerminalDrawer({
     [containerHeight, topOverlayInset],
   );
 
-  // The keyboard state at its boundaries, never per frame: `layoutShift` stays up until a
-  // closing keyboard is gone, so the half split never comes back into a keyboard still on screen.
-  const [keyboardOpen, setKeyboardOpen] = useState(false);
-  const { layoutShift } = useKeyboardShift();
-  useAnimatedReaction(
-    () => layoutShift.value > 0,
-    (shown, previous) => {
-      if (shown !== previous) scheduleOnRN(setKeyboardOpen, shown);
-    },
-  );
-
+  const keyboardOpen = useKeyboardOpen();
   const snap: PhoneDrawerSnap | null = open
     ? resolveShownPhoneDrawerSnap({ snap: view.phoneSnap, keyboardOpen, drawerFocused: focused })
     : null;

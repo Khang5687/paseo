@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { FormTextInput } from "@/components/ui/form-field";
 import type { EditingTextInputHandle } from "@/components/ui/text-input";
 import { isWeb } from "@/constants/platform";
+import { useKeyedState } from "@/hooks/use-keyed-state";
 
 export interface AdaptiveRenameModalProps {
   visible: boolean;
@@ -34,23 +35,29 @@ export function AdaptiveRenameModal({
   testID,
 }: AdaptiveRenameModalProps) {
   const { t } = useTranslation();
-  const [draft, setDraft] = useState(initialValue);
+  // Every opening starts from the name it was given.
+  const [draft, setDraft] = useKeyedState(`${visible}:${initialValue}`, initialValue);
   const [error, setError] = useState<string | null>(null);
   const [isPending, setIsPending] = useState(false);
   const inputRef = useRef<EditingTextInputHandle>(null);
 
   useEffect(() => {
     if (!visible) return;
-    setDraft(initialValue);
     setError(null);
     setIsPending(false);
   }, [visible, initialValue]);
 
-  // Web focuses the field as it mounts (`autoFocus`) and selects the name, ready to type over.
-  const attachInput = useCallback((input: EditingTextInputHandle | null) => {
-    inputRef.current = input;
-    if (isWeb) input?.setSelection({ start: 0, end: input.getText().length });
-  }, []);
+  // Web focuses the field as it mounts (`autoFocus`) and selects the name, ready to type over. A
+  // name he already typed is not selected: the caret goes to its end.
+  const attachInput = useCallback(
+    (input: EditingTextInputHandle | null) => {
+      inputRef.current = input;
+      if (!isWeb || !input) return;
+      const text = input.getText();
+      input.setSelection({ start: text === initialValue ? 0 : text.length, end: text.length });
+    },
+    [initialValue],
+  );
 
   // A dialog reopened before it has faded out kept its field, so `autoFocus` does not run again.
   useEffect(() => {
@@ -83,10 +90,13 @@ export function AdaptiveRenameModal({
     [validate, t],
   );
 
-  const handleChange = useCallback((value: string) => {
-    setDraft(value);
-    setError(null);
-  }, []);
+  const handleChange = useCallback(
+    (value: string) => {
+      setDraft(value);
+      setError(null);
+    },
+    [setDraft],
+  );
 
   const handleSubmit = useCallback(async () => {
     if (isPending) return;
@@ -137,7 +147,9 @@ export function AdaptiveRenameModal({
         <FormTextInput
           ref={attachInput}
           autoFocus={isWeb}
-          initialValue={initialValue}
+          // A window that turns from wide to phone width swaps the dialog for a sheet, and the new
+          // field starts with what he typed.
+          initialValue={draft}
           onChangeText={handleChange}
           placeholder={placeholder}
           autoCapitalize="none"

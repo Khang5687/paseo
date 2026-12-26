@@ -26,8 +26,8 @@ function swapPageCursor(cursor: string): string {
 }
 
 /**
- * The grab bar on the composer's top border. Drag sets how tall the input may
- * grow; a double tap or double click goes back to the default.
+ * The grab bar on the composer's top border. Drag sets how tall the input is for this draft and
+ * how tall it may grow later; a double tap or double click goes back to the default.
  */
 export function ComposerResizeGrip(props: ComposerResizeGripProps) {
   const [hovered, setHovered] = useState(false);
