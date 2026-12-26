@@ -61,7 +61,7 @@ export function writeJson(file, value) {
 
 /** Every open PR by number, in one GitHub call. */
 export function openPrs({ repo, cwd }) {
-  const fields = "number,title,headRefName,headRefOid,baseRefName,isDraft,mergeable";
+  const fields = "number,title,headRefName,headRefOid,baseRefName,isDraft";
   const done = spawnSync(
     "gh",
     ["pr", "list", "--repo", repo, "--state", "open", "--limit", "200", "--json", fields],
@@ -71,20 +71,33 @@ export function openPrs({ repo, cwd }) {
   return new Map(JSON.parse(done.stdout).map((info) => [info.number, info]));
 }
 
-/** Why the build leaves this PR out, or null. `info` is openPrs' entry. */
-export function skipReason(info) {
+/**
+ * Why a build on top of commit `base` leaves this PR out, or null. `info` is openPrs' entry, `after`
+ * what `base` has that main does not. Git tries the merge without touching the checkout: GitHub
+ * keeps saying CONFLICTING about PRs that merge.
+ */
+export function skipReason(info, { root, base, after = null }) {
   if (!info) return "not open";
   if (info.isDraft) return "draft";
   if (info.baseRefName !== "main") return `targets ${info.baseRefName}, not main`;
-  if (info.mergeable === "CONFLICTING") return "GitHub reports CONFLICTING";
-  return null;
+  const ref = `origin/${info.headRefName}`;
+  const tryMerge = ["merge-tree", "--write-tree", "--name-only", base, ref];
+  const merge = spawnSync("git", tryMerge, { cwd: root, encoding: "utf8" });
+  if (merge.status === 0) return null;
+  // The merged tree and the files that clash, an empty line, then what git says about them. A merge
+  // git could not try exits with 1 too, but prints no tree.
+  const [result, ...messages] = merge.stdout.trim().split("\n\n");
+  const [tree, ...files] = result.split("\n");
+  if (!tree) throw new Error(`git could not try ${ref}: ${merge.stderr.trim()}`);
+  // No file clashes when main split a folder in two and the PR adds a file to the old one.
+  const where = files.length > 0 ? ` in ${files.join(", ")}` : `: ${messages.join(" ")}`;
+  return `conflicts with main${after ? ` after ${after}` : ""}${where}`;
 }
 
 /**
  * What a build of `prs` on top of main commit `base` is made from. Equal keys mean the same merges,
  * so the same files and commit messages. Anything new on main, on a PR's branch or in its title
- * makes another key. GitHub works out CONFLICTING late, so it stays out of the key: the merge
- * itself finds the same.
+ * makes another key.
  */
 export function stageKey({ base, prs, open }) {
   return JSON.stringify([
