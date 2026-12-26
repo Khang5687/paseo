@@ -113,7 +113,7 @@ function PdfPanel({ file }: BuiltinFilePanelProps) {
   if (url.status === "error") return <FilePanelError message={url.error.message} />;
   return (
     <View style={styles.container}>
-      <PdfPages url={url.url} />
+      <PdfPages url={url.url} fileName={file.name} />
     </View>
   );
 }
