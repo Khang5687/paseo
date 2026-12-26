@@ -3,6 +3,7 @@ import { useChatFindTitleAction } from "@/agent-stream/chat-find/reach";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { BackToBoardButton } from "@/control-board/back-to-board-button";
 import { HostRefusalHeaderButton } from "@/hosts/host-refusal-sheet";
+import { BackToNeedsYouButton } from "@/needs-you/back-to-needs-you";
 import type { WorkspaceCompactHeaderTabs } from "@/screens/workspace/adaptive-workspace-chrome";
 import {
   CompactWorkspaceHeader,
@@ -98,7 +99,10 @@ export const WorkspaceCompactHeader = memo(function WorkspaceCompactHeader({
     () => (
       <>
         {headerVariant === "compact" ? (
-          <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+          <>
+            <BackToBoardButton serverId={serverId} workspaceId={workspaceId} />
+            <BackToNeedsYouButton serverId={serverId} workspaceId={workspaceId} />
+          </>
         ) : null}
         <HostRefusalHeaderButton serverId={serverId} />
       </>

@@ -1,5 +1,6 @@
 import { markBoardPress } from "@/control-board/scene/scene-store";
 import { navigateToRootPage } from "@/navigation/workspace-route-navigation";
+import { returnToNeedsYou } from "@/needs-you/open";
 import { buildWorkspaceStructure } from "@/projects/workspace-structure";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { useSessionStore } from "@/stores/session-store";
@@ -27,7 +28,7 @@ const selectProjectNames = memoizeOnSessionMaps<Session, SessionState, ReadonlyM
 );
 
 export function isPlaceOpen(state: SessionState, place: VisitPlace): boolean {
-  if (place.kind === "board") return true;
+  if (place.kind === "board" || place.kind === "needs-you") return true;
   if (place.kind === "project") return selectProjectNames(state).has(place.viewKey);
   const workspace = selectWorkspace(state, place.serverId, place.workspaceId);
   return workspace !== null && !workspace.archivingAt;
@@ -36,7 +37,7 @@ export function isPlaceOpen(state: SessionState, place: VisitPlace): boolean {
 /** A place's name and its project, read once when the list opens. */
 export function describePlace(
   state: SessionState,
-  place: Exclude<VisitPlace, { kind: "board" }>,
+  place: Exclude<VisitPlace, { kind: "board" | "needs-you" }>,
 ): { title: string; project: string | null } {
   if (place.kind === "project") {
     return { title: selectProjectNames(state).get(place.viewKey) ?? place.viewKey, project: null };
@@ -59,5 +60,8 @@ export function openPlace(place: VisitPlace): void {
     case "board":
       markBoardPress();
       navigateToRootPage("board", buildBoardRoute());
+      return;
+    case "needs-you":
+      returnToNeedsYou();
   }
 }

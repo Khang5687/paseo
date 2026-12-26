@@ -20,7 +20,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { router, usePathname, type Href } from "expo-router";
+import { usePathname } from "expo-router";
 import {
   type LayoutChangeEvent,
   type ScrollView as NativeScrollView,
@@ -65,6 +65,7 @@ import {
   ProjectStatusDots,
   useProjectStatusLabel,
 } from "./project-status-dots";
+import { openNeedsYou } from "@/needs-you/open";
 import { useNeedsYouCount } from "@/needs-you/use-needs-you";
 import { badgeCountText } from "./badge-count";
 import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "./sidebar-badge";
@@ -623,9 +624,7 @@ function useOpenNeedsYou(beforeOpen?: () => void) {
   const selected = pathname === buildNeedsYouRoute();
   const open = useCallback(() => {
     beforeOpen?.();
-    // Typed routes come from Metro's generated router.d.ts; a copy older than this route would
-    // reject the literal, so cast like the other route builders' callers.
-    router.push(buildNeedsYouRoute() as Href);
+    openNeedsYou();
   }, [beforeOpen]);
   return { selected, open };
 }
@@ -638,7 +637,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
   const { t } = useTranslation();
   const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
   const count = useNeedsYouCount();
-  const { selected, open: openNeedsYou } = useOpenNeedsYou();
+  const { selected, open: openPage } = useOpenNeedsYou();
   const label = t("needsYou.title");
   return (
     <View
@@ -655,7 +654,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
           aria-selected={isWeb ? undefined : selected}
           aria-current={isWeb && selected ? "page" : undefined}
           highlightStyle={styles.railButtonPressed}
-          onPress={openNeedsYou}
+          onPress={openPage}
           style={[
             open ? styles.railRow : styles.railButton,
             hovered && !selected ? styles.railButtonHovered : null,

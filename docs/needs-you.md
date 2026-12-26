@@ -30,6 +30,7 @@ still open keeps its red dot, and waits here all the same.
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
   of its chat. A notification does the same; the sidebar opens a chat where he was reading it
   (`packages/app/src/navigation/open-latest.ts`).
+- Back from that chat returns here, where he left the page ([docs/back-forward.md](back-forward.md)).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
