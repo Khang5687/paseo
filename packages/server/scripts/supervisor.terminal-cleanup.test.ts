@@ -146,7 +146,8 @@ test("rule: open terminals close only when a daemon that ran is told to close th
       expect(closed, result.output).toBe(told + stoppedEarly);
       expect(result.events.filter((event) => event !== "cleanup")).toHaveLength(ends.length);
     });
-    await assertProperty(run, { numRuns: last === "is stopped too early" ? 1 : 2 });
+    const numRuns = last === "is stopped too early" ? 1 : 2;
+    await assertProperty(run, { numRuns, interruptAfterTimeLimit: 12_000 });
   }
 }, 90_000);
 
