@@ -234,6 +234,7 @@ import type { SpendTracker } from "./spend/tracker.js";
 import type { UsageStoreReader } from "./usage-store/reader.js";
 import type { UsageTapWriter } from "./usage-store/tap-writer.js";
 import { UsageStoreSession } from "./usage-store/session.js";
+import { ReadyAtPushSession } from "./ready-at-push/session.js";
 
 import {
   AgentManager,
@@ -1366,6 +1367,7 @@ export class Session {
   private readonly agentFacingView: SocketAgentView;
   private readonly hiddenChatWaits = new HiddenChatWaits();
   private readonly usageStoreSession: UsageStoreSession | null;
+  private readonly readyAtPushSession: ReadyAtPushSession;
   private readonly sidebarSync: SidebarSyncStore;
   private readonly eventSubscriptions = new Map<
     string,
@@ -1593,6 +1595,11 @@ export class Session {
       logger: this.sessionLogger,
     });
     this.usageStoreSession = this.createUsageStoreSession(usageStore, usageTaps);
+    this.readyAtPushSession = new ReadyAtPushSession({
+      emit: (msg, source) => this.emitForSource(msg, source),
+      paseoHome,
+      logger: this.sessionLogger,
+    });
     this.agentManager = agentManager;
     this.agentStorage = agentStorage;
     this.projectRegistry = projectRegistry;
@@ -5284,7 +5291,8 @@ export class Session {
       this.scriptJobsSession?.dispatch(msg, source) ??
       this.spendSession?.dispatch(msg, source) ??
       this.hiddenChatsSession.dispatch(msg, source) ??
-      this.usageStoreSession?.dispatch(msg, source)
+      this.usageStoreSession?.dispatch(msg, source) ??
+      this.readyAtPushSession.dispatch(msg, source)
     );
   }
 
