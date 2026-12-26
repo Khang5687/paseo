@@ -136,6 +136,8 @@ interface NotificationOpenRouterDeps {
   whenReadyToNavigate: () => Promise<void>;
   /** Connects to the host now if its link is gone. */
   callHost: (serverId: string) => void;
+  /** The place of a tap was opened. */
+  onOpened?: () => void;
 }
 
 /** Before the app can navigate: the chat it restores at a start can be the one of the notification. */
@@ -196,6 +198,7 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
       const opened = openPlace(target);
       if (opened) await opened;
     }
+    deps.onOpened?.();
     deps.source.acknowledge(tap);
   }
   return {
