@@ -342,43 +342,44 @@ const calmSwitch = {
   newBuildCrashes: false,
 };
 
+function leavesTheDaemonRunning(t, input) {
+  const { action, running, somethingToSwitch, newBuildCrashes } = input;
+  // The nightly switch leaves a daemon alone when there is nothing to switch.
+  const nightly = action === "nightly-check";
+  const host = setup(t, { waiting: somethingToSwitch || nightly ? "new" : "old" });
+  const runs = slowToStop(host, input);
+  if (!running) writeFileSync(path.join(host.home, "pid"), "0\n");
+  const goesBack = action === "now-rollback";
+  if (goesBack) pointAt(host, "current", "new");
+  if (goesBack) pointAt(host, "previous", "old");
+  if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
+
+  const result = host.run(action);
+
+  assert.equal(runs(), true, `the daemon is down after:\n${result.stdout}${result.stderr}`);
+  if (newBuildCrashes && action !== "now-npm") assert.equal(host.current(), "old");
+  const restartNeeded = input.stopFails || input.looks > PATIENCE;
+  const nothingElseFailed = !newBuildCrashes && !(restartNeeded && input.restartFails);
+  if (running && nothingElseFailed && (somethingToSwitch || action !== "now-restart")) {
+    assert.notEqual(host.daemonPid(), "100", "the old daemon still runs");
+    if (action !== "now-npm") assert.equal(host.current(), goesBack ? "old" : "new");
+  }
+  rmSync(host.home, { recursive: true, force: true });
+}
+
 test("rule: after a switch the daemon runs, however slowly it stopped and whatever failed", (t) => {
   assertProperty(
-    property(anySwitch, (input) => {
-      const { action, running, somethingToSwitch, newBuildCrashes } = input;
-      // The nightly switch leaves a daemon alone when there is nothing to switch.
-      const nightly = action === "nightly-check";
-      const host = setup(t, { waiting: somethingToSwitch || nightly ? "new" : "old" });
-      const runs = slowToStop(host, input);
-      if (!running) writeFileSync(path.join(host.home, "pid"), "0\n");
-      const goesBack = action === "now-rollback";
-      if (goesBack) pointAt(host, "current", "new");
-      if (goesBack) pointAt(host, "previous", "old");
-      if (newBuildCrashes) writeFileSync(path.join(host.home, "crashes"), "");
-
-      const result = host.run(action);
-
-      assert.equal(runs(), true, `the daemon is down after:\n${result.stdout}${result.stderr}`);
-      if (newBuildCrashes && action !== "now-npm") assert.equal(host.current(), "old");
-      const restartNeeded = input.stopFails || input.looks > PATIENCE;
-      const nothingElseFailed = !newBuildCrashes && !(restartNeeded && input.restartFails);
-      if (running && nothingElseFailed && (somethingToSwitch || action !== "now-restart")) {
-        assert.notEqual(host.daemonPid(), "100", "the old daemon still runs");
-        if (action !== "now-npm") assert.equal(host.current(), goesBack ? "old" : "new");
-      }
-      rmSync(host.home, { recursive: true, force: true });
-    }),
-    {
-      ...IN_SHELLS,
-      numRuns: 25,
-      examples: [
-        [{ ...calmSwitch, stopFails: true }],
-        [{ ...calmSwitch, looks: PATIENCE + 5, restartFails: true }],
-        [{ ...calmSwitch, action: "now-rollback", looks: PATIENCE + 5, restartFails: true }],
-        [{ ...calmSwitch, action: "now-npm", looks: PATIENCE + 5, restartFails: true }],
-      ],
-    },
+    property(anySwitch, (input) => leavesTheDaemonRunning(t, input)),
+    { ...IN_SHELLS, numRuns: 25 },
   );
+});
+
+test("a switch whose stop or restart fails still leaves a daemon running", (t) => {
+  const slow = { ...calmSwitch, looks: PATIENCE + 5, restartFails: true };
+  leavesTheDaemonRunning(t, { ...calmSwitch, stopFails: true });
+  leavesTheDaemonRunning(t, slow);
+  leavesTheDaemonRunning(t, { ...slow, action: "now-rollback" });
+  leavesTheDaemonRunning(t, { ...slow, action: "now-npm" });
 });
 
 test("a start sent while the stopped daemon still goes down is not lost", (t) => {

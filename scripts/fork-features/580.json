@@ -1,0 +1,9 @@
+{
+  "pr": 580,
+  "title": "test(scripts): the build scripts' rules find their bugs with random inputs alone",
+  "tests": [
+    "scripts/fork-remote-daemon.test.mjs",
+    "scripts/fork-sync.test.mjs",
+    "scripts/fork-update-checkout.test.mjs"
+  ]
+}
