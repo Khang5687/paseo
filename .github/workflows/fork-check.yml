@@ -168,8 +168,12 @@ jobs:
           fi
           # The grammars its C++ test compiles come with an install, not with the cached modules. That
           # variable only leaves out the iOS math library.
+          # It ends well when a download failed, so a missing registry is the sign to try once more.
           if [[ -n "$FULL" ]]; then
-            PASEO_FDROID_BUILD=1 node packages/react-native-enriched-markdown/postinstall.mjs
+            registry=packages/react-native-enriched-markdown/cpp/highlight/vendor/generated/generated_registry.cpp
+            for _ in 1 2; do
+              [[ -f "$registry" ]] || PASEO_FDROID_BUILD=1 node packages/react-native-enriched-markdown/postinstall.mjs
+            done
           fi
         env:
           JOB: ${{ matrix.job }}
