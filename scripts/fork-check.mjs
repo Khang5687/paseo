@@ -241,6 +241,13 @@ async function compileAndroid() {
     CI: "1",
     NODE_ENV: "production",
   };
+  // An install fetches the code grammars Gradle asks for, and the job's saved node_modules skips
+  // installs. With that variable it leaves out the iOS math library.
+  const markdown = "packages/react-native-enriched-markdown";
+  await run("android-grammars", "node", ["postinstall.mjs"], {
+    cwd: markdown,
+    env: { PASEO_FDROID_BUILD: "1" },
+  });
   const prebuild = ["expo", "prebuild", "--platform", "android", "--no-install", "--clean"];
   const app = "packages/app";
   let step = await run("android-prebuild", "npx", prebuild, { cwd: app, env });

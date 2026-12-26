@@ -117,7 +117,9 @@ export function androidCompileErrors(log) {
     .filter(([line]) => line.startsWith("e: ") || line.includes(": error: "))
     .map(([, place, message]) => `${place.replace(/:$/, "")} ${message}`);
   if (errors.length > 0) return errors;
-  return [...log.matchAll(/^\* What went wrong:\n(.+)$/gm)].map(([, reason]) => reason);
+  return [...log.matchAll(/^\* What went wrong:\n(.+)(?:\n> (.+))?/gm)].map(
+    ([, step, reason]) => reason ?? step,
+  );
 }
 
 /**

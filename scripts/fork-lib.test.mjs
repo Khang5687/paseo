@@ -630,5 +630,5 @@ test("a failed Android compile names the file, the line and the reason", () => {
 test("an Android compile that failed before the compilers ran says what Gradle said", () => {
   const log =
     "FAILURE: Build failed with an exception.\n\n* What went wrong:\nA problem occurred evaluating project ':x'.\n> no libs\n";
-  assert.deepEqual(androidCompileErrors(log), ["A problem occurred evaluating project ':x'."]);
+  assert.deepEqual(androidCompileErrors(log), ["no libs"]);
 });
