@@ -1183,13 +1183,17 @@ async function session(variant, count) {
     await sleep(25_000);
     await drawer();
     const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
-    await ask("press", opening(home.workspaceId));
+    // The list builds only the rows near the screen, and home may not be one of them.
+    await ask("go", { serverId, workspaceId: home.workspaceId });
     await sleep(3000);
+    console.log(variant, "rows built", rows.length);
     const targets = rows.filter((id) => byWorkspace.has(id) && id !== home.workspaceId).slice(0, 6);
     const road = (part, pause, ids) =>
-      attempt(variant, part, async () => {
-        for (const id of ids) await openWithNews(part, id, pause);
-      });
+      ids.reduce(
+        (before, id) =>
+          before.then(() => attempt(variant, part, () => openWithNews(part, id, pause))),
+        Promise.resolve(),
+      );
     record(variant, "carried", { ...carried });
     await road("news-new", 4000, targets);
     await road("news-back", 4000, targets.slice(0, 4));
