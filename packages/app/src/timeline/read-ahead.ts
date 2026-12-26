@@ -11,9 +11,9 @@ const LOOK_MS = 1_000;
 const NEXT_MS = 200;
 
 /**
- * The chats he is likely to tap next, best first: those that finished or ask something, then those
- * with news in the last day. A chat that another agent started has its own row only when opened from
- * its parent, so it does not count.
+ * The chats he is likely to tap next, latest news first: those that finished or ask something, and
+ * those with news in the last day. A chat that another agent started has its own row only when
+ * opened from its parent, so it does not count.
  */
 export function selectReadAheadAgentIds(agents: Iterable<Agent>, now: number): string[] {
   const time = (agent: Agent) => agent.lastActivityAt.getTime();
@@ -25,11 +25,7 @@ export function selectReadAheadAgentIds(agents: Iterable<Agent>, now: number): s
         agent.parentAgentId === null &&
         (agent.requiresAttention === true || now - time(agent) < DAY_MS),
     )
-    .sort(
-      (left, right) =>
-        Number(right.requiresAttention === true) - Number(left.requiresAttention === true) ||
-        time(right) - time(left),
-    )
+    .sort((left, right) => time(right) - time(left))
     .slice(0, READ_AHEAD_CHATS_PER_HOUR)
     .map((agent) => agent.id);
 }

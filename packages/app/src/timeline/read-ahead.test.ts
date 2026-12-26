@@ -46,7 +46,7 @@ function host(candidates: string[], options: { saved?: string[]; quiet?: () => b
 
 const readAhead = () => createTimelineReadAhead({ whenIdle: (callback) => callback() });
 
-it("puts chats that finished or ask something first and leaves out the ones he would not tap", () => {
+it("puts the latest news first and leaves out the chats he would not tap", () => {
   const agents = [
     agent("yesterday", 30),
     agent("this-morning", 2),
@@ -59,10 +59,10 @@ it("puts chats that finished or ask something first and leaves out the ones he w
   ];
 
   expect(selectReadAheadAgentIds(agents, NOW)).toEqual([
-    "asks",
-    "finished-long-ago",
     "just-now",
+    "asks",
     "this-morning",
+    "finished-long-ago",
   ]);
 });
 
