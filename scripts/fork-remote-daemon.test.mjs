@@ -25,6 +25,7 @@ import {
   assert as assertProperty,
   asyncProperty,
   boolean,
+  constant,
   constantFrom,
   integer,
   oneof,
@@ -377,6 +378,9 @@ const SWITCHES = [
   { action: "now-npm", somethingToSwitch: true },
 ];
 
+/** Half of the builds work, so a switch that must go through is drawn often enough. */
+const anyBuild = oneof(constant("works"), constantFrom(...Object.keys(ANSWERS)));
+
 const anyHost = record({
   running: boolean(),
   looks: oneof(
@@ -386,8 +390,8 @@ const anyHost = record({
   ),
   stopFails: boolean(),
   unitStopFails: boolean(),
-  newBuild: constantFrom(...Object.keys(ANSWERS)),
-  olderBuild: constantFrom(...Object.keys(ANSWERS)),
+  newBuild: anyBuild,
+  olderBuild: anyBuild,
   npmVersion: constantFrom("0.22.1", "0.22.4", "0.22.10"),
   backFails: boolean(),
 });
@@ -477,7 +481,7 @@ function leavesTheDaemonRunning(t, input) {
 test("rule: after a switch the daemon runs, however slowly it stopped and whatever failed", (t) => {
   for (const one of SWITCHES) {
     const run = property(anyHost, (input) => leavesTheDaemonRunning(t, { ...input, ...one }));
-    assertProperty(run, { interruptAfterTimeLimit: 15_000, numRuns: 8 });
+    assertProperty(run, { interruptAfterTimeLimit: 15_000, numRuns: 10 });
   }
 });
 
