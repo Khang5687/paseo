@@ -451,6 +451,27 @@ exit 1
     },
   );
 
+  it.skipIf(process.platform === "win32" || name !== "squash into base")(
+    "does not send him to commit again when only the hook after the commit is killed",
+    async () => {
+      const cwd = action.checkout();
+      commit(cwd, "remote.txt", "in git\n");
+      git(cwd, "config", "merge.autostash", "true");
+      writeFileSync(join(cwd, "remote.txt"), "edited\n");
+      const hook = join(repo, ".git", "hooks", "post-commit");
+      writeFileSync(hook, "#!/bin/sh\nkill -9 $PPID; sleep 0.2\n", { mode: 0o755 });
+      const before = git(cwd, "rev-parse", "HEAD");
+      const text = await fail();
+      expect(git(cwd, "rev-parse", "HEAD^")).toBe(before);
+      expect(text).toMatch(/^Error: A hook did not finish: \S/);
+      expect(text).toContain(`Run "git merge --quit" in ${cwd}`);
+      expect(text).not.toContain("Commit there");
+      git(cwd, "merge", "--quit");
+      git(cwd, "stash", "pop");
+      expect(readFileSync(join(cwd, "remote.txt"), "utf8")).toBe("edited\n");
+    },
+  );
+
   it("says so when signing fails", async () => {
     git(repo, "config", "commit.gpgsign", "true");
     git(repo, "config", "gpg.program", join(root, "no-such-program"));

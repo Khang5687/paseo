@@ -5254,6 +5254,12 @@ async function explainRefusedCommit(cwd: string, error: unknown): Promise<Error 
   if (isOpen) state = `The merge is still open in ${cwd}`;
   else if (nothingStaged) {
     if (!hasAutostash) return null;
+    // Its commit can be made or not: a hook after a commit or a fast-forward also ends here.
+    if (error.isKilled) {
+      return new Error(
+        `A hook did not finish: ${error.message}\nYour own changes are put aside. Run "git merge --quit" in ${cwd}: it puts them in the stash list.`,
+      );
+    }
     state = `The changes are in ${cwd}, not staged`;
   }
   const what = error.isKilled ? "Git did not finish the commit" : "Git refused the commit";
