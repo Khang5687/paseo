@@ -1,0 +1,57 @@
+# Throwaway lab branch: pictures of the Android app in an emulator. Never merged.
+name: Skin fades native
+on: { push: { branches: ["scratch/skin-fades-native*"] } }
+permissions:
+  contents: read
+env:
+  VARIANTS: "after=27f6f625b6b5d57d80096d9940249b53702dfb9d before=72d20da25bf38cdabd2a10650adc50ef9ac82164"
+  ONNXRUNTIME_NODE_INSTALL: skip
+jobs:
+  phone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: cp -r lab /tmp/lab
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - uses: actions/cache/restore@v4
+        with:
+          path: /tmp/metro-cache
+          key: fork-check-metro-${{ github.run_id }}
+          restore-keys: fork-check-metro-
+      - id: apk
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/apk
+          key: skin-fades-apk-1
+      - if: steps.apk.outputs.cache-hit != 'true'
+        run: bash /tmp/lab/apk.sh
+      - if: steps.apk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/apk
+          key: skin-fades-apk-1
+      - run: bash /tmp/lab/bundle.sh
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: bash /tmp/lab/run.sh
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phone
+          path: /tmp/out
+          retention-days: 14
