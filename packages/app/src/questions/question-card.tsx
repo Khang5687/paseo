@@ -25,7 +25,13 @@ import {
   togglePick,
   type AnswerDraft,
 } from "./answer-message";
-import { answerKey, changeAnswerFiles, saveQuestionAnswer, stopTypingAnswer } from "./answer-store";
+import {
+  answerKey,
+  changeAnswerFiles,
+  saveQuestionAnswer,
+  stopTypingAnswer,
+  useQuestionAnswerStore,
+} from "./answer-store";
 
 const ThemedCheck = withUnistyles(Check);
 const successIconMapping = (theme: Theme) => ({ color: theme.colors.statusSuccess });
@@ -93,10 +99,16 @@ export function QuestionCard({
   const client = useHostRuntimeClient(serverId);
   const answered = isQuestionAnswered(answer);
   // A card opens folded when it is answered. One that is open stays open when the answer comes
-  // from another device (its pick lights up); Enter or "Go with pick" here folds it.
+  // from another device (its pick lights up); Enter, "Go with pick" or All picks here folds it.
   const [editing, setEditing] = useState(!answered);
   const files = answer?.files ?? EMPTY_FILES;
   const cardKey = answerKey(serverId, agentId, question.id);
+  const fold = useQuestionAnswerStore((state) => state.folds[cardKey]);
+  const [seenFold, setSeenFold] = useState(fold);
+  if (fold !== seenFold) {
+    setSeenFold(fold);
+    setEditing(false);
+  }
   const save = useCallback(
     (next: AnswerDraft, typing = false) =>
       saveQuestionAnswer({

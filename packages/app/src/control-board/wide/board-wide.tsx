@@ -7,6 +7,7 @@ import { useToast } from "@/contexts/toast-context";
 import { KeyboardRoom, useKeyboardIsOver } from "@/keyboard/shift";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
 import { useChatListState } from "@/needs-you/use-needs-you";
+import { listPicksToTake } from "@/questions/take-picks";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { afterTyping, AnswerTypingArea } from "../answer-typing";
 import { useIdleWords } from "../away-line";
@@ -17,7 +18,7 @@ import { useChatDetails } from "../chat-side-view";
 import type { BoardGauge } from "../gauges";
 import type { HeldChat } from "../held-view";
 import { HoldKey, Key } from "../keycap";
-import { listPicksToTake, nextChatKey } from "../model";
+import { nextChatKey } from "../model";
 import {
   focusBoardChat,
   releaseBoardChat,

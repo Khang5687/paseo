@@ -37,6 +37,7 @@ import { firstAndMore } from "@/needs-you/command-steps";
 import { useAnswerFor } from "@/needs-you/send-every-chat";
 import { useNeedsYouChats, useOwnerTodos } from "@/needs-you/use-needs-you";
 import { isQuestionAnswered } from "@/questions/answer-message";
+import { listPicksToTake } from "@/questions/take-picks";
 import { KeyboardRoom } from "@/keyboard/shift";
 import { hostSupportsFeature } from "@/runtime/host-features";
 import { useHosts } from "@/runtime/host-runtime";
@@ -72,7 +73,6 @@ import {
   findSendFailure,
   isChatFullyAnswered,
   listBoardQuestions,
-  listPicksToTake,
   listWorkingChats,
   nextChatKey,
   type BoardQueue,

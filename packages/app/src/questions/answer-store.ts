@@ -34,6 +34,8 @@ interface QuestionAnswerState {
   typing: Record<string, true>;
   /** The card whose field has the cursor, by `answerKey`. */
   focusedCard: string | null;
+  /** Cards All picks answered here, by `answerKey`: a new object folds the card. */
+  folds: Record<string, object>;
 }
 
 const PersistedSchema = z.strictObject({
@@ -41,7 +43,7 @@ const PersistedSchema = z.strictObject({
 });
 
 export const useQuestionAnswerStore = create<QuestionAnswerState>()(
-  persist((): QuestionAnswerState => ({ answers: {}, typing: {}, focusedCard: null }), {
+  persist((): QuestionAnswerState => ({ answers: {}, typing: {}, focusedCard: null, folds: {} }), {
     name: "paseo-question-answers",
     version: ANSWER_STORE_VERSION,
     storage: createValidatedPersistStorage(AsyncStorage, PersistedSchema),
@@ -144,6 +146,16 @@ function withoutKeys<Value>(record: Record<string, Value>, keys: readonly string
 /** The card went away with words nobody finished: from now on they are a draft here too. */
 export function stopTypingAnswer(key: string): void {
   useQuestionAnswerStore.setState((state) => ({ typing: withoutKeys(state.typing, [key]) }));
+}
+
+/** All picks answered these cards from outside: each folds, as after its own pick key. */
+export function foldAnsweredCards(
+  cards: readonly { serverId: string; agentId: string; question: Pick<AgentOpenQuestion, "id"> }[],
+): void {
+  const folds = Object.fromEntries(
+    cards.map((card) => [answerKey(card.serverId, card.agentId, card.question.id), {}]),
+  );
+  useQuestionAnswerStore.setState((state) => ({ folds: { ...state.folds, ...folds } }));
 }
 
 /** The cursor entered (`focused`) or left a card's field. */
