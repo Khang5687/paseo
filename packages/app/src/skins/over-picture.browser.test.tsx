@@ -9,9 +9,12 @@ import { page } from "vitest/browser";
 import { SidebarBadge } from "@/components/sidebar/sidebar-badge";
 import { StatusIcon } from "@/components/status-icon";
 import { ComposerTrackBar } from "@/composer/tracks";
+import { ToastProvider } from "@/contexts/toast-context";
 import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
 import { FloatingHeaderLayout } from "@/components/floating-header";
+import { NeedsYouFooter } from "@/needs-you/chat-cards";
+import { PanelLoading } from "@/panels/panel-loading";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { TabStrip } from "@/screens/workspace/tabs/tab-strip";
 import {
@@ -60,7 +63,9 @@ function show(node: ReactNode) {
         <QueryClientProvider client={queryClient}>
           <CoreActionsProvider>
             <MobilePanelsProvider>
-              <PortalProvider>{node}</PortalProvider>
+              <PortalProvider>
+                <ToastProvider>{node}</ToastProvider>
+              </PortalProvider>
             </MobilePanelsProvider>
           </CoreActionsProvider>
         </QueryClientProvider>
@@ -243,4 +248,30 @@ it.each(MARKS)("draws $name with no patch around it", async ({ middle: [x, y], s
   if (size === null) return;
   const across = Array.from({ length: 24 }, (_, i) => distance(pixelAt(x - 12 + i, y)));
   expect(across.filter((far) => far > 40).length).toBeLessThanOrEqual(size);
+});
+
+const PAGE_ROOM = { width: 390, height: 200 };
+const NO_CHATS: [] = [];
+const noAnswer = () => undefined;
+const CLEAR_PAGES = [
+  { name: "a panel that is loading", page: <PanelLoading testID="clear" /> },
+  {
+    name: "the send bar under the questions",
+    page: <NeedsYouFooter chats={NO_CHATS} answerFor={noAnswer} total={2} answered={1} />,
+  },
+];
+
+it.each(CLEAR_PAGES)("shows the picture through $name", async ({ page: content }) => {
+  show(
+    <View testID="clear-room" style={PAGE_ROOM}>
+      {content}
+    </View>,
+  );
+  const drawn = page.getByTestId("clear-room").element().firstElementChild!;
+  const { left, right, top, bottom } = drawn.getBoundingClientRect();
+  const pixelAt = await drawnPixels();
+  const corners = [left + 2, right - 3].flatMap((x) =>
+    [top + 3, bottom - 3].map((y) => distance(pixelAt(x, y))),
+  );
+  expect(Math.max(...corners)).toBeLessThan(3);
 });

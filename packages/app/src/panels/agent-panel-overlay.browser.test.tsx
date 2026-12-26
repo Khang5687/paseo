@@ -219,10 +219,14 @@ describe("AgentPanel first visit to a chat with no local history", () => {
     await expect.element(page.getByTestId("message-input-root")).toBeVisible();
     await expect.element(page.getByTestId("agent-history-overlay")).toBeVisible();
     expect(findChatList()).toBeNull();
+    // The cover is see-through over a background picture, so what is under it hides itself.
+    const chat = page.getByTestId(`agent-chat-${AGENT_ID}`);
+    expect(getComputedStyle(chat.element()).opacity).toBe("0");
 
     await deliverEmptyHistory();
 
     await expect.poll(findChatList).not.toBeNull();
+    await expect.poll(() => getComputedStyle(chat.element()).opacity).toBe("1");
   });
 });
 

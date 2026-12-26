@@ -194,7 +194,7 @@ const styles = StyleSheet.create((theme) => ({
   overlay: {
     ...StyleSheet.absoluteFill,
     zIndex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   gateScreen: {
     flex: 1,

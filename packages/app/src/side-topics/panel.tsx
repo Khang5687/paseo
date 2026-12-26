@@ -430,7 +430,7 @@ export const btwPanelRegistration = definePanel("btw", {
 });
 
 const styles = StyleSheet.create((theme) => ({
-  container: { flex: 1, minHeight: 0, backgroundColor: theme.colors.surface0 },
+  container: { flex: 1, minHeight: 0, backgroundColor: theme.colors.canvas },
   header: {
     flexDirection: "row",
     alignItems: "center",

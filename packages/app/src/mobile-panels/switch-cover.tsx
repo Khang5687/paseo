@@ -465,6 +465,13 @@ function SwitchDeck({
     null,
     undefined,
   );
+  // Hidden itself, not only covered: with a background picture on, the mask is see-through.
+  const deckStyle = useAnimatedStyle(
+    () => ({
+      opacity: covering.value ? 0 : 1,
+    }),
+    [covering],
+  );
   const maskStyle = useAnimatedStyle(
     () => ({
       opacity: covering.value ? 1 : 0,
@@ -505,7 +512,11 @@ function SwitchDeck({
   // Android's ProgressBarContainerView never recreates its inner ProgressBar mid-wait.
   return (
     <View style={rnStyles.deck} collapsable={false}>
-      <Animated.View style={rnStyles.deck} animatedProps={deckProps} collapsable={false}>
+      <Animated.View
+        style={[rnStyles.deck, deckStyle]}
+        animatedProps={deckProps}
+        collapsable={false}
+      >
         {children}
       </Animated.View>
       <Animated.View
@@ -539,6 +550,6 @@ const rnStyles = RNStyleSheet.create({
 const styles = StyleSheet.create((theme) => ({
   maskSurface: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
 }));

@@ -411,6 +411,8 @@ describe("t=0 compact mobile workspace switch cover", () => {
 
     await expect.poll(() => getComputedStyle(h.maskHost()).opacity).toBe("1");
     await expect.poll(() => getComputedStyle(h.indicatorHost()).opacity).toBe("1");
+    // The mask is see-through over a background picture, so the workspace under it hides itself.
+    expect(opacityOf(h.maskHost().previousElementSibling as HTMLElement)).toBe("0");
   });
 
   it.each([
