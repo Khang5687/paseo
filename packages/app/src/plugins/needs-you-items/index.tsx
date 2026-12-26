@@ -10,6 +10,7 @@ import { withUnistyles } from "react-native-unistyles";
 import { create } from "zustand";
 import { useInstalledPlugins } from "../registry";
 import { pluginScreensHostKey, rememberPluginContributionHost } from "../contribution-host";
+import { pluginHookKey } from "../hook-key";
 import { usePluginHostNavigation } from "../host-navigation";
 import { pluginThemeMapping, renderNothing, usePluginItemHost } from "../item-host";
 import { PluginEnvironmentProvider } from "../popover";
@@ -87,7 +88,12 @@ function CounterHost({ target, theme }: { target: NeedsYouItemTarget; theme: Plu
       renderError={renderNothing}
     >
       <PluginEnvironmentProvider environment={environment}>
-        <Counter targetKey={target.key} useCount={target.item.useCount} hostProps={props} />
+        <Counter
+          key={pluginHookKey(target.item.useCount)}
+          targetKey={target.key}
+          useCount={target.item.useCount}
+          hostProps={props}
+        />
       </PluginEnvironmentProvider>
     </SurfaceErrorBoundary>
   );
