@@ -347,19 +347,23 @@ async function straight(variant, link) {
     }
   };
   /** Taps Download on the file's page, waits for the note, and compares what is on disk. */
-  const download = async (name, wait = 2500) => {
+  const download = async (name) => {
     await openFromChat(name);
-    await tapText(/^Download$/);
-    await sleep(wait);
+    const button = (await ask("texts")).find((text) => text.words === "Download");
+    const [x, y, w, h] = button.box;
+    shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+    const start = Date.now();
+    while (Date.now() - start < 60_000 && (await ask("boxes", { pattern: "^download-note$" })).length === 0)
+      await sleep(150);
+    const ms = Date.now() - start;
     picture(at(`${name}-note`));
     const all = await ask("texts");
-    const note = all.map((text) => text.words).filter((words) => /Saved to|not saved|failed/i.test(words));
-    console.log(at(name), "in front:", inFront().trim(), "note", JSON.stringify(note));
-    console.log("strip", JSON.stringify(await ask("boxes", { pattern: "^(download-(note|bar)|sheet-tab-header)$" })));
+    const note = all.map((text) => text.words).filter((words) => /Saved to|Downloads\/Paseo|not saved|failed/i.test(words));
+    console.log(at(name), "note after", ms, "ms", JSON.stringify(note), inFront().includes(APP) ? "" : "NOT IN FRONT");
     for (const line of landed().split("\n").filter(Boolean)) {
       const path = line.replace(/^\d+ /, "");
       const same = shell(`sha256sum '${path}'`).slice(0, 64) === sha(`${dir}/${name}`);
-      console.log("  ", line, same ? "same bytes as " + name : "OTHER BYTES than " + name);
+      console.log("  ", line, same ? "same bytes as " + name : "other bytes than " + name);
     }
   };
   await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
@@ -367,10 +371,14 @@ async function straight(variant, link) {
   for (const name of ["one-kb.docx", "report.docx", "big.zip"]) {
     await step(name, async () => {
       shell("rm -rf /sdcard/Download/Paseo");
-      await download(name, name === "big.zip" ? 12_000 : 2500);
+      await download(name);
     });
   }
-  await step("same name twice", () => download("report.docx"));
+  await step("same name twice", async () => {
+    await download(LETTER);
+    await clean();
+    await download(LETTER);
+  });
   await step("open from the note", async () => {
     await download(LETTER);
     await tapText(/^Open with$/, { left: 2 });
@@ -411,6 +419,7 @@ async function straight(variant, link) {
   await step("own folder gone", async () => {
     shell("rm -rf /sdcard/Documents/Work /sdcard/Download/Paseo");
     await download("one-kb.docx");
+    await clean();
     await ask("route", { path: "/settings/chat" });
     await showFolder();
     picture(at("settings-after-gone"));
