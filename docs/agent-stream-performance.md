@@ -64,6 +64,8 @@ Two kinds of source fall back to a growing render, because later source can chan
 
 Completion renders one view per Mermaid-delimited segment, so native selection crosses prose paragraphs again; while streaming it crosses only within a part. JS reveal remains the pacing source; native opacity animation stays disabled.
 
+On Android a growing table keeps the text and views of the rows that did not change, as long as its columns keep their width (`TableContainerView`). Cell sizes are kept per text style for up to 1,024 cells and shared by the measuring on the JS thread and the view, so a larger table is measured whole each time.
+
 ## Measuring
 
 - **Reproducing bursty arrival:** the `bursty-stream` model in `mock-load-test-agent.ts` emits uneven runs of tokens separated by idle gaps. Burst sizes come from a seeded generator, so a run repeats exactly. Judge smoothness by eye against this model; no automated spec asserts it.
