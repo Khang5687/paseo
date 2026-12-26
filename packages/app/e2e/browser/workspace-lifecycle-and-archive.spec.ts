@@ -1101,14 +1101,16 @@ test.describe("Workspace multiplicity creation flow", () => {
         const worktree = await createWorkspaceViaUi(page, {
           project,
           isolation: "worktree",
-          previousWorkspaceId: second.workspaceId,
+          // The page it leaves: on the way out the router steps back in the browser history, so the
+          // address names this workspace again for a moment.
+          previousWorkspaceId: seeded.workspaceId,
           client,
         });
 
         await expect(page.getByTestId(workspaceRowTestId(worktree.workspaceId))).toBeVisible({
           timeout: 30_000,
         });
-        expect(worktree.workspaceId).not.toBe(seeded.workspaceId);
+        expect(worktree.workspaceId).not.toBe(second.workspaceId);
         expect(worktree.workspaceDirectory).not.toBe(seeded.workspaceDirectory);
 
         const descriptor = await fetchWorkspaceDescriptor(client, worktree.workspaceId);

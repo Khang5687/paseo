@@ -52,6 +52,7 @@ import {
   playwrightFileSeconds,
   playwrightRetried,
   validateFeatures,
+  vitestFailure,
   vitestFileResults,
   vitestFileSeconds,
 } from "./fork-lib.mjs";
@@ -271,14 +272,17 @@ async function runTests(prefix, testFiles) {
       for (const [file, spent] of vitestFileSeconds(report, root, seconds)) {
         if (!fileSeconds.has(file)) fileSeconds.set(file, spent);
       }
-      return vitestFileResults(report, root, files);
+      return { results: vitestFileResults(report, root, files), report };
     };
-    const first = await vitest(name, testRun.files);
+    const { results: first, report: firstReport } = await vitest(name, testRun.files);
     const failedFirst = testRun.files.filter((file) => !first.get(file));
-    const retry = failedFirst.length > 0 ? await vitest(`${name}-retry`, failedFirst) : new Map();
+    const retry =
+      failedFirst.length > 0 ? (await vitest(`${name}-retry`, failedFirst)).results : new Map();
     for (const file of testRun.files) {
       const ok = first.get(file) || retry.get(file) === true;
-      if (!first.get(file) && ok) flaky.push(file);
+      if (!first.get(file) && ok) {
+        flaky.push(`${file} ${vitestFailure(firstReport, root, file)}`);
+      }
       results.set(file, ok);
     }
   }
