@@ -135,6 +135,8 @@ interface MountTimelineOptions {
   pluginFooters?: StreamRenderInput["pluginFooters"];
   bottomOverlayInset?: number;
   liveAuxiliary?: ReactNode;
+  /** The list says it can be seen, with the handle the chat has at that moment. */
+  onShown?: (viewport: StreamViewportHandle | null) => void;
 }
 
 function mountTimeline(
@@ -151,6 +153,7 @@ function mountTimeline(
     pluginFooters,
     bottomOverlayInset,
     liveAuxiliary = null,
+    onShown,
   }: MountTimelineOptions = {},
 ) {
   host.style.height = `${viewportHeight}px`;
@@ -179,6 +182,9 @@ function mountTimeline(
     isAuthoritativeHistoryReady: true,
     onNearBottomChange: () => {},
     onReadingPositionChange,
+    onInitialHistoryVisibilityChange: (visible) => {
+      if (visible) onShown?.(viewportRef.current);
+    },
     onNearHistoryStart: async () => true,
     isLoadingOlderHistory: false,
     hasOlderHistory: false,
@@ -218,6 +224,10 @@ function mountTimeline(
   };
 
   return {
+    jumpTo: (messageId: string) =>
+      act(() => {
+        viewportRef.current!.scrollToMessage(messageId);
+      }),
     render: (
       segments: Partial<StreamRenderInput["segments"]>,
       overrides?: Partial<Omit<StreamRenderInput, "segments">>,
@@ -1007,6 +1017,62 @@ describe("web virtualizer reconcile stability", () => {
     act(() => setFooterHeight?.(null));
     await timeline.settle(8);
     expect(timeline.distanceFromEnd()).toBeLessThanOrEqual(1);
+  });
+
+  it("can go to a message at the moment it says it is shown", async () => {
+    const rows = Array.from({ length: 20 }, (_, index) => row(index));
+    const timeline = mountTimeline(rows, {
+      onShown: (viewport) => viewport?.scrollToMessage("message-5"),
+    });
+    await timeline.settle(8);
+
+    expect(timeline.rowTop("message-5")).toBeCloseTo(8, 0);
+  });
+
+  it("keeps a message it went to at the top while rows above and below get their height", async () => {
+    const rows = (height: number) => Array.from({ length: 12 }, (_, index) => row(index, height));
+    const reported: (string | null)[] = [];
+    // The last row is shorter than the screen, so it cannot reach the top yet.
+    const timeline = mountTimeline(rows(40), {
+      onReadingPositionChange: (rowId) => {
+        reported.push(rowId);
+      },
+    });
+    await timeline.settle(8);
+
+    timeline.jumpTo("message-11");
+    await timeline.settle(8);
+    expect(timeline.rowTop("message-11")).toBeGreaterThan(20);
+    expect(reported.at(-1)).toBe("message-11");
+
+    timeline.render({ historyMounted: rows(150) });
+    await timeline.settle(8);
+    expect(timeline.rowTop("message-11")).toBeCloseTo(8, 0);
+    expect(reported.at(-1)).toBe("message-11");
+  });
+
+  it("lets the reader scroll away from a message it went to", async () => {
+    const rows = (height: number) => Array.from({ length: 12 }, (_, index) => row(index, height));
+    const reported: (string | null)[] = [];
+    const timeline = mountTimeline(rows(40), {
+      onReadingPositionChange: (rowId) => {
+        reported.push(rowId);
+      },
+    });
+    await timeline.settle(8);
+    timeline.jumpTo("message-6");
+    await timeline.settle(8);
+
+    timeline.scrollUp(80);
+    await timeline.settle(8);
+    const read = reported.at(-1)!;
+    expect(read).not.toBe("message-6");
+    const top = timeline.rowTop(read);
+
+    timeline.render({ historyMounted: rows(60) });
+    await timeline.settle(8);
+    expect(timeline.rowTop(read)).toBeCloseTo(top, 0);
+    expect(timeline.rowTop("message-6")).toBeGreaterThan(20);
   });
 
   it("projects cleanly to bottom when historyMounted shrinks in a >100 row virtualized timeline", async () => {

@@ -27,6 +27,7 @@ import { WEB_SCROLLBAR_SIZE_PX } from "@/styles/web-scrollbar";
 import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overlay-scrollbar";
 import { estimateStreamItemHeight } from "./web-virtualization";
 import { drawLateRowsOnScreen, findLateRows, useLateDraw } from "./late-rows";
+import { PROMPT_JUMP_TOP_INSET_PX } from "./prompt-jump-settle";
 import { createReadingAnchor } from "./reading-anchor";
 import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./strategy";
 import { useRevisedHistoryRows } from "./history-row-revision";
@@ -56,6 +57,7 @@ const USER_SCROLL_DELTA_EPSILON = 1;
 const BOTTOM_OVERSCROLL_TOLERANCE_PX = 2;
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 64;
 const AUTO_SCROLL_RESUME_THRESHOLD_PX = 1;
+const LANDING_SETTLES_MS = 5000;
 const HISTORY_START_SETTLE_FRAMES = 2;
 const HISTORY_START_SETTLE_MAX_PASSES = 24;
 const HISTORY_START_SLOT_HEIGHT_PX = 32;
@@ -523,7 +525,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   const [followOutput, setFollowOutputr] = useState(true);
   const [rangeProjectionEpoch, setRangeProjectionEpoch] = useState(0);
   const followOutputRef = useRef(followOutput);
+  // The row a jump put the chat at, until the reader scrolls or something else moves the chat.
+  const landingRef = useRef<{ rowId: string; at: number } | null>(null);
   const setFollowOutput = useStableEvent((value: boolean) => {
+    landingRef.current = null;
     followOutputRef.current = value;
     setFollowOutputr(value);
     onFollowingEndChange?.(value);
@@ -780,11 +785,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     () => historyStartPagination.state.status === "settling",
   );
   const finishInitialFill = useStableEvent(() => historyStartPagination.reveal());
-  useInitialHistoryVisibilityReport(
-    historyStartPaginationState.visible,
-    onInitialHistoryVisibilityChange,
-    props.agentId,
-  );
   const rearmHistoryStartFromUserIntent = useStableEvent(() => historyStartPagination.rearm());
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;
@@ -990,7 +990,10 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     if (!hasLayoutBox(scrollContainer)) {
       return;
     }
-    onReadingPositionChange(readingAnchor.getReadingRowId(scrollContainer.scrollTop));
+    // Near the end of the chat, another row can be at the top of the screen than the one he went to.
+    onReadingPositionChange(
+      landingRef.current?.rowId ?? readingAnchor.getReadingRowId(scrollContainer.scrollTop),
+    );
   });
 
   const updateScrollMetrics = useCallback(() => {
@@ -1006,6 +1009,19 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     reportReadingPosition();
   }, [onNearBottomChange, reportReadingPosition]);
 
+  // Diagrams, math and pictures get their height after the jump, so its row is held from here on.
+  const holdLanding = useStableEvent((messageId: string | null) => {
+    const row =
+      messageId === null
+        ? null
+        : scrollContainerRef.current?.querySelector<HTMLElement>(
+            `[data-message-id="${CSS.escape(messageId)}"]`,
+          );
+    const rowId = row?.dataset.historyRowId;
+    landingRef.current = rowId === undefined ? null : { rowId, at: Date.now() };
+    reconcileReadingPosition();
+    updateScrollMetrics();
+  });
   const { isJumpSettling, stopJumpSettling, scrollToMessage } = useScrollToMessage({
     active: isActive,
     scrollContainerRef,
@@ -1014,6 +1030,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     cancelPendingStickToBottom,
     setFollowOutput,
     onNearBottomChange,
+    onLanded: holdLanding,
   });
   isJumpSettlingRef.current = isJumpSettling;
 
@@ -1125,6 +1142,15 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     return true;
   });
 
+  // Rows below can be too short yet for the row to reach the top, so it is aimed at again. Not for
+  // long: a reply that is being written would keep pulling the chat along.
+  const readLandedTop = (rows: readonly { id: string; top: number }[]): number | null => {
+    const landing = landingRef.current;
+    if (!landing || Date.now() - landing.at >= LANDING_SETTLES_MS) return null;
+    const row = rows.find(({ id }) => id === landing.rowId);
+    return row ? row.top - PROMPT_JUMP_TOP_INSET_PX : null;
+  };
+
   const reconcileReadingPosition = useStableEvent(() => {
     const container = scrollContainerRef.current;
     if (!isActiveRef.current || !container) return;
@@ -1140,7 +1166,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     // before it is measurable. The final offset no longer looks clamped.
     const resumeReading = shouldAnchor && pendingReadingResumeRef.current;
     pendingReadingResumeRef.current = false;
-    const correctedTop = readingAnchor.reconcile(
+    const anchoredTop = readingAnchor.reconcile(
       resumeReading ? lastClampedBaselineScrollTopRef.current : anchorScrollTop,
       rows,
       false,
@@ -1151,10 +1177,13 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
       readingAnchor.reset();
       return;
     }
+    const landedTop = readLandedTop(rows);
+    const correctedTop = landedTop ?? anchoredTop;
     if (Math.abs(correctedTop - container.scrollTop) > 0.5) {
       container.scrollTop = correctedTop;
       lastKnownScrollTopRef.current = container.scrollTop;
     }
+    if (landedTop !== null) readingAnchor.scroll(container.scrollTop);
     lastClampedBaselineScrollTopRef.current = container.scrollTop;
     const virtualizerOffset = rowVirtualizer.scrollOffset ?? 0;
     if (virtualOffsetListener.current && Math.abs(container.scrollTop - virtualizerOffset) > 0.5) {
@@ -1254,6 +1283,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     lastKnownScrollTopRef.current = currentScrollTop;
     lastClampedBaselineScrollTopRef.current = currentScrollTop;
     if (!followOutputRef.current && !isJumpSettling() && (scrolledUp || scrolledDown)) {
+      landingRef.current = null;
       readingAnchor.scroll(currentScrollTop);
     }
     updateScrollMetrics();
@@ -1633,7 +1663,7 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     rearmHistoryStartFromUserIntent,
   ]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const handle: StreamViewportHandle = {
       focus: () => scrollContainerRef.current?.focus({ preventScroll: true }),
       scrollToBottom: () => {
@@ -1680,6 +1710,12 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     stopJumpSettling,
     viewportRef,
   ]);
+  // After the handle is there and the list stands at its end: the listener may move the chat.
+  useInitialHistoryVisibilityReport(
+    historyStartPaginationState.visible,
+    onInitialHistoryVisibilityChange,
+    props.agentId,
+  );
 
   const contentContainerStyle = useMemo((): CSSProperties => {
     const gutter = isMobileBreakpoint ? 8 : CHAT_COLUMN_BASE_GUTTER;
