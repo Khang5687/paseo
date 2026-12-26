@@ -63,8 +63,14 @@ test("a changed file opens beside the chat on an iPad on its side", async ({
 
   await page.setViewportSize(UPRIGHT);
   await expect(reader).toHaveCount(0);
+  const diffTab = visible(page, "working-diff-panel");
+  await expect(diffTab).toBeVisible();
+  const read = visible(page, "changes-tree-panel").locator('[aria-selected="true"]');
+  await expect(read).toContainText("beta.ts");
   await page.setViewportSize(ON_ITS_SIDE);
   await expect(visible(page, "changed-file-reader-name")).toHaveText("beta.ts");
+  await expect(diffTab).toHaveCount(0);
+  await expect(visibleComposerLocator(page)).toBeVisible();
 
   await visible(page, "changed-file-reader-close").tap();
   await expect(reader).toHaveCount(0);
