@@ -34,6 +34,7 @@ class App {
   private folded = new Set<number>();
   private place!: ReadingPlace;
   private isBack = false;
+  private changes = 0;
 
   constructor(private messages: number) {}
 
@@ -50,20 +51,25 @@ class App {
       },
       load: async (place) => {
         this.loaded = all.slice(Math.max(0, place.seq - 1));
+        this.changes += 1;
       },
       reveal: (id) => {
         this.folded.delete(Number(id.slice(1)));
+        this.changes += 1;
       },
       isShown: (id) => !this.folded.has(Number(id.slice(1))),
       scrollTo: (id) => {
         this.top = Number(id.slice(1));
       },
     });
-    // The view asks again whenever its rows change: after a load, after a turn opened.
-    for (let change = 0; change < 5; change++) {
+    // The view asks again only when its rows change: with the rows of a page, which it draws before
+    // the load itself has settled, and after a turn opened.
+    this.changes = 1;
+    while (this.changes > 0) {
+      this.changes -= 1;
       this.change();
-      await Promise.resolve();
     }
+    await Promise.resolve();
   }
 
   scrollTo(top: number | "end") {

@@ -47,11 +47,13 @@ export class ReadingPlace {
     if (this.returning === undefined) this.returning = this.operations.read();
     const place = this.returning;
     if (!place) return true;
-    if (epoch === null || this.isLoading) return false;
+    if (epoch === null) return false;
     // The host numbered the history anew, so the place means nothing.
     if (epoch !== place.epoch) return this.stop();
+    // The rows of the page can be here before the load has settled, and nothing may change after it.
     const message = findMessage(items, place);
     if (!message) {
+      if (this.isLoading) return false;
       if (this.hasLoaded) return this.stop();
       this.isLoading = true;
       const settle = () => {
