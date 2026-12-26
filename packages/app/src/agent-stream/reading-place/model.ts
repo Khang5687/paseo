@@ -11,8 +11,8 @@ export interface ReadingPlaceOperations {
   read(): Place | null;
   /** Null forgets it: the reader is at the end. */
   save(place: Place | null): void;
-  /** The app draws a chat from what the device kept before its host is connected. */
   isConnected(): boolean;
+  /** Fails at once for a chat drawn from what the device kept, before its host is connected. */
   load(place: Place): Promise<unknown>;
   /** Opens a folded turn or older rows so the message can be drawn. */
   reveal(messageId: string): void;
@@ -57,7 +57,6 @@ export class ReadingPlace {
     if (!message) {
       if (this.isLoading) return false;
       if (this.hasLoaded) return this.stop();
-      if (!this.operations.isConnected()) return false;
       this.isLoading = true;
       this.operations.load(place).then(
         () => {
@@ -67,8 +66,8 @@ export class ReadingPlace {
         },
         () => {
           this.isLoading = false;
-          // Lost with the connection, it is asked for again once the host is back. Else the chat
-          // stays where it is, also when a later jump brings the place along.
+          // Without a connection it is asked for again once the host is there. Else the chat stays
+          // where it is, also when a later jump brings the place along.
           if (this.operations.isConnected()) this.stop();
         },
       );
