@@ -49,6 +49,8 @@ navigator paints its own container under every screen.
   `canvasSidebar`, so the cut-out is empty over art. A dot's ring comes from `knockoutRing`: a
   transparent border alone would show the dot's fill and make the dot bigger. Do not compare a
   theme color with `"transparent"` to find out whether art is on: on the web it is a CSS variable.
+  In the sidebar, take the surface at rest from `useSidebarSurface()`: the phone's sheet stays
+  solid, and marks on it keep their gap.
 - `EdgeFade` paints, so it belongs only on a box that stays solid with art on, in that box's own
   color: a message bubble, a fullscreen sheet.
 

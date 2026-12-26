@@ -5,7 +5,11 @@ import { useTranslation } from "react-i18next";
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 
-import { getSidebarRowBackdrop } from "@/components/sidebar/sidebar-row-backdrop";
+import { useArtBehindSidebar } from "@/skins/apply-surfaces";
+import {
+  getSidebarRowBackdrop,
+  useSidebarSurface,
+} from "@/components/sidebar/sidebar-row-backdrop";
 import { sidebarRowGripParts } from "@/components/sidebar/sidebar-row-grip";
 import { SidebarThreadChildren } from "@/components/sidebar/sidebar-thread-children";
 import { useChatMenuImportSession } from "@/chat-menu/import-session";
@@ -381,6 +385,8 @@ function SidebarWorkspaceRowInner({
   const serviceSummary = showsServiceStatus
     ? selectWorkspaceServiceSummary(workspace.scripts)
     : null;
+  const sidebarSurface = useSidebarSurface();
+  const hasArtBehind = useArtBehindSidebar();
   const rowSelected = isSelectionMode ? isBulkSelected : selected;
   const lastOpen = useIsProjectLastOpenRow(workspace, selected);
   // Fork: the web marks the open chat as the current page: `aria-selected` is not allowed on a
@@ -403,6 +409,13 @@ function SidebarWorkspaceRowInner({
     >
       {({ isHovered, contextMenuOpen, onContextMenuOpenChange, hoverHandlers }) => {
         const showShortcut = showShortcutBadge && shortcutNumber !== null;
+        const backdrop = getSidebarRowBackdrop({
+          sidebar: sidebarSurface,
+          isDragging,
+          isHighlighted,
+          selected: rowSelected,
+          isHovered,
+        });
         const {
           trailingPresentation,
           showKebab: showKebabInSlot,
@@ -420,18 +433,13 @@ function SidebarWorkspaceRowInner({
           showShortcut,
           isSelectionMode,
           showArchiveIndicator,
+          isSeeThrough: hasArtBehind && backdrop === "canvasSidebar",
         });
         const workspaceRowStyle = getSidebarWorkspaceRowStyle({
           selected: rowSelected,
           isHovered,
           isDragging,
           nestingDepth,
-        });
-        const backdrop = getSidebarRowBackdrop({
-          isDragging,
-          isHighlighted,
-          selected: rowSelected,
-          isHovered,
         });
         const { grip, rowActivatorRef } = sidebarRowGripParts({
           dragHandleProps,

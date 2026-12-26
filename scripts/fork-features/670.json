@@ -2,9 +2,12 @@
   "pr": 670,
   "title": "fix(app): rings and badges cut nothing out of a background picture",
   "tests": [
+    "packages/app/src/components/sidebar/sidebar-row-backdrop.test.ts",
+    "packages/app/src/components/sidebar/sidebar-workspace-row-content.browser.test.tsx",
     "packages/app/src/hosts/host-status-icon.browser.test.tsx",
     "packages/app/src/screens/workspace/workspace-tab-layout.test.ts",
-    "packages/app/src/skins/over-picture.browser.test.tsx"
+    "packages/app/src/skins/over-picture.browser.test.tsx",
+    "packages/app/src/styles/surface-backdrop.test.ts"
   ],
   "e2e": []
 }
