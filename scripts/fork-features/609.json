@@ -1,0 +1,6 @@
+{
+  "pr": 609,
+  "title": "fix(app): a chat that never loaded does not look empty after Cancel",
+  "tests": ["packages/app/src/hooks/use-agent-screen-state-machine.test.ts"],
+  "e2e": ["packages/app/e2e/browser/messages-offline.spec.ts"]
+}
