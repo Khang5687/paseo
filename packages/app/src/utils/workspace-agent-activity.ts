@@ -1,8 +1,17 @@
 import { isMainAgentLabels, isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
-import { getWorkspaceStateBucketPriority } from "@getpaseo/protocol/agent-state-bucket";
+import {
+  deriveAgentStateBucket,
+  getWorkspaceStateBucketPriority,
+  isAgentWaitingOnlyOnCommands,
+  type AgentStateBucketInput,
+} from "@getpaseo/protocol/agent-state-bucket";
+import {
+  countWaitingCommandTodos,
+  waitingCommandTodos,
+} from "@getpaseo/protocol/owner-todo-commands";
+import { countUnheldQuestions, isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import type { Agent, WorkspaceDescriptor } from "@/stores/session-store";
 import { isWorkspaceRootAgent } from "@/subagents/policies";
-import { deriveSidebarStateBucket } from "./sidebar-agent-state";
 
 export interface WorkspaceAgentActivity {
   agentId: string;
@@ -24,11 +33,64 @@ export interface WorkspaceAgentActivity {
   // Whether any root agent here is a new main agent the user has not opened yet. Any root agent,
   // not only the latest, so a second agent starting does not hide the first one's highlight.
   hasUnseenAgent: boolean;
+  /** With needs_input: every chat here that asks only wants commands run. */
+  commandsOnly?: boolean;
 }
 
 export function workspaceAgentStatus(agent: Pick<Agent, "status" | "turn">): Agent["status"] {
   if (agent.turn.phase !== "idle") return "running";
   return agent.status === "running" ? "idle" : agent.status;
+}
+
+/**
+ * One chat's state by the rule the host uses for the workspace (`applyAgentBucketContributions` in
+ * the daemon's workspace-directory.ts). Leave nothing out: a reason to ask that is missing here is
+ * a question the row hides until the host speaks.
+ */
+export function toAgentStateBucketInput(
+  agent: Pick<
+    Agent,
+    | "status"
+    | "turn"
+    | "pendingPermissions"
+    | "requiresAttention"
+    | "attentionReason"
+    | "awaitingAnswer"
+    | "openQuestions"
+    | "ownerTodos"
+    | "backgroundWork"
+    | "waitingOn"
+    | "pausedBy"
+  >,
+  /** The host has `features.ownerTodoCommands`; without it command to-dos never wait. */
+  commandsWait: boolean,
+): AgentStateBucketInput {
+  return {
+    status: workspaceAgentStatus(agent),
+    pendingPermissionCount: agent.pendingPermissions.length,
+    requiresAttention: agent.requiresAttention,
+    attentionReason: agent.attentionReason,
+    awaitingAnswer: agent.awaitingAnswer,
+    openQuestionCount: countUnheldQuestions(agent.openQuestions),
+    waitingCommandCount: commandsWait ? countWaitingCommandTodos(agent.ownerTodos) : 0,
+    backgroundWork: agent.backgroundWork,
+    waitingOn: agent.waitingOn,
+    onHold: Boolean(agent.pausedBy),
+  };
+}
+
+/** Since when the agent is in its state; a read chat waits since its newest open ask, as on the host. */
+function stateEnteredAt(agent: Agent, status: WorkspaceDescriptor["status"]): Date {
+  if (agent.attentionTimestamp) return agent.attentionTimestamp;
+  if (status !== "needs_input") return agent.updatedAt;
+  const questions = (agent.openQuestions ?? []).filter((question) => !isQuestionHeld(question));
+  const lastAsked = [
+    ...questions.map((question) => question.askedAt),
+    ...waitingCommandTodos(agent.ownerTodos).map((todo) => todo.listedAt),
+  ]
+    .sort()
+    .at(-1);
+  return lastAsked ? new Date(lastAsked) : agent.updatedAt;
 }
 
 /** A visible root agent of its workspace: the agents whose state the workspace row shows. */
@@ -82,6 +144,7 @@ function sameActivity(left: WorkspaceAgentActivity, right: WorkspaceAgentActivit
     left.steps?.total === right.steps?.total &&
     Boolean(left.paused) === Boolean(right.paused) &&
     Boolean(left.onHold) === Boolean(right.onHold) &&
+    Boolean(left.commandsOnly) === Boolean(right.commandsOnly) &&
     left.hasUnseenAgent === right.hasUnseenAgent
   );
 }
@@ -90,12 +153,14 @@ function sameActivity(left: WorkspaceAgentActivity, right: WorkspaceAgentActivit
 export function buildWorkspaceAgentActivityIndex(
   agents: ReadonlyMap<string, Agent>,
   previous?: ReadonlyMap<string, WorkspaceAgentActivity>,
+  options?: { commandsWait?: boolean },
 ): Map<string, WorkspaceAgentActivity> {
   const activityByWorkspaceId = new Map<string, WorkspaceAgentActivity>();
   const nextRunAtByWorkspaceId = new Map<string, string>();
   const unseenWorkspaceIds = new Set<string>();
   const pausedWorkspaceIds = new Set<string>();
   const onHoldWorkspaceIds = new Set<string>();
+  const asksMoreThanCommands = new Set<string>();
 
   for (const agent of agents.values()) {
     if (!isWorkspaceActivityRoot(agent, agents)) continue;
@@ -110,16 +175,12 @@ export function buildWorkspaceAgentActivityIndex(
     if (agent.pausedBy && isMainAgentLabels(agent.labels)) {
       onHoldWorkspaceIds.add(agent.workspaceId);
     }
-    const enteredAt = agent.attentionTimestamp ?? agent.updatedAt;
-    const status = deriveSidebarStateBucket({
-      status: workspaceAgentStatus(agent),
-      backgroundWork: agent.backgroundWork,
-      waitingOn: agent.waitingOn,
-      pendingPermissionCount: agent.pendingPermissions.length,
-      requiresAttention: agent.requiresAttention,
-      attentionReason: agent.attentionReason,
-      onHold: Boolean(agent.pausedBy),
-    });
+    const input = toAgentStateBucketInput(agent, options?.commandsWait === true);
+    const status = deriveAgentStateBucket(input);
+    if (status === "needs_input" && !isAgentWaitingOnlyOnCommands(input)) {
+      asksMoreThanCommands.add(agent.workspaceId);
+    }
+    const enteredAt = stateEnteredAt(agent, status);
     const current = activityByWorkspaceId.get(agent.workspaceId);
     if (!outranks(status, enteredAt, current)) {
       continue;
@@ -140,6 +201,9 @@ export function buildWorkspaceAgentActivityIndex(
     activity.hasUnseenAgent = unseenWorkspaceIds.has(workspaceId);
     if (pausedWorkspaceIds.has(workspaceId)) activity.paused = true;
     if (onHoldWorkspaceIds.has(workspaceId)) activity.onHold = true;
+    if (activity.status === "needs_input" && !asksMoreThanCommands.has(workspaceId)) {
+      activity.commandsOnly = true;
+    }
     const previousActivity = previous?.get(workspaceId);
     if (!previousActivity || previousActivity.status !== activity.status) continue;
     // A working agent bumps `updatedAt` on every usage update, so with two of them in one
@@ -163,6 +227,31 @@ export function buildWorkspaceAgentActivityIndex(
     return previous instanceof Map ? previous : new Map(previous);
   }
   return activityByWorkspaceId;
+}
+
+/**
+ * Marks the workspaces whose chats stopped asking after the host said `needs_input`, so the row
+ * does not wait for the host's next word. The host speaks last: its next descriptor has no mark. A
+ * host that cannot say whether a terminal asks too (`terminalAsks`) keeps its word, because a
+ * terminal's question shows in no chat.
+ */
+export function markAnsweredAsks(
+  workspaces: Map<string, WorkspaceDescriptor>,
+  before: ReadonlyMap<string, WorkspaceAgentActivity>,
+  after: ReadonlyMap<string, WorkspaceAgentActivity>,
+): Map<string, WorkspaceDescriptor> {
+  if (before === after) return workspaces;
+  let next = workspaces;
+  for (const [workspaceId, activity] of before) {
+    if (activity.status !== "needs_input") continue;
+    if (after.get(workspaceId)?.status === "needs_input") continue;
+    const workspace = workspaces.get(workspaceId);
+    if (workspace?.status !== "needs_input" || workspace.terminalAsks !== false) continue;
+    if (workspace.asksAnswered) continue;
+    if (next === workspaces) next = new Map(workspaces);
+    next.set(workspaceId, { ...workspace, asksAnswered: true });
+  }
+  return next;
 }
 
 function outranks(

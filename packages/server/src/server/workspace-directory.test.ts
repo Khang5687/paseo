@@ -243,6 +243,14 @@ class WorkspaceStatus {
     return Object.fromEntries(entries.entries.map((entry) => [entry.id, entry.status]));
   }
 
+  async terminalAsks(): Promise<boolean | undefined> {
+    const entries = await this.directory.listFetchEntries({
+      type: "fetch_workspaces_request",
+      requestId: "workspace-terminal-asks",
+    });
+    return entries.entries[0]?.terminalAsks;
+  }
+
   async commandsOnly(): Promise<boolean | undefined> {
     const entries = await this.directory.listFetchEntries({
       type: "fetch_workspaces_request",
@@ -295,6 +303,14 @@ class WorkspaceStatus {
       cwd: this.workspace.cwd,
       workspaceId: this.workspace.workspaceId,
       activity: { state: "idle", changedAt },
+    });
+  }
+
+  hasAskingTerminal(changedAt: number): void {
+    this.terminals.push({
+      cwd: this.workspace.cwd,
+      workspaceId: this.workspace.workspaceId,
+      activity: { state: "attention", attentionReason: "needs_input", changedAt },
     });
   }
 
@@ -1132,6 +1148,21 @@ describe("WorkspaceDirectory", () => {
     workspace.hasWorkingTerminal(changedAt);
 
     await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
+  });
+
+  test("says whether a terminal asks too, which no chat can show", async () => {
+    const chat = new WorkspaceStatus();
+    chat.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    await expect(chat.terminalAsks()).resolves.toBe(false);
+
+    const both = new WorkspaceStatus();
+    both.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
+    both.hasAskingTerminal(new Date(NOW).getTime());
+    await expect(both.terminalAsks()).resolves.toBe(true);
+
+    const quiet = new WorkspaceStatus();
+    quiet.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(quiet.terminalAsks()).resolves.toBeUndefined();
   });
 
   test("working terminal statusEnteredAt uses terminal changedAt", async () => {

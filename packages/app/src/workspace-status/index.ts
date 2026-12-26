@@ -7,33 +7,66 @@ import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 interface EffectiveWorkspaceStatus {
   status: WorkspaceDescriptor["status"];
   enteredAt: Date | null;
+  /** It asks you, and only wants commands run. */
+  commandsOnly: boolean;
 }
 
+/**
+ * The status every surface shows for a workspace: its row, its project's mark and count, Needs
+ * you, the board, the dock badge. Read it from here, never from `workspace.status`.
+ *
+ * A chat's own open question wins over the host's word for the workspace, which travels apart from
+ * the chat's and can be late. Once the chats are answered, an older `needs_input` counts no more.
+ */
 export function deriveEffectiveWorkspaceStatus(input: {
   serverId: string;
   workspace: WorkspaceDescriptor;
   pendingCreateAttempts?: Record<string, PendingCreateAttempt>;
   workspaceAgentActivity?: ReadonlyMap<string, WorkspaceAgentActivity>;
 }): EffectiveWorkspaceStatus {
-  if (input.workspace.status !== "done") {
-    return { status: input.workspace.status, enteredAt: input.workspace.statusEnteredAt };
+  const { workspace } = input;
+  const activity = input.workspaceAgentActivity?.get(workspace.id);
+  const hostAsks = workspace.status === "needs_input" && !workspace.asksAnswered;
+  if (hostAsks) {
+    return {
+      status: "needs_input",
+      enteredAt: workspace.statusEnteredAt,
+      commandsOnly: workspace.commandsOnly === true && !asksMoreThanCommands(activity),
+    };
+  }
+  if (activity?.status === "needs_input") {
+    return {
+      status: "needs_input",
+      enteredAt: activity.enteredAt,
+      commandsOnly: activity.commandsOnly === true,
+    };
+  }
+  if (workspace.status !== "done" && !workspace.asksAnswered) {
+    return {
+      status: workspace.status,
+      enteredAt: workspace.statusEnteredAt,
+      commandsOnly: false,
+    };
   }
 
   const pendingStartedAt = getPendingInitialAgentCreateStartedAt({
     serverId: input.serverId,
-    workspaceId: input.workspace.id,
+    workspaceId: workspace.id,
     pendingCreateAttempts: input.pendingCreateAttempts,
   });
   if (pendingStartedAt) {
-    return { status: "running", enteredAt: pendingStartedAt };
+    return { status: "running", enteredAt: pendingStartedAt, commandsOnly: false };
   }
 
-  const rootAgentActivity = input.workspaceAgentActivity?.get(input.workspace.id);
-  if (rootAgentActivity && rootAgentActivity.status !== "done") {
-    return rootAgentActivity;
+  if (activity && (activity.status !== "done" || workspace.asksAnswered)) {
+    return { status: activity.status, enteredAt: activity.enteredAt, commandsOnly: false };
   }
 
-  return { status: input.workspace.status, enteredAt: input.workspace.statusEnteredAt };
+  return { status: "done", enteredAt: workspace.statusEnteredAt, commandsOnly: false };
+}
+
+function asksMoreThanCommands(activity: WorkspaceAgentActivity | undefined): boolean {
+  return activity?.status === "needs_input" && activity.commandsOnly !== true;
 }
 
 function getPendingInitialAgentCreateStartedAt(input: {

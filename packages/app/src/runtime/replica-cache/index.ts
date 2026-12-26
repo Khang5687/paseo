@@ -319,6 +319,7 @@ const StoredAgentSnapshotSchema = z.strictObject({
   requiresAttention: z.boolean().optional(),
   attentionReason: z.enum(["finished", "error", "permission"]).nullable().optional(),
   attentionTimestamp: IsoDateSchema.nullable().optional(),
+  awaitingAnswer: z.boolean().optional(),
   archivedAt: IsoDateSchema.nullable().optional(),
   // What the board, Needs you and the sidebar show for a chat nobody opened. The daemon sends
   // only changed chats to a current cursor, so what is not saved here stays gone after a restart.
@@ -410,6 +411,8 @@ const StoredWorkspaceSchema = z.strictObject({
   metadata: z.record(z.string(), z.unknown() as z.ZodType<JsonValue>),
   status: z.enum(["needs_input", "failed", "running", "waiting", "attention", "done"]),
   statusEnteredAt: IsoDateSchema.nullable(),
+  // Optional: hosts that predate it send none, and it comes only with needs_input.
+  terminalAsks: z.boolean().optional(),
   // Optional because entries written before the count existed have none.
   runningSubagentCount: z.number().optional(),
   // Required, with null for a daemon that does not send it: a row cached without the key would
@@ -906,6 +909,7 @@ function serializeAgent(agent: Agent): StoredAgent {
     waitingOn: agent.waitingOn,
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
+    awaitingAnswer: agent.awaitingAnswer,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
   };
   return {
@@ -972,6 +976,7 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     metadata: workspace.metadata ?? {},
     status: workspace.status,
     statusEnteredAt: workspace.statusEnteredAt?.toISOString() ?? null,
+    terminalAsks: workspace.terminalAsks,
     runningSubagentCount: workspace.runningSubagentCount,
     waitingOn: workspace.waitingOn ?? null,
     heartbeatCount: workspace.heartbeatCount ?? null,

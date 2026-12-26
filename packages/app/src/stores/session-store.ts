@@ -69,6 +69,7 @@ import {
 } from "@/stores/session-agent-index";
 import {
   buildWorkspaceAgentActivityIndex,
+  markAnsweredAsks,
   type WorkspaceAgentActivity,
 } from "@/utils/workspace-agent-activity";
 import { buildThreadAgentIndex, buildWorkspaceParentIndex } from "@/subagents/policies";
@@ -125,6 +126,8 @@ export interface Agent {
   requiresAttention?: boolean;
   attentionReason?: "finished" | "error" | "permission" | null;
   attentionTimestamp?: Date | null;
+  /** The unread finished reply asks the user something. */
+  awaitingAnswer?: boolean;
   archivedAt?: Date | null;
   /** Background agents stay out of tabs, the subagent track and agent lists. Open them by id. */
   background?: boolean;
@@ -191,6 +194,13 @@ export interface WorkspaceDescriptor {
   heartbeatCount?: number;
   /** `status` is needs_input only because commands wait on the user. Absent from older daemons. */
   commandsOnly?: boolean;
+  /** Set with needs_input: whether an agent in a terminal asks. Absent from older daemons. */
+  terminalAsks?: boolean;
+  /**
+   * This client's own mark, never the host's: every chat the needs_input was about has been
+   * answered since the host sent this descriptor. The next descriptor starts without it.
+   */
+  asksAnswered?: true;
   archivingAt: string | null;
   /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
   archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
@@ -274,6 +284,7 @@ export function normalizeWorkspaceDescriptor(
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
     commandsOnly: payload.commandsOnly,
+    terminalAsks: payload.terminalAsks,
     archivingAt: payload.archivingAt ?? null,
     ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
@@ -1156,12 +1167,30 @@ function replaceSessionAgents(
   agents: Map<string, Agent>,
 ): Pick<
   SessionState,
-  "agents" | "agentIndex" | "workspaceAgentActivity" | "workspaceParents" | "threadAgents"
+  | "agents"
+  | "agentIndex"
+  | "workspaceAgentActivity"
+  | "workspaces"
+  | "workspaceParents"
+  | "threadAgents"
 > {
   if (agents === session.agents) {
-    const { agentIndex, workspaceAgentActivity, workspaceParents, threadAgents } = session;
-    return { agents, agentIndex, workspaceAgentActivity, workspaceParents, threadAgents };
+    const { agentIndex, workspaceAgentActivity, workspaces, workspaceParents, threadAgents } =
+      session;
+    return {
+      agents,
+      agentIndex,
+      workspaceAgentActivity,
+      workspaces,
+      workspaceParents,
+      threadAgents,
+    };
   }
+  const workspaceAgentActivity = buildWorkspaceAgentActivityIndex(
+    agents,
+    session.workspaceAgentActivity,
+    { commandsWait: session.serverInfo?.features?.ownerTodoCommands === true },
+  );
   return {
     agents,
     agentIndex: updateSessionAgentIndex({
@@ -1170,10 +1199,15 @@ function replaceSessionAgents(
       previous: session.agents,
       next: agents,
     }),
-    workspaceAgentActivity: buildWorkspaceAgentActivityIndex(
-      agents,
-      session.workspaceAgentActivity,
-    ),
+    workspaceAgentActivity,
+    workspaces:
+      agents.size > 0
+        ? markAnsweredAsks(
+            session.workspaces,
+            session.workspaceAgentActivity,
+            workspaceAgentActivity,
+          )
+        : session.workspaces,
     workspaceParents: buildWorkspaceParentIndex(agents, session.workspaceParents),
     threadAgents: buildThreadAgentIndex(agents, session.threadAgents),
   };

@@ -81,6 +81,8 @@ interface WorkspaceStatusHolder {
   runningSubagentCount?: number;
   /** Something here waits on the user for more than a command: a question, permission or prompt. */
   asksMoreThanCommands?: boolean;
+  /** An agent in a terminal here asks; the client cannot see that in any chat. */
+  terminalAsks?: boolean;
 }
 
 interface WorkspaceBucketTimestampEntry {
@@ -646,8 +648,9 @@ export class WorkspaceDirectory {
       if (holder?.runningSubagentCount) {
         descriptor.runningSubagentCount = holder.runningSubagentCount;
       }
-      if (descriptor.status === "needs_input" && !holder?.asksMoreThanCommands) {
-        descriptor.commandsOnly = true;
+      if (descriptor.status === "needs_input") {
+        if (!holder?.asksMoreThanCommands) descriptor.commandsOnly = true;
+        descriptor.terminalAsks = holder?.terminalAsks === true;
       }
     }
 
@@ -880,7 +883,10 @@ export class WorkspaceDirectory {
       }
       recordWorkspaceBucket(existing, bucket);
       // An agent in a terminal that asks for input asks a question, not a command.
-      if (bucket === "needs_input") existing.asksMoreThanCommands = true;
+      if (bucket === "needs_input") {
+        existing.asksMoreThanCommands = true;
+        existing.terminalAsks = true;
+      }
       const entries = activityEntriesByWorkspaceId.get(workspaceId) ?? [];
       entries.push({ bucket, changedAtIso: new Date(activity.changedAt).toISOString() });
       activityEntriesByWorkspaceId.set(workspaceId, entries);

@@ -222,22 +222,27 @@ function askingAgentIds(
   );
 }
 
-function isWaiting(serverId: string, session: NeedsYouSessionInput, workspaceId: string): boolean {
+/** Since when the chat waits on the owner (null when nobody said); undefined when it does not. */
+function waitsSince(
+  serverId: string,
+  session: NeedsYouSessionInput,
+  workspaceId: string,
+): Date | null | undefined {
   const workspace = session.workspaces.get(workspaceId);
-  if (!workspace || workspace.background || workspace.archivingAt) return false;
-  const status = deriveEffectiveWorkspaceStatus({
+  if (!workspace || workspace.background || workspace.archivingAt) return undefined;
+  const { status, enteredAt } = deriveEffectiveWorkspaceStatus({
     serverId,
     workspace,
     workspaceAgentActivity: session.workspaceAgentActivity,
-  }).status;
-  if (status === "needs_input") return true;
+  });
+  if (status === "needs_input") return enteredAt;
   // A chat has one status, and an unread error wins over open questions there: its dot is red.
   // What it asks waits on him all the same.
-  return (
+  const failedAsking =
     status === "failed" &&
     (openQuestionGroups(session, workspaceId).length > 0 ||
-      waitingCommandsOf(session, workspaceId).length > 0)
-  );
+      waitingCommandsOf(session, workspaceId).length > 0);
+  return failedAsking ? enteredAt : undefined;
 }
 
 function openQuestionGroups(
@@ -280,7 +285,7 @@ export function countNeedsYouChats(
   let count = 0;
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const workspaceId of session.workspaces.keys()) {
-      if (isWaiting(serverId, session, workspaceId)) count += 1;
+      if (waitsSince(serverId, session, workspaceId) !== undefined) count += 1;
     }
   }
   return count;
@@ -304,7 +309,8 @@ export function listNeedsYouChats(
   for (const [serverId, session] of Object.entries(sessions)) {
     for (const [workspaceId, workspace] of session.workspaces) {
       if (workspace.background || workspace.archivingAt) continue;
-      const waiting = isWaiting(serverId, session, workspaceId);
+      const since = waitsSince(serverId, session, workspaceId);
+      const waiting = since !== undefined;
       if (!waiting && !isInHand) continue;
       const questionGroups = openQuestionGroups(session, workspaceId);
       const inHand = questionGroups.some((group) =>
@@ -320,9 +326,7 @@ export function listNeedsYouChats(
         projectId: workspace.projectId,
         projectName: workspace.projectCustomName ?? workspace.projectDisplayName ?? null,
         title: workspace.title ?? workspace.name,
-        waitingSince: waiting
-          ? (workspace.statusEnteredAt?.getTime() ?? null)
-          : lastAskedAt(questionGroups),
+        waitingSince: waiting ? (since?.getTime() ?? null) : lastAskedAt(questionGroups),
         questionGroups,
         permissions: [...session.pendingPermissions.values()].filter((permission) =>
           inChat.has(permission.agentId),
