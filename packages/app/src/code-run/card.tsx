@@ -680,9 +680,11 @@ function RunOutput({
   useEffect(() => () => clearTimeout(resetCopied.current), []);
   const trackPinned = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
     const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    console.log("LAB scroll", Date.now() % 100000, contentOffset.y, contentSize.height, layoutMeasurement.height, pinned.current);
     pinned.current = contentOffset.y + layoutMeasurement.height >= contentSize.height - PINNED_SLOP;
   }, []);
   const followOutput = useCallback(() => {
+    console.log("LAB size", Date.now() % 100000, pinned.current);
     if (pinned.current) scroll.current?.scrollToEnd({ animated: false });
   }, []);
   const copyOutput = useCallback(async () => {
@@ -704,7 +706,7 @@ function RunOutput({
         scrollEventThrottle={64}
         onContentSizeChange={followOutput}
       >
-        <Text style={styles.output} selectable testID="code-run-output">
+        <Text style={styles.output} testID="code-run-output">
           {lines.length > 0
             ? segments.map((segment) =>
                 segment.isUrl ? (
