@@ -146,6 +146,8 @@ export class DaemonConnectionTestError extends Error {
   lastError: string | null;
   helloRejection: DaemonHelloRejection | null;
   authFailureReason: DaemonAuthFailureReason | null;
+  /** The try ran out of time, so a slower link may still reach the host. */
+  timedOut: boolean;
 
   constructor(
     message: string,
@@ -154,12 +156,14 @@ export class DaemonConnectionTestError extends Error {
       lastError: string | null;
       helloRejection?: DaemonHelloRejection | null;
       authFailureReason?: DaemonAuthFailureReason | null;
+      timedOut?: boolean;
     },
   ) {
     super(message);
     this.name = "DaemonConnectionTestError";
     this.reason = details.reason;
     this.lastError = details.lastError;
+    this.timedOut = details.timedOut === true;
     this.helloRejection =
       details.helloRejection ??
       (details.authFailureReason
@@ -361,13 +365,14 @@ export function probeClient(
   signal?: AbortSignal,
 ): Promise<{ serverId: string; hostname: string | null }> {
   return new Promise((resolve, reject) => {
-    function giveUp(message: string) {
+    function giveUp(message: string, timedOut = false) {
       settle();
       void client.close().catch(() => undefined);
       reject(
         new DaemonConnectionTestError(message, {
           reason: message,
           lastError: client.lastError ?? null,
+          timedOut,
         }),
       );
     }
@@ -376,7 +381,7 @@ export function probeClient(
       if (client.getLastServerInfoMessage()) return;
       giveUp("Connection attempt ended");
     };
-    const timer = setTimeout(() => giveUp("Connection timed out"), timeoutMs);
+    const timer = setTimeout(() => giveUp("Connection timed out", true), timeoutMs);
     function settle() {
       clearTimeout(timer);
       signal?.removeEventListener("abort", abort);
@@ -409,6 +414,8 @@ export function probeClient(
 interface ProbeOptions {
   serverId?: string;
   timeoutMs?: number;
+  /** How many tries before this one, in a row, ran out of time. */
+  timeouts?: number;
   password?: string;
   invite?: string;
   enrollNewKey?: boolean;
@@ -421,8 +428,21 @@ interface ProbeOptions {
   signal?: AbortSignal;
 }
 
+// Signing in takes several round trips. On a link where a packet needs more than a second each way
+// they never fit the first limit, so the tries after one that ran out of time get longer.
+const LONGER_TIMEOUTS_MS = [0, 12_000, 20_000];
+
+/** How long the next try may take, after `timeouts` tries in a row that ran out of time. */
+export function growConnectTimeout(firstMs: number, timeouts: number): number {
+  return Math.max(firstMs, LONGER_TIMEOUTS_MS[timeouts] ?? LONGER_TIMEOUTS_MS.at(-1)!);
+}
+
 function resolveTimeout(connection: HostConnection, options?: ProbeOptions): number {
   if (options?.timeoutMs) return options.timeoutMs;
+  return growConnectTimeout(firstTimeout(connection), options?.timeouts ?? 0);
+}
+
+function firstTimeout(connection: HostConnection): number {
   if (connection.type === "relay") return 10_000;
   if (connection.type === "remoteSsh") return 15_000;
   return 6_000;
@@ -446,6 +466,8 @@ export async function connectToDaemon(
   let serverId = options?.serverId;
   config.logger = deps.createLogger(() => serverId);
   const timeoutMs = resolveTimeout(connection, options);
+  // The client gives up on its own after 15 s.
+  if (timeoutMs > 15_000) config.connectTimeoutMs = timeoutMs;
   const result = await connectAndProbe(config, timeoutMs, deps, options?.signal);
   serverId = result.serverId;
   return result;
