@@ -28,8 +28,7 @@ let releaseOpening: (() => void) | null = null;
 
 /** Without a window, what waits for a screen counts from the window (docs/ready-at-push.md). */
 function afterWindow(callback: () => void, ms: number): void {
-  if (readyAtPush.chat()) readyAtPush.onOpened(() => setTimeout(callback, ms));
-  else setTimeout(callback, ms);
+  readyAtPush.whenOpen(() => void setTimeout(callback, ms));
 }
 
 /**

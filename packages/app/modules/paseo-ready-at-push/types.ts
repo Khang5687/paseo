@@ -4,8 +4,8 @@ export interface NativeReadyAtPush {
   chat(): { serverId: string; agentId: string } | null;
   /** What opened the window: a tap for that chat, a tap for something else, or no tap. */
   opening(): "same" | "other" | "icon" | null;
-  /** The chat is built and has its news: Android may put the app to rest. */
-  ready(): void;
+  /** The chat has its news, or the host did not answer in time: Android may put the app to rest. */
+  workEnded(outcome: "ready" | "too long"): void;
   setEnabled(enabled: boolean): void;
   /** What no host knows yet of the work done so far, as a JSON list. */
   unsentLog(): string;

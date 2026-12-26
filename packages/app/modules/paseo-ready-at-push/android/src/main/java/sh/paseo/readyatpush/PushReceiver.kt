@@ -10,8 +10,9 @@ class PushReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     try {
       ReadyAtPush.heard(context, intent.getStringExtra("body"))
-    } catch (error: Exception) {
-      Log.w("PaseoReadyAtPush", "Could not get the chat ready", error)
+    } catch (error: Throwable) {
+      // Firebase may still be busy with the notification in this process.
+      Log.w(ReadyAtPush.TAG, "Could not get the chat ready", error)
     }
   }
 }

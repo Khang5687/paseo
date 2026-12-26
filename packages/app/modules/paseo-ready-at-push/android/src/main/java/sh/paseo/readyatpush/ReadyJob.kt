@@ -5,6 +5,8 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.util.Log
 import com.facebook.react.ReactInstanceEventListener
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactContext
@@ -14,7 +16,8 @@ import com.facebook.react.jstasks.HeadlessJsTaskContext
 /**
  * The work itself. Android keeps the phone awake for a job, so it ends as soon as the chat is built,
  * and after [MOST_MS] in any case. Then the app is a closed app in memory again: its engine stands
- * still until he opens it, and ten minutes later the screen is let go.
+ * still until he opens it, and ten minutes later the screen is let go. While he uses the phone it
+ * waits another ten minutes: the end of an engine and a tap at the same moment are best kept apart.
  */
 class ReadyJob : JobService() {
   private val main = Handler(Looper.getMainLooper())
@@ -24,11 +27,14 @@ class ReadyJob : JobService() {
 
   override fun onStartJob(params: JobParameters): Boolean {
     if (params.jobId == ReadyAtPush.JOB_LET_GO) {
-      ReadyAtPush.letGo(this)
+      val host = ReadyAtPush.hostOf(this)
+      if (host?.builtChat == null) return false
+      if (getSystemService(PowerManager::class.java).isInteractive) ReadyAtPush.letGoLater(this)
+      else host.letGo()
       return false
     }
     val host = ReadyAtPush.hostOf(this)
-    val chat = ReadyAtPush.chat
+    val chat = ReadyAtPush.asked
     if (host == null || chat == null || host.hadWindow) return false
     this.params = params
     running = this
@@ -46,9 +52,18 @@ class ReadyJob : JobService() {
     if (running !== this) return
     val shown = getSystemService(NotificationManager::class.java).activeNotifications
     val isShown = shown.any { it.postTime >= ReadyAtPush.heardAt - ALREADY_MS }
-    if (isShown) build(host, chat)
+    if (isShown) buildSafely(host, chat)
     else if (looks > 0) main.postDelayed({ buildOnceShown(host, chat, looks - 1) }, LOOK_AGAIN_MS)
     else end("no notification")
+  }
+
+  private fun buildSafely(host: ReadyReactHost, chat: Chat) {
+    try {
+      build(host, chat)
+    } catch (error: Exception) {
+      Log.w(ReadyAtPush.TAG, "Could not build the chat", error)
+      end("failed")
+    }
   }
 
   private fun build(host: ReadyReactHost, chat: Chat) {
@@ -61,7 +76,7 @@ class ReadyJob : JobService() {
         }
       }
     )
-    host.build(applicationContext)
+    host.build(applicationContext, chat)
   }
 
   /** React Native stops JavaScript's timers without a window, except while a task runs. */
@@ -82,8 +97,7 @@ class ReadyJob : JobService() {
     if (running === this) running = null
     main.removeCallbacks(tooLong)
     work?.ends(outcome)
-    if (work == null) ReadyAtPush.letGo(this)
-    else if (outcome != OPENED) ReadyAtPush.letGoLater(this)
+    if (outcome != OPENED) ReadyAtPush.letGoLater(this)
     jobFinished(params, false)
   }
 
@@ -100,8 +114,12 @@ class ReadyJob : JobService() {
     private const val ALREADY_MS = 1_000L
     private var running: ReadyJob? = null
 
-    fun chatIsReady() = Handler(Looper.getMainLooper()).post { running?.end("ready") }
+    fun workEnded(outcome: String) {
+      Handler(Looper.getMainLooper()).post { running?.end(outcome) }
+    }
 
-    fun windowOpened() = running?.end(OPENED)
+    fun windowOpened() {
+      running?.end(OPENED)
+    }
   }
 }

@@ -6,20 +6,25 @@ import android.app.job.JobScheduler
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.os.Build
 import android.os.PowerManager
+import android.util.Log
 import com.facebook.react.ReactApplication
 import org.json.JSONObject
+
+/** What a push says: its chat, and whether that needs him. */
+internal data class Push(val chat: Chat, val needsHim: Boolean)
 
 /** The chat a push names. */
 internal data class Chat(val serverId: String, val agentId: String) {
   companion object {
     /** `body` is where Expo puts the data of a push, in the broadcast and in the intent of a tap. */
-    fun of(body: String?): Pair<Chat, String?>? {
+    fun of(body: String?): Push? {
       val data = body?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return null
       val chat = Chat(data.optString("serverId"), data.optString("agentId"))
       if (chat.serverId.isEmpty() || chat.agentId.isEmpty()) return null
-      return chat to data.optString("reason")
+      return Push(chat, ReadyRules.needsHim(data.optString("reason"), data.optBoolean("question")))
     }
   }
 }
@@ -29,6 +34,7 @@ internal data class Chat(val serverId: String, val agentId: String) {
  * docs/ready-at-push.md.
  */
 internal object ReadyAtPush {
+  const val TAG = "PaseoReadyAtPush"
   private const val PREFERENCES = "paseo-ready-at-push"
   private const val ENABLED = "enabled"
   private const val LAST_AT = "lastAt"
@@ -36,17 +42,15 @@ internal object ReadyAtPush {
   private const val JOB_BUILD = 73421
   const val JOB_LET_GO = 73422
 
-  /** The chat that is built or being built, until a window opens. */
-  @Volatile
-  var chat: Chat? = null
+  /** The chat the next job builds. */
+  var asked: Chat? = null
     private set
 
-  /** When the push for [chat] came. */
-  @Volatile
+  /** When the push for it came. */
   var heardAt = 0L
     private set
 
-  /** What opened the window: a tap for [chat] ("same"), a tap for something else ("other") or no tap ("icon"). */
+  /** What opened the window: a tap for the built chat ("same"), a tap for something else ("other") or no tap ("icon"). */
   @Volatile
   var opening: String? = null
     private set
@@ -61,24 +65,30 @@ internal object ReadyAtPush {
     (context.applicationContext as? ReactApplication)?.reactHost as? ReadyReactHost
 
   fun heard(context: Context, body: String?) {
-    val (chat, reason) = Chat.of(body) ?: return
-    if (!ReadyRules.needsHim(reason)) return
+    val push = Chat.of(body)?.takeIf { it.needsHim } ?: return
     val preferences = preferences(context)
     if (!preferences.getBoolean(ENABLED, true)) return
     val now = System.currentTimeMillis()
     if (!ReadyRules.isPauseOver(preferences.getLong(LAST_AT, 0), now)) return
-    // The battery saver takes the network from an app without a window.
-    if (context.getSystemService(PowerManager::class.java).isPowerSaveMode) return
+    if (hasNoNetworkInBackground(context)) return
     val host = hostOf(context) ?: return
-    // Without a chat, something else runs in here without a window, such as photos being sent.
-    if (host.hadWindow || (host.currentReactContext != null && this.chat == null)) return
+    // Nothing built: something else runs in here without a window, such as photos being sent.
+    if (host.hadWindow || (host.currentReactContext != null && host.builtChat == null)) return
     preferences.edit().putLong(LAST_AT, now).apply()
-    this.chat = chat
+    asked = push.chat
     heardAt = now
     context.getSystemService(JobScheduler::class.java).cancel(JOB_LET_GO)
     schedule(context, JOB_BUILD) {
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setExpedited(true) else setOverrideDeadline(0)
     }
+  }
+
+  /** The battery saver and the data saver take it from an app without a window. */
+  private fun hasNoNetworkInBackground(context: Context): Boolean {
+    if (context.getSystemService(PowerManager::class.java).isPowerSaveMode) return true
+    val network = context.getSystemService(ConnectivityManager::class.java)
+    val saver = network.restrictBackgroundStatus
+    return saver == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED && network.isActiveNetworkMetered
   }
 
   /** It has no deadline, so Android does not wake the phone for it. */
@@ -90,21 +100,25 @@ internal object ReadyAtPush {
     context.getSystemService(JobScheduler::class.java).schedule(job)
   }
 
-  fun letGo(context: Context) {
-    hostOf(context)?.letGo()
-    chat = null
+  /** Never in the way of the window. */
+  fun windowOpens(context: Context, built: Chat?) {
+    try {
+      noteOpening(context, built)
+    } catch (error: Exception) {
+      Log.w(TAG, "Could not note how the app was opened", error)
+    }
+    ReadyJob.windowOpened()
   }
 
-  fun windowOpens(context: Context, isBuilt: Boolean) {
+  private fun noteOpening(context: Context, built: Chat?) {
     val intent = (context as? Activity)?.intent
     val isAgain = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
     val isTap = !isAgain && intent?.hasExtra(EXTRA_MESSAGE_ID) == true
-    val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.first else null
+    val tapped = if (isTap) Chat.of(intent?.getStringExtra("body"))?.chat else null
     val how = { asked: Chat? ->
       if (!isTap) "icon" else if (tapped != null && tapped == asked) "same" else "other"
     }
-    ReadyLog.opened(context, isBuilt, how)
-    opening = how(chat)
-    ReadyJob.windowOpened()
+    opening = how(built)
+    ReadyLog.opened(context, built != null, how)
   }
 }

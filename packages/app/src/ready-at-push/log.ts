@@ -4,7 +4,7 @@ import {
 } from "@getpaseo/protocol/ready-at-push/schemas";
 import { z } from "zod";
 
-const LogSchema = z.array(z.looseObject({ serverId: z.string() }).and(ReadyAtPushEntrySchema));
+const LogEntrySchema = z.looseObject({ serverId: z.string() }).and(ReadyAtPushEntrySchema);
 
 export interface ReadyLogPort {
   unsent: () => string;
@@ -15,13 +15,15 @@ export interface ReadyLogPort {
 
 /** Hands each host the log of the work its pushes caused (docs/ready-at-push.md). */
 export async function sendReadyLog(port: ReadyLogPort): Promise<void> {
-  const given = port.unsent();
-  const all = z.array(z.unknown()).parse(JSON.parse(given));
-  const entries = LogSchema.parse(all);
-  for (const serverId of new Set(entries.map((entry) => entry.serverId))) {
-    const isOfHost = (_: unknown, index: number) => entries[index].serverId === serverId;
-    if (await port.send(serverId, entries.filter(isOfHost))) {
-      port.sent(JSON.stringify(all.filter(isOfHost)));
+  const saved = z.array(z.unknown()).parse(JSON.parse(port.unsent()));
+  const log = saved.flatMap((raw) => {
+    const { data } = LogEntrySchema.safeParse(raw);
+    return data ? [{ raw, data }] : [];
+  });
+  for (const serverId of new Set(log.map(({ data }) => data.serverId))) {
+    const own = log.filter(({ data }) => data.serverId === serverId);
+    if (await port.send(serverId, own.map(({ data }) => data))) {
+      port.sent(JSON.stringify(own.map(({ raw }) => raw)));
     }
   }
 }

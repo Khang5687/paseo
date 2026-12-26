@@ -8,10 +8,10 @@ Code: `packages/app/modules/paseo-ready-at-push/` (Android), `packages/app/src/r
 
 All of these, checked in `ReadyAtPush.heard`:
 
-- The push is a question, a permission or a failure (`reason` is `permission` or `error`). A chat that is done starts nothing.
+- The push is a question, a permission or a failure: `reason` is `permission` or `error`, or `question` is set. A chat that is done starts nothing.
 - The app is closed: no window since the process started, and no other work without a window, such as photos being sent.
 - The last work began ten minutes ago or more.
-- The battery saver is off. It takes the network from an app without a window.
+- The battery saver is off, and so is the data saver on mobile data. They take the network from an app without a window.
 - The switch is on.
 
 An app he stopped by hand (Force stop) gets no push from Google at all, so no notification either. That is Android's rule and is the same without this.
@@ -25,11 +25,13 @@ The daemon sends a notification with title and text. Firebase shows it by itself
 1. `PushReceiver` checks the rules above and asks Android for a job at once (an expedited job from Android 12 on). Android keeps the phone awake for the job and gives it the network.
 2. `ReadyJob` builds the app's screen without a window (`ReadyReactHost.build`). A headless task keeps JavaScript's timers on.
 3. JavaScript sees `readyAtPush.chat()`. The start page goes to that chat instead of the last one, the hosts are called, and the chat asks for its news.
-4. The news are there (`announcedNews.onceTaken`): the links are closed, the job ends. After 20 s it ends in any case.
+4. The news are there (`announcedNews.onceTaken`): the links are closed, the job ends. After 14 s it ends without them. Android's own end is at 20 s.
 5. He opens the app: `ReadyReactHost.createSurface` hands the finished screen to the window.
-6. He does not: ten minutes later a second job lets the screen go, and its memory with it. The job has no deadline, so Android does not wake the phone for it. Ten minutes is also the pause between two pieces of work, so the next push always starts from nothing.
+6. He does not: ten minutes later a second job lets the screen go, and its memory with it. It has no deadline, so Android does not wake the phone for it, and while he uses the phone it looks again ten minutes later. Ten minutes is also the pause between two pieces of work, and a new one lets go of the old screen first, so there is never more than one.
 
-Android can end the app before that when it needs the memory. The tap is then a normal start.
+The end of the engine takes several steps on two threads. A window that opens meanwhile is forgotten by React Native in one of them, and the app would stand still. So `ReadyReactHost` tells it again (`resumeAgain`).
+
+Android can end the app before that when it needs the memory. The tap is then a normal start. The second job then starts the empty process once, finds nothing and ends.
 
 ## Nobody has seen it yet
 
@@ -54,7 +56,7 @@ The app writes down each piece of work and sends it to the host whose push it wa
 | Field                           |                                                                                                                                                                                       |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `at`, `workedMs`, `cpuMs`       | when it began, how long it took, how much processor time                                                                                                                              |
-| `outcome`                       | `ready`, `too long`, `opened` (he was faster), `stopped by Android`, `cut off` (Android ended the app)                                                                                |
+| `outcome`                       | `ready`, `too long`, `opened` (he was faster), `failed`, `stopped by Android`, `cut off` (Android ended the app)                                                                                |
 | `batteryBefore`, `batteryAfter` | percent                                                                                                                                                                               |
 | `chargeBefore`, `chargeAfter`   | what is left in the battery, in millionths of an ampere hour. A piece of work is far below one percent, so this is the number to read. All of the phone's use is in it, not only ours |
 | `charging`                      | on a charger at the end of the work; leave these out                                                                                                                                  |

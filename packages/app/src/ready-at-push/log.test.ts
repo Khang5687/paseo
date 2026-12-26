@@ -14,7 +14,7 @@ const entry = (id: string, serverId: string) => ({
 it("sends each host its own entries and keeps those of a host that is away", async () => {
   const sent = vi.fn();
   const send = vi.fn(async (serverId: string) => serverId === "here");
-  const log = [entry("a", "here"), entry("b", "away"), entry("c", "here")];
+  const log = [entry("a", "here"), entry("b", "away"), entry("c", "here"), { id: "broken" }];
   await sendReadyLog({ unsent: () => JSON.stringify(log), sent, send });
   expect(send.mock.calls.map(([serverId]) => serverId)).toEqual(["here", "away"]);
   expect(sent).toHaveBeenCalledOnce();

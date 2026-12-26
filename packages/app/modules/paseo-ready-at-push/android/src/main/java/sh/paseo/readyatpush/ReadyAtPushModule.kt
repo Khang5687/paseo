@@ -13,17 +13,14 @@ class ReadyAtPushModule : Module() {
 
     // The chat to build, or null when this is a start like any other.
     Function("chat") {
-      ReadyAtPush.chat
-        ?.takeIf { ReadyAtPush.hostOf(context)?.hadWindow == false }
-        ?.let { mapOf("serverId" to it.serverId, "agentId" to it.agentId) }
+      ReadyAtPush.hostOf(context)?.builtChat?.let {
+        mapOf("serverId" to it.serverId, "agentId" to it.agentId)
+      }
     }
 
     Function("opening") { ReadyAtPush.opening }
 
-    Function("ready") {
-      ReadyJob.chatIsReady()
-      Unit
-    }
+    Function("workEnded") { outcome: String -> ReadyJob.workEnded(outcome) }
 
     Function("setEnabled") { enabled: Boolean -> ReadyAtPush.setEnabled(context, enabled) }
 

@@ -136,6 +136,8 @@ interface NotificationOpenRouterDeps {
   whenReadyToNavigate: () => Promise<void>;
   /** Connects to the host now if its link is gone. */
   callHost: (serverId: string) => void;
+  /** Before a tap that opens no page of its own. */
+  onNoPlace?: () => void;
   /** The place of a tap was opened. */
   onOpened?: () => void;
 }
@@ -183,8 +185,10 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
     if (target?.kind === "note") {
       await openNoteTarget(target);
     } else if (target?.kind === "file") {
+      deps.onNoPlace?.();
       await deps.openSentFile({ serverId: target.serverId, path: target.path }).catch(() => {});
     } else if (target?.kind === "forkUpdate") {
+      deps.onNoPlace?.();
       // The download can take minutes; the tap is handled once it starts.
       const update = { serverId: target.serverId, buildId: target.buildId };
       void deps.openForkUpdate?.(update).catch(() => {});

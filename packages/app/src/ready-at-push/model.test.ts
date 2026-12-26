@@ -51,6 +51,17 @@ it.each(["icon", "other"] as const)("forgets the visit when he opens the app by 
   expect(next).toHaveBeenCalledOnce();
 });
 
+it.each(["same", "icon", "other"] as const)("runs once open: %s", (opening) => {
+  const { ready, openWindow } = started(opening);
+  const action = vi.fn();
+  ready.whenOpen(action);
+  expect(action).not.toHaveBeenCalled();
+  openWindow();
+  expect(action).toHaveBeenCalledOnce();
+  ready.whenOpen(action);
+  expect(action).toHaveBeenCalledTimes(2);
+});
+
 it("is over when the work ends, and still shows the chat until he opens the app", async () => {
   const { ready } = started(null);
   const changed = vi.fn();

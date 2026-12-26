@@ -37,7 +37,10 @@ internal object ReadyLog {
       }
 
     init {
-      change(context) { it.put(entry) }
+      change(context) {
+        it.put(entry)
+        true
+      }
     }
 
     fun ends(outcome: String) {
@@ -47,12 +50,14 @@ internal object ReadyLog {
       entry.putBattery("After")
       change(context) { list ->
         val index = list.indices().lastOrNull { list.getJSONObject(it).optString("id") == entry.getString("id") }
+        val isThere = index != null
         if (index != null) {
           // The window can open before the work ends.
           val saved = list.getJSONObject(index)
           for (key in OPENING) if (saved.has(key)) entry.put(key, saved.get(key))
           list.put(index, entry)
         }
+        isThere
       }
     }
 
@@ -71,12 +76,14 @@ internal object ReadyLog {
     val now = System.currentTimeMillis()
     change(context) { list ->
       val last = list.optJSONObject(list.length() - 1)
-      if (last != null && !last.has("opened") && now - last.getLong("at") in 0..DAY_MS) {
+      val isFirst = last != null && !last.has("opened") && now - last.getLong("at") in 0..DAY_MS
+      if (isFirst) {
         last.put("opened", how(Chat(last.getString("serverId"), last.getString("agentId"))))
         last.put("openedAfterMs", now - last.getLong("at"))
         last.put("used", isUsed)
         last.remove("sent")
       }
+      isFirst
     }
   }
 
@@ -95,6 +102,9 @@ internal object ReadyLog {
         val entry = list.getJSONObject(index)
         if (entry.toString() in same) entry.put("sent", true)
       }
+      // The last one stays: he can still open the app after it.
+      for (index in list.length() - 2 downTo 0) if (list.getJSONObject(index).optBoolean("sent")) list.remove(index)
+      true
     }
   }
 
@@ -103,10 +113,11 @@ internal object ReadyLog {
   private fun read(context: Context) =
     JSONArray(ReadyAtPush.preferences(context).getString(KEY, null) ?: "[]")
 
+  /** `how` says whether it changed anything. */
   @Synchronized
-  private fun change(context: Context, how: (JSONArray) -> Unit) {
+  private fun change(context: Context, how: (JSONArray) -> Boolean) {
     val list = read(context)
-    how(list)
+    if (!how(list)) return
     while (list.length() > MOST) list.remove(0)
     ReadyAtPush.preferences(context).edit().putString(KEY, list.toString()).apply()
   }

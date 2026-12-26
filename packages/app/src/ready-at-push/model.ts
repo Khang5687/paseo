@@ -71,6 +71,11 @@ export function createReadyAtPush(deps: ReadyAtPushDeps) {
       if (chat) waiting.push(visit);
       else visit();
     },
+    /** Runs once the app has a window, however he opened it: at once at a start like any other. */
+    whenOpen(action: () => void): void {
+      if (chat) openListeners.add(action);
+      else action();
+    },
     /** Never called at a start like any other. */
     onOpened(listener: (opening: Opening) => void): void {
       if (chat) openListeners.add(listener);

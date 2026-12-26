@@ -7,11 +7,11 @@ import org.junit.Test
 class ReadyRulesTest {
   @Test
   fun `only a chat that needs him`() {
-    assertTrue(ReadyRules.needsHim("permission"))
-    assertTrue(ReadyRules.needsHim("error"))
-    assertFalse(ReadyRules.needsHim("finished"))
-    assertFalse(ReadyRules.needsHim(""))
-    assertFalse(ReadyRules.needsHim(null))
+    assertTrue(ReadyRules.needsHim("permission", isQuestion = false))
+    assertTrue(ReadyRules.needsHim("error", isQuestion = false))
+    assertTrue(ReadyRules.needsHim("finished", isQuestion = true))
+    assertFalse(ReadyRules.needsHim("finished", isQuestion = false))
+    assertFalse(ReadyRules.needsHim("", isQuestion = false))
   }
 
   @Test

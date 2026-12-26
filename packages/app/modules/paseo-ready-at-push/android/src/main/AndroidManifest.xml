@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
   <application>
     <!-- Hears the same broadcast as Firebase's own receiver. The lower priority puts it after that
          one, which has shown the notification by then. Only Google Play services may send it. -->

@@ -6,8 +6,11 @@ import { createReadyAtPush, type ReadyChat } from "./model";
 
 /** React draws the last news in this time before the app is put to rest. */
 const DRAW_MS = 300;
-/** A little before Android's own end of the work, so that the links are closed in any case. */
-const MOST_MS = 18_000;
+/**
+ * Well before Android ends the work at 20 s, which JavaScript does not hear of: that count starts
+ * before the engine does. So the links are closed in any case.
+ */
+const MOST_MS = 14_000;
 
 interface Links {
   holdSocketsOpen(): () => void;
@@ -38,14 +41,17 @@ export function startReadyAtPush(links: Links): void {
   const chat = readyAtPush.chat();
   if (!chat) return;
   void holdLinks(links);
-  setTimeout(readyAtPush.endWork, MOST_MS);
+  setTimeout(() => endWork("too long"), MOST_MS);
   announcedNews.add(chat.serverId, chat.agentId);
   announcedNews.onceTaken(chat.serverId, chat.agentId, () => {
-    setTimeout(() => {
-      readyAtPush.endWork();
-      nativeReadyAtPush?.ready();
-    }, DRAW_MS);
+    setTimeout(() => endWork("ready"), DRAW_MS);
   });
+}
+
+function endWork(outcome: "ready" | "too long"): void {
+  if (!readyAtPush.isGettingReady()) return;
+  readyAtPush.endWork();
+  nativeReadyAtPush?.workEnded(outcome);
 }
 
 /** An open link would bring each new word of every chat to a phone nobody looks at. */
