@@ -226,7 +226,7 @@ function mountTimeline(
   return {
     jumpTo: (messageId: string) =>
       act(() => {
-        viewportRef.current!.scrollToMessage(messageId);
+        viewportRef.current!.scrollToMessage?.(messageId);
       }),
     render: (
       segments: Partial<StreamRenderInput["segments"]>,
@@ -1022,7 +1022,7 @@ describe("web virtualizer reconcile stability", () => {
   it("can go to a message at the moment it says it is shown", async () => {
     const rows = Array.from({ length: 20 }, (_, index) => row(index));
     const timeline = mountTimeline(rows, {
-      onShown: (viewport) => viewport?.scrollToMessage("message-5"),
+      onShown: (viewport) => viewport?.scrollToMessage?.("message-5"),
     });
     await timeline.settle(8);
 
