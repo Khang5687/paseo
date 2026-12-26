@@ -740,6 +740,8 @@ test.describe("New workspace provider defaults", () => {
       await box.evaluate((element) => element.setAttribute("data-drawn-before", ""));
       await page.emulateMedia({ colorScheme: "dark" });
       await expect(page.locator("[data-drawn-before]")).toHaveCount(0);
+      // Longer than a form may be gone, so the chat waits because the form is back.
+      await page.waitForTimeout(1_500);
       await expect(createNotice(page, "waitsForHost")).toBeVisible();
 
       host.connect();

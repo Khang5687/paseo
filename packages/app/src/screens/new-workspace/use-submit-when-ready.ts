@@ -5,7 +5,9 @@ const REDRAW_MS = 1_000;
 
 interface HeldRequest<Request> {
   request: Request;
-  /** Runs while no form is drawn: he left, unless the form is back before it ends. */
+  /** The forms drawn now; for a moment two, when the new one is drawn before the old one goes. */
+  forms: number;
+  /** Runs while no form is drawn: it was closed, unless it is back before it ends. */
   leaving?: ReturnType<typeof setTimeout>;
 }
 
@@ -15,7 +17,7 @@ export type HeldRequests<Request> = Map<string, HeldRequest<Request>>;
 /**
  * Sends a request at once when the form is ready, and otherwise holds it and sends it, once, when
  * it is. `submit` is the one of the render that sends it, so it sees what the form learned since.
- * `cancel` drops the held request; it is null while none is held. Leaving the form drops it too.
+ * `cancel` drops the held request; it is null while none is held. Closing the form drops it too.
  */
 export function useSubmitWhenReady<Request>({
   requests,
@@ -31,8 +33,11 @@ export function useSubmitWhenReady<Request>({
   const [held, setHeld] = useState(() => requests.get(form) ?? null);
   useEffect(() => {
     if (!held) return;
+    held.forms += 1;
     clearTimeout(held.leaving);
     return () => {
+      held.forms -= 1;
+      if (held.forms > 0) return;
       held.leaving = setTimeout(() => {
         if (requests.get(form) === held) requests.delete(form);
       }, REDRAW_MS);
@@ -52,7 +57,7 @@ export function useSubmitWhenReady<Request>({
         await submit(request);
         return;
       }
-      const next = { request };
+      const next = { request, forms: 0 };
       requests.set(form, next);
       setHeld(next);
     },
