@@ -58,12 +58,15 @@ export const WaitingCommandsTrack = memo(function WaitingCommandsTrack({
   const commands = useMemo(() => pendingCommands(rows.map((row) => row.todo)), [rows]);
 
   if (commands.length === 0) return null;
-  const text = t("needsYou.todos.waitingPill", { commands: commandName(commands[0]) });
-  const more =
-    commands.length > 1 ? t("needsYou.todos.more", { total: commands.length - 1 }) : undefined;
+  const name = commandName(commands[0]);
+  const text = t("needsYou.todos.waitingPill", { commands: name });
+  const moreCount = commands.length - 1;
+  const more = moreCount > 0 ? t("needsYou.todos.more", { total: moreCount }) : undefined;
+  // The mark already says that a command waits; what it does is what tells it from the last one.
+  const shared = { text: name, suffix: moreCount > 0 ? `+${moreCount}` : undefined };
   return (
     <ComposerTrackPill
-      segments={[{ bucket: "needs_command", text, suffix: more }]}
+      segments={[{ bucket: "needs_command", text, suffix: more, shared }]}
       panelTitle={t("needsYou.todos.waitingTitle")}
       panelStatus={null}
       testID="waiting-commands-pill"

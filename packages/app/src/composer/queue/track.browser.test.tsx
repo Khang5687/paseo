@@ -166,8 +166,15 @@ async function showQueue(count: number) {
   );
 }
 
-function buttons(label: string): HTMLElement[] {
-  return [...container.querySelectorAll<HTMLElement>(`[aria-label="${label}"]`)];
+type RowPart = "edit" | "send now" | "menu";
+const PARTS: Record<RowPart, string> = {
+  edit: '[data-testid^="composer-queue-edit-"]',
+  "send now": '[aria-label="Send queued message now"]',
+  menu: '[data-testid^="composer-queue-menu-"]',
+};
+/** One per row he sees. */
+function buttons(part: RowPart): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>(PARTS[part])];
 }
 
 async function screenOf(width: number, height: number) {
@@ -200,7 +207,7 @@ test("rule: tapping a queue button more than once in a hurry acts on one message
     asyncProperty(
       integer({ min: 2, max: 7 }),
       nat(),
-      constantFrom("Edit queued message", "Send queued message now", "Cancel queued message"),
+      constantFrom<RowPart>("edit", "send now"),
       array(nat(180), { minLength: 1, maxLength: 3 }),
       async (count, pick, label, gaps) => {
         await showQueue(count);
@@ -229,18 +236,34 @@ test("a message queued right after the last one left is a tap away", async () =>
   await screenOf(390, 844);
   fakeClock();
   await showQueue(1);
-  await act(async () => buttons("Edit queued message")[0]!.click());
-  expect(buttons("Edit queued message")).toHaveLength(0);
+  await act(async () => buttons("edit")[0]!.click());
+  expect(buttons("edit")).toHaveLength(0);
   await act(async () => host.hold([message(1)]));
-  await act(async () => buttons("Cancel queued message")[0]!.click());
+  await act(async () => buttons("send now")[0]!.click());
   expect(host.taken).toEqual(["message-0", "message-1"]);
+});
+
+test("a phone's row leaves its text the room, and cancels from its menu", async () => {
+  await screenOf(360, 792);
+  container.style.width = "336px";
+  fakeClock();
+  await showQueue(2);
+  expect(buttons("edit")[0]!.getBoundingClientRect().width).toBeGreaterThan(220);
+  await act(async () => buttons("menu")[1]!.click());
+  const cancel = () =>
+    [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+      (item) => item.textContent === "Cancel queued message",
+    );
+  await expect.poll(cancel).toBeDefined();
+  await act(async () => cancel()!.click());
+  await expect.poll(() => host.taken).toEqual(["message-1"]);
 });
 
 test("rule: with the keyboard up a queue is one line until he opens it, and one message stays", async () => {
   const pass = fakeClock();
   onTestFinished(() => keyboard.show(false));
   const toggle = () => page.getByTestId("composer-queue-collapse-toggle").element() as HTMLElement;
-  const shown = () => buttons("Cancel queued message").length;
+  const shown = () => buttons("menu").length;
   await assertProperty(
     asyncProperty(
       integer({ min: 1, max: 9 }),

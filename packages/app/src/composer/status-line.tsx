@@ -18,6 +18,12 @@ interface ComposerStatusLineValue {
 const ComposerStatusLineContext = createContext<ComposerStatusLineValue | null>(null);
 
 /**
+ * True while a card stands right above the composer's top line. What floats over the empty margin
+ * under the last message would lie on the card then.
+ */
+export const ComposerCardsAboveContext = createContext(false);
+
+/**
  * Whether this pill or track bar draws inside the phone's status line. Pills there drop their
  * border and fill and shrink to the line's height; the track bar stops floating over the
  * transcript.
@@ -50,7 +56,10 @@ export function ComposerStatusLine({
   /** The pane's tracks. */
   children: ReactNode;
   trailing: ReactNode;
-  /** The trailing pill came after the chat was drawn: alone, it stands over the chat's margin. */
+  /**
+   * The trailing pill came after the chat was drawn: alone, it stands over the chat's margin unless
+   * a card is there.
+   */
   isTrailingLate?: boolean;
   /** Holds the line's room while it is not known yet whether it has something to show. */
   keepsRoom?: boolean;
@@ -62,7 +71,8 @@ export function ComposerStatusLine({
   const isShown = hasPills || trailing != null;
   useEffect(() => onShownChange?.(isShown), [isShown, onShownChange]);
   const visible = isShown || keepsRoom;
-  const isOverChat = isShown && !hasPills && !keepsRoom && isTrailingLate;
+  const hasCardsAbove = useContext(ComposerCardsAboveContext);
+  const isOverChat = isShown && !hasPills && !keepsRoom && isTrailingLate && !hasCardsAbove;
   const placement = !visible ? styles.hidden : isOverChat && styles.overChat;
   return (
     <ComposerStatusLineContext.Provider value={value}>

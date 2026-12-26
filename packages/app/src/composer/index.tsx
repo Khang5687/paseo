@@ -124,6 +124,7 @@ import {
   uploadFileAttachments,
   type AttachmentPersister,
 } from "@/composer/actions";
+import { ComposerCardsAboveContext } from "@/composer/status-line";
 import { canEditPhoto } from "@/composer/photo-editor/can-edit";
 import { PhotoEditor } from "@/composer/photo-editor/photo-editor";
 import type { PhotoEditorDictation, PhotoEditResult } from "@/composer/photo-editor/types";
@@ -2960,6 +2961,10 @@ function ComposerContentImpl({
     </RenderProfile>
   );
 
+  const [hasCardsAbove, setHasCardsAbove] = useState(false);
+  const handleCardsLayout = useCallback((event: LayoutChangeEvent) => {
+    setHasCardsAbove(event.nativeEvent.layout.height > 0);
+  }, []);
   const handleDockLayout = useCallback(
     (event: LayoutChangeEvent) => {
       if (isFullscreen) return;
@@ -3005,12 +3010,16 @@ function ComposerContentImpl({
           onLayout={handleDockLayout}
         >
           {isFullscreen || !pinnedCards ? null : (
-            <View style={styles.pinnedCards}>
+            <View style={styles.pinnedCards} onLayout={handleCardsLayout}>
               <ComposerCardCap>{pinnedCards}</ComposerCardCap>
             </View>
           )}
           <View style={inputAreaContentStyle}>
-            {isFullscreen ? null : topAccessory}
+            {isFullscreen ? null : (
+              <ComposerCardsAboveContext.Provider value={hasCardsAbove}>
+                {topAccessory}
+              </ComposerCardsAboveContext.Provider>
+            )}
             {!isFullscreen && hasAgent && queueAvailability !== false ? (
               <ComposerQueueTrack
                 serverId={serverId}

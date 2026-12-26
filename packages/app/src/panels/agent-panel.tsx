@@ -1,4 +1,5 @@
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { ComposerCardsAboveContext } from "@/composer/status-line";
 import { useNativeSplashHold } from "@/native-splash";
 import {
   loadingSwitchContent,
@@ -18,6 +19,7 @@ import React, {
   memo,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useMemo,
   useRef,
@@ -1377,6 +1379,16 @@ function useDraftHistoryControl({
   return { control, isLate };
 }
 
+/** Stands over the chat's empty margin, so the chat does not move for it; a card has that place. */
+function LateDraftHistory({ children }: { children: ReactNode }) {
+  if (useContext(ComposerCardsAboveContext)) return children;
+  return (
+    <View style={styles.lateDraftHistory}>
+      <View style={styles.lateDraftHistoryPill}>{children}</View>
+    </View>
+  );
+}
+
 // oxlint-disable-next-line complexity
 const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
   conversationKey,
@@ -1509,11 +1521,7 @@ const ChatAgentReadyContent = memo(function ChatAgentReadyContent({
       );
     }
     if (!isDraftHistoryLate) return draftHistoryControl;
-    return (
-      <View style={styles.lateDraftHistory}>
-        <View style={styles.lateDraftHistoryPill}>{draftHistoryControl}</View>
-      </View>
-    );
+    return <LateDraftHistory>{draftHistoryControl}</LateDraftHistory>;
   }, [
     agentId,
     draftHistoryControl,

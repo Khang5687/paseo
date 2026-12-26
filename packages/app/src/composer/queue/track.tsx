@@ -36,6 +36,7 @@ import {
 } from "@/components/ui/icon-button-chrome";
 import type { MenuTriggerState } from "@/components/ui/menu";
 import { paneContentToolbarIconSize, ToolbarButton } from "@/components/ui/pane-content-toolbar";
+import { PressHighlight } from "@/components/ui/press-highlight";
 import { ScrollView } from "@/components/ui/scroll-view";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative, isWeb } from "@/constants/platform";
@@ -44,7 +45,7 @@ import { COMPOSER_PADDING_HORIZONTAL } from "@/composer/input/toolbar-rails";
 import { useKeyboardIsOver } from "@/keyboard/shift";
 import { useHostFeatureAvailability } from "@/runtime/host-features";
 import { useSessionStore } from "@/stores/session-store";
-import { ICON_SIZE } from "@/styles/theme";
+import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { confirmDialog } from "@/utils/confirm-dialog";
 import {
   cancelQueuedMessage,
@@ -73,6 +74,9 @@ const ThemedX = withUnistyles(X);
 const moveToTopIcon = <ThemedArrowUpToLine size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 const moveUpIcon = <ThemedArrowUp size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
 const moveDownIcon = <ThemedArrowDown size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
+const destructiveIconColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
+const editIcon = <ThemedPencil size={ICON_SIZE.sm} uniProps={mutedIconColorMapping} />;
+const removeIcon = <ThemedX size={ICON_SIZE.sm} uniProps={destructiveIconColorMapping} />;
 
 /** A few rows and the top of the next, so a longer queue reads as scrollable. */
 const QUEUE_MAX_HEIGHT = 240;
@@ -412,6 +416,50 @@ function selectSenderTitles(items: readonly PaseoAgentQueueItem[], hostId: strin
   };
 }
 
+function QueueRowContent({ row }: { row: QueueRowView }): ReactElement {
+  return (
+    <>
+      {row.label ? (
+        <View style={styles.meta}>
+          <LineIcon>
+            {row.icon === "change_request" ? (
+              <ThemedGitPullRequest size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+            ) : (
+              <ThemedBot size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+            )}
+          </LineIcon>
+          <Text style={styles.metaText} numberOfLines={1}>
+            {row.label}
+          </Text>
+        </View>
+      ) : null}
+      {row.preview ? (
+        <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
+          {row.preview}
+        </Text>
+      ) : null}
+      {row.attachmentLabel ? (
+        <View style={styles.meta}>
+          <LineIcon>
+            <ThemedPaperclip size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+          </LineIcon>
+          <Text style={styles.metaText}>{row.attachmentLabel}</Text>
+        </View>
+      ) : null}
+      {row.switchLabel ? (
+        <View style={styles.meta}>
+          <LineIcon>
+            <ThemedArrowRightLeft size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
+          </LineIcon>
+          <Text style={styles.metaText} numberOfLines={1}>
+            {row.switchLabel}
+          </Text>
+        </View>
+      ) : null}
+    </>
+  );
+}
+
 /**
  * One queued message inside its hover target. The drag grip shows while the pointer is over the
  * row, keyboard focus is inside it, or the row is dragged, and always where there is no hover.
@@ -449,6 +497,7 @@ function QueueRow({
   const [hasFocus, setHasFocus] = useState(false);
   const handleFocus = useCallback(() => setHasFocus(true), []);
   const handleBlur = useCallback(() => setHasFocus(false), []);
+  const canMove = index !== null && count > 1;
   const gripVisible = isHovered || hasFocus || dragging || isNative || isCompact;
 
   return (
@@ -469,54 +518,39 @@ function QueueRow({
             <ThemedGripVertical size={DRAG_GRIP_SIZE} uniProps={extraMutedIconColorMapping} />
           </DraggableListHandle>
         ) : null}
-        <View style={styles.body}>
-          {row.label ? (
-            <View style={styles.meta}>
-              <LineIcon>
-                {row.icon === "change_request" ? (
-                  <ThemedGitPullRequest size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-                ) : (
-                  <ThemedBot size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-                )}
-              </LineIcon>
-              <Text style={styles.metaText} numberOfLines={1}>
-                {row.label}
-              </Text>
-            </View>
-          ) : null}
-          {row.preview ? (
-            <Text style={styles.preview} numberOfLines={2} ellipsizeMode="tail">
-              {row.preview}
-            </Text>
-          ) : null}
-          {row.attachmentLabel ? (
-            <View style={styles.meta}>
-              <LineIcon>
-                <ThemedPaperclip size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-              </LineIcon>
-              <Text style={styles.metaText}>{row.attachmentLabel}</Text>
-            </View>
-          ) : null}
-          {row.switchLabel ? (
-            <View style={styles.meta}>
-              <LineIcon>
-                <ThemedArrowRightLeft size={ICON_SIZE.xs} uniProps={mutedIconColorMapping} />
-              </LineIcon>
-              <Text style={styles.metaText} numberOfLines={1}>
-                {row.switchLabel}
-              </Text>
-            </View>
-          ) : null}
-        </View>
+        {isCompact && row.canEdit ? (
+          <PressHighlight
+            style={styles.body}
+            highlightStyle={styles.bodyPressed}
+            accessibilityRole="button"
+            accessibilityHint={t("composer.queue.edit")}
+            disabled={row.disabled}
+            onPress={handleEdit}
+            testID={`composer-queue-edit-${row.id}`}
+          >
+            <QueueRowContent row={row} />
+          </PressHighlight>
+        ) : (
+          <View style={styles.body}>
+            <QueueRowContent row={row} />
+          </View>
+        )}
         <View style={styles.actions}>
-          {index !== null && count > 1 ? (
-            <MoveMenu row={row} index={index} count={count} iconSize={iconSize} onMove={onMove} />
+          {isCompact || canMove ? (
+            <QueueRowMenu
+              row={row}
+              index={canMove ? index : null}
+              count={count}
+              iconSize={iconSize}
+              onMove={onMove}
+              onEdit={isCompact && row.canEdit ? handleEdit : undefined}
+              onRemove={isCompact ? handleCancel : undefined}
+            />
           ) : null}
-          {row.canEdit ? (
+          {!isCompact && row.canEdit ? (
             <ToolbarButton
               label={t("composer.queue.edit")}
               tooltipSide="top"
-              compact={isCompact}
               disabled={row.disabled}
               onPress={handleEdit}
             >
@@ -532,39 +566,45 @@ function QueueRow({
           >
             <ThemedArrowUp size={iconSize} uniProps={mutedIconColorMapping} />
           </ToolbarButton>
-          <ToolbarButton
-            label={t("composer.queue.cancel")}
-            tooltipSide="top"
-            compact={isCompact}
-            disabled={row.disabled}
-            onPress={handleCancel}
-          >
-            <ThemedX size={iconSize} uniProps={mutedIconColorMapping} />
-          </ToolbarButton>
+          {isCompact ? null : (
+            <ToolbarButton
+              label={t("composer.queue.cancel")}
+              tooltipSide="top"
+              disabled={row.disabled}
+              onPress={handleCancel}
+            >
+              <ThemedX size={iconSize} uniProps={mutedIconColorMapping} />
+            </ToolbarButton>
+          )}
         </View>
       </View>
     </View>
   );
 }
 
-/** The touch path to reordering: a drag needs a hold, these need one tap. */
-function MoveMenu({
+/**
+ * The row's quieter actions: reordering without a drag, and on a phone also Edit and Remove. Four
+ * buttons in the row left its text half of a phone's width, with Remove beside Send now.
+ */
+function QueueRowMenu({
   row,
   index,
   count,
   iconSize,
   onMove,
+  onEdit,
+  onRemove,
 }: {
   row: QueueRowView;
-  index: number;
+  /** Null when the message has nowhere to move. */
+  index: number | null;
   count: number;
   iconSize: number;
   onMove: (messageId: string, toIndex: number) => void;
+  onEdit?: () => void;
+  onRemove?: () => void;
 }): ReactElement {
   const { t } = useTranslation();
-  const handleMoveToTop = useCallback(() => onMove(row.id, 0), [onMove, row.id]);
-  const handleMoveUp = useCallback(() => onMove(row.id, index - 1), [index, onMove, row.id]);
-  const handleMoveDown = useCallback(() => onMove(row.id, index + 1), [index, onMove, row.id]);
   const label = t("composer.queue.actions");
   return (
     <DropdownMenu compactMode="sheet">
@@ -579,21 +619,58 @@ function MoveMenu({
         <ThemedMoreVertical size={iconSize} uniProps={mutedIconColorMapping} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" width={200} sheetTitle={label}>
-        <DropdownMenuItem leading={moveToTopIcon} disabled={index === 0} onSelect={handleMoveToTop}>
-          {t("composer.queue.moveToTop")}
-        </DropdownMenuItem>
-        <DropdownMenuItem leading={moveUpIcon} disabled={index === 0} onSelect={handleMoveUp}>
-          {t("composer.queue.moveUp")}
-        </DropdownMenuItem>
-        <DropdownMenuItem
-          leading={moveDownIcon}
-          disabled={index === count - 1}
-          onSelect={handleMoveDown}
-        >
-          {t("composer.queue.moveDown")}
-        </DropdownMenuItem>
+        {onEdit ? (
+          <DropdownMenuItem leading={editIcon} onSelect={onEdit}>
+            {t("composer.queue.edit")}
+          </DropdownMenuItem>
+        ) : null}
+        {index === null ? null : (
+          <MoveItems messageId={row.id} index={index} count={count} onMove={onMove} />
+        )}
+        {onRemove ? (
+          <DropdownMenuItem leading={removeIcon} destructive onSelect={onRemove}>
+            {t("composer.queue.cancel")}
+          </DropdownMenuItem>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+function MoveItems({
+  messageId,
+  index,
+  count,
+  onMove,
+}: {
+  messageId: string;
+  index: number;
+  count: number;
+  onMove: (messageId: string, toIndex: number) => void;
+}): ReactElement {
+  const { t } = useTranslation();
+  const handleMoveToTop = useCallback(() => onMove(messageId, 0), [messageId, onMove]);
+  const handleMoveUp = useCallback(() => onMove(messageId, index - 1), [index, messageId, onMove]);
+  const handleMoveDown = useCallback(
+    () => onMove(messageId, index + 1),
+    [index, messageId, onMove],
+  );
+  return (
+    <>
+      <DropdownMenuItem leading={moveToTopIcon} disabled={index === 0} onSelect={handleMoveToTop}>
+        {t("composer.queue.moveToTop")}
+      </DropdownMenuItem>
+      <DropdownMenuItem leading={moveUpIcon} disabled={index === 0} onSelect={handleMoveUp}>
+        {t("composer.queue.moveUp")}
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        leading={moveDownIcon}
+        disabled={index === count - 1}
+        onSelect={handleMoveDown}
+      >
+        {t("composer.queue.moveDown")}
+      </DropdownMenuItem>
+    </>
   );
 }
 
@@ -668,6 +745,9 @@ const styles = StyleSheet.create((theme) => ({
     flex: 1,
     minWidth: 0,
     gap: theme.spacing[1],
+  },
+  bodyPressed: {
+    opacity: 0.6,
   },
   meta: {
     flexDirection: "row",
