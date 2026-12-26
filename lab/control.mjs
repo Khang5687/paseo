@@ -530,6 +530,23 @@ for (const variant of variants) {
         }
       }
 
+      try {
+        // One name twice in a picked folder: the number goes before the extension.
+        shell("rm -rf /sdcard/Download/Paseo/* /sdcard/Documents/Work/*");
+        for (const round of [1, 2]) {
+          await clean();
+          await openFromChat(LETTER);
+          await tapText(/^Download$/);
+          for (let left = 60; left > 0 && !inFront().includes("documentsui"); left -= 1) await sleep(1000);
+          await pickFolder(PLACES.documents, `${variant}-${link}-twice-${round}`);
+          await sleep(1500);
+        }
+        console.log("one name twice", link, landed());
+      } catch (error) {
+        failed = true;
+        console.log("one name twice FAILED", error.message);
+        await launch();
+      }
       for (const [name, size] of Object.entries(files)) {
         for (const [place, folder] of Object.entries(PLACES)) {
           const step = `${variant}-${link}-${place}-${name}`;
