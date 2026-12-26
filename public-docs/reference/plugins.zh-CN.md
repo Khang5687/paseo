@@ -2288,7 +2288,7 @@ client.addNeedsYouItem({
 
 `addNeedsYouLink({ id, title, icon, screenId, everyHost?, useNote? })` 在 等你处理 页面顶部放置一行，点按后打开你用 `addScreen` 添加的某个界面。这一行始终显示，没有任何事项等待时也一样，并且从不计入按钮上的数字。等待用户处理的事项请使用 `addNeedsYouItem`。
 
-`useNote` 是一个 React hook，返回显示在标题后面的几个字；返回 `null` 则只显示标题。应用只在该页面打开时用 `PluginHostProps` 调用它。安装在多台主机上的插件只有一行，打开第一台主机上的副本。设置 `everyHost: true` 后，每台主机各有一行，并标出主机名称。点按某一行会在该行对应的主机上打开界面。
+`useNote` 是一个 React hook，返回显示在标题后面的几个字；返回 `null` 则只显示标题。应用只在该页面打开时用 `PluginHostProps` 调用它。安装在多台主机上的插件只有一行，对应你的界面上次显示的主机，没有则为第一台主机。设置 `everyHost: true` 后，每台主机各有一行，并标出主机名称。点按某一行会在该行对应的主机上打开界面。
 
 ```tsx
 client.addNeedsYouLink?.({

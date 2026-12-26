@@ -2826,7 +2826,7 @@ waits, and it never adds to the number. Use `addNeedsYouItem` for what waits on 
 
 `useNote` is a React hook that gives a few words to show after the title, or `null` for the title
 alone. The app calls it with `PluginHostProps` only while the page is open. A plugin installed on
-several hosts has one row, which opens the first host's copy. With `everyHost: true` each host has
+several hosts has one row, for the host your screens last showed, else the first. With `everyHost: true` each host has
 its own row with the host's name on it. Pressing a row opens the screen on that row's host.
 
 ```tsx
