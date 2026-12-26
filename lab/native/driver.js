@@ -218,7 +218,14 @@ function matches(root, until) {
       Boolean(walk(now.child, (node) => covers.includes(testIdOf(node)))) ||
       isSwitchCoverUp();
     if (!isCovered) until.shownAt ??= performance.now();
-    return !isCovered;
+    if (isCovered || !until.news) return !isCovered;
+    // The words that came to the host after the phone last had the chat.
+    return Boolean(walk(now.child, ({ memoizedProps: props }) => {
+      const words = typeof props === "string" ? props : [props?.children, props?.text, props?.message];
+      return typeof words === "string"
+        ? words.includes(until.news)
+        : words.some((word) => typeof word === "string" && word.includes(until.news));
+    }));
   }
   // A page built ahead is in the tree before the tap, on a screen the navigator keeps at 0.
   return Boolean(
@@ -417,6 +424,7 @@ const commands = {
       marks,
       panel: until.panelAt && until.panelAt - start,
       message: until.messageAt && until.messageAt - start,
+      shown: until.shownAt && until.shownAt - start,
       listed: until.listedAt && until.listedAt - start,
       first: until.firstAt && until.firstAt - start,
       top: until.topAt && until.topAt - start,

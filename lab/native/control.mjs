@@ -1158,6 +1158,49 @@ async function session(variant, count) {
     return;
   }
   const opened = [];
+  if (process.env.LABEL.includes("news")) {
+    // Each chat gets one message on the host after the phone last had it. The clock stops on its words.
+    const { DaemonClient } = await import(`${process.cwd()}/packages/client/dist/daemon-client.js`);
+    const client = new DaemonClient({
+      url: "ws://127.0.0.1:6812/ws",
+      clientId: `news-${Date.now()}`,
+      clientType: "cli",
+      appVersion: "0.99.0",
+      reconnect: { enabled: false },
+    });
+    await client.connect();
+    const byWorkspace = new Map(chats.map((chat) => [chat.workspaceId, chat]));
+    const openWithNews = async (part, workspaceId, pause) => {
+      await drawer();
+      const news = `News${Date.now()}`;
+      const { agentId } = byWorkspace.get(workspaceId);
+      await client.sendAgentMessage(agentId, `${news}: emit 1 coalesced agent stream updates`);
+      await client.waitForFinish(agentId, 60_000);
+      await sleep(pause);
+      await measure(part, { ...opening(workspaceId), until: { ...deck(workspaceId), news } });
+    };
+    // The app has read ahead what it wants to by now.
+    await sleep(25_000);
+    await drawer();
+    const rows = (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
+    await ask("press", opening(home.workspaceId));
+    await sleep(3000);
+    const targets = rows.filter((id) => byWorkspace.has(id) && id !== home.workspaceId).slice(0, 6);
+    const road = (part, pause, ids) =>
+      attempt(variant, part, async () => {
+        for (const id of ids) await openWithNews(part, id, pause);
+      });
+    record(variant, "carried", { ...carried });
+    await road("news-new", 4000, targets);
+    await road("news-back", 4000, targets.slice(0, 4));
+    await road("news-back-soon", 0, targets.slice(0, 4));
+    await launch();
+    await sleep(8000);
+    await road("news-saved", 4000, targets);
+    record(variant, "carried", { ...carried });
+    await client.close();
+    return;
+  }
   await attempt(variant, "open-short", async () => {
     // "far": the app has been open for a minute, as when he reads one chat before he taps the next.
     if (isFar) {
