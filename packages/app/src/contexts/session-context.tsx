@@ -38,6 +38,7 @@ import {
   toDaemonServerInfo,
   useSessionStore,
 } from "@/stores/session-store";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { noteNotificationData } from "@/notes/notification";
@@ -195,6 +196,13 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
   useEffect(() => {
     viewedTimelineSyncRef.current?.setActive(isAppVisible);
   }, [isAppVisible]);
+
+  // COMPAT(timelineStoredOnly): added after v0.22.4, remove gate after 2027-06-26.
+  const canReadAhead = useHostFeature(serverId, "timelineStoredOnly");
+  useEffect(() => {
+    if (!canReadAhead || !isConnected || !isAppVisible) return undefined;
+    return getHostRuntimeStore().readTimelinesAhead(serverId);
+  }, [canReadAhead, isAppVisible, isConnected, serverId]);
 
   // Client activity tracking (heartbeat, push token registration)
   useClientActivity({
@@ -376,6 +384,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       afterPaint: afterPaintScheduler,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {
@@ -441,9 +450,15 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
 
-  useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
+  // Straight from the client: a sign-in draws the whole app again, and the question for the chat on
+  // screen would wait behind that.
+  useEffect(
+    () =>
+      client.subscribeConnectionStatus(({ status }) =>
+        viewedTimelineSyncRef.current?.setConnected(status === "connected"),
+      ),
+    [client],
+  );
 
   // Fired notes ride their own feed: hosts that predate notes reject the unknown event name,
   // which would break the main feed below.

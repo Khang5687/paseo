@@ -170,20 +170,32 @@ per chat. The daemon attaches before it compares, so an entry committed in betwe
 counts as behind. `current` means the agent is loaded, the epoch matches, and the cursor is at the
 head; it completes catch-up with no fetch. The response carries the agent row for each `current`
 chat, because the timeline fetch is also what refreshes that row and the replica cache stores only
-part of it. `behind`, or no entry, runs the bounded catch-up. The subscribe handler never loads an
-agent, so an agent the daemon has not loaded answers `behind` and resumes in that fetch. Hosts without `features.timelineFreshnessCheck` get no cursors and always fetch.
+part of it. An answer of only `current` waits until a phone's switch to the chat has ended
+(`whenRevealed`): storing it draws nothing new and would hold the JS thread before the chat is on
+screen. Only its use waits: the subscription it replaced ends at once, or two would deliver each row
+twice. A row or page of a chat takes the waiting answer in first, so the row extends a cursor that is
+already current. `behind`, or no entry, runs the bounded catch-up at once. The subscribe handler never loads
+an agent, so an agent the daemon has not loaded answers `behind` and resumes in that fetch. Hosts
+without `features.timelineFreshnessCheck` get no cursors and always fetch.
+
+A chat opened from its notification skips that question: it surely has news, so it sends its
+`after` fetch beside the subscribe request and no cursor, which saves a trip to the host. A tap in
+the list keeps the question, also for a chat whose row says it has news: there the page arrived
+while the chat was being built, and the first words came later for it.
 
 A chat with no history, in memory or in a synchronous cache read, sends its `tail` fetch right after
-the subscribe request, without waiting for the response or for the rest of cache preparation. The
-daemon handles the two concurrently, so the fetch can read history before the subscription is
-attached, and a row appended in between reaches neither. After the response, the chat therefore
-reads once more, after the tail it applied. The chat does not wait on that read to be ready. The
-read waits until the chat is on screen and the frame showing the tail has painted, so it does not
-compete with list placement; a gap reported by a live row waits with it. A read that finds nothing
-new publishes and persists nothing. The early fetch also needs a subscribe request with no cursors:
-with cursors the daemon answers after it attaches, and the client drops live rows for a subscription
-it does not know yet. A cache that can only be read asynchronously does not count as empty: the chat
-waits for the read and resumes from what it finds.
+the subscribe request, without waiting for the response or for the rest of cache preparation. For
+it and for a chat that skipped the question, the daemon handles the two requests concurrently, so
+the fetch can read history before the subscription is attached, and a row appended in between
+reaches neither. After the response, the chat therefore reads once more, after the page it applied.
+The chat does not wait on that read to be ready. The read waits until the chat is on screen and the
+frame showing the page has painted, so it does not compete with list placement; a gap reported by a
+live row waits with it. A read that finds nothing new publishes and persists nothing. The early
+`tail` also needs a subscribe request with no cursors: with cursors the daemon answers after it
+attaches, and the client drops live rows for a subscription it does not know yet. An early `after`
+may run beside the cursors of other chats: the read that follows brings those rows. A cache that can
+only be read asynchronously does not count as empty: the chat waits for the read and resumes from
+what it finds.
 
 A chat whose history has never arrived still opens with its header and composer when the agent is
 known. An offline host or a failed first load is reported where the history would be, so the pane
@@ -334,6 +346,15 @@ first hydrates, it marks no agent as archived. Deleting the agent clears the tra
 
 Removing the host from the registry is the destructive boundary: it stops the runtime and clears the
 session and host-scoped setup state together.
+
+A tap waits for the host when the device lacks the chat's last messages: the chat is new here, or got
+news since it was last shown. `packages/app/src/timeline/read-ahead.ts` fetches those beforehand: one
+chat at a time over all hosts, only while the app is in front and no chat loads, with a share of reads
+and data per hour. A chat that works is read when it settles or asks, because half an answer looks
+finished. A chat that is not in memory gets its page in the replica only; the session store stays as
+it is. It asks with `storedOnly`, so
+the host answers from stored history and never starts the agent. A host without
+`server_info.features.timelineStoredOnly` would start it, so nothing is read ahead there.
 
 The timeline owner asks durable replica storage for an agent when that agent becomes visible. An
 accepted row paints immediately before subscription acknowledgement or timeline fetch. The stored

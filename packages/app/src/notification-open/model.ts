@@ -1,6 +1,7 @@
 import type { Note } from "@/notes/model";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginNotificationOpenTarget } from "@getpaseo/protocol/messages";
+import { announcedNews } from "@/timeline/news";
 import { buildHostRootRoute } from "@/utils/host-routes";
 import type { NotificationOpenSource, NotificationTap } from "./source";
 
@@ -133,6 +134,14 @@ interface NotificationOpenRouterDeps {
     target: Extract<NotificationOpenTarget, { kind: "plugin" }>,
   ) => void | Promise<void>;
   whenReadyToNavigate: () => Promise<void>;
+  /** Connects to the host now if its link is gone. */
+  callHost?: (serverId: string) => void;
+}
+
+/** Before the app can navigate: the chat it restores at a start can be the one of the notification. */
+function announceNews(tap: NotificationTap): void {
+  const target = parseNotificationOpenTarget(tap.data);
+  if (target?.kind === "agent") announcedNews.add(target.serverId, target.agentId);
 }
 
 export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
@@ -159,6 +168,10 @@ export function createNotificationOpenRouter(deps: NotificationOpenRouterDeps) {
   async function receive(tap: NotificationTap) {
     if (handledIds.has(tap.id)) return;
     handledIds.add(tap.id);
+    announceNews(tap);
+    // The tap is known before the app hears that it is in front, and drawing the chat holds that up.
+    const serverId = parseNotificationOpenTarget(tap.data)?.serverId;
+    if (serverId) deps.callHost?.(serverId);
     await deps.whenReadyToNavigate();
     const target = parseNotificationOpenTarget(tap.data);
     if (target?.kind === "note") {
