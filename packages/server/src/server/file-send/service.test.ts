@@ -214,19 +214,19 @@ describe("send to device", () => {
         registry = FileDeviceRegistry.inMemory(clock);
         service = new FileSendService({ ...deps(), registry });
         live.clear();
-        const best = new Map<string, { id: string; open: boolean }>();
+        const best = new Map<string, { id: string; open: number }>();
         for (const [index, { device, open }] of entries.entries()) {
           const name = owned[device % owned.length];
           const id = `route-${index}`;
           now += 60_000;
           registry.register({ deviceId: id, name, kind: name.includes("Mac") ? "desktop" : "web" });
           if (open) live.set(id, [target(true).liveTarget]);
-          if (open || !best.get(name)?.open) best.set(name, { id, open });
+          const opened = best.get(name)?.open ?? 0;
+          if (open || opened === 0) best.set(name, { id, open: opened + Number(open) });
         }
         const listed = service.listDevices();
-        for (const [name, { id }] of best) {
-          const { all, open } = entriesNamed(listed, name);
-          expect(all).toBe(Math.max(1, open));
+        for (const [name, { id, open }] of best) {
+          expect(entriesNamed(listed, name)).toEqual({ all: Math.max(1, open), open });
           const wanted = shout ? name.toUpperCase() : name;
           expect(pickSendTarget(listed, wanted).deviceId).toBe(id);
         }
