@@ -288,6 +288,20 @@ it("a pull that rebases goes on with nothing new, unless it takes a merge apart"
   expect(readFileSync(join(target, ".env"), "utf8")).toBe(MINE);
 });
 
+it("a pull that rebases sees that the remote dropped a commit, with nothing new", async () => {
+  const action = ACTIONS["pull that rebases"]!;
+  open(action);
+  commit(other(), "dropped.txt", "dropped later\n");
+  git(target, "merge", "-q", "--ff-only", "remote");
+  commit(target, ".env", "in git once\n");
+  git(target, "rm", "-q", "--cached", ".env");
+  git(target, "commit", "-qm", "take .env out");
+  write(target, ".env", MINE);
+  git(other(), "reset", "-q", "--hard", "HEAD~1");
+  await expect(action.run()).rejects.toThrow("overwrite .env in");
+  expect(readFileSync(join(target, ".env"), "utf8")).toBe(MINE);
+});
+
 it.each(["feat/a=b", "a.b=c"])("pulls on the branch %s", async (branch) => {
   open(ACTIONS.pull!);
   git(target, "branch", "-m", branch);
