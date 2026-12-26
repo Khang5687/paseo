@@ -46,6 +46,9 @@ export function fileFacts({ seconds, size }: { seconds: number | null; size: num
   return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")} · ${sizeText(size)}`;
 }
 
+/** The end of a host name says whose page it is, so a long one loses its start. */
+export const shortHost = (host: string): string => (host.length > 24 ? `…${host.slice(-23)}` : host);
+
 /** Heads the card. The site stands in the line under it. */
 export function cardTitle(card: PostCard): string {
   if (card.liveText !== null) return card.to ? `Change your reply to ${card.to}` : "Change your post";

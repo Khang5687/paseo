@@ -323,6 +323,10 @@ test("pictures: long, video, live change, wrong words, unclear, failed, several"
     await drop(
       await shootOne("other-site", { site: "lobsters", page: "https://lobste.rs/s/abc", where: null, text: "Yes, on both." }),
     );
+    const lookalike = "github.com.login.pages.something.evil.org";
+    const odd = await shootOne("odd-host", { site: lookalike, page: `https://${lookalike}/x`, text: "Hi" });
+    await expect(card.getByTestId("post-card-details")).toContainText("something.evil.org");
+    await drop(odd);
     await drop(
       await shootOne("new-post", { to: null, their_words: null, site: "hn", page: "https://news.ycombinator.com/submit", where: null, title: "Show HN: Throwback32, run 32-bit Android games on 64-bit phones", text: "I made an app that runs old 32-bit games on phones that only do 64-bit." }),
     );
@@ -359,6 +363,17 @@ test("pictures: long, video, live change, wrong words, unclear, failed, several"
     await post("/failed", me, { id, why: "XDA asks for the password again", maybe_out: false });
     await expect(main).toHaveText("Try again");
     await shoot(page, "failed-phone");
+    // He tries again, takes it back, and finds it on the page.
+    await main.click();
+    await page.getByTestId("post-card-cancel").click();
+    await expect(main).toHaveText("Post");
+    await card.getByTestId("post-card-details").click();
+    await shoot(page, "out-already-phone");
+    await card.getByText("It is out already").click();
+    await expect(page.getByTestId("post-card-done")).toContainText("Posted");
+    await page.getByTestId("post-card-X").click();
+    await expect(page.getByTestId("post-card-done")).toHaveCount(0);
+    await ask(me, { their_words: "Which phone?", text: "Oldest one" });
 
     for (const n of [1, 2, 3]) await ask(me, { to: `friend${n}`, text: `Number ${n}` });
     await ask(null, { site: "reddit", page: "https://www.reddit.com/r/androidgaming/", to: null, their_words: null, where: "r/androidgaming", text: "Hello" });

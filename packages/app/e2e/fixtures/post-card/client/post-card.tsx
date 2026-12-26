@@ -3,7 +3,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { BubbleList, Buttons, BusyButton, Problem, useRest, type Choice } from "./copied/review-parts";
+import { BubbleList, Buttons, BusyButton, Link, Problem, useRest, type Choice } from "./copied/review-parts";
 import {
   OLD_AFTER_MS,
   agentPosts,
@@ -17,7 +17,7 @@ import {
 import { Files, type OpenFile } from "./files";
 import { editKey, forget, remember, usePostMemory } from "./memory";
 import { makePostStyles, type PostStyles } from "./post-styles";
-import { ageText, cardTitle, clockText, isDone, lineText, noteText, problemText, shortAge } from "./wording";
+import { ageText, cardTitle, clockText, isDone, lineText, noteText, problemText, shortAge, shortHost } from "./wording";
 import { PostText, Quote } from "./words";
 
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
@@ -74,6 +74,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
         <View style={styles.details}>
           <Text selectable style={styles.small}>{card.page}</Text>
           <Text style={styles.small}>{`Asked: ${clockText(card.askedAt, now)}. Version ${card.version}. Id: ${card.id}`}</Text>
+          {card.tried && card.state === "waiting" ? <OutAlready acts={acts} busy={busy} onOut={() => answer("posted")} styles={styles} /> : null}
         </View>
       ) : null}
       {typing ? (
@@ -258,10 +259,10 @@ function Head({
   const under = wishing
     ? [cardTitle(card)]
     : [
+        // A site without its own badge is named by its host.
+        isKnownSite(card.site) ? null : shortHost(card.site),
         shortAge(card.askedAt, now),
         card.version > 1 ? `v${card.version}` : null,
-        // A site without its own badge is named by its host.
-        isKnownSite(card.site) ? null : card.site,
         card.where ?? (isKnownSite(card.site) ? siteName(card.site) : null),
       ];
   return (
@@ -341,6 +342,23 @@ function Body({
           card.files.length === 0 ? null : <Files card={card} openFile={openFile} styles={styles} />,
         ];
   return <BubbleList styles={styles} items={parts.flatMap((node, index) => (node ? [{ key: index, node }] : []))} />;
+}
+
+/** After a try and a Cancel he may find it on the page after all. Rare, so it stands with the details. */
+function OutAlready({ acts, busy, onOut, styles }: { acts: string; busy: boolean; onOut: () => void; styles: PostStyles }) {
+  const { resting, finger, guard } = useRest(acts);
+  return (
+    <View style={busy || resting ? styles.faded : null} {...finger}>
+      <Link
+        icon="Check"
+        label="It is out already"
+        onPress={guard(() => {
+          if (!busy) onOut();
+        })}
+        styles={styles}
+      />
+    </View>
+  );
 }
 
 function StopButton({ acts, busy, onStop, styles }: { acts: string; busy: boolean; onStop: () => void; styles: PostStyles }) {
@@ -451,7 +469,7 @@ export function PostLine({ card, now, styles, onOpen }: { card: PostCard; now: n
       ) : done ? (
         <>
           <IconButton icon="ExternalLink" label="Open the post" onPress={openLink} styles={styles} />
-          <IconButton icon="X" label="Close" onPress={() => answer("close")} styles={styles} />
+          <IconButton icon="X" label="Close" onPress={() => (busy ? undefined : answer("close"))} styles={styles} />
         </>
       ) : (
         <IconButton icon="ChevronUp" label="Show the whole card" onPress={onOpen} styles={styles} />
