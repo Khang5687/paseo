@@ -12,6 +12,7 @@ node /tmp/lab/native/long-reply.mjs || exit 1
 env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/speed-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
+curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors http://127.0.0.1:6812/api/health
 if ! node /tmp/lab/seed-app-speed.mjs --url http://127.0.0.1:6812 --projects /tmp/speed-projects \
   --world /tmp/world.json --client "$PWD/packages/client/dist/daemon-client.js"; then
   tail -40 "$out/daemon.log"
