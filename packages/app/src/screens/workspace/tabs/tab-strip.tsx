@@ -61,6 +61,7 @@ import {
 import { buildDeterministicWorkspaceTabId } from "@/workspace-tabs/identity";
 import { getCloseButtonTestId } from "@/screens/workspace/workspace-tab-menu";
 import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
+import { useArtBehindContent } from "@/skins/apply-surfaces";
 import type { SurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
   resolveWorkspaceTabChipBackdrop,
@@ -473,6 +474,17 @@ const TabRowHover = createContext<{
   tabCount: number;
 } | null>(null);
 
+/**
+ * Whether the name ends before the close button instead of running under its fade: without a hover
+ * the button is always there, and over background art the fade has nothing to paint with while the
+ * spinner of a closing tab shows.
+ */
+function useNameEndsBeforeClose(isClosingTab: boolean): boolean {
+  const revealsWithoutHover = useRevealsWithoutHover();
+  const hasArtBehind = useArtBehindContent();
+  return revealsWithoutHover || (isClosingTab && hasArtBehind);
+}
+
 function TabChip({
   tab,
   index,
@@ -536,9 +548,7 @@ function TabChip({
     isFilled,
   });
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
-  // Without a hover the close button is always there, so the name ends before it instead of
-  // running under its fade.
-  const hasOwnCloseRoom = showCloseButton && revealsWithoutHover;
+  const hasOwnCloseRoom = useNameEndsBeforeClose(isClosingTab) && showCloseButton;
   const showCloseControl = showCloseButton && (hovered || hasOwnCloseRoom || isClosingTab);
   // Capped, so only a tab too narrow for the full reach renders again after its first layout.
   const [closeReachWidth, setCloseReachWidth] = useState(TAB_FULL_CLOSE_REACH_WIDTH);

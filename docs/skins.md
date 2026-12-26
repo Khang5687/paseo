@@ -42,7 +42,9 @@ navigator paints its own container under every screen.
   in the canvas token draws nothing over art (the desktop sidebar's top scroll edge).
 - The phone's header and the find bar over a chat cut the chat off at their edge while art is
   behind it (`useArtBehindContent()`), instead of covering it. The chat keeps its size and insets,
-  so nothing jumps when the art loads after the chat. On Android the chat's own scroll view also
+  so nothing jumps when the art loads after the chat. The box that cuts is a native view from the
+  start (`collapsable={false}`): one that becomes a view takes its children out of the window and
+  back, and a text box in it loses its focus. On Android the chat's own scroll view also
   fades its top edge below the header: `fadingEdgeLength` on the list, placed by
   `isPaddingOffsetRequired` in `modules/paseo-scroll`.
 - A ring or badge that cuts itself out of an icon names the surface it stands on
@@ -50,6 +52,8 @@ navigator paints its own container under every screen.
   `canvasSidebar`, so the cut-out is empty over art. A dot's ring comes from `knockoutRing`: a
   transparent border alone would show the dot's fill and make the dot bigger. Do not compare a
   theme color with `"transparent"` to find out whether art is on: on the web it is a CSS variable.
+  In the sidebar, take the surface at rest from `useSidebarSurface()`: the phone's sheet stays
+  solid, and marks on it keep their gap.
 - `EdgeFade` paints, so it belongs only on a box that stays solid with art on, in that box's own
   color: a message bubble, a fullscreen sheet.
 
