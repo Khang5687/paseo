@@ -33,6 +33,7 @@ import {
   syncPhoneDownload,
   useForkUpdatesStore,
 } from "./store";
+import { useOpenBariStore } from "./use-open-baristore";
 import { ForkWhatsNewSheet } from "./whats-new-sheet";
 
 // Fork-only (Khang5687/paseo): asks the build host about new fork builds and shows the sidebar
@@ -48,11 +49,13 @@ const READY_NOTE_MS = 6_000;
 /** Build summary for the card: "Build Nov 30 · 08:56 · 15 changes". */
 export function useForkBuildSummary(): string | null {
   const { t } = useTranslation();
-  const status = useForkUpdatesStore((state) => state.source?.status ?? null);
-  if (!status?.newest) return null;
+  const source = useForkUpdatesStore((state) => state.source);
+  if (!source?.status.newest) return null;
+  const build = formatForkBuildLabel(source.status.newest.builtAt);
+  if (source.partialChanges) return t("forkUpdates.summaryNoCount", { build });
   return t("forkUpdates.summary", {
-    build: formatForkBuildLabel(status.newest.builtAt),
-    changes: t("forkUpdates.changes", { count: status.changes.length }),
+    build,
+    changes: t("forkUpdates.changes", { count: source.status.changes.length }),
   });
 }
 
@@ -74,7 +77,8 @@ export function ForkUpdateHost() {
   }, []);
 
   useEffect(() => {
-    if (!own || !feedHosts) return;
+    // An iPhone or iPad hears of updates from GitHub, with or without a host.
+    if (!own || (own.platform !== "ios" && !feedHosts)) return;
     void refreshForkUpdates();
     const interval = setInterval(() => void refreshForkUpdates(), REFRESH_MS);
     const subscription = AppState.addEventListener("change", (state) => {
@@ -173,6 +177,7 @@ function withoutProgress(download: ForkUpdateDownload): ForkUpdateDownload {
 function useForkUpdateCallout() {
   const { t } = useTranslation();
   const callouts = useSidebarCallouts();
+  const openBariStore = useOpenBariStore();
   const own = useForkUpdatesStore((state) => state.own);
   const updateAvailable = useForkUpdatesStore(
     (state) => state.source?.status.updateAvailable ?? false,
@@ -224,10 +229,12 @@ function useForkUpdateCallout() {
       ) : (
         cardBody(card, line, t)
       ),
-      actions: downloading ? [] : card.actions.map((action, index) => cardAction(action, index, t)),
+      actions: downloading
+        ? []
+        : card.actions.map((action, index) => cardAction(action, index, openBariStore, t)),
       testID: "fork-update-callout",
     });
-  }, [callouts, card, github, newestBuildId, summary, t]);
+  }, [callouts, card, github, newestBuildId, openBariStore, summary, t]);
 }
 
 /** The card's text; a failed update adds why and, on the Mac, where its log is. */
@@ -259,6 +266,7 @@ function cardTitle(card: ForkUpdateCard, github: boolean, t: TFunction): string 
     case "waitingWifi":
       return t("forkUpdates.card.waitingWifiTitle");
     case "waitingTap":
+    case "iosAvailable":
       return t("forkUpdates.card.waitingTapTitle");
     case "downloading":
       return t("forkUpdates.card.downloadingTitle");
@@ -316,6 +324,7 @@ function cardDescription(
     case "downloading":
     case "waitingWifi":
     case "waitingTap":
+    case "iosAvailable":
     case "macDownloading":
     case "macWaitingCharger":
       return summary;
@@ -325,6 +334,7 @@ function cardDescription(
 function cardAction(
   action: ForkUpdateCardAction,
   index: number,
+  openBariStore: () => void,
   t: TFunction,
 ): SidebarCalloutAction {
   // The last button is the one that moves the update forward.
@@ -371,6 +381,13 @@ function cardAction(
         onPress: () => void retryForkDownload(),
         variant,
         testID: "fork-update-retry",
+      };
+    case "openBariStore":
+      return {
+        label: t("forkUpdates.actions.openBariStore"),
+        onPress: openBariStore,
+        variant,
+        testID: "fork-update-open-baristore",
       };
   }
 }
