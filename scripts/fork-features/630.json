@@ -1,0 +1,10 @@
+{
+  "pr": 630,
+  "title": "fix(app): a row shows a chat's open question as soon as the app knows it",
+  "tests": [
+    "packages/app/src/runtime/replica-cache/index.test.ts",
+    "packages/app/src/utils/desktop-badge-state.test.ts",
+    "packages/app/src/workspace-status/open-questions.test.ts",
+    "packages/server/src/server/workspace-directory.test.ts"
+  ]
+}
