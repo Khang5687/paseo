@@ -1,6 +1,7 @@
 import { Alert } from "react-native";
 import { getDesktopHost, type DesktopDialogAskOptions } from "@/desktop/host";
 import { isNative } from "@/constants/platform";
+import { lendFocus } from "@/keyboard/focus-return";
 
 export interface ConfirmDialogInput {
   title: string;
@@ -67,21 +68,12 @@ function buildDesktopAskOptions(input: ConfirmDialogInput): DesktopDialogAskOpti
   };
 }
 
-function blurActiveWebElement(): void {
-  if (isNative) {
-    return;
-  }
-  const activeElement = (globalThis as { document?: Document }).document?.activeElement;
-  (activeElement as HTMLElement | null)?.blur?.();
-}
-
 async function showDesktopConfirmDialog(input: ConfirmDialogInput): Promise<boolean | null> {
   const desktopApi = getDesktopApi();
   if (!desktopApi) {
     return null;
   }
 
-  blurActiveWebElement();
   const options = buildDesktopAskOptions(input);
   const desktopAsk = desktopApi.dialog?.ask;
 
@@ -98,7 +90,6 @@ function showWebConfirmDialog(input: ConfirmDialogInput): boolean {
     throw new Error("[ConfirmDialog] No web confirmation backend is available.");
   }
 
-  blurActiveWebElement();
   const promptMessage = `${input.title}\n\n${input.message}`;
   return browserConfirm(promptMessage);
 }
@@ -108,15 +99,16 @@ export async function confirmDialog(input: ConfirmDialogInput): Promise<boolean>
     return showNativeConfirmDialog(input);
   }
 
-  const desktopResult = await showDesktopConfirmDialog(input);
-  if (desktopResult !== null) {
-    return desktopResult;
+  const giveFocusBack = lendFocus();
+  let confirmed = false;
+  try {
+    confirmed = (await showDesktopConfirmDialog(input)) ?? showWebConfirmDialog(input);
+  } finally {
+    giveFocusBack(confirmed);
   }
-
-  return showWebConfirmDialog(input);
+  return confirmed;
 }
 
 export const __private__ = {
-  blurActiveWebElement,
   buildDesktopAskOptions,
 };

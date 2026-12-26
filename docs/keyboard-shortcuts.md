@@ -191,6 +191,11 @@ does not need a DOM ref. Web adds focus trapping and restoration through its ada
 Declaring Tab takes it from the web focus trap and hands it to `onKeyDown`; the command
 center rotates its tabs with it. Native sources drop Tab from the declarations.
 
+On the web the keyboard goes back to where it was when the overlay opened. That place is often gone:
+the menu row that opened a dialog closed with its menu. Then the open chat's message box takes it, on a
+fine pointer only (`packages/app/src/keyboard/focus-return.ts`). `confirmDialog` does the same after a
+No; after a Yes the thing he agreed to decides.
+
 Capture a global overlay’s layer in state for its opening lifetime. Memo caches can
 be discarded or removed by React Compiler; recomputing against the registry lets an
 open modal rise above its own children and creates competing focus traps.

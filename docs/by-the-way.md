@@ -24,6 +24,8 @@ Fork-only: it needs the `sideTopics` host feature (`server_info.features.sideTop
   answer is unread (`side-topics/chip.tsx`). It shows only when the chat has topics. While an answer
   is unread it is the first pill of the row: on a phone one long questions pill fills the row, and
   the chip after it is scrolled out of sight.
+- **The cursor.** With a mouse or trackpad every way in puts it in the reply box. On a phone the
+  keyboard would cover the topic, so there it waits for a tap.
 - **`/btw`.** `/btw <question>` starts a topic and opens the panel on it; `/btw` alone opens the
   panel. It is a client command (`client-slash-commands/index.ts`, `takesArgument`), so the agent
   never sees it.

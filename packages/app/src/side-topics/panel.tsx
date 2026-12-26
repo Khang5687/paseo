@@ -194,6 +194,13 @@ function BtwPanel() {
   const input = useRef<EditingTextInputHandle>(null);
   const talkRef = useRef<ScrollView>(null);
 
+  const wantsCursor = useSideTopicSelectionStore((state) => state.wantsCursor === selectionKey);
+  useEffect(() => {
+    if (!wantsCursor) return;
+    useSideTopicSelectionStore.getState().cursorTaken();
+    input.current?.focus();
+  }, [wantsCursor]);
+
   // Opening a topic is reading it: clear its dot on every device.
   const topicId = topic?.id ?? null;
   const unread = topic?.unread === true;

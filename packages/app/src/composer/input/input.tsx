@@ -1630,14 +1630,19 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       if (appliedTextReplacementKeyRef.current === textReplacement.key) return;
       appliedTextReplacementKeyRef.current = textReplacement.key;
       const resetInput = shouldResetPromptInput(valueRef.current, textReplacement, isNative);
+      const wasEmpty = valueRef.current === "";
       valueRef.current = textReplacement.text;
       // Another draft's initial text is empty until it is read from the device.
       if (textReplacement.kind === "initial") showLiveTextPresence(textReplacement.text);
       else updateLiveTextPresence(textReplacement.text);
-      // A loaded draft restores the caret its editor kept; remote text keeps the live one.
+      // A loaded draft restores the caret its editor kept; remote text keeps the live one. In an
+      // empty box that caret says nothing: he goes on after the words that arrived.
       let retainedSelection: { start: number; end: number } | null = null;
-      if (textReplacement.kind === "remote") retainedSelection = selectionRef.current;
-      else if (textReplacement.kind !== "replace") retainedSelection = retainedSelectionRef.current;
+      if (textReplacement.kind === "remote") {
+        const end = textReplacement.text.length;
+        retainedSelection = wasEmpty ? { start: end, end } : selectionRef.current;
+      } else if (textReplacement.kind !== "replace")
+        retainedSelection = retainedSelectionRef.current;
       // Another draft's initial text is followed by its hydrated text, which needs the caret too.
       if (textReplacement.kind !== "initial") retainedSelectionRef.current = null;
       if (resetInput) {

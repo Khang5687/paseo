@@ -61,6 +61,7 @@ import type {
   ScheduleSubmitBlocker,
 } from "@/schedules/schedule-form-model";
 import { parseScheduleMaxRuns } from "@/schedules/schedule-form-model";
+import { askToDiscard } from "@/settings-edits";
 import { validateCron } from "@/utils/schedule-format";
 import { toErrorMessage } from "@/utils/error-messages";
 import { getDeviceTimeZone } from "@/utils/device-timezone";
@@ -294,6 +295,24 @@ function OpenScheduleFormSheet({
   });
 
   const isSubmitting = isCreating || isUpdating;
+  const asksBeforeClosing = !isSubmitting && model.hasTypedChanges();
+  const isAskingRef = useRef(false);
+  const handleClose = useCallback(async () => {
+    if (!asksBeforeClosing) {
+      onClose();
+      return;
+    }
+    if (isAskingRef.current) return;
+    isAskingRef.current = true;
+    try {
+      if (await askToDiscard()) onClose();
+    } finally {
+      isAskingRef.current = false;
+    }
+  }, [asksBeforeClosing, onClose]);
+  const requestClose = useCallback(() => {
+    void handleClose();
+  }, [handleClose]);
   const cadenceError =
     state.cadence.type === "cron" ? validateCron(state.cadence.expression) : null;
   const canSubmit = state.canSubmit && cadenceError === null && !isSubmitting;
@@ -445,7 +464,7 @@ function OpenScheduleFormSheet({
           </Text>
         ) : null}
         <SheetActions>
-          <Button variant="secondary" onPress={onClose} disabled={isSubmitting}>
+          <Button variant="secondary" onPress={requestClose} disabled={isSubmitting}>
             {t("common.actions.cancel")}
           </Button>
           <Button
@@ -460,14 +479,15 @@ function OpenScheduleFormSheet({
         </SheetActions>
       </View>
     ),
-    [canSubmit, handleSubmitPress, isSubmitting, mode, onClose, submitBlockerLabel, t],
+    [canSubmit, handleSubmitPress, isSubmitting, mode, requestClose, submitBlockerLabel, t],
   );
 
   return (
     <AdaptiveModalSheet
       header={header}
       visible={visible}
-      onClose={onClose}
+      onClose={requestClose}
+      dismissible={asksBeforeClosing ? "ask" : true}
       onDismiss={onDismiss}
       footer={footer}
       testID="schedule-form-sheet"
