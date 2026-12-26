@@ -481,3 +481,43 @@ test("double tap on an old card: Post is not Yes, post", async ({ page, isolated
     await expect(main).toHaveText("Yes, post");
   });
 });
+
+test("double tap in Needs you: a card that gets shorter does not post", async ({ page }) => {
+  await withCard(page, async (agent) => {
+    const card = page.getByTestId("post-card");
+    const main = card.getByTestId("send-card-main");
+    const hide = card.getByText("Hide the old words");
+    const middle = async (of: typeof main) => {
+      const box = (await of.boundingBox())!;
+      return box.y + box.height / 2;
+    };
+    const withOldLines = async (lines: number) => {
+      const old = Array.from({ length: lines }, (_none, at) => `old ${at}\n`).join("");
+      const { id } = await ask(agent.agentId, { to: null, their_words: null, text: `First\n${old}Last` });
+      await revise(agent.agentId, id, "First\nLast");
+      await card.getByText("Show the old words").click();
+      await expect(main).toBeEnabled();
+      return id;
+    };
+    await page.goto("/needs-you");
+    const probe = await withOldLines(1);
+    const lines = Math.round(((await middle(main)) - (await middle(hide))) / 21);
+    await post("/cancel", agent.agentId, { id: probe });
+    await expect(card).toHaveCount(0);
+
+    // As many old lines as bring the button to where the link was.
+    const id = await withOldLines(lines);
+    const link = (await hide.boundingBox())!;
+    const button = (await main.boundingBox())!;
+    const spot = [Math.max(link.x, button.x) + 8, link.y + link.height / 2] as const;
+    expect(spot[0]).toBeLessThan(link.x + link.width);
+    await page.mouse.click(...spot);
+    await page.waitForTimeout(150);
+    await page.mouse.click(...spot);
+    await page.waitForTimeout(1500);
+    const moved = (await main.boundingBox())!;
+    expect(moved.y).toBeLessThan(spot[1]);
+    expect(moved.y + moved.height).toBeGreaterThan(spot[1]);
+    expect((await state(agent.agentId, id)).state).toBe("waiting");
+  });
+});
