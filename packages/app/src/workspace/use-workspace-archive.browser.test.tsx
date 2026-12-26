@@ -593,6 +593,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
                 onCopyWorkspacePath={NOOP}
                 onCopyBranchName={NOOP}
                 onOpenSetupTab={NOOP}
+                onRenameTab={NOOP}
               />
             </OverlayTestProviders>
           </MenuTestProviders>,

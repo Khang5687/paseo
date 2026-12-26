@@ -39,8 +39,8 @@ import { useSidebarWorkspacePinController } from "@/hooks/use-sidebar-workspace-
 import { useWorkspaceReadState } from "@/hooks/use-workspace-read-state";
 import { useShortcutKeys } from "@/keyboard";
 import { useWorkspaceArchiveAction } from "@/workspace/use-workspace-archive-action";
-import { useWorkspaceScreenModel } from "@/workspace/context";
 import type { WorkspaceRef } from "@/workspace/ref";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
 import {
   getTerminalProfileIcon,
   resolveTerminalProfiles,
@@ -110,6 +110,12 @@ export interface WorkspaceHeaderWorkspaceActions {
   onCopyWorkspacePath: () => void;
   onCopyBranchName: () => void;
   onOpenSetupTab: () => void;
+  /**
+   * Opens the workspace's rename dialog. The menu holds none of its own: the phone and the wide
+   * layout each have a header, and a window that changes from one to the other keeps the name he
+   * typed.
+   */
+  onRenameTab: (tab: { target: WorkspaceTabTarget }) => void;
 }
 
 interface WorkspaceHeaderChatMenuInput {
@@ -125,7 +131,6 @@ interface WorkspaceHeaderChatMenu {
   workspaceDirectory: string | null;
   pages: readonly MenuPageDefinition[];
   archivedAgentsTrigger: ReactElement | null;
-  onRenameChat: () => void;
 }
 
 /** What the header's chat menu needs outside its content: its pages and the chat it acts on. */
@@ -149,19 +154,12 @@ function useWorkspaceHeaderChatMenu({
     () => activeChat ?? (threadAgentId ? { serverId, agentId: threadAgentId } : null),
     [activeChat, serverId, threadAgentId],
   );
-  // The workspace holds the dialog, not this menu: the phone and the wide layout each have a header
-  // of their own, and a window that changes from one to the other keeps the name he typed.
-  const { dialogs } = useWorkspaceScreenModel();
-  const handleRenameChat = useCallback(() => {
-    if (chat) dialogs.openRenameTab({ target: { kind: "agent", agentId: chat.agentId } });
-  }, [chat, dialogs]);
   return {
     chat,
     workspaceId,
     workspaceDirectory: fields?.workspaceDirectory ?? null,
     pages,
     archivedAgentsTrigger,
-    onRenameChat: handleRenameChat,
   };
 }
 
@@ -170,7 +168,6 @@ interface WorkspaceHeaderChatMenuItemsProps extends WorkspaceHeaderWorkspaceActi
   workspaceId: string;
   workspaceDirectory: string | null;
   chat: ChatMenuChat | null;
-  onRenameChat: () => void;
   archivedAgentsTrigger: ReactElement | null;
   footer?: ReactNode;
 }
@@ -188,7 +185,6 @@ function WorkspaceHeaderChatMenuItems({
   workspaceId,
   workspaceDirectory,
   chat,
-  onRenameChat,
   archivedAgentsTrigger,
   footer,
   currentBranchName,
@@ -199,6 +195,7 @@ function WorkspaceHeaderChatMenuItems({
   onCopyWorkspacePath,
   onCopyBranchName,
   onOpenSetupTab,
+  onRenameTab,
 }: WorkspaceHeaderChatMenuItemsProps): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
@@ -213,6 +210,9 @@ function WorkspaceHeaderChatMenuItems({
   const statusBucket = useWorkspaceStatus(serverId, workspaceId);
   const { hasClearableAttention, canMarkUnread, clearAttention, markUnread } =
     useWorkspaceReadState({ serverId, workspaceId, statusBucket: statusBucket ?? "done" });
+  const handleRenameChat = useCallback(() => {
+    if (chat) onRenameTab({ target: { kind: "agent", agentId: chat.agentId } });
+  }, [chat, onRenameTab]);
   const handleMarkAsRead = useCallback(() => {
     void clearAttention().catch((error) => {
       toast.error(error instanceof Error ? error.message : "Failed to mark workspace as read");
@@ -280,7 +280,7 @@ function WorkspaceHeaderChatMenuItems({
     <ChatMenuItems
       chat={chat}
       testID={headerTestID}
-      onRenameChat={onRenameChat}
+      onRenameChat={handleRenameChat}
       onMarkAsRead={hasClearableAttention ? handleMarkAsRead : undefined}
       onMarkAsUnread={canMarkUnread ? handleMarkAsUnread : undefined}
       pin={pin}
@@ -351,7 +351,6 @@ export function WorkspaceHeaderMenuDesktop({
             workspaceId={chatMenu.workspaceId}
             workspaceDirectory={chatMenu.workspaceDirectory}
             chat={chatMenu.chat}
-            onRenameChat={chatMenu.onRenameChat}
             archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
           />
         ) : null}
@@ -599,7 +598,6 @@ export function WorkspaceHeaderMenuMobile({
             workspaceId={chatMenu.workspaceId}
             workspaceDirectory={chatMenu.workspaceDirectory}
             chat={chatMenu.chat}
-            onRenameChat={chatMenu.onRenameChat}
             archivedAgentsTrigger={chatMenu.archivedAgentsTrigger}
             footer={toolsTrigger}
           />

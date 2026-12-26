@@ -97,6 +97,7 @@ function Composer({
               cwd="/workspace"
               attachmentMenuItems={NOTHING}
               client={null}
+              sendShortcut="enter"
               defaultSendBehavior={queues ? "queue" : "interrupt"}
               alternateSendBehavior={queues ? "interrupt" : "queue"}
               allowEmptySubmit

@@ -99,6 +99,7 @@ function Screen({ height, text, room }: { height: number; text: string; room?: n
                   attachmentMenuItems={NOTHING}
                   cwd="/workspace"
                   client={null}
+                  sendShortcut="enter"
                   defaultSendBehavior="interrupt"
                   alternateSendBehavior="queue"
                   allowEmptySubmit
