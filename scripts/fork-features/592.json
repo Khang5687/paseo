@@ -4,6 +4,7 @@
   "tests": [
     "packages/app/src/control-board/board-away.browser.test.tsx",
     "packages/app/src/control-board/catch-up.test.ts",
+    "packages/app/src/hosts/use-host-reach.test.tsx",
     "packages/app/src/hosts/pages-name-away-hosts.browser.test.tsx",
     "packages/app/src/schedules/aggregated-schedules.test.ts"
   ],

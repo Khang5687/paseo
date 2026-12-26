@@ -26,6 +26,7 @@ still open keeps its red dot, and waits here all the same.
   first try since the app opened has ended, also while the app keeps trying (`hostReach`). One that
   drops counts as here for two more seconds: a phone closes its connection in the background, and
   the line would come and go on every return, moving what is under his thumb (`useHostReaches`).
+  Every page reads the same clock, which stands still in the background (`hosts/dropped-hosts.ts`).
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
   of its chat. A notification does the same; the sidebar opens a chat where he was reading it
   (`packages/app/src/navigation/open-latest.ts`).

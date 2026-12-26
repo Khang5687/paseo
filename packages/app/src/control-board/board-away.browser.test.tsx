@@ -130,6 +130,10 @@ it("rule: the board says a part of it is empty only while its computer is here, 
         }
       },
     ),
-    RUNS,
+    {
+      ...RUNS,
+      // The wide board with no chat says its counts in the head.
+      examples: [[{ width: 1440, height: 900 }, 0, "gave up"]],
+    },
   );
 }, 60_000);

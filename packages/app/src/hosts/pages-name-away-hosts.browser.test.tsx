@@ -1,4 +1,3 @@
-import type { QueryClient } from "@tanstack/react-query";
 import {
   array,
   assert as assertProperty,
@@ -11,6 +10,7 @@ import { act, type ReactElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
+import { queryClient } from "@/data/query-client";
 import type { Note } from "@/notes/model";
 import { NotesScreen } from "@/notes/screen/notes-screen";
 import { useNotesStore } from "@/notes/store";
@@ -97,7 +97,9 @@ type Computer = (typeof HERE | typeof AWAY)[number] | "first try";
 const isHere = (computer: Computer) => HERE.some((state) => state === computer);
 const isAway = (computer: Computer) => AWAY.some((state) => state === computer);
 
-const srv = (index: number) => `srv-${index}`;
+/** Each case has its own computers: the app keeps what one answered for as long as it is open. */
+let cases = 0;
+const srv = (index: number) => `srv-${cases}-${index}`;
 
 function reach(computer: Computer, index: number): void {
   if (computer === "has none" || computer === "has one") {
@@ -123,13 +125,13 @@ class OpenPage {
   private constructor(
     private readonly shown: Page,
     private readonly computers: Computer[],
-    private readonly queryClient: QueryClient,
   ) {}
 
   static async open(shown: Page, computers: readonly Computer[]): Promise<OpenPage> {
     unmountFromApp();
     useNotesStore.setState({ hosts: {} });
     held.clear();
+    cases += 1;
     seedHosts(
       computers.map((_, index) => ({
         serverId: srv(index),
@@ -138,8 +140,11 @@ class OpenPage {
       })),
     );
     computers.forEach(reach);
-    const opened = new OpenPage(shown, [...computers], await mountInApp(PAGES[shown].screen));
+    await mountInApp(PAGES[shown].screen, { queryClient });
+    const opened = new OpenPage(shown, [...computers]);
     opened.saysSomething();
+    // They were here a moment ago, so a page he opens now does not name them yet.
+    await act(() => pause(HOLD_MS));
     await opened.settle();
     return opened;
   }
@@ -159,7 +164,7 @@ class OpenPage {
 
   private async settle(): Promise<void> {
     await act(() => pause(ANSWER_MS + 10));
-    await expect.poll(() => this.queryClient.isFetching()).toBe(0);
+    await expect.poll(() => queryClient.isFetching()).toBe(0);
     // The page draws an answer one task after it arrives.
     await act(() => pause(0));
     this.computers.forEach((computer, index) => {

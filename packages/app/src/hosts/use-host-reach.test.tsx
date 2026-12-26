@@ -1,0 +1,118 @@
+/** @vitest-environment jsdom */
+import { act, cleanup, renderHook } from "@testing-library/react";
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  integer,
+  nat,
+  oneof,
+  property,
+  record,
+} from "fast-check";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { seedHosts, setHostReached } from "@/test/seed-hosts";
+import { AWAY_AFTER_MS } from "./host-reach";
+import { useHostReaches } from "./use-host-reach";
+
+const COMPUTERS = ["laptop", "desk", "attic"];
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  cleanup();
+  showApp(true);
+  seedHosts([]);
+  vi.useRealTimers();
+});
+
+function showApp(isVisible: boolean): void {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    value: isVisible ? "visible" : "hidden",
+  });
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
+}
+
+const openPage = () => renderHook(() => useHostReaches(COMPUTERS));
+type Page = ReturnType<typeof openPage>;
+
+/** Three computers that were here, and what a page he has open says of them. */
+function openApp(): Page {
+  cleanup();
+  showApp(true);
+  seedHosts(
+    COMPUTERS.map((serverId) => ({
+      serverId,
+      label: serverId,
+      online: { client: {}, features: {} },
+    })),
+  );
+  return openPage();
+}
+
+const away = (page: Page) => COMPUTERS.filter((id) => page.result.current.get(id) === "away");
+
+const change = oneof(
+  record({
+    computer: nat({ max: COMPUTERS.length - 1 }),
+    reached: constantFrom("online" as const, "gave up" as const, "tries again" as const),
+  }),
+  record({ isVisible: boolean() }),
+  constantFrom("opens another page" as const),
+);
+
+it("rule: every page calls a computer away once it was gone two seconds in the open app, whatever the others do", () => {
+  assertProperty(
+    property(
+      array(record({ change, waitMs: integer({ min: 0, max: 3_000 }) }), { maxLength: 12 }),
+      (steps) => {
+        let page = openApp();
+        let isVisible = true;
+        /** How long each computer that is gone was gone while the app was open. */
+        const goneMs = new Map<string, number>();
+        for (const { change: next, waitMs } of steps) {
+          if (next === "opens another page") {
+            page.unmount();
+            page = openPage();
+          } else if ("isVisible" in next) {
+            const isBack = next.isVisible && !isVisible;
+            isVisible = next.isVisible;
+            showApp(isVisible);
+            // Back in the app, one that was not called away yet starts anew.
+            for (const [id, ms] of goneMs) if (isBack && ms < AWAY_AFTER_MS) goneMs.set(id, 0);
+          } else {
+            const id = COMPUTERS[next.computer]!;
+            setHostReached(id, next.reached);
+            if (next.reached === "online") goneMs.delete(id);
+            else if (!goneMs.has(id)) goneMs.set(id, 0);
+          }
+          act(() => void vi.advanceTimersByTime(waitMs));
+          if (isVisible) for (const [id, ms] of goneMs) goneMs.set(id, ms + waitMs);
+          expect(away(page)).toEqual(
+            COMPUTERS.filter((id) => (goneMs.get(id) ?? 0) >= AWAY_AFTER_MS),
+          );
+        }
+      },
+    ),
+    {
+      examples: [
+        // Another computer comes and goes meanwhile.
+        [
+          [
+            { change: { computer: 0, reached: "tries again" }, waitMs: 1_500 },
+            { change: { computer: 1, reached: "gave up" }, waitMs: 600 },
+          ],
+        ],
+        // He opens a page just after the drop.
+        [
+          [
+            { change: { computer: 0, reached: "gave up" }, waitMs: 500 },
+            { change: "opens another page", waitMs: 0 },
+            { change: { computer: 0, reached: "tries again" }, waitMs: 1_500 },
+          ],
+        ],
+      ],
+    },
+  );
+});
