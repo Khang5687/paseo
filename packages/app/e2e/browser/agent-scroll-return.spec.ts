@@ -18,7 +18,10 @@ import {
 } from "../support/helpers/questions";
 import { openMobileAgentSidebar } from "../support/helpers/sidebar";
 import {
+  expectTimelineBackAtPrompt,
+  expectTimelinePromptNotMounted,
   expectTimelinePromptVisible,
+  readTimelinePrompt,
   seedLongMockAgentTimeline,
 } from "../support/helpers/timeline-pagination";
 import { switchWorkspaceViaSidebar } from "../support/helpers/workspace-ui";
@@ -230,13 +233,7 @@ test("the chat opens where he was reading after the app starts again", async ({ 
     await openAgentChat(page, longChat);
     await expectTimelinePromptVisible(page, longChat.newestPrompt);
     await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
-    const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
-    const readPrompt = await timeline.evaluate((root) => {
-      const top = root.getBoundingClientRect().top;
-      const messages = [...root.querySelectorAll('[data-testid="user-message"]')];
-      return messages.find((message) => message.getBoundingClientRect().top >= top)?.textContent;
-    });
-    expect(readPrompt).toBeTruthy();
+    const readPrompt = await readTimelinePrompt(page);
     // The place is kept a moment after the scroll rests.
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
@@ -244,9 +241,7 @@ test("the chat opens where he was reading after the app starts again", async ({ 
 
     await page.reload();
 
-    await expect(
-      timeline.getByTestId("user-message").filter({ hasText: readPrompt! }),
-    ).toBeInViewport({ timeout: 60_000 });
+    await expectTimelineBackAtPrompt(page, readPrompt);
     await expect
       .poll(async () => (await readScrollMetrics(page)).distanceFromBottom)
       .toBeGreaterThan(300);
@@ -260,17 +255,12 @@ test("the chat opens where he was reading, also when that place has to be loaded
 }) => {
   test.setTimeout(240_000);
   const longChat = await seedLongMockAgentTimeline({ turns: 30 });
-  const oldest = page
-    .locator('[data-testid="agent-chat-scroll"]:visible')
-    .first()
-    .getByTestId("user-message")
-    .filter({ hasText: longChat.oldestPrompt });
 
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await openAgentChat(page, longChat);
     await expectTimelinePromptVisible(page, longChat.newestPrompt);
-    await expect(oldest).toHaveCount(0);
+    await expectTimelinePromptNotMounted(page, longChat.oldestPrompt);
     await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
     await expect
       .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
@@ -283,7 +273,7 @@ test("the chat opens where he was reading, also when that place has to be loaded
     });
     await page.reload();
 
-    await expect(oldest).toBeInViewport({ timeout: 60_000 });
+    await expectTimelineBackAtPrompt(page, longChat.oldestPrompt);
   } finally {
     await longChat.cleanup();
   }

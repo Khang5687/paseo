@@ -47,6 +47,8 @@ import {
   scrollTimelineToNewestLoadedEdge,
   seedLongMockAgentTimeline,
   type LongTimelineAgent,
+  expectTimelineBackAtPrompt,
+  readTimelinePrompt,
 } from "../support/helpers/timeline-pagination";
 
 // Wide enough that the timeline panel clears the rail's MIN_PANEL_WIDTH with room
@@ -560,11 +562,21 @@ test.describe("your messages on a phone", () => {
         await expect(handle).toBeVisible({ timeout: 700 });
       }).toPass();
 
-      // Opened again, the chat holds its newest messages and what was kept of the jump far back.
+      const readPrompt = await readTimelinePrompt(page);
+      // The place is kept a moment after the scroll rests.
+      await page.waitForTimeout(500);
+
+      // Opened again, the chat holds its newest messages and the ones around where it was read.
       await page.reload();
+      await expectTimelineBackAtPrompt(page, readPrompt);
       await openList();
       await expect(page.getByText(`Messages: ${TURNS}`, { exact: true })).toBeVisible();
-      await expect(newest).toBeInViewport();
+      await expect(newest).toHaveCount(0);
+      await page.getByTestId("chat-outline-messages").hover();
+      await expect(async () => {
+        await page.mouse.wheel(0, 4_000);
+        await expect(newest).toBeInViewport({ timeout: 500 });
+      }).toPass();
     } finally {
       await agent.cleanup();
     }

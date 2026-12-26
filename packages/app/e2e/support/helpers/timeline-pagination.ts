@@ -321,6 +321,31 @@ export async function expectTimelineAtMaximumScrollWithPromptVisible(
     .toBe(true);
 }
 
+/** The first prompt on the screen, where the chat is being read. */
+export async function readTimelinePrompt(page: Page): Promise<string> {
+  const prompt = await page
+    .locator('[data-testid="agent-chat-scroll"]:visible')
+    .first()
+    .evaluate((root) => {
+      const top = root.getBoundingClientRect().top;
+      const messages = [...root.querySelectorAll('[data-testid="user-message"]')];
+      return messages.find((message) => message.getBoundingClientRect().top >= top)?.textContent;
+    });
+  if (!prompt) throw new Error("No prompt on the screen");
+  return prompt;
+}
+
+/** The chat has gone back to a prompt after a reload. */
+export async function expectTimelineBackAtPrompt(page: Page, prompt: string): Promise<void> {
+  await expect(
+    page
+      .locator('[data-testid="agent-chat-scroll"]:visible')
+      .first()
+      .getByTestId("user-message")
+      .filter({ hasText: prompt }),
+  ).toBeInViewport({ timeout: 60_000 });
+}
+
 export async function expectTimelinePromptVisible(page: Page, prompt: string): Promise<void> {
   const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
   await expect(timeline.getByText(prompt, { exact: true })).toBeVisible({ timeout: 30_000 });
