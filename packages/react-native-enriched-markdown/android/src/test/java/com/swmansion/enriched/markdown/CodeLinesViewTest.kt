@@ -1,9 +1,12 @@
 package com.swmansion.enriched.markdown
 
 import android.content.Context
+import android.text.SpannableString
+import android.text.Spanned
 import android.view.View
 import android.widget.TextView
 import com.swmansion.enriched.markdown.segments.CodeLinesView
+import com.swmansion.enriched.markdown.spans.LineHeightSpan
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -12,9 +15,11 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(manifest = Config.NONE, sdk = [34])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class CodeLinesViewTest {
   private val context: Context = RuntimeEnvironment.getApplication()
   private val styled = mutableListOf<Pair<String, IntArray>>()
@@ -27,8 +32,13 @@ class CodeLinesViewTest {
     tokens: IntArray,
   ): CharSequence {
     styled += Pair(code, tokens)
-    return code
+    return withLineHeight(code)
   }
+
+  private fun withLineHeight(code: String) =
+    SpannableString(code).apply {
+      if (isNotEmpty()) setSpan(LineHeightSpan(60f), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    }
 
   private fun lines(range: IntRange) = range.joinToString("\n") { "line $it" }
 
@@ -41,10 +51,13 @@ class CodeLinesViewTest {
   }
 
   @Test fun showsEveryLineAtTheHeightOfOneText() {
-    listOf("", "one", lines(1..40), lines(1..41), lines(1..95), "a" + "\n".repeat(60) + "b").forEach { code ->
+    val emptyAtTheEdge = lines(1..95).replace("line 40\n", "\n").replace("line 81\n", "\n")
+    val codes =
+      listOf("", "one", lines(1..40), lines(1..41), lines(1..95), "a" + "\n".repeat(60) + "b", emptyAtTheEdge)
+    codes.forEach { code ->
       view.setCode(code, null)
       assertEquals(code, shown())
-      assertEquals(heightOf(textView().apply { text = code }), heightOf(view))
+      assertEquals(heightOf(textView().apply { text = withLineHeight(code) }), heightOf(view))
     }
   }
 
