@@ -71,8 +71,14 @@ jobs:
           TEST: ${{ inputs.test }}
           EXTRA: ${{ inputs.extra }}
         run: |
-          npx playwright install chromium
           mkdir -p /tmp/out
+          if [ "$TEST" = gradle ]; then
+            npx expo prebuild --platform android --no-install
+            cd android
+            ./gradlew :react-native-enriched-markdown:testReleaseUnitTest $EXTRA 2>&1 | tee /tmp/out/table.md
+            exit "${PIPESTATUS[0]}"
+          fi
+          npx playwright install chromium
           npx vitest run $TEST $EXTRA 2>&1 | tee /tmp/out/table.md
           exit "${PIPESTATUS[0]}"
       - if: always()
