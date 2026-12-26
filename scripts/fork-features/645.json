@@ -3,8 +3,10 @@
   "title": "fix(app): big text is whole in menus, errors and warnings can be read, and the message box takes a tap on its edge",
   "tests": [
     "packages/app/src/agent-stream/tool-call-run-row.browser.test.tsx",
+    "packages/app/src/components/sidebar/sidebar-metrics.test.ts",
     "packages/app/src/components/ui/menu/menu-geometry.test.ts",
     "packages/app/src/questions/question-card.browser.test.tsx",
+    "packages/app/src/styles/text-line.test.ts",
     "packages/app/src/styles/theme-contrast.test.ts"
   ],
   "e2e": ["packages/app/e2e/browser/composer.spec.ts"]

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { iconSizeFor, type ControlSizing } from "@/components/ui/control-geometry";
 
 import { initialUiBaseFontSize } from "@/constants/presentation";
+import { FONT_SIZE } from "@/styles/theme";
 import { MAX_UI_BASE_FONT_SIZE, MIN_UI_BASE_FONT_SIZE } from "@/hooks/use-settings";
 import {
   sidebarMetrics,
@@ -116,16 +117,18 @@ describe("sidebar section spacing", () => {
 /** From the top of "Å" to the bottom of "g", as a part of the text size, in every system font. */
 const LETTER_HEIGHT = 1.2;
 
-it("rule: at any text size a chat name in the sidebar shows its letters whole", () => {
+it("rule: at any text size a chat or project name in the sidebar shows its letters whole", () => {
   assertProperty(
     property(
       integer({ min: MIN_UI_BASE_FONT_SIZE, max: MAX_UI_BASE_FONT_SIZE }),
       // The text size a computer and a phone start with.
       constantFrom(14, 15),
       (size, defaultSize) => {
-        expect(sidebarMetrics(size, defaultSize).titleLine).toBeGreaterThanOrEqual(
-          size * LETTER_HEIGHT,
-        );
+        const { titleLine, metaLine, groupFontSize } = sidebarMetrics(size, defaultSize);
+        expect(titleLine).toBeGreaterThanOrEqual(size * LETTER_HEIGHT);
+        expect(titleLine).toBeGreaterThanOrEqual(groupFontSize * LETTER_HEIGHT);
+        const smallText = Math.round((FONT_SIZE.sm * size) / FONT_SIZE.base);
+        expect(metaLine).toBeGreaterThanOrEqual(smallText * LETTER_HEIGHT);
       },
     ),
   );

@@ -3,6 +3,7 @@ import React, { type ReactElement, useCallback, useMemo, useState } from "react"
 import { Alert, Text, View } from "react-native";
 import * as Clipboard from "expo-clipboard";
 import { useTranslation } from "react-i18next";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
 import { settingsStyles } from "@/styles/settings";
 import { SettingsCard, SettingsRow, SettingsSection } from "@/components/settings";
@@ -532,7 +533,7 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.sm,
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
-    lineHeight: 18,
+    lineHeight: textLine(theme, 18),
   },
   modalActions: {
     flexDirection: "row",

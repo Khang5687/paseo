@@ -117,6 +117,7 @@ import {
   type LayoutChangeEvent,
   type TextStyle,
 } from "react-native";
+import { textLine } from "@/styles/text-line";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { capAssistantMessageForRender } from "./assistant-message-render-limit";
 import { getTurnDurationLabel } from "./assistant-turn-footer-label";
@@ -1492,7 +1493,7 @@ const notificationStylesheet = StyleSheet.create((theme) => ({
   messageText: {
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
-    lineHeight: 20,
+    lineHeight: textLine(theme, 20),
   },
 }));
 
