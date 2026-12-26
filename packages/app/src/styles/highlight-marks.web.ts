@@ -22,6 +22,32 @@ export function installHighlightRules(id: string, css: string): void {
   document.head.append(style);
 }
 
+const STRENGTH = "--paseo-highlight-strength";
+const TEXT_COLOR = "--paseo-highlight-text";
+
+/** A `::highlight()` rule for words whose mark can fade, with `setHighlightStrength`. */
+export function fadingHighlightRule(
+  name: string,
+  { backgroundColor, color }: { backgroundColor: string; color: string },
+): string {
+  return `::highlight(${name}) { background-color: color-mix(in srgb, ${backgroundColor} var(${STRENGTH}, 100%), transparent); color: var(${TEXT_COLOR}, ${color}); }`;
+}
+
+/**
+ * Fades the marks inside this element, from 1 to 0, with the words in their own color; null brings
+ * the marks back. The highlight is shared by every chat, so its rule must not change. A second rule
+ * in `@scope` is no way out: Chromium keeps the faded color on those words after the rule is gone.
+ */
+export function setHighlightStrength(root: HTMLElement, strength: number | null): void {
+  if (strength === null) {
+    root.style.removeProperty(STRENGTH);
+    root.style.removeProperty(TEXT_COLOR);
+    return;
+  }
+  root.style.setProperty(STRENGTH, `${Math.round(strength * 100)}%`);
+  root.style.setProperty(TEXT_COLOR, "currentcolor");
+}
+
 export function createHighlightMark(name: string, priority = 0): HighlightMark {
   let marked: readonly Range[] = [];
   const set = (ranges: readonly Range[]) => {

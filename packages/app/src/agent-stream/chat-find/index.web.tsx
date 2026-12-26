@@ -11,7 +11,7 @@ import {
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { installHighlightRules } from "@/styles/highlight-marks.web";
+import { fadingHighlightRule, installHighlightRules } from "@/styles/highlight-marks.web";
 import { ChatFindBar, useChatFindRequests } from "./bar";
 import { createHostFindOperations } from "./host-operations";
 import { ChatFindModel } from "./model";
@@ -70,11 +70,7 @@ export function ChatFind({
   const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
   bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
   useInsertionEffect(() => {
-    const { backgroundColor, color } = styles.highlight;
-    installHighlightRules(
-      HIGHLIGHT_NAME,
-      `::highlight(${HIGHLIGHT_NAME}) { background-color: ${backgroundColor}; color: ${color}; }`,
-    );
+    installHighlightRules(HIGHLIGHT_NAME, fadingHighlightRule(HIGHLIGHT_NAME, styles.highlight));
   }, []);
   const active = useRetainedPanelActive();
   const model = useMemo(
@@ -103,17 +99,7 @@ export function ChatFind({
   useEffect(() => () => model.close(), [model]);
   const widget = useChatFindRequests({ model, serverId, agentId, active });
   useChatFindShortcut({ model, widget, active });
-  const fadeStyle = useRef<HTMLStyleElement>(null);
-  useLandedMatch({
-    model,
-    state,
-    serverId,
-    agentId,
-    active,
-    highlightName: HIGHLIGHT_NAME,
-    color: styles.highlight.backgroundColor,
-    fadeStyle,
-  });
+  useLandedMatch({ model, state, serverId, agentId, active, root });
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
@@ -123,8 +109,6 @@ export function ChatFind({
   }, [model, viewportRef]);
   return (
     <div ref={root} tabIndex={-1} style={ROOT_STYLE}>
-      {/* A search result's landed match fades out through this one; it stays empty otherwise. */}
-      <style ref={fadeStyle} />
       <Search.Provider value={search}>
         <SelectedMessage.Provider value={state.selectedItemId}>
           <ChatFindOpenProvider value={state.open}>{children}</ChatFindOpenProvider>
