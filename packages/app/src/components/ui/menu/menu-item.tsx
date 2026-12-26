@@ -450,7 +450,7 @@ function MenuRow({
         <View style={styles.customItemContent}>{label}</View>
       ) : (
         <View style={slotStyles.content}>
-          <Text numberOfLines={1} style={itemTextStyle}>
+          <Text numberOfLines={LABEL_LINES[presentation]} style={itemTextStyle}>
             {label}
           </Text>
           {description && !isPending && !isSuccess ? (
@@ -477,6 +477,9 @@ function MenuRow({
     </Tooltip>
   );
 }
+
+// A phone is narrower than some rows' words, and the end can be what matters most.
+const LABEL_LINES = { sheet: 2, popover: 1 } as const;
 
 // With a yielding trailing value the label keeps its width and the value is cut instead.
 function resolveSlotStyles(trailingYields: boolean) {

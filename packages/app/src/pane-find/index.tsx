@@ -72,6 +72,8 @@ export interface PaneFindProps {
   onNext(): void;
   onPrevious(): void;
   onClose(): void;
+  /** The cursor came into the find field, or left it. */
+  onFocusChange?(focused: boolean): void;
   replace?: {
     value: string;
     onChange(value: string): void;
@@ -95,6 +97,7 @@ const FindField = forwardRef<
     onChangeText(value: string): void;
     onKeyPress(event: NativeSyntheticEvent<TextInputKeyPressEventData>): void;
     onSubmitEditing?(): void;
+    onFocusChange?(focused: boolean): void;
     autoFocus?: boolean;
     returnKeyType?: TextInputProps["returnKeyType"];
   }
@@ -107,14 +110,21 @@ const FindField = forwardRef<
     onChangeText,
     onKeyPress,
     onSubmitEditing,
+    onFocusChange,
     autoFocus,
     returnKeyType,
   },
   ref,
 ) {
   const [focused, setFocused] = useState(false);
-  const onFocus = useCallback(() => setFocused(true), []);
-  const onBlur = useCallback(() => setFocused(false), []);
+  const onFocus = useCallback(() => {
+    setFocused(true);
+    onFocusChange?.(true);
+  }, [onFocusChange]);
+  const onBlur = useCallback(() => {
+    setFocused(false);
+    onFocusChange?.(false);
+  }, [onFocusChange]);
   const fieldStyle = useMemo(
     () => [
       styles.field,
@@ -169,6 +179,7 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
     onNext,
     onPrevious,
     onClose,
+    onFocusChange,
     replace,
   },
   ref,
@@ -298,6 +309,7 @@ export const PaneFind = forwardRef<PaneFindHandle, PaneFindProps>(function PaneF
             onChangeText={onQueryChange}
             onKeyPress={onKeyPress}
             onSubmitEditing={submits ? onNext : undefined}
+            onFocusChange={onFocusChange}
           />
           <ToolbarButton
             label={t(nextIsUp ? "paneFind.next" : "paneFind.previous")}

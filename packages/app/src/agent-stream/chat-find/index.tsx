@@ -122,6 +122,8 @@ export function ChatFind({
       {state.open ? (
         <View style={barStyle} onLayout={measureBar} testID="chat-find-bar">
           <ChatFindBar
+            serverId={serverId}
+            agentId={agentId}
             model={model}
             state={state}
             widget={widget}
