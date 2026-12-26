@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { isOwner } from "./server/caller";
+import { isOwner, type Caller } from "./server/caller";
 import { ChatDeliverer, chatBinary } from "./server/deliver";
 import { startServer } from "./server/http";
 import { NoticeRunner, platformName } from "./server/notices";
@@ -57,12 +57,13 @@ export default function contribute(server: PluginServerContext) {
   server.handle(decideCard, async (input, context) => {
     const owner = isOwner(context);
     if (!owner) {
-      const { account, origin } = context;
+      const { account, origin }: Caller = context;
       console.warn("chatbridge approval: answer refused, not the owner", {
         account: account.id,
         service: account.service,
         transport: origin.transport,
         agentId: origin.agentId,
+        via: origin.via,
       });
     }
     const reason = owner ? await sends.decide(input) : ("not-owner" as const);

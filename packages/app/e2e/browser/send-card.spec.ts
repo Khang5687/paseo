@@ -371,11 +371,13 @@ test("Send from an app that reaches this machine through a second daemon", async
   const agent = await seedMockAgentWorkspace({ repoPrefix: "send-card-", title: "Dock crates" });
   const mac = await startIsolatedHostDaemon(`srv_mac_${randomUUID().replaceAll("-", "").slice(0, 12)}`);
   const macClient = await connectDaemonClient<{
+    connect(): Promise<void>;
     close(): Promise<void>;
     addHost(input: { connection: string }): Promise<unknown>;
     listHosts(): Promise<{ hosts: { status: string }[] }>;
   }>({ clientIdPrefix: "send-card-mac", port: mac.port });
   const omen = await connectDaemonClient<{
+    connect(): Promise<void>;
     close(): Promise<void>;
     listConnectedClients(options: { includeInternal: boolean }): Promise<{
       sessions: { viaSessionId?: string; accountLabel?: string }[];

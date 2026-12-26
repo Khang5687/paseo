@@ -4,7 +4,7 @@ import type { PluginHandlerContext } from "@getpaseo/plugin/server";
 const OWNER_ACCOUNT = "owner";
 
 /** `via` is newer than the installed @getpaseo/plugin: the host a call came through, and who opened the way there. */
-type Caller = Pick<PluginHandlerContext, "account"> & {
+export type Caller = Pick<PluginHandlerContext, "account"> & {
   origin: PluginHandlerContext["origin"] & { readonly via?: { readonly openedBy?: string } };
 };
 
