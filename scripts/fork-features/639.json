@@ -1,0 +1,6 @@
+{
+  "pr": 639,
+  "title": "fix(app): a long code block in a growing reply no longer slows typing on Android",
+  "tests": [],
+  "untested": "Android code; its unit test CodeLinesViewTest runs with npm run test:android, which needs Gradle"
+}
