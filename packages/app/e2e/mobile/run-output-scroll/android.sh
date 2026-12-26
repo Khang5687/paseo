@@ -45,13 +45,22 @@ if cmp -s "$artifacts/newest.png" "$artifacts/older.png"; then
   fail 'A slow drag did not scroll the output.'
 fi
 
+# A thumb goes sideways as much as down. The sheet's pan counts both, the scroll view only down.
+ad gesture pan "$middle_x" "$((middle_y - step / 2))" "$step" "$step" 1500
+sleep 2
+[[ "$(box_of code-run-close)" == "$card" ]] || fail 'The sheet moved with a slanted drag on the output.'
+look slanted
+if cmp -s "$artifacts/older.png" "$artifacts/slanted.png"; then
+  fail 'A slanted drag did not scroll the output.'
+fi
+
 for _ in 1 2 3; do
   ad swipe "$middle_x" "$((middle_y - step))" "$middle_x" "$((middle_y + step))"
 done
 sleep 2
 [[ "$(box_of code-run-close)" == "$card" ]] || fail 'Flicks on the output moved or closed the sheet.'
 look first
-if cmp -s "$artifacts/older.png" "$artifacts/first.png"; then
+if cmp -s "$artifacts/slanted.png" "$artifacts/first.png"; then
   fail 'A flick did not scroll the output.'
 fi
 printf 'The output scrolls and the sheet stays.\n'

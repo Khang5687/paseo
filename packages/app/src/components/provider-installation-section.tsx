@@ -359,7 +359,7 @@ function UpdateRunRow({ run, updateUrl }: { run: UpdateRun; updateUrl: string | 
           </Text>
         ) : null}
         {output ? (
-          <IndependentScrollBoundary activateOnStart={false}>
+          <IndependentScrollBoundary activateOnStart={false} holdsSheet>
             <ScrollView
               ref={scroll}
               style={

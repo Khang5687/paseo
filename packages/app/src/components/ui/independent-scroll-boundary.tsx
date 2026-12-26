@@ -17,8 +17,10 @@ export function useIndependentScrollGesture(): ReturnType<typeof Gesture.Native>
  * for the fling. With activation on start, child taps must join the native scroll gesture.
  * When activation waits for the scroll view to intercept a drag, ordinary pressables receive taps.
  *
- * An iPhone scrolls the inner list by itself, but at its first line it gives a drag down to the
- * sheet around it. With `holdsSheet` the sheet waits for this scroll, so it stays where it is.
+ * With `holdsSheet` the sheet around it waits for this scroll, so a drag that starts here never
+ * moves the sheet. Without it, an iPhone gives a drag down at the first line to the sheet, and an
+ * Android scroll that waits to intercept loses a slanted drag: the sheet's pan counts the distance
+ * in every direction, the scroll view only up and down.
  */
 export function IndependentScrollBoundary({
   children,
@@ -30,7 +32,7 @@ export function IndependentScrollBoundary({
   holdsSheet?: boolean;
 }) {
   const attachToSheet = useAttachSheetContentDrag();
-  const holdsIosSheet = Platform.OS === "ios" && holdsSheet && attachToSheet !== undefined;
+  const waits = holdsSheet && attachToSheet !== undefined;
   const gestureRef = useRef<GestureType | undefined>(undefined);
   const nativeScrollGesture = useMemo(
     () =>
@@ -41,12 +43,9 @@ export function IndependentScrollBoundary({
         .withRef(gestureRef),
     [activateOnStart],
   );
-  useEffect(
-    () => (holdsIosSheet ? attachToSheet(gestureRef) : undefined),
-    [attachToSheet, holdsIosSheet],
-  );
+  useEffect(() => (waits ? attachToSheet(gestureRef) : undefined), [attachToSheet, waits]);
 
-  if (Platform.OS !== "android" && !holdsIosSheet) {
+  if (Platform.OS !== "android" && !(Platform.OS === "ios" && waits)) {
     return children;
   }
 

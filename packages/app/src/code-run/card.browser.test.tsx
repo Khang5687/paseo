@@ -35,7 +35,7 @@ const KEY = "run-1";
 const CHAT = { serverId: "host-a", agentId: "agent-1" };
 const TARGET = { kind: "offline", serverId: "host-a", hostLabel: "omen" } as CodeRunTarget;
 const noop = vi.fn();
-/** Longer than the 64 ms the card waits between two scroll events. */
+/** Longer than the card and the browser take to handle a scroll. */
 const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
 const ICON = "[data-icon]";
 const ICON_SIZE = 14;
@@ -178,8 +178,12 @@ it("opens at the newest line and follows it, until he scrolls up to read", async
     act(() => setCodeRunLive(KEY, { kind: "output", lines: linesUpTo(last) }));
   // The lines came before the card: he opened the sheet after the run began.
   show(30);
-  // Android may run a scroll before the text has its new height. Then it goes nowhere.
-  const early = vi.spyOn(Element.prototype, "scroll").mockImplementationOnce(noop);
+  // Android may run a scroll before the text has its new height. Then it goes nowhere, and its
+  // event says the box is short of the end.
+  const goNowhere = function (this: Element) {
+    this.dispatchEvent(new Event("scroll"));
+  };
+  const early = vi.spyOn(Element.prototype, "scroll").mockImplementationOnce(goNowhere);
   const { getByTestId } = render(
     <CodeRunCard
       runKey={KEY}
@@ -203,7 +207,7 @@ it("opens at the newest line and follows it, until he scrolls up to read", async
   await expect.poll(below).toBe(0);
   expect(early).toHaveBeenCalled();
 
-  early.mockImplementationOnce(noop);
+  early.mockImplementationOnce(goNowhere);
   show(40);
   await expect.poll(below).toBe(0);
   expect(getByTestId("code-run-output").textContent).toContain("line 40");
