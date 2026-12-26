@@ -108,7 +108,6 @@ export async function cancelOwnGitOperation(
   const opened = await Promise.all(incoming.map(toCommit));
   if (!opened.every((commit) => commit !== null && own.includes(commit))) return;
   try {
-    if (!rebasedOnto) await dropEditsOfHooks({ cwd, runGit });
     await runGit([rebasedOnto ? "rebase" : "merge", "--abort"], { cwd, timeout: 120_000 });
   } catch {
     // The error that stopped the action says more than this one.
@@ -116,41 +115,35 @@ export async function cancelOwnGitOperation(
 }
 
 /**
- * Takes back a squash that stopped at a conflict, or whose commit was refused. Only after
- * `assertNothingStaged`: all that is staged now then came from the squash, and changes in other
- * files stay as they are.
+ * Takes back a squash that stopped at a conflict. Only after `assertNothingStaged`: all that is
+ * staged now then came from the squash, and changes in other files stay as they are.
  */
-export async function cancelSquash({ cwd, runGit }: Omit<GitCheckout, "gitDir">): Promise<void> {
+export async function cancelConflictedSquash({
+  cwd,
+  runGit,
+}: Omit<GitCheckout, "gitDir">): Promise<void> {
   try {
-    await dropEditsOfHooks({ cwd, runGit });
-    // `merge --abort` knows no squash.
+    // `merge --abort` knows no squash. With merge.autostash git put the user's own changes aside,
+    // and the reset moves them to the stash.
+    const readStash = async (ref: string): Promise<string> => {
+      const { stdout } = await runGit(["rev-parse", "--verify", "--quiet", ref], {
+        cwd,
+        envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
+        acceptExitCodes: [0, 1],
+      });
+      return stdout.trim();
+    };
+    const autostash = await readStash("MERGE_AUTOSTASH");
     await runGit(["reset", "--merge"], { cwd, timeout: 120_000 });
+    if (!autostash) return;
+    // All worktrees share one list of stashes, so the newest can be someone else's by now.
+    await runGit(["stash", "apply", autostash], { cwd, timeout: 120_000 });
+    if ((await readStash("refs/stash")) === autostash) {
+      await runGit(["stash", "drop"], { cwd, timeout: 120_000 });
+    }
   } catch {
-    // The error that stopped the squash says more than this one.
+    // The conflict that stopped the squash says more than this error.
   }
-}
-
-/**
- * A commit hook can change the files of the merge and then refuse the commit, as formatters do.
- * Git does not take back a file that differs from what is staged.
- */
-async function dropEditsOfHooks({ cwd, runGit }: Omit<GitCheckout, "gitDir">): Promise<void> {
-  const list = async (...args: string[]): Promise<string> => {
-    const { stdout } = await runGit(["diff", "--name-only", "--no-relative", "-z", ...args], {
-      cwd,
-      envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
-    });
-    return stdout;
-  };
-  // At a conflict no commit was tried.
-  if (await list("--diff-filter=U")) return;
-  const staged = await list("--cached", "--no-renames", "--diff-filter=d");
-  if (!staged) return;
-  const { stdout: root } = await runGit(["rev-parse", "--show-toplevel"], { cwd });
-  await runGit(["checkout-index", "--index", "--force", "-z", "--stdin"], {
-    cwd: root.trim(),
-    input: staged,
-  });
 }
 
 /** The commits the last fetch in this checkout got for merging. */
