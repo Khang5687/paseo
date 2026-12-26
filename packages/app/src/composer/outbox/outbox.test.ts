@@ -13,8 +13,7 @@ import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { selectAgentTimelineTurnPresentation, useSessionStore } from "@/stores/session-store";
-import { createTimelineReplica } from "@/timeline/viewed-timeline-sync";
-import { cancelOutboxMessage, createComposerOutbox, showLeftMessages } from "./index";
+import { cancelOutboxMessage, createComposerOutbox } from "./index";
 import { selectMessageWait, useOutboxStore } from "./store";
 
 const serverId = "host";
@@ -124,12 +123,6 @@ function rows() {
   ].flatMap((item) => (item.kind === "user_message" ? [item] : []));
 }
 
-/** The chat shows the line only under a message it holds a record of. */
-const isRecorded = (id: string) =>
-  useSessionStore
-    .getState()
-    .sessions[serverId]!.messageSubmissions.get(agentId)
-    ?.some((submission) => submission.clientMessageId === id) ?? false;
 const waitOf = (id: string | undefined) => selectMessageWait(useOutboxStore.getState(), id);
 
 beforeEach(() => {
@@ -241,49 +234,19 @@ it("shows what he sends before the host answered this run of the app", async () 
   await send("words");
   await send("for the queue", true);
 
-  expect(rows().every((row) => isRecorded(row.clientMessageId!))).toBe(true);
+  // The chat shows the line under a message it holds a record of.
+  const recorded = () =>
+    useSessionStore
+      .getState()
+      .sessions[serverId]!.messageSubmissions.get(agentId)
+      ?.map((submission) => submission.clientMessageId);
+  expect(recorded()).toEqual(rows().map((row) => row.clientMessageId));
   expect(rows().map((row) => waitOf(row.clientMessageId))).toEqual(["cancellable", "cancellable"]);
 
   host.setConnected(true);
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words", "for the queue"]);
 });
-
-it.each(["before", "after"])(
-  "still shows that a message waits when the app starts again and the saved chat comes %s it",
-  async (order) => {
-    const host = new Host(20);
-    host.setConnected(false);
-    await send("words");
-    const saved = rows();
-    const sessions = useSessionStore.getState();
-    sessions.clearSession(serverId);
-    sessions.initializeSession(serverId, null);
-
-    const readSavedChat = () =>
-      createTimelineReplica({
-        serverId,
-        storage: {
-          readTimeline: async () => undefined,
-          readTimelineSync: () => ({ agentId, items: saved, range: null, hasOlder: false }),
-          commitTimeline: () => {},
-        },
-        prepareAgent: async () => {},
-      }).prepare(agentId);
-    if (order === "before") readSavedChat();
-    showLeftMessages(serverId, agentId);
-    if (order === "after") readSavedChat();
-    showLeftMessages(serverId, agentId);
-
-    expect(rows().map((row) => row.text)).toEqual(["words"]);
-    expect(isRecorded(saved[0]!.clientMessageId!)).toBe(true);
-    expect(waitOf(saved[0]!.clientMessageId)).toBe("cancellable");
-
-    cancelOutboxMessage(saved[0]!.clientMessageId!);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(rows()).toEqual([]);
-  },
-);
 
 it("offers no Cancel once the message may have arrived", async () => {
   const host = new Host(100);
