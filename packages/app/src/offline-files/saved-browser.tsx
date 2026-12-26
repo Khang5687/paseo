@@ -24,7 +24,7 @@ import {
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SearchField } from "@/components/ui/search-field";
 import { useToast } from "@/contexts/toast-context";
-import { shareFileBytes } from "@/stores/download-store";
+import { shareSavedFile } from "@/downloads/share-saved-file";
 import { usePageGutter } from "@/styles/page-gutter";
 import type { Theme } from "@/styles/theme";
 import { formatFileSize } from "@/utils/format-file-size";
@@ -40,7 +40,7 @@ import {
   type SavedSort,
 } from "./saved-list";
 import { deleteSavedFilesWithUndo } from "./delete-undo";
-import { readOfflineFileBytes, setOfflineFilesPinned, type OfflineFile } from "./store";
+import { setOfflineFilesPinned, type OfflineFile } from "./store";
 import { useSavedFileItems } from "./use-saved-file-items";
 
 const KINDS: readonly SavedKindFilter[] = ["all", "sent", "apps", "docs", "images", "code"];
@@ -146,11 +146,7 @@ export function SavedFilesBrowser({ files }: { files: readonly OfflineFile[] }) 
     setSelected(NO_SELECTION);
     // The share sheet takes one file; each opens once the one before it closes.
     for (const item of picked) {
-      await shareFileBytes({
-        bytes: await readOfflineFileBytes(item.file),
-        fileName: item.name,
-        mimeType: item.file.mimeType,
-      });
+      await shareSavedFile(item.file);
     }
   }, [selectedItems]);
   const allPinned = selectedItems.every((item) => item.file.pinned === true);

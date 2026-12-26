@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { FileReadMeta, FileReadSink } from "@getpaseo/client/internal/daemon-client";
 import type { AttachmentMetadata, AttachmentWriter } from "@/attachments/types";
-import { addSavedFile, autoSaveOfflineFile, PINNED_FILE_MAX_MB } from "./saver";
+import { addSavedFile, autoSaveOfflineFile, ASKED_FILE_MAX_MB } from "./saver";
 
 const MB = 1024 * 1024;
 
@@ -136,7 +136,7 @@ describe("saving a file to the device", () => {
       "/",
       "/home/k/clip.mp4",
       expect.anything(),
-      expect.objectContaining({ maxBytes: PINNED_FILE_MAX_MB * MB, timeout: 0 }),
+      expect.objectContaining({ maxBytes: ASKED_FILE_MAX_MB * MB, timeout: 0 }),
     );
   });
 

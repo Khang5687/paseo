@@ -168,6 +168,8 @@ describe("download store transport selection", () => {
         content: SAVED_CONTENT,
         fileName: FILE_NAME,
         mimeType: MIME_TYPE,
+        // The save step checks the file against this before it says "saved".
+        byteLength: SAVED_FILE.size,
         preferences: ASK_EVERY_TIME,
       },
     ]);
@@ -326,6 +328,65 @@ describe("download store transport selection", () => {
       savedTo: "Downloads \u203a Paseo",
       revealPath: "/home/me/Downloads/Paseo/report.pdf",
     });
+  });
+
+  it("keeps the saved file at hand for another app to open", async () => {
+    const openWith = { uri: "content://folder/report.pdf", mimeType: MIME_TYPE };
+
+    const download = await startDownload({
+      profile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      saver: createFileSaver({ kind: "saved", where: "Paseo", revealPath: null, openWith }),
+    });
+
+    expect(download).toMatchObject({ status: "complete", savedTo: "Paseo", openWith });
+  });
+
+  it("says the save failed, not that it is complete, when the file did not land whole", async () => {
+    const token = createTokenRequest();
+    await useDownloadStore.getState().startDownload({
+      serverId: "srv_remote",
+      scopeId: "workspace-1",
+      fileName: FILE_NAME,
+      path: FILE_PATH,
+      daemonProfile: profileWith([relayConnection]),
+      activeConnectionId: relayConnection.id,
+      requestFileDownloadToken: token.request,
+      saveCopy: createSavedCopy().saveCopy,
+      readSaved: createSavedCopy().readSaved,
+      destination: ASK_EVERY_TIME,
+      saveFile: async () => {
+        throw new Error(i18n.t("downloads.notWhole"));
+      },
+    });
+
+    const { activeDownloadId, downloads } = useDownloadStore.getState();
+    expect(downloads.get(activeDownloadId!)).toMatchObject({
+      status: "error",
+      message: i18n.t("downloads.notWhole"),
+    });
+  });
+
+  it("puts a saved copy where downloads go without asking the host", async () => {
+    const saver = createFileSaver({ kind: "saved", where: "Paseo", revealPath: null });
+
+    await useDownloadStore.getState().deliverSaved({
+      file: SAVED_FILE,
+      fileName: FILE_NAME,
+      destination: ASK_EVERY_TIME,
+      saveFile: saver.save,
+      readSaved: createSavedCopy().readSaved,
+    });
+
+    const { activeDownloadId, downloads } = useDownloadStore.getState();
+    expect(downloads.get(activeDownloadId!)).toMatchObject({
+      status: "complete",
+      fileName: FILE_NAME,
+      savedTo: "Paseo",
+    });
+    expect(saver.savedFiles).toMatchObject([
+      { content: SAVED_CONTENT, byteLength: SAVED_FILE.size, preferences: ASK_EVERY_TIME },
+    ]);
   });
 
   it("drops the download when the owner cancels the Save dialog", async () => {

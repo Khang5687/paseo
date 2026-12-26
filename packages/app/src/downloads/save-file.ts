@@ -1,11 +1,18 @@
-import { Directory, File as FSFile, Paths } from "expo-file-system";
+import { Directory, File as FSFile, FileMode, Paths } from "expo-file-system";
 import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
-import { resolveDownloadTargetFile } from "./cache-file";
+import { androidTypeOf } from "./android-type";
+import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
-import { shareSavedFile } from "./share-file";
+import { shareFileUri } from "./share-file";
+import {
+  canSaveToSystemDownloads,
+  saveToSystemDownloads,
+  SYSTEM_DOWNLOADS_NAME,
+} from "./system-downloads";
 import type { SaveOutcome, SaveRequest } from "./types";
+import { writeWhole } from "./write-whole";
 
 /** The folder inside the app's Documents that the Files app shows on iOS (Info.plist sharing keys). */
 const IOS_SAVE_DIRECTORY = "Downloads";
@@ -13,22 +20,30 @@ const IOS_SAVE_DIRECTORY = "Downloads";
 /**
  * iOS and Android. "Ask" opens the system's own destination UI: the share sheet on iOS (it has
  * Save to Files and Save Video), a folder picker on Android. "Don't ask" saves to a place the
- * owner can open without Paseo: the app's folder in the Files app on iOS, a folder picked once
- * on Android.
+ * owner can open without Paseo: the app's folder in the Files app on iOS; on Android the folder
+ * picked in Settings, else Downloads/Paseo.
  */
 export async function saveFile(request: SaveRequest): Promise<SaveOutcome> {
   const cached = await toCacheFile(request);
+  // What never arrived whole must not be handed on as the file.
+  if (request.byteLength !== null && cached.size !== request.byteLength) {
+    discardDownloadTargetFile(cached);
+    throw new Error(i18n.t("downloads.notWhole"));
+  }
   if (Platform.OS === "ios") {
     return request.preferences.askWhere
       ? shareFile(cached, request)
       : saveToFilesApp(cached, request.fileName);
   }
-  return saveToAndroidFolder(cached, request);
+  try {
+    return await saveToAndroidFolder(cached, request);
+  } finally {
+    discardDownloadTargetFile(cached);
+  }
 }
 
 async function toCacheFile({ content, fileName }: SaveRequest): Promise<FSFile> {
   if (content instanceof Uint8Array) {
-    // Resolve and write in one tick so two downloads of the same name cannot pick the same path.
     const file = resolveDownloadTargetFile(fileName);
     file.write(content);
     return file;
@@ -44,7 +59,7 @@ function nameExists(directory: Directory, name: string): boolean {
 }
 
 async function shareFile(file: FSFile, { fileName, mimeType }: SaveRequest): Promise<SaveOutcome> {
-  await shareSavedFile(file.uri, mimeType, fileName);
+  await shareFileUri(file.uri, mimeType, fileName);
   return { kind: "handedOff" };
 }
 
@@ -58,12 +73,24 @@ async function saveToFilesApp(file: FSFile, fileName: string): Promise<SaveOutco
 
 async function saveToAndroidFolder(file: FSFile, request: SaveRequest): Promise<SaveOutcome> {
   const { preferences } = request;
-  if (!preferences.askWhere && preferences.folderUri) {
-    const stored = new Directory(preferences.folderUri);
-    if (directoryIsUsable(stored)) {
+  if (!preferences.askWhere) {
+    const stored = preferences.folderUri ? new Directory(preferences.folderUri) : null;
+    if (stored && directoryIsUsable(stored)) {
       return writeIntoFolder(stored, file, request);
     }
-    // The folder was deleted or its permission was revoked: choose again below.
+    if (canSaveToSystemDownloads) {
+      const uri = await saveToSystemDownloads(file, sanitizeDownloadFileName(request.fileName));
+      // The folder was deleted or its permission was revoked. Say it once, then stay here.
+      if (stored) preferences.onFolderGone?.();
+      return {
+        kind: "saved",
+        where: SYSTEM_DOWNLOADS_NAME,
+        revealPath: null,
+        openWith: { uri, mimeType: request.mimeType },
+        ...(stored ? { folderGone: true } : {}),
+      };
+    }
+    // A binary without the shared folder: choose one below.
   }
   const picked = await pickDirectory();
   if (!picked) {
@@ -88,12 +115,14 @@ async function writeIntoFolder(
   file: FSFile,
   { fileName, mimeType }: SaveRequest,
 ): Promise<SaveOutcome> {
-  // A SAF folder renames the new document itself when the name is taken.
-  const target = directory.createFile(
-    sanitizeDownloadFileName(fileName),
-    mimeType ?? "application/octet-stream",
-  );
-  await file.copy(target, { overwrite: true });
-  file.delete();
-  return { kind: "saved", where: directory.name, revealPath: null };
+  // The folder numbers the name itself when it is taken.
+  const name = sanitizeDownloadFileName(fileName);
+  const target = directory.createFile(name, androidTypeOf(name));
+  await writeWhole({ size: file.size, open: () => file.open(FileMode.ReadOnly) }, target);
+  return {
+    kind: "saved",
+    where: directory.name,
+    revealPath: null,
+    openWith: { uri: target.uri, mimeType },
+  };
 }

@@ -1,9 +1,11 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ToastApiProvider } from "@/contexts/toast-api-context";
 import { i18n as testI18n } from "@/i18n/i18next";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { useDownloadStore, type Download } from "@/stores/download-store";
+import type * as Router from "expo-router";
 import type * as Layout from "@/constants/layout";
 import { DownloadStrip } from "./download-bar";
 
@@ -14,6 +16,13 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 vi.mock("@/constants/layout", async (importOriginal) => ({
   ...(await importOriginal<typeof Layout>()),
   useIsCompactFormFactor: () => true,
+}));
+
+const toast = { show: vi.fn(), copied: vi.fn(), error: vi.fn() };
+const navigate = vi.hoisted(() => vi.fn());
+vi.mock("expo-router", async (importOriginal) => ({
+  ...(await importOriginal<typeof Router>()),
+  router: { navigate },
 }));
 
 let root: Root | null = null;
@@ -27,7 +36,7 @@ afterEach(() => {
   useDownloadStore.setState({ downloads: new Map(), activeDownloadId: null });
 });
 
-function showDownload(): void {
+function showDownload(changes: Partial<Download> = {}): void {
   const download: Download = {
     id: "d1",
     serverId: "omen",
@@ -35,16 +44,29 @@ function showDownload(): void {
     fileName: "invoice-dec.pdf",
     status: "downloading",
     startedAt: 0,
+    ...changes,
   };
-  useDownloadStore.setState({ downloads: new Map([["d1", download]]), activeDownloadId: "d1" });
+  act(() =>
+    useDownloadStore.setState({ downloads: new Map([["d1", download]]), activeDownloadId: "d1" }),
+  );
 }
 
 // A header as a screen holds it: kept but hidden (a workspace the owner left), or on screen.
-function Header({ name, active }: { name: string; active: boolean }) {
+function Header({
+  name,
+  active,
+  leaveSheet,
+}: {
+  name: string;
+  active: boolean;
+  leaveSheet?: () => void;
+}) {
   return (
     <RetainedPanelActivity active={active}>
       <div data-testid={name}>
-        <DownloadStrip />
+        <ToastApiProvider api={toast}>
+          <DownloadStrip leaveSheet={leaveSheet} />
+        </ToastApiProvider>
       </div>
     </RetainedPanelActivity>
   );
@@ -79,6 +101,42 @@ describe("the phone's download strip", () => {
 
     // Back from the pushed screen: the chat's header holds it again.
     render(false);
+    expect(stripOwners()).toEqual(["header-chat"]);
+  });
+
+  it("stays in an open sheet when the header under it mounts again, and Open closes the sheet", () => {
+    showDownload();
+    const closeSheet = vi.fn();
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const render = (headerKey: string, sheet: boolean) =>
+      act(() =>
+        root?.render(
+          <>
+            <Header key={headerKey} name="header-chat" active />
+            {sheet ? (
+              <Header key="sheet" name="header-sheet" active leaveSheet={closeSheet} />
+            ) : null}
+          </>,
+        ),
+      );
+
+    render("first", true);
+    render("again", true);
+    expect(stripOwners()).toEqual(["header-sheet"]);
+
+    // Else the saved file opens behind the sheet.
+    showDownload({
+      status: "complete",
+      saved: { serverId: "omen", path: "/work/invoice-dec.pdf" },
+    });
+    act(() => document.querySelector<HTMLElement>('[data-testid="download-note-open"]')?.click());
+    expect(closeSheet).toHaveBeenCalledOnce();
+    expect(navigate).toHaveBeenCalledOnce();
+
+    showDownload();
+    render("again", false);
     expect(stripOwners()).toEqual(["header-chat"]);
   });
 });

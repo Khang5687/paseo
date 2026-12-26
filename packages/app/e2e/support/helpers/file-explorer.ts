@@ -104,7 +104,7 @@ export async function downloadFileFromExplorer(page: Page, fileName: string): Pr
 }
 
 export async function downloadFileFromPreview(page: Page): Promise<Download> {
-  await expect(page.getByText("Binary preview unavailable", { exact: true })).toBeVisible();
+  await expect(page.getByText("Paseo can't show this kind of file", { exact: true })).toBeVisible();
   const button = page.getByRole("button", { name: "Download", exact: true });
   await expect(button).toBeVisible();
   const downloaded = page.waitForEvent("download");

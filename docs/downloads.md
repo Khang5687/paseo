@@ -6,25 +6,39 @@ Over a relay or SSH session the download streams once into that pinned copy (`ad
 
 ## The setting
 
-Settings → Files → "Ask where to save" (`downloadAskWhere`) is on by default.
+Settings → Files → "Ask where to save" (`downloadAskWhere`) is on by default, except on Android, where it is off. The `android-system-downloads` entry in `hooks/use-settings/migrations.ts` moves a phone that stored the old default over once; a phone with a picked folder keeps its answers.
 
 | Platform         | On (ask)                                                | Off                                                                                           |
 | ---------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
 | Electron desktop | Native Save dialog, starting in Downloads               | Writes `Downloads/Paseo/<name>`, adds ` (1)` instead of overwriting, note with Show in folder |
 | Browser          | The browser decides; the switch is disabled with a note | Same                                                                                          |
 | iOS              | Share sheet (it has Save to Files and Save Video)       | `Documents/Downloads`, which Files shows as On My iPhone › Paseo                              |
-| Android          | System folder picker every time                         | A folder picked once (`downloadFolderUri`), then straight there                               |
+| Android          | System folder picker every time                         | Straight to Downloads/Paseo, or to the folder picked in Settings (`downloadFolderUri`)        |
 
-Share on the offline copy bar is a separate action. It always opens the share sheet on phones and the browser download on web, whatever this setting says.
+Share is a separate action. It always opens the share sheet on phones and the browser download on web, whatever this setting says. Nothing else on Android opens the share sheet.
 
 ## The download bar
 
 `components/download-bar.tsx` shows the newest entry in `download-store.ts`, app-wide, right under the screen header. It holds the file name and percent while the download runs, then a one-line note. It never covers the composer. A copy under 5 MB gets no bar (`withTransferProgress`), only the note. Fork app updates never use it; their progress is on the Update card ([fork updates](fork-updates.md#phone)).
 
-- **Phone:** a full-width strip in its own row under the header (`DownloadStrip`, rendered by `CompactHeader`), so it pushes the screen down. Over the content it covered the chat's newest lines. While it shows, the chat's floating header stops floating (`FloatingHeaderLayout`). Every phone header can hold the strip, so it stays in view when the owner leaves the chat that started it; only the newest mounted header in an active panel draws it, so a screen under a pushed one or a kept workspace never shows a second copy.
+- **Phone:** a full-width strip in its own row under the header (`DownloadStrip`, rendered by `CompactHeader`), so it pushes the screen down. Over the content it covered the chat's newest lines. While it shows, the chat's floating header stops floating (`FloatingHeaderLayout`). Every phone header can hold the strip, and so can a sheet that covers one (`SheetPane`), so it stays in view when the owner leaves the chat that started it; only one in an active panel draws it, a sheet before a header and then the newest mounted, so a screen under a pushed one or a kept workspace never shows a second copy.
 - **Wide window:** a centered box over the content, mounted once at the root, so it leaves the sidebar alone.
 
-The note says where the file went and what it can do next: Show in folder on desktop, and, for a file another device sent ([notifications.md](notifications.md)), Open, which goes to the Saved copy. An APK there also gets Install on Android.
+The note says where the file went and what it can do next: Show in folder on desktop, and, for a file another device sent ([notifications.md](notifications.md)), Open, which goes to the Saved copy. An APK there also gets Install on Android. A file Paseo has no panel for gets Open with instead of Open, and so does a file that went to a folder.
+
+## Downloads/Paseo on Android
+
+`paseoFiles.saveToDownloads` (`packages/app/modules/paseo-files`) copies the file into the phone's own Downloads folder through MediaStore. That needs no permission and no picker from Android 10, the oldest version the app runs on. The file stays hidden from other apps until all its bytes are counted. An Android binary without the module picks a folder once instead.
+
+## Open with
+
+A file Paseo cannot show has one page, `FileCard` (`file-pane/file-card.tsx`), in a workspace tab and on the Saved screen: icon, name, size, then the actions. On Android the first is Open with (Install for an APK where the build may install packages), then Download, with Share and Send to small under them. Elsewhere it is Download and Send to. Download on a Saved copy (`deliverSaved` in `download-store.ts`) works with every host asleep.
+
+A file Paseo does show has Open with in its file menu, next to Download (`workspace/file-actions`), and on the bar over an offline copy.
+
+`downloads/open-with.android.ts` calls `paseoFiles.chooseApp`, which starts Android's chooser with read access to one file. The chooser always lists the apps, where a plain `ACTION_VIEW` goes straight to the one the owner once answered "Always" for. The type comes from `openWithType`: hosts report `application/octet-stream` for most binaries, and few apps claim that, so the type Android knows for the file's extension stands in. When no app claims the type, the same file goes out once more as `*/*`, which lists every app that opens anything.
+
+The app gets a copy in the cache folder with the file's own name (`copySavedFile`), because a Saved copy is named after an internal id. A file that is only on the host is saved here first, without a pin, so it ages out of Saved.
 
 ## Installing an APK
 
@@ -34,8 +48,10 @@ The installer refuses apps that do not declare `REQUEST_INSTALL_PACKAGES`, and G
 
 ## Gotchas
 
+- **A file written to a picked folder is checked before the app says "saved".** The folder belongs to another app's document provider, and `file.copy(target, { overwrite: true })` in `expo-file-system` deletes the target document, then writes to its old address. `writeWhole` (`downloads/write-whole.ts`) writes the bytes into the new document itself, 1 MB at a time, and compares the sizes; on a mismatch it removes the document and the download fails. Do not go back to `copy` for a `content://` target.
+
 - **iOS shows all of Documents.** `UIFileSharingEnabled` and `LSSupportsOpeningDocumentsInPlace` (in `app.config.js`) expose the whole app Documents folder, including `SQLite/` and the skins cache. Downloads go in a `Downloads` subfolder so they stay apart from those. The keys are native config: they need a new iOS build.
-- **Android has no "save as" picker.** `expo-file-system` offers a folder picker (`Directory.pickDirectoryAsync`), not `ACTION_CREATE_DOCUMENT`, so "ask" picks a folder each time and keeps the file's own name. A real save-as dialog needs a small native module. The picked folder's permission is persisted by the library; when it is revoked or the folder is deleted, the next save asks again.
+- **Android has no "save as" picker.** `expo-file-system` offers a folder picker (`Directory.pickDirectoryAsync`), not `ACTION_CREATE_DOCUMENT`, so "ask" picks a folder each time and keeps the file's own name. A real save-as dialog needs a small native module. The picked folder's permission is persisted by the library; when it is revoked or the folder is deleted, the file goes to Downloads/Paseo, the note says so, and the setting returns to the default.
 - **The Electron main process copies the file.** A streamed Download sends `sourcePath`, a file in managed storage, over IPC (`paseo:files:save`); main copies it with `COPYFILE_EXCL`, so no bytes cross IPC. The older `bytes` input stays for the HTTP path. Main strips any directory part from the name, refuses a `sourcePath` outside managed storage, and "show in folder" only opens paths main wrote itself.
 - **A desktop shell older than this feature** has no `files` bridge; the app falls back to the browser download there (`COMPAT(desktopFileSave)`).
 
