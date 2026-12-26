@@ -157,6 +157,44 @@ test.describe("phone width", () => {
   });
 });
 
+test.describe("phone width, All picks", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("takes every pick at one tap, keeps the words he typed, and sends nothing", async ({
+    page,
+  }) => {
+    const workspace = await seedQuestions("open-questions-all-picks-");
+    try {
+      await openAgentRoute(page, workspace);
+      const pill = page.getByTestId("open-questions-pill");
+      await expect(pill).toContainText("3 open questions", { timeout: 30_000 });
+      await pill.tap();
+
+      const words = page.getByTestId("open-question-Q104-text");
+      await words.fill("round chips first");
+      const allPicks = page.getByTestId("open-questions-all-picks");
+      await page.screenshot({ path: test.info().outputPath("all-picks-before.png") });
+      await allPicks.tap();
+      await expect(page.getByTestId("open-question-Q100-answered")).toBeVisible();
+      await expect(page.getByTestId("open-question-Q101-answered")).toBeVisible();
+      await expect(words).toHaveValue("round chips first");
+      await expect(page.getByTestId("open-questions-summary")).toHaveText(
+        "3 of 3 answered · 0 stay open",
+      );
+      await expect(allPicks).toBeDisabled();
+      await page.screenshot({ path: test.info().outputPath("all-picks-after.png") });
+      await expect(page.getByTestId("user-message").filter({ hasText: "Q100" })).toHaveCount(0);
+
+      await page.getByTestId("open-questions-send").tap();
+      const sent = page.getByTestId("user-message").filter({ hasText: "Q100 (Strip icons)" });
+      await expect(sent).toContainText("Q101 (Needs you icon) yes: the agent's pick \"top of");
+      await expect(sent).toContainText("Q104 (Sidebar order) round chips first");
+    } finally {
+      await workspace.cleanup();
+    }
+  });
+});
+
 test.describe("phone width, taking an answer back", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 

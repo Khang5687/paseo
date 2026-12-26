@@ -5,7 +5,8 @@ import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { useActiveWorkspaceRef } from "@/stores/navigation-active-workspace-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { canReadChangedFileBeside, resolveChangedFileShellIntent } from "./layout";
-import { useChangedFileBeside, useChangedFileReaderStore } from "./store";
+import { useChangedFileBeside } from "./store";
+import { setChangedFileRoom } from "./turn";
 
 /** Tells the reader whether this window can show a file beside the chat. */
 export function useChangedFileReaderAvailability(layout: ShellStructuralLayout): void {
@@ -19,7 +20,7 @@ export function useChangedFileReaderAvailability(layout: ShellStructuralLayout):
       hasDivision: layout.division !== null,
     });
   useLayoutEffect(() => {
-    useChangedFileReaderStore.getState().setAvailable(available);
+    setChangedFileRoom(available);
   }, [available]);
 }
 

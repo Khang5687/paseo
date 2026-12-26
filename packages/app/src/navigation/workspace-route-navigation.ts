@@ -282,13 +282,13 @@ const defaultNavigateToRootPageDeps: NavigateToRootPageDeps = {
 };
 
 /**
- * Opens an app-wide page that sits over the host route (the Board, a project page). Returns to it
+ * Opens an app-wide page that sits over the host route (the Board, Needs you, a project page). Returns to it
  * when it is still in the stack, so going back and forth never stacks copies. It pushes when the
  * page is not there, since popping to a missing route replaces the current screen, and when a host
  * route sits above it, since popping that would unmount the workspace deck.
  */
 export function navigateToRootPage(
-  routeName: "board" | "project",
+  routeName: "board" | "needs-you" | "project",
   route: string,
   deps: NavigateToRootPageDeps = defaultNavigateToRootPageDeps,
 ): void {

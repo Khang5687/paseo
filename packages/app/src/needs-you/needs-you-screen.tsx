@@ -1,15 +1,27 @@
-import { useCallback, useMemo, type ReactElement } from "react";
-import { ScrollView, Text, View } from "react-native";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import {
+  ScrollView,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+} from "react-native";
 import { useIsFocused } from "expo-router/react-navigation";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { isWeb } from "@/constants/platform";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
 import { chatLabel, type HeldQuestionsChat } from "./model";
+import {
+  getNeedsYouScroll,
+  openChatFromCard,
+  rememberNeedsYouScroll,
+  useForgetNeedsYouLeftFor,
+} from "./open";
 import { OwnerTodosSection } from "./owner-todos";
 import { countAnswers, useAnswerFor } from "./send-every-chat";
 import { useAnswerableChats, useHeldQuestionChats, useOwnerTodos } from "./use-needs-you";
@@ -38,7 +50,11 @@ function NeedsYouScreenContent(): ReactElement {
   const pluginCount = usePluginNeedsYouCount();
   const answerFor = useAnswerFor();
   const isCompact = useIsCompactFormFactor();
-  const shown = useFirstPage(chats.length, isCompact ? PHONE_FIRST_PAGE : chats.length);
+  const scroll = useKeptScroll();
+  useForgetNeedsYouLeftFor();
+  // Back where he left it further down, he sees the chats there: they are all needed at once.
+  const isAtTop = scroll.contentOffset.y === 0;
+  const shown = useFirstPage(chats.length, isCompact && isAtTop ? PHONE_FIRST_PAGE : chats.length);
   const { total, answered } = useMemo(() => countAnswers(chats, answerFor), [answerFor, chats]);
   // Only old to-dos: nothing waits, and their folded line stays under the notice.
   const empty = chats.length === 0 && todos.every((row) => row.todo.old) && pluginCount === 0;
@@ -47,6 +63,7 @@ function NeedsYouScreenContent(): ReactElement {
     <View style={styles.container} testID="needs-you-screen">
       <MenuHeader title={t("needsYou.title")} rightContent={watchColumnShowButton} />
       <ScrollView
+        {...scroll}
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
         keyboardShouldPersistTaps="handled"
@@ -74,6 +91,21 @@ function NeedsYouScreenContent(): ReactElement {
   );
 }
 
+/** Opens the page where he left it, and remembers where he is (`open.ts`). */
+function useKeptScroll() {
+  const ref = useRef<ScrollView>(null);
+  const [contentOffset] = useState(() => ({ x: 0, y: getNeedsYouScroll() }));
+  // The web ignores `contentOffset`; there the list is laid out by now.
+  useLayoutEffect(() => {
+    if (isWeb && contentOffset.y > 0) ref.current?.scrollTo({ ...contentOffset, animated: false });
+  }, [contentOffset]);
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    // The web reports the end of a scroll 100 ms later; a list that is gone by then says 0.
+    if (ref.current) rememberNeedsYouScroll(event.nativeEvent.contentOffset.y);
+  }, []);
+  return { ref, contentOffset, onScroll, scrollEventThrottle: 32 };
+}
+
 /**
  * One gray line per chat that holds questions for later (owner decision Q244): not waiting, not
  * counted, but named so the questions coming back are no surprise. Tapping opens the chat.
@@ -94,7 +126,7 @@ function HeldQuestionLine({ chat }: { chat: HeldQuestionsChat }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
+    openChatFromCard({ serverId: chat.serverId, workspaceId: chat.workspaceId });
   }, [chat.serverId, chat.workspaceId]);
   const values = { chat: chatLabel(chat), count: chat.count };
   // A phone has no room for the reason; the chat's own pill says it.

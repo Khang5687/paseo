@@ -1,0 +1,12 @@
+{
+  "pr": 617,
+  "title": "fix(app): a chat that opens again stays where it was being read",
+  "tests": [
+    "packages/app/src/agent-stream/prompt-jump-settle.test.ts",
+    "packages/app/src/agent-stream/strategy-web.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-scroll-return.spec.ts",
+    "packages/app/e2e/browser/chat-outline.spec.ts"
+  ]
+}

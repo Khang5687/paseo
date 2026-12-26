@@ -335,7 +335,7 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     flexShrink: 1,
   },
   inlineRef: {
-    color: theme.colors.accent,
+    color: theme.colors.statusSuccess,
     backgroundColor: theme.colors.surface1,
     borderRadius: theme.borderRadius.sm,
   },

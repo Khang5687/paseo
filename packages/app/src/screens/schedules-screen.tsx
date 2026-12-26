@@ -43,11 +43,13 @@ import {
   buildProjectNameByCwd,
   buildScheduleProjectTargets,
 } from "@/schedules/schedule-project-targets";
+import type { ScheduleStart } from "@/schedules/schedule-form-model";
+import { readScheduleStart } from "@/schedules/schedule-start";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 
 type FormState =
   | { mode: "closed" }
-  | { mode: "create" }
+  | { mode: "create"; start: ScheduleStart | null }
   | { mode: "edit"; serverId: string; schedule: ScheduleSummary };
 
 const EMPTY_SCHEDULES: AggregatedSchedule[] = [];
@@ -105,7 +107,7 @@ function SchedulesScreenContent(): ReactElement {
     }
   }, [hosts, selectedHost]);
 
-  const openCreate = useCallback(() => setForm({ mode: "create" }), []);
+  const openCreate = useCallback(() => setForm({ mode: "create", start: readScheduleStart() }), []);
   const openEdit = useCallback((schedule: AggregatedSchedule) => {
     setForm({ mode: "edit", serverId: schedule.serverId, schedule });
   }, []);
@@ -189,6 +191,7 @@ function SchedulesScreenContent(): ReactElement {
         onClose={closeForm}
         mode={form.mode === "edit" ? "edit" : "create"}
         schedule={form.mode === "edit" ? form.schedule : undefined}
+        start={form.mode === "create" ? form.start : undefined}
       />
     </View>
   );

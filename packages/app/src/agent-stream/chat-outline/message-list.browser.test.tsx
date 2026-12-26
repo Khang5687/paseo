@@ -1,4 +1,5 @@
 import React, { act, useMemo } from "react";
+import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { View } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,8 +41,20 @@ function messagesFrom(from: number): OutlineMessage[] {
   });
 }
 
-/** The list opened at message 240 while only the messages from 200 on are known. */
-async function openList() {
+/**
+ * The list opened at message 240, or at the one pointed at, while only the messages from `from` on
+ * are known. `onMount` runs when the list is in the page and has not heard its own size yet.
+ */
+async function openList({
+  from = 200,
+  pointedSeq = null,
+  onMount,
+}: {
+  from?: number;
+  pointedSeq?: number | null;
+  onMount?: (show: (all: OutlineMessage[]) => void) => void;
+} = {}) {
+  const opensAt = pointedSeq ?? READING;
   const reading = createActivePromptPublisher();
   reading.publish(READING);
   const Pane = ({ all, own }: Pick<OwnMessages, "all" | "own">) => {
@@ -56,6 +69,7 @@ async function openList() {
             messages={messages}
             reading={reading}
             nearBottom={UP_IN_THE_CHAT}
+            pointedSeq={pointedSeq}
             onPick={ignore}
             onSearch={ignore}
           />
@@ -63,20 +77,32 @@ async function openList() {
       </CoreRegistriesProvider>
     );
   };
-  const show = (all: OutlineMessage[]) => {
-    const own = all.filter((message) => !message.fromScript);
-    return act(async () => root.render(<Pane all={all} own={own} />));
-  };
-  await show(messagesFrom(200));
   const list = () => host.querySelector<HTMLElement>('[data-testid="chat-outline-messages"]')!;
+  const render = (all: OutlineMessage[]) => {
+    const own = all.filter((message) => !message.fromScript);
+    root.render(<Pane all={all} own={own} />);
+  };
+  const show = (all: OutlineMessage[]) => act(async () => render(all));
+  const mounts = new MutationObserver(() => {
+    if (list() === null) return;
+    mounts.disconnect();
+    // React Native's list hears of its size in a timeout after this.
+    const sizes = new ResizeObserver(() => {
+      sizes.disconnect();
+      onMount?.((all) => flushSync(() => render(all)));
+    });
+    sizes.observe(list());
+  });
+  mounts.observe(host, { childList: true, subtree: true });
+  await show(messagesFrom(from));
   const topOf = (seq: number) => {
     const row = host.querySelector(`[data-testid="chat-outline-message-${seq}"]`);
     if (!row) return null;
     return Math.round(row.getBoundingClientRect().top - list().getBoundingClientRect().top);
   };
-  await expect.poll(() => topOf(READING)).not.toBeNull();
+  await expect.poll(() => topOf(opensAt)).not.toBeNull();
   const middle = list().clientHeight / 2;
-  await expect.poll(() => Math.abs((topOf(READING) ?? 9999) - middle)).toBeLessThan(100);
+  await expect.poll(() => Math.abs((topOf(opensAt) ?? 9999) - middle)).toBeLessThan(100);
   const scrollBy = async (points: number) => {
     const target = list().scrollTop + points;
     await act(async () => {
@@ -124,5 +150,23 @@ describe("MessageList", () => {
     await list.show(messagesFrom(1));
     // It opens on a whole row, and is centered from then on.
     await expect.poll(() => Math.abs((list.topOf(READING) ?? 9999) - top)).toBeLessThan(80);
+  });
+
+  it("opens at the message being read when the older ones join while it opens", async () => {
+    const list = await openList({ onMount: (show) => show(messagesFrom(1)) });
+    // The list's own first scroll comes with its size, a frame or two later.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    const top = list.topOf(READING);
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(PANE.height);
+  });
+
+  it("stays at the message pointed at when its rows come again", async () => {
+    const list = await openList({ from: 1, pointedSeq: 60 });
+    await list.show(messagesFrom(1));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    const top = list.topOf(60);
+    expect(top).toBeGreaterThan(0);
+    expect(top).toBeLessThan(PANE.height);
   });
 });

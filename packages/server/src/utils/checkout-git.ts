@@ -19,7 +19,6 @@ import {
   copyFile,
   utimes,
   realpath,
-  access,
   rm,
 } from "fs/promises";
 import { tmpdir } from "node:os";
@@ -65,6 +64,13 @@ import {
   type ValidatedGitDirs,
 } from "../git-metadata/index.js";
 import type { CheckoutReadSession } from "./checkout-read-session.js";
+import {
+  assertNoOpenGitOperation,
+  assertNothingStaged,
+  cancelConflictedSquash,
+  cancelOwnGitOperation,
+  readFetchedCommits,
+} from "./git-open-operation.js";
 import {
   areEquivalentPaths,
   getRealpathAwareRelativePathAsync,
@@ -1871,46 +1877,41 @@ export async function resolveAbsoluteGitDir(
   }
 }
 
+/** Every action that would cancel or drop an open merge or rebase asks this first. */
+export async function requireNoOpenGitOperation(
+  cwd: string,
+  context?: CheckoutContext,
+): Promise<void> {
+  const gitDir = await resolveAbsoluteGitDir(cwd, context);
+  if (!gitDir) return;
+  await assertNoOpenGitOperation({ cwd, gitDir, runGit: getRunGitCommand(context) });
+}
+
 async function abortGitPullConflictState(cwd: string, context?: CheckoutContext): Promise<void> {
   const gitDir = await resolveAbsoluteGitDir(cwd, context);
-  if (!gitDir) {
-    return;
-  }
-  const runGit = getRunGitCommand(context);
+  if (!gitDir) return;
+  // Another fetch in this checkout may have replaced what the pull fetched. A pull from something
+  // that is not the upstream is known only by what it fetched.
+  const branch = await getCurrentBranch(cwd, context);
+  await cancelOwnGitOperation({ cwd, gitDir, runGit: getRunGitCommand(context) }, [
+    ...(await readFetchedCommits(gitDir)),
+    ...(branch ? [`${branch}@{upstream}`] : []),
+  ]);
+}
 
-  const mergeHeadPath = resolve(gitDir, "MERGE_HEAD");
-  const rebaseMergePath = resolve(gitDir, "rebase-merge");
-  const rebaseApplyPath = resolve(gitDir, "rebase-apply");
+/** `merged` is what the merge was given, as it was before the merge and by name: it may have moved. */
+async function abortConflictedMerge(cwd: string, merged: readonly string[]): Promise<void> {
+  const gitDir = await resolveAbsoluteGitDir(cwd);
+  if (!gitDir) return;
+  await cancelOwnGitOperation({ cwd, gitDir, runGit: runGitCommand }, merged);
+}
 
-  if (
-    await access(mergeHeadPath).then(
-      () => true,
-      () => false,
-    )
-  ) {
-    try {
-      await runGit(["merge", "--abort"], { cwd, timeout: 120_000 });
-    } catch {
-      // ignore
-    }
-  }
-
-  if (
-    (await access(rebaseMergePath).then(
-      () => true,
-      () => false,
-    )) ||
-    (await access(rebaseApplyPath).then(
-      () => true,
-      () => false,
-    ))
-  ) {
-    try {
-      await runGit(["rebase", "--abort"], { cwd, timeout: 120_000 });
-    } catch {
-      // ignore
-    }
-  }
+async function resolveMergedCommit(cwd: string, ref: string): Promise<string> {
+  const { stdout } = await runGitCommand(["rev-parse", "--verify", `${ref}^{commit}`], {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+  });
+  return stdout.trim();
 }
 
 // Tags and commits stand for no branch. Legacy metadata and callers name a branch bare.
@@ -5158,6 +5159,7 @@ export async function discardChanges(
 
 interface DetectMergeToBaseConflictInput {
   operationCwd: string;
+  cancel: () => Promise<void>;
   error: unknown;
   baseRef: string;
   currentBranch: string;
@@ -5166,7 +5168,7 @@ interface DetectMergeToBaseConflictInput {
 async function detectAndThrowMergeToBaseConflict(
   input: DetectMergeToBaseConflictInput,
 ): Promise<void> {
-  const { operationCwd, error, baseRef, currentBranch } = input;
+  const { operationCwd, cancel, error, baseRef, currentBranch } = input;
   const errorDetails =
     error instanceof Error
       ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
@@ -5198,11 +5200,7 @@ async function detectAndThrowMergeToBaseConflict(
     const conflictDetected =
       conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
     if (conflictDetected) {
-      try {
-        await runGitCommand(["merge", "--abort"], { cwd: operationCwd, timeout: 120_000 });
-      } catch {
-        // ignore
-      }
+      await cancel();
       throw new MergeConflictError({
         baseRef,
         currentBranch,
@@ -5248,16 +5246,34 @@ export async function mergeToBase(
   const originalBranch = await getCurrentBranch(operationCwd);
   const sourceRef = `refs/heads/${currentBranch}`;
   const mode = options.mode ?? "merge";
+  await requireNoOpenGitOperation(operationCwd, context);
+  const merged = [await resolveMergedCommit(operationCwd, sourceRef), sourceRef];
+  let cancel = () => abortConflictedMerge(operationCwd, merged);
+  const target = { cwd: operationCwd, runGit: runGitCommand };
+  if (mode === "squash") await assertNothingStaged(target);
   try {
     await runGitCommand(["checkout", normalizedBaseRef], {
       cwd: operationCwd,
       timeout: 120_000,
     });
     if (mode === "squash") {
-      await runGitCommand(["merge", "--squash", sourceRef], {
+      // An agent may have staged something during the checkout.
+      await assertNothingStaged(target);
+      const squash = await runGitCommand(["merge", "--squash", sourceRef], {
         cwd: operationCwd,
         timeout: 120_000,
+        acceptExitCodes: [0, 1],
       });
+      if (squash.exitCode === 1) {
+        // Where it could fast-forward it met no conflict: a file was in the way and nothing started.
+        // An agent may have staged a file since the check, and a reset would delete it.
+        const fastForward = await runGitCommand(
+          ["merge-base", "--is-ancestor", "HEAD", sourceRef],
+          { cwd: operationCwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+        );
+        if (fastForward.exitCode === 1) cancel = () => cancelConflictedSquash(target);
+        throw new Error(`Squash merge failed\n${squash.stderr}\n${squash.stdout}`);
+      }
       const message =
         options.commitMessage ?? `Squash merge ${currentBranch} into ${normalizedBaseRef}`;
       await runGitCommand(["commit", "-m", message], {
@@ -5270,6 +5286,7 @@ export async function mergeToBase(
   } catch (error) {
     await detectAndThrowMergeToBaseConflict({
       operationCwd,
+      cancel,
       error,
       baseRef: normalizedBaseRef,
       currentBranch,
@@ -5296,6 +5313,7 @@ export async function mergeFromBase(
   context?: CheckoutContext,
 ): Promise<void> {
   await requireGitRepo(cwd);
+  await requireNoOpenGitOperation(cwd, context);
   const currentBranch = await getCurrentBranch(cwd);
   if (!currentBranch || currentBranch === "HEAD") {
     throw new Error("Unable to determine current branch for merge");
@@ -5327,11 +5345,13 @@ export async function mergeFromBase(
     return;
   }
 
+  const merged = [await resolveMergedCommit(cwd, bestBaseRef.ref), bestBaseRef.ref];
   try {
     await runGitCommand(["merge", bestBaseRef.ref], { cwd, timeout: 120_000 });
   } catch (error) {
     await detectAndThrowMergeFromBaseConflict({
       cwd,
+      merged,
       error,
       baseRef: bestBaseRef.name,
       currentBranch,
@@ -5342,6 +5362,7 @@ export async function mergeFromBase(
 
 interface DetectMergeFromBaseConflictInput {
   cwd: string;
+  merged: readonly string[];
   error: unknown;
   baseRef: string;
   currentBranch: string;
@@ -5350,7 +5371,7 @@ interface DetectMergeFromBaseConflictInput {
 async function detectAndThrowMergeFromBaseConflict(
   input: DetectMergeFromBaseConflictInput,
 ): Promise<void> {
-  const { cwd, error, baseRef, currentBranch } = input;
+  const { cwd, merged, error, baseRef, currentBranch } = input;
   const errorDetails =
     error instanceof Error
       ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
@@ -5382,11 +5403,7 @@ async function detectAndThrowMergeFromBaseConflict(
     const conflictDetected =
       conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
     if (conflictDetected) {
-      try {
-        await runGitCommand(["merge", "--abort"], { cwd, timeout: 120_000 });
-      } catch {
-        // ignore
-      }
+      await abortConflictedMerge(cwd, merged);
       throw new MergeFromBaseConflictError({
         baseRef,
         currentBranch,
@@ -5407,6 +5424,7 @@ export async function pullCurrentBranch(
   context?: CheckoutContext,
 ): Promise<void> {
   await requireGitRepo(cwd, context);
+  await requireNoOpenGitOperation(cwd, context);
   const currentBranch = await getCurrentBranch(cwd, context);
   if (!currentBranch || currentBranch === "HEAD") {
     throw new Error("Unable to determine current branch for pull");

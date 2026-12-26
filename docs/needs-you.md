@@ -30,9 +30,12 @@ still open keeps its red dot, and waits here all the same.
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
   of its chat. A notification does the same; the sidebar opens a chat where he was reading it
   (`packages/app/src/navigation/open-latest.ts`).
+- Back from that chat returns here, where he left the page ([docs/back-forward.md](back-forward.md)).
 - Each chat shows every card its agents have: one `QuestionCard` per open ❓ question, and the same
   `PermissionRequestCard` the chat draws for each pending box. A chat with no card, one whose reply
   just ends in a question, says so and offers **Open chat**.
+- A chat with two or more picks has **All picks** in its head: it answers that chat's cards and sends
+  nothing ([docs/questions.md](questions.md#the-questions-bar)). There is none for the whole page.
 - A chat the owner put on hold is not listed and does not count, whatever it asks. Its questions and
   to-dos stay in the chat and count again after Resume ([docs/pause.md](pause.md)).
 - Questions an agent put on hold are not cards and do not make a chat wait. Each chat that holds

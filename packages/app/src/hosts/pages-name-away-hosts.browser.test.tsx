@@ -17,12 +17,7 @@ import { useNotesStore } from "@/notes/store";
 import { SchedulesScreen } from "@/screens/schedules-screen";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
 import { seedHosts, setHostReached } from "@/test/seed-hosts";
-
-const { HOLD_MS } = vi.hoisted(() => ({ HOLD_MS: 60 }));
-vi.mock("@/hosts/host-reach", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/hosts/host-reach")>()),
-  AWAY_AFTER_MS: HOLD_MS,
-}));
+import { AWAY_AFTER_MS } from "./host-reach";
 
 const AT = "2026-12-20T00:00:00.000Z";
 
@@ -54,7 +49,9 @@ const schedule = (serverId: string): ScheduleSummary => ({
 /** What each computer holds now, and how long it takes to say so. */
 const held = new Map<string, number>();
 const ANSWER_MS = 15;
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const answerTime = () => new Promise<void>((resolve) => setTimeout(resolve, ANSWER_MS));
+/** Lets time pass on the test's own clock, so a slow machine cannot make a short drop a long one. */
+const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 /** The pages that list what every computer holds. */
 const PAGES = {
@@ -80,7 +77,7 @@ const PAGES = {
     client: (serverId: string) => ({
       scheduleList: async () => {
         const schedules = held.get(serverId) ? [schedule(serverId)] : [];
-        await pause(ANSWER_MS);
+        await answerTime();
         return { requestId: "r", error: null, schedules };
       },
     }),
@@ -108,9 +105,13 @@ function reach(computer: Computer, index: number): void {
   } else setHostReached(srv(index), computer);
 }
 
-beforeEach(() => page.viewport(390, 844));
+beforeEach(async () => {
+  await page.viewport(390, 844);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
 afterEach(() => {
   unmountFromApp();
+  vi.useRealTimers();
   seedHosts([]);
   useNotesStore.setState({ hosts: {} });
 });
@@ -144,7 +145,7 @@ class OpenPage {
     const opened = new OpenPage(shown, [...computers]);
     opened.saysSomething();
     // They were here a moment ago, so a page he opens now does not name them yet.
-    await act(() => pause(HOLD_MS));
+    await pass(AWAY_AFTER_MS);
     await opened.settle();
     return opened;
   }
@@ -163,10 +164,9 @@ class OpenPage {
   }
 
   private async settle(): Promise<void> {
-    await act(() => pause(ANSWER_MS + 10));
-    await expect.poll(() => queryClient.isFetching()).toBe(0);
     // The page draws an answer one task after it arrives.
-    await act(() => pause(0));
+    await pass(ANSWER_MS + 10);
+    expect(queryClient.isFetching()).toBe(0);
     this.computers.forEach((computer, index) => {
       if (isHere(computer)) this.answers[index] = computer === "has one";
     });
@@ -182,10 +182,10 @@ class OpenPage {
     this.saysSomething();
     if (isHere(before) && isAway(next)) {
       // A short drop, as on each return to the app, changes nothing he reads.
-      await act(() => pause(0));
+      await pass(AWAY_AFTER_MS - 1);
       expect(this.line()).toBe(line);
       this.check(this.computers.map((computer, at) => (at === index ? before : computer)));
-      await act(() => pause(HOLD_MS));
+      await pass(1);
     }
     this.saysSomething();
     await this.settle();

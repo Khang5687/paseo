@@ -163,8 +163,8 @@ Rules:
   open as a page over the chat with Back to chat. The Changes key shows when the chat changed code.
 - **Full chat** opens the chat's own screen, with tabs, terminal and files. Its header shows a
   Board key (on the phone an arrow and the board's icon, so the title has room), only for the chat
-  the board sent you to, that comes back to the same round. Android's Back does the same there,
-  after whatever is open over the chat (a sheet, the sidebar, the explorer) has closed.
+  the board sent you to, that comes back to the same round. Android's Back does the same there
+  ([Back and Forward](back-forward.md)).
 - **Typing an answer beside the chat, on a phone, takes the whole question side.** The question's
   head, All picks and Next chat step aside until the keyboard closes (beside the chat on a phone on
   its side Take pick too, so the box has the row), and the card scrolls until the

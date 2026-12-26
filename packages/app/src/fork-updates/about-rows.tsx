@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
+import type { ForkUpdatesStatus } from "@getpaseo/client/internal/daemon-client";
 import { StyleSheet } from "react-native-unistyles";
 import { SettingsDetailRow, SettingsRow, SettingsSwitch } from "@/components/settings";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ import {
   syncPhoneDownload,
   useForkUpdatesStore,
 } from "./store";
+import { useOpenBariStore } from "./use-open-baristore";
 
 const startUpdate = () => void startForkUpdate();
 const downloadNow = () => void syncPhoneDownload({ asked: true });
@@ -32,11 +34,12 @@ export function ForkUpdateAboutRows() {
   const { t } = useTranslation();
   const own = useForkUpdatesStore((state) => state.own);
   const status = useForkUpdatesStore((state) => state.source?.status ?? null);
+  const partialChanges = useForkUpdatesStore((state) => state.source?.partialChanges ?? false);
   const download = useForkUpdatesStore((state) => state.download);
   const install = useForkUpdatesStore((state) => state.install);
   const prefetch = useForkUpdatesStore((state) => state.prefetch);
   const github = useForkUpdatesStore((state) => state.source?.serverId === null);
-  // Opening About asks the build host again: the rows otherwise wait for the 10-minute refresh
+  // Opening About asks for the newest build again: the rows otherwise wait for the 10-minute refresh
   // and can offer a build the feed already replaced.
   useEffect(() => {
     if (own) void refreshForkUpdates();
@@ -61,11 +64,7 @@ export function ForkUpdateAboutRows() {
           <View style={settingsStyles.rowBorder}>
             <SettingsRow
               label={t("forkUpdates.about.newest")}
-              hint={
-                status.updateAvailable
-                  ? t("forkUpdates.about.newestHint", { count: status.changes.length })
-                  : t("forkUpdates.about.newestCurrent")
-              }
+              hint={newestHint(t, status, partialChanges)}
               testID="fork-about-newest"
             >
               <Text style={styles.value}>{formatForkBuildLabel(status.newest.builtAt)}</Text>
@@ -103,9 +102,17 @@ export function ForkUpdateAboutRows() {
           </View>
         </>
       ) : null}
-      <AutoDownloadRow platform={own.platform} />
+      {/* BariStore downloads the update there. */}
+      {own.platform === "ios" ? null : <AutoDownloadRow platform={own.platform} />}
     </>
   );
+}
+
+function newestHint(t: TFunction, status: ForkUpdatesStatus, partialChanges: boolean): string {
+  if (!status.updateAvailable) return t("forkUpdates.about.newestCurrent");
+  return partialChanges
+    ? t("forkUpdates.about.newestHintNoCount")
+    : t("forkUpdates.about.newestHint", { count: status.changes.length });
 }
 
 /** "Download updates automatically": off, nothing downloads until a tap (docs/fork-updates.md). */
@@ -150,6 +157,7 @@ function updateHint(
   github: boolean,
 ): string {
   if (!updateAvailable) return t("forkUpdates.about.updateCurrent");
+  if (platform === "ios") return t("forkUpdates.about.updateInBariStore");
   if (platform === "mac") {
     if (install.kind === "running") {
       return github
@@ -196,6 +204,7 @@ function UpdateButton(props: {
   if (!props.updateAvailable) {
     return <Text style={styles.value}>{t("forkUpdates.about.upToDate")}</Text>;
   }
+  if (props.platform === "ios") return <OpenBariStoreButton />;
   if (props.platform === "mac") {
     return (
       <Button
@@ -224,6 +233,16 @@ function UpdateButton(props: {
       testID="fork-about-install"
     >
       {t("forkUpdates.actions.update")}
+    </Button>
+  );
+}
+
+function OpenBariStoreButton() {
+  const { t } = useTranslation();
+  const openBariStore = useOpenBariStore();
+  return (
+    <Button variant="default" onPress={openBariStore} testID="fork-about-open-baristore">
+      {t("forkUpdates.actions.openBariStore")}
     </Button>
   );
 }

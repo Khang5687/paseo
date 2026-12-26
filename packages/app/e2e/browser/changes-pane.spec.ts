@@ -2165,8 +2165,9 @@ function remoteBranchHead(workspace: RemoteWorkspace, branch: string): string | 
 }
 
 // The branch line of `git status -sb`, such as "## main...origin/main [ahead 1, behind 2]".
+// Without the optional lock, or polling it can hold index.lock just when the app's pull needs it.
 function trackingStatus(workspace: RemoteWorkspace): string {
-  const status = execFileSync("git", ["status", "-sb"], {
+  const status = execFileSync("git", ["--no-optional-locks", "status", "-sb"], {
     cwd: workspace.repoPath,
     encoding: "utf8",
   });

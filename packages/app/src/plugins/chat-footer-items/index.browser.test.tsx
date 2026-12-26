@@ -1,12 +1,13 @@
 import React, { act, useCallback, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Pressable, Text, View } from "react-native";
+import { preloadMarkdownParser } from "react-native-enriched-markdown";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PortalProvider } from "@gorhom/portal";
 import { router } from "expo-router";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import { useAgent, type PluginChatFooterItemProps } from "@getpaseo/plugin/client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
@@ -26,6 +27,9 @@ import { PluginChatFooterItems, useInsidePluginChatFooter } from "./index";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+beforeAll(async () => {
+  await preloadMarkdownParser();
+});
 beforeEach(() => vi.stubGlobal("React", React));
 
 interface Mounted {

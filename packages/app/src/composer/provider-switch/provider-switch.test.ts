@@ -18,6 +18,7 @@ import {
   appendSubmittedUserMessage,
   createPendingProviderSwitchItem,
   createUserMessage,
+  holdsOnlyUnsentRows,
   removeSubmittedUserMessage,
   replaceWithCanonicalStream,
   type ProviderSwitchItem,
@@ -711,6 +712,13 @@ describe("app provider switching integration", () => {
       clientMessageId: "cm-switch-1",
     });
     expect(preCommitRemoved.tail.map((item) => item.id)).toEqual(["u1"]);
+
+    // Nothing of the host's is in the chat while only the marker and the unsent message are there.
+    const liveReply: StreamItem = { ...preSwitchPrompt, id: "live", messageId: "live" };
+    expect(holdsOnlyUnsentRows([pendingMarker, submittedMsg], [])).toBe(true);
+    expect(holdsOnlyUnsentRows([pendingMarker, submittedMsg], [liveReply])).toBe(false);
+    expect(holdsOnlyUnsentRows(submitted.tail, [])).toBe(false);
+    expect(holdsOnlyUnsentRows(committedSwitch.tail.slice(1), [])).toBe(false);
 
     // 7. Post-commit rejection removes only the optimistic user message and preserves the committed marker.
     const postCommitRemoved = removeSubmittedUserMessage({

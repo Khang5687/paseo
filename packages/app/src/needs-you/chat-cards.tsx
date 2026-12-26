@@ -9,11 +9,13 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useCompactTimeAgo } from "@/hooks/use-time-ago";
 import { buildAnswerMessage, buildCopyAnswersText } from "@/questions/answer-message";
+import { AllPicksButton } from "@/questions/all-picks-button";
+import { listPicksToTake } from "@/questions/take-picks";
 import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
+import { openChatFromCard } from "./open";
 import { useSendEveryChat } from "./send-every-chat";
 import { useChatListState } from "./use-needs-you";
 
@@ -57,15 +59,20 @@ export function NeedsYouChatSection({
 }): ReactElement {
   const { t } = useTranslation();
   const handleOpen = useCallback(() => {
-    navigateToWorkspace(openChatInput(chat));
+    openChatFromCard(openChatInput(chat));
   }, [chat]);
+  const questions = useMemo(
+    () => chat.questionGroups.flatMap((group) => group.questions),
+    [chat.questionGroups],
+  );
+  const picks = useMemo(() => listPicksToTake([chat], answerFor), [answerFor, chat]);
   const answerable =
     chat.questionGroups.length > 0 ||
     chat.permissions.length > 0 ||
     chat.waitingCommands.length > 0;
   const titles = (
     <>
-      <Text style={styles.sectionTitle} numberOfLines={1}>
+      <Text style={styles.sectionTitle} numberOfLines={2}>
         {chatHeading(chat)}
       </Text>
       {chat.waitingSince === null ? null : <WaitedLine since={chat.waitingSince} />}
@@ -88,16 +95,23 @@ export function NeedsYouChatSection({
         ) : (
           <View style={styles.sectionTitles}>{titles}</View>
         )}
-        {inColumn && answerable ? null : (
-          <Button
-            variant="ghost"
-            size="sm"
-            onPress={handleOpen}
-            testID={`needs-you-open-${chat.workspaceId}`}
-          >
-            {t("needsYou.openChat")}
-          </Button>
-        )}
+        <View style={styles.sectionActions}>
+          <AllPicksButton
+            questions={questions}
+            picks={picks}
+            testID={`needs-you-all-picks-${chat.workspaceId}`}
+          />
+          {inColumn && answerable ? null : (
+            <Button
+              variant="ghost"
+              size="sm"
+              onPress={handleOpen}
+              testID={`needs-you-open-${chat.workspaceId}`}
+            >
+              {t("needsYou.openChat")}
+            </Button>
+          )}
+        </View>
       </View>
       {chat.questionGroups.flatMap((group) =>
         group.questions.map((question) => (
@@ -209,14 +223,26 @@ const styles = StyleSheet.create((theme) => ({
   section: {
     gap: theme.spacing[2],
   },
+  // The keys go under the title when it would get less than its basis beside them.
   sectionHead: {
     flexDirection: "row",
+    flexWrap: "wrap",
     alignItems: "center",
-    gap: theme.spacing[2],
+    columnGap: theme.spacing[2],
+    rowGap: theme.spacing[1],
   },
   sectionTitles: {
-    flex: 1,
-    minWidth: 0,
+    flexGrow: 9999,
+    flexShrink: 1,
+    flexBasis: 160,
+    minWidth: 160,
+  },
+  sectionActions: {
+    flexGrow: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "flex-end",
+    gap: theme.spacing[1],
   },
   titlesPressed: {
     opacity: 0.6,

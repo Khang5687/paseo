@@ -155,7 +155,7 @@ import { useActionHandler } from "@/actions";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { Theme } from "@/styles/theme";
 import type { PendingPermission } from "@/types/shared";
-import type { StreamItem } from "@/types/stream";
+import { holdsOnlyUnsentRows, type StreamItem } from "@/types/stream";
 import type { ViewedTimelineStatus, ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
@@ -976,24 +976,32 @@ function ChatAgentContent({
   const historySyncGeneration = useSessionStore(
     (state) => state.sessions[serverId]?.historySyncGeneration ?? 0,
   );
-  const { replicaTimelineStatus, hasImmediatelyRevealableHistory } = useSessionStore(
-    useShallow((state) => {
-      if (!agentId) {
+  const { replicaTimelineStatus, hasOnlyUnsentRows, hasImmediatelyRevealableHistory } =
+    useSessionStore(
+      useShallow((state) => {
+        if (!agentId) {
+          return {
+            replicaTimelineStatus: "cold" as const,
+            hasOnlyUnsentRows: false,
+            hasImmediatelyRevealableHistory: false,
+          };
+        }
+        const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
         return {
-          replicaTimelineStatus: "cold" as const,
-          hasImmediatelyRevealableHistory: false,
+          replicaTimelineStatus: timeline.status,
+          hasOnlyUnsentRows:
+            timeline.status === "painted" &&
+            holdsOnlyUnsentRows(
+              timeline.items,
+              state.sessions[serverId]?.agentStreamHead.get(agentId) ?? EMPTY_STREAM_ITEMS,
+            ),
+          hasImmediatelyRevealableHistory:
+            timeline.status === "painted" ||
+            (timeline.status === "synced" &&
+              (timeline.older === "none" || (isNative && timeline.items.length > 0))),
         };
-      }
-      const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
-      return {
-        replicaTimelineStatus: timeline.status,
-        hasImmediatelyRevealableHistory:
-          timeline.status === "painted" ||
-          (timeline.status === "synced" &&
-            (timeline.older === "none" || (isNative && timeline.items.length > 0))),
-      };
-    }),
-  );
+      }),
+    );
   const hasAppliedAuthoritativeHistory = replicaTimelineStatus === "synced";
   const agentHistorySyncGeneration = useSessionStore((state) =>
     agentId ? (state.sessions[serverId]?.agentHistorySyncGeneration?.get(agentId) ?? -1) : -1,
@@ -1109,6 +1117,7 @@ function ChatAgentContent({
       visibilityCatchUpError,
       continuity,
       hasHydratedHistoryBefore,
+      hasOnlyUnsentRows,
     },
   });
 

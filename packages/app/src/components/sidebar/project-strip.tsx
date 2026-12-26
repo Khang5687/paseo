@@ -20,7 +20,7 @@ import {
 } from "react";
 import { useTranslation } from "react-i18next";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { router, usePathname, type Href } from "expo-router";
+import { usePathname } from "expo-router";
 import {
   type LayoutChangeEvent,
   type ScrollView as NativeScrollView,
@@ -65,6 +65,7 @@ import {
   ProjectStatusDots,
   useProjectStatusLabel,
 } from "./project-status-dots";
+import { openNeedsYou } from "@/needs-you/open";
 import { useNeedsYouCount } from "@/needs-you/use-needs-you";
 import { badgeCountText } from "./badge-count";
 import { SidebarBadge, sidebarBadgeAccessibilityLabel } from "./sidebar-badge";
@@ -233,7 +234,7 @@ function SidebarProjectRail() {
   const clearProjectFilters = useSidebarViewStore((state) => state.clearProjectFilters);
   const open = useSidebarRailOpenStore((state) => state.open) && unfoldChatList === null;
   const hasPluginItems = useHasPluginProjectRailItems();
-  const { selected: needsYouOpen } = useOpenNeedsYou();
+  const needsYouOpen = useIsOnNeedsYou();
   const handleShowAll = useCallback(() => {
     clearProjectFilters();
     unfoldChatList?.();
@@ -618,16 +619,8 @@ function RailAllButton({
   );
 }
 
-function useOpenNeedsYou(beforeOpen?: () => void) {
-  const pathname = usePathname();
-  const selected = pathname === buildNeedsYouRoute();
-  const open = useCallback(() => {
-    beforeOpen?.();
-    // Typed routes come from Metro's generated router.d.ts; a copy older than this route would
-    // reject the literal, so cast like the other route builders' callers.
-    router.push(buildNeedsYouRoute() as Href);
-  }, [beforeOpen]);
-  return { selected, open };
+function useIsOnNeedsYou(): boolean {
+  return usePathname() === buildNeedsYouRoute();
 }
 
 /**
@@ -638,7 +631,7 @@ function RailNeedsYouButton({ open }: { open: boolean }) {
   const { t } = useTranslation();
   const { hovered, onPointerEnter, onPointerLeave } = useHoverHandlers();
   const count = useNeedsYouCount();
-  const { selected, open: openNeedsYou } = useOpenNeedsYou();
+  const selected = useIsOnNeedsYou();
   const label = t("needsYou.title");
   return (
     <View
@@ -737,12 +730,11 @@ function RailIconButton({
   );
 }
 
-/** The phone's Needs you: the first chip in the row, before All. Opening it closes the sidebar. */
+/** The phone's Needs you: the first chip in the row, before All. */
 function NeedsYouChip() {
   const { t } = useTranslation();
   const count = useNeedsYouCount();
-  const closeSidebar = usePanelStore((state) => state.showMobileAgent);
-  const { selected, open } = useOpenNeedsYou(closeSidebar);
+  const selected = useIsOnNeedsYou();
   return (
     <PressHighlight
       accessibilityRole="button"
@@ -750,7 +742,7 @@ function NeedsYouChip() {
       aria-selected={isWeb ? undefined : selected}
       aria-current={isWeb && selected ? "page" : undefined}
       highlightStyle={styles.chipPressed}
-      onPress={open}
+      onPress={openNeedsYou}
       style={[styles.chip, selected ? styles.chipSelected : null]}
       testID="sidebar-project-chip-needs-you"
     >
@@ -952,7 +944,7 @@ function dealIntoTwoRows<T>(items: readonly T[]): [T[], T[]] {
 }
 
 export function SidebarProjectChipRow() {
-  const { selected: needsYouOpen } = useOpenNeedsYou();
+  const needsYouOpen = useIsOnNeedsYou();
   const { t } = useTranslation();
   const model = useProjectStripModel();
   const showNumbers = useShowProjectShortcutBadges();

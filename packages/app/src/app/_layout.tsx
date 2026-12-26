@@ -135,6 +135,7 @@ import {
   useSettingsRouteEntry,
 } from "@/navigation/settings-presentation";
 import { AppRootStack } from "@/navigation/root-stack";
+import { AndroidBackToLastPlace } from "@/navigation/visit-history/android-back";
 import { VisitHistoryHost } from "@/navigation/visit-history/host";
 import { shouldUseDesktopDaemon } from "@/desktop/daemon/desktop-daemon";
 import { AgentNavigationListener } from "@/desktop/agent-navigation";
@@ -597,6 +598,7 @@ function AppContainer({ children, chromeEnabled: chromeEnabledOverride }: AppCon
   const surface = (
     <View style={layoutStyles.surfaceFill}>
       <SkinBackdrop />
+      <AndroidBackToLastPlace />
       {workspaceChrome}
       {/* Above the board, below every sheet and menu; outside the remounts below, so its page stays warm. */}
       <ControlBoardSceneHost />

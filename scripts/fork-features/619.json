@@ -1,0 +1,12 @@
+{
+  "pr": 619,
+  "title": "feat(app): All picks in the chat's questions and on each chat in Needs you",
+  "tests": [
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/questions/take-picks.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/needs-you.spec.ts",
+    "packages/app/e2e/browser/open-questions-bar.spec.ts"
+  ]
+}

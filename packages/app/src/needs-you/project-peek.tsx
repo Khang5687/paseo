@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
-import { router, type Href } from "expo-router";
 import { stripMarkdownToText } from "@getpaseo/protocol/agent-attention-notification";
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import { PermissionRequestCard } from "@/agent-stream/view";
@@ -15,10 +14,10 @@ import { useAppSettings } from "@/hooks/use-settings";
 import { questionHeading } from "@/questions/question-card";
 import { sendQuestionAnswers } from "@/questions/send-answers";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
-import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { recordTap } from "@/usage-store/taps";
 import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type NeedsYouChat } from "./model";
+import { openNeedsYou } from "./open";
 import { useNeedsYouChats } from "./use-needs-you";
 
 /** One host's copy of a sidebar project. */
@@ -80,8 +79,6 @@ export function ProjectPeek({
   const handleOpen = useCallback(() => {
     if (chat) navigateToWorkspace(openChatInput(chat));
   }, [chat]);
-  // Cast like project-strip.tsx: a generated router.d.ts older than /needs-you rejects the literal.
-  const handleMore = useCallback(() => router.push(buildNeedsYouRoute() as Href), []);
   const held = heldChat !== null;
   useEffect(() => {
     if (!held || !onHoldChange) return;
@@ -114,7 +111,7 @@ export function ProjectPeek({
       />
       <View style={styles.footer}>
         {more > 0 ? (
-          <Button variant="ghost" size="sm" onPress={handleMore} testID={`${testID}-more`}>
+          <Button variant="ghost" size="sm" onPress={openNeedsYou} testID={`${testID}-more`}>
             {t("needsYou.peek.more", { count: more })}
           </Button>
         ) : (

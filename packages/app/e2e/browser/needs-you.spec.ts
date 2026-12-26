@@ -163,6 +163,40 @@ test.describe("phone width", () => {
   });
 });
 
+for (const { width, height } of [
+  { width: 390, height: 844 },
+  { width: 1180, height: 820 },
+]) {
+  test(`All picks fills in one chat's cards and sends nothing at ${width}x${height}`, async ({
+    page,
+  }) => {
+    const { alpha, beta } = await seedTwoWaitingChats("needs-you-all-picks-");
+    try {
+      await page.setViewportSize({ width, height });
+      await openAgentRoute(page, alpha);
+      await page.goto("/needs-you");
+      const alphaSection = page.getByTestId(`needs-you-chat-${alpha.workspaceId}`);
+      const betaSection = page.getByTestId(`needs-you-chat-${beta.workspaceId}`);
+      const allPicks = page.getByTestId(`needs-you-all-picks-${alpha.workspaceId}`);
+      await expect(allPicks).toBeVisible({ timeout: 30_000 });
+      // One question needs no second way to take its pick.
+      await expect(betaSection.getByTestId("open-question-Q300")).toBeVisible();
+      await expect(page.getByTestId(`needs-you-all-picks-${beta.workspaceId}`)).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath("needs-you-all-picks-before.png") });
+
+      await allPicks.click();
+      await expect(alphaSection.getByTestId("open-question-Q200-answered")).toBeVisible();
+      await expect(alphaSection.getByTestId("open-question-Q201-answered")).toBeVisible();
+      await expect(allPicks).toBeDisabled();
+      await expect(page.getByTestId("needs-you-send")).toContainText("Send 2 answers");
+      await page.screenshot({ path: test.info().outputPath("needs-you-all-picks-after.png") });
+    } finally {
+      await alpha.cleanup();
+      await beta.cleanup();
+    }
+  });
+}
+
 async function expectAtEndWithQuestion(page: Page) {
   await expect(page.getByText("Harbor colors").filter({ visible: true }).last()).toBeInViewport({
     timeout: 60_000,
@@ -213,6 +247,45 @@ test("a card and a notification open the chat at its question, not where he was 
       { serverId: getServerId(), agentId: chat.agentId },
     );
     await expectAtEndWithQuestion(page);
+  } finally {
+    await chat.cleanup();
+  }
+});
+
+test("the app starts on Needs you when he left it there, and a link still wins", async ({
+  page,
+}) => {
+  const chat = await seedMockAgentWorkspace({
+    repoPrefix: "needs-you-reopen-",
+    title: "Reopen chat",
+    initialPrompt: "Plan the pier.",
+    featureValues: {
+      mockAssistantResponses: [
+        questionsReply([{ label: "Q500", title: "Pier colors", pick: "blue" }]),
+      ],
+    },
+  });
+  const onChat = new RegExp(`/workspace/${chat.workspaceId}`);
+  try {
+    await chat.client.waitForFinish(chat.agentId, 30_000);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentRoute(page, chat);
+    await page.goto("/needs-you");
+    const card = page.getByTestId("open-question-Q500");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+
+    // The app is shut and opened again: a start at the root.
+    await page.goto("/");
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await expect(page).toHaveURL(/\/needs-you$/);
+
+    // Shut on Needs you once more, but opened from a link to the chat.
+    await openAgentRoute(page, chat);
+    await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+
+    // Shut in the chat: the last chat, as before.
+    await page.goto("/");
+    await expect(page).toHaveURL(onChat, { timeout: 30_000 });
   } finally {
     await chat.cleanup();
   }

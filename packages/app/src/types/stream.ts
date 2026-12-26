@@ -233,6 +233,25 @@ export function isUnreconciledLocalUserMessage(message: UserMessageItem): boolea
   );
 }
 
+/** All there is of a chat is what this device put there for messages the host has not confirmed. */
+export function holdsOnlyUnsentRows(
+  tail: readonly StreamItem[],
+  head: readonly StreamItem[],
+): boolean {
+  return (
+    head.length === 0 &&
+    tail.length > 0 &&
+    tail.every((item) => {
+      if (item.kind === "user_message") return isUnreconciledLocalUserMessage(item);
+      return (
+        item.kind === "provider_switch" &&
+        item.pendingClientMessageId !== undefined &&
+        item.timelineCursor === undefined
+      );
+    })
+  );
+}
+
 /** The client's own copy of one of these sends, still waiting for the host's row. */
 function isLocalCopyOf(
   item: StreamItem,

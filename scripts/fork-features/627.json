@@ -1,0 +1,9 @@
+{
+  "pr": 627,
+  "title": "fix(server): a pull, merge, branch switch or stash leaves an open merge or rebase alone",
+  "tests": [
+    "packages/server/src/utils/git-open-operation.test.ts",
+    "packages/server/src/server/session/checkout/checkout-session.test.ts"
+  ],
+  "e2e": []
+}

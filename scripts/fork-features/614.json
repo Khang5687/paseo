@@ -1,0 +1,10 @@
+{
+  "pr": 614,
+  "title": "fix(server): keep the folder watch of a checkout when its last client leaves",
+  "tests": [
+    "packages/server/src/server/workspace-git-service.observation.integration.test.ts",
+    "packages/server/src/server/workspace-git-service.observation.test.ts",
+    "packages/server/src/server/workspace-git-service.primitive.test.ts",
+    "packages/server/src/server/workspace-git-service.test.ts"
+  ]
+}

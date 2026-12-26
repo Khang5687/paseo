@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState, type ReactElement } from "react";
 import { ScrollView, Text, View } from "react-native";
-import { router, type Href } from "expo-router";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import Inbox from "lucide-react-native/icons/inbox";
@@ -24,9 +23,9 @@ import {
 } from "@/stores/navigation-active-workspace-store";
 import type { Theme } from "@/styles/theme";
 import { WindowChromeRegion } from "@/utils/desktop-window";
-import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "../chat-cards";
 import { chatLabel, openChatInput, type NeedsYouChat } from "../model";
+import { openNeedsYou } from "../open";
 import { OwnerTodosSection } from "../owner-todos";
 import { countAnswers, useAnswerFor } from "../send-every-chat";
 import { useAnswerableChats, useOwnerTodos, useWorkingChats } from "../use-needs-you";
@@ -122,10 +121,6 @@ function WatchColumnContent(): ReactElement {
   );
 }
 
-function openNeedsYouPage() {
-  router.push(buildNeedsYouRoute() as Href);
-}
-
 function WatchHeader(): ReactElement {
   const { t } = useTranslation();
   const toast = useToast();
@@ -139,7 +134,7 @@ function WatchHeader(): ReactElement {
     () => (
       <>
         <HeaderToggleButton
-          onPress={openNeedsYouPage}
+          onPress={openNeedsYou}
           tooltipLabel={t("needsYou.watch.openPage")}
           tooltipKeys={NO_SHORTCUT}
           tooltipSide="bottom"

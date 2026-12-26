@@ -11,8 +11,10 @@ import {
   buildBoardRoute,
   buildHostRootRoute,
   buildHostWorkspaceRoute,
+  buildNeedsYouRoute,
   buildNewWorkspaceRoute,
 } from "@/utils/host-routes";
+import type { ReopenPage } from "@/navigation/reopen-page";
 
 export interface HostRuntimeBootstrapStore {
   boot: () => Promise<void>;
@@ -117,6 +119,8 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
   isWaitingForSetup: boolean;
   /** This device's "Start in board mode" (docs/control-board.md); null while settings load. */
   startInBoard: boolean | null;
+  /** The page he left the app on a short while ago; "reading" until storage answers. */
+  pageToReopen: ReopenPage | null | "reading";
 }
 
 export interface ResolveHostStartupRouteInput extends ResolveStartupRouteBaseInput {
@@ -186,14 +190,19 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
     return { kind: "render" };
   }
 
-  if (!input.isWorkspaceSelectionLoaded || input.startInBoard === null) {
+  if (
+    !input.isWorkspaceSelectionLoaded ||
+    input.startInBoard === null ||
+    input.pageToReopen === "reading"
+  ) {
     return { kind: "splash" };
   }
 
-  // The board is an app-wide route like Needs you, not a host leaf, so it may open straight
-  // from the root. It needs a host to read from; without one, startup goes on as usual.
-  if (input.startInBoard && input.hosts.length > 0) {
-    return { kind: "redirect", href: buildBoardRoute() };
+  // The board and Needs you are app-wide routes, not host leaves, so they may open straight
+  // from the root. They need a host to read from; without one, startup goes on as usual.
+  const page = input.startInBoard ? "board" : input.pageToReopen;
+  if (page && input.hosts.length > 0) {
+    return { kind: "redirect", href: page === "board" ? buildBoardRoute() : buildNeedsYouRoute() };
   }
 
   if (

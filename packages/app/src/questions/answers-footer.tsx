@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { Text, View, type StyleProp, type ViewStyle } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { CopyAnswersButton } from "./copy-answers-button";
 export function AnswersFooter({
   summary,
   sendLabel,
+  children,
   getCopyText,
   answered,
   sending,
@@ -17,6 +18,8 @@ export function AnswersFooter({
 }: {
   summary: string;
   sendLabel: string;
+  /** Between Copy answers and Send. */
+  children?: ReactNode;
   getCopyText: () => string | null;
   answered: number;
   sending: boolean;
@@ -32,6 +35,7 @@ export function AnswersFooter({
       </Text>
       <View style={styles.actions}>
         <CopyAnswersButton getText={getCopyText} disabled={answered === 0} testID={`${ids}-copy`} />
+        {children}
         <Button
           variant="default"
           size="sm"
