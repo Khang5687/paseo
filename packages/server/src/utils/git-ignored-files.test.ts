@@ -216,6 +216,23 @@ it.each(MERGES)("%s sees our file that follows a folder they renamed", async (_n
   expect(readFileSync(join(target, "local/data.db"), "utf8")).toBe(MINE);
 });
 
+it.each(MERGES)("%s sees the file when a merge driver of his own prints", async (_name, action) => {
+  open(action);
+  commit(target, "both.txt", "one\ntwo\nthree\nfour\nfive\n");
+  git(other(), "merge", "-q", action.into);
+  commit(target, "both.txt", "ours\ntwo\nthree\nfour\nfive\n");
+  commit(other(), "both.txt", "one\ntwo\nthree\nfour\ntheirs\n");
+  git(target, "config", "merge.mine.driver", "printf 'solved %P'; git merge-file %A %O %B");
+  writeFileSync(join(root, "attributes"), "both.txt merge=mine\n");
+  git(target, "config", "core.attributesFile", join(root, "attributes"));
+  commit(other(), ".env", "theirs\n");
+  write(target, ".env", MINE);
+  await expect(action.run()).rejects.toThrow("overwrite .env in");
+  removeTempDirSync(join(target, ".env"));
+  await action.run();
+  expect(readFileSync(join(target, "both.txt"), "utf8")).toBe("ours\ntwo\nthree\nfour\ntheirs\n");
+});
+
 it.each([
   ["only this branch had", false],
   ["they still have", true],
