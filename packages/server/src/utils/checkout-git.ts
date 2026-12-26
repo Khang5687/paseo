@@ -72,6 +72,12 @@ import {
   readFetchedCommits,
 } from "./git-open-operation.js";
 import {
+  assertMergeKeepsIgnoredFiles,
+  assertRebaseKeepsIgnoredFiles,
+  assertStashKeepsIgnoredFiles,
+  IgnoredFileInTheWayError,
+} from "./git-ignored-files.js";
+import {
   areEquivalentPaths,
   getRealpathAwareRelativePathAsync,
   isRealpathInsideRootAsync,
@@ -629,13 +635,21 @@ export async function checkoutResolvedBranch(
         return { source: "local" };
       }
 
-      await runGit(["checkout", resolution.name], { cwd });
+      await runGit(["checkout", "--no-overwrite-ignore", resolution.name], { cwd });
       return { source: "local" };
     }
     case "remote-only":
-      await runGit(["checkout", "-b", resolution.name, "--track", resolution.remoteRef], {
-        cwd,
-      });
+      await runGit(
+        [
+          "checkout",
+          "--no-overwrite-ignore",
+          "-b",
+          resolution.name,
+          "--track",
+          resolution.remoteRef,
+        ],
+        { cwd },
+      );
       return { source: "remote" };
     default:
       return throwBranchNotFound(input.requestedBranch);
@@ -1885,6 +1899,15 @@ export async function requireNoOpenGitOperation(
   const gitDir = await resolveAbsoluteGitDir(cwd, context);
   if (!gitDir) return;
   await assertNoOpenGitOperation({ cwd, gitDir, runGit: getRunGitCommand(context) });
+}
+
+export async function requireStashKeepsIgnoredFiles(
+  cwd: string,
+  stash: string,
+  context?: CheckoutContext,
+): Promise<void> {
+  const root = await requireGitWorktreeRoot(cwd, context);
+  await assertStashKeepsIgnoredFiles({ root, runGit: getRunGitCommand(context) }, stash);
 }
 
 async function abortGitPullConflictState(cwd: string, context?: CheckoutContext): Promise<void> {
@@ -5252,18 +5275,25 @@ export async function mergeToBase(
   const target = { cwd: operationCwd, runGit: runGitCommand };
   if (mode === "squash") await assertNothingStaged(target);
   try {
-    await runGitCommand(["checkout", normalizedBaseRef], {
+    await runGitCommand(["checkout", "--no-overwrite-ignore", normalizedBaseRef], {
       cwd: operationCwd,
       timeout: 120_000,
     });
+    await assertMergeKeepsIgnoredFiles(
+      { root: await requireGitWorktreeRoot(operationCwd), runGit: runGitCommand },
+      sourceRef,
+    );
     if (mode === "squash") {
       // An agent may have staged something during the checkout.
       await assertNothingStaged(target);
-      const squash = await runGitCommand(["merge", "--squash", sourceRef], {
-        cwd: operationCwd,
-        timeout: 120_000,
-        acceptExitCodes: [0, 1],
-      });
+      const squash = await runGitCommand(
+        ["merge", "--no-overwrite-ignore", "--squash", sourceRef],
+        {
+          cwd: operationCwd,
+          timeout: 120_000,
+          acceptExitCodes: [0, 1],
+        },
+      );
       if (squash.exitCode === 1) {
         // Where it could fast-forward it met no conflict: a file was in the way and nothing started.
         // An agent may have staged a file since the check, and a reset would delete it.
@@ -5281,9 +5311,13 @@ export async function mergeToBase(
         timeout: 120_000,
       });
     } else {
-      await runGitCommand(["merge", sourceRef], { cwd: operationCwd, timeout: 120_000 });
+      await runGitCommand(["merge", "--no-overwrite-ignore", sourceRef], {
+        cwd: operationCwd,
+        timeout: 120_000,
+      });
     }
   } catch (error) {
+    if (error instanceof IgnoredFileInTheWayError) throw error;
     await detectAndThrowMergeToBaseConflict({
       operationCwd,
       cancel,
@@ -5295,7 +5329,7 @@ export async function mergeToBase(
   } finally {
     if (isSameCheckout && originalBranch && originalBranch !== normalizedBaseRef) {
       try {
-        await runGitCommand(["checkout", originalBranch], {
+        await runGitCommand(["checkout", "--no-overwrite-ignore", originalBranch], {
           cwd: operationCwd,
           timeout: 120_000,
         });
@@ -5346,8 +5380,15 @@ export async function mergeFromBase(
   }
 
   const merged = [await resolveMergedCommit(cwd, bestBaseRef.ref), bestBaseRef.ref];
+  await assertMergeKeepsIgnoredFiles(
+    { root: await requireGitWorktreeRoot(cwd), runGit: runGitCommand },
+    bestBaseRef.ref,
+  );
   try {
-    await runGitCommand(["merge", bestBaseRef.ref], { cwd, timeout: 120_000 });
+    await runGitCommand(["merge", "--no-overwrite-ignore", bestBaseRef.ref], {
+      cwd,
+      timeout: 120_000,
+    });
   } catch (error) {
     await detectAndThrowMergeFromBaseConflict({
       cwd,
@@ -5433,12 +5474,17 @@ export async function pullCurrentBranch(
   // pull some branches that have no upstream, as in a single-branch clone. With commits on both
   // sides it refuses to choose between merge and rebase, so a checkout that sets neither gets a
   // merge.
-  const chosen = await hasPullRebaseSetting(cwd, currentBranch, context);
+  const chosen = await readPullRebaseSetting(cwd, currentBranch, context);
   try {
-    await getRunGitCommand(context)(chosen ? ["pull"] : ["pull", "--no-rebase"], {
-      cwd,
-      timeout: 120_000,
-    });
+    await assertPullKeepsIgnoredFiles(cwd, chosen === null || isGitFalse(chosen), context);
+    await getRunGitCommand(context)(
+      [
+        ...(await readKeepIgnoredFilesConfig(cwd, currentBranch, context)),
+        "pull",
+        ...(chosen === null ? ["--no-rebase"] : []),
+      ],
+      { cwd, timeout: 120_000 },
+    );
     forgeService?.invalidate({ cwd });
   } catch (error) {
     const conflicted = await listUnmergedFiles(cwd, context).catch(() => []);
@@ -5447,18 +5493,58 @@ export async function pullCurrentBranch(
   }
 }
 
-async function hasPullRebaseSetting(
+/** Fetches what the pull will bring, to compare it with what is on disk. */
+async function assertPullKeepsIgnoredFiles(
+  cwd: string,
+  isMerge: boolean,
+  context?: CheckoutContext,
+): Promise<void> {
+  const runGit = getRunGitCommand(context);
+  await runGit(["fetch"], { cwd, timeout: 120_000 });
+  const gitDir = await resolveAbsoluteGitDir(cwd, context);
+  const checkout = { root: await requireGitWorktreeRoot(cwd, context), runGit };
+  const check = isMerge ? assertMergeKeepsIgnoredFiles : assertRebaseKeepsIgnoredFiles;
+  for (const commit of gitDir ? await readFetchedCommits(gitDir) : []) {
+    await check(checkout, commit);
+  }
+}
+
+/** `git pull` does not take the flag, but the merge it starts reads it from here. */
+async function readKeepIgnoredFilesConfig(
   cwd: string,
   branch: string,
   context?: CheckoutContext,
-): Promise<boolean> {
+): Promise<string[]> {
+  const key = `branch.${branch}.mergeOptions`;
+  const { stdout } = await getRunGitCommand(context)(["config", "--get", key], {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+    acceptExitCodes: [0, 1],
+  });
+  return ["-c", `${key}=${stdout.trim()} --no-overwrite-ignore`];
+}
+
+/** What the user chose for this branch, else for every pull. Null when he chose nothing. */
+async function readPullRebaseSetting(
+  cwd: string,
+  branch: string,
+  context?: CheckoutContext,
+): Promise<string | null> {
   const { stdout } = await getRunGitCommand(context)(
-    ["config", "--name-only", "-z", "--get-regexp", "^(pull|branch\\..*)\\.rebase$"],
+    ["config", "-z", "--get-regexp", "^(pull|branch\\..*)\\.rebase$"],
     { cwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
   );
-  return stdout
-    .split("\0")
-    .some((name) => name === "pull.rebase" || name === `branch.${branch}.rebase`);
+  // Each entry is `name`, a new line and the value. A name alone means true.
+  const values = new Map<string, string>();
+  for (const entry of stdout.split("\0")) {
+    const [name = "", value = "true"] = entry.split("\n", 2);
+    values.set(name, value);
+  }
+  return values.get(`branch.${branch}.rebase`) ?? values.get("pull.rebase") ?? null;
+}
+
+function isGitFalse(value: string): boolean {
+  return ["false", "no", "off", "0", ""].includes(value.toLowerCase());
 }
 
 // The remote `git pull` fetches a branch from when the branch has a configured upstream, which
