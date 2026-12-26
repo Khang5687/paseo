@@ -137,10 +137,14 @@ describe("notification open", () => {
     const agents: unknown[] = [];
     const routes: string[] = [];
     const terminals: unknown[] = [];
+<<<<<<< origin/main
     const openedNotes: { serverId: string; noteId: string }[] = [];
     const sentFiles: { serverId: string; path: string }[] = [];
     const forkUpdates: { serverId: string; buildId: string }[] = [];
     const paused: { serverId: string; agentId: string }[] = [];
+=======
+    const calledHosts: string[] = [];
+>>>>>>> da804849fa536017a19edab438ae37754fec8188
     const router = createNotificationOpenRouter({
       source,
       openAgent: (target) => {
@@ -173,7 +177,11 @@ describe("notification open", () => {
         paused.push(target);
       },
       whenReadyToNavigate,
+      callHost: (serverId) => {
+        calledHosts.push(serverId);
+      },
     });
+<<<<<<< origin/main
     return {
       source,
       agents,
@@ -185,6 +193,9 @@ describe("notification open", () => {
       paused,
       router,
     };
+=======
+    return { source, agents, routes, terminals, calledHosts, router };
+>>>>>>> da804849fa536017a19edab438ae37754fec8188
   }
 
   it("the spend warning's Pause it button pauses the chat, then opens it; a plain tap only opens", async () => {
@@ -241,13 +252,14 @@ describe("notification open", () => {
     const readiness = new Promise<void>((resolve) => {
       ready = resolve;
     });
-    const { source, agents, router } = setup(() => readiness);
+    const { source, agents, calledHosts, router } = setup(() => readiness);
     const stop = router.start();
     await flush();
     expect(agents).toEqual([]);
     expect(source.acknowledged).toEqual([]);
     // The chat restored at a start can be this one, and it asks the host before the tap opens it.
     expect(announcedNews.has("host", "agent")).toBe(true);
+    expect(calledHosts).toEqual(["host"]);
     ready();
     await flush();
     expect(agents).toEqual([{ serverId: "host", agentId: "agent" }]);
