@@ -374,10 +374,14 @@ describe("evaluatePluginClientBundle", () => {
         function Item() { return null; }
         function useLate() { return 2; }
         plugin.addNeedsYouItem({ id: "tasks", title: " Tasks ", icon: "Blocks", useCount: useLate, Component: Item });
+        plugin.addNeedsYouItem({ id: "sends", title: "Sends", icon: "Blocks", everyHost: true, useCount: useLate, Component: Item });
       `),
     );
-    expect(plugin.needsYouItems?.map(({ id, title }) => ({ id, title }))).toEqual([
-      { id: "tasks", title: "Tasks" },
+    expect(
+      plugin.needsYouItems?.map(({ id, title, everyHost }) => ({ id, title, everyHost })),
+    ).toEqual([
+      { id: "tasks", title: "Tasks", everyHost: false },
+      { id: "sends", title: "Sends", everyHost: true },
     ]);
     expect(plugin.needsYouItems?.[0]?.useCount({} as never)).toBe(2);
 

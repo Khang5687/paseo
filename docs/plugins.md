@@ -869,7 +869,8 @@ owns the page.
   error boundary, so the rail number is right before the page ever opens. A throwing hook drops
   that item's count to nothing; the rest still count.
 - Items coalesce by `<pluginId>/<itemId>` across hosts, first host wins. One board installed on two
-  hosts would otherwise count every task twice.
+  hosts would otherwise count every task twice. An item with `everyHost` adds the host to its key,
+  so each copy counts and draws what only its machine knows.
 - `needsYouItems` is optional on `EvaluatedPlugin`, so placeholder installations and test fixtures
   need no new field.
 
