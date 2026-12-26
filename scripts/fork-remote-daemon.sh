@@ -593,6 +593,20 @@ compile_build() {
   ) >"$release.build.log" 2>&1 || { say "build failed; log: $release.build.log"; exit 1; }
 }
 
+# "npm" needs an npm daemon to go to. On a host the fork set up, `paseo` can be a link into the
+# running build (the Omen's ~/.local/bin/paseo): the unit would start the fork again, without the
+# drop-in that keeps its terminals.
+if [[ $action == npm || $action == *-npm ]]; then
+  paseo="$(command -v paseo || true)"
+  if [[ -z $paseo ]]; then
+    say "not switching: there is no npm Paseo here; install one first: npm install -g @getpaseo/cli"
+    exit 1
+  elif [[ "$(readlink -f "$paseo")" == "$(readlink -f "$root")"/* ]]; then
+    say "not switching: $paseo is a build of the fork; remove that link and install the npm Paseo first: npm install -g @getpaseo/cli"
+    exit 1
+  fi
+fi
+
 case "$action" in
   build)
     command -v git >/dev/null && command -v node >/dev/null && command -v npm >/dev/null ||

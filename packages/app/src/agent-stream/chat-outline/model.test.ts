@@ -310,7 +310,7 @@ describe("the words of an outline message", () => {
 
   it("is one line of at most 120 letters", () => {
     assertProperty(
-      property(string({ maxLength: 2000 }), (raw) => {
+      property(string({ maxLength: 2000, size: "max" }), (raw) => {
         const { text } = readOutlineText(raw);
         expect(text.length).toBeLessThanOrEqual(120);
         expect(text).not.toMatch(/\n/);
@@ -322,6 +322,7 @@ describe("the words of an outline message", () => {
 const ascendingSeqs = uniqueArray(integer({ min: 1, max: 5000 }), {
   minLength: 1,
   maxLength: 400,
+  size: "max",
 }).map((seqs) => seqs.sort((left, right) => left - right));
 
 function withSeq(seq: number) {
@@ -459,7 +460,7 @@ describe("a drag through the messages", () => {
             y: integer({ min: -400, max: 400 }),
             away: integer({ min: -60, max: 200 }),
           }),
-          { maxLength: 40 },
+          { maxLength: 40, size: "max" },
         ),
         (track, fingers) => {
           let anchor = { position: (track.count - 1) / 2, y: 0, fine: false };

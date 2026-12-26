@@ -283,7 +283,7 @@ export interface SeedDaemonClient {
     attachments: [];
     updatedAt: number;
     baseRevision: number | null;
-  }): Promise<{ state: { draft: { revision: number } | null } | null }>;
+  }): Promise<{ state: { draft: { revision: number; text: string } | null } | null }>;
   scheduleCreate(input: {
     name?: string;
     prompt: string;

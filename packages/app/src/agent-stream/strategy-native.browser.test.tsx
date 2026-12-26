@@ -1220,6 +1220,85 @@ describe("showMatch", () => {
     expect([...seen]).toEqual([HEADER + FADE]);
   });
 
+  /** The message is in its place, and the jump goes on aiming at it for some frames. */
+  async function jumpTo(chat: Awaited<ReturnType<typeof openFind>>, index: number) {
+    await act(async () => chat.viewport().scrollToMessage?.(`msg-${index}`));
+    await expect.poll(() => chat.top(index), settled).toBe(HEADER + FADE);
+  }
+
+  /** A jump still aiming puts the message right by itself, which would hide a missing hold. */
+  async function waitForLastAim() {
+    await waitForCommitsToStop();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  }
+
+  it("keeps the message of a jump in place while rows above it get their height late", async () => {
+    const chat = await openFind();
+    await jumpTo(chat, 20);
+    await waitForLastAim();
+    const seen = new Set<number | null>();
+    // Row 19 lies behind the header, and is the first row the list sees.
+    for (const [index, height] of [
+      [19, 230],
+      [18, 90],
+      [21, 300],
+      [19, 60],
+    ]) {
+      chat.setHeight(index, height);
+      for (let frame = 0; frame < 3; frame += 1) {
+        await nextFrame();
+        seen.add(chat.top(20));
+      }
+    }
+    await waitForCommitsToStop();
+    expect([...seen, chat.top(20)]).toEqual([HEADER + FADE, HEADER + FADE]);
+  });
+
+  it("lets go of a match when find closes, and not of a jump", async () => {
+    const chat = await openFind();
+    await chat.show(20);
+    await waitForLastAim();
+    await act(async () => chat.viewport().showMatch?.(null));
+    await chat.grow(19, 100);
+    await waitForCommitsToStop();
+    expect(chat.top(20)).not.toBe(HEADER + FADE);
+    await jumpTo(chat, 25);
+    await waitForLastAim();
+    await act(async () => chat.viewport().showMatch?.(null));
+    await chat.grow(24, 100);
+    await waitForCommitsToStop();
+    expect(chat.top(25)).toBe(HEADER + FADE);
+  });
+
+  it("holds nothing for a jump that a finger ends while it still aims", async () => {
+    const chat = await openFind();
+    const moved: number[] = [];
+    // The finger comes a frame later each time, so it also comes during the last aim.
+    for (let frames = 0; frames < 12; frames += 1) {
+      await jumpTo(chat, 20);
+      for (let frame = 0; frame < frames; frame += 1) await nextFrame();
+      await chat.dragTo(chat.offset() - 100);
+      await waitForCommitsToStop();
+      const before = chat.top(20)!;
+      // It is in full view above the message, so it pushes the message down.
+      await chat.grow(19, 50 + frames * 10);
+      await waitForCommitsToStop();
+      moved.push(chat.top(20)! - before);
+    }
+    expect(moved).toEqual(moved.map(() => 10));
+  }, 30_000);
+
+  it("lets a finger take the chat from a jump whose rows still get their height", async () => {
+    const chat = await openFind();
+    await jumpTo(chat, 20);
+    await waitForCommitsToStop();
+    await chat.dragTo(chat.offset() + 100);
+    await waitForCommitsToStop();
+    await chat.grow(21, 300);
+    await waitForCommitsToStop();
+    expect(chat.top(20)).toBe(HEADER + FADE - 100);
+  });
+
   it("glides the match along with a keyboard that comes up long after", async () => {
     const chat = await openFind();
     await chat.show(20);
