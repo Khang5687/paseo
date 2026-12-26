@@ -10,9 +10,9 @@
 
 // Block segment view for fenced code blocks (see SegmentRenderer.m):
 // a fixed header bar (language name, copy button) above a horizontally
-// scrolling, non-wrapping code pane. The container's drawRect: draws
-// background, border, label, and divider; only the copy button and the
-// scroll view are subviews. Syntax coloring comes from the
+// scrolling, non-wrapping code pane. On iOS the container's layer is the
+// background and border, and a header view draws label and divider; on macOS
+// the container's drawRect: draws all four. Syntax coloring comes from the
 // ENRMCodeBlockHighlighter seam and falls back to plain text. The box
 // visuals must stay in sync with the commonmark flavor's CodeBlockBackground.
 //
@@ -337,6 +337,21 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
 
 #if !TARGET_OS_OSX
 @interface ENRMCodeBlockContainerView () <UIContextMenuInteractionDelegate, UIGestureRecognizerDelegate>
+- (void)drawHeader;
+@end
+
+// The line of the language. The box around the code is a layer without a picture of its own: painting
+// one as high as the block for each new line is what made a long block slow.
+@interface ENRMCodeBlockHeaderView : UIView
+@end
+
+@implementation ENRMCodeBlockHeaderView
+
+- (void)drawRect:(CGRect)rect
+{
+  [(ENRMCodeBlockContainerView *)self.superview drawHeader];
+}
+
 @end
 #endif
 
@@ -356,9 +371,7 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
   UIFont *_headerFont;
   UIButton *_copyButton;
   UITapGestureRecognizer *_tapRecognizer;
-  // The box as it was drawn last, and whether that picture fits every height.
-  CGSize _drawnSize;
-  BOOL _stretches;
+  ENRMCodeBlockHeaderView *_headerView;
 #else
   NSFont *_headerFont;
   NSButton *_copyButton;
@@ -440,7 +453,11 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
     _dynamicProps = [[ENRMDynamicBlockProps alloc] init];
     _headerFont = ENRMCodeBlockHeaderFont(config);
     _headerLabelLineHeight = ENRMCodeBlockHeaderLabelLineHeight(_headerFont);
+#if !TARGET_OS_OSX
+    [self setupBox];
+#else
     self.backgroundColor = [RCTUIColor clearColor];
+#endif
     [self setupScrollView];
 
 #if !TARGET_OS_OSX
@@ -466,6 +483,27 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
   }
   return self;
 }
+
+#if !TARGET_OS_OSX
+- (void)setupBox
+{
+  CGFloat borderWidth = [_config codeBlockBorderWidth];
+  CGFloat radius = [_config codeBlockBorderRadius];
+  self.backgroundColor = [_config codeBlockBackgroundColor] ?: [UIColor clearColor];
+  // The radius is that of the middle of the border.
+  self.layer.cornerRadius = radius > 0 ? radius + borderWidth / 2 : 0;
+  if (borderWidth > 0 && [_config codeBlockBorderColor]) {
+    self.layer.borderWidth = borderWidth;
+    self.layer.borderColor = [_config codeBlockBorderColor].CGColor;
+  }
+
+  _headerView = [[ENRMCodeBlockHeaderView alloc] initWithFrame:CGRectZero];
+  _headerView.backgroundColor = [UIColor clearColor];
+  _headerView.contentMode = UIViewContentModeRedraw;
+  _headerView.userInteractionEnabled = NO;
+  [self addSubview:_headerView];
+}
+#endif
 
 - (void)setupScrollView
 {
@@ -535,9 +573,7 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
 - (void)layoutSubviews
 {
   [super layoutSubviews];
-  if (self.bounds.size.width != _drawnSize.width || (!_stretches && self.bounds.size.height != _drawnSize.height)) {
-    [self setNeedsDisplay];
-  }
+  _headerView.frame = CGRectMake(0, 0, self.bounds.size.width, ceil([self headerHeight] + [self contentInset]));
   [self layoutHeaderButton];
   [self layoutScrollArea];
 }
@@ -588,7 +624,7 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
     _displayLanguage = ENRMCodeBlockDisplayLanguageName(newLanguage);
     [self rebuildLanguageLabel];
 #if !TARGET_OS_OSX
-    [self setNeedsDisplay];
+    [_headerView setNeedsDisplay];
 #endif
   }
 
@@ -650,17 +686,13 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
   return codeHeight + inset * 2 + headerH;
 }
 
+#if TARGET_OS_OSX
 - (void)drawRect:(CGRect)rect
 {
   CGFloat borderWidth = [_config codeBlockBorderWidth];
   CGFloat radius = [_config codeBlockBorderRadius];
   CGRect borderRect = CGRectInset(self.bounds, borderWidth / 2, borderWidth / 2);
-
-#if !TARGET_OS_OSX
-  UIBezierPath *path = [UIBezierPath bezierPathWithRoundedRect:borderRect cornerRadius:radius];
-#else
   NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:borderRect xRadius:radius yRadius:radius];
-#endif
 
   RCTUIColor *backgroundColor = [_config codeBlockBackgroundColor];
   if (backgroundColor) {
@@ -676,6 +708,13 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
     }
   }
 
+  [self drawHeader];
+}
+#endif
+
+- (void)drawHeader
+{
+  CGFloat borderWidth = [_config codeBlockBorderWidth];
   CGFloat inset = [self contentInset];
   CGFloat headerH = [self headerHeight];
 
@@ -695,16 +734,6 @@ static NSArray<NSAttributedString *> *ENRMCodeBlockParts(NSAttributedString *_Nu
   if (_languageLabel.length > 0) {
     [_languageLabel drawAtPoint:CGPointMake(inset, [self headerCenterY] - _languageLabelSize.height / 2)];
   }
-
-#if !TARGET_OS_OSX
-  // Between the divider and the lower corners every row is the same. One of them is stretched when the
-  // block grows, so a long block is not painted again for each new line.
-  _drawnSize = self.bounds.size;
-  CGFloat row = headerH + inset;
-  _stretches = row + 1 + radius + borderWidth <= _drawnSize.height;
-  self.layer.contentsCenter =
-      _stretches ? CGRectMake(0, row / _drawnSize.height, 1, 1 / _drawnSize.height) : CGRectMake(0, 0, 1, 1);
-#endif
 }
 
 - (NSString *)fencedMarkdown
