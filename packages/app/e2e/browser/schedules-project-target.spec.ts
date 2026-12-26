@@ -249,11 +249,14 @@ test.describe("Schedules project target", () => {
       repoPrefix: "schedule-from-chat-",
       title: "Schedule chat",
       model: "ten-second-stream",
+      initialPrompt: "Look at the project.",
     });
     cleanupTasks.push(() => chat.cleanup());
 
     await page.setViewportSize(MOBILE_SHEET_VIEWPORT);
     await openAgentRoute(page, chat);
+    // A chat that opens closes the sidebar, so the menu waits for it.
+    await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Open menu", exact: true }).click();
     await page.getByTestId("sidebar-more").click();
     await page.getByTestId("sidebar-schedules").click();
