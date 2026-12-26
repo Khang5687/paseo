@@ -671,7 +671,8 @@ export function runsOfTree(runs, tree, now, workflowRef = "main") {
  * GitHub runs 20 jobs at once for the whole account, which is one check. A build's own check (its
  * stamp is a time) goes first; `ahead-` and `yield-` checks can wait. Of the runs still going:
  * the build check, and the ones that make way for it. Any other run is somebody's own, left alone.
- * A `full-` run, every test of main once a week, makes way for each of them.
+ * A `full-` run, every test of main once a week, makes way for each other check. A run of the workflow
+ * with another title is a lab's: hours on one machine, so nobody waits for it.
  * `joined` is the id of the run a build waits for instead of starting its own.
  */
 export function checksByTurn(runs, joined = null) {
@@ -683,7 +684,7 @@ export function checksByTurn(runs, joined = null) {
     build: going.find(isBuild) ?? null,
     canWait: going.filter((run) => /^Fork check (ahead|yield|full)-/.test(run.displayTitle)),
     full: going.filter(isFull),
-    others: going.filter((run) => !isFull(run)),
+    others: going.filter((run) => run.displayTitle.startsWith("Fork check ") && !isFull(run)),
   };
 }
 

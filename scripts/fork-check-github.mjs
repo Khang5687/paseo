@@ -380,10 +380,39 @@ function saveTimes(results) {
   writeFileSync(TIMES_FILE, `${JSON.stringify(times)}\n`);
 }
 
+/** Fetches each job's `results-*`, in up to `attempts` tries; the folder of the last one. */
+async function downloadResults(handle, { attempts, logDir, pollMs, pause, runGh }) {
+  for (let attempt = 1; ; attempt += 1) {
+    // Its own folder each time: gh stops at a file it already has.
+    const dir = path.join(logDir, "github-check", String(attempt));
+    mkdirSync(dir, { recursive: true });
+    const target = ["--repo", handle.repo, "--dir", dir, "--pattern", "results-*"];
+    const download = await runGh(["run", "download", String(handle.runId), ...target]);
+    if (download.ok) return dir;
+    handle.log(`could not download the results: ${download.err.trim()}`);
+    if (attempt === attempts) return dir;
+    await pause(pollMs);
+  }
+}
+
+/**
+ * Stops a full run when another check is going: one that looked for it just before it started, or one
+ * somebody started by hand. Looks every two minutes. Returns whether it stopped the run.
+ */
+async function stopForOthers({ repo, runId, runUrl, log }, waitedMs, runGh) {
+  if (waitedMs % 120_000 !== 90_000) return false;
+  const runs = await listRuns({ repo, limit: 40, log, runGh });
+  const { others } = checksByTurn(runs ?? []);
+  if (others.length === 0) return false;
+  log(`${others[0].url} started; stopping ${runUrl}`);
+  return (await runGh(["run", "cancel", String(runId), "--repo", repo])).ok;
+}
+
 /**
  * Waits for the run, then reads it. Returns `{ kind: "done", ok, failedTest, cancelled, report,
  * runUrl }` or `{ kind: "fallback", reason }` when GitHub stopped answering or the run outlived
- * `timeoutMin` (it is cancelled). Always cleans up the branch.
+ * `timeoutMin` (it is cancelled). Always cleans up the branch. `giveWay` gets the
+ * time waited at each look; once it says that it stopped the run, the result has `gaveWay`.
  *
  * One look is one request: the account has 5,000 an hour, and six agents may wait at once.
  */
@@ -394,6 +423,7 @@ export async function waitGithubCheck(
     logDir,
     head,
     full = false,
+    giveWay = async () => false,
     pollMs = 30_000,
     timeoutMin = 60,
     maxPollFailures = 10,
@@ -421,10 +451,12 @@ export async function waitGithubCheck(
     const run = String(handle.runId);
     const status = ["api", `repos/${handle.repo}/actions/runs/${run}`, "--jq", ".status"];
     let answer = null;
+    let gaveWay = false;
     // Only the waits between two looks count, not a pause for the request limit.
     for (let waited = 0; waited <= timeoutMin * 60_000; waited += pollMs) {
       answer = await ask(status);
       if (answer === null || answer.trim() === "completed") break;
+      gaveWay ||= await giveWay(waited);
       await pause(pollMs);
     }
     if (answer !== null && answer.trim() !== "completed") {
@@ -442,18 +474,9 @@ export async function waitGithubCheck(
     const view = JSON.parse(read);
     handle.finished = true;
     const cancelled = view.conclusion === "cancelled";
-    let downloadDir;
     // A stopped run may have no results at all, and nobody reads them.
-    for (let attempt = 1; attempt <= (cancelled ? 1 : 5); attempt += 1) {
-      if (attempt > 1) await pause(pollMs);
-      // Its own folder each time: gh stops at a file it already has.
-      downloadDir = path.join(logDir, "github-check", String(attempt));
-      mkdirSync(downloadDir, { recursive: true });
-      const target = ["--dir", downloadDir, "--pattern", "results-*"];
-      const download = await runGh(["run", "download", run, "--repo", handle.repo, ...target]);
-      if (download.ok) break;
-      handle.log(`could not download the results: ${download.err.trim()}`);
-    }
+    const attempts = cancelled ? 1 : 5;
+    const downloadDir = await downloadResults(handle, { attempts, logDir, pollMs, pause, runGh });
     const jobs = view.jobs.map((job) => ({
       name: job.name,
       conclusion: job.conclusion,
@@ -470,7 +493,7 @@ export async function waitGithubCheck(
       features,
       full,
     });
-    return { kind: "done", ...outcome, cancelled, runUrl: view.url ?? handle.runUrl };
+    return { kind: "done", ...outcome, cancelled, gaveWay, runUrl: view.url ?? handle.runUrl };
   } finally {
     handle.cleanup();
   }
@@ -581,6 +604,7 @@ export async function checkCommit({
       logDir: newLogDir(),
       head,
       full,
+      giveWay: full ? (waited) => stopForOthers(started.handle, waited, github) : undefined,
       runGh: github,
       pause,
     });
@@ -593,7 +617,11 @@ export async function checkCommit({
         output: `Not checked: the run broke, no test failed.\n${result.report}`,
       };
     }
-    if (!started.joined && !readWay(wayFile).stopped.includes(started.handle.runId)) {
+    if (
+      !result.gaveWay &&
+      !started.joined &&
+      !readWay(wayFile).stopped.includes(started.handle.runId)
+    ) {
       return {
         code: 3,
         output: `Not checked: the run was stopped, by somebody or by its time limit.\n${result.report}`,

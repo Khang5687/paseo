@@ -92,10 +92,11 @@ export function everyTestFile(files, named) {
 /**
  * Groups test files into the runs fork-check makes: one Vitest run per workspace package
  * (`packages/<name>`, and `plugins`, which is one package), app browser tests through the
- * browser project, root scripts and the files `isNodeTest` names through node --test. The website and
- * the plugin examples have no Vitest config; upstream's CI runs them with the one of the repo.
+ * browser project, and the files `isNodeTest` names through node --test. Scripts written for Vitest,
+ * the website and the plugin examples have no Vitest config of their own; upstream's CI runs them
+ * with the one of the repo.
  */
-export function planTestRuns(files, isNodeTest = () => false) {
+export function planTestRuns(files, isNodeTest = (file) => file.startsWith("scripts/")) {
   const runs = new Map();
   const add = (key, init, file) => {
     if (!runs.has(key)) runs.set(key, { ...init, files: [] });
@@ -103,7 +104,7 @@ export function planTestRuns(files, isNodeTest = () => false) {
   };
   for (const file of [...new Set(files)].sort()) {
     const cwd = /^(packages\/[^/]+|plugins)\//.exec(file)?.[1];
-    if (isNodeTest(file) || file.startsWith("scripts/")) {
+    if (isNodeTest(file)) {
       add("node-test", { kind: "node-test", cwd: "." }, file);
     } else if (cwd === undefined || cwd === "packages/website") {
       add("root", { kind: "vitest", cwd: "." }, file);

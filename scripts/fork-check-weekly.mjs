@@ -20,29 +20,35 @@ import { tellManager } from "./fork-build-lib.mjs";
 
 const DIR = path.join(os.homedir(), ".paseo-fork-build", "weekly");
 const UNIT = "paseo-fork-check-weekly";
+// Other checks may go first all night. This ends before systemd's limit, so the message still goes out.
+const GIVE_UP_MS = 5.5 * 60 * 60 * 1000;
 const log = (line) => process.stdout.write(`${new Date().toISOString()} ${line}\n`);
 
 function run() {
   const check = spawnSync(
     process.execPath,
     [path.join(import.meta.dirname, "fork-check-github.mjs"), "--full"],
-    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+    { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], timeout: GIVE_UP_MS },
   );
   const report = path.join(DIR, "report.md");
   writeFileSync(report, check.stdout);
   log(`exit ${check.status}\n${check.stdout}`);
   if (check.status === 0) return;
+  // A crash ends with 1 too, and then no test said a word.
+  const isRed = check.status === 1 && check.stdout.includes("Fork check: FAIL");
   tellManager({
     log,
     file: path.join(DIR, "message.md"),
     message: [
-      check.status === 1
+      isRed
         ? "The weekly full run of fork main is red: tests fail that no PR check runs."
         : "The weekly full run of fork main did not finish, so nobody knows whether it is red.",
       `Report: ${report}`,
       "",
       check.stdout,
-      "For each red file, find out whether the app or the test is wrong, and fix it in its own PR that lists the file. This message comes once per run.",
+      isRed
+        ? "For each red file, find out whether the app or the test is wrong, and fix it in its own PR that lists the file. This message comes once per run."
+        : `Why: ${path.join(DIR, "weekly.log")}. Run it again with: node scripts/fork-check-weekly.mjs`,
     ].join("\n"),
   });
 }

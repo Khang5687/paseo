@@ -124,15 +124,20 @@ test("a full run takes every unit and browser test, and only the named ones that
   assert.deepEqual(everyTestFile([...other, ...unit, ...named], named), [...unit, ...named]);
 });
 
-test("the website and files written for node --test run with their own runner", () => {
+test("the website, and scripts written for Vitest, run at the root; node --test takes its own files", () => {
   const runs = planTestRuns(
-    ["packages/website/src/a.test.ts", "packages/x/b.test.mjs", "packages/x/c.test.ts"],
-    (file) => file.endsWith(".mjs"),
+    [
+      "packages/website/src/a.test.ts",
+      "packages/x/b.test.mjs",
+      "packages/x/c.test.ts",
+      "scripts/stamp-rollout.test.mjs",
+    ],
+    (file) => file === "packages/x/b.test.mjs",
   );
   assert.deepEqual(
     runs.map((run) => [run.kind, run.cwd, run.files]),
     [
-      ["vitest", ".", ["packages/website/src/a.test.ts"]],
+      ["vitest", ".", ["packages/website/src/a.test.ts", "scripts/stamp-rollout.test.mjs"]],
       ["node-test", ".", ["packages/x/b.test.mjs"]],
       ["vitest", "packages/x", ["packages/x/c.test.ts"]],
     ],
