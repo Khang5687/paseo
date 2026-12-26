@@ -192,8 +192,15 @@ class OpenPage {
       isAway(computer) ? [`computer-${index}`] : [],
     );
     const hasAny = this.answers.includes(true);
-    // While a computer is on its first try and nothing is here yet, the page still loads.
-    const isLoading = computers.includes("first try") && !hasAny;
+    // A computer on its first try: Notes waits for it, Schedules names it once another answered.
+    const namesFirstTry =
+      this.shown === "Schedules" && this.answers.some((answer) => answer !== undefined);
+    const isLoading = computers.includes("first try") && !hasAny && !namesFirstTry;
+    computers.forEach((computer, index) => {
+      expect(words().includes(`computer-${index}: Still connecting`)).toBe(
+        namesFirstTry && computer === "first try",
+      );
+    });
     const line = away.length > 0 && !isLoading;
     expect(this.line()).toBe(line ? `Not connected: ${away.join(", ")}. ${missing}` : null);
     expect(words().includes(none)).toBe(!hasAny && !isLoading && away.length === 0);
@@ -204,7 +211,7 @@ class OpenPage {
   }
 }
 
-it("rule: a page of every computer says there is nothing only when each one said so, names the ones that are away, and is never blank", async () => {
+it("rule: a page of every computer says there is nothing only when each one said so or it names the ones that did not, and is never blank", async () => {
   await assertProperty(
     asyncProperty(
       constantFrom(...(Object.keys(PAGES) as Page[])),

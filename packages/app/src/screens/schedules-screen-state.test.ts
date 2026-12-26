@@ -7,7 +7,6 @@ describe("resolveSchedulesScreenBodyState", () => {
       resolveSchedulesScreenBodyState({
         loadState: { status: "loading" },
         showLoadError: true,
-        isOpening: false,
       }),
     ).toEqual({ kind: "load-error" });
   });

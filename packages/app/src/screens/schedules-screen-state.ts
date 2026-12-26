@@ -10,8 +10,6 @@ export type SchedulesScreenBodyState =
 export function resolveSchedulesScreenBodyState(input: {
   loadState: AggregateLoadState<AggregatedSchedule>;
   showLoadError: boolean;
-  /** A host whose schedules the page would show is on its first try. */
-  isOpening: boolean;
 }): SchedulesScreenBodyState {
   if (input.showLoadError) {
     return { kind: "load-error" };
@@ -23,7 +21,7 @@ export function resolveSchedulesScreenBodyState(input: {
     return { kind: "away" };
   }
   if (input.loadState.data.length === 0) {
-    return { kind: input.isOpening ? "loading" : "empty" };
+    return { kind: "empty" };
   }
   return { kind: "content" };
 }
