@@ -1,0 +1,6 @@
+{
+  "pr": 673,
+  "title": "fix(app): a sidebar that slides away takes no taps in a browser",
+  "tests": ["packages/app/src/mobile-panels/provider.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/needs-you.spec.ts"]
+}
