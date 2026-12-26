@@ -741,4 +741,58 @@ describe("KeybindingRegistry capture feedback", () => {
     expect(ran).toEqual(["paseo/sidebar.toggle", "paseo/theme.cycle", "paseo/sidebar.toggle"]);
     registry.dispose();
   });
+
+  it("swallows the repeats of a held key whose binding runs once per press", () => {
+    const { registry, runnable, press, ran } = createHarness();
+    runnable("paseo/workspace.waiting.next");
+    runnable("paseo/workspace.next");
+    registry.registerBindings([
+      { id: "waiting", actionId: "paseo/workspace.waiting.next", combo: "Alt+J", repeat: false },
+      { id: "next", actionId: "paseo/workspace.next", combo: "Alt+N" },
+    ]);
+    const altJ = { key: "∆", code: "KeyJ", altKey: true };
+    const swallowed = { handled: false, preventDefault: true, stopPropagation: true };
+
+    press(altJ);
+    expect(press({ ...altJ, repeat: true })).toMatchObject(swallowed);
+    // The press moved the focus, and he let go of Option before J.
+    expect(
+      press({ key: "j", code: "KeyJ", repeat: true }, { focusScope: "message-input" }),
+    ).toMatchObject(swallowed);
+    expect(ran).toEqual(["paseo/workspace.waiting.next"]);
+
+    // The next press of the key is his own word again, held or not.
+    expect(press(KEY_J)).toMatchObject({ handled: false, preventDefault: false });
+    expect(press({ ...KEY_J, repeat: true }).preventDefault).toBe(false);
+
+    const altN = { key: "n", code: "KeyN", altKey: true };
+    press(altN);
+    expect(press({ ...altN, repeat: true }).handled).toBe(true);
+    expect(ran).toEqual([
+      "paseo/workspace.waiting.next",
+      "paseo/workspace.next",
+      "paseo/workspace.next",
+    ]);
+    registry.dispose();
+  });
+
+  it("leaves a held key alone when the once-per-press action declined it", () => {
+    const { registry, actions, press } = createHarness();
+    actions.registerAction({
+      id: "paseo/workspace.waiting.next",
+      title: "Waiting",
+      run: () => ({ handled: false }),
+    });
+    registry.registerBinding({
+      id: "waiting",
+      actionId: "paseo/workspace.waiting.next",
+      combo: "Alt+J",
+      repeat: false,
+    });
+    const altJ = { key: "∆", code: "KeyJ", altKey: true };
+
+    expect(press(altJ).preventDefault).toBe(false);
+    expect(press({ ...altJ, repeat: true }).preventDefault).toBe(false);
+    registry.dispose();
+  });
 });
