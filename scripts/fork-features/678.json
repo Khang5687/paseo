@@ -1,0 +1,14 @@
+{
+  "pr": 678,
+  "title": "fix(app): the output of a run scrolls under his finger, and stays at the newest line",
+  "tests": [
+    "packages/app/src/code-run/card.browser.test.tsx",
+    "packages/app/src/components/provider-installation-section.browser.test.tsx",
+    "packages/app/src/components/ui/isolated-bottom-sheet-modal/index.test.tsx",
+    "packages/app/src/needs-you/skip-todo.browser.test.tsx"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/code-run.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts"
+  ]
+}
