@@ -255,6 +255,40 @@ test("the chat opens where he was reading after the app starts again", async ({ 
   }
 });
 
+test("the chat opens where he was reading, also when that place has to be loaded", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const longChat = await seedLongMockAgentTimeline({ turns: 30 });
+  const oldest = page
+    .locator('[data-testid="agent-chat-scroll"]:visible')
+    .first()
+    .getByTestId("user-message")
+    .filter({ hasText: longChat.oldestPrompt });
+
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openAgentChat(page, longChat);
+    await expectTimelinePromptVisible(page, longChat.newestPrompt);
+    await expect(oldest).toHaveCount(0);
+    await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+    await expect
+      .poll(() => page.evaluate(() => localStorage.getItem("chat-reading-places") ?? ""))
+      .toContain(longChat.agentId);
+
+    // As if he had read his first message, which the chat does not load when it opens.
+    await page.evaluate(() => {
+      const saved = localStorage.getItem("chat-reading-places") ?? "";
+      localStorage.setItem("chat-reading-places", saved.replace(/"seq":\d+/, '"seq":1'));
+    });
+    await page.reload();
+
+    await expect(oldest).toBeInViewport({ timeout: 60_000 });
+  } finally {
+    await longChat.cleanup();
+  }
+});
+
 test("editing keys in an embedded question keep output following", async ({ page }) => {
   test.setTimeout(240_000);
   const longChat = await seedLongMockAgentTimeline({ turns: 30 });
