@@ -41,6 +41,8 @@ test.describe.configure({ mode: "parallel", timeout: 420_000 });
 test.beforeEach(async () => {
   files = await mkdtemp(path.join(tmpdir(), "send-card-files-"));
   fake = process.env.FAKE_CHAT_DIR!;
+  await writeFile(path.join(fake, "sent.jsonl"), "");
+  await mode("ok");
   await writeFile(path.join(files, "price-list-december.pdf"), Buffer.alloc(284_000, 1));
   await writeFile(
     path.join(files, "packing-notes.md"),
