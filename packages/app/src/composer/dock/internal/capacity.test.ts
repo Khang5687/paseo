@@ -101,8 +101,8 @@ describe("composer viewport", () => {
     // Without a card the message box keeps the size it had with the keyboard open.
     expect(resolveComposerSlotCapacity(closed, false)).toBe(open.capacity);
     expect(card(closed)).toBe(700 - 5 - 96 - 44 - 160);
-    // Too low for the room under the header, so the card keeps its buttons in view instead.
-    expect(card(open)).toBe(160);
+    // The card stays clear of the header, also where that leaves too little for its buttons.
+    expect(card(open)).toBe(700 - 300 - 16 - 5 - 72 - 160);
     expect(card(closed, false)).toBeCloseTo((700 - 5) * 0.6);
   });
 

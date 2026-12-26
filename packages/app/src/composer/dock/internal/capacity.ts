@@ -99,8 +99,6 @@ export function resolveInlineComposerCapacity(
 const PINNED_CARD_SHARE = 0.6;
 /** On a phone it may take all but this: about two lines of the chat, to see what it belongs to. */
 export const CHAT_GLIMPSE = 44;
-/** A header, one row and the buttons. A card gets this much before anything above it keeps room. */
-const PINNED_CARD_MINIMUM = 160;
 
 interface PinnedCardSurroundings {
   compact: boolean;
@@ -125,11 +123,10 @@ export function resolvePinnedCardCapacity(
   const share = sizing.available * PINNED_CARD_SHARE;
   if (below === undefined) return share;
   const room = sizing.available - below;
-  // With the keyboard open there is no room for a glimpse, and the card may reach into the fade.
+  // With the keyboard open there is no room for a glimpse, and the card may reach into the fade. Never
+  // under the header itself: its buttons would show without what they are for.
   const kept = sizing.keyboardOpen ? topClearance - topFade / 2 : topClearance + CHAT_GLIMPSE;
-  const limit = compact
-    ? Math.max(room - kept, Math.min(PINNED_CARD_MINIMUM, room))
-    : Math.min(share, room);
+  const limit = compact ? room - kept : Math.min(share, room);
   // Never 0: the card's height is what tells the slot that there is one.
   return Math.max(1, limit);
 }
