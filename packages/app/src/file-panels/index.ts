@@ -1,6 +1,6 @@
 // FilePanelView is not exported here. It renders the CodeMirror editor, and this barrel is
 // imported by the entry bundle (tab rows, settings). Import it from "@/file-panels/view".
-export type { FilePanel } from "./panels";
+export { useHasFilePanel, type FilePanel } from "./panels";
 export {
   useFilePanelChoice,
   useFilePanelChoiceSnapshot,

@@ -5,6 +5,7 @@ import { SettingsCard, SettingsRow, SettingsSection, SettingsSwitch } from "@/co
 import { Button } from "@/components/ui/button";
 import { getIsElectron, isWeb } from "@/constants/platform";
 import { describeFolder, pickDirectory } from "@/downloads/folder";
+import { canSaveToSystemDownloads, SYSTEM_DOWNLOADS_NAME } from "@/downloads/system-downloads";
 import { useAppSettings } from "@/hooks/use-settings";
 
 type SaveHintKey = "web" | "desktop" | "ios" | "android";
@@ -15,7 +16,7 @@ function saveHintKey(): SaveHintKey {
   return Platform.OS === "ios" ? "ios" : "android";
 }
 
-/** Where Download puts a file: asked every time by default, or a fixed place. */
+/** Where Download puts a file: asked every time, or a fixed place. */
 export function SaveLocationSection() {
   const { t } = useTranslation();
   const { settings, updateSettings } = useAppSettings();
@@ -30,7 +31,12 @@ export function SaveLocationSection() {
       await updateSettings({ downloadFolderUri: folder.uri });
     }
   }, [updateSettings]);
-  const folderName = describeFolder(settings.downloadFolderUri);
+  const resetFolder = useCallback(
+    () => void updateSettings({ downloadFolderUri: null }),
+    [updateSettings],
+  );
+  const pickedFolder = describeFolder(settings.downloadFolderUri);
+  const folderName = pickedFolder ?? (canSaveToSystemDownloads ? SYSTEM_DOWNLOADS_NAME : null);
 
   return (
     <SettingsSection title={t("settings.files.save.title")} testID="save-location-settings">
@@ -51,6 +57,19 @@ export function SaveLocationSection() {
           >
             <Button variant="outline" size="sm" onPress={chooseFolder}>
               {folderName ? t("settings.files.save.change") : t("settings.files.save.choose")}
+            </Button>
+          </SettingsRow>
+        ) : null}
+        {hintKey === "android" &&
+        canSaveToSystemDownloads &&
+        !settings.downloadAskWhere &&
+        settings.downloadFolderUri ? (
+          <SettingsRow
+            label={t("settings.files.save.backToDefault", { folder: SYSTEM_DOWNLOADS_NAME })}
+            testID="save-location-default"
+          >
+            <Button variant="ghost" size="sm" onPress={resetFolder}>
+              {t("settings.files.save.useDefault")}
             </Button>
           </SettingsRow>
         ) : null}

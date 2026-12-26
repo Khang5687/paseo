@@ -7,6 +7,7 @@ import {
 } from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
 import { DEFAULT_COMFORT_SETTINGS, type ComfortSettings } from "@/appearance/comfort/settings";
+import { canSaveToSystemDownloads } from "@/downloads/system-downloads";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
 import type { SidebarNavPreference } from "@/sidebar-nav";
@@ -79,7 +80,7 @@ export const MAX_TERMINAL_SCROLLBACK_LINES = 1_000_000;
 export const OFFLINE_FILE_LIMITS = {
   retentionDays: { default: 30, min: 1, max: 365 },
   maxTotalMb: { default: 2048, min: 10, max: 10_000 },
-  // Only for files saved automatically. A file saved on purpose may be PINNED_FILE_MAX_MB.
+  // Only for files saved automatically. A file the owner asked for may be ASKED_FILE_MAX_MB.
   maxFileMb: { default: 10, min: 1, max: 64 },
 } as const;
 export function defaultUiBaseFontSize(native: boolean): number {
@@ -173,10 +174,11 @@ export interface AppSettings {
   /**
    * Download asks where to save each file (native Save dialog on desktop, share sheet on iOS,
    * folder picker on Android). Off saves to Downloads › Paseo, the app's folder in Files, or the
-   * Android folder below. A browser decides for itself and ignores this.
+   * Android folder below. On by default, except on Android. A browser decides for itself and
+   * ignores this.
    */
   downloadAskWhere: boolean;
-  /** Android: the folder picked the first time a download needs one while asking is off. */
+  /** Android: the folder the owner picked for when asking is off; `null` is Downloads/Paseo. */
   downloadFolderUri: string | null;
   notifications: NotificationPreferences;
   /** Largest file this device uploads to a host; one of `FILE_UPLOAD_LIMIT_CHOICES`. */
@@ -298,7 +300,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default,
   offlineFilesMaxFileMb: OFFLINE_FILE_LIMITS.maxFileMb.default,
   forkUpdatesAutoDownload: false,
-  downloadAskWhere: true,
+  downloadAskWhere: !canSaveToSystemDownloads,
   downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
   fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
@@ -470,7 +472,7 @@ const StoredAppSettingsSchema = z
     offlineFilesMaxTotalMb: offlineFileLimit("maxTotalMb"),
     offlineFilesMaxFileMb: offlineFileLimit("maxFileMb"),
     forkUpdatesAutoDownload: z.boolean().catch(false),
-    downloadAskWhere: z.boolean().catch(true),
+    downloadAskWhere: z.boolean().catch(!canSaveToSystemDownloads),
     downloadFolderUri: z.string().nullable().catch(null),
     notifications: z
       .unknown()
@@ -621,6 +623,7 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
     return await migrateAppSettings(read.settings, deps.storage, stored, {
       native: usesMobileContentFontMigration,
       macDesktop: getIsElectronMac(),
+      systemDownloads: canSaveToSystemDownloads,
     });
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);

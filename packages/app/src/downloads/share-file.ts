@@ -2,7 +2,7 @@ import * as Sharing from "expo-sharing";
 import { i18n } from "@/i18n/i18next";
 
 /** Opens the system share sheet on a file. */
-export async function shareSavedFile(
+export async function shareFileUri(
   uri: string,
   mimeType: string | null,
   fileName: string,
