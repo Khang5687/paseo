@@ -606,7 +606,8 @@ export class DirectorySync {
         cached.projects.size > 0 ||
         (cached.checkpoint?.workspaces !== undefined && cached.checkpoint?.projects !== undefined);
       if (hasWorkspaceSnapshot) {
-        this.workspaces.commitCached(cached);
+        const gone = this.workspaces.commitCached(cached);
+        if (gone.length > 0) checkpoints.commitDirectoryMutations(this.serverId, gone);
       }
       if (this.revision === revision) this.cursors = cached.checkpoint ?? {};
       this.cacheAccepted = true;
