@@ -409,12 +409,12 @@ describe("composer track bar", () => {
     expect(row("full-reason")?.textContent).toBe(reason);
   });
 
-  it("does not intercept touches on the right edge fade shade", () => {
+  it("takes touches where the row fades out", () => {
     mountTrackBar({ host: NARROW_HOST, pills: 4 });
 
-    const shade = byTestID("composer-track-scroll-shade-right").getBoundingClientRect();
-    const underShade = hitTest(shade.left + shade.width / 2, shade.top + shade.height / 2);
-    expect(byTestID("composer-track-scroll").contains(underShade)).toBe(true);
+    const track = byTestID("composer-track-scroll");
+    const { right, top, height } = track.getBoundingClientRect();
+    expect(track.contains(hitTest(right - 12, top + height / 2))).toBe(true);
   });
 });
 
