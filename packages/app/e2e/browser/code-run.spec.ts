@@ -321,9 +321,9 @@ test("a run's terminal is clean, and goes back into the chat after a pop-out", a
 test("the terminal key moves the keyboard from a half message into the terminal", async ({
   page,
 }) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
   const agent = await openSeededChat(page);
   try {
+    await page.setViewportSize({ width: 1440, height: 900 });
     await composerLocator(page).click();
     await page.keyboard.type("tell me");
     await page.keyboard.press("Control+Backquote");
