@@ -86,17 +86,18 @@ const PILL_LABEL_LIMIT = 3;
 /**
  * What the pill above the composer says: how many questions wait, and which. Once cards hold
  * answers or words that nobody sent, it leads with how many: a folded card looks done, but the
- * chat still waits.
+ * chat still waits. `withLabels: false` leaves out which, for a row with other pills in it.
  */
 export function openQuestionsPillText(
   questions: readonly AgentOpenQuestion[],
   answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
   t: (key: "questions.pill" | "questions.pillNotSent", options: { count: number }) => string,
+  { withLabels = true }: { withLabels?: boolean } = {},
 ): string {
   const open = t("questions.pill", { count: questions.length });
   const unsent = questions.filter((question) => hasUnsentAnswer(answerFor(question))).length;
   if (unsent > 0) return `${t("questions.pillNotSent", { count: unsent })} · ${open}`;
-  const labels = questions.flatMap((question) => question.label ?? []);
+  const labels = withLabels ? questions.flatMap((question) => question.label ?? []) : [];
   const tail = labels.length > PILL_LABEL_LIMIT ? " · …" : "";
   return [open, ...labels.slice(0, PILL_LABEL_LIMIT)].join(" · ") + tail;
 }

@@ -64,15 +64,17 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
     }),
     [questions],
   );
-  const openText = openQuestionsPillText(open, (question) => answers.get(question.id), t);
+  const answerFor = (question: AgentOpenQuestion) => answers.get(question.id);
+  const openText = openQuestionsPillText(open, answerFor, t);
+  const sharedText = openQuestionsPillText(open, answerFor, t, { withLabels: false });
   const segments = useMemo((): ComposerTrackPillSegment[] => {
     if (open.length === 0) {
       const reason = latestHoldReason(held);
       const count = t("questions.heldPill", { count: held.length });
       return [{ bucket: "done", text: reason ? `${count} · ${reason}` : count }];
     }
-    return [{ bucket: "needs_input", text: openText }];
-  }, [held, open.length, openText, t]);
+    return [{ bucket: "needs_input", text: openText, shared: { text: sharedText } }];
+  }, [held, open.length, openText, sharedText, t]);
 
   if (questions.length === 0) return null;
   return (

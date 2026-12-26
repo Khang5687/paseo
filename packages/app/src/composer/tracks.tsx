@@ -97,6 +97,7 @@ export function ComposerTrackBar({
     return () => statusLine?.reportPills(false);
   }, [hasPills, statusLine]);
   const [rowWidth, setRowWidth] = useState<number | null>(null);
+  const [pillsWidth, setPillsWidth] = useState<number | null>(null);
   const addPill = useCallback(() => {
     setPillCount((count) => count + 1);
     return () => setPillCount((count) => count - 1);
@@ -105,10 +106,14 @@ export function ComposerTrackBar({
     (event: LayoutChangeEvent) => setRowWidth(event.nativeEvent.layout.width),
     [],
   );
+  const handlePillsLayout = useCallback(
+    (event: LayoutChangeEvent) => setPillsWidth(event.nativeEvent.layout.width),
+    [],
+  );
   const hasOnePill = pillCount === 1;
   const pillRow = useMemo<ComposerPillRow>(
-    () => ({ addPill, hasOnePill, width: rowWidth }),
-    [addPill, hasOnePill, rowWidth],
+    () => ({ addPill, hasOnePill, width: rowWidth, pillsWidth }),
+    [addPill, hasOnePill, pillsWidth, rowWidth],
   );
   return (
     <View
@@ -136,7 +141,11 @@ export function ComposerTrackBar({
             onScroll={scrollBoundary.onScroll}
             scrollEventThrottle={16}
           >
-            <View style={styles.track} pointerEvents="box-none">
+            <View
+              style={styles.track}
+              pointerEvents="box-none"
+              onLayout={isCompact ? handlePillsLayout : undefined}
+            >
               <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>
             </View>
           </Animated.ScrollView>
@@ -173,6 +182,11 @@ export interface ComposerTrackPillSegment {
   progress?: ComposerTrackProgressProps;
   /** Said after the text and never cut with it: "+2 more". */
   suffix?: string;
+  /**
+   * What a phone says instead while other pills stand in the row, so that they fit beside this
+   * one. The panel has the rest.
+   */
+  shared?: { text: string; suffix?: string };
 }
 
 export interface ComposerTrackPillProps {
@@ -196,7 +210,10 @@ export interface ComposerTrackPillProps {
    * null says the title alone (the panel body carries the status).
    */
   panelStatus?: string | null;
-  /** The text is what he has to read, so the pill gets more of the line. */
+  /**
+   * The text is what he has to read, so the pill gets more of the line: on a phone, all that the
+   * other pills leave.
+   */
   roomy?: boolean;
   /**
    * The body scrolls by itself: a `ComposerTrackScroll`, and after it what has to stay on the
@@ -216,6 +233,11 @@ export interface ComposerTrackPillProps {
  * with no other beside it has nothing to push away, so it may fill the row.
  */
 const PILL_MAX_WIDTH = { compact: 200, wide: 320, roomyCompact: 320, roomyWide: 480 } as const;
+/**
+ * A roomy pill that the others leave less than this says nothing any more; the row scrolls then.
+ * One per row: two would size themselves by each other.
+ */
+const ROOMY_PILL_MIN_WIDTH = 120;
 /** On each side of the pills. On a phone narrower than the widest pill, the pill ends there too. */
 const BAR_INSET = SPACING[4];
 
@@ -331,15 +353,25 @@ function ComposerTrackPillTrigger({
   const row = useContext(ComposerPillRowContext);
   const rowWidth = row?.width ?? windowWidth - 2 * BAR_INSET;
   const isAlone = row?.hasOnePill ?? false;
+  const sharesRow = isCompact && row !== null && !isAlone;
+  const [ownWidth, setOwnWidth] = useState<number | null>(null);
+  const handleLayout = useCallback(
+    (event: LayoutChangeEvent) => setOwnWidth(event.nativeEvent.layout.width),
+    [],
+  );
+  const pillsWidth = row?.pillsWidth ?? null;
+  // The others' width does not hang on this pill's, so this settles in one step.
+  const othersWidth = ownWidth === null || pillsWidth === null ? null : pillsWidth - ownWidth;
   const compactWidth = useMemo(() => {
     if (isAlone) return { maxWidth: rowWidth };
-    return {
-      maxWidth: Math.min(
-        roomy ? PILL_MAX_WIDTH.roomyCompact : PILL_MAX_WIDTH.compact,
-        windowWidth - 2 * BAR_INSET,
-      ),
-    };
-  }, [isAlone, roomy, rowWidth, windowWidth]);
+    const widest = Math.min(
+      roomy ? PILL_MAX_WIDTH.roomyCompact : PILL_MAX_WIDTH.compact,
+      windowWidth - 2 * BAR_INSET,
+    );
+    if (!roomy || othersWidth === null) return { maxWidth: widest };
+    const left = Math.max(ROOMY_PILL_MIN_WIDTH, rowWidth - othersWidth);
+    return { maxWidth: Math.min(widest, left) };
+  }, [isAlone, othersWidth, roomy, rowWidth, windowWidth]);
   const wideWidth = roomy ? styles.pillRoomyWide : styles.pillWide;
   const pillStyle = useCallback(
     ({ hovered, pressed, open: isOpen }: MenuTriggerState) => [
@@ -366,26 +398,30 @@ function ComposerTrackPillTrigger({
       accessibilityState={accessibilityState}
       {...ariaExpandedProps}
       style={pillStyle}
+      onLayout={isCompact && roomy ? handleLayout : undefined}
     >
       <View style={styles.segments}>
-        {segments.map((segment, index) => (
-          <View
-            key={segment.bucket ?? "plain"}
-            style={styles.segment}
-            testID={`${testID}-segment-${index}`}
-          >
-            <ComposerTrackMark
-              bucket={segment.bucket}
-              scheduled={segment.scheduled}
-              waiting={segment.waiting}
-            />
-            <Text style={labelStyle} numberOfLines={1}>
-              {segment.text}
-            </Text>
-            {segment.suffix ? <Text style={suffixStyle}>{segment.suffix}</Text> : null}
-            {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
-          </View>
-        ))}
+        {segments.map((segment, index) => {
+          const { text, suffix } = (sharesRow && segment.shared) || segment;
+          return (
+            <View
+              key={segment.bucket ?? "plain"}
+              style={styles.segment}
+              testID={`${testID}-segment-${index}`}
+            >
+              <ComposerTrackMark
+                bucket={segment.bucket}
+                scheduled={segment.scheduled}
+                waiting={segment.waiting}
+              />
+              <Text style={labelStyle} numberOfLines={1}>
+                {text}
+              </Text>
+              {suffix ? <Text style={suffixStyle}>{suffix}</Text> : null}
+              {segment.progress ? <ComposerTrackProgress {...segment.progress} /> : null}
+            </View>
+          );
+        })}
       </View>
     </MenuTrigger>
   );

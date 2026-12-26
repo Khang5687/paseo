@@ -10,7 +10,7 @@ import { useRef } from "react";
 import { Text, View } from "react-native";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { page } from "vitest/browser";
-import { ComposerStatusLine } from "@/composer/status-line";
+import { ComposerCardsAboveContext, ComposerStatusLine } from "@/composer/status-line";
 import { ComposerTrackBar, ComposerTrackPill } from "@/composer/tracks";
 import { ComposerPill } from "@/plugins/composer-pill-items/kit";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
@@ -132,6 +132,82 @@ it("rule: with more than one pill none takes the row, so he sees that there are 
     { numRuns: 25 },
   );
 }, 60_000);
+
+/** A question, a command that waits, and a draft to bring back: what stood on his phone, cut. */
+function CommandRow({ command }: { command: string }) {
+  const viewportRef = useRef<View | null>(null);
+  const segments = [
+    {
+      bucket: "needs_command" as const,
+      text: `Waiting on you: ${command}`,
+      suffix: "+2 more",
+      shared: { text: command, suffix: "+2" },
+    },
+  ];
+  return (
+    <ComposerStatusLine trailing={DRAFT_KEY}>
+      <ComposerTrackBar trackViewportRef={viewportRef}>
+        <ComposerTrackPill testID="questions" segments={QUESTIONS} panelTitle="Open questions">
+          <Text>panel</Text>
+        </ComposerTrackPill>
+        <ComposerTrackPill testID="command" segments={segments} panelTitle="Waiting" roomy>
+          <Text>panel</Text>
+        </ComposerTrackPill>
+      </ComposerTrackBar>
+    </ComposerStatusLine>
+  );
+}
+const DRAFT_KEY_STYLE = { width: 30, height: 28 };
+const DRAFT_KEY = <View testID="restore-draft" style={DRAFT_KEY_STYLE} />;
+const QUESTIONS = [
+  {
+    bucket: "needs_input" as const,
+    text: "3 open questions · Q673 · Q674 · Q675",
+    shared: { text: "3 open questions" },
+  },
+];
+
+it("rule: questions and a waiting command fit a phone's row together, so it does not scroll", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(constantFrom("removes", "the", "old", "builds", "so", "disk"), {
+        minLength: 1,
+        maxLength: 14,
+      }),
+      integer({ min: 340, max: 430 }),
+      async (words, width) => {
+        await page.viewport(width, 792);
+        await mountInApp(<CommandRow command={words.join(" ")} />);
+        await expect.poll(() => find("command")).not.toBeNull();
+        const scroller = find("composer-track-scroll")!;
+        await expect.poll(() => scroller.scrollWidth - scroller.clientWidth).toBeLessThanOrEqual(1);
+        expect(find("questions")?.textContent).toBe("3 open questions");
+        expect(find("command")?.textContent).toBe(`${words.join(" ")}+2`);
+        expect(find("command")!.getBoundingClientRect().right).toBeLessThanOrEqual(
+          find("restore-draft")!.getBoundingClientRect().left,
+        );
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("floats a late draft key over the chat's margin, but not over a card", async () => {
+  const marginTop = async (hasCards: boolean) => {
+    await mountInApp(
+      <ComposerCardsAboveContext.Provider value={hasCards}>
+        <ComposerStatusLine trailing={DRAFT_KEY} isTrailingLate>
+          {null}
+        </ComposerStatusLine>
+      </ComposerCardsAboveContext.Provider>,
+    );
+    await expect.poll(() => find("restore-draft")).not.toBeNull();
+    return Number.parseFloat(getComputedStyle(find("composer-status-line")!).marginTop);
+  };
+  expect(await marginTop(false)).toBeLessThan(0);
+  await unmountFromApp();
+  expect(await marginTop(true)).toBe(0);
+});
 
 function PluginPillRow({ hasPill }: { hasPill: boolean }) {
   const viewportRef = useRef<View | null>(null);

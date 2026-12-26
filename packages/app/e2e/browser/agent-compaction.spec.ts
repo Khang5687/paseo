@@ -9,6 +9,7 @@ import {
   fillComposerDraft,
 } from "../support/helpers/composer";
 import {
+  editQueuedMessageButton,
   expectDeliveredOnce,
   queuedRow,
   queuedRows,
@@ -119,10 +120,7 @@ for (const screen of [
         await expect(running).toBeVisible();
         await shoot(page, "2-waiting");
 
-        await press(
-          queuedRow(page, NEXT).getByRole("button", { name: "Edit queued message", exact: true }),
-          touch,
-        );
+        await press(editQueuedMessageButton(page, NEXT), touch);
         await expectComposerText(page, NEXT);
         await expect(queuedRows(page)).toHaveCount(0);
         await sendToWait(page, EDITED, touch);
