@@ -1,0 +1,16 @@
+{
+  "pr": 663,
+  "title": "fix(app): the pills, the queue and the model's name fit a phone",
+  "tests": [
+    "packages/app/src/composer/agent-controls/utils.test.ts",
+    "packages/app/src/composer/pill-room.browser.test.tsx",
+    "packages/app/src/composer/queue/track.browser.test.tsx",
+    "packages/app/src/questions/answer-message.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/agent-compaction.spec.ts",
+    "packages/app/e2e/browser/composer-controls-and-diff.spec.ts",
+    "packages/app/e2e/browser/owner-todos.spec.ts",
+    "packages/app/e2e/browser/queue-controls.spec.ts"
+  ]
+}
