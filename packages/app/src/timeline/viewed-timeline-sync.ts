@@ -37,11 +37,7 @@ import {
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
 import type { AfterPaintScheduler } from "@/utils/after-paint-scheduler";
-import {
-  flushHeadToTail,
-  isUnreconciledLocalUserMessage,
-  replaceWithCanonicalStream,
-} from "@/types/stream";
+import { flushHeadToTail, replaceWithCanonicalStream } from "@/types/stream";
 import type { TurnLivenessTransition } from "./turn-liveness";
 
 export interface TimelineReplicaStorage {
@@ -75,11 +71,7 @@ function applyCachedTimeline(input: {
       ? [...currentTimeline.items, ...(currentHead ?? [])]
       : (currentHead ?? []);
   const replacement = replaceWithCanonicalStream({
-    // A row its host never confirmed was saved while it waited or was on its way. It says nothing
-    // about the host now, and would end the wait of the message on the to-send list.
-    canonical: input.stored.items.filter(
-      (item) => item.kind !== "user_message" || !isUnreconciledLocalUserMessage(item),
-    ),
+    canonical: input.stored.items,
     previousTail: [],
     previousHead: liveItems,
     sendingClientMessageIds: getSendingClientMessageIds(
