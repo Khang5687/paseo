@@ -1,4 +1,14 @@
-import { memo, useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -8,11 +18,15 @@ import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
+import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useEnclosingPaneFocus } from "@/panels/pane-context";
 import { recordTap } from "@/usage-store/taps";
+import { useWaitingBox } from "@/waiting-focus";
 import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
 import { AllPicksButton } from "./all-picks-button";
 import { AnswersFooter } from "./answers-footer";
+import { focusFirstOpenAnswer } from "./move-on";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
 import { sendQuestionAnswers } from "./send-answers";
 import { listAgentPicks } from "./take-picks";
@@ -42,6 +56,7 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
 }): ReactElement | null {
   const { t } = useTranslation();
   const { questions, answers } = useOpenQuestionAnswers(serverId, agentId);
+  const panel = usePanelForKeyboard({ serverId, agentId });
   const { open, held } = useMemo(
     () => ({
       open: questions.filter((question) => !isQuestionHeld(question)),
@@ -69,6 +84,9 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
         open.length > 0 ? openText : t("questions.heldPill", { count: held.length })
       }
       ownScroll
+      open={panel.open}
+      onOpenChange={panel.setOpen}
+      startsInField={panel.startsInAnswer}
     >
       {open.length > 0 ? (
         <OpenQuestionsPanel
@@ -76,6 +94,7 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
           agentId={agentId}
           questions={open}
           answers={answers}
+          startsInAnswer={panel.startsInAnswer}
         >
           <HeldQuestionsList questions={held} />
         </OpenQuestionsPanel>
@@ -87,6 +106,44 @@ export const OpenQuestionsTrack = memo(function OpenQuestionsTrack({
     </ComposerTrackPill>
   );
 });
+
+/** The panel, which "Go to what waits for me" opens with the cursor in the first open answer. */
+function usePanelForKeyboard({ serverId, agentId }: { serverId: string; agentId: string }) {
+  const [open, setOpenState] = useState(false);
+  const [startsInAnswer, setStartsInAnswer] = useState(false);
+  const setOpen = useCallback((next: boolean) => {
+    setStartsInAnswer(false);
+    setOpenState(next);
+  }, []);
+  const openRef = useRef(open);
+  useLayoutEffect(() => {
+    openRef.current = open;
+  }, [open]);
+  const isInteractive = useEnclosingPaneFocus()?.isInteractive ?? false;
+  // The next press leaves for another chat, and the panel is drawn over every chat.
+  useEffect(() => {
+    if (!isInteractive) setOpen(false);
+  }, [isInteractive, setOpen]);
+  const box = useMemo(
+    () =>
+      isInteractive
+        ? {
+            serverId,
+            agentId,
+            kind: "questions" as const,
+            focus: () => {
+              // By touch the on-screen keyboard would cover the cards.
+              setStartsInAnswer(hasFinePointer());
+              setOpenState(true);
+            },
+            hasFocus: () => openRef.current,
+          }
+        : null,
+    [agentId, isInteractive, serverId],
+  );
+  useWaitingBox(box);
+  return { open, setOpen, startsInAnswer };
+}
 
 /** Held questions in gray: not answerable here until the agent asks them again. */
 function HeldQuestionsList({
@@ -120,12 +177,15 @@ function OpenQuestionsPanel({
   agentId,
   questions,
   answers,
+  startsInAnswer,
   children,
 }: {
   serverId: string;
   agentId: string;
   questions: readonly AgentOpenQuestion[];
   answers: ReadonlyMap<string, AgentQuestionAnswer>;
+  /** Opened by the keyboard: the cursor goes to the first question he has not answered. */
+  startsInAnswer: boolean;
   /** Shown under the cards, and scrolls with them: the held questions. */
   children?: ReactNode;
 }): ReactElement {
@@ -133,6 +193,10 @@ function OpenQuestionsPanel({
   const toast = useToast();
   const { settings } = useAppSettings();
   const [sending, setSending] = useState(false);
+  const footerRef = useRef<View>(null);
+  useEffect(() => {
+    if (startsInAnswer) focusFirstOpenAnswer(footerRef.current);
+  }, [startsInAnswer]);
   const answeredCount = questions.filter((question) =>
     isQuestionAnswered(answers.get(question.id)),
   ).length;
@@ -190,6 +254,7 @@ function OpenQuestionsPanel({
         onSend={handleSend}
         style={styles.footer}
         ids="open-questions"
+        rowRef={footerRef}
       >
         <AllPicksButton questions={questions} picks={picks} testID="open-questions-all-picks" />
       </AnswersFooter>

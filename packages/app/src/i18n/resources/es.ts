@@ -5357,7 +5357,7 @@ export const es: TranslationResources = {
         jumpToTab: "Saltar a la pestaña",
         previousWorkspace: "Espacio de trabajo anterior",
         nextWorkspace: "Siguiente espacio de trabajo",
-        nextWaitingWorkspace: "Siguiente espacio de trabajo que te espera",
+        nextWaitingWorkspace: "Ir a lo que me espera",
         pinChat: "Fijar chat",
         undoArchiveWorkspace: "Deshacer el archivado del espacio de trabajo",
         previousTab: "Pestaña anterior",
