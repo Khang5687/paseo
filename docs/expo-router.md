@@ -85,6 +85,10 @@ Overview. Do not send callers to Settings with an `addHost` query parameter: a
 retained route replays that request when appearance changes remount its content.
 The flow provider and sheet host stay outside appearance keys so open drafts survive.
 
+When Android shut the app behind your back, a tapped link reaches the new process as a second intent,
+and React Native's `getInitialURL` names the first one. `+native-intent` asks `expo-linking` for the
+latest link at the first start of a process (`src/navigation/start-link.ts`).
+
 A connection link opened on native names no route. `+native-intent` keeps the router away
 from it: routing it would replace the app, and the pairing in progress, with the
 unmatched-route screen.
