@@ -73,6 +73,31 @@ function channelOf(link: DaemonClient, options: ClientOptions = {}): Promise<Dae
   );
 }
 
+/** `channelOf` with the hello host A sends for a route that `openedBy` opened there. */
+function channelOpenedBy(link: DaemonClient, onHost: string, openedBy: string) {
+  const serverId = link.getLastServerInfoMessage()!.serverId;
+  const open = createHostChannelTransport(link, serverId, crypto.randomUUID(), null, true);
+  return connected(
+    new DaemonClient({
+      url: "ws://channel/ws",
+      clientId: crypto.randomUUID(),
+      reconnect: { enabled: false },
+      transportFactory: (options) => {
+        const transport = open(options);
+        return {
+          ...transport,
+          send: (data) => {
+            const frame = typeof data === "string" ? JSON.parse(data) : null;
+            if (frame?.type !== "hello") return transport.send(data);
+            const producer = { serverId: onHost, sourceId: openedBy };
+            return transport.send(JSON.stringify({ ...frame, routed: true, producer }));
+          },
+        };
+      },
+    }),
+  );
+}
+
 /** What the app on host A opens to use host B, the way its host runtime does. */
 async function routeOf(app: DaemonClient, serverId: string): Promise<DaemonClient> {
   await expect
@@ -353,6 +378,13 @@ export default function contribute(server) {
       ["mcp", from, "system", true],
     ]),
   );
+
+  // Neither has a call for a plugin's RPC, so the hello that host writes for them makes one here.
+  for (const openedBy of ["plugin:remote", "mcp", "acct_someone"]) {
+    const call = await whoCalls(await channelOpenedBy(await clientOf(tcp), from, openedBy));
+    expect(call.account.service).toBe(true);
+    expect(call.origin.via).toEqual({ serverId: from, openedBy });
+  }
 }, 90_000);
 
 test("a prompt sent through another host carries its writer's name", async () => {
