@@ -131,13 +131,9 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     pageCard: { gap: 2, maxHeight: 520 },
     note: { color: c.foreground, fontSize: base, lineHeight: Math.round(base * 1.4), paddingHorizontal: PAD, paddingBottom: 4 },
     // Six lines and a half: the cut line shows that a longer one scrolls.
-    // Two lines stay in the lowest card, so a long reason never pushes the buttons out.
-    problem: {
-      flexGrow: 0,
-      flexShrink: 1,
-      minHeight: Math.round((small + 1) * 1.4 * 2) + 8,
-      maxHeight: Math.round((small + 1) * 1.4 * 6.5),
-    },
+    // Gives way after the bubbles do, so a long reason never pushes the buttons out.
+    problem: { flexGrow: 0, flexShrink: 1, maxHeight: Math.round((small + 1) * 1.4 * 6.5) },
+    problemLeast: { height: Math.round((small + 1) * 1.4 * 2) + 8 },
     problemContent: { flexDirection: "row", gap: 8, paddingHorizontal: PAD, paddingVertical: 4 },
     problemText: { flex: 1, color: c.foreground, fontSize: small + 1, lineHeight: Math.round((small + 1) * 1.4) },
     question: { paddingHorizontal: PAD, paddingTop: 8, color: c.foreground, fontSize: base, fontWeight: "600" },

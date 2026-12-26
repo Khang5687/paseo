@@ -82,11 +82,21 @@ export function Link({
   );
 }
 
-/** Stays above the bubbles, so no scroll hides it. A very long one scrolls in itself. */
+/**
+ * Stays above the bubbles, so no scroll hides it. A very long one scrolls in itself, and in the lowest card two of
+ * its lines stay.
+ */
 export function Problem({ text, styles }: { text: string | null; styles: CardStyles }) {
+  const [height, setHeight] = useState(0);
   if (!text) return null;
   return (
-    <ScrollView nestedScrollEnabled style={styles.problem} contentContainerStyle={styles.problemContent} testID="send-card-problem">
+    <ScrollView
+      nestedScrollEnabled
+      onContentSizeChange={(_width, whole) => setHeight(whole)}
+      style={[styles.problem, { minHeight: Math.min(height, styles.problemLeast.height) }]}
+      contentContainerStyle={styles.problemContent}
+      testID="send-card-problem"
+    >
       <Icon name="TriangleAlert" size={18} color={styles.danger.color} />
       <Text selectable style={styles.problemText}>
         {text}
@@ -130,7 +140,7 @@ export function BubbleList({ items, styles }: { items: readonly { key: number; n
   // The pill's own row hides a little more, and what it hides counts too.
   const below = hidden(bottom) > 0 ? hidden(bottom - MORE) : 0;
   // No whole message, but the end of one: a file under a long text must not go out unseen.
-  const more = below > 0 ? `${below} more` : room > 0 && length - bottom > GLIMPSE ? "More" : null;
+  const more = below > 0 ? `${below} more` : room > 0 && length - bottom > FADE ? "More" : null;
   return (
     <View style={styles.body}>
       <ScrollView
