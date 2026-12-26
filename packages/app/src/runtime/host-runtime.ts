@@ -108,7 +108,6 @@ import {
   type ArchiveProviderSubagentsOptimisticResult,
 } from "@/subagents/provider-store";
 import {
-  selectAgentTimelineState,
   useSessionStore,
   toDaemonServerInfo,
   type Agent,
@@ -3978,11 +3977,16 @@ export class HostRuntimeStore {
     const session = () => useSessionStore.getState().sessions[serverId];
     const reader = timelineReadAhead.start({
       serverId,
-      candidates: () => selectReadAheadChats(session()?.agents.values() ?? [], Date.now()),
-      has: async (agentId) =>
-        selectAgentTimelineState(session(), agentId).status !== "cold" ||
-        (await this.replicaCache.hasTimeline(serverId, agentId)),
-      isQuiet: () => ![...(session()?.initializingAgents.values() ?? [])].includes(true),
+      candidates: () => {
+        const { agents, viewedTimelineSync } = session() ?? {};
+        return selectReadAheadChats(agents?.values() ?? [], Date.now()).filter(
+          ({ agentId }) => !viewedTimelineSync?.isVisible(agentId),
+        );
+      },
+      isQuiet: () =>
+        Object.values(useSessionStore.getState().sessions).every(
+          ({ initializingAgents }) => ![...initializingAgents.values()].includes(true),
+        ),
       read: async (agentId) => {
         let chars = 0;
         await session()?.viewedTimelineSync?.readAhead(agentId, async (request) => {

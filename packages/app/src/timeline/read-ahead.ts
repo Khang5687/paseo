@@ -14,14 +14,15 @@ const NEXT_MS = 200;
 
 export interface ReadAheadChat {
   agentId: string;
-  /** When the chat finished or asked something he has not seen, else 0. */
+  /** When the chat last finished, asked something or got a prompt. */
   newsAt: number;
 }
 
 /**
  * The chats he is likely to tap next, latest news first: those that finished or ask something, and
- * those with news in the last day. A chat that another agent started has its own row only when
- * opened from its parent, so it does not count.
+ * those with news in the last day. A chat that works is left out: half an answer reads like a whole
+ * one, and the rest of it would have to be read again. A chat that another agent started has its own
+ * row only when opened from its parent, so it does not count.
  */
 export function selectReadAheadChats(agents: Iterable<Agent>, now: number): ReadAheadChat[] {
   const time = (agent: Agent) => agent.lastActivityAt.getTime();
@@ -31,22 +32,28 @@ export function selectReadAheadChats(agents: Iterable<Agent>, now: number): Read
         !agent.archivedAt &&
         !agent.background &&
         agent.parentAgentId === null &&
+        (agent.turn.phase === "idle" || asks(agent)) &&
         (agent.requiresAttention === true || now - time(agent) < DAY_MS),
     )
     .sort((left, right) => time(right) - time(left))
     .slice(0, LIKELY_CHATS)
     .map((agent) => ({
       agentId: agent.id,
-      newsAt: agent.requiresAttention === true ? (agent.attentionTimestamp?.getTime() ?? 0) : 0,
+      newsAt: Math.max(
+        agent.requiresAttention === true ? (agent.attentionTimestamp?.getTime() ?? 0) : 0,
+        agent.lastUserMessageAt?.getTime() ?? 0,
+      ),
     }));
+}
+
+function asks(agent: Agent): boolean {
+  return agent.requiresAttention === true && agent.attentionReason === "permission";
 }
 
 export interface TimelineReadAheadSource {
   serverId: string;
   /** Chats worth reading, best first. */
   candidates(): readonly ReadAheadChat[];
-  /** Whether a chat has messages on this device, in memory or saved. */
-  has(agentId: string): Promise<boolean>;
   /** False while a chat loads: its messages must not wait behind these on a slow link. */
   isQuiet(): boolean;
   /** Brings one chat up to date on this device. Resolves to the size of the answers in characters. */
@@ -60,8 +67,8 @@ export interface TimelineReadAhead {
 
 /**
  * Reads the last messages of chats before he taps them. Messages on this device paint at once; the
- * others wait for the host. A chat is read when nothing of it is here, and again each time it
- * finishes or asks something. One chat at a time over all hosts.
+ * others wait for the host. A chat is read once for each news it has. One chat at a time over all
+ * hosts.
  */
 export function createTimelineReadAhead(
   options: { now?: () => number; whenIdle?: (callback: () => void) => void } = {},
@@ -69,7 +76,10 @@ export function createTimelineReadAhead(
   const now = options.now ?? Date.now;
   const whenIdle = options.whenIdle ?? runWhenIdle;
   const spent: { at: number; chars: number }[] = [];
-  /** The news each chat was last read for, by host: it outlives the app leaving the screen. */
+  /**
+   * The news each chat was last read for, by host. It outlives the app leaving the screen, so a chat
+   * that cannot be read is tried once and not each time the app comes back.
+   */
   const readFor = new Map<string, Map<string, number>>();
   let line: Promise<unknown> = Promise.resolve();
 
@@ -87,42 +97,42 @@ export function createTimelineReadAhead(
       readFor.set(source.serverId, known);
       let timer: ReturnType<typeof setTimeout> | undefined;
       let isStopped = false;
+      // One look at a time: from its pause until its read is done.
+      let isLooking = false;
+      let owesLook = false;
 
-      const step = async (): Promise<void> => {
-        for (const { agentId, newsAt } of source.candidates()) {
-          if ((known.get(agentId) ?? -1) >= newsAt) continue;
-          if (newsAt === 0 && (await source.has(agentId))) {
-            known.set(agentId, 0);
-            continue;
-          }
-          if (isStopped) return;
-          const wait = source.isQuiet() ? waitForRoom() : LOOK_MS;
-          if (wait > 0) {
-            wake(wait);
-            return;
-          }
-          known.set(agentId, newsAt);
-          const read = { at: now(), chars: 0 };
-          spent.push(read);
-          try {
-            read.chars = await source.read(agentId);
-          } finally {
-            wake(NEXT_MS);
-          }
-          return;
-        }
+      /** Reads the best chat that has news. Resolves to the pause before the next look, if any. */
+      const readNext = async (): Promise<number | undefined> => {
+        const next = source
+          .candidates()
+          .find(({ agentId, newsAt }) => (known.get(agentId) ?? -1) < newsAt);
+        if (!next) return undefined;
+        const wait = source.isQuiet() ? waitForRoom() : LOOK_MS;
+        if (wait > 0) return wait;
+        known.set(next.agentId, next.newsAt);
+        const read = { at: now(), chars: 0 };
+        spent.push(read);
+        read.chars = await source.read(next.agentId).catch(() => 0);
+        return NEXT_MS;
+      };
+
+      const look = async (): Promise<void> => {
+        // A host that goes away while it waits in line starts again with a new source.
+        const pause = isStopped ? undefined : await readNext();
+        isLooking = false;
+        if (pause !== undefined) wake(pause);
+        else if (owesLook) wake();
       };
 
       const wake = (delay = LOOK_MS): void => {
-        if (isStopped || timer !== undefined) return;
-        timer = setTimeout(() => {
-          whenIdle(() => {
-            timer = undefined;
-            if (isStopped) return;
-            // A host that goes away mid-read starts again with a new source.
-            line = line.then(() => (isStopped ? undefined : step())).catch(() => undefined);
-          });
-        }, delay);
+        if (isStopped) return;
+        if (isLooking) {
+          owesLook = true;
+          return;
+        }
+        isLooking = true;
+        owesLook = false;
+        timer = setTimeout(() => whenIdle(() => void (line = line.then(look))), delay);
       };
 
       wake();

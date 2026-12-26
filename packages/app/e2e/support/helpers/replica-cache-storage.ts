@@ -122,13 +122,20 @@ export async function readReplicaCache(page: Page): Promise<ReplicaCacheRecord |
   return rows.length > 0 ? assembleCache(rows) : null;
 }
 
-export async function waitForChatInReplicaCache(page: Page, agentId: string): Promise<void> {
+/** Waits until the device holds a message of the chat with this text. */
+export async function waitForMessageInReplicaCache(
+  page: Page,
+  agentId: string,
+  text: string,
+): Promise<void> {
   await expect
     .poll(
       async () => {
         const cache = await readReplicaCache(page);
         const timelines = cache?.hosts?.flatMap((host) => host.timelines) ?? [];
-        return timelines.some((timeline) => timeline.agentId === agentId);
+        return timelines.some(
+          (timeline) => timeline.agentId === agentId && JSON.stringify(timeline).includes(text),
+        );
       },
       { timeout: 30_000 },
     )

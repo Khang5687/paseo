@@ -37,7 +37,7 @@ import {
   watchColdAndReloadLoadingSurfaces,
   watchForUpdatingToast,
 } from "../support/helpers/timeline-resume";
-import { waitForChatInReplicaCache } from "../support/helpers/replica-cache-storage";
+import { waitForMessageInReplicaCache } from "../support/helpers/replica-cache-storage";
 import { getServerId } from "../support/helpers/server-id";
 import { switchWorkspaceViaSidebar } from "../support/helpers/workspace-ui";
 
@@ -184,10 +184,13 @@ test.describe("Agent timeline resume", () => {
     }
   });
 
-  test("a chat never opened here shows its messages while the host is silent", async ({ page }) => {
+  test("a chat never opened here shows its latest news while the host is silent", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     const gate = await installDaemonWebSocketGate(page);
     const prompt = "read-ahead: emit 1 coalesced agent stream updates";
+    const news = "news: emit 1 coalesced agent stream updates";
     const open = await seedLongMockAgentTimeline({ turns: 1 });
     const fresh = await seedMockAgentWorkspace({
       repoPrefix: "timeline-read-ahead-",
@@ -197,7 +200,9 @@ test.describe("Agent timeline resume", () => {
     try {
       await fresh.client.waitForFinish(fresh.agentId, 15_000);
       await openAgentChat(page, open);
-      await waitForChatInReplicaCache(page, fresh.agentId);
+      await waitForMessageInReplicaCache(page, fresh.agentId, prompt);
+      await fresh.client.sendAgentMessage(fresh.agentId, news);
+      await waitForMessageInReplicaCache(page, fresh.agentId, news);
 
       gate.holdTimelineResponses(fresh.agentId);
       await switchWorkspaceViaSidebar({
@@ -206,6 +211,7 @@ test.describe("Agent timeline resume", () => {
         workspaceId: fresh.workspaceId,
       });
       await expectTimelinePromptVisible(page, prompt);
+      await expectTimelinePromptVisible(page, news);
     } finally {
       gate.releaseHeldTimelineResponses();
       gate.restore();

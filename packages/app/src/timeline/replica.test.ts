@@ -846,6 +846,15 @@ describe("viewed timeline persistence", () => {
       chat.owner.dispose();
     });
 
+    it("keeps what is saved when the answer is empty", async () => {
+      const empty = { ...page("tail", [reply(2, "Gone.")]), entries: [] };
+      const chat = reader([empty]);
+
+      await chat.readAhead();
+      expect(chat.saved).toEqual([]);
+      chat.owner.dispose();
+    });
+
     it("takes the last page when too much is new", async () => {
       const chat = reader([
         page("tail", [reply(2, "Old.")]),
