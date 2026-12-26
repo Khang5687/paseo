@@ -1,6 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { z } from "zod";
-import { isWeb } from "@/constants/platform";
 import { createValidatedPersistStorage } from "@/storage/validated-persist-storage";
 import { OutboxEntrySchema, type OutboxEntry } from "./model";
 
@@ -103,7 +102,8 @@ export function takeOverSavedEntries(onEntry: (entry: OutboxEntry) => void): voi
       void takeOver(id).then((entry) => entry && onEntry(entry));
     }
   };
-  if (isWeb && typeof window !== "undefined") {
+  // Without locks every tab would take what another one just saved.
+  if (locks && typeof window !== "undefined") {
     window.addEventListener("storage", (event) => {
       if (event.key === LIST_NAME) void look();
     });

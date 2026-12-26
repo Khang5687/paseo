@@ -40,7 +40,7 @@ A send with a staged provider switch, a voice upload override or a workspace att
 
 ## Several windows
 
-On web and desktop all windows and tabs share the saved list. Each entry belongs to one window, the one that holds its Web Lock, and only that window shows it, sends it and takes it back. Without that, a message cancelled in one window went out from the other. The browser frees the locks of a window that closes or reloads, and an open window then takes over what it left. A page over plain http has no Web Locks: there, a second tab sends the list too.
+On web and desktop all windows and tabs share the saved list. Each entry belongs to one window, the one that holds its Web Lock, and only that window shows it, sends it and takes it back. Without that, a message cancelled in one window went out from the other. The browser frees the locks of a window that closes or reloads, and an open window then takes over what it left. A page over plain http has no Web Locks: there, a tab opened while a message waits sends it too.
 
 ## Order
 

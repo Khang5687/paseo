@@ -34,6 +34,9 @@ function hostReturns(): void {
   for (const listener of host.listeners) listener();
 }
 
+type StorageListener = (event: { key: string }) => void;
+const storageListeners = new Set<StorageListener>();
+
 const settled = () => new Promise<void>((resolve) => setTimeout(resolve, 20));
 
 /** Web Locks as a browser gives them to the windows of one app: a closed window loses its own. */
@@ -70,10 +73,13 @@ class BrowserLocks {
   }
 }
 
-/** Opens the app in one more window: its own memory, the same storage and the same locks. */
-async function openWindow(locks: BrowserLocks) {
+/**
+ * Opens the app in one more window: its own memory, the same storage and the same locks. A page
+ * over plain http has none.
+ */
+async function openWindow(locks: BrowserLocks | null) {
   const window = {};
-  vi.stubGlobal("navigator", { locks: locks.forWindow(window) });
+  vi.stubGlobal("navigator", { locks: locks?.forWindow(window) });
   vi.resetModules();
   vi.doMock("@react-native-async-storage/async-storage", () => ({ default: AsyncStorage }));
   const { useSessionStore } = await import("@/stores/session-store");
@@ -82,7 +88,12 @@ async function openWindow(locks: BrowserLocks) {
   const { useOutboxStore, selectMessageWait } = await import("./store");
   const { dispatchComposerAgentMessage } = await import("@/composer/actions");
   const { createMessageSubmissionWriter } = await import("@/composer/submission/writer");
+  vi.stubGlobal("window", {
+    addEventListener: (type: string, listener: StorageListener) =>
+      type === "storage" && storageListeners.add(listener),
+  });
   outbox.startSendOutbox();
+  vi.stubGlobal("window", undefined);
   await settled();
   const entries = () => Object.values(useOutboxStore.getState().entries);
   return {
@@ -98,7 +109,7 @@ async function openWindow(locks: BrowserLocks) {
     cancelAll: () => entries().forEach(({ id }) => outbox.cancelOutboxMessage(id)),
     waits: () =>
       entries().map(({ id, text }) => [text, selectMessageWait(useOutboxStore.getState(), id)]),
-    close: () => locks.close(window),
+    close: () => locks?.close(window),
   };
 }
 
@@ -110,6 +121,7 @@ const savedTexts = async () =>
 afterEach(async () => {
   vi.unstubAllGlobals();
   await AsyncStorage.clear();
+  storageListeners.clear();
   Object.assign(host, { isConnected: false, taken: [], listeners: new Set() });
 });
 
@@ -148,4 +160,24 @@ it("sends what a closed window left from the one that is still open", OPENING, a
   first.close();
   await settled();
   expect(second.waits()).toEqual([["one", "cancellable"]]);
+});
+
+it.each([
+  ["over https", () => new BrowserLocks()],
+  ["over plain http", () => null],
+])("sends nothing he took back while two tabs are open %s", OPENING, async (_name, open) => {
+  const locks = open();
+  const first = await openWindow(locks);
+  const second = await openWindow(locks);
+  await first.send("one");
+  await settled();
+  // The browser tells the other tabs that the list changed.
+  for (const listener of storageListeners) listener({ key: LIST });
+  await settled();
+  expect(second.waits()).toEqual([]);
+
+  first.cancelAll();
+  hostReturns();
+  await settled();
+  expect(host.taken).toEqual([]);
 });
