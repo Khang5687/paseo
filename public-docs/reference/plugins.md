@@ -2779,11 +2779,14 @@ on that button counts the waiting chats plus every item's count.
 
 `useCount` is a React hook. The app calls it with `PluginHostProps` (`theme`, `host`, `layout`) for
 as long as it runs, so keep it to one shared query. Return how many things wait right now; `0` hides
-the item. A plugin installed on several hosts counts once, on the first host's copy.
+the item. A plugin installed on several hosts counts once, on the first host's copy. Set
+`everyHost: true` when each host's copy holds things of its own, such as approvals that wait on that
+machine: the item then counts and draws once per host. Apps older than the option ignore it.
 
 `Component` draws the item's row on the Needs you page while the count is above `0`. It receives
-`PluginNeedsYouItemProps`: the host props, `count`, and `openScreen` to open one of the plugin's
-screens.
+`PluginNeedsYouItemProps`: the host props, `count`, `openScreen` to open one of the plugin's
+screens, and `navigation` to open a chat with `navigation?.openAgent({ agentId })`. `navigation` is
+undefined on older apps.
 
 ```tsx
 import type { PluginNeedsYouItemProps } from "@getpaseo/plugin/client";

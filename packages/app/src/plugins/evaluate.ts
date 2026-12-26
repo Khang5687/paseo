@@ -577,6 +577,7 @@ export function runPluginClientBundle(
           id: itemId,
           title,
           icon,
+          everyHost: contribution.everyHost === true,
           useCount: contribution.useCount,
           Component: contribution.Component,
         },
