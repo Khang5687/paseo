@@ -358,13 +358,17 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     viewedTimelineSyncRef.current = sync;
     setViewedTimelineSync(serverId, sync);
     sync.setActive(getIsAppVisible(appStateRef.current));
-    // An online client replacement leaves isConnected unchanged, so seed each new owner.
-    sync.setConnected(client.getConnectionState().status === "connected");
+    // Straight from the client: after a sign-in the whole app draws again, and the question for the
+    // chat on screen would wait behind that.
+    const stopFollowingLink = client.subscribeConnectionStatus(({ status }) =>
+      sync.setConnected(status === "connected"),
+    );
     const stopObservingOpenChats = observeOpenWorkspaceAgentIds(serverId, (agentIds) =>
       sync.replaceOpenTabAgentIds(agentIds),
     );
 
     return () => {
+      stopFollowingLink();
       stopObservingOpenChats();
       if (viewedTimelineSyncRef.current === sync) {
         viewedTimelineSyncRef.current = null;
@@ -373,10 +377,6 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
       sync.dispose();
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
-
-  useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
 
   // Daemon message handlers - directly update Zustand store
   useEffect(() => {

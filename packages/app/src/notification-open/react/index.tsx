@@ -35,6 +35,7 @@ function navigateFromNotification(route: string): void {
 
 const notificationRouter = createNotificationOpenRouter({
   source: createNotificationOpenSource(),
+  callHost: (serverId) => getHostRuntimeStore().callHost(serverId),
   openAgent: (target) => navigateToAgent({ ...target, pin: true }),
   openTerminal: ({ serverId, workspaceId, terminalId }) =>
     navigateToWorkspace({
