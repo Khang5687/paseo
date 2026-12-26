@@ -1,4 +1,5 @@
 import type { Agent } from "@/stores/session-store";
+import { newsAt } from "./news";
 
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -39,13 +40,7 @@ export function selectReadAheadChats(agents: Iterable<Agent>, now: number): Read
     )
     .sort((left, right) => time(right) - time(left))
     .slice(0, LIKELY_CHATS)
-    .map((agent) => ({
-      agentId: agent.id,
-      newsAt: Math.max(
-        agent.requiresAttention === true ? (agent.attentionTimestamp?.getTime() ?? 0) : 0,
-        agent.lastUserMessageAt?.getTime() ?? 0,
-      ),
-    }));
+    .map((agent) => ({ agentId: agent.id, newsAt: newsAt(agent) }));
 }
 
 function asks(agent: Agent): boolean {

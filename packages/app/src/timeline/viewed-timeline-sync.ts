@@ -5,6 +5,7 @@ import {
   planTimelineTailFetch,
   type ProjectedTimelineForwardFetchPlan,
 } from "./timeline-sync-plan";
+import { announcedNews, hasNewsSince } from "./news";
 import type { CachedTimeline } from "@/runtime/replica-cache";
 import {
   selectAgentTimelineState,
@@ -595,6 +596,8 @@ export interface ViewedTimelineSyncPorts {
   /** Any publication can end a chat's residency. The owner then drops that chat's transcript. */
   onMembershipPublished(): void;
   replaceDemandedAgentIds(agentIds: string[]): void;
+  /** Whether the daemon surely has rows after `readCursor`, so asking it whether is one trip too many. */
+  expectsNews(agentId: string): boolean;
   /** Whether the daemon answers with each cursor's freshness in the subscribe response. */
   canCheckFreshness(): boolean;
   observe(
@@ -700,6 +703,7 @@ export type ViewedTimelineOwnerPorts = Omit<
   | "onMembershipPublished"
   | "replaceDemandedAgentIds"
   | "onCatchUpEnded"
+  | "expectsNews"
   | "onCatchUpOwed"
   | "onCatchUpSettled"
   | "applyCurrentTimeline"
@@ -807,6 +811,15 @@ export function createViewedTimelineOwner(input: {
       };
     },
     readCursor: (agentId) => readCursor(agentId),
+    expectsNews: (agentId) => {
+      if (announcedNews.has(input.serverId, agentId)) return true;
+      const session = useSessionStore.getState().sessions[input.serverId];
+      const agent = session?.agents.get(agentId) ?? session?.agentDetails.get(agentId);
+      const lastRow =
+        session?.agentStreamHead.get(agentId)?.at(-1) ??
+        session?.agentStreamTail.get(agentId)?.at(-1);
+      return Boolean(agent && lastRow && hasNewsSince(agent, lastRow.timestamp.getTime()));
+    },
     replaceDemandedAgentIds: input.replaceDemandedAgentIds,
     applyCurrentTimeline: (agentId) => {
       const cursor = readCursor(agentId);
@@ -822,7 +835,10 @@ export function createViewedTimelineOwner(input: {
     onCatchUpEnded: (agentId) =>
       useCreateFlowStore.getState().clearByAgent({ serverId: input.serverId, agentId }),
     onCatchUpOwed: (agentId) => input.replica.catchUpOwed(agentId),
-    onCatchUpSettled: (agentId) => input.replica.catchUpSettled(agentId),
+    onCatchUpSettled: (agentId) => {
+      announcedNews.taken(input.serverId, agentId);
+      input.replica.catchUpSettled(agentId);
+    },
   });
   const streamQueue = createSessionAgentStreamReducerQueue({
     serverId: input.serverId,
@@ -1473,11 +1489,17 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     }
   };
 
-  // Only for an attach with no cursors: the daemon answers it in the turn it attaches, so no row
-  // can reach the client on a subscription it does not know yet.
-  const fetchWhileAttaching = (requested: string[]) => {
-    for (const agentId of requested) {
-      if (catchUps.has(agentId) || !withoutHistory.has(agentId)) continue;
+  /** A chat on screen that needs its page whatever the daemon says about its cursor. */
+  const isSureToFetch = (agentId: string) =>
+    isVisible(agentId) &&
+    !catchUps.has(agentId) &&
+    !pendingCatchUps.has(agentId) &&
+    ports.readCursor(agentId) !== undefined &&
+    ports.expectsNews(agentId);
+
+  const fetchWhileAttaching = (agentIds: string[]) => {
+    for (const agentId of agentIds) {
+      if (catchUps.has(agentId)) continue;
       fetchedAhead.add(agentId);
       startCatchUp(agentId);
     }
@@ -1498,9 +1520,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     (observation ? observation.generation === generation : requested.length === 0);
 
   // A chat with no fetch running and a cursor to compare; the daemon can answer without a fetch.
-  const collectFreshnessCursors = (requested: string[]) => {
+  const collectFreshnessCursors = (requested: string[], sureToFetch: string[]) => {
     const cursors: Record<string, { epoch: string; seq: number }> = {};
     for (const agentId of requested) {
+      if (sureToFetch.includes(agentId)) continue;
       if (catchUps.has(agentId) || pendingCatchUps.has(agentId)) continue;
       const cursor = ports.readCursor(agentId);
       if (cursor) cursors[agentId] = { epoch: cursor.epoch, seq: cursor.endSeq };
@@ -1580,7 +1603,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     }
     membershipNeedsRetry = false;
     freshnessCheckOwed = false;
-    const compared = canCheck ? collectFreshnessCursors(requested) : {};
+    const sureToFetch = requested.filter(isSureToFetch);
+    const compared = canCheck ? collectFreshnessCursors(requested, sureToFetch) : {};
     const checked = Object.keys(compared);
     const cursors = checked.length > 0 ? compared : undefined;
     askDaemonAboutFreshness(checked);
@@ -1592,7 +1616,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       const handle = ports.observe(requested, cursors);
       observation = { handle, generation };
       // Sent after the attach request, but the daemon may read history before it has attached.
-      if (!cursors) fetchWhileAttaching(requested);
+      fetchWhileAttaching(sureToFetch);
+      // A tail only beside an attach with no cursors: the daemon answers that one in the turn it
+      // attaches, so no row can reach the client on a subscription it does not know yet.
+      if (!cursors) fetchWhileAttaching(requested.filter((id) => withoutHistory.has(id)));
       // A subscription routes events only once the daemon accepts it, so the old one delivers until then.
       const answer = await handle.ready.finally(() => {
         void previous?.handle.release().catch(ports.reportError);
