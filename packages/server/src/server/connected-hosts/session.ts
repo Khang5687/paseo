@@ -44,8 +44,9 @@ export class ConnectedHostSession {
       route.fail("resource_limit", "Host input buffer limit reached");
     }
   }
-  setSource(sourceId: string): void {
+  setSource(sourceId: string, openedBy?: string): void {
     this.actor.sourceId = sourceId;
+    this.actor.openedBy = openedBy;
   }
   dispatch(message: SessionInboundMessage): Promise<void> | undefined {
     if (!message.type.startsWith("hosts.")) return;
@@ -206,6 +207,7 @@ export class ConnectedHostSession {
         serverId: message.serverId,
         scopeId: message.scopeId,
         sourceId: this.actor.sourceId,
+        openedBy: this.actor.openedBy,
         originSessionId: this.originSessionId,
         permissions: this.permissions(),
         signal: owner.signal,

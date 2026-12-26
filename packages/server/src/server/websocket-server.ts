@@ -3281,12 +3281,7 @@ export class VoiceAssistantWebSocketServer {
     });
     this.applyInitialSessionPolicy(connection, finalAdmitted, pluginRegistration, message);
     connection.session.setRouted(message.routed === true);
-    this.assignHostSource(
-      connection,
-      message,
-      finalAdmitted.principalId,
-      pluginRegistration?.kind === "service" ? pluginRegistration.pluginId : undefined,
-    );
+    this.assignHostSource(connection, message, finalAdmitted.principalId, pluginRegistration);
     this.sessions.set(ws, connection);
     if (connection.lifecycle === "reconnectable") {
       this.externalSessionsByKey.set(sessionKey, connection);
@@ -4020,14 +4015,16 @@ export class VoiceAssistantWebSocketServer {
     connection: SessionConnection,
     hello: WSHelloMessage,
     principalId: string,
-    pluginId?: string,
+    plugin?: PluginSocketRegistration,
   ): void {
-    if (pluginId) return;
+    if (plugin?.kind === "service") return;
     const producer = hello.routed ? hello.producer : undefined;
     const sourceId = producer
       ? `route:${[principalId, producer.serverId, producer.sourceId].map(encodeURIComponent).join(":")}`
       : principalId;
-    connection.session.setHostSource(sourceId, producer ?? null);
+    // A plugin that acts for its caller shares the caller's hosts, but not the caller's name on them.
+    const openedBy = plugin ? `plugin:${plugin.pluginId}` : undefined;
+    connection.session.setHostSource(sourceId, producer ?? null, openedBy);
   }
 
   private resolveCurrentAccountPayload(
@@ -4774,12 +4771,13 @@ export class VoiceAssistantWebSocketServer {
       permissionCeiling: connection.permissionCeiling,
       fallbackPermissions: connection.session.getPermissions(),
     });
+    // The principal of a link is an account, and here not the one that calls: it stays unnamed.
+    const name = connection.accountId ?? (connection.via ? null : connection.principalId);
     const account: PluginAccount = resolved
       ? toPluginAccount(resolved)
       : {
           ...SYSTEM_PLUGIN_ACCOUNT,
-          id: connection.accountId ?? connection.principalId,
-          label: connection.accountLabel ?? connection.principalId,
+          ...(name ? { id: name, label: connection.accountLabel ?? name } : {}),
           permissions: effectivePermissions,
         };
     return {
@@ -4992,6 +4990,12 @@ export class VoiceAssistantWebSocketServer {
     if (target) {
       target.pluginSessionScope = requested ?? undefined;
       this.closeHostLinks(target);
+      await this.evictConnections(this.sessionsOverLinksOf([target]), {
+        closeReason: "Session scope changed",
+        logReason: "Session ended after its link's scope changed",
+        auditReason: "evicted",
+        broadcastServerInfo: false,
+      });
     }
     await Promise.all(matched.map((connection) => connection.session.applyScope(normalized)));
     return { sessionId, updated: matched.length > 0, scope: normalized };
@@ -5035,13 +5039,14 @@ export class VoiceAssistantWebSocketServer {
       }
     }
 
+    const ending = [...evictedConnections, ...this.sessionsOverLinksOf(evictedConnections)];
     // Every matching session loses its sockets and tunnels before any cleanup is awaited, so a
     // slow or failing cleanup cannot leave a later session usable.
-    for (const connection of evictedConnections) {
+    for (const connection of ending) {
       this.detachEvictedSessionConnection(connection, options.closeReason);
     }
     const cleanups = await Promise.allSettled(
-      evictedConnections.map((connection) =>
+      ending.map((connection) =>
         this.cleanupConnection(connection, options.logReason, options.auditReason),
       ),
     );
@@ -5066,6 +5071,29 @@ export class VoiceAssistantWebSocketServer {
       connection.authMethod === "plugin" ||
       loginSurvivesPasswordChange(connection)
     );
+  }
+
+  /**
+   * The sessions that came over the links of these ones, and the plugin calls that still run in
+   * them. A closed channel keeps its session for a while, so closing it does not end them.
+   */
+  private sessionsOverLinksOf(links: readonly SessionConnection[]): SessionConnection[] {
+    const known = new Set(links);
+    const idsOf = (connections: readonly SessionConnection[]) =>
+      new Set(connections.map((connection) => connection.session.getSessionId()));
+    const linkIds = idsOf(links);
+    const others = this.snapshotSessionConnections().filter((connection) => !known.has(connection));
+    const channels = others.filter(
+      ({ viaSessionId }) => viaSessionId !== null && linkIds.has(viaSessionId),
+    );
+    const channelIds = idsOf(channels);
+    const calls = others.filter(
+      (connection) =>
+        isScopedPluginConnection(connection) &&
+        connection.parentSessionId !== undefined &&
+        channelIds.has(connection.parentSessionId),
+    );
+    return [...channels, ...calls];
   }
 
   /** Ends every channel on the session's links. Their hosts reconnect under its new authority. */
@@ -6743,8 +6771,9 @@ function describeRoute(
 ): SessionAdmission | null {
   if (!admission?.link) return admission;
   const { producer } = hello;
-  const via = producer ? { serverId: producer.serverId, openedBy: producer.sourceId } : {};
-  if (!producer || producer.sourceId === "owner") return { ...admission, via };
+  const openedBy = producer && (producer.openedBy ?? producer.sourceId);
+  const via = producer ? { serverId: producer.serverId, openedBy } : {};
+  if (!producer || openedBy === "owner") return { ...admission, via };
   return { ...admission, via, accountId: undefined, accountLabel: undefined };
 }
 
