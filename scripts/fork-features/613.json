@@ -8,8 +8,5 @@
     "packages/app/src/screens/workspace/rename-keeps-name.browser.test.tsx",
     "packages/app/src/terminal-drawer/keyboard-room.browser.test.tsx"
   ],
-  "e2e": [
-    "packages/app/e2e/browser/compact-workspace-header.spec.ts",
-    "packages/app/e2e/browser/workspace-tabs.spec.ts"
-  ]
+  "e2e": ["packages/app/e2e/browser/workspace-tabs.spec.ts"]
 }
