@@ -15,6 +15,8 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.style.AlignmentSpan
 import android.text.style.MetricAffectingSpan
+import android.text.style.ReplacementSpan
+import android.util.LruCache
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -74,12 +76,11 @@ class TableContainerView(
     set(value) {
       if (field == value) return
       field = value
-      if (rowCount > 0) renderGrid()
+      if (rowCount > 0) renderGrid(keepRows = false)
     }
 
   // Runtime-mutable block props read live at menu-open. See DynamicBlockProps.
   var dynamicProps: DynamicBlockProps = DynamicBlockProps()
-  private val cellTextViews = mutableListOf<CellTextView>()
 
   private val scrollView =
     ClaimingHorizontalScrollView(context).apply {
@@ -100,33 +101,26 @@ class TableContainerView(
     previousRowCount: Int,
     durationMs: Long,
   ) {
-    if (rowCount <= previousRowCount) return
-    val grid = gridContainer
-    val childCount = grid.childCount
-    if (childCount == 0 || rowCount == 0) return
-
-    val colCount = childCount / rowCount
-    if (colCount == 0) return
-
-    val firstNewCellIndex = previousRowCount * colCount
-    for (i in firstNewCellIndex until childCount) {
-      val cell = grid.getChildAt(i) ?: continue
-      cell.alpha = 0f
-      cell
-        .animate()
-        .alpha(1f)
-        .setDuration(durationMs)
-        .start()
+    for (row in shownRows.drop(previousRowCount)) {
+      for (cell in row.cells) {
+        cell.alpha = 0f
+        cell
+          .animate()
+          .alpha(1f)
+          .setDuration(durationMs)
+          .start()
+      }
     }
   }
 
-  private var rows: List<List<TableCellData>> = emptyList()
+  private var rows: List<TableRow> = emptyList()
+  private val shownRows = ArrayList<RowViews>()
+  private var shownColumnWidths = emptyList<Float>()
   private var columnCount = 0
   private var columnWidths = emptyList<Float>()
   private var rowHeights = emptyList<Float>()
   private var totalTableWidth = 0f
   private var totalTableHeight = 0f
-  private var tableMarkdown = ""
 
   init {
     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
@@ -134,28 +128,21 @@ class TableContainerView(
   }
 
   fun applyTableNode(tableNode: MarkdownASTNode) {
+    // A table in a streaming reply comes again with every new word. Its rows are the same but the last.
+    val oldRows = rows
+    var index = 0
     rows =
       tableNode.children.flatMap { section ->
         val isSectionHead = section.type == NodeType.TableHead
         section.children.filter { it.type == NodeType.TableRow }.map { row ->
-          row.children.map { cell ->
-            val isHeader = isSectionHead || cell.type == NodeType.TableHeaderCell
-            val align = textAlignmentFromString(cell.getAttribute("align"))
-            TableCellData(
-              attributedText = renderCellNode(cell, isHeader, align),
-              plainText = extractPlainText(cell),
-              markdownText = MarkdownASTSerializer.serializeTableCell(cell),
-              isHeader = isHeader,
-              alignment = align,
-            )
-          }
+          val old = oldRows.getOrNull(index++)
+          if (old != null && old.isSectionHead == isSectionHead && old.node == row) old else createRow(row, isSectionHead)
         }
       }
 
-    columnCount = rows.maxOfOrNull { it.size } ?: 0
-    tableMarkdown = buildMarkdownFromRows()
+    columnCount = rows.maxOfOrNull { it.cells.size } ?: 0
 
-    val (widths, heights) = computeTableDimensions(rows.map { row -> row.map { it.attributedText } }, styleConfig, context)
+    val (widths, heights) = computeTableDimensions(rows.map { it.cells }, styleConfig, context)
     columnWidths = widths
     rowHeights = heights
     totalTableWidth = columnWidths.sum() + tableStyle.borderWidth
@@ -164,17 +151,36 @@ class TableContainerView(
     renderGrid()
   }
 
+  private fun createRow(
+    row: MarkdownASTNode,
+    isSectionHead: Boolean,
+  ) = TableRow(
+    row,
+    isSectionHead,
+    row.children.map { cell ->
+      val isHeader = isSectionHead || cell.type == NodeType.TableHeaderCell
+      val align = textAlignmentFromString(cell.getAttribute("align"))
+      TableCellData(
+        key = CellKey(cell, isHeader),
+        text = renderCellNode(cell, isHeader, align),
+        plainText = extractPlainText(cell),
+        markdownText = MarkdownASTSerializer.serializeTableCell(cell),
+        alignment = align,
+      )
+    },
+  )
+
   fun setIsSelectable(value: Boolean) {
     if (selectable == value) return
     selectable = value
-    cellTextViews.forEach { it.applySelectionState() }
+    shownRows.forEach { row -> row.texts.forEach { it.applySelectionState() } }
   }
 
   fun setSelectionColors(selectionColor: Int?, selectionHandleColor: Int?) {
     if (this.selectionColor == selectionColor && this.selectionHandleColor == selectionHandleColor) return
     this.selectionColor = selectionColor
     this.selectionHandleColor = selectionHandleColor
-    cellTextViews.forEach { it.applySelectionColors(selectionColor, selectionHandleColor) }
+    shownRows.forEach { row -> row.texts.forEach { it.applySelectionColors(selectionColor, selectionHandleColor) } }
   }
 
   fun setContextMenuItems(
@@ -218,26 +224,61 @@ class TableContainerView(
       else -> Layout.Alignment.ALIGN_NORMAL
     }
 
-  private fun renderGrid() {
-    gridContainer.removeAllViews()
-    cellTextViews.clear()
+  /** Keeps the views of the rows before the first one that changed, unless [keepRows] is off. */
+  private fun renderGrid(keepRows: Boolean = true) {
+    var kept = 0
+    if (keepRows && columnWidths == shownColumnWidths) {
+      while (kept < rows.size &&
+        kept < shownRows.size &&
+        shownRows[kept].row === rows[kept] &&
+        shownRows[kept].height == rowHeights[kept]
+      ) {
+        kept++
+      }
+    }
+    if (kept == 0) {
+      gridContainer.removeAllViews()
+      shownRows.clear()
+    }
+    while (shownRows.size > kept) {
+      val gone = shownRows.removeAt(shownRows.lastIndex)
+      gone.cells.forEach(gridContainer::removeView)
+      gridContainer.removeView(gone.overlay)
+    }
+    shownColumnWidths = columnWidths
     gridContainer.configure(totalTableWidth, totalTableHeight, tableStyle)
 
     var yOffset = 0f
     var bodyRowIndex = 0
 
     rows.forEachIndexed { rowIndex, row ->
-      val rowHeight = rowHeights[rowIndex]
-      val isHeaderRow = row.firstOrNull()?.isHeader == true
-      val rowBg =
-        when {
-          isHeaderRow -> tableStyle.headerBackgroundColor
-          bodyRowIndex % 2 == 0 -> tableStyle.rowEvenBackgroundColor
-          else -> tableStyle.rowOddBackgroundColor
-        }
+      val isHeaderRow = row.cells.firstOrNull()?.isHeader == true
+      if (rowIndex >= kept) shownRows.add(addRow(row, rowIndex, isHeaderRow, bodyRowIndex, yOffset))
+      if (!isHeaderRow) bodyRowIndex++
+      yOffset += rowHeights[rowIndex]
+    }
+    gridContainer.layoutParams = LayoutParams(ceil(totalTableWidth).toInt(), ceil(totalTableHeight).toInt())
+  }
 
-      var xOffset = if (isRtl) totalTableWidth - tableStyle.borderWidth else 0f
-      for (col in 0 until columnCount) {
+  private fun addRow(
+    row: TableRow,
+    rowIndex: Int,
+    isHeaderRow: Boolean,
+    bodyRowIndex: Int,
+    yOffset: Float,
+  ): RowViews {
+    val rowHeight = rowHeights[rowIndex]
+    val rowBg =
+      when {
+        isHeaderRow -> tableStyle.headerBackgroundColor
+        bodyRowIndex % 2 == 0 -> tableStyle.rowEvenBackgroundColor
+        else -> tableStyle.rowOddBackgroundColor
+      }
+    val texts = ArrayList<CellTextView>(row.cells.size)
+
+    var xOffset = if (isRtl) totalTableWidth - tableStyle.borderWidth else 0f
+    val cells =
+      (0 until columnCount).map { col ->
         val columnWidth = columnWidths[col]
 
         val cellX =
@@ -263,16 +304,13 @@ class TableContainerView(
           },
         )
 
-        if (col < row.size) addTextToCell(cellBg, row[col], columnWidth, rowHeight)
+        row.cells.getOrNull(col)?.let { texts.add(addTextToCell(cellBg, it, columnWidth, rowHeight)) }
         if (!isRtl) xOffset += columnWidth
+        cellBg
       }
 
-      addRowAccessibilityOverlay(row, rowIndex, isHeaderRow, yOffset, rowHeight)
-
-      if (!isHeaderRow) bodyRowIndex++
-      yOffset += rowHeight
-    }
-    gridContainer.layoutParams = LayoutParams(ceil(totalTableWidth).toInt(), ceil(totalTableHeight).toInt())
+    val overlay = addRowAccessibilityOverlay(row.cells, rowIndex, isHeaderRow, yOffset, rowHeight)
+    return RowViews(row, rowHeight, overlay, cells, texts)
   }
 
   private fun addRowAccessibilityOverlay(
@@ -281,7 +319,7 @@ class TableContainerView(
     isHeaderRow: Boolean,
     yOffset: Float,
     rowHeight: Float,
-  ) {
+  ): View {
     val joinedContent = row.joinToString(", ") { it.plainText }
     val description =
       accessibilityLabels.tableRow
@@ -309,6 +347,7 @@ class TableContainerView(
         topMargin = ceil(yOffset).toInt()
       },
     )
+    return overlay
   }
 
   private fun addTextToCell(
@@ -316,10 +355,10 @@ class TableContainerView(
     data: TableCellData,
     width: Float,
     height: Float,
-  ) {
+  ): CellTextView {
     val cellTextView =
       CellTextView(context).apply {
-        text = data.attributedText
+        text = data.text
         textSize = tableStyle.fontSize / resources.displayMetrics.scaledDensity
         typeface = if (data.isHeader) styleConfig.tableHeaderTypeface else styleConfig.tableTypeface
         setTextColor(if (data.isHeader) tableStyle.headerTextColor else tableStyle.color)
@@ -343,12 +382,12 @@ class TableContainerView(
         topMargin = ceil(verticalPadding).toInt()
       },
     )
-    cellTextViews.add(cellTextView)
 
-    data.attributedText
-      .getSpans(0, data.attributedText.length, ImageSpan::class.java)
+    data.text
+      .getSpans(0, data.text.length, ImageSpan::class.java)
       .forEach { span -> span.registerTextView(cellTextView) { scheduleImageRemeasure() } }
-    LinkPillSpan.registerView(data.attributedText, cellTextView) { scheduleImageRemeasure() }
+    LinkPillSpan.registerView(data.text, cellTextView) { scheduleImageRemeasure() }
+    return cellTextView
   }
 
   private var imageRemeasurePending = false
@@ -364,8 +403,7 @@ class TableContainerView(
 
   private fun remeasureForImageLoad() {
     if (rows.isEmpty()) return
-    val (widths, heights) =
-      computeTableDimensions(rows.map { row -> row.map { it.attributedText } }, styleConfig, context)
+    val (widths, heights) = computeTableDimensions(rows.map { it.cells }, styleConfig, context)
     if (widths == columnWidths && heights == rowHeights) return
 
     columnWidths = widths
@@ -437,18 +475,19 @@ class TableContainerView(
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     ContextMenuPopup.show(anchor, this) {
       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
-        val plainText = rows.joinToString("\n") { row -> row.joinToString("\t") { it.plainText } }
+        val plainText = rows.joinToString("\n") { row -> row.cells.joinToString("\t") { it.plainText } }
         if (plainText.isNotEmpty()) {
           val displayMetrics = context.resources.displayMetrics
           val tableRows =
             rows.map { row ->
-              row.map { cell -> Triple(cell.attributedText as CharSequence, cell.isHeader, cell.alignment) }
+              row.cells.map { cell -> Triple(cell.text as CharSequence, cell.isHeader, cell.alignment) }
             }
           val html = HTMLGenerator.generateTableHTML(tableRows, styleConfig, displayMetrics.scaledDensity, displayMetrics.density)
           clipboard.setPrimaryClip(ClipData.newHtmlText("Table", plainText, html))
         }
       }
       item(ContextMenuPopup.Icon.DOCUMENT, dynamicProps.copyAsMarkdownLabel) {
+        val tableMarkdown = buildMarkdownFromRows()
         if (tableMarkdown.isNotEmpty()) clipboard.setPrimaryClip(ClipData.newPlainText("Table", tableMarkdown))
       }
     }
@@ -457,9 +496,9 @@ class TableContainerView(
 
   private fun buildMarkdownFromRows(): String =
     rows.joinToString("") { row ->
-      val line = "| ${row.joinToString(" | ") { it.markdownText }} |\n"
-      if (row.firstOrNull()?.isHeader == true) {
-        val sep = "| ${row.joinToString(" | ") {
+      val line = "| ${row.cells.joinToString(" | ") { it.markdownText }} |\n"
+      if (row.cells.firstOrNull()?.isHeader == true) {
+        val sep = "| ${row.cells.joinToString(" | ") {
           when (it.alignment) {
             Layout.Alignment.ALIGN_CENTER -> ":---:"
             Layout.Alignment.ALIGN_OPPOSITE -> "---:"
@@ -490,8 +529,49 @@ class TableContainerView(
       return spanned.getSpans(0, spanned.length, ImageSpan::class.java).any { !it.isInline }
     }
 
+    // A streaming table is measured again with every new word: here first, then by its view. Only
+    // the last row is new then. A table of more cells than this is measured whole each time.
+    private const val MAX_KEPT_CELLS = 1024
+
+    private class CellSizes {
+      val widths = LruCache<CellKey, Float>(MAX_KEPT_CELLS)
+      val heights = LruCache<Pair<CellKey, Int>, Float>(MAX_KEPT_CELLS)
+    }
+
+    private val cellSizes = LruCache<List<Any>, CellSizes>(4)
+
+    private fun cellSizesOf(config: StyleConfig): CellSizes {
+      val textStyles =
+        listOf(
+          config.tableStyle,
+          config.paragraphStyle,
+          config.linkStyle,
+          config.linkVariants,
+          config.strongStyle,
+          config.emphasisStyle,
+          config.strikethroughStyle,
+          config.underlineStyle,
+          config.codeStyle,
+          config.spoilerStyle,
+          config.superscriptStyle,
+          config.subscriptStyle,
+          config.highlightStyle,
+        )
+      return cellSizes.get(textStyles) ?: CellSizes().also { cellSizes.put(textStyles, it) }
+    }
+
+    /** Pictures, pills and formulas can change size after the text is there. */
+    private fun hasFixedSize(text: CharSequence): Boolean =
+      text !is Spanned || text.getSpans(0, text.length, ReplacementSpan::class.java).isEmpty()
+
+    private inline fun <K : Any> LruCache<K, Float>.getOrMeasure(
+      key: K,
+      cell: SizedCell,
+      measure: () -> Float,
+    ): Float = get(key) ?: measure().also { if (hasFixedSize(cell.text)) put(key, it) }
+
     private fun computeTableDimensions(
-      texts: List<List<CharSequence>>,
+      rows: List<List<SizedCell>>,
       config: StyleConfig,
       context: Context,
     ): Pair<List<Float>, List<Float>> {
@@ -505,40 +585,49 @@ class TableContainerView(
           typeface = config.tableTypeface
         }
 
-      val columnWidths = FloatArray(texts.maxOfOrNull { it.size } ?: 0)
-      texts.forEach { row ->
-        row.forEachIndexed { colIndex, cellText ->
-          // Images are sized in the row pass below, once the column width is known.
-          prepareWidthAwareSpans(cellText, maxColumnWidth.toInt(), includeImages = false)
-          val layout =
-            StaticLayout.Builder
-              .obtain(cellText, 0, cellText.length, paint, maxColumnWidth.toInt())
-              .setIncludePad(false)
-              .build()
-          val textWidth: Float = (0 until layout.lineCount).maxOfOrNull { line -> layout.getLineWidth(line) } ?: 0f
-          val effectiveWidth = if (cellHasBlockImage(cellText)) maxColumnWidth else ceil(textWidth)
-          columnWidths[colIndex] =
-            max(columnWidths[colIndex], min(max(effectiveWidth + horizontalPadding, minColumnWidth), maxColumnWidth + horizontalPadding))
+      val sizes = cellSizesOf(config)
+
+      val columnWidths = FloatArray(rows.maxOfOrNull { it.size } ?: 0)
+      rows.forEach { row ->
+        row.forEachIndexed { colIndex, cell ->
+          val cellWidth =
+            sizes.widths.getOrMeasure(cell.key, cell) {
+              val cellText = cell.text
+              // Images are sized in the row pass below, once the column width is known.
+              prepareWidthAwareSpans(cellText, maxColumnWidth.toInt(), includeImages = false)
+              val layout =
+                StaticLayout.Builder
+                  .obtain(cellText, 0, cellText.length, paint, maxColumnWidth.toInt())
+                  .setIncludePad(false)
+                  .build()
+              val textWidth: Float = (0 until layout.lineCount).maxOfOrNull { line -> layout.getLineWidth(line) } ?: 0f
+              val effectiveWidth = if (cellHasBlockImage(cellText)) maxColumnWidth else ceil(textWidth)
+              min(max(effectiveWidth + horizontalPadding, minColumnWidth), maxColumnWidth + horizontalPadding)
+            }
+          columnWidths[colIndex] = max(columnWidths[colIndex], cellWidth)
         }
       }
 
       val rowHeights =
-        texts.map { row ->
+        rows.map { row ->
           row
-            .mapIndexed { colIndex, cellText ->
+            .mapIndexed { colIndex, cell ->
               val contentWidth = (columnWidths[colIndex] - horizontalPadding).toInt().coerceAtLeast(1)
-              prepareWidthAwareSpans(cellText, contentWidth)
-              val layout =
-                StaticLayout.Builder
-                  .obtain(
-                    cellText,
-                    0,
-                    cellText.length,
-                    paint,
-                    contentWidth,
-                  ).setIncludePad(false)
-                  .build()
-              ceil(layout.height.toFloat()) + verticalPadding
+              sizes.heights.getOrMeasure(Pair(cell.key, contentWidth), cell) {
+                val cellText = cell.text
+                prepareWidthAwareSpans(cellText, contentWidth)
+                val layout =
+                  StaticLayout.Builder
+                    .obtain(
+                      cellText,
+                      0,
+                      cellText.length,
+                      paint,
+                      contentWidth,
+                    ).setIncludePad(false)
+                    .build()
+                ceil(layout.height.toFloat()) + verticalPadding
+              }
             }.maxOfOrNull { it } ?: 0f
         }
       return columnWidths.toList() to rowHeights
@@ -551,29 +640,37 @@ class TableContainerView(
     ): Float {
       val tableStyle = config.tableStyle
       val headerTypeface = config.tableHeaderTypeface ?: Typeface.DEFAULT_BOLD
-      val texts =
+
+      class MeasuredCell(
+        override val key: CellKey,
+      ) : SizedCell {
+        override val text by lazy(LazyThreadSafetyMode.NONE) {
+          val paragraph = MarkdownASTNode(NodeType.Paragraph, children = key.node.children)
+          val cellParagraphStyle = config.tableCellParagraphStyle(tableStyle, key.isHeader)
+          val styledText =
+            config.withParagraphOverride(cellParagraphStyle) {
+              Renderer()
+                .apply { configure(config, context) }
+                .renderContent(listOf(paragraph), null, null)
+            }
+          styledText.replaceMathSpansWithPlaceholders(context)
+          if (key.isHeader && styledText.isNotEmpty()) {
+            styledText.setSpan(HeaderTypefaceSpan(headerTypeface), 0, styledText.length, 33)
+          }
+          styledText
+        }
+      }
+
+      val rows =
         node.children.flatMap { section ->
           section.children.filter { it.type == NodeType.TableRow }.map { row ->
             row.children.map { cell ->
-              val isHeader = section.type == NodeType.TableHead || cell.type == NodeType.TableHeaderCell
-              val paragraph = MarkdownASTNode(NodeType.Paragraph, children = cell.children)
-              val cellParagraphStyle = config.tableCellParagraphStyle(tableStyle, isHeader)
-              val styledText =
-                config.withParagraphOverride(cellParagraphStyle) {
-                  Renderer()
-                    .apply { configure(config, context) }
-                    .renderContent(listOf(paragraph), null, null)
-                }
-              styledText.replaceMathSpansWithPlaceholders(context)
-              if (isHeader && styledText.isNotEmpty()) {
-                styledText.setSpan(HeaderTypefaceSpan(headerTypeface), 0, styledText.length, 33)
-              }
-              styledText
+              MeasuredCell(CellKey(cell, section.type == NodeType.TableHead || cell.type == NodeType.TableHeaderCell))
             }
           }
         }
-      if (texts.isEmpty()) return 0f
-      val (_, heights) = computeTableDimensions(texts, config, context)
+      if (rows.isEmpty()) return 0f
+      val (_, heights) = computeTableDimensions(rows, config, context)
       return heights.sum() + tableStyle.borderWidth
     }
   }
@@ -682,11 +779,38 @@ class TableContainerView(
     }
   }
 
-  private data class TableCellData(
-    val attributedText: Spannable,
+  /** What the size of a cell depends on, beside the style and the width of its column. */
+  private data class CellKey(
+    val node: MarkdownASTNode,
+    val isHeader: Boolean,
+  )
+
+  private interface SizedCell {
+    val key: CellKey
+    val text: CharSequence
+  }
+
+  private class TableCellData(
+    override val key: CellKey,
+    override val text: Spannable,
     val plainText: String,
     val markdownText: String,
-    val isHeader: Boolean,
     val alignment: Layout.Alignment,
+  ) : SizedCell {
+    val isHeader get() = key.isHeader
+  }
+
+  private class TableRow(
+    val node: MarkdownASTNode,
+    val isSectionHead: Boolean,
+    val cells: List<TableCellData>,
+  )
+
+  private class RowViews(
+    val row: TableRow,
+    val height: Float,
+    val overlay: View,
+    val cells: List<CellBackgroundView>,
+    val texts: List<CellTextView>,
   )
 }
