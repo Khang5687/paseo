@@ -14592,3 +14592,281 @@ test("a grant for an archived workspace covers its own directory", async () => {
   expect(findByType(emitted, "checkout_status_response")?.payload.requestId).toBe("status");
   rmSync(root, { recursive: true, force: true });
 });
+
+/** Workspaces whose one agent works or waits for an answer, and a build of them that can fail. */
+function createRowNewsFixture(ids: readonly string[]) {
+  const records = ids.map((id) =>
+    createPersistedWorkspaceRecord({
+      workspaceId: id,
+      projectId: `project-${id}`,
+      cwd: path.join(tmpdir(), `paseo-row-news-${id}`),
+      kind: "local_checkout",
+      displayName: id,
+      createdAt: "2026-03-01T12:00:00.000Z",
+      updatedAt: "2026-03-01T12:00:00.000Z",
+    }),
+  );
+  const agents = new Map(
+    records.map((record) => [
+      record.workspaceId,
+      makeManagedAgent({
+        id: `agent-${record.workspaceId}`,
+        cwd: record.cwd,
+        workspaceId: record.workspaceId,
+        lifecycle: "running",
+        updatedAt: "2026-06-01T10:00:00.000Z",
+      }),
+    ]),
+  );
+  const reads: { before: (workspaceId: string) => Promise<void> | void } = { before: () => {} };
+  const setAsks = (id: string, asks: boolean) => {
+    const agent = agents.get(id)!;
+    agent.pendingPermissions = new Map(
+      asks ? [["ask", { id: "ask", provider: "codex", name: "tool", kind: "tool" }]] : [],
+    );
+    agent.updatedAt = new Date(agent.updatedAt.getTime() + 1000);
+  };
+  const options: WorkspaceSessionOptions = {
+    agentManager: asAgentManager({
+      listAgents: () => [...agents.values()],
+      getAgent: (id: string) => [...agents.values()].find((agent) => agent.id === id) ?? null,
+    }),
+    projectRegistry: {
+      initialize: async () => {},
+      list: async () => [],
+      get: async (projectId) => {
+        await reads.before(projectId.replace("project-", ""));
+        return null;
+      },
+      upsert: async () => {},
+      update: async () => null,
+      remove: async () => {},
+      archive: async () => {},
+    },
+    workspaceRegistry: {
+      initialize: async () => {},
+      hasPersistedState: async () => true,
+      ...workspaceReadsFromListAll,
+      listAll: async () => records,
+      listActive: async () => records,
+      get: async (id) => records.find((record) => record.workspaceId === id) ?? null,
+      upsert: async () => {},
+      update: async () => null,
+      remove: async () => {},
+      archive: async () => {},
+    },
+  };
+  return { records, reads, setAsks, options };
+}
+
+function sentRowStatuses(messages: readonly SessionOutboundMessage[], workspaceId: string) {
+  return filterByType([...messages], "workspace_update").flatMap(({ payload }) =>
+    payload.kind === "upsert" && payload.workspace.id === workspaceId
+      ? [payload.workspace.status]
+      : [],
+  );
+}
+
+async function openRowNewsSession(fixture: ReturnType<typeof createRowNewsFixture>) {
+  const emitted: SessionOutboundMessage[] = [];
+  const session = createSessionForWorkspaceTests({
+    ...fixture.options,
+    onMessage: (message) => emitted.push(message),
+  });
+  await session.handleMessage({
+    type: "fetch_workspaces_request",
+    requestId: "rows",
+    sync: {},
+    subscribe: { subscriptionId: "rows" },
+  });
+  emitted.length = 0;
+  return { session, emitted };
+}
+
+test("a workspace that cannot be read holds back no other update and is tried until it can", async () => {
+  const fixture = createRowNewsFixture(["ws-asks", "ws-idle", "ws-unreadable"]);
+  const { session, emitted } = await openRowNewsSession(fixture);
+  let failures = 4;
+  fixture.reads.before = (id) => {
+    if (id !== "ws-unreadable" || failures === 0) return;
+    failures -= 1;
+    throw new Error("read failed");
+  };
+  fixture.setAsks("ws-asks", true);
+  fixture.setAsks("ws-unreadable", true);
+
+  vi.useFakeTimers();
+  try {
+    await expect(
+      session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-asks", "ws-idle", "ws-unreadable"]),
+    ).rejects.toThrow("read failed");
+    expect(sentRowStatuses(emitted, "ws-asks")).toEqual(["needs_input"]);
+    expect(sentRowStatuses(emitted, "ws-unreadable")).toEqual([]);
+
+    await vi.runAllTimersAsync();
+  } finally {
+    vi.useRealTimers();
+  }
+  await vi.waitFor(() => expect(sentRowStatuses(emitted, "ws-unreadable")).toHaveLength(1));
+  expect(failures).toBe(0);
+  expect(sentRowStatuses(emitted, "ws-unreadable")).toEqual(["needs_input"]);
+  expect(sentRowStatuses(emitted, "ws-asks")).toEqual(["needs_input"]);
+  await session.cleanup();
+});
+
+test("a removal is still sent when its read failed, and so is the one beside it", async () => {
+  const fixture = createRowNewsFixture(["ws-gone", "ws-gone-too", "ws-stays"]);
+  const { session, emitted } = await openRowNewsSession(fixture);
+  const gone = fixture.records.splice(0, 2);
+  // The first read finds it archived. The second one is for the removal itself.
+  let reads = 0;
+  fixture.options.workspaceRegistry!.get = async (id) => {
+    if (id === "ws-gone-too") {
+      reads += 1;
+      if (reads === 2) throw new Error("read failed");
+    }
+    const record = gone.find((candidate) => candidate.workspaceId === id);
+    return record ? { ...record, archivedAt: "2026-06-01T11:00:00.000Z" } : null;
+  };
+
+  await session
+    .emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-gone", "ws-gone-too"])
+    .catch(() => {});
+  await vi.waitFor(() =>
+    expect(filterByType(emitted, "workspace_update").map(({ payload }) => payload)).toEqual([
+      expect.objectContaining({ kind: "remove", id: "ws-gone" }),
+      expect.objectContaining({ kind: "remove", id: "ws-gone-too" }),
+    ]),
+  );
+  await session.cleanup();
+});
+
+test("no try is left running after the client unsubscribed", async () => {
+  const fixture = createRowNewsFixture(["ws-unreadable"]);
+  const { session } = await openRowNewsSession(fixture);
+  fixture.setAsks("ws-unreadable", true);
+  fixture.reads.before = () => {
+    throw new Error("read failed");
+  };
+  vi.useFakeTimers();
+  try {
+    await expect(
+      session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-unreadable"]),
+    ).rejects.toThrow("read failed");
+    const waiting = vi.getTimerCount();
+    await session.cleanup();
+    expect(vi.getTimerCount()).toBeLessThan(waiting);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a new workspace whose chat already asks is not sent as running", async () => {
+  const fixture = createRowNewsFixture(["ws-new", "ws-slow"]);
+  const { session, emitted } = await openRowNewsSession(fixture);
+  const slowRead = deferred<void>();
+  fixture.reads.before = (id) => (id === "ws-slow" ? slowRead.promise : undefined);
+  fixture.setAsks("ws-slow", true);
+  const slow = session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-slow"]);
+
+  // Both land in the batch that waits behind the slow build.
+  const created = asSessionInternals<{
+    emitWorkspaceUpdatesForWorkspaceIds(
+      ids: string[],
+      options: { optimisticStatus: "running" },
+    ): Promise<void>;
+  }>(session).emitWorkspaceUpdatesForWorkspaceIds(["ws-new"], { optimisticStatus: "running" });
+  fixture.setAsks("ws-new", true);
+  const asked = session.emitWorkspaceUpdatesForExternalWorkspaceIds(["ws-new"]);
+  slowRead.resolve();
+  await Promise.all([slow, created, asked]);
+
+  await vi.waitFor(() => expect(sentRowStatuses(emitted, "ws-new")).toEqual(["needs_input"]));
+  await session.cleanup();
+});
+
+test("rule: a connection that drops anywhere in a burst misses no row's last status", async () => {
+  const { ChunkedTransport } = await import("@getpaseo/protocol/chunked-transport");
+  const ids = ["ws-1", "ws-2", "ws-3", "ws-4", "ws-5"];
+  let state = 20261226;
+  // Fixed seed: the same runs every time.
+  const random = (below: number) => {
+    state = (Math.imul(state, 1103515245) + 12345) & 0x7fffffff;
+    return Math.floor((state / 0x80000000) * below);
+  };
+
+  for (let run = 0; run < 25; run += 1) {
+    const fixture = createRowNewsFixture(ids);
+    const asks = new Map(ids.map((id) => [id, false]));
+    const delivered: SessionOutboundMessage[] = [];
+    const waiting: (() => void)[] = [];
+    let holding = false;
+    const transport = new ChunkedTransport({
+      frameBytes: 1024 * 1024,
+      deliver: () => {},
+      send: async (frame) => {
+        if (holding) await new Promise<void>((resolve) => waiting.push(resolve));
+        delivered.push(JSON.parse(String(frame)) as SessionOutboundMessage);
+      },
+    });
+    const socket = {};
+    const session = createSessionForWorkspaceTests({
+      ...fixture.options,
+      onMessage: () => {},
+      onMessageToSource: async (_source, message) => {
+        await transport.send(JSON.stringify(message), { waitForDrain: true });
+      },
+    });
+    session.delivery.attach(socket, true);
+    await session.handleMessage(
+      { type: "fetch_workspaces_request", requestId: "rows", sync: {}, subscribe: {} },
+      socket,
+    );
+    const start = findByType(delivered, "fetch_workspaces_response")!.payload.sync!;
+    delivered.length = 0;
+
+    holding = true;
+    for (let step = 0; step < 8; step += 1) {
+      const changed = ids.filter(() => random(3) === 0);
+      for (const id of changed) {
+        asks.set(id, !asks.get(id));
+        fixture.setAsks(id, asks.get(id)!);
+      }
+      await session.emitWorkspaceUpdatesForExternalWorkspaceIds(changed);
+      if (random(2) === 0) waiting.shift()?.();
+      await waitForImmediate();
+    }
+    holding = false;
+    while (waiting.length > 0) {
+      waiting.shift()?.();
+      await waitForImmediate();
+    }
+    await waitForImmediate();
+
+    const updates = filterByType([...delivered], "workspace_update");
+    for (let cut = 0; cut <= updates.length; cut += 1) {
+      const known = new Map(ids.map((id) => [id, "running"]));
+      let afterSeq = start.headSeq;
+      for (const { payload } of updates.slice(0, cut)) {
+        if (payload.kind !== "upsert") continue;
+        known.set(payload.workspace.id, payload.workspace.status);
+        afterSeq = Math.max(afterSeq, payload.seq ?? 0);
+      }
+      delivered.length = 0;
+      await session.handleMessage(
+        {
+          type: "fetch_workspaces_request",
+          requestId: `after-${cut}`,
+          sync: { generation: start.generation, afterSeq },
+        },
+        socket,
+      );
+      const { entries } = findByType(delivered, "fetch_workspaces_response")!.payload;
+      for (const entry of entries) known.set(entry.id, entry.status);
+      expect(Object.fromEntries(known), `run ${run}, dropped after ${cut} updates`).toEqual(
+        Object.fromEntries(ids.map((id) => [id, asks.get(id) ? "needs_input" : "running"])),
+      );
+    }
+    await session.cleanup();
+  }
+});
