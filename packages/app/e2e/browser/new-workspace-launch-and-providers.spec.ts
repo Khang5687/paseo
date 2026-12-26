@@ -785,7 +785,7 @@ test.describe("New workspace provider defaults", () => {
       await page.getByTestId("create-notice-cancel").click();
       await expect(createNotice(page, "waitsForHost")).toHaveCount(0);
       const box = page.getByRole("textbox", { name: "Message agent..." });
-      await expect(box).toHaveValue("Start when you can");
+      await expect(box).toHaveText("Start when you can");
       await expect(box).toBeEditable();
 
       host.connect();
