@@ -529,12 +529,6 @@ export const FRESHNESS_CHECK_QUIET_MS = 500;
 
 export type TimelineFreshness = "current" | "behind";
 
-/** The daemon compared chats and none of them has anything new. */
-export function saysAllCurrent(timelines: Record<string, TimelineFreshness> | undefined): boolean {
-  const answers = Object.values(timelines ?? {});
-  return answers.length > 0 && answers.every((answer) => answer === "current");
-}
-
 /** The empty after page the daemon would have returned for a cursor already at the head. */
 function buildCurrentTimelinePage(
   agentId: string,
@@ -597,6 +591,8 @@ export interface ViewedTimelineSyncPorts {
       timelines?: Record<string, TimelineFreshness>;
       agents?: Record<string, AgentSnapshotPayload>;
     } | void>;
+    /** Stores the rows of the chats the answer calls current. */
+    keepAgents?(agents: Record<string, AgentSnapshotPayload>): void;
     release(): Promise<void>;
   };
   /** The daemon confirmed the cached timeline is at its head, as a zero-row after page would. */
@@ -684,6 +680,11 @@ export interface ViewedTimelineMembership extends ViewedTimelineSync {
   shownAgentIds(): string[];
   /** Re-reads `isArchived` for the opened chats, after the active list changed. */
   archiveChanged(): void;
+  /**
+   * Call before a row or page of the chat is applied. An answer that waits for the chat to be on
+   * screen speaks for the cursor the chat has now, so it is taken in first.
+   */
+  takeHeldAnswer(agentId: string): void;
 }
 
 export type ViewedTimelineOwnerPorts = Omit<
@@ -877,6 +878,7 @@ export function createViewedTimelineOwner(input: {
     applyTimelineResponse(receivedPayload, options) {
       // A read that answers after its chat was released must not bring it back.
       if (!sync.isResident(receivedPayload.agentId)) return "discarded";
+      sync.takeHeldAnswer(receivedPayload.agentId);
       if (retirements.servedBefore(receivedPayload)) return "stale";
       retirements.notePage(receivedPayload);
       // An overflowing resume after-page is immediately superseded by fetchLatestTail.
@@ -902,6 +904,7 @@ export function createViewedTimelineOwner(input: {
     },
     applyStreamEvent(agentId, event) {
       if (!sync.isResident(agentId)) return;
+      sync.takeHeldAnswer(agentId);
       if (event.event.type === "rewind" && event.epoch !== undefined && event.seq !== undefined) {
         retirements.note(agentId, { epoch: event.epoch, seq: event.seq });
       }
@@ -1042,6 +1045,9 @@ function sameAgentIds(left: string[], right: string[]): boolean {
 
 export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): ViewedTimelineMembership {
   const whenRevealed = ports.whenRevealed ?? runNow;
+  /** Answers with nothing new, waiting for the chat being opened to be on screen. */
+  const heldAnswers: { checked: string[]; take(): void }[] = [];
+  let stopWaitingForReveal = () => {};
   const sources = new Map<string, string[]>();
   const catchUps = new Map<string, CatchUpState>();
   const catchUpGenerations = new Map<string, number>();
@@ -1549,6 +1555,30 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     }
   };
 
+  // It changes nothing he sees, and taking it in would hold up the chat being opened.
+  const saysNothingNew = (
+    requested: string[],
+    timelines: Record<string, TimelineFreshness> | undefined,
+  ) =>
+    timelines !== undefined &&
+    requested.every(
+      (agentId) =>
+        !pendingCatchUps.has(agentId) &&
+        (timelines[agentId] === "current" || catchUps.get(agentId)?.status === "complete"),
+    );
+
+  const takeHeldAnswers = () => {
+    stopWaitingForReveal();
+    stopWaitingForReveal = () => {};
+    for (const answer of heldAnswers.splice(0)) answer.take();
+  };
+
+  const dropHeldAnswers = () => {
+    stopWaitingForReveal();
+    stopWaitingForReveal = () => {};
+    heldAnswers.length = 0;
+  };
+
   const reconcileMembership = async (): Promise<void> => {
     if (disposed || !connected) return;
     const generation = membershipGeneration;
@@ -1570,7 +1600,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     askDaemonAboutFreshness(checked);
     const asked = new Map(checked.map((agentId) => [agentId, freshnessChecks.get(agentId)]));
     notifyListeners();
-    let timelines: Record<string, TimelineFreshness> | undefined;
+    let take: () => void;
+    let waits: boolean;
     try {
       const previous = observation;
       const handle = ports.observe(requested, cursors);
@@ -1584,7 +1615,18 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       const answer = await handle.ready.finally(() => {
         void previous?.handle.release().catch(ports.reportError);
       });
-      timelines = answer ? answer.timelines : undefined;
+      const timelines = answer ? answer.timelines : undefined;
+      waits = saysNothingNew(requested, timelines);
+      take = () => {
+        if (answer?.agents) handle.keepAgents?.(answer.agents);
+        if (isReconcileSuperseded(generation)) {
+          if (!disposed && connected) applySupersededAnswer(asked, timelines);
+          return;
+        }
+        acknowledged = requested;
+        applyFreshnessAnswer(checked, timelines);
+        startAcknowledgedCatchUps();
+      };
     } catch (error) {
       if (isReconcileSuperseded(generation)) return;
       membershipNeedsRetry = true;
@@ -1595,13 +1637,10 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       ports.reportError(error);
       return;
     }
-    if (isReconcileSuperseded(generation)) {
-      if (!disposed && connected) applySupersededAnswer(asked, timelines);
-      return;
-    }
-    acknowledged = requested;
-    applyFreshnessAnswer(checked, timelines);
-    startAcknowledgedCatchUps();
+    if (disposed || !connected) return;
+    heldAnswers.push({ checked, take });
+    if (!waits) takeHeldAnswers();
+    else if (heldAnswers.length === 1) stopWaitingForReveal = whenRevealed(takeHeldAnswers);
   };
 
   const retryVisibleAgentTimeline = (agentId: string) => {
@@ -1697,6 +1736,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     isVisible,
     isResident,
     shownAgentIds: () => [...shownOrder],
+    takeHeldAnswer(agentId) {
+      if (heldAnswers.some((answer) => answer.checked.includes(agentId))) takeHeldAnswers();
+    },
     archiveChanged() {
       publishVisibleMembership();
     },
@@ -1788,6 +1830,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         commitDesiredMembership(desired, { resetCatchUpStatus: true });
         void observation?.handle.release().catch(ports.reportError);
         observation = null;
+        dropHeldAnswers();
         acknowledged = [];
         membershipGeneration += 1;
         freshnessCheckOwed = false;
@@ -1819,6 +1862,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       disposed = true;
       void observation?.handle.release().catch(ports.reportError);
       observation = null;
+      dropHeldAnswers();
       membershipNeedsRetry = false;
       sources.clear();
       membershipGeneration += 1;

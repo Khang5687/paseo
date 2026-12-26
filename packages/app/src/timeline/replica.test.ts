@@ -129,6 +129,7 @@ function createOwner(
   }),
   checksFreshness = false,
   afterPaint: AfterPaintScheduler = afterPaintScheduler,
+  whenRevealed?: ViewedTimelineOwnerPorts["whenRevealed"],
 ): ViewedTimelineOwner {
   const replica = createTimelineReplica({
     serverId: SERVER_ID,
@@ -142,6 +143,7 @@ function createOwner(
     applyTurnLiveness,
     ports: {
       afterPaint,
+      whenRevealed,
       canCheckFreshness: () => checksFreshness,
       observe,
       readCursor: () => {
@@ -1749,7 +1751,7 @@ describe("the turn footer changes together with its messages", () => {
   type Answer = "current" | "behind";
 
   // A chat whose subscribes wait for the test to answer them, and whose fetches are recorded.
-  function createCheckedChat(cachedReply: string | null) {
+  function createCheckedChat(cachedReply: string | null, options = { waitsForScreen: false }) {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     useSessionStore.getState().applyAgentTimelineResponseState(SERVER_ID, AGENT_ID, {
       items: cachedReply ? [item("reply-1", cachedReply, 4)] : [],
@@ -1763,6 +1765,13 @@ describe("the turn footer changes together with its messages", () => {
     const unanswered: ((answer: Answer, beforeAnswer?: () => void) => void)[] = [];
     let fetches = 0;
     let finishFetch = () => {};
+    let showScreen = () => {};
+    const whenRevealed = (work: () => void) => {
+      showScreen = work;
+      return () => {
+        showScreen = () => {};
+      };
+    };
     const owner = createOwner(
       { readTimeline: async () => undefined, commitTimeline: () => undefined },
       undefined,
@@ -1783,6 +1792,8 @@ describe("the turn footer changes together with its messages", () => {
         release: async () => undefined,
       }),
       true,
+      undefined,
+      options.waitsForScreen ? whenRevealed : undefined,
     );
     const answer = async (value: Answer, beforeAnswer?: () => void) => {
       await expect.poll(() => unanswered.length).toBeGreaterThan(0);
@@ -1794,7 +1805,14 @@ describe("the turn footer changes together with its messages", () => {
       await answer("current");
       await expect.poll(() => owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
     };
-    return { owner, answer, open, fetchCount: () => fetches, finishFetch: () => finishFetch() };
+    return {
+      owner,
+      answer,
+      open,
+      showScreen: () => showScreen(),
+      fetchCount: () => fetches,
+      finishFetch: () => finishFetch(),
+    };
   }
 
   function leaveAndReturn(owner: ViewedTimelineOwner, way: "reconnect" | "foreground"): void {
@@ -1839,6 +1857,43 @@ describe("the turn footer changes together with its messages", () => {
   );
 
   // The last message held here is from 10:00:00.
+  it("a row that comes while the answer waits for the chat to be on screen is drawn after it", async () => {
+    const chat = createCheckedChat("Half", { waitsForScreen: true });
+    agentIsRunning();
+    chat.owner.setConnected(true);
+    chat.owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await chat.answer("current");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("checking");
+
+    const reply = (text: string, seq: number) => {
+      chat.owner.applyStreamEvent(AGENT_ID, {
+        event: {
+          type: "timeline",
+          provider: "claude",
+          turnId: OPEN_TURN.turnId,
+          item: { type: "assistant_message", text, messageId: "reply-1" },
+        },
+        seq,
+        epoch: "epoch-1",
+        timestamp: new Date("2026-08-26T10:00:01.000Z"),
+      });
+      chat.owner.flushStreamAgent(AGENT_ID);
+    };
+    reply(" five", 5);
+    // A chat in two subscriptions gets a row twice.
+    reply(" six", 6);
+    reply(" six", 6);
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
+    expect(replies().join("")).toBe("Half five six");
+
+    chat.showScreen();
+    reply(" seven", 7);
+    expect(replies().join("")).toBe("Half five six seven");
+    expect(chat.fetchCount()).toBe(0);
+    chat.owner.dispose();
+  });
+
   it("a notification's chat asks for its news at once, and only that one time", async () => {
     const chat = createCheckedChat("Done.");
     idleSnapshotArrives();

@@ -205,6 +205,8 @@ class TimelineWorld {
   readonly forcedTimelineTailReplacements = new Set<string>();
   readonly reportedCurrent: TimelineCurrentReport[] = [];
   cacheGate: Deferred<void> | null = null;
+  /** While a chat is being opened: what waits for it to be on screen. */
+  opening: Set<() => void> | null = null;
   readonly paint = createManualAfterPaintScheduler();
   /** Chats whose own row says the daemon has rows after the cursor held here. */
   readonly withNews = new Set<string>();
@@ -212,6 +214,11 @@ class TimelineWorld {
   readonly withoutHistory = new Set<string>();
   readonly sync = createViewedTimelineSync({
     afterPaint: this.paint,
+    whenRevealed: (work) => {
+      if (!this.opening) work();
+      else this.opening.add(work);
+      return () => void this.opening?.delete(work);
+    },
     replaceDemandedAgentIds: () => undefined,
     onCatchUpEnded: (agentId) => {
       this.reportedCurrent.push({
@@ -293,6 +300,13 @@ class TimelineWorld {
       if (waiter) waiter(this.errors.at(-1) ?? "");
     },
   });
+
+  /** The chat being opened is on screen now. */
+  revealed(): void {
+    const waiting = this.opening ?? [];
+    this.opening = null;
+    for (const work of waiting) work();
+  }
 
   show(sourceId: string, agentIds: string[]): void {
     this.sync.replaceVisibleAgentIds(sourceId, agentIds);
@@ -1825,6 +1839,64 @@ test("the old subscription keeps delivering until the daemon accepts its replace
 
   check.succeed({ "agent-a": "current" });
   await vi.waitFor(() => expect(world.releasedMemberships).toEqual([["agent-a", "agent-b"]]));
+  world.sync.dispose();
+});
+
+test("an answer that waits for the opened chat still ends the subscription it replaced", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("a", { epoch: "epoch", endSeq: 1 });
+  world.cursors.set("b", { epoch: "epoch", endSeq: 1 });
+  world.show("a", ["a"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ a: "current" });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a")).toBe("ready"));
+
+  world.opening = new Set();
+  world.show("b", ["b"]);
+  (await world.nextMembership()).succeed({ b: "current" });
+  await vi.waitFor(() => expect(world.releasedMemberships).toEqual([["a"]]));
+  // The chat he came from leaves, so the daemon is asked again and this answer waits as well.
+  world.show("a", []);
+  world.show("b", ["b", "c"]);
+  world.show("b", ["b"]);
+  expect(world.sync.getAgentTimelineStatus("b")).toBe("checking");
+
+  world.revealed();
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("b")).toBe("ready"));
+  expect(world.appliedCurrent).toEqual(["a", "b"]);
+  world.expectNoPendingFetch();
+  world.sync.dispose();
+});
+
+test("an answer does not wait when another chat of the request still needs its page", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("saved", { epoch: "epoch", endSeq: 1 });
+  world.opening = new Set();
+  world.show("pane", ["saved", "never-saved"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ saved: "current" });
+
+  (await world.nextFetch("never-saved")).respond({ hasNewer: false });
+  expect(world.sync.getAgentTimelineStatus("saved")).toBe("ready");
+  world.sync.dispose();
+});
+
+test("an answer that waits is dropped with the connection it came on", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("a", { epoch: "epoch", endSeq: 1 });
+  world.opening = new Set();
+  world.show("pane", ["a"]);
+  world.sync.setConnected(true);
+  (await world.nextMembership()).succeed({ a: "current" });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  world.sync.setConnected(false);
+  world.sync.setConnected(true);
+  const again = await world.nextMembership();
+
+  world.revealed();
+  expect(world.appliedCurrent).toEqual([]);
+  again.succeed({ a: "current" });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("a")).toBe("ready"));
   world.sync.dispose();
 });
 

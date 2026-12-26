@@ -166,7 +166,9 @@ head; it completes catch-up with no fetch. The response carries the agent row fo
 chat, because the timeline fetch is also what refreshes that row and the replica cache stores only
 part of it. An answer of only `current` waits until a phone's switch to the chat has ended
 (`whenRevealed`): storing it draws nothing new and would hold the JS thread before the chat is on
-screen. `behind`, or no entry, runs the bounded catch-up at once. The subscribe handler never loads
+screen. Only its use waits: the subscription it replaced ends at once, or two would deliver each row
+twice. A row or page of a chat takes the waiting answer in first, so the row extends a cursor that is
+already current. `behind`, or no entry, runs the bounded catch-up at once. The subscribe handler never loads
 an agent, so an agent the daemon has not loaded answers `behind` and resumes in that fetch. Hosts
 without `features.timelineFreshnessCheck` get no cursors and always fetch.
 
