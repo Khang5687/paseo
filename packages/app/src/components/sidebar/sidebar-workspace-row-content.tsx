@@ -22,7 +22,8 @@ import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { OpenRowAnchor } from "@/components/sidebar/open-row-anchor";
 import { ProjectStatusIndicator } from "@/components/sidebar/project-leading-visual";
 
-import type { SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
+import { type SidebarSurface, useSidebarSurface } from "@/components/sidebar/sidebar-row-backdrop";
+import { knockoutRing, type SidebarSurfaceBackdrop } from "@/styles/surface-backdrop";
 import {
   WorkspaceMetaRow,
   type WorkspaceServiceSummary,
@@ -671,7 +672,8 @@ function WorkspaceStatusIndicator({
 }
 
 function StatusDotOverlay({ dotColorStyle }: { dotColorStyle: ViewStyle }) {
-  return <View style={[styles.statusDotOverlay, dotColorStyle]} />;
+  const sidebarSurface = useSidebarSurface();
+  return <View style={[styles.statusDotOverlay(sidebarSurface), dotColorStyle]} />;
 }
 
 // A new main agent nobody has opened yet. Always visible (no hover), so phones see it too;
@@ -813,6 +815,7 @@ export function resolveTrailingActionVisibility({
   showShortcut,
   isSelectionMode = false,
   showArchiveIndicator = false,
+  isSeeThrough = false,
 }: {
   workspace: SidebarWorkspaceEntry;
   trailing: SidebarWorkspaceTrailing;
@@ -822,6 +825,8 @@ export function resolveTrailingActionVisibility({
   showShortcut: boolean;
   isSelectionMode?: boolean;
   showArchiveIndicator?: boolean;
+  /** Background art shows through the row, so a scrim would draw nothing over the title. */
+  isSeeThrough?: boolean;
 }): {
   trailingPresentation: SidebarWorkspaceTrailingPresentation;
   showKebab: boolean;
@@ -846,16 +851,18 @@ export function resolveTrailingActionVisibility({
   if (allowRowActions && isTouchPlatform) reserveSlotWidth = "actions";
 
   if (showArchiveIndicator) {
+    const needsScrim = !hasContent && !isTouchPlatform;
     return {
       trailingPresentation: hasContent ? "hidden" : "absent",
       showKebab: false,
       showArchiveButton: false,
       showArchivingSpinner: true,
       // On a pointer row without trailing content, scrim the title tail behind the spinner
-      // using the row's current backdrop so the title never reflows.
-      showScrim: !hasContent && !isTouchPlatform,
+      // using the row's current backdrop so the title never reflows. With art showing through the
+      // row there is nothing to scrim with, and the title ends before the spinner.
+      showScrim: needsScrim && !isSeeThrough,
       renderSlot: true,
-      reserveSlotWidth,
+      reserveSlotWidth: needsScrim && isSeeThrough ? "actions" : reserveSlotWidth,
     };
   }
 
@@ -1112,15 +1119,13 @@ const styles = StyleSheet.create((theme) => {
       alignItems: "center",
       justifyContent: "center",
     },
-    statusDotOverlay: {
+    statusDotOverlay: (sidebar: SidebarSurface) => ({
       position: "absolute",
       right: 0,
       bottom: 0,
-      width: STATUS_INDICATOR_DOT_SIZE,
-      height: STATUS_INDICATOR_DOT_SIZE,
       borderRadius: theme.borderRadius.full,
-      borderWidth: 1,
-    },
+      ...knockoutRing(theme.colors[sidebar], { size: STATUS_INDICATOR_DOT_SIZE, width: 1 }),
+    }),
     standaloneStatusDot: {
       width: STATUS_INDICATOR_FILLED_DOT_SIZE,
       height: STATUS_INDICATOR_FILLED_DOT_SIZE,
@@ -1172,27 +1177,21 @@ const styles = StyleSheet.create((theme) => {
     },
     statusDotNeedsInput: {
       backgroundColor: getStatusDotColor({ theme, bucket: "needs_input" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotNeedsCommand: {
       backgroundColor: getStatusDotColor({ theme, bucket: "needs_command" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotFailed: {
       backgroundColor: getStatusDotColor({ theme, bucket: "failed" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotRunning: {
       backgroundColor: getStatusDotColor({ theme, bucket: "running" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotWaiting: {
       backgroundColor: getStatusDotColor({ theme, bucket: "waiting" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
     statusDotAttention: {
       backgroundColor: getStatusDotColor({ theme, bucket: "attention" }) ?? undefined,
-      borderColor: theme.colors.surface0,
     },
   };
 });

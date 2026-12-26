@@ -1,13 +1,17 @@
 import React, { act, type ReactNode } from "react";
+import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { View } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
+import { SidebarBadge } from "@/components/sidebar/sidebar-badge";
+import { StatusIcon } from "@/components/status-icon";
 import { ComposerTrackBar } from "@/composer/tracks";
 import { CoreActionsProvider } from "@/core-actions";
 import { i18n } from "@/i18n/i18next";
+import { FloatingHeaderLayout } from "@/components/floating-header";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
 import { TabStrip } from "@/screens/workspace/tabs/tab-strip";
 import {
@@ -55,7 +59,9 @@ function show(node: ReactNode) {
       <I18nextProvider i18n={i18n}>
         <QueryClientProvider client={queryClient}>
           <CoreActionsProvider>
-            <MobilePanelsProvider>{node}</MobilePanelsProvider>
+            <MobilePanelsProvider>
+              <PortalProvider>{node}</PortalProvider>
+            </MobilePanelsProvider>
           </CoreActionsProvider>
         </QueryClientProvider>
       </I18nextProvider>,
@@ -151,3 +157,90 @@ it.each(["surface", "sidebar"] as const)(
     });
   },
 );
+
+const HEADER_HEIGHT = 60;
+const PHONE = { width: 300, height: 400 };
+const LONG_CHAT = { flex: 1, backgroundColor: "#ffffff" };
+const HEADER_ROOM = { height: HEADER_HEIGHT };
+const EMPTY_HEADER = <View style={HEADER_ROOM} />;
+
+it("cuts the chat off under a phone's header without touching the picture", async () => {
+  const insets: number[] = [];
+  show(
+    <View style={PHONE}>
+      <FloatingHeaderLayout floating header={EMPTY_HEADER} headerHeight={HEADER_HEIGHT}>
+        {(inset) => {
+          insets.push(inset);
+          return <View testID="chat" style={LONG_CHAT} />;
+        }}
+      </FloatingHeaderLayout>
+    </View>,
+  );
+  // The list behind the header keeps its place, so art that loads late moves no message.
+  expect(new Set(insets)).toEqual(new Set([HEADER_HEIGHT]));
+  expect(box("chat").toJSON()).toMatchObject({ top: 0, height: PHONE.height });
+  const pixelAt = await drawnPixels();
+  const column = Array.from({ length: PHONE.height - 1 }, (_, y) => pixelAt(100, y));
+  const under = column.slice(HEADER_HEIGHT + 2);
+  expect(Math.max(...column.slice(0, HEADER_HEIGHT - 2).map(distance))).toBeLessThan(3);
+  expect(under.every((pixel) => (seen(pixel) ?? 0) > 0.98)).toBe(true);
+});
+
+const MARK_ROOM = { width: 60, height: 60, padding: 20 };
+const MARK_OWNER = { width: 16, height: 16 };
+const DOT_BADGE = { tone: "attention" } as const;
+/** `middle`: where the mark's centre is. `size`: how wide its fill was drawn before there was a picture. */
+const MARKS = [
+  {
+    name: "a failed chat's dot on a tab",
+    middle: [34, 34],
+    size: 6,
+    mark: (
+      <StatusIcon statusBucket="failed" backdrop="canvas">
+        {null}
+      </StatusIcon>
+    ),
+  },
+  {
+    name: "a working chat's ring in the sidebar",
+    middle: [34, 34],
+    size: null,
+    mark: (
+      <StatusIcon statusBucket="running" backdrop="canvasSidebar">
+        {null}
+      </StatusIcon>
+    ),
+  },
+  {
+    name: "a dot on a sidebar button",
+    middle: [35, 19],
+    size: 8,
+    mark: <SidebarBadge badge={DOT_BADGE} placement="corner" />,
+  },
+];
+
+/** How far a pixel is from every mix of the picture and one colour, in its worst channel. */
+function offTheMix(pixel: Pixel, color: Pixel): number {
+  const line = color.map((value, i) => value - PICTURE[i]);
+  const along = pixel.reduce((sum, value, i) => sum + (value - PICTURE[i]) * line[i], 0);
+  const share = along / line.reduce((sum, value) => sum + value * value, 0);
+  return Math.max(...pixel.map((value, i) => Math.abs(value - PICTURE[i] - share * line[i])));
+}
+
+it.each(MARKS)("draws $name with no patch around it", async ({ middle: [x, y], size, mark }) => {
+  show(
+    <View style={MARK_ROOM}>
+      <View style={MARK_OWNER}>{mark}</View>
+    </View>,
+  );
+  const pixelAt = await drawnPixels();
+  const color = pixelAt(x, y);
+  expect(distance(color)).toBeGreaterThan(40);
+  const around = Array.from({ length: 24 * 24 }, (_, i) =>
+    pixelAt(x - 12 + (i % 24), y - 12 + Math.floor(i / 24)),
+  );
+  expect(Math.max(...around.map((pixel) => offTheMix(pixel, color)))).toBeLessThan(8);
+  if (size === null) return;
+  const across = Array.from({ length: 24 }, (_, i) => distance(pixelAt(x - 12 + i, y)));
+  expect(across.filter((far) => far > 40).length).toBeLessThanOrEqual(size);
+});
