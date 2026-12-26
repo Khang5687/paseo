@@ -163,6 +163,40 @@ test.describe("phone width", () => {
   });
 });
 
+for (const { width, height } of [
+  { width: 390, height: 844 },
+  { width: 1180, height: 820 },
+]) {
+  test(`All picks fills in one chat's cards and sends nothing at ${width}x${height}`, async ({
+    page,
+  }) => {
+    const { alpha, beta } = await seedTwoWaitingChats("needs-you-all-picks-");
+    try {
+      await page.setViewportSize({ width, height });
+      await openAgentRoute(page, alpha);
+      await page.goto("/needs-you");
+      const alphaSection = page.getByTestId(`needs-you-chat-${alpha.workspaceId}`);
+      const betaSection = page.getByTestId(`needs-you-chat-${beta.workspaceId}`);
+      const allPicks = page.getByTestId(`needs-you-all-picks-${alpha.workspaceId}`);
+      await expect(allPicks).toBeVisible({ timeout: 30_000 });
+      // One question needs no second way to take its pick.
+      await expect(betaSection.getByTestId("open-question-Q300")).toBeVisible();
+      await expect(page.getByTestId(`needs-you-all-picks-${beta.workspaceId}`)).toHaveCount(0);
+      await page.screenshot({ path: test.info().outputPath("needs-you-all-picks-before.png") });
+
+      await allPicks.click();
+      await expect(alphaSection.getByTestId("open-question-Q200-answered")).toBeVisible();
+      await expect(alphaSection.getByTestId("open-question-Q201-answered")).toBeVisible();
+      await expect(allPicks).toBeDisabled();
+      await expect(page.getByTestId("needs-you-send")).toContainText("Send 2 answers");
+      await page.screenshot({ path: test.info().outputPath("needs-you-all-picks-after.png") });
+    } finally {
+      await alpha.cleanup();
+      await beta.cleanup();
+    }
+  });
+}
+
 async function expectAtEndWithQuestion(page: Page) {
   await expect(page.getByText("Harbor colors").filter({ visible: true }).last()).toBeInViewport({
     timeout: 60_000,

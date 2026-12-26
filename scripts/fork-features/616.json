@@ -1,0 +1,8 @@
+{
+  "pr": 616,
+  "title": "feat(plugin): count a Needs you item on every host",
+  "tests": [
+    "packages/app/src/plugins/evaluate.test.ts",
+    "packages/app/src/plugins/needs-you-items/index.browser.test.tsx"
+  ]
+}

@@ -41,6 +41,7 @@ export function useHeaderMenuActions({
       onCopyWorkspacePath: commands.copy.workspacePath,
       onCopyBranchName: commands.copy.branchName,
       onOpenSetupTab,
+      onRenameTab: dialogs.openRenameTab,
     }),
     [
       currentBranchName,

@@ -130,6 +130,7 @@ import {
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
+import { PluginComposerCards } from "@/plugins";
 import { AgentStatusLine } from "@/composer/last-seen/agent-status-line";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
@@ -154,7 +155,7 @@ import { useActionHandler } from "@/actions";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import type { Theme } from "@/styles/theme";
 import type { PendingPermission } from "@/types/shared";
-import type { StreamItem } from "@/types/stream";
+import { holdsOnlyUnsentRows, type StreamItem } from "@/types/stream";
 import type { ViewedTimelineStatus, ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
@@ -975,24 +976,32 @@ function ChatAgentContent({
   const historySyncGeneration = useSessionStore(
     (state) => state.sessions[serverId]?.historySyncGeneration ?? 0,
   );
-  const { replicaTimelineStatus, hasImmediatelyRevealableHistory } = useSessionStore(
-    useShallow((state) => {
-      if (!agentId) {
+  const { replicaTimelineStatus, hasOnlyUnsentRows, hasImmediatelyRevealableHistory } =
+    useSessionStore(
+      useShallow((state) => {
+        if (!agentId) {
+          return {
+            replicaTimelineStatus: "cold" as const,
+            hasOnlyUnsentRows: false,
+            hasImmediatelyRevealableHistory: false,
+          };
+        }
+        const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
         return {
-          replicaTimelineStatus: "cold" as const,
-          hasImmediatelyRevealableHistory: false,
+          replicaTimelineStatus: timeline.status,
+          hasOnlyUnsentRows:
+            timeline.status === "painted" &&
+            holdsOnlyUnsentRows(
+              timeline.items,
+              state.sessions[serverId]?.agentStreamHead.get(agentId) ?? EMPTY_STREAM_ITEMS,
+            ),
+          hasImmediatelyRevealableHistory:
+            timeline.status === "painted" ||
+            (timeline.status === "synced" &&
+              (timeline.older === "none" || (isNative && timeline.items.length > 0))),
         };
-      }
-      const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
-      return {
-        replicaTimelineStatus: timeline.status,
-        hasImmediatelyRevealableHistory:
-          timeline.status === "painted" ||
-          (timeline.status === "synced" &&
-            (timeline.older === "none" || (isNative && timeline.items.length > 0))),
-      };
-    }),
-  );
+      }),
+    );
   const hasAppliedAuthoritativeHistory = replicaTimelineStatus === "synced";
   const agentHistorySyncGeneration = useSessionStore((state) =>
     agentId ? (state.sessions[serverId]?.agentHistorySyncGeneration?.get(agentId) ?? -1) : -1,
@@ -1108,6 +1117,7 @@ function ChatAgentContent({
       visibilityCatchUpError,
       continuity,
       hasHydratedHistoryBefore,
+      hasOnlyUnsentRows,
     },
   });
 
@@ -2344,6 +2354,7 @@ interface AgentComposerSurfaceProps {
   placeholder?: string;
   /** Sits on the composer's top edge: the phone's composer status line. */
   topAccessory?: ReactNode;
+  pinnedCards?: ReactNode;
 }
 
 function AgentComposer({
@@ -2366,6 +2377,7 @@ function AgentComposer({
   inputMode,
   placeholder,
   topAccessory,
+  pinnedCards,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
   const isRewinding = useIsRewinding(serverId, agentId);
   const isCompactFormFactor = useIsCompactFormFactor();
@@ -2408,6 +2420,7 @@ function AgentComposer({
         placeholder={placeholder}
         isCompactLayout={isCompactComposerLayout}
         topAccessory={topAccessory}
+        pinnedCards={pinnedCards}
       />
     </View>
   );
@@ -2503,6 +2516,17 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
     ],
   );
 
+  const pinnedCards = useMemo(
+    () => (
+      <PluginComposerCards
+        serverId={serverId}
+        workspaceId={workspace.workspaceId}
+        agentId={agentId}
+      />
+    ),
+    [agentId, serverId, workspace.workspaceId],
+  );
+
   return (
     <AgentComposer
       {...props}
@@ -2511,6 +2535,7 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
       attachmentScopeKeys={attachmentScopeKeys}
       onOpenWorkspaceAttachment={handleOpenWorkspaceAttachment}
       autoFocus
+      pinnedCards={pinnedCards}
     />
   );
 }

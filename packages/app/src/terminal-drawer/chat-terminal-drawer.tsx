@@ -14,6 +14,7 @@ import { clampDesktopDrawerHeight, resolveDrawerToggle } from "./model";
 import { PhoneTerminalDrawer } from "./phone-drawer";
 import { useTerminalDrawerStore } from "./store";
 import { useChatTerminalDrawer, type ChatTerminalDrawer } from "./use-chat-terminal-drawer";
+import { useKeyboardOpen } from "./use-keyboard-open";
 
 /**
  * Wraps a chat with its terminal drawer: docked under the chat on desktop, a bottom sheet on a
@@ -144,7 +145,10 @@ function DesktopTerminalDrawer({
   const setDesktopHeight = useTerminalDrawerStore((state) => state.setDesktopHeight);
   const [containerHeight, setContainerHeight] = useState(0);
   const [previewHeight, setPreviewHeight] = useState<number | null>(null);
-  const maximized = drawer.view.maximized;
+  // The soft keyboard leaves no room for the chat and the terminal both, so the terminal he types
+  // in takes it all. The split comes back when the keyboard goes; see `resolveShownPhoneDrawerSnap`.
+  const keyboardOpen = useKeyboardOpen();
+  const fillsPane = drawer.view.maximized || (keyboardOpen && focused);
   const handleLayout = useCallback((event: LayoutChangeEvent) => {
     setContainerHeight(event.nativeEvent.layout.height);
   }, []);
@@ -178,7 +182,7 @@ function DesktopTerminalDrawer({
       <View style={styles.chat} onTouchStart={onFocusOut}>
         {children}
       </View>
-      {open && !maximized ? (
+      {open && !fillsPane ? (
         <SplitResizeHandle
           direction="vertical"
           groupId="terminal-drawer"
@@ -192,7 +196,8 @@ function DesktopTerminalDrawer({
       ) : null}
       {open ? (
         <View
-          style={maximized ? styles.desktopDrawerMaximized : [styles.desktopDrawer, { height }]}
+          style={fillsPane ? styles.desktopDrawerMaximized : [styles.desktopDrawer, { height }]}
+          onTouchStart={onFocusIn}
           onFocus={onFocusIn}
           onBlur={onFocusOut}
           testID="terminal-drawer"

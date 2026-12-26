@@ -6,7 +6,7 @@ import type { ApkDownloadStatus } from "../../modules/paseo-apk-download";
 // which fork build is newest; this decides what the card and Settings › About show and what the
 // phone does next. See docs/fork-updates.md.
 
-export type ForkUpdatePlatform = "android" | "mac";
+export type ForkUpdatePlatform = "android" | "ios" | "mac";
 
 /** The sidebar card's id; the phone sidebar shows only this card. */
 export const FORK_UPDATE_CALLOUT_ID = "fork-update";
@@ -20,11 +20,14 @@ export interface ForkBuildIdentity {
 
 /**
  * What one feed said: the first host that has a feed, or, on a Mac that reaches none, the GitHub
- * feed the desktop app reads (`serverId` null). A GitHub-mode Restart stops the agents.
+ * feed the desktop app reads (`serverId` null). A GitHub-mode Restart stops the agents. An iPhone
+ * or iPad always reads GitHub (`describeIosUpdate`).
  */
 export interface ForkUpdateSource {
   serverId: string | null;
   status: ForkUpdatesStatus;
+  /** `status.changes` may miss some, so nothing says how many there are. */
+  partialChanges?: boolean;
 }
 
 /**
@@ -352,10 +355,13 @@ export type ForkUpdateCardAction =
   | "downloadNow"
   | "cancel"
   | "restart"
-  | "retry";
+  | "retry"
+  | "openBariStore";
 
 export type ForkUpdateCard =
   | { kind: "phoneReady"; actions: ForkUpdateCardAction[] }
+  // BariStore downloads and installs it.
+  | { kind: "iosAvailable"; actions: ForkUpdateCardAction[] }
   | { kind: "waitingWifi"; actions: ForkUpdateCardAction[] }
   | { kind: "waitingTap"; actions: ForkUpdateCardAction[] }
   // The bar and "X of Y MB" read the store, so the card stays the same object as it counts up.
@@ -395,6 +401,9 @@ export function describeForkUpdateCard(input: {
   prefetch: ForkUpdatePrefetch;
 }): ForkUpdateCard | null {
   if (!input.updateAvailable) return null;
+  if (input.platform === "ios") {
+    return { kind: "iosAvailable", actions: ["whatsNew", "openBariStore"] };
+  }
   if (input.platform === "mac") {
     if (input.install.kind === "running") return { kind: "installing", actions: [] };
     if (input.install.kind === "rolledBack") return { kind: "rolledBack", actions: ["whatsNew"] };

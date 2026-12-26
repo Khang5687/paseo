@@ -24,8 +24,8 @@ export function getNeedsYouScroll(): number {
 }
 
 /**
- * The chat the page opened last: that chat offers the way back. Cleared when the page shows, so
- * the chat under it does not send Android's Back here again, and he can leave the app.
+ * The chat the page opened last: its header offers the way back. Cleared when the page shows, so
+ * the same chat picked in the list later gets no key.
  */
 export const useNeedsYouLeftFor = create<{ leftFor: string | null }>(() => ({ leftFor: null }));
 

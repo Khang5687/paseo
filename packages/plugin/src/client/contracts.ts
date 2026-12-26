@@ -270,18 +270,26 @@ export interface PluginWorkspaceRowBadgeItemContribution<Text extends PluginText
 export interface PluginNeedsYouItemProps extends PluginHostProps {
   /** What `useCount` last returned; always above 0 while the row shows. */
   count: number;
+  /** Opens a chat or workspace, on this copy's host unless told otherwise. Undefined on older apps. */
+  navigation?: PluginHostNavigationActions;
   openScreen(input: PluginOpenScreenInput): void;
 }
 
 /**
  * Things that wait on the owner, counted into Needs you: the rail's Needs you number and a row on
- * its page. The app calls `useCount` as a React hook for as long as it runs, on one host's copy of
- * the plugin; keep it cheap. The page draws `Component` only while the count is above 0.
+ * its page. The app calls `useCount` as a React hook for as long as it runs; keep it cheap. The page
+ * draws `Component` only while the count is above 0. Both run on one host's copy of the plugin,
+ * or on every host's with `everyHost`.
  */
 export interface PluginNeedsYouItemContribution<Text extends PluginText = string> {
   id: string;
   title: Text;
   icon: PluginIcon;
+  /**
+   * Counts and draws the item once per host that has the plugin. Set it when each host's copy holds
+   * things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
   useCount: (props: PluginHostProps) => number;
   Component: ComponentType<PluginNeedsYouItemProps>;
 }
@@ -510,6 +518,11 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
    */
   applySkin(id: string): Promise<void>;
   addChatFooterItem(contribution: PluginChatFooterItemContribution): PluginCleanup;
+  /**
+   * Pins a card above the message box of every agent tab on the plugin's host. It stays in view
+   * while the chat scrolls. Feature-detect with `client.addComposerCard?.(…)` on older apps.
+   */
+  addComposerCard(contribution: PluginComposerCardContribution): PluginCleanup;
   addTimelineTransformer<ItemType extends AgentTimelineItem["type"]>(
     contribution: PluginTimelineTransformerContribution<ItemType>,
   ): PluginCleanup;
@@ -656,6 +669,18 @@ export interface PluginChatFooterItemProps extends PluginHostProps {
 export interface PluginChatFooterItemContribution {
   id: string;
   Component: ComponentType<PluginChatFooterItemProps>;
+}
+
+/** A card pinned above the message box of an agent's tab. */
+export interface PluginComposerCardProps extends PluginHostProps {
+  workspaceId: string;
+  agentId: string;
+  openScreen(input: PluginOpenScreenInput): void;
+}
+
+export interface PluginComposerCardContribution {
+  id: string;
+  Component: ComponentType<PluginComposerCardProps>;
 }
 
 export type PluginTimelineTransformerContribution<

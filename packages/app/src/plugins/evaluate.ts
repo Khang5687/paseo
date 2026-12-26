@@ -24,6 +24,7 @@ import {
   type PluginScreenTitle,
   type PluginText,
   type PluginSurfaceProps,
+  type PluginComposerCardContribution,
   type PluginTimelineRendererContribution,
   type PluginTimelineTransformerContribution,
   type PluginNotificationOpenHandler,
@@ -235,6 +236,8 @@ export function runPluginClientBundle(
   const workspaceRowItemIds = new Set<string>();
   const needsYouItems: PluginNeedsYouItemContribution[] = [];
   const needsYouItemIds = new Set<string>();
+  const composerCards: PluginComposerCardContribution[] = [];
+  const composerCardIds = new Set<string>();
   const filePanelIds = new Set<string>();
   const composerItemIds = new Set<string>();
   const projectRailItemIds = new Set<string>();
@@ -574,6 +577,7 @@ export function runPluginClientBundle(
           id: itemId,
           title,
           icon,
+          everyHost: contribution.everyHost === true,
           useCount: contribution.useCount,
           Component: contribution.Component,
         },
@@ -983,6 +987,17 @@ export function runPluginClientBundle(
         () => chatFooterItemIds.delete(normalizedId),
       );
     },
+    addComposerCard(contribution) {
+      const normalizedId = requireId(contribution.id, "composer card id");
+      if (composerCardIds.has(normalizedId))
+        throw new Error(`Duplicate composer card: ${normalizedId}`);
+      if (!isComponentType(contribution.Component))
+        throw new Error(`Composer card ${normalizedId} is not a component`);
+      composerCardIds.add(normalizedId);
+      return register(composerCards, { id: normalizedId, Component: contribution.Component }, () =>
+        composerCardIds.delete(normalizedId),
+      );
+    },
     addTimelineTransformer(contribution: PluginTimelineTransformerContribution) {
       const normalizedId = requireId(contribution.id, "timeline transformer id");
       if (timelineTransformerIds.has(normalizedId)) {
@@ -1127,6 +1142,7 @@ export function runPluginClientBundle(
     legacySidebarItems: collector.legacySidebarItems,
     workspaceRowBadgeItems: collector.workspaceRowBadgeItems,
     needsYouItems,
+    composerCards,
     projectRailItems: collector.projectRailItems,
     filePanels: collector.filePanels,
     composerItems: collector.composerItems,

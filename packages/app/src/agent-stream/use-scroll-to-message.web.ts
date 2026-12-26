@@ -14,6 +14,8 @@ interface UseScrollToMessageInput {
   cancelPendingStickToBottom: () => void;
   setFollowOutput: (value: boolean) => boolean;
   onNearBottomChange: (value: boolean) => void;
+  /** The chat is where a jump put it. Null for a found word, which has a place of its own. */
+  onLanded: (messageId: string | null) => void;
 }
 
 const SCROLL_AFFECTING_KEYS = new Set([
@@ -34,6 +36,7 @@ export function useScrollToMessage({
   cancelPendingStickToBottom,
   setFollowOutput,
   onNearBottomChange,
+  onLanded,
 }: UseScrollToMessageInput) {
   const occurrenceRef = useRef<ScrollToMessageOccurrence | undefined>(undefined);
   const removeAbortListener = useRef<(() => void) | null>(null);
@@ -86,8 +89,9 @@ export function useScrollToMessage({
         },
         requestFrame: (callback) => window.requestAnimationFrame(callback),
         cancelFrame: (frameId) => window.cancelAnimationFrame(frameId),
+        onSettled: (messageId) => onLanded(occurrenceRef.current ? null : messageId),
       }),
-    [scrollContainerRef],
+    [onLanded, scrollContainerRef],
   );
 
   useEffect(

@@ -25,6 +25,7 @@ Local plugins are directory sources installed into one Paseo daemon. A plugin ca
 - schema-validated RPC handlers and event streams running beside the daemon;
 - [hooks](#hooks) that change or observe workspace, worktree, and agent operations;
 - [agent providers](/docs/plugins/providers), [usage sources](#usage-sources), and [worktree managers](#worktree-managers);
+- [cards](#composer-cards) pinned above the message box of an agent's tab;
 - normal Paseo operations through the TypeScript SDK.
 
 Plugin code is trusted and unsandboxed. Client surfaces run in the Paseo app. Backend contributions run in a subprocess with access to the daemon machine, including its files, processes, credentials, and network.
@@ -2778,11 +2779,14 @@ on that button counts the waiting chats plus every item's count.
 
 `useCount` is a React hook. The app calls it with `PluginHostProps` (`theme`, `host`, `layout`) for
 as long as it runs, so keep it to one shared query. Return how many things wait right now; `0` hides
-the item. A plugin installed on several hosts counts once, on the first host's copy.
+the item. A plugin installed on several hosts counts once, on the first host's copy. Set
+`everyHost: true` when each host's copy holds things of its own, such as approvals that wait on that
+machine: the item then counts and draws once per host. Apps older than the option ignore it.
 
 `Component` draws the item's row on the Needs you page while the count is above `0`. It receives
-`PluginNeedsYouItemProps`: the host props, `count`, and `openScreen` to open one of the plugin's
-screens.
+`PluginNeedsYouItemProps`: the host props, `count`, `openScreen` to open one of the plugin's
+screens, and `navigation` to open a chat with `navigation?.openAgent({ agentId })`. `navigation` is
+undefined on older apps.
 
 ```tsx
 import type { PluginNeedsYouItemProps } from "@getpaseo/plugin/client";
@@ -3313,6 +3317,50 @@ export default function contribute(client: PluginClientContext) {
   };
 }
 ```
+
+## Composer cards {#composer-cards}
+
+`client.addComposerCard({ id, Component })` pins a card above the message box of every agent tab on the plugin's host and returns a cleanup function. It stays in view while the chat scrolls. Use it for something that waits on the user in that chat; use a [chat footer item](#chat-footer-items) for a card that may scroll away.
+
+`Component` receives `PluginComposerCardProps`:
+
+| Field                     | Meaning                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| `theme`, `host`, `layout` | As in `PluginScreenProps`.                                                      |
+| `workspaceId`, `agentId`  | The tab's workspace and agent IDs.                                              |
+| `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown IDs throw. |
+
+All pinned cards together get at most 60% of the space between the header and the bottom edge, or the keyboard while it is open. Taller content is cut off, so give the root `flexShrink: 1, minHeight: 0`, put long content in a `ScrollView` with `style={{ flexGrow: 0, flexShrink: 1 }}`, and keep buttons outside it. The host adds no spacing: supply a bottom margin, and return `null` when there is nothing to show. Cards are hidden while the composer is full screen, and in `<AgentChat />` embeds, drafts, and archived chats.
+
+```tsx
+import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
+
+function ReviewCard({ agentId, theme, openScreen }: PluginComposerCardProps) {
+  const text = { color: theme.colors.foreground };
+  return (
+    <View style={{ flexShrink: 1, minHeight: 0, marginBottom: 12, gap: 8 }}>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+        <Text style={text}>A long plan that waits for a yes.</Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => openScreen({ screenId: "plan", params: { agentId } })}
+      >
+        <Text style={text}>Open the plan</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  if (!client.addComposerCard) return () => {};
+  return client.addComposerCard({ id: "review", Component: ReviewCard });
+}
+```
+
+Apps older than this API have no `addComposerCard`; check for it before calling.
 
 ## Timeline items
 

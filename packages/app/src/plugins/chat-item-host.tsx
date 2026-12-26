@@ -1,0 +1,63 @@
+import type { PluginTheme } from "@getpaseo/plugin";
+import type { PluginHostProps, PluginOpenScreenInput } from "@getpaseo/plugin/client";
+import { useCallback, type ComponentType, type ReactElement } from "react";
+import { withUnistyles } from "react-native-unistyles";
+import { pluginThemeMapping, usePluginItemHost } from "./item-host";
+import { usePluginOpenScreen } from "./navigation";
+import { PluginEnvironmentProvider } from "./popover";
+import { SurfaceErrorBoundary } from "./surface-error-boundary";
+import type { InstalledPlugin } from "./types";
+
+interface ChatItemProps {
+  agentId: string;
+  workspaceId?: string;
+}
+
+type ChatItemHostProps = PluginHostProps & { openScreen(input: PluginOpenScreenInput): void };
+
+interface PluginChatItemHostProps<Target extends ChatItemProps> {
+  plugin: InstalledPlugin;
+  /** The chat the item belongs to, handed to the component as props. Keep the object stable. */
+  target: Target;
+  Component: ComponentType<ChatItemHostProps & Target>;
+}
+
+/** Draws one plugin component for one chat, behind its own error boundary and environment. */
+export function PluginChatItemHost<Target extends ChatItemProps>({
+  plugin,
+  target,
+  Component,
+}: PluginChatItemHostProps<Target>) {
+  // `withUnistyles` drops type parameters, so Target stays on this side of it.
+  const renderItem = useCallback(
+    (hostProps: ChatItemHostProps) => (
+      <SurfaceErrorBoundary installation={plugin} resetKey={target.agentId} Surface={Component}>
+        <Component {...hostProps} {...target} />
+      </SurfaceErrorBoundary>
+    ),
+    [Component, plugin, target],
+  );
+  return (
+    <ThemedChatItemHost plugin={plugin} renderItem={renderItem} uniProps={pluginThemeMapping} />
+  );
+}
+
+function ChatItemHost({
+  plugin,
+  renderItem,
+  theme,
+}: {
+  plugin: InstalledPlugin;
+  renderItem: (props: ChatItemHostProps) => ReactElement;
+  theme: PluginTheme;
+}) {
+  const { environment, props } = usePluginItemHost(plugin, theme);
+  const openScreen = usePluginOpenScreen(plugin);
+  return (
+    <PluginEnvironmentProvider environment={environment}>
+      {renderItem({ ...props, openScreen })}
+    </PluginEnvironmentProvider>
+  );
+}
+
+const ThemedChatItemHost = withUnistyles(ChatItemHost);

@@ -11,9 +11,11 @@ import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import { recordTap } from "@/usage-store/taps";
 import { buildAnswerMessage, isQuestionAnswered, openQuestionsPillText } from "./answer-message";
+import { AllPicksButton } from "./all-picks-button";
 import { AnswersFooter } from "./answers-footer";
 import { QuestionCard, useOpenQuestionAnswers } from "./question-card";
 import { sendQuestionAnswers } from "./send-answers";
+import { listAgentPicks } from "./take-picks";
 
 /** The newest hold's reason: what the held questions wait on now. */
 function latestHoldReason(held: readonly AgentOpenQuestion[]): string {
@@ -135,6 +137,11 @@ function OpenQuestionsPanel({
     isQuestionAnswered(answers.get(question.id)),
   ).length;
 
+  const picks = useMemo(
+    () => listAgentPicks({ serverId, agentId }, questions, (question) => answers.get(question.id)),
+    [agentId, answers, questions, serverId],
+  );
+
   const handleSend = useCallback(() => {
     recordTap("questions_send");
     setSending(true);
@@ -183,7 +190,9 @@ function OpenQuestionsPanel({
         onSend={handleSend}
         style={styles.footer}
         ids="open-questions"
-      />
+      >
+        <AllPicksButton questions={questions} picks={picks} testID="open-questions-all-picks" />
+      </AnswersFooter>
     </>
   );
 }
