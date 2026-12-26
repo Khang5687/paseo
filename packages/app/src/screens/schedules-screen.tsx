@@ -281,7 +281,7 @@ function SchedulesScreenBody({
     schedulesContent = (
       <>
         <View style={isCompact ? styles.horizontalGutterCompact : styles.horizontalGutterWide}>
-          <SchedulesAwayLine hosts={awayHosts} />
+          <SchedulesAwayLine hosts={awayHosts} aboveList />
         </View>
         <SchedulesTable rows={rows} onEditSchedule={onEdit} />
       </>
@@ -349,12 +349,18 @@ function SchedulesScreenBody({
   );
 }
 
-function SchedulesAwayLine({ hosts }: { hosts: readonly string[] }): ReactElement {
+function SchedulesAwayLine({
+  hosts,
+  aboveList = false,
+}: {
+  hosts: readonly string[];
+  aboveList?: boolean;
+}): ReactElement {
   return (
     <HostsAwayLine
       hosts={hosts}
       missing="schedules"
-      style={styles.awayLine}
+      style={aboveList ? undefined : styles.awayLine}
       testID="schedules-away"
     />
   );
