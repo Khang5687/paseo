@@ -149,6 +149,8 @@ export interface PluginScopedSessionIdentity {
   permissionCeiling?: readonly DaemonPermission[];
   scope?: import("@getpaseo/protocol/session-scope").SessionScope;
   parentSessionId?: string;
+  /** The session of the link the caller came over, which can end while the plugin still works. */
+  viaSessionId?: string | null;
   transport?: AccessTransport;
   /** The connected host the caller came through, kept for what the plugin does in its name. */
   via?: PluginCallOrigin["via"];

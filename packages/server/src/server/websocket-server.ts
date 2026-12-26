@@ -831,6 +831,7 @@ type PluginSocketRegistration =
       kind: "caller";
       pluginId: string;
       parentSessionId?: string;
+      viaSessionId?: string | null;
       transport?: AccessTransport;
       permissionCeiling?: readonly DaemonPermission[];
       scope?: SessionScope;
@@ -2047,6 +2048,7 @@ export class VoiceAssistantWebSocketServer {
         kind: "caller",
         pluginId,
         parentSessionId: caller.parentSessionId,
+        viaSessionId: caller.viaSessionId,
         transport: caller.transport,
         permissionCeiling: caller.permissionCeiling,
         scope: liveScope,
@@ -2782,6 +2784,7 @@ export class VoiceAssistantWebSocketServer {
             ...(lifecycle.parentSessionId !== undefined
               ? { parentSessionId: lifecycle.parentSessionId }
               : {}),
+            ...(lifecycle.viaSessionId ? { viaSessionId: lifecycle.viaSessionId } : {}),
             ...(lifecycle.transportOverride !== undefined
               ? { transportOverride: lifecycle.transportOverride }
               : {}),
@@ -4793,6 +4796,7 @@ export class VoiceAssistantWebSocketServer {
         permissionCeiling: connection.permissionCeiling,
         scope: connection.session.getScope(),
         parentSessionId: connection.session.getSessionId(),
+        viaSessionId: connection.viaSessionId,
         transport: this.accessTransportOf(connection),
         via: connection.via,
       },
@@ -4987,17 +4991,22 @@ export class VoiceAssistantWebSocketServer {
     const normalized =
       toWireSessionScope(intersectSessionScopes(requested ?? undefined, target?.link?.scope)) ??
       null;
+    const changes: Promise<unknown>[] = matched.map((connection) =>
+      connection.session.applyScope(normalized),
+    );
     if (target) {
       target.pluginSessionScope = requested ?? undefined;
       this.closeHostLinks(target);
-      await this.evictConnections(this.sessionsOverLinksOf([target]), {
-        closeReason: "Session scope changed",
-        logReason: "Session ended after its link's scope changed",
-        auditReason: "evicted",
-        broadcastServerInfo: false,
-      });
+      changes.push(
+        this.evictConnections(this.sessionsOverLinksOf([target]), {
+          closeReason: "Session scope changed",
+          logReason: "Session ended after its link's scope changed",
+          auditReason: "evicted",
+          broadcastServerInfo: false,
+        }),
+      );
     }
-    await Promise.all(matched.map((connection) => connection.session.applyScope(normalized)));
+    await Promise.all(changes);
     return { sessionId, updated: matched.length > 0, scope: normalized };
   }
 
@@ -5074,26 +5083,17 @@ export class VoiceAssistantWebSocketServer {
   }
 
   /**
-   * The sessions that came over the links of these ones, and the plugin calls that still run in
-   * them. A closed channel keeps its session for a while, so closing it does not end them.
+   * The sessions that came over the links of these ones, and the plugin calls made in them. Such a
+   * call can outlive its channel, so it is found by the link and not by the channel.
    */
   private sessionsOverLinksOf(links: readonly SessionConnection[]): SessionConnection[] {
-    const known = new Set(links);
-    const idsOf = (connections: readonly SessionConnection[]) =>
-      new Set(connections.map((connection) => connection.session.getSessionId()));
-    const linkIds = idsOf(links);
-    const others = this.snapshotSessionConnections().filter((connection) => !known.has(connection));
-    const channels = others.filter(
-      ({ viaSessionId }) => viaSessionId !== null && linkIds.has(viaSessionId),
-    );
-    const channelIds = idsOf(channels);
-    const calls = others.filter(
+    const linkIds = new Set(links.map((connection) => connection.session.getSessionId()));
+    return this.snapshotSessionConnections().filter(
       (connection) =>
-        isScopedPluginConnection(connection) &&
-        connection.parentSessionId !== undefined &&
-        channelIds.has(connection.parentSessionId),
+        connection.viaSessionId !== null &&
+        linkIds.has(connection.viaSessionId) &&
+        !links.includes(connection),
     );
-    return [...channels, ...calls];
   }
 
   /** Ends every channel on the session's links. Their hosts reconnect under its new authority. */
@@ -6694,6 +6694,7 @@ type HelloConnectionLifecycle =
       pluginId: string;
       pluginScope: "service" | "caller";
       parentSessionId?: string;
+      viaSessionId?: string | null;
       transportOverride?: AccessTransport;
     };
 
@@ -6717,6 +6718,7 @@ function resolveHelloLifecycle(
     ...(registration.parentSessionId !== undefined
       ? { parentSessionId: registration.parentSessionId }
       : {}),
+    ...(registration.viaSessionId ? { viaSessionId: registration.viaSessionId } : {}),
     ...(registration.transport !== undefined ? { transportOverride: registration.transport } : {}),
   };
 }
