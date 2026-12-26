@@ -36,6 +36,7 @@ import {
   toDaemonServerInfo,
   useSessionStore,
 } from "@/stores/session-store";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { afterPaintScheduler } from "@/utils/after-paint-scheduler";
 import { sendOsNotification } from "@/utils/os-notifications";
 import { getIsAppVisible } from "@/utils/app-visibility";
@@ -307,6 +308,7 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
     const sync = getHostRuntimeStore().createViewedTimelineOwner(serverId, {
       afterPaint: afterPaintScheduler,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () =>
         client.getLastServerInfoMessage()?.features?.timelineFreshnessCheck === true,
       observe: (agentIds, cursors) => {

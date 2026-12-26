@@ -3,6 +3,7 @@ import {
   createWorkspaceSwitchCommand,
   type SwitchPresentation,
 } from "./workspace-switch";
+import { publishSwitchActivity, runAfterActiveSwitch } from "./switch-activity";
 import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { describe, expect, it } from "vitest";
 import type { MobilePanelView } from "@/stores/panel-store";
@@ -1262,6 +1263,24 @@ function activityScenario() {
     },
   };
 }
+
+it("holds work until the opened chat is on screen, and runs it at once outside a switch", () => {
+  const { controller, afterPaint, begin, reveal } = activityScenario();
+  const withdraw = publishSwitchActivity(controller);
+  const done: string[] = [];
+
+  runAfterActiveSwitch(() => done.push("outside"));
+  expect(done).toEqual(["outside"]);
+
+  begin("ws-a");
+  runAfterActiveSwitch(() => done.push("held"));
+  runAfterActiveSwitch(() => done.push("dropped"))();
+  reveal("ws-a");
+  expect(done).toEqual(["outside"]);
+  afterPaint.run();
+  expect(done).toEqual(["outside", "held"]);
+  withdraw();
+});
 
 it("notifies activity subscribers without flickering when replacing an active switch", () => {
   const { controller, activity, begin, failPrepare } = activityScenario();

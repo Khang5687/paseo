@@ -29,6 +29,7 @@ import {
 import { defaultHostAppearance } from "@/hosts/appearance";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
+import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { PENDING_VIEWED_TIMELINE } from "@/test/viewed-timeline";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { queryClient } from "@/data/query-client";
@@ -4436,6 +4437,82 @@ describe("HostRuntimeStore", () => {
     expect(store.getConnectionStatusSince(host.serverId)).toBe(reconnectStartedAt);
 
     store.syncHosts([]);
+  });
+
+  it.each([
+    ["nothing new waits until the chat is on screen", "current", ["checking", "ready"]],
+    ["news is taken in at once", "behind", ["ready", "ready"]],
+  ] as const)("an answer with %s", async (_what, freshness, statuses) => {
+    const host = makeHost({
+      connections: [{ id: "direct:lan:6767", type: "directTcp", endpoint: "lan:6767" }],
+    });
+    const { serverId } = host;
+    const fakeClient = new FakeDaemonClient();
+    fakeClient.setConnectionState({ status: "connected" });
+    const client = fakeClient as unknown as DaemonClient;
+    const store = new HostRuntimeStore({
+      deps: {
+        createClient: () => client,
+        connectToDaemon: async () => ({ client, serverId, hostname: null }),
+        getClientId: async () => "cid_test_runtime",
+      },
+    });
+    const { agent } = makeFetchAgentsEntry({
+      id: "chat",
+      cwd: "/workspace",
+      updatedAt: "2026-12-26T10:00:00.000Z",
+    });
+    const sessions = useSessionStore.getState();
+    sessions.initializeSession(serverId, client, 1);
+    store.syncHosts([host]);
+    await waitForHostOnline(store, serverId);
+    sessions.setAgents(serverId, new Map([[agent.id, replicaAgent(agent, serverId)]]));
+    const waiting: (() => void)[] = [];
+    const isRowTaken = () => {
+      const session = useSessionStore.getState().sessions[serverId];
+      const row = session?.agents.get(agent.id) ?? session?.agentDetails.get(agent.id);
+      return row?.title === "Renamed";
+    };
+    const owner = store.createViewedTimelineOwner(serverId, {
+      afterPaint: createManualAfterPaintScheduler(),
+      whenRevealed: (work) => {
+        waiting.push(work);
+        return () => {};
+      },
+      canCheckFreshness: () => true,
+      observe: () => ({
+        ready: Promise.resolve({
+          timelines: { [agent.id]: freshness },
+          ...(freshness === "current" && {
+            agents: {
+              [agent.id]: { ...agent, title: "Renamed", updatedAt: "2026-12-26T10:01:00.000Z" },
+            },
+          }),
+        }),
+        release: async () => undefined,
+      }),
+      readCursor: () => ({ epoch: "epoch-1", endSeq: 4 }),
+      fetchPage: async () => ({ hasNewer: false, endCursor: null, outcome: "applied" }),
+      fetchLatestTail: async () => undefined,
+      reportError: () => undefined,
+    });
+    try {
+      owner.setConnected(true);
+      owner.replaceVisibleAgentIds("pane", [agent.id]);
+      await vi.waitFor(() => expect(owner.getAgentTimelineStatus(agent.id)).toBe(statuses[0]));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(owner.getAgentTimelineStatus(agent.id)).toBe(statuses[0]);
+      expect(isRowTaken()).toBe(false);
+
+      for (const work of waiting) work();
+      await vi.waitFor(() => expect(owner.getAgentTimelineStatus(agent.id)).toBe(statuses[1]));
+      // Only a chat with nothing new brings its row; the page brings it for the others.
+      expect(isRowTaken()).toBe(freshness === "current");
+    } finally {
+      owner.dispose();
+      store.syncHosts([]);
+      useSessionStore.getState().clearSession(serverId);
+    }
   });
 
   it("a tap asks for its chat while the same chat is read ahead", async () => {

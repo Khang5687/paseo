@@ -139,6 +139,7 @@ import type { ReplicaRowStore } from "@/runtime/replica-cache/row-store";
 import { createReplicaRowStore } from "@/runtime/replica-cache/row-store-factory";
 import {
   createTimelineReplica,
+  saysAllCurrent,
   createViewedTimelineOwner,
   type TimelineReplica,
   type TimelineResponseApplyOptions,
@@ -3955,7 +3956,12 @@ export class HostRuntimeStore {
           const keepAgents = directory.captureSubscribedAgents(agentIds);
           const observation = ports.observe(agentIds, cursors);
           return {
-            ready: observation.ready.then((answer) => {
+            ready: observation.ready.then(async (answer) => {
+              // It changes nothing he sees, and taking it in would hold up the chat being opened.
+              const { whenRevealed } = ports;
+              if (answer && whenRevealed && saysAllCurrent(answer.timelines)) {
+                await new Promise<void>((resolve) => void whenRevealed(resolve));
+              }
               if (answer?.agents) keepAgents(answer.agents);
               return answer;
             }),

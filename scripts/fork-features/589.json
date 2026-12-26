@@ -2,6 +2,7 @@
   "pr": 589,
   "title": "feat(app): messages and news are on the device before the tap",
   "tests": [
+    "packages/app/src/mobile-panels/model.test.ts",
     "packages/app/src/runtime/host-runtime.test.ts",
     "packages/app/src/runtime/replica-cache/index.sqlite.test.ts",
     "packages/app/src/timeline/read-ahead.test.ts",
