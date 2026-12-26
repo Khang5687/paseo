@@ -123,6 +123,8 @@ export interface KeybindingRegistry {
   getDisplayKeys(actionId: string, platform: DisplayPlatform): ShortcutKey[][] | null;
   getChordState(): RegistryChordState;
   resetChord(): void;
+  /** A new press: what was held before it no longer counts. */
+  forgetHeldKey(): void;
   /** `context` is the live focus and platform state the key event came from. */
   dispatchKeyDown(
     event: KeyboardShortcutInput,
@@ -690,6 +692,10 @@ export function createKeybindingRegistry(options: KeybindingRegistryOptions): Ke
 
     resetChord() {
       if (clearChord()) notify();
+    },
+
+    forgetHeldKey() {
+      onceKey = null;
     },
 
     dispatchKeyDown(event, context) {

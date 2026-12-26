@@ -7,6 +7,9 @@ import {
   type ShortcutOverrides,
 } from "@/keyboard/shortcut-override-store";
 import { createKeybindingRegistry, DuplicateKeybindingError } from "./keybinding-registry";
+import { createOverlayRegistry } from "./overlays";
+import { createKeyboardPipeline } from "./pipeline";
+import { nativeKeyboardInput } from "./sources/contract";
 
 function keyEvent(overrides: Partial<KeyboardShortcutInput>): KeyboardShortcutInput {
   return {
@@ -773,6 +776,58 @@ describe("KeybindingRegistry capture feedback", () => {
       "paseo/workspace.next",
       "paseo/workspace.next",
     ]);
+    registry.dispose();
+  });
+
+  it("gives a held Tab to a dialog that took its first press to wrap around", () => {
+    const { registry, runnable } = createHarness();
+    runnable("paseo/message-input.mode-cycle");
+    registry.registerBinding({
+      id: "mode",
+      actionId: "paseo/message-input.mode-cycle",
+      combo: "Shift+Tab",
+      repeat: false,
+      when: { focusScope: "message-input" },
+    });
+    const overlays = createOverlayRegistry();
+    const pipeline = createKeyboardPipeline({
+      getContext: () => ({ isMac: true, usesDesktopBindings: true, commandCenterOpen: false }),
+      keybindings: registry,
+      isCapturing: () => false,
+      overlays,
+    });
+    function isSwallowed(
+      event: Partial<KeyboardShortcutInput>,
+      focusScope: KeyboardShortcutContext["focusScope"],
+    ): boolean {
+      let prevented = false;
+      const input = keyEvent({ key: "Tab", code: "Tab", ...event });
+      pipeline.keyDown(
+        nativeKeyboardInput(
+          {
+            ...input,
+            preventDefault: () => {
+              prevented = true;
+            },
+            stopPropagation: () => {},
+          },
+          focusScope,
+        ),
+      );
+      return prevented;
+    }
+
+    expect(isSwallowed({ shiftKey: true }, "message-input")).toBe(true);
+    expect(isSwallowed({ shiftKey: true, repeat: true }, "message-input")).toBe(true);
+
+    overlays.register({
+      manageFocus: true,
+      getLayer: () => 20,
+      getKeys: () => [],
+      onKeyDown: (event) => event.key === "Tab" && !event.repeat,
+    });
+    isSwallowed({}, "editable");
+    expect(isSwallowed({ repeat: true }, "editable")).toBe(false);
     registry.dispose();
   });
 
