@@ -99,7 +99,10 @@ function useAnswer(card: SendCard, now: number, onSent: () => void) {
   const decide = useRpc(decideCard);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
-  const [confirm, setConfirm] = useState<DecideInput["confirm"] | null>(null);
+  // His second yes is for what the card said when it asked, so the question goes when the card changes, also when
+  // another device changed it.
+  const [question, setQuestion] = useState<{ confirm: DecideInput["confirm"]; digest: string } | null>(null);
+  const setConfirm = (confirm: DecideInput["confirm"]) => setQuestion({ confirm, digest: card.digest });
 
   const answer = async (action: Action, extra: Pick<DecideInput, "text" | "confirm"> = {}) => {
     if (action === "send" && !extra.confirm) {
@@ -112,7 +115,7 @@ function useAnswer(card: SendCard, now: number, onSent: () => void) {
       if (reason === "confirm-old") setConfirm("old");
       else if (reason === "confirm-again") setConfirm("again");
       else {
-        setConfirm(null);
+        setQuestion(null);
         if (reason) toast.show(REFUSALS[reason], { variant: "warning" });
         else if (action === "send") onSent();
       }
@@ -126,9 +129,8 @@ function useAnswer(card: SendCard, now: number, onSent: () => void) {
   return {
     answer: (action: Action, extra?: Pick<DecideInput, "text" | "confirm">) => void answer(action, extra),
     busy,
-    // The question belongs to the state it was asked in.
-    confirm: card.state === "sending" ? null : confirm,
-    dropConfirm: () => setConfirm(null),
+    confirm: question?.digest === card.digest && card.state !== "sending" ? question.confirm : undefined,
+    dropConfirm: () => setQuestion(null),
   };
 }
 
@@ -162,7 +164,7 @@ function Head({
       <AppIcon card={card} size={32} styles={styles} />
       <View style={styles.headText}>
         <Text numberOfLines={1} style={styles.name}>
-          {card.chatName ?? "Unknown chat"}
+          {chatName(card)}
         </Text>
         <Text numberOfLines={1} style={styles.small}>
           {`${appName(card)}${files} · ${when}`}

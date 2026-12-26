@@ -223,6 +223,7 @@ test("pictures: plain, long, files, pictures", async ({ page }) => {
     };
     const pdf = path.join(files, "price-list-december.pdf");
     await again("plain", {});
+    await again("no-name", { chat_name: null });
     await again("long", { text: LONG });
     await again("one-file", { platform: "zalo", chat_id: "g7712345678", ref: "g7712345678", chat_name: "Nhóm giao hàng Sài Gòn", text: "Chào cả nhà, bảng giá tháng 12 đây ạ.", files: [pdf] });
     await again("one-picture", { images: [await picture(page, "dock.png", 200)] });
