@@ -90,10 +90,9 @@ function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmis
 }
 
 export function createMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
-  const supportsTrackedMessageSubmissions =
-    useSessionStore.getState().sessions[serverId]?.serverInfo?.features
-      ?.canonicalSubmittedPrompts === true;
-  if (!supportsTrackedMessageSubmissions) {
+  // Null until the host answers for the first time: he may send with the host away.
+  const serverInfo = useSessionStore.getState().sessions[serverId]?.serverInfo;
+  if (serverInfo && serverInfo.features?.canonicalSubmittedPrompts !== true) {
     // COMPAT(canonicalSubmittedPrompts): added in v0.2.6; remove the gate after 2027-01-31 once daemon floor >= v0.2.6.
     return createUntrackedMessageSubmissionWriter(serverId);
   }

@@ -90,11 +90,18 @@ test("a message left waiting goes out after the app was closed", async ({ page }
     await submitMessage(page, "still here");
     await expect(row(page, "still here").getByTestId("message-wait")).toBeVisible();
 
+    // The app starts again with the host still away.
     await page.reload();
+    await expect(row(page, "still here").getByTestId("message-wait")).toBeVisible({
+      timeout: 60_000,
+    });
+    await submitMessage(page, "and this");
+    await expect(row(page, "and this").getByTestId("message-wait")).toBeVisible();
+
     gate.restore();
     await expect
       .poll(() => wordsOnTheHost(session.agentId), { timeout: 120_000 })
-      .toEqual(["Hello.", "still here"]);
+      .toEqual(["Hello.", "still here", "and this"]);
     await expect(row(page, "still here")).toHaveCount(1, { timeout: 60_000 });
     await expect(page.getByTestId("message-wait")).toHaveCount(0);
   } finally {

@@ -49,7 +49,10 @@ export const useOutboxStore = create<OutboxState>()((set, get) => ({
 
 /** Photos the to-send list still has to upload, in every window; attachment GC keeps them. */
 export async function readOutboxAttachmentIds(): Promise<string[]> {
-  return Object.values(await readSavedList()).flatMap((entry) =>
+  const saved = await readSavedList();
+  // A device with no room left does not save the list, and its photos still go out.
+  const all = { ...saved, ...useOutboxStore.getState().entries };
+  return Object.values(all).flatMap((entry) =>
     entry.attachments.flatMap((it) => (it.kind === "image" ? [it.metadata.id] : [])),
   );
 }

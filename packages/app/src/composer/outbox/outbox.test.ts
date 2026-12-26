@@ -225,6 +225,29 @@ it("shows a message sent with no host in the chat until the host has it", async 
   expect(rows().map((row) => waitOf(row.clientMessageId))).toEqual([null, null]);
 });
 
+it("shows what he sends before the host answered this run of the app", async () => {
+  const sessions = useSessionStore.getState();
+  sessions.clearSession(serverId);
+  sessions.initializeSession(serverId, null);
+  const host = new Host(20);
+  host.setConnected(false);
+  await send("words");
+  await send("for the queue", true);
+
+  // The chat shows the line under a message it holds a record of.
+  const recorded = () =>
+    useSessionStore
+      .getState()
+      .sessions[serverId]!.messageSubmissions.get(agentId)
+      ?.map((submission) => submission.clientMessageId);
+  expect(recorded()).toEqual(rows().map((row) => row.clientMessageId));
+  expect(rows().map((row) => waitOf(row.clientMessageId))).toEqual(["cancellable", "cancellable"]);
+
+  host.setConnected(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(host.taken).toEqual(["words", "for the queue"]);
+});
+
 it("offers no Cancel once the message may have arrived", async () => {
   const host = new Host(100);
   void send("words");
