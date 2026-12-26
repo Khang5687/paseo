@@ -788,6 +788,11 @@ async function readFolderIdentity(path: string): Promise<string | null> {
   }
 }
 
+/** The system hands out no more file watches (inotify's limit for each user). */
+function isWatchLimitReached(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOSPC";
+}
+
 class WorkspaceGitServiceDisposedError extends Error {
   constructor() {
     super("WorkspaceGitService is disposed");
@@ -981,6 +986,8 @@ interface WorkingTreeWatchTarget {
   listeners: Set<() => void>;
   /** The folder the watch was attached to; see `readFolderIdentity`. */
   folderIdentity: string | null;
+  /** Runs while somebody takes up an unused watch; the watch can be closed when it ends. */
+  folderCheck: Promise<void> | null;
   /** Set while the watch is kept without a workspace or listener. */
   idle: { timer: NodeJS.Timeout; changeCount: number } | null;
   closed: boolean;
@@ -2080,11 +2087,28 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     cwd: string,
     options?: { knownRepoRoot?: string | null },
   ): Promise<WorkingTreeWatchTarget> {
+    const aliased = this.workingTreeWatchAliases.get(cwd);
+    if (aliased && aliased !== cwd && this.workingTreeWatchTargets.get(aliased)?.idle) {
+      // A folder inside that checkout can have become a checkout of its own while nobody looked.
+      this.workingTreeWatchAliases.delete(cwd);
+    }
     const target = await this.findOrCreateWorkingTreeWatchTarget(cwd, options);
-    if (!target.idle) return target;
-    const isSameFolder = (await readFolderIdentity(target.watchPath)) === target.folderIdentity;
-    if (!isSameFolder && target.idle) this.discardWorkingTreeWatchTarget(target);
+    if (target.idle) {
+      // Before the wait, so that nothing closes the watch under the one who takes it up.
+      this.endWorkingTreeWatchIdle(target);
+      target.folderCheck = this.discardWorkingTreeWatchOfOtherFolder(target).finally(() => {
+        target.folderCheck = null;
+      });
+    }
+    await target.folderCheck;
     return target.closed ? this.findOrCreateWorkingTreeWatchTarget(cwd, options) : target;
+  }
+
+  private async discardWorkingTreeWatchOfOtherFolder(
+    target: WorkingTreeWatchTarget,
+  ): Promise<void> {
+    const identity = await readFolderIdentity(target.watchPath);
+    if (identity !== target.folderIdentity) this.discardWorkingTreeWatchTarget(target);
   }
 
   private findOrCreateWorkingTreeWatchTarget(
@@ -2651,6 +2675,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       },
       listeners: new Set(),
       folderIdentity: null,
+      folderCheck: null,
       idle: null,
       closed: false,
     };
@@ -2928,7 +2953,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       if (this.disposed || target.closed) {
         return false;
       }
-      if (retryAfterLimit || this.adoptChangesPrecisionAfterLimit(target, error)) {
+      if (retryAfterLimit || this.makeRoomAfterLimit(target, error)) {
         return this.startWorkingTreeSubscription(target, options);
       }
       if (watcherError) return false;
@@ -2952,6 +2977,14 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     target.subscription = null;
     await this.unsubscribeWatcherSubscription(subscription, target.watchPath);
     this.scheduleWorkingTreeWatchRecovery(target, 0);
+  }
+
+  /** Whether the target can be watched after all, in another way or in the place of unused ones. */
+  private makeRoomAfterLimit(target: WorkingTreeWatchTarget, error: unknown): boolean {
+    return (
+      this.adoptChangesPrecisionAfterLimit(target, error) ||
+      (isWatchLimitReached(error) && this.discardIdleWorkingTreeWatches())
+    );
   }
 
   /**
@@ -6850,16 +6883,24 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     // Moved to the end, so the first idle target is the one unused for longest.
     this.workingTreeWatchTargets.delete(target.cwd);
     this.workingTreeWatchTargets.set(target.cwd, target);
-    const idle = [...this.workingTreeWatchTargets.values()].filter((other) => other.idle);
+    const idle = this.idleWorkingTreeWatches();
     if (idle.length > MAX_IDLE_WORKING_TREE_WATCHES) this.discardWorkingTreeWatchTarget(idle[0]);
+  }
+
+  private idleWorkingTreeWatches(): WorkingTreeWatchTarget[] {
+    return [...this.workingTreeWatchTargets.values()].filter((target) => target.idle);
+  }
+
+  /** Gives their share of the system's watches back. Returns whether there were any. */
+  private discardIdleWorkingTreeWatches(): boolean {
+    const idle = this.idleWorkingTreeWatches();
+    for (const target of idle) this.discardWorkingTreeWatchTarget(target);
+    return idle.length > 0;
   }
 
   private canKeepIdleWorkingTreeWatch(target: WorkingTreeWatchTarget): boolean {
     return (
-      this.workingTreeWatchIdleMs > 0 &&
-      target.repoRoot !== null &&
-      target.subscription !== null &&
-      !target.fallbackPolling
+      this.workingTreeWatchIdleMs > 0 && target.subscription !== null && !target.fallbackPolling
     );
   }
 
