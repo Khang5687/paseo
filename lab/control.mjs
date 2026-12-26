@@ -199,6 +199,11 @@ async function opens(variant, link) {
     await sleep(12_000);
     picture(at("3-libreoffice"));
     console.log(at("3"), "in front:", inFront().trim(), JSON.stringify(texts()).slice(0, 400));
+    // Back in Paseo, the same button works again.
+    await back();
+    picture(at("3b-back"));
+    await tapText(/^Open with$/);
+    await listOfApps(at("3c-again"));
   });
   await step("share", async () => {
     await openFromChat(LETTER);
@@ -236,6 +241,7 @@ async function opens(variant, link) {
     await pickFolder(PLACES.download, at("download"));
     await sleep(500);
     picture(at("11-download-note"));
+    console.log("strip", JSON.stringify(await ask("boxes", { pattern: "^(download-(note|bar)|sheet-tab-header)$" })));
     console.log("on disk", landed());
     await tapText(/^Open with$/, { left: 2 });
     await listOfApps(at("12-download-list"));
@@ -272,6 +278,7 @@ async function straight(variant, link) {
     const all = await ask("texts");
     const note = all.map((text) => text.words).filter((words) => /Saved to|not saved|failed/i.test(words));
     console.log(at(name), "in front:", inFront().trim(), "note", JSON.stringify(note));
+    console.log("strip", JSON.stringify(await ask("boxes", { pattern: "^(download-(note|bar)|sheet-tab-header)$" })));
     for (const line of landed().split("\n").filter(Boolean)) {
       const path = line.replace(/^\d+ /, "");
       const same = shell(`sha256sum '${path}'`).slice(0, 64) === sha(`${dir}/${name}`);
@@ -424,6 +431,7 @@ for (const variant of variants) {
         for (const [place, folder] of Object.entries(PLACES)) {
           const step = `${variant}-${link}-${place}-${name}`;
           try {
+            await clean();
             shell("rm -rf /sdcard/Download/Paseo/* /sdcard/Documents/Work/*");
             await openFromChat(name);
             picture(`${step}-1-file`);
@@ -436,6 +444,7 @@ for (const variant of variants) {
             const all = await ask("texts");
             const note = all.map((text) => text.words).filter((words) => words.includes(name) || /Saved to|not whole|failed/i.test(words));
             picture(`${step}-2-after`);
+            console.log("  strip", JSON.stringify(await ask("boxes", { pattern: "^(download-(note|bar)|sheet-tab-header)$" })));
             await sleep(3000);
             const onDisk = landed();
             console.log(step, "wanted", size, "note", JSON.stringify(note), "on disk", onDisk || "NOTHING");
