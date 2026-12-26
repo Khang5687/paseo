@@ -1848,16 +1848,20 @@ export async function requireNoOpenGitOperation(
 async function abortGitPullConflictState(cwd: string, context?: CheckoutContext): Promise<void> {
   const gitDir = await resolveAbsoluteGitDir(cwd, context);
   if (!gitDir) return;
-  await cancelOwnGitOperation(
-    { cwd, gitDir, runGit: getRunGitCommand(context) },
-    await readFetchedCommits(gitDir),
-  );
+  // Another fetch in this checkout may have replaced what the pull fetched. A pull from something
+  // that is not the upstream is known only by what it fetched.
+  const branch = await getCurrentBranch(cwd, context);
+  await cancelOwnGitOperation({ cwd, gitDir, runGit: getRunGitCommand(context) }, [
+    ...(await readFetchedCommits(gitDir)),
+    ...(branch ? [`${branch}@{upstream}`] : []),
+  ]);
 }
 
-async function abortConflictedMerge(cwd: string, mergedCommit: string): Promise<void> {
+/** `merged` is what the merge was given, as it was before the merge and by name: it may have moved. */
+async function abortConflictedMerge(cwd: string, merged: readonly string[]): Promise<void> {
   const gitDir = await resolveAbsoluteGitDir(cwd);
   if (!gitDir) return;
-  await cancelOwnGitOperation({ cwd, gitDir, runGit: runGitCommand }, [mergedCommit]);
+  await cancelOwnGitOperation({ cwd, gitDir, runGit: runGitCommand }, merged);
 }
 
 async function resolveMergedCommit(cwd: string, ref: string): Promise<string> {
@@ -5056,7 +5060,7 @@ export async function discardChanges(
 
 interface DetectMergeToBaseConflictInput {
   operationCwd: string;
-  mergedCommit: string;
+  merged: readonly string[];
   error: unknown;
   baseRef: string;
   currentBranch: string;
@@ -5065,7 +5069,7 @@ interface DetectMergeToBaseConflictInput {
 async function detectAndThrowMergeToBaseConflict(
   input: DetectMergeToBaseConflictInput,
 ): Promise<void> {
-  const { operationCwd, mergedCommit, error, baseRef, currentBranch } = input;
+  const { operationCwd, merged, error, baseRef, currentBranch } = input;
   const errorDetails =
     error instanceof Error
       ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
@@ -5097,7 +5101,7 @@ async function detectAndThrowMergeToBaseConflict(
     const conflictDetected =
       conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
     if (conflictDetected) {
-      await abortConflictedMerge(operationCwd, mergedCommit);
+      await abortConflictedMerge(operationCwd, merged);
       throw new MergeConflictError({
         baseRef,
         currentBranch,
@@ -5144,7 +5148,7 @@ export async function mergeToBase(
   const sourceRef = `refs/heads/${currentBranch}`;
   const mode = options.mode ?? "merge";
   await requireNoOpenGitOperation(operationCwd, context);
-  const mergedCommit = await resolveMergedCommit(operationCwd, sourceRef);
+  const merged = [await resolveMergedCommit(operationCwd, sourceRef), sourceRef];
   try {
     await runGitCommand(["checkout", normalizedBaseRef], {
       cwd: operationCwd,
@@ -5167,7 +5171,7 @@ export async function mergeToBase(
   } catch (error) {
     await detectAndThrowMergeToBaseConflict({
       operationCwd,
-      mergedCommit,
+      merged,
       error,
       baseRef: normalizedBaseRef,
       currentBranch,
@@ -5226,13 +5230,13 @@ export async function mergeFromBase(
     return;
   }
 
-  const mergedCommit = await resolveMergedCommit(cwd, bestBaseRef.ref);
+  const merged = [await resolveMergedCommit(cwd, bestBaseRef.ref), bestBaseRef.ref];
   try {
     await runGitCommand(["merge", bestBaseRef.ref], { cwd, timeout: 120_000 });
   } catch (error) {
     await detectAndThrowMergeFromBaseConflict({
       cwd,
-      mergedCommit,
+      merged,
       error,
       baseRef: bestBaseRef.name,
       currentBranch,
@@ -5243,7 +5247,7 @@ export async function mergeFromBase(
 
 interface DetectMergeFromBaseConflictInput {
   cwd: string;
-  mergedCommit: string;
+  merged: readonly string[];
   error: unknown;
   baseRef: string;
   currentBranch: string;
@@ -5252,7 +5256,7 @@ interface DetectMergeFromBaseConflictInput {
 async function detectAndThrowMergeFromBaseConflict(
   input: DetectMergeFromBaseConflictInput,
 ): Promise<void> {
-  const { cwd, mergedCommit, error, baseRef, currentBranch } = input;
+  const { cwd, merged, error, baseRef, currentBranch } = input;
   const errorDetails =
     error instanceof Error
       ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
@@ -5284,7 +5288,7 @@ async function detectAndThrowMergeFromBaseConflict(
     const conflictDetected =
       conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
     if (conflictDetected) {
-      await abortConflictedMerge(cwd, mergedCommit);
+      await abortConflictedMerge(cwd, merged);
       throw new MergeFromBaseConflictError({
         baseRef,
         currentBranch,

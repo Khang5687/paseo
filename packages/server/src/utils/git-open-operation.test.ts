@@ -194,18 +194,67 @@ it("cancels the merges it started itself at a conflict", async () => {
   expect([everything(repo), everything(mainWorktree)]).toEqual(before);
 });
 
-it.skipIf(process.platform === "win32").each(["merge", "rebase"] as const)(
-  "leaves a %s that someone opened while the pull was fetching",
-  async (operation) => {
-    git(repo, "config", "pull.rebase", "false");
-    const script = join(root, "upload-pack.sh");
+it("cancels its own merge of an annotated tag at a conflict", async () => {
+  git(repo, "tag", "-am", "one", "v1", "side");
+  const before = everything(repo);
+  await expect(mergeFromBase(repo, { baseRef: "refs/tags/v1" })).rejects.toThrow("Merge conflict");
+  expect(everything(repo)).toEqual(before);
+});
+
+it.each(["false", "true"])(
+  "cancels its own pull of an annotated tag at a conflict, with pull.rebase %s",
+  async (rebase) => {
+    git(repo, "tag", "-am", "one", "v1", "side");
+    git(repo, "push", "-q", "origin", "v1");
+    git(repo, "config", "branch.feature.merge", "refs/tags/v1");
+    git(repo, "config", "pull.rebase", rebase);
+    const before = everything(repo);
+    await expect(pullCurrentBranch(repo)).rejects.toThrow();
+    expect(everything(repo)).toEqual(before);
+  },
+);
+
+describe.skipIf(process.platform === "win32")("while an action runs", () => {
+  /** A script for git to call, which first runs `command` as someone else would, in `repo`. */
+  function meanwhile(path: string, command: string, then: string): string {
     writeFileSync(
-      script,
-      `#!/bin/sh\n(unset $(git rev-parse --local-env-vars); git -C '${repo}' ${operation} side) >/dev/null 2>&1\nexec git-upload-pack "$@"\n`,
+      path,
+      `#!/bin/sh\n(unset $(git rev-parse --local-env-vars); git -C '${repo}' ${command}) >/dev/null 2>&1\n${then}\n`,
       { mode: 0o755 },
     );
+    return path;
+  }
+
+  it.each(["merge", "rebase"])("leaves a %s that someone opened", async (operation) => {
+    git(repo, "config", "pull.rebase", "false");
+    const script = join(root, "upload-pack.sh");
+    meanwhile(script, `${operation} side`, 'exec git-upload-pack "$@"');
     git(repo, "config", "remote.origin.uploadpack", script);
     await expect(pullCurrentBranch(repo)).rejects.toThrow();
     await expect(requireNoOpenGitOperation(repo)).rejects.toThrow(`a ${operation} is still open`);
-  },
-);
+  });
+
+  it.each(["false", "true"])(
+    "still cancels its own pull after another fetch, with pull.rebase %s",
+    async (rebase) => {
+      git(repo, "config", "pull.rebase", rebase);
+      commit(repo, "remote.txt", "mine\n");
+      const driver = meanwhile(join(root, "driver.sh"), "fetch -q origin main", "exit 1");
+      git(repo, "config", "merge.fetching.driver", driver);
+      writeFileSync(join(repo, ".git", "info", "attributes"), "remote.txt merge=fetching\n");
+      const before = everything(repo);
+      await expect(pullCurrentBranch(repo)).rejects.toThrow();
+      expect(git(repo, "rev-parse", "FETCH_HEAD")).toBe(git(repo, "rev-parse", "origin/main"));
+      expect(everything(repo)).toEqual(before);
+    },
+  );
+
+  it("still cancels its own merge into base after a new commit on the branch", async () => {
+    meanwhile(join(repo, ".git", "hooks", "post-checkout"), "commit --allow-empty -m new", "");
+    const tip = git(repo, "rev-parse", "feature");
+    await expect(mergeToBase(repo, { baseRef: "main" })).rejects.toThrow("Merge conflict");
+    expect(git(repo, "rev-parse", "feature~1")).toBe(tip);
+    await requireNoOpenGitOperation(mainWorktree);
+    expect(git(mainWorktree, "status", "--porcelain")).toBe("");
+  });
+});

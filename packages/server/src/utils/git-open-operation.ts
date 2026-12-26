@@ -61,20 +61,36 @@ async function readOpenGitOperation({
 }
 
 /**
- * Cancels the merge or rebase that stopped at a conflict, but only one that brings in `commits`: an
- * agent or a terminal may have opened another in the same checkout meanwhile.
+ * Cancels the merge or rebase that stopped at a conflict, but only one that brings in what one of
+ * `revisions` names: an agent or a terminal may have opened another in the same checkout meanwhile.
  */
 export async function cancelOwnGitOperation(
   { cwd, gitDir, runGit }: GitCheckout,
-  commits: readonly string[],
+  revisions: readonly string[],
 ): Promise<void> {
+  // An annotated tag has an id of its own. Git writes that id in some places and the id of the
+  // commit in others.
+  const toCommit = async (revision: string): Promise<string | null> => {
+    try {
+      const { stdout } = await runGit(
+        ["rev-parse", "--verify", "--quiet", `${revision}^{commit}`],
+        { cwd, envOverlay: { GIT_OPTIONAL_LOCKS: "0" } },
+      );
+      return stdout.trim();
+    } catch {
+      return null;
+    }
+  };
   const [rebasedOnto] = [
     ...(await readLines(join(gitDir, "rebase-merge", "onto"))),
     ...(await readLines(join(gitDir, "rebase-apply", "onto"))),
   ];
   const merged = await readLines(join(gitDir, "MERGE_HEAD"));
   const incoming = rebasedOnto ? [rebasedOnto] : merged;
-  if (incoming.length === 0 || !incoming.every((commit) => commits.includes(commit))) return;
+  if (incoming.length === 0) return;
+  const own = await Promise.all(revisions.map(toCommit));
+  const opened = await Promise.all(incoming.map(toCommit));
+  if (!opened.every((commit) => commit !== null && own.includes(commit))) return;
   try {
     await runGit([rebasedOnto ? "rebase" : "merge", "--abort"], { cwd, timeout: 120_000 });
   } catch {
