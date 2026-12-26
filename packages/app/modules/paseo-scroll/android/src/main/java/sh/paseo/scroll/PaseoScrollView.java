@@ -30,7 +30,18 @@ final class PaseoScrollView extends ReactScrollView {
         clampToContentEnd();
         return true;
       };
+  private final ViewTreeObserver.OnPreDrawListener followCutOff =
+      () -> {
+        int top = measureCutOffTop();
+        if (top != cutOffTop) {
+          cutOffTop = top;
+          invalidate();
+        }
+        return true;
+      };
   private @Nullable MaintainVisibleScrollPositionHelper.Config visibleContentPosition = null;
+  private int cutOffTop = 0;
+  private boolean isCutOffTracked = false;
   private boolean isClampPending = false;
   private boolean isUserDragging = false;
   private boolean isFocusRevealSkipped = false;
@@ -153,6 +164,20 @@ final class PaseoScrollView extends ReactScrollView {
   // runs on behind a see-through header and an ancestor with `overflow: hidden` cuts it off at the
   // header's bottom edge, so the fade has to start there. View.draw places it by the padding
   // offsets, which nothing else reads here.
+  // The keyboard moves the chat under that edge by moving a parent, which does not draw this view
+  // again, so the edge is looked up before every frame.
+  @Override
+  public void setVerticalFadingEdgeEnabled(boolean enabled) {
+    super.setVerticalFadingEdgeEnabled(enabled);
+    trackCutOff(enabled && isAttachedToWindow());
+  }
+
+  @Override
+  protected void onAttachedToWindow() {
+    super.onAttachedToWindow();
+    trackCutOff(isVerticalFadingEdgeEnabled());
+  }
+
   @Override
   protected boolean isPaddingOffsetRequired() {
     return isVerticalFadingEdgeEnabled();
@@ -160,6 +185,21 @@ final class PaseoScrollView extends ReactScrollView {
 
   @Override
   protected int getTopPaddingOffset() {
+    return cutOffTop;
+  }
+
+  private void trackCutOff(boolean track) {
+    if (track == isCutOffTracked) return;
+    isCutOffTracked = track;
+    if (track) {
+      getViewTreeObserver().addOnPreDrawListener(followCutOff);
+    } else {
+      getViewTreeObserver().removeOnPreDrawListener(followCutOff);
+    }
+  }
+
+  // How much of the top of this view its ancestors cut off.
+  private int measureCutOffTop() {
     float top = 0;
     float cutOff = 0;
     View view = this;
@@ -236,6 +276,7 @@ final class PaseoScrollView extends ReactScrollView {
   @Override
   protected void onDetachedFromWindow() {
     cancelPendingClamp();
+    trackCutOff(false);
     isUserDragging = false;
     super.onDetachedFromWindow();
   }

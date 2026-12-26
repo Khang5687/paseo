@@ -70,7 +70,9 @@ export function FloatingHeaderLayout({
   return (
     <View style={styles.root}>
       {floating ? null : header}
-      <View style={clip.outer}>
+      {/* A view that starts to clip becomes a native view, and its children move into it: the
+          composer would lose its focus. So it is one from the start. */}
+      <View style={clip.outer} collapsable={false}>
         <View style={clip.inner}>
           <OverlayClearanceContext.Provider value={overlayClearance}>
             <OverlayHostContext.Provider value={floating ? overlayHostName : null}>

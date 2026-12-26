@@ -123,7 +123,8 @@ export function ChatFind({
   return (
     <>
       <FindBarRoomProvider value={state.open ? coverHeight : 0}>
-        <View style={clip.outer} testID="chat-find-chat">
+        {/* Always a native view, so the chat is not moved into it when it starts to clip. */}
+        <View style={clip.outer} collapsable={false} testID="chat-find-chat">
           <View style={clip.inner}>
             <LandedMessage.Provider value={landed}>{children}</LandedMessage.Provider>
           </View>
