@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # A finger on the output of a Run card scrolls the output, not the sheet around it.
+# Run it from the repository root, on an Android phone or emulator.
 # Open the "Waiting on you" sheet of a chat, press Run on a command that prints 25 lines or more
 # and then waits, for example:
 #   for i in $(seq 40); do echo "line $i"; done; read -r answer
@@ -32,8 +33,14 @@ middle_x=$((x + width / 3))
 middle_y=$((y + height / 2))
 step=$((height / 3))
 
+# A picture of the output alone. The clock and the chat behind may change while the finger moves.
 look() {
-  ad screenshot "$artifacts/$1.png" --crop-on 'id="code-run-output"' > /dev/null
+  ad screenshot "$artifacts/$1-screen.png" > /dev/null
+  node -e '
+    const [from, to, ...box] = process.argv.slice(1);
+    const [left, top, width, height] = box.map(Number);
+    require("sharp")(from).extract({ left, top, width, height }).png().toFile(to);
+  ' "$artifacts/$1-screen.png" "$artifacts/$1.png" "$x" "$y" "$width" "$height"
 }
 
 look newest
