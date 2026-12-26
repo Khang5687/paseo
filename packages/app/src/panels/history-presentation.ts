@@ -16,6 +16,8 @@ export interface HistoryPresentationState {
   isInitialHistoryHidden: boolean;
   /** The chat's history, or that it has none, can be read. */
   isHistoryShown: boolean;
+  /** The pane draws something over the chat: an overlay, or what it shows in place of history. */
+  isHistoryCovered: boolean;
   suppressInitialHide: boolean;
   showInitialHistoryOverlay: boolean;
   showsSyncStatus: boolean;
@@ -47,12 +49,16 @@ export function resolveHistoryPresentation(
     isInitialHistoryHidden && (!input.isSwitchCovering || input.awaitsHostHistory);
   const isHistoryShown =
     !input.isHistoryUnavailable && !isInitialHistoryHidden && !input.showHistorySyncOverlay;
+  // Not the opposite of shown: under a switch cover, local history waits for its place uncovered.
+  const isHistoryCovered =
+    input.isHistoryUnavailable || input.showHistorySyncOverlay || showInitialHistoryOverlay;
   // A chat with no history says so where the history would be.
   const showsSyncStatus = isHistoryShown && !input.isSwitchCovering;
 
   return {
     isInitialHistoryHidden,
     isHistoryShown,
+    isHistoryCovered,
     suppressInitialHide,
     showInitialHistoryOverlay,
     showsSyncStatus,

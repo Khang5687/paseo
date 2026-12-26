@@ -136,7 +136,7 @@ function SavedFileContext({ entry }: { entry: OfflineFile }) {
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   path: {
     paddingHorizontal: theme.spacing[4],

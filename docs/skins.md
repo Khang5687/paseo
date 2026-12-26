@@ -26,7 +26,10 @@ contrast. `ThemedStack` also gives React Navigation a transparent `colors.backgr
 navigator paints its own container under every screen.
 
 - Use a canvas token only for a page background: a screen, pane, sidebar, or header root that art
-  may show through.
+  may show through. The page while it loads and a bar at its end count too: solid, they make the
+  art blink on every open. A plugin panel paints what the plugin draws.
+- A cover drawn in a canvas token hides nothing over art. Make what is under it invisible as well
+  (`WorkspaceSwitchDeck`, the history covers in `panels/agent-panel.tsx`).
 - Keep `surface0` and the other surface tokens on everything that must stay opaque: menus,
   popovers, sheets, toasts, the composer box, cards, terminals, editors, diff canvases, and
   overlays that cover other content. Several call sites append alpha hex to
