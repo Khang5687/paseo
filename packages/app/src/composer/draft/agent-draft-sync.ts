@@ -18,7 +18,9 @@ export const DRAFT_PUSH_INTERVAL_MS = 350;
 // Remote text waits while the local user typed this recently.
 export const DRAFT_TYPING_GUARD_MS = 2000;
 // Another device that types when the drafts are joined saves its own words over them once or twice,
-// before it shows the joined ones. After this long, words missing there were taken out there.
+// before it shows the joined ones. Nobody read and changed the joined draft this fast.
+const JOIN_UNSEEN_MS = 1500;
+// On a slow link that takes longer. Until then the words tell whether the other device saw them.
 const JOIN_SETTLE_MS = 10_000;
 const RECENT_PUSH_LIMIT = 8;
 const IMAGE_RETRY_MS = 2000;
@@ -81,10 +83,16 @@ export interface DraftBase {
   /** The last drafts this device saved, or may have (no answer came), newest first. */
   pushed: { key: string; text: string }[];
   /**
-   * Words he wrote offline, and the draft `shown` that brought them to the daemon, alone or joined
-   * with others. Until the other devices show it too, their drafts join these words.
+   * Words he wrote offline, the draft `shown` that brought them to the daemon at `savedAt`, alone or
+   * joined with others, and the draft the daemon had before. Until the other devices show it too,
+   * their drafts join these words.
    */
-  kept: { own: DraftInput; shown: string; until: number } | null;
+  kept: {
+    own: DraftInput;
+    shown: { key: string; text: string };
+    before: string;
+    savedAt: number;
+  } | null;
 }
 
 export function createDraftBase(): DraftBase {
@@ -222,6 +230,22 @@ function holdsWords(outer: string, inner: string): boolean {
   if (inner === "" || outer === inner) return true;
   if (outer.startsWith(inner) && /\s/.test(outer.charAt(inner.length))) return true;
   return holdsLines(outer, inner);
+}
+
+/** `text` was typed on from `before`, by someone who had not seen `shown` yet. */
+function goesOnFrom(text: string, before: string, shown: string): boolean {
+  if (text === "" || isEditOf(text, shown)) return false;
+  return text.startsWith(before) || before.startsWith(text);
+}
+
+/** Most of the shorter text still stands at the start and the end of the other. */
+function isEditOf(text: string, shown: string): boolean {
+  const length = Math.min(text.length, shown.length);
+  let start = 0;
+  while (start < length && text[start] === shown[start]) start += 1;
+  let end = 0;
+  while (end < length - start && text.at(-1 - end) === shown.at(-1 - end)) end += 1;
+  return start + end > length / 2;
 }
 
 function attachmentKey(attachment: UserComposerAttachment): string {
@@ -369,7 +393,10 @@ export class AgentDraftSyncController {
       this.receiveRemote(remote);
       return;
     }
-    if (this.hasUnsavedWords(local)) this.keepWords(contentOf(local), localKey);
+    if (this.hasUnsavedWords(local)) {
+      const own = contentOf(local);
+      this.keepWords(own, own, remote?.text ?? "");
+    }
     // Otherwise the push names the last revision this device saw: if the daemon moved on meanwhile,
     // it competes on updatedAt and the loser is kept in the restore history.
     this.schedulePush();
@@ -401,19 +428,33 @@ export class AgentDraftSyncController {
     return key !== EMPTY_KEY && (key !== shared || isPastShared);
   }
 
-  private keepWords(own: DraftInput, shown: string): void {
-    this.local.base.kept = { own, shown, until: this.now() + JOIN_SETTLE_MS };
+  private keepWords(own: DraftInput, shown: DraftInput, before: string): void {
+    this.local.base.kept = {
+      own,
+      shown: { key: localContentKey(shown), text: shown.text },
+      before,
+      savedAt: this.now(),
+    };
   }
 
-  /** The words in the box another device's draft must not replace; null when it may. */
-  private ownWords(local: LocalDraft | null): DraftInput | null {
+  /** The words in the box that the other device's draft must not replace; null when it may. */
+  private ownWords(local: LocalDraft | null, remote: AgentDraft): DraftInput | null {
     const { kept } = this.local.base;
-    if (kept && kept.shown === localContentKey(contentOf(local))) {
+    if (kept && kept.shown.key === localContentKey(contentOf(local))) {
       // He changed nothing since. Joining the joined text again would pile up half words.
-      if (!local?.synced || this.now() <= kept.until) return kept.own;
+      // A draft that waits to be joined was told apart when it came.
+      if (!local?.synced || this.isMerging || !this.hasSeenKept(kept, remote.text)) return kept.own;
+      // Sent, emptied or changed there: from here on that device's draft is the newer one.
       this.local.base.kept = null;
     }
     return this.hasUnsavedWords(local) ? contentOf(local) : null;
+  }
+
+  /** The other device showed the kept words before he wrote `text` there. */
+  private hasSeenKept(kept: NonNullable<DraftBase["kept"]>, text: string): boolean {
+    const age = this.now() - kept.savedAt;
+    if (age <= JOIN_UNSEEN_MS) return false;
+    return age > JOIN_SETTLE_MS || !goesOnFrom(text, kept.before, kept.shown.text);
   }
 
   private receiveRemote(remote: AgentDraft, options?: { force?: boolean }): void {
@@ -431,7 +472,7 @@ export class AgentDraftSyncController {
     if (this.stopped) return;
     const local = this.local.read();
     if (this.settleRemote(remote, local, force)) return;
-    const own = force ? null : this.ownWords(local);
+    const own = force ? null : this.ownWords(local, remote);
     const { attachments, isMissingImage } = await this.toLocalAttachments(
       remote.attachments,
       contentOf(local),
@@ -460,7 +501,7 @@ export class AgentDraftSyncController {
         theirs,
         this.local.base.pushed.map((draft) => draft.text),
       );
-      this.keepWords(own, localContentKey(both));
+      this.keepWords(own, both, remote.text);
       if (both !== theirs) {
         // Also when the box shows these words already: the daemon's draft lacks them, and only a new
         // version goes out.
@@ -502,7 +543,7 @@ export class AgentDraftSyncController {
       return true;
     }
     if (this.now() - this.lastLocalEditAt < DRAFT_TYPING_GUARD_MS) {
-      if (this.local.base.kept && this.ownWords(local)) this.isMerging = true;
+      if (this.local.base.kept && this.ownWords(local, remote)) this.isMerging = true;
       this.defer(remote);
       return true;
     }
@@ -627,7 +668,7 @@ export class AgentDraftSyncController {
       if (result.accepted && state?.draft) {
         this.seeRevision(state.draft.revision);
         this.saveShared(key);
-        if (base.kept?.shown === key) base.kept.until = this.now() + JOIN_SETTLE_MS;
+        if (base.kept?.shown.key === key) base.kept.savedAt = this.now();
         if (!input.attachments.some(isPendingImage)) this.local.markSynced(local.version);
       } else if (state?.draft) {
         // A newer draft won; this one went to the restore history.

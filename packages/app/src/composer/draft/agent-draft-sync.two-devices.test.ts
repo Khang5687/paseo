@@ -1,6 +1,7 @@
 import {
   assert as assertProperty,
   asyncProperty,
+  constantFrom,
   integer,
   record as recordOf,
   stringMatching,
@@ -224,6 +225,93 @@ it("rule: words written offline stay on both devices when the other one types as
     ),
     { numRuns: 200 },
   );
+});
+
+it("rule: what he does on the other device with the words it was shown counts on both", async () => {
+  await assertProperty(
+    asyncProperty(
+      recordOf({
+        theirs: constantFrom("", "two words"),
+        act: constantFrom(
+          "sends",
+          "sends and types on",
+          "empties",
+          "changes a word",
+          "takes the words out",
+        ),
+        // As soon as anyone can read the words and act on them.
+        after: integer({ min: 2000, max: 15_000 }),
+        link: integer({ min: 5, max: 400 }),
+        laptopClock: integer({ min: -5000, max: 5000 }),
+      }),
+      async ({ theirs, act, after, link, laptopClock }) => {
+        const { server, phone, laptop } = await twoDevices("a long text", laptopClock);
+        phone.link = link;
+        if (theirs) laptop.type(theirs);
+        await rest(3000);
+        phone.back();
+        while (!laptop.text.includes("a long text")) await rest(10);
+        await rest(after);
+
+        let left = "";
+        if (act === "changes a word") {
+          left = laptop.text.replace("long", "short");
+          laptop.type(left);
+        } else if (act === "takes the words out") {
+          left = theirs;
+          laptop.type(left);
+        } else if (act === "empties") {
+          laptop.type("");
+        } else {
+          laptop.send();
+          await rest(600);
+        }
+        if (act === "sends and types on") {
+          left = "and one more";
+          for (let end = 1; end <= left.length; end += 1) {
+            laptop.type(left.slice(0, end));
+            await rest(120);
+          }
+        }
+        await rest(30_000);
+
+        expect(laptop.text).toBe(left);
+        expect(phone.text).toBe(left);
+        expect(server.draft?.text).toBe(left);
+      },
+    ),
+    { numRuns: 200 },
+  );
+});
+
+it("keeps his words when the other device sends its own just as he is back", async () => {
+  const { phone, laptop } = await twoDevices("from the phone");
+  laptop.type("from the laptop");
+  await rest(3000);
+  phone.back();
+  await rest(50);
+  laptop.send();
+  await rest();
+
+  expect(phone.text).toBe("from the phone");
+  expect(laptop.text).toBe("from the phone");
+});
+
+it("takes words deleted on the other device from a draft he typed on from offline", async () => {
+  const server = new Server();
+  const phone = new Device("phone", server);
+  const laptop = new Device("laptop", server);
+  phone.type("hello");
+  await rest(3000);
+  phone.online = false;
+  phone.type("hello world");
+  await rest(3000);
+  phone.back();
+  await rest(4000);
+  laptop.type("hello wor");
+  await rest();
+
+  expect(phone.text).toBe("hello wor");
 });
 
 it("keeps a short word of the other device that is only a part of his own words", async () => {
