@@ -149,6 +149,20 @@ export function vitestFileResults(report, root, files) {
   return new Map(files.map((file) => [file, byFile.get(file) ?? false]));
 }
 
+/** What a file that failed in a Vitest run says first: its test's name and the first line of the error. */
+export function vitestFailure(report, root, file) {
+  const result = report?.testResults?.find(({ name }) => path.relative(root, name) === file);
+  const failed = result?.assertionResults?.find(({ status }) => status === "failed");
+  const message = failed?.failureMessages?.[0] ?? (result?.message || "no result");
+  // The JSON report has this in place of "Test timed out in 30000ms".
+  const error = message.startsWith("Error: STACK_TRACE_ERROR")
+    ? "ran into its time limit"
+    : stripVTControlCharacters(message).split("\n")[0];
+  return failed
+    ? `"${failed.title}" (${Math.round(failed.duration / 1000)} s, ${error})`
+    : `(${error})`;
+}
+
 // What a file costs beside its own tests: loading it and its imports.
 const FILE_OVERHEAD_SECONDS = 0.5;
 

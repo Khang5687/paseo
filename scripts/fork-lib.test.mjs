@@ -23,6 +23,7 @@ import {
   playwrightRetried,
   riskReport,
   validateFeatures,
+  vitestFailure,
   vitestFileResults,
   vitestFileSeconds,
 } from "./fork-lib.mjs";
@@ -177,6 +178,29 @@ test("a file Vitest calls passed without running a test in it counts as failed",
   };
   const file = "packages/app/src/a.browser.test.tsx";
   assert.equal(vitestFileResults(report, "/repo", [file]).get(file), false);
+});
+
+test("a file that failed says which test, how long it took and why", () => {
+  const failed = {
+    title: "slow one",
+    status: "failed",
+    duration: 32_661,
+    failureMessages: ["Error: STACK_TRACE_ERROR\n    at a.test.ts:3"],
+  };
+  const message = "\u001b[31mAssertionError: expected 1 to be 2\u001b[39m\n    at c.test.ts:3";
+  const wrong = { title: "sum", status: "failed", duration: 400, failureMessages: [message] };
+  const report = {
+    testResults: [
+      { name: "/repo/a.test.ts", assertionResults: [{ title: "fine", status: "passed" }, failed] },
+      { name: "/repo/c.test.ts", assertionResults: [wrong] },
+      { name: "/repo/b.test.ts", assertionResults: [], message: "Cannot find module 'x'\nstack" },
+    ],
+  };
+  const why = (file) => vitestFailure(report, "/repo", file);
+  assert.equal(why("a.test.ts"), '"slow one" (33 s, ran into its time limit)');
+  assert.equal(why("c.test.ts"), '"sum" (0 s, AssertionError: expected 1 to be 2)');
+  assert.equal(why("b.test.ts"), "(Cannot find module 'x')");
+  assert.equal(why("crashed.test.ts"), "(no result)");
 });
 
 test("the seconds of a Vitest run are shared out by test time and add up to the run", () => {
