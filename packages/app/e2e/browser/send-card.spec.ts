@@ -819,3 +819,77 @@ test("Send from an app that reaches this machine through a second daemon", async
     await mac.close();
   }
 });
+
+/** Taps the middle of a button and says how to tap the same spot again. */
+async function tapInPlace(page: Page, button: ReturnType<Page["getByTestId"]>) {
+  await expect(button).toBeEnabled();
+  const box = (await button.boundingBox())!;
+  const again = () => page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await again();
+  return again;
+}
+
+for (const screen of ["phone", "mac"] as const) {
+  test(`double tap: Done is not Send, Cancel is not Don't send (${screen})`, async ({ page }) => {
+    await withCard(page, "Dock crates", async (agent) => {
+      await page.setViewportSize(SCREENS[screen]);
+      const card = page.getByTestId("send-card");
+      const main = card.getByTestId("send-card-main");
+      const quiet = card.getByTestId("send-card-quiet");
+      await askSet(agent.agentId, [{ text: "The crates left the dock." }, { text: "See you Friday!" }]);
+      for (const button of [main, quiet]) {
+        await card.getByTestId("send-card-edit").first().click();
+        await expect(page.getByTestId("send-card-input")).toBeVisible();
+        const again = await tapInPlace(page, button);
+        await page.waitForTimeout(150);
+        await again();
+        await page.waitForTimeout(1500);
+        expect(await sent()).toEqual([]);
+        await expect(main).toHaveText("Send 2 messages");
+        await expect(card).toContainText("The crates left the dock.");
+      }
+      await main.click();
+      await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 30_000 });
+      expect((await sent()).map((s) => s.text)).toEqual(["The crates left the dock.", "See you Friday!"]);
+    });
+  });
+}
+
+test("double tap: Send on an old card is not Yes, send, and Not now is not Don't send", async ({ page, isolatedHost }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const card = page.getByTestId("send-card");
+    const main = card.getByTestId("send-card-main");
+    const { id } = await ask(agent.agentId);
+    await isolatedHost.restart(() => backdate(isolatedHost, id, 2 * 24 * 3_600_000));
+    await openAgentChat(page, agent);
+    await expect(card).toContainText("2 d", { timeout: 60_000 });
+    const send = await tapInPlace(page, main);
+    await page.waitForTimeout(150);
+    await send();
+    await page.waitForTimeout(1500);
+    expect(await sent()).toEqual([]);
+    await expect(main).toHaveText("Yes, send");
+    const notNow = await tapInPlace(page, card.getByTestId("send-card-quiet"));
+    await page.waitForTimeout(150);
+    await notNow();
+    await page.waitForTimeout(1500);
+    await expect(main).toHaveText("Send");
+    expect(await sent()).toEqual([]);
+  });
+});
+
+test("double tap: in Needs you the next card is not sent", async ({ page }) => {
+  await withCard(page, "Dock crates", async (agent) => {
+    const card = page.getByTestId("send-card");
+    await ask(agent.agentId, { text: "For Jordan" });
+    await ask(agent.agentId, { text: "For Mai", chat_name: "Mai" });
+    await page.goto("/needs-you");
+    await expect(card).toHaveCount(2, { timeout: 60_000 });
+    const again = await tapInPlace(page, card.first().getByTestId("send-card-main"));
+    await expect(card).toHaveCount(1, { timeout: 30_000 });
+    await again();
+    await page.waitForTimeout(1500);
+    expect((await sent()).map((s) => s.text)).toEqual(["For Jordan"]);
+    await expect(card).toHaveCount(1);
+  });
+});
