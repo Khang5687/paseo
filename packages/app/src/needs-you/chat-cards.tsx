@@ -72,7 +72,7 @@ export function NeedsYouChatSection({
     chat.waitingCommands.length > 0;
   const titles = (
     <>
-      <Text style={styles.sectionTitle} numberOfLines={1}>
+      <Text style={styles.sectionTitle} numberOfLines={2}>
         {chatHeading(chat)}
       </Text>
       {chat.waitingSince === null ? null : <WaitedLine since={chat.waitingSince} />}
