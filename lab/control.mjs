@@ -183,6 +183,27 @@ async function repeat(variant, link) {
     console.log(shell("logcat -d -t 1500 | grep -iE 'sh.paseo.debug|ActivityTaskManager|WindowManager' | tail -60"));
   }
 }
+/** How long after the tap the bar, the note and the file are there. */
+async function waits(variant, link) {
+  await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+  for (const name of ["one-kb.docx", LETTER, LETTER, "report.docx", "one-kb.docx"]) {
+    await clean();
+    await openFromChat(name);
+    const before = landed();
+    const [x, y, w, h] = await box("file-download");
+    const at = Date.now();
+    shell(`input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`);
+    const seen = {};
+    while (Date.now() - at < 15_000) {
+      for (const { id } of await ask("boxes", { pattern: "^download-(note|bar)$" })) seen[id] ??= Date.now() - at;
+      if (landed() !== before) seen.file ??= Date.now() - at;
+      if (seen["download-note"] && seen.file) break;
+      await sleep(100);
+    }
+    console.log(variant, link, name, "ms after the tap", JSON.stringify(seen));
+  }
+  console.log(landed());
+}
 /** Every place that offers Open with, on the phone the owner has, with a picture behind the app. */
 async function opens(variant, link) {
   const at = (step) => `${variant}-${link}-open-${step}`;
@@ -258,8 +279,8 @@ async function opens(variant, link) {
   await step("downloaded", async () => {
     await openFromChat(LETTER);
     await tapText(/^Download$/);
-    for (let left = 30; left > 0 && !inFront().includes("documentsui"); left -= 1) await sleep(1000);
-    await pickFolder(PLACES.download, at("download"));
+    for (let left = 4; left > 0 && !inFront().includes("documentsui"); left -= 1) await sleep(1000);
+    if (inFront().includes("documentsui")) await pickFolder(PLACES.download, at("download"));
     await sleep(500);
     picture(at("11-download-note"));
     console.log("strip", JSON.stringify(await ask("boxes", { pattern: "^(download-(note|bar)|sheet-tab-header)$" })));
@@ -449,6 +470,10 @@ for (const variant of variants) {
   for (const link of ["direct", "relay"]) {
     try {
       await fresh(variant, link);
+      if (LAB.startsWith("w")) {
+        await waits(variant, link);
+        continue;
+      }
       if (LAB.startsWith("x")) {
         await repeat(variant, link);
         continue;
