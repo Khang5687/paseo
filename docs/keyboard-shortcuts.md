@@ -220,6 +220,7 @@ surface must not clear a newer owner's declaration during a tab switch. Web keep
 its DOM-derived scope.
 
 Escape interrupts an agent only in the message input or an unclaimed surface.
+While the composer's `/` or `@` list is open, the composer's handler closes the list instead.
 A focused terminal excludes that binding. The source leaves terminal Escape alone;
 terminal Escape/Ctrl forwarding is a separate feature. `` Ctrl+` ``, the terminal drawer
 toggle on every platform, is the exception: it fires from a focused terminal so the

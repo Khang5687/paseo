@@ -94,6 +94,17 @@ async function searchRewindActions(page: Page): Promise<Locator> {
   return palette;
 }
 
+/** The Command Center does not show the message, so it always asks before it goes back. */
+async function rewindFromCommandCenter(page: Page, palette: Locator, accept = true): Promise<void> {
+  const answered = page.waitForEvent("dialog").then(async (dialog) => {
+    expect(dialog.message()).toContain(REWIND_ACTIONS["Rewind conversation"]);
+    await (accept ? dialog.accept() : dialog.dismiss());
+    return undefined;
+  });
+  await rewindAction(palette, "Rewind conversation").click();
+  await answered;
+}
+
 const REWIND_ACTIONS = {
   "Rewind conversation": "You cannot undo this. Removes your last message and the answer.",
   "Rewind files":
@@ -359,7 +370,14 @@ test.describe("Rewind sheet", () => {
         const palette = await searchRewindActions(page);
         await expect(rewindAction(palette, "Rewind files")).toBeVisible();
         await expect(rewindAction(palette, "Rewind conversation and files")).toBeVisible();
-        await rewindAction(palette, "Rewind conversation").click();
+
+        await palette.getByRole("textbox").fill("answer");
+        await expect(palette.getByText("Rewind conversation", { exact: true })).toHaveCount(0);
+
+        await palette.getByRole("textbox").fill("rewind last turn");
+        await rewindFromCommandCenter(page, palette, false);
+        await expectUserMessageVisible(page, latestPrompt);
+        await rewindFromCommandCenter(page, await searchRewindActions(page));
 
         await expectUserMessageVisible(page, firstPrompt);
         await expect(userMessage(page, latestPrompt)).toHaveCount(0);
@@ -416,7 +434,7 @@ test.describe("Rewind sheet", () => {
       const palette = await searchRewindActions(page);
       await expect(palette.getByText("No matches", { exact: true })).toBeVisible();
       await releaseHeldCatchUp(page, gate);
-      await rewindAction(palette, "Rewind conversation").click();
+      await rewindFromCommandCenter(page, palette);
 
       await expectUserMessageVisible(page, cachedPrompt);
       await expectComposerText(page, latestPrompt);
@@ -569,7 +587,7 @@ test.describe("Rewind sheet", () => {
       await expectComposerVisible(page);
       await session.client.waitForFinish(session.agentId);
       gate.holdNextClientRequest("agent.rewind.request");
-      await rewindAction(await searchRewindActions(page), "Rewind conversation").click();
+      await rewindFromCommandCenter(page, await searchRewindActions(page));
       await gate.waitForHeldClientRequest();
       await fillComposerDraft(page, "Newer prompt");
       const send = page.getByRole("button", { name: "Send message", exact: true });
@@ -701,8 +719,7 @@ test.describe("Rewind sheet", () => {
       await session.client.waitForFinish(session.agentId);
       await expectAgentIdle(page);
 
-      const palette = await searchRewindActions(page);
-      await rewindAction(palette, "Rewind conversation").click();
+      await rewindFromCommandCenter(page, await searchRewindActions(page));
       await expect(page.getByTestId("app-toast-message")).toHaveText(rewindError);
 
       await userMessage(page, firstPrompt).hover();

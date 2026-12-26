@@ -29,6 +29,11 @@ interface UseRewindAgentMutationInput {
 interface RewindAgentInput {
   mode: RewindMode;
   rewoundText: string;
+  /**
+   * What the rewind does, for a caller that does not show the message it goes back to. The rewind
+   * then always asks first, in these words.
+   */
+  description?: string;
   /** Runs once the user agreed to what the rewind stops, just before it starts. */
   onStart?: () => void;
 }
@@ -122,7 +127,8 @@ export function useRewindAgentMutation(input: UseRewindAgentMutationInput): {
     async (rewindInput: RewindAgentInput) => {
       const isRewinding = () => queryClient.isMutating({ mutationKey, exact: true }) > 0;
       if (isRewinding()) return;
-      if (!(await confirmRewind({ serverId, agentId, mode: rewindInput.mode }))) return;
+      const { mode, description } = rewindInput;
+      if (!(await confirmRewind({ serverId, agentId, mode, description }))) return;
       // Another rewind of this chat may have started while the question was open.
       if (isRewinding()) return;
       rewindInput.onStart?.();

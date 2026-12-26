@@ -94,6 +94,8 @@ interface AgentAutocompleteResult {
   status: AutocompleteStatus | null;
   onSelectOption: (option: AutocompleteOption, input?: AgentAutocompleteInputSnapshot) => void;
   onKeyPress: (event: AgentAutocompleteKeyPressEvent) => boolean;
+  /** Closes the list; false when none is open. The key that calls it then does nothing else. */
+  dismiss: () => boolean;
 }
 
 interface AgentAutocompleteSnapshot {
@@ -540,6 +542,30 @@ function useLoadingRevealed(isMenuOpen: boolean): boolean {
   return revealed;
 }
 
+/**
+ * Closes the list and keeps it closed for the `/` or `@` that opened it; a new one opens a list
+ * again. A message that is only a half command goes with its list.
+ */
+function useListDismissal(input: {
+  targetKey: string;
+  mode: AutocompleteMode;
+  text: string;
+  range: { start: number; end: number } | null;
+  clear: () => void;
+}) {
+  const { targetKey, mode, text, range } = input;
+  const opener = range && `${mode}:${range.start}`;
+  const holdsOnlyCommand = mode === "command" && range?.start === 0 && range.end === text.length;
+  const [dismissed, setDismissed] = useKeyedState<string | null>(targetKey, null);
+  useEffect(() => {
+    if (dismissed !== null && dismissed !== opener) setDismissed(null);
+  }, [dismissed, opener, setDismissed]);
+  return {
+    isDismissed: opener !== null && dismissed === opener,
+    closeList: () => (holdsOnlyCommand ? input.clear() : setDismissed(opener)),
+  };
+}
+
 /** The names command rows and status rows show: the provider's label and each plugin's name. */
 function useCommandSourceNames(input: {
   serverId: string;
@@ -779,12 +805,21 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
 
-  const canShowAutocomplete = resolveAutocompleteIsVisible({
+  const { isDismissed, closeList } = useListDismissal({
+    targetKey,
     mode,
-    canLoadCommands,
-    serverId,
-    autocompleteCwd,
+    text: userInput,
+    range: activeFileMention ?? activeSlashCommand ?? activeSlashArgument,
+    clear: () => setUserInput(""),
   });
+  const canShowAutocomplete =
+    !isDismissed &&
+    resolveAutocompleteIsVisible({
+      mode,
+      canLoadCommands,
+      serverId,
+      autocompleteCwd,
+    });
 
   const commandsState = resolveCommandsState({
     canListCommands,
@@ -1046,12 +1081,15 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     }),
     scope: targetKey,
     onSelectOption: selectOptionFromKeyPress,
-    onEscape:
-      mode === "command" && activeSlashCommand?.position === "start"
-        ? () => setUserInput("")
-        : undefined,
     enterSelects: argumentAutocomplete.enterSelects,
   });
+
+  // The command list counts as open from the `/` on, also while its commands still load.
+  const isOpen = isMenuVisible || isCommandMenuOpen;
+  const dismiss = () => {
+    if (isOpen) closeList();
+    return isOpen;
+  };
 
   return {
     isVisible: isMenuVisible,
@@ -1060,6 +1098,7 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     status,
     onSelectOption,
     onKeyPress,
+    dismiss,
   };
 }
 

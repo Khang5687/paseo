@@ -125,6 +125,33 @@ it("rule: going back never stops work without asking first, and the question say
   );
 });
 
+it("rule: a rewind from the Command Center always asks first, in the words of its row", async () => {
+  const chat = openChat();
+  const description = "You cannot undo this. Removes your last message and the answer.";
+  await assertProperty(
+    asyncProperty(
+      chatWork,
+      constantFrom<RewindMode>("conversation", "files", "both"),
+      boolean(),
+      async (work, mode, answer) => {
+        seedChats(SERVER_ID, [makeChat({ serverId: SERVER_ID, id: "chat", ...workFields(work) })]);
+        seedProviderSubagents(SERVER_ID, "chat", work);
+        screen.answer = answer;
+        screen.events = [];
+
+        await act(() =>
+          chat.result.current.rewindAgent({ mode, rewoundText: "Fix login", description }),
+        );
+
+        const [question, ...after] = screen.events;
+        expect(question!.split("\n").at(-1)).toBe(description);
+        expect(question!.includes("stops the agent")).toBe(work.working);
+        expect(after).toEqual(answer ? ["went back"] : []);
+      },
+    ),
+  );
+});
+
 it("asks before a rewind stops a working chat, and leaves it alone on a no", async () => {
   const working = workFields({ working: true, jobs: 0, jobsReportedAs: "summary" });
   seedChats(SERVER_ID, [makeChat({ serverId: SERVER_ID, id: "chat", ...working })]);

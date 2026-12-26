@@ -79,6 +79,8 @@ export function RewindCommandCenterRegistration({
         kind: "action",
         title: item.label,
         subtitle: item.description,
+        // Everyday words such as "answer" stand in that line. They look for a chat, not for this.
+        searchSubtitle: false,
         icon: getCommandCenterIcon(Undo2),
       },
       run: async () => {
@@ -87,6 +89,7 @@ export function RewindCommandCenterRegistration({
           await rewindAgent({
             mode: item.mode,
             rewoundText: message.text,
+            description: item.description,
             onStart: () => {
               dismiss = toast.show(`${item.label}…`, { durationMs: null });
             },
