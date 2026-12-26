@@ -102,6 +102,7 @@ describe("notification open", () => {
     const agents: unknown[] = [];
     const routes: string[] = [];
     const terminals: unknown[] = [];
+    const calledHosts: string[] = [];
     const router = createNotificationOpenRouter({
       source,
       openAgent: (target) => {
@@ -114,8 +115,11 @@ describe("notification open", () => {
         routes.push(route);
       },
       whenReadyToNavigate,
+      callHost: (serverId) => {
+        calledHosts.push(serverId);
+      },
     });
-    return { source, agents, routes, terminals, router };
+    return { source, agents, routes, terminals, calledHosts, router };
   }
 
   it("takes the launch tap once across remounts", async () => {
@@ -146,13 +150,14 @@ describe("notification open", () => {
     const readiness = new Promise<void>((resolve) => {
       ready = resolve;
     });
-    const { source, agents, router } = setup(() => readiness);
+    const { source, agents, calledHosts, router } = setup(() => readiness);
     const stop = router.start();
     await flush();
     expect(agents).toEqual([]);
     expect(source.acknowledged).toEqual([]);
     // The chat restored at a start can be this one, and it asks the host before the tap opens it.
     expect(announcedNews.has("host", "agent")).toBe(true);
+    expect(calledHosts).toEqual(["host"]);
     ready();
     await flush();
     expect(agents).toEqual([{ serverId: "host", agentId: "agent" }]);
