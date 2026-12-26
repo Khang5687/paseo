@@ -15,10 +15,11 @@
 //   node scripts/fork-check.mjs --results <file> also write per-file pass/fail as JSON (the GitHub
 //                                                jobs upload it; fork-build merges them)
 //   node scripts/fork-check.mjs --job static     one part of the check, for the GitHub jobs that run
-//                      --job "unit 2/5"          it side by side: static is typecheck, lint and the
-//                      --job "e2e 3/14"          feature list; unit and e2e are one slice of the test
-//                                                files, split by how long each took before
-//                                                (FORK_CHECK_TIMES, JSON of file to seconds)
+//                      --job "unit 2/5"          it side by side: static is typecheck, lint, the
+//                      --job "e2e 3/14"          feature list and, when our Android code differs from
+//                                                origin/main, its compile; unit and e2e are one slice
+//                                                of the test files, split by how long each took
+//                                                before (FORK_CHECK_TIMES, JSON of file to seconds)
 //   node scripts/fork-check.mjs --job list       only the feature list, which reads the merge history
 //   node scripts/fork-check.mjs --shard 3/8      the same as --job "e2e 3/8"
 //   node scripts/fork-check.mjs --all            every unit and browser test of the repo, listed or
@@ -40,6 +41,8 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { waitForTurn } from "./fork-heavy.mjs";
 import {
+  androidCompileErrors,
+  androidCompileTasks,
   everyTestFile,
   featureVerdicts,
   loadFeatures,
@@ -51,6 +54,7 @@ import {
   playwrightFileResults,
   playwrightFileSeconds,
   playwrightRetried,
+  touchesAndroidCode,
   validateFeatures,
   vitestFileResults,
   vitestFileSeconds,
@@ -213,6 +217,44 @@ async function staticStep() {
     ...(await run("typecheck", "npm", ["run", "typecheck"])),
   });
   staticResults.push({ name: "lint", ...(await run("lint", "npm", ["run", "lint"])) });
+  // Only a GitHub job has the Android SDK for sure.
+  if (job !== null) await compileAndroid();
+}
+
+const gitLines = (...gitArgs) => {
+  const result = spawnSync("git", gitArgs, { cwd: root, encoding: "utf8", maxBuffer: 2 ** 26 });
+  return result.status === 0 ? result.stdout.split("\n").filter(Boolean) : null;
+};
+
+// Nothing else here reads Kotlin or Java, so an error in it stayed unseen until the app was built.
+async function compileAndroid() {
+  const changed = gitLines("diff", "--name-only", "origin/main...HEAD");
+  if (changed === null) {
+    progress("origin/main not found; skipping the Android compile");
+    return;
+  }
+  const gradleFiles = gitLines("ls-files", "packages/*/android/build.gradle");
+  if (!touchesAndroidCode(changed, gradleFiles)) return;
+  const env = {
+    // React Native's Gradle plugin asks for this one; a GitHub machine has several.
+    JAVA_HOME: process.env.JAVA_HOME_21_X64 ?? process.env.JAVA_HOME,
+    CI: "1",
+    NODE_ENV: "production",
+  };
+  const prebuild = ["expo", "prebuild", "--platform", "android", "--no-install", "--clean"];
+  const app = "packages/app";
+  let step = await run("android-prebuild", "npx", prebuild, { cwd: app, env });
+  if (step.ok) {
+    const tasks = androidCompileTasks(
+      gradleFiles,
+      (folder) => readJson(path.join(root, folder, "package.json")).name,
+    );
+    const gradleArgs = ["--no-daemon", "--continue", ...tasks];
+    step = await run("android-compile", "./gradlew", gradleArgs, { cwd: `${app}/android`, env });
+  }
+  const errors = step.ok ? [] : androidCompileErrors(readFileSync(step.logPath, "utf8"));
+  const shown = errors.length > 0 ? ` (${errors.slice(0, 5).join("; ")})` : "";
+  staticResults.push({ name: `Android compile${shown}`, ...step });
 }
 
 // One job has its machine to itself; a check beside other work keeps to two.

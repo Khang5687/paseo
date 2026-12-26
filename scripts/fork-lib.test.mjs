@@ -5,6 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import {
+  androidCompileErrors,
+  androidCompileTasks,
   conflictBlocks,
   everyTestFile,
   FEATURES_DIR,
@@ -22,6 +24,7 @@ import {
   playwrightFileSeconds,
   playwrightRetried,
   riskReport,
+  touchesAndroidCode,
   validateFeatures,
   vitestFileResults,
   vitestFileSeconds,
@@ -569,4 +572,56 @@ test("rule: a list of routes an older app left behind never reaches the type che
     }),
     { interruptAfterTimeLimit: 60_000, numRuns: 12 },
   );
+});
+
+const gradleFiles = [
+  "packages/app/modules/paseo-scroll/android/build.gradle",
+  "packages/expo-two-way-audio/android/build.gradle",
+];
+
+test("our Android code is compiled when it changed, and only then", () => {
+  const scroll = "packages/app/modules/paseo-scroll";
+  const code = `${scroll}/android/src/main/java/sh/paseo/scroll/PaseoScrollView.java`;
+  assert.equal(touchesAndroidCode(["docs/a.md", code], gradleFiles), true);
+  assert.equal(touchesAndroidCode([gradleFiles[1]], gradleFiles), true);
+  assert.equal(
+    touchesAndroidCode(
+      [
+        `${scroll}/ios/PaseoScrollViewComponentView.mm`,
+        `${scroll}/android/src/androidTest/java/sh/paseo/scroll/SelectableTextTouchTest.kt`,
+        "packages/app/src/android/build.ts",
+      ],
+      gradleFiles,
+    ),
+    false,
+  );
+});
+
+test("each Android project is compiled under the name autolinking gives it", () => {
+  const names = {
+    "packages/app/modules/paseo-scroll": "paseo-scroll",
+    "packages/expo-two-way-audio": "@getpaseo/expo-two-way-audio",
+  };
+  assert.deepEqual(
+    androidCompileTasks(gradleFiles, (folder) => names[folder]),
+    [
+      ":paseo-scroll:compileReleaseJavaWithJavac",
+      ":getpaseo-expo-two-way-audio:compileReleaseJavaWithJavac",
+    ],
+  );
+});
+
+test("a failed Android compile names the file, the line and the reason", () => {
+  const log = [
+    "> Task :paseo-scroll:compileReleaseKotlin FAILED",
+    "w: file:///r/scroll/PaseoScrollPackage.kt:7:3 'x' is deprecated.",
+    "e: file:///r/scroll/PaseoScrollPackage.kt:12:5 Unresolved reference 'nope'.",
+    "/r/scroll/PaseoScrollView.java:30: warning: [removal] y",
+    "/r/scroll/PaseoScrollView.java:36: error: illegal forward reference",
+    "FAILURE: Build failed with an exception.",
+  ].join("\n");
+  assert.deepEqual(androidCompileErrors(log), [
+    "PaseoScrollPackage.kt:12:5 Unresolved reference 'nope'.",
+    "PaseoScrollView.java:36 illegal forward reference",
+  ]);
 });
