@@ -1,9 +1,13 @@
 // Fork-only (Khang5687/paseo); never upstreamed.
 // Pure logic of scripts/fork-ready.mjs: the handoff file, what a PR still lacks, which ready PRs a
-// check should include, and the message the waiting agent gets.
+// check should include, whether a branch holds upstream commits main lacks, and the message the
+// waiting agent gets.
 import { FEATURES_DIR } from "./fork-lib.mjs";
 
-/** The `## Open` entries of the handoff file: PR number, branch and status. */
+/** The PRs a "stacked on" line names. */
+export const prNumbers = (text) => [...text.matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
+
+/** The `## Open` entries of the handoff file: PR number, branch, status and what it is stacked on. */
 export function openEntries(text) {
   const open = /^## Open\n([\s\S]*?)(?=^## |(?![\s\S]))/m.exec(text)?.[1] ?? "";
   return open
@@ -15,6 +19,7 @@ export function openEntries(text) {
         pr: Number(head[1]),
         branch: head[2],
         status: /^- status: *(.*)$/m.exec(entry)?.[1].trim() ?? "",
+        stackedOn: prNumbers(/^- stacked on: *(.*)$/m.exec(entry)?.[1] ?? ""),
       };
     })
     .filter(Boolean);
@@ -43,6 +48,28 @@ export function setEntry(text, { pr, branch }, fields) {
     entry = known.test(entry) ? entry.replace(known, () => line) : `${entry}\n${line}`;
   }
   return text.slice(0, start) + entry + tail + text.slice(end);
+}
+
+// scripts/fork-sync.mjs merges upstream on this branch: bringing in new commits is its job.
+const SYNC_BRANCH = "fork-sync";
+
+/**
+ * Says how many upstream commits HEAD holds that fork main lacks, and the way out; null when there
+ * are none. Merging such a branch would sync main with upstream by accident. What the branches in
+ * `stackedOn` hold is theirs to answer for. `git(...args)` returns what git printed.
+ */
+export function strayUpstream({ git, branch, stackedOn }) {
+  if (branch === SYNC_BRANCH) return null;
+  const shared = git("merge-base", "--all", "HEAD", "upstream/main").split("\n");
+  const count = Number(git("rev-list", "--count", ...shared, "--not", "origin/main", ...stackedOn));
+  if (count === 0) return null;
+  const base = git("merge-base", "origin/main", "upstream/main").slice(0, 10);
+  return `${branch} holds ${count} upstream commit(s) that fork main does not have yet. Merging it would bring them all in. Nothing was pushed or changed.
+- Nobody else builds on this branch: move your own commits to the newest upstream commit main has, then rerun this.
+    git rebase --onto ${base} ${shared[0].slice(0, 10)}
+    git push --force-with-lease      (only when it was pushed before)
+    node ~/git/paseo/scripts/fork-prepare.mjs --update      (the packages of the older base)
+- Another branch is stacked on it: do not rewrite it. Rerun this after the next sync has brought main up to upstream, or put your commits on a new branch from ${base} with \`git cherry-pick\`.`;
 }
 
 const isTest = (file) => /\.(test|spec)\.[cm]?[jt]sx?$/.test(file);

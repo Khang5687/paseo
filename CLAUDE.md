@@ -141,20 +141,20 @@ Everything else is a short-lived work branch.
 ### Starting a change
 
 1. One change per branch. A change is one fix or one feature a maintainer could review alone in one sitting. If you are about to touch two unrelated subsystems, that is two branches.
-2. Cut the branch from `upstream/main`, not from fork `main`:
+2. Cut the branch from the newest upstream commit fork `main` has, not from fork `main` itself. `fork-worktree.mjs` in step 5 does it; by hand:
    ```bash
-   git fetch upstream
-   git checkout -b <type>/<area>-<what> upstream/main
+   git fetch origin && git fetch upstream
+   git checkout -b <type>/<area>-<what> $(git merge-base origin/main upstream/main)
    ```
    `type` is `fix` or `feat`; `area` is the package or provider (`omp`, `app`, `server`, `plugin`). Examples: `fix/omp-compact-command`, `feat/omp-goal-command`.
-   A branch cut from fork `main` carries every other change with it, and its upstream PR becomes unreviewable.
+   A branch cut from fork `main` carries every other change with it, and its upstream PR becomes unreviewable. One cut from `upstream/main` brings every upstream commit since the last sync into fork `main` when it merges; `fork-ready.mjs` refuses it.
 3. If the change needs another unmerged change, cut from that branch instead and write `Stacked on #N` as the first line of the PR body. Merge order follows the stack.
 4. Open the draft PR right away, before writing code, with a one-line body, and add your entry to the handoff file (see below). The PR list and `~/git/paseo-HANDOFF.md` are the registry of who is working on what; every agent checks both before cutting a branch.
 5. Work in a worktree, not in the main checkout, so parallel agents never share a working tree:
    ```bash
    node scripts/fork-worktree.mjs add <branch-slug> <branch> [<base>]
    ```
-   It makes `../paseo-<branch-slug>` on that branch, creating the branch from `<base>` (default `upstream/main`) when it is new, with `node_modules`, built packages and typecheck state in place. Run nothing else before the first commit. Its `node_modules` files are shared with other worktrees and read-only; `docs/development.md` says how to try an edit in one.
+   It makes `../paseo-<branch-slug>` on that branch, creating the branch from `<base>` (default: the commit of step 2) when it is new, with `node_modules`, built packages and typecheck state in place. Run nothing else before the first commit. Its `node_modules` files are shared with other worktrees and read-only; `docs/development.md` says how to try an edit in one.
    Each worktree has its own `.dev/paseo-home`; two dev daemons on the default port collide, so set `PASEO_LISTEN` or use the `/tmp/paseo-*-home` pattern when you need a daemon.
 
 ### While working
@@ -229,7 +229,7 @@ Give every agent the same shape of brief. One job, one branch, one PR:
 
 ```
 Task: <one sentence: what is broken or missing, and what done looks like>.
-Branch: <type>/<area>-<what>, cut from upstream/main (or "stacked on <branch>").
+Branch: <type>/<area>-<what>, cut from the newest upstream commit fork main has, the default of `fork-worktree.mjs` (or "stacked on <branch>").
 Worktree: ../paseo-<slug>; if it does not exist yet, `node scripts/fork-worktree.mjs add <slug> <branch>` in the main checkout.
 Scope: only this. Note anything else you find in the PR body under "Seen but not fixed".
 Mobile: check the change in the web app at phone width (390×844), reached by tapping, and fill in the docs/qa.md platform table in the PR body.

@@ -10,6 +10,7 @@
 //   --draft               stop after the push: PR, feature file and handoff entry, no check
 //   --dry-run             say what is missing and what would be checked; change nothing
 //
+// 0. Refuses a branch that holds upstream commits fork main lacks, before anything is pushed.
 // 1. Pushes the branch, opens the draft PR when there is none, adds the handoff entry, and writes a
 //    feature file from the tests the branch touched when it has none.
 // 2. Names everything the PR still lacks, all at once, and stops there (exit 1).
@@ -41,12 +42,14 @@ import {
   checkVerdict,
   openEntries,
   planMerge,
+  prNumbers,
   proposeFeature,
   readyMessage,
   readyProblems,
   runUrl,
   setEntry,
   shipsIn,
+  strayUpstream,
 } from "./fork-ready-lib.mjs";
 import { REPO } from "./fork-release-lib.mjs";
 
@@ -120,6 +123,9 @@ function main() {
   const files = git("diff", "--name-only", "origin/main...HEAD").split("\n").filter(Boolean);
   if (files.length === 0) stop(`${branch} has no commits of its own yet. Commit first.`);
 
+  const stray = strayUpstream({ git, branch, stackedOn: stackedRefs(git, branch) });
+  if (stray) stop(stray);
+
   if (!dryRun) git("push", "--quiet", "--set-upstream", "origin", "HEAD");
   const pull = pullRequest(branch, dryRun);
   const stackedOn = args.stacked ?? "none";
@@ -190,6 +196,22 @@ function main() {
     return;
   }
   startWorker(root, { pull, branch, prs, what, head: git("rev-parse", "HEAD") });
+}
+
+/** The branches this one is stacked on, by --stacked or else its handoff entry. */
+function stackedRefs(git, branch) {
+  const entries = openEntries(readFileSync(HANDOFF, "utf8"));
+  const prs =
+    args.stacked === undefined
+      ? (entries.find((entry) => entry.branch === branch)?.stackedOn ?? [])
+      : prNumbers(args.stacked);
+  return entries
+    .filter(({ pr }) => prs.includes(pr))
+    .map((entry) => {
+      const ref = `refs/remotes/origin/${entry.branch}`;
+      git("fetch", "--quiet", "origin", `+refs/heads/${entry.branch}:${ref}`);
+      return ref;
+    });
 }
 
 /** This branch's PR: opened as a draft when there is none, its title and body brought up to date. */
