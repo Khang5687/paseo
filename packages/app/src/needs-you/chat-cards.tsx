@@ -235,7 +235,7 @@ const styles = StyleSheet.create((theme) => ({
     flexGrow: 9999,
     flexShrink: 1,
     flexBasis: 160,
-    minWidth: 0,
+    minWidth: 160,
   },
   sectionActions: {
     flexGrow: 1,

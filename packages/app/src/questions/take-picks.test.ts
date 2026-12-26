@@ -168,3 +168,12 @@ it("rule: All picks takes each pick he did nothing with, and changes no other ca
     { numRuns: 300 },
   );
 });
+
+it("leaves words alone that reached the card after the picks were counted", () => {
+  const card = { agent: 0, pick: "the first one", did: "nothing", pushedBack: false } as const;
+  const chats = ask([card, card]);
+  const picks = listPicksToTake(chats, shownAnswer);
+  saveQuestionAnswer({ serverId: "host-0", agentId: "agent-0", questionId: "Q0", answer: WORDS });
+  takePicks(picks);
+  expect(readAnswers(chats).map(({ answer }) => answer)).toMatchObject([WORDS, { pick: true }]);
+});

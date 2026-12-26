@@ -1,15 +1,28 @@
 import type { AgentOpenQuestion, AgentQuestionAnswer } from "@getpaseo/protocol/messages";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
-import { hasUnsentAnswer } from "./answer-message";
-import { foldAnsweredCards, saveQuestionAnswer } from "./answer-store";
+import { answerOnCard, hasUnsentAnswer } from "./answer-message";
+import {
+  answerKey,
+  foldAnsweredCards,
+  questionAnswerScopeKey,
+  saveQuestionAnswer,
+  useQuestionAnswerStore,
+} from "./answer-store";
 
 /** What All picks takes: the agent's pick on one question. */
 export interface PickToTake {
   serverId: string;
   agentId: string;
   question: AgentOpenQuestion;
-  /** Files already attached to the half answer; taking the pick keeps them. */
-  files: AgentQuestionAnswer["files"];
+}
+
+function answerNow({ serverId, agentId, question }: PickToTake): AgentQuestionAnswer | undefined {
+  const { answers, typing } = useQuestionAnswerStore.getState();
+  return answerOnCard(
+    question,
+    answers[questionAnswerScopeKey(serverId, agentId)]?.[question.id],
+    answerKey(serverId, agentId, question.id) in typing,
+  );
 }
 
 /**
@@ -23,9 +36,8 @@ export function listAgentPicks(
   answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
 ): PickToTake[] {
   return questions.flatMap((question): PickToTake[] => {
-    const answer = answerFor(question);
-    if (!question.pick || question.reply || hasUnsentAnswer(answer)) return [];
-    return [{ serverId, agentId, question, files: answer?.files ?? [] }];
+    if (!question.pick || question.reply || hasUnsentAnswer(answerFor(question))) return [];
+    return [{ serverId, agentId, question }];
   });
 }
 
@@ -43,16 +55,22 @@ export function listPicksToTake(
   );
 }
 
-/** Takes the agent's pick on every listed question and folds their cards. Nothing is sent. */
+/**
+ * Takes the agent's pick on every listed question and folds their cards, keeping files he attached.
+ * Nothing is sent. The box he types in may hand over its words after the list was made, so a card
+ * that holds an answer by now is left alone.
+ */
 export function takePicks(picks: readonly PickToTake[]): void {
-  for (const { serverId, agentId, question, files } of picks) {
+  const taken = picks.filter((pick) => !hasUnsentAnswer(answerNow(pick)));
+  for (const pick of taken) {
+    const { serverId, agentId, question } = pick;
     saveQuestionAnswer({
       serverId,
       agentId,
       questionId: question.id,
       question,
-      answer: { pick: true, text: "", files },
+      answer: { pick: true, text: "", files: answerNow(pick)?.files ?? [] },
     });
   }
-  foldAnsweredCards(picks);
+  foldAnsweredCards(taken);
 }
