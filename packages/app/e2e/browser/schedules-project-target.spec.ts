@@ -2,6 +2,7 @@ import { createServer, type Socket } from "node:net";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
 import { addScheduleHostAndReload, createScheduleHost } from "../support/helpers/schedule-host";
+import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { TEST_HOST_LABEL } from "../support/helpers/daemon-registry";
 import { seedWorkspace, type SeededWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
@@ -239,6 +240,29 @@ test.describe("Schedules project target", () => {
     await openNewScheduleSheet(page);
     await page.getByRole("button", { name: "Cancel" }).click();
     await expectScheduleSheetClosedAndStable(page);
+  });
+
+  test("a new schedule opens with the project and model of the chat he came from", async ({
+    page,
+  }) => {
+    const chat = await seedMockAgentWorkspace({
+      repoPrefix: "schedule-from-chat-",
+      title: "Schedule chat",
+      model: "ten-second-stream",
+    });
+    cleanupTasks.push(() => chat.cleanup());
+
+    await page.setViewportSize(MOBILE_SHEET_VIEWPORT);
+    await openAgentRoute(page, chat);
+    await page.getByRole("button", { name: "Open menu", exact: true }).click();
+    await page.getByRole("button", { name: "Schedules" }).click();
+    await expect(page.getByTestId("schedules-empty-new")).toBeVisible({ timeout: 30_000 });
+    await openNewScheduleSheet(page);
+    await expect(page.getByTestId("schedule-project-trigger")).toContainText("schedule-from-chat-");
+    await expect(page.getByTestId("schedule-model-trigger")).toContainText("Ten second stream");
+    await page.screenshot({ path: test.info().outputPath("schedule-from-chat.png") });
+    await page.getByLabel("Prompt").fill("Summarize the project status.");
+    await expect(page.getByRole("button", { name: "Create schedule" })).toBeEnabled();
   });
 
   test("creates a schedule from a project picker instead of a raw CWD selector", async ({

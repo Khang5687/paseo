@@ -233,6 +233,74 @@ it("rule: Create is ready, or the form says what is still missing", () => {
   );
 });
 
+/** Where he came from: a chat on one of the two hosts, one on a host that is gone, or no chat. */
+const STARTS = {
+  "chat on host a": { serverId: "host-a", cwd: "/repo/a", provider: "mock", model: "model-a" },
+  "chat on host b": {
+    serverId: "host-b",
+    cwd: "/repo/b",
+    provider: "mock",
+    model: "model-b",
+    thinkingOptionId: "low",
+  },
+  "project without an agent": { serverId: "host-a", cwd: "/repo/a" },
+  "chat on a host that is gone": { serverId: "host-c", cwd: "/repo/c", provider: "mock" },
+  "no chat": null,
+};
+const LAST_MODEL_B: FormPreferences = {
+  provider: "mock",
+  providerPreferences: { mock: { model: "model-b" } },
+};
+const MODELS_OF = { "host-a": HOST_A_MODELS, "host-b": HOST_B_MODELS };
+const CWD_OF = { "host-a": "/repo/a", "host-b": "/repo/b" };
+
+it("rule: a new schedule opens with the project and model of the chat he came from", () => {
+  assertProperty(
+    property(
+      constantFrom(...Object.values(STARTS)),
+      constantFrom<FormPreferences>({}, LAST_MODEL_B),
+      constantFrom("before", "after"),
+      constantFrom(null, "host-a" as const, "host-b" as const),
+      (start, preferences, projectsArrive, otherProject) => {
+        const form = open({
+          mode: "create",
+          defaults: {
+            serverId: null,
+            start,
+            projectTargets: projectsArrive === "before" ? PROJECT_TARGETS : [],
+            preferences,
+          },
+        });
+        form.setPrompt("Look at the tests.");
+        form.applyProjectTargets(PROJECT_TARGETS);
+        const isOpen = start !== null && start.serverId !== "host-c";
+        expect(form.getState().workingDir).toBe(isOpen ? start.cwd : "");
+        if (!isOpen) expect(form.getState().selectedServerId).toBeNull();
+
+        if (otherProject) {
+          const key = otherProject === "host-a" ? "project-a" : "project-b";
+          form.setProject(buildProjectOptionId(otherProject, key), { label: key });
+        }
+        const serverId = otherProject ?? (isOpen ? (start.serverId as "host-a" | "host-b") : null);
+        if (!serverId) return;
+        form.applyProviderSnapshot(serverId, providerSnapshot(MODELS_OF[serverId]));
+        const state = form.getState();
+        expect(state.workingDir).toBe(CWD_OF[serverId]);
+        if (isOpen && start.serverId === serverId && "model" in start) {
+          expect(state).toMatchObject({ selectedModel: start.model, canSubmit: true });
+          if ("thinkingOptionId" in start) {
+            expect(state.selectedThinkingOptionId).toBe(start.thinkingOptionId);
+          }
+        } else {
+          // As before: the model he took last, or the first one there is, or none.
+          const last = preferences.provider ? MODELS_OF[serverId][0]!.id : "";
+          expect(state.selectedModel).toBe(last);
+        }
+      },
+    ),
+  );
+});
+
 describe("schedule form model", () => {
   it("keeps Ultra Code available in the schedule effort picker", () => {
     const model = "claude-opus-4-8";
