@@ -1,0 +1,15 @@
+{
+  "pr": 643,
+  "title": "test: seven test files no longer fail for reasons of their own",
+  "tests": [
+    "packages/app/src/components/attachment-lightbox.test.tsx",
+    "packages/app/src/keyboard/gpui-shortcuts.test.ts",
+    "packages/app/src/panels/retained-chat-content.browser.test.tsx",
+    "packages/app/src/screens/settings/shortcut-row-name.test.ts",
+    "packages/server/src/server/connected-hosts/link-account.test.ts"
+  ],
+  "e2e": [
+    "packages/app/e2e/browser/composer.spec.ts",
+    "packages/app/e2e/browser/message-search-sleeping-host.spec.ts"
+  ]
+}

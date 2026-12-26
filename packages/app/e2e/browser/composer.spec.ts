@@ -1703,21 +1703,25 @@ test.describe("Composer autocomplete, mentions, and recall", () => {
   }) => {
     const gate = await installDaemonWebSocketGate(page);
     installCommandsTransformer(gate);
-
-    await test.step("keeps New workspace off running-agent command list before a project is chosen", async () => {
-      await page.goto("/new");
-      await expectNewWorkspaceProjectSelected(page, "Choose project");
-      await composerLocator(page).fill("/");
-      const popover = autocompletePopover(page).first();
-      await expect(popover).toContainText("Choose a project to see commands", { timeout: 30_000 });
-      await expect(popover).not.toContainText("/clear");
-      await expect(popover).not.toContainText("/exit");
-      expect(getAgentCommandRequests(gate)).toEqual([]);
-      await composerLocator(page).fill("");
-    });
-
     const seeded = await seedWorkspace({ repoPrefix: "autocomplete-new-workspace-" });
+
     try {
+      await test.step("keeps New workspace off running-agent command list before a project is chosen", async () => {
+        // With a project the screen picks it, with none it starts with no project. A link to a folder
+        // that is no project leaves the choice open.
+        await page.goto(`/new?serverId=${getServerId()}&dir=/nope/nope`);
+        await expectNewWorkspaceProjectSelected(page, "Choose project");
+        await composerLocator(page).fill("/");
+        const popover = autocompletePopover(page).first();
+        await expect(popover).toContainText("Choose a project to see commands", {
+          timeout: 30_000,
+        });
+        await expect(popover).not.toContainText("/clear");
+        await expect(popover).not.toContainText("/exit");
+        expect(getAgentCommandRequests(gate)).toEqual([]);
+        await composerLocator(page).fill("");
+      });
+
       await test.step("shows autocomplete after branch picker and hides it while creating workspace", async () => {
         gate.holdNextClientRequest("workspace.create.request");
         await gotoAppShell(page);
