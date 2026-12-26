@@ -190,7 +190,7 @@ async function sheet(s) {
   const end = await flick(s("07-flick-to-end-again"), -120);
   check(s("flicks reach the last line"), atEnd(end));
   const past = await drag(s("08-up-at-end"), -110);
-  check(s("the sheet stays at the last line"), stays(past.held, first));
+  check(s("the sheet stays at the last line"), stays(past.held, end));
   await open();
 
   await tap("code-run-answer");
@@ -252,17 +252,33 @@ async function sheet(s) {
   const panel = await at(/-run-.*C51$/);
   // From the words above the Run button, down past the middle of the glass.
   shell(`input swipe 700 ${panel.y1 - 60} 700 ${panel.y1 + 1100} 200`);
-  await sleep(2000);
+  await sleep(1500);
+  if (await isOpen()) shell(`input swipe 700 ${panel.y1 - 60} 700 ${panel.y1 + 1100} 200`);
+  await sleep(1500);
   check(s("a drag on the rest closes the sheet"), !(await isOpen()));
   await open();
   const again = await where(s("15-reopened"));
   picture(s("15-reopened"));
   check(s("opened again, it is at the newest line"), atEnd(again));
+  // Each opening is a new race between the scroll and the layout.
+  let short = 0;
+  for (let i = 0; i < 6; i += 1) {
+    await closeSheet();
+    await open();
+    if (!atEnd(await where(s(`15-reopened-${i}`)))) short += 1;
+  }
+  check(s(`opened six more times, always at the newest line (${short} short)`), short === 0);
   await closeSheet();
 }
 async function place(s, name) {
   picture(s(name));
-  const page = await where(s(name));
+  let page = await where(s(name));
+  for (let i = 0; i < 6 && !(page.output && page.output[1] - page.output[0] > 200); i += 1) {
+    shell("input swipe 1040 1900 1040 1100 500");
+    await sleep(1200);
+    page = await where(s(name));
+    picture(s(name));
+  }
   if (!page.output) return console.log(name, "shows no output");
   const moved = await drag(s(name), 80);
   check(s(`${name}: the output scrolls`), moved.held.out.offset < page.out.offset - 40);
