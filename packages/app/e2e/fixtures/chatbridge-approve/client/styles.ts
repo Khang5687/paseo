@@ -41,6 +41,9 @@ export function makeStyles(theme: PluginTheme, compact: boolean, platform: strin
   } as const;
   return StyleSheet.create({
     stack: { gap: 8, flexShrink: 1, minHeight: 0, paddingBottom: 8 },
+    // One line of the other sends stays in view however little room there is; the rest scroll.
+    lines: { flexGrow: 0, flexShrink: 1000, minHeight: 44, maxHeight: 148 },
+    linesContent: { gap: 8 },
     card: {
       flexShrink: 1,
       minHeight: 0,
@@ -90,7 +93,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, platform: strin
     page: { gap: 16 },
     pageCard: { gap: 2, maxHeight: 520 },
     note: { color: c.foreground, fontSize: base, lineHeight: Math.round(base * 1.4) },
-    problem: { flexDirection: "row", gap: 8, paddingHorizontal: 14, paddingTop: 10 },
+    problem: { flexDirection: "row", gap: 8 },
     problemText: { flex: 1, color: c.foreground, fontSize: small + 1, lineHeight: Math.round((small + 1) * 1.4) },
     question: { paddingHorizontal: 14, paddingTop: 10, color: c.foreground, fontSize: base, fontWeight: "600" },
     buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8, padding: 14, paddingTop: 12 },

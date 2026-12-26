@@ -4,47 +4,64 @@ import {
   type PluginChatFooterItemProps,
   type PluginNeedsYouItemProps,
 } from "@getpaseo/plugin/client";
-import { Icon } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SendCard } from "../shared/approval";
 import type { OpenFile } from "./attachments";
-import { SendCardView } from "./send-card";
+import { useDraft, useOpenCard } from "./card-memory";
+import { DoneLine, FoldedLine, SendCardView } from "./send-card";
 import { makeStyles } from "./styles";
 import { useCards } from "./use-cards";
 import { isDone } from "./wording";
 
-/** The sends one chat asked for, above its message box. The oldest open one shows in full. */
+/** The sends one chat asked for, above its message box: one in full, the others as a line each. */
 export function ChatCards({ agentId, theme, layout }: PluginChatFooterItemProps) {
   const { cards, now } = useCards();
   const workspaceId = useAgent(agentId)?.workspaceId;
   const mine = cards.filter((card) => card.agentId === agentId);
+  const { openId, open } = useOpenCard(mine.filter((card) => !isDone(card)).map((card) => card.id));
+  const full = mine.find((card) => card.id === openId);
+  const [draft] = useDraft(openId ?? "");
   if (mine.length === 0) return null;
-  const first = mine.find((card) => !isDone(card));
+  // While he types, the keyboard leaves room for this one card only.
+  const lines = draft === undefined ? mine.filter((card) => card !== full) : [];
+  const styles = makeStyles(theme, layout.compact, "");
   const draw = (openFile: OpenFile) => (
-    <View style={makeStyles(theme, layout.compact, "").stack}>
-      {mine.map((card) => (
+    <View style={styles.stack}>
+      {lines.length > 0 ? (
+        <ScrollView nestedScrollEnabled style={styles.lines} contentContainerStyle={styles.linesContent}>
+          {lines.map((card) =>
+            isDone(card) ? (
+              <DoneLine key={card.id} card={card} now={now} styles={styles} />
+            ) : (
+              <FoldedLine key={card.id} card={card} now={now} styles={styles} onOpen={() => open(card.id)} />
+            ),
+          )}
+        </ScrollView>
+      ) : null}
+      {full ? (
         <SendCardView
-          key={card.id}
-          card={card}
+          key={full.id}
+          card={full}
           now={now}
           theme={theme}
           compact={layout.compact}
           openFile={openFile}
-          foldedAtFirst={card !== first}
+          onFold={() => open(null)}
         />
-      ))}
+      ) : null}
     </View>
   );
   return workspaceId ? <WithFiles workspaceId={workspaceId}>{draw}</WithFiles> : draw(null);
 }
 
-/** Every send on this host, in Needs you. */
+/** Every send on this host that still needs him, in Needs you. */
 export function NeedsYouCards({ theme, layout, navigation }: PluginNeedsYouItemProps) {
   const { cards, now } = useCards();
   return (
     <View style={makeStyles(theme, layout.compact, "").page}>
-      {cards.map((card) => (
+      {cards.filter((card) => !isDone(card)).map((card) => (
         <NeedsYouCard key={card.id} card={card} now={now} theme={theme} layout={layout} navigation={navigation} />
       ))}
     </View>
@@ -67,7 +84,7 @@ function NeedsYouCard({
       theme={theme}
       compact={layout.compact}
       openFile={openFile}
-      foldedAtFirst={null}
+      onFold={null}
     />
   );
   return (

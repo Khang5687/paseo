@@ -1,6 +1,6 @@
 {
   "id": "chatbridge-approve",
-  "name": "Chatbridge send approval",
-  "description": "Shows the exact chat and text of every Chatbridge send and waits for a tap on Send",
+  "name": "Chatbridge send card",
+  "description": "Holds every WhatsApp and Zalo message until you tap Send on its card",
   "requirements": { "paseo": ">=0.15.0-beta.1" }
 }

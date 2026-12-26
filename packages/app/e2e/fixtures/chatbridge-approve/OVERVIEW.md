@@ -1,5 +1,7 @@
-Gates every outgoing Chatbridge message behind a tap in Paseo. When Chatbridge is about to send to a Zalo or WhatsApp chat, this plugin shows a card with the platform, chat name and id, the exact text, attachment names and where the send came from. Only a tap on Send lets the message go; Cancel, no answer within 10 minutes, or the plugin being down refuse it.
+Holds every outgoing Chatbridge message until you tap Send in Paseo. When an agent wants to write to a Zalo or WhatsApp chat, a card comes up above that chat's message box and in Needs you: who it goes to, the exact text, and each file, which you can open first. Edit the text on the card if you like. The agent goes on working and hears how it ended.
 
-The plugin listens on `127.0.0.1:47821` (set `CHATBRIDGE_APPROVE_PORT` in the daemon's environment to change it). Chatbridge sends the request there and waits. A Send tap produces a one-time token bound to that chat, text and attachments, which Chatbridge's WhatsApp helper spends before sending.
+The card waits as long as it takes, also over a Paseo restart. Folding it is not a no. After a day, Send asks once more.
 
-Needs Paseo 0.15.0-beta.1 or later with plugin subscriptions, and Chatbridge's send approval branch on the same machine. The card appears in a sidebar row on desktop and phone. Anything running as the same user can reach the loopback port and the daemon's plugin RPCs, so this stops accidental and agent-initiated sends, not a hostile local process.
+Chatbridge talks to the plugin on `127.0.0.1:47821` (set `CHATBRIDGE_APPROVE_PORT` in the daemon's environment to change it). A tap makes a one-time token for that chat, text and those file contents, and Chatbridge's senders spend it before they send. `CHATBRIDGE_BIN` names the `chat` command when it is not in `~/working/projects/chatbridge/bin/chat`.
+
+Needs a Paseo with plugin subscriptions, and Chatbridge from the same version on the same machine. Anything that runs as you and holds the daemon's credential can answer a card, so this stops accidental sends and sends by agents, not a hostile local process.

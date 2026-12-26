@@ -35,9 +35,12 @@ export function noticeFor(r: SendRecord): string | null {
   }
 }
 
-/** Paseo's form for a message that is not the owner's words. */
-export function asSystemMessage(text: string): string {
-  return `<paseo-system>\nFrom chatbridge, not from the owner.\n${text.replaceAll("</paseo-system>", "")}\n</paseo-system>`;
+/**
+ * The form Paseo and the hooks know as "a script wrote this". Without it the text would count as the owner's
+ * own words, and a "Q2 yes" inside a message he edited would answer an open question.
+ */
+export function asScriptMessage(text: string): string {
+  return `<system-agent-home kind="script">\nFrom chatbridge: ${text.replaceAll("</system-agent-home>", "")}\n</system-agent-home>`;
 }
 
 export interface AgentLine {
@@ -78,7 +81,7 @@ export class NoticeRunner {
           }
           try {
             // The id makes a second try after a crash the same message, not another one.
-            await this.agents.tell(record.agentId, asSystemMessage(notice.text), `chatbridge-${notice.id}`);
+            await this.agents.tell(record.agentId, asScriptMessage(notice.text), `chatbridge-${notice.id}`);
             this.sends.told(record, notice.id);
           } catch (err) {
             failed = true;

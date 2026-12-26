@@ -6,9 +6,9 @@ import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { OLD_AFTER_MS, decideCard, type DecideInput, type Refusal, type SendCard } from "../shared/approval";
 import { APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
-import { useCardMemory } from "./card-memory";
+import { useDraft } from "./card-memory";
 import { makeStyles, type CardStyles } from "./styles";
-import { ageText, appName, chatName, clockText, isDone, lineText, problemText } from "./wording";
+import { ageText, appName, chatName, clockText, lineText, problemText } from "./wording";
 
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
   gone: "Already answered",
@@ -24,51 +24,40 @@ interface SendCardViewProps {
   compact: boolean;
   openFile: OpenFile;
   /** Null where the card always shows in full. */
-  foldedAtFirst: boolean | null;
+  onFold: (() => void) | null;
 }
 
 /** One send that waits for the owner. Its buttons are the only code that answers one. */
-export function SendCardView({ card, now, theme, compact, openFile, foldedAtFirst }: SendCardViewProps) {
+export function SendCardView({ card, now, theme, compact, openFile, onFold }: SendCardViewProps) {
   const styles = useMemo(() => makeStyles(theme, compact, card.platform), [card.platform, compact, theme]);
-  const [memory, remember] = useCardMemory(card.id);
+  const [draft, setDraft] = useDraft(card.id);
   const toast = useToast();
   const { answer, busy, confirm, dropConfirm } = useAnswer(card, now, () => {
-    remember({ draft: undefined });
+    setDraft(undefined);
     // Needs you drops the card once it is out, so say there that the tap counted.
-    if (foldedAtFirst === null && card.kind === "send") toast.show(`On its way to ${chatName(card)}`);
+    if (onFold === null && card.kind === "send") toast.show(`On its way to ${chatName(card)}`);
   });
 
-  if (isDone(card)) return <DoneLine card={card} now={now} styles={styles} onClose={() => answer("close")} />;
-  if (foldedAtFirst !== null && (memory.folded ?? foldedAtFirst)) {
-    return <FoldedLine card={card} now={now} styles={styles} onOpen={() => remember({ folded: false })} />;
-  }
-
-  const editing = memory.draft !== undefined && card.state !== "sending";
-  const text = editing ? memory.draft : undefined;
+  const text = card.state === "sending" ? undefined : draft;
   return (
     <View style={styles.card} testID="send-card">
-      <Head
-        card={card}
-        now={now}
-        styles={styles}
-        onFold={foldedAtFirst === null ? null : () => remember({ folded: true })}
-      />
-      {editing ? (
+      <Head card={card} now={now} styles={styles} onFold={onFold} />
+      {text !== undefined ? (
         <View style={styles.editor}>
           <TextInput
             accessibilityLabel="Message text"
             autoFocus
             multiline
-            onChangeText={(draft) => remember({ draft })}
+            onChangeText={setDraft}
+            numberOfLines={editorRows(text, compact)}
             style={styles.input}
             testID="send-card-input"
-            value={memory.draft}
+            value={text}
           />
         </View>
       ) : (
-        <Body card={card} now={now} styles={styles} openFile={openFile} onEdit={() => remember({ draft: card.text })} />
+        <Body card={card} now={now} styles={styles} openFile={openFile} onEdit={() => setDraft(card.text)} />
       )}
-      <Problem card={card} styles={styles} />
       {confirm ? (
         <>
           <Text style={styles.question}>
@@ -87,13 +76,20 @@ export function SendCardView({ card, now, theme, compact, openFile, foldedAtFirs
           styles={styles}
           busy={busy}
           answer={(action) => answer(action, { text })}
-          editing={editing}
+          editing={text !== undefined}
           sendable={text === undefined || text.trim() !== "" || card.attachments.length > 0}
-          onUndoEdit={() => remember({ draft: undefined })}
+          onUndoEdit={() => setDraft(undefined)}
         />
       )}
     </View>
   );
+}
+
+/** A web text box does not grow by itself, so guess the lines; past eight it scrolls. */
+function editorRows(text: string, compact: boolean): number {
+  const width = compact ? 36 : 80;
+  const rows = text.split("\n").reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / width)), 0);
+  return Math.min(8, Math.max(2, rows));
 }
 
 type Action = DecideInput["action"];
@@ -155,6 +151,8 @@ function Head({
   styles: CardStyles;
   onFold: (() => void) | null;
 }) {
+  const count = card.attachments.length;
+  const files = count === 0 ? "" : ` · ${count} file${count === 1 ? "" : "s"}`;
   const planned = card.plannedAt === null ? "" : ` · planned for ${clockText(card.plannedAt, now)}`;
   return (
     <View style={styles.head}>
@@ -164,7 +162,7 @@ function Head({
           {card.chatName ?? "Unknown chat"}
         </Text>
         <Text numberOfLines={1} style={styles.small}>
-          {`${appName(card)} · asked ${ageText(card.askedAt, now)}${planned}`}
+          {`${appName(card)}${files} · asked ${ageText(card.askedAt, now)}${planned}`}
         </Text>
       </View>
       {onFold ? (
@@ -200,7 +198,13 @@ function Body({
   const [details, setDetails] = useState(false);
   const editable = card.kind === "send" && card.partsSent === 0 && card.state !== "sending" && card.state !== "unknown";
   return (
-    <ScrollView style={styles.body} contentContainerStyle={styles.bodyContent} testID="send-card-body">
+    <ScrollView
+      nestedScrollEnabled
+      style={styles.body}
+      contentContainerStyle={styles.bodyContent}
+      testID="send-card-body"
+    >
+      <Problem card={card} styles={styles} />
       {card.kind === "allow" ? (
         <Text style={styles.note}>
           Nothing goes out now. Your yes lets exactly this go out once, within 24 hours. The file may still change until
@@ -380,7 +384,7 @@ function Buttons({
   );
 }
 
-function FoldedLine({
+export function FoldedLine({
   card,
   now,
   styles,
@@ -405,24 +409,15 @@ function FoldedLine({
   );
 }
 
-function DoneLine({
-  card,
-  now,
-  styles,
-  onClose,
-}: {
-  card: SendCard;
-  now: number;
-  styles: CardStyles;
-  onClose: () => void;
-}) {
+export function DoneLine({ card, now, styles }: { card: SendCard; now: number; styles: CardStyles }) {
+  const { answer } = useAnswer(card, now, () => {});
   return (
     <View style={styles.line} testID="send-card-done">
       <Icon name="Check" size={18} color={styles.success.color} />
       <Text numberOfLines={1} style={styles.lineText}>
         {lineText(card, now)}
       </Text>
-      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.iconButton}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={() => answer("close")} style={styles.iconButton}>
         <Icon name="X" size={18} color={styles.muted.color} />
       </Pressable>
     </View>
