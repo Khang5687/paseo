@@ -884,9 +884,10 @@ function QuestionForm({
             </View>
           ) : null}
         </View>
-
-        {notice}
       </ScrollView>
+
+      {/* Outside the part that scrolls, which on a phone would hide it. */}
+      {notice}
 
       <View style={actionsContainerStyle}>
         {canSendWhatIHave ? (

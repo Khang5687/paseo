@@ -71,6 +71,7 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
           : action === actions[0] && action.behavior === "allow"
       }
       disabled={given.isLocked}
+      isPassedOver={isWaiting && action.id !== answer.actionId}
       onTake={given.takeAction}
     />
   );
@@ -131,11 +132,14 @@ function ActionKey({
   action,
   lit,
   disabled,
+  isPassedOver,
   onTake,
 }: {
   action: AgentPermissionAction;
   lit: boolean;
   disabled: boolean;
+  /** Another answer waits for the host. */
+  isPassedOver: boolean;
   onTake: (action: AgentPermissionAction) => void;
 }): ReactElement {
   const handlePress = useCallback(() => onTake(action), [action, onTake]);
@@ -145,7 +149,7 @@ function ActionKey({
         onPress={handlePress}
         disabled={disabled}
         accessibilityRole="button"
-        style={styles.choice}
+        style={isPassedOver ? [styles.choice, styles.choicePassedOver] : styles.choice}
         highlightStyle={styles.choicePressed}
         testID={permissionActionTestId(action)}
       >
@@ -195,6 +199,9 @@ const styles = StyleSheet.create((theme) => ({
     paddingHorizontal: 14,
     borderRadius: 11,
     backgroundColor: BOARD.keyFace,
+  },
+  choicePassedOver: {
+    opacity: 0.5,
   },
   choicePressed: {
     backgroundColor: "#2b2c34",
