@@ -1161,7 +1161,9 @@ async function session(variant, count) {
       : (await ask("ids", { prefix: `sidebar-workspace-row-${serverId}:` })).map(rowOf);
     console.log(variant, "rows built", rows.length);
     const known = new Set(chats.map((chat) => chat.workspaceId));
-    const targets = rows.filter((id) => known.has(id) && id !== home.workspaceId).slice(0, isFar ? 8 : 4);
+    // "far": the chats with the latest news first, which is what he taps and what the app reads ahead.
+    const latest = () => chats.map((chat) => chat.workspaceId).reverse().filter((id) => rows.includes(id));
+    const targets = (isFar ? latest() : rows).filter((id) => known.has(id) && id !== home.workspaceId).slice(0, isFar ? 8 : 4);
     if (targets.length < 3) throw new Error(`only ${targets.length} rows to open`);
     if (isFar) record(variant, "carried", { ...carried });
     for (const [index, workspaceId] of targets.entries()) {
