@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import * as LegacyFileSystem from "expo-file-system/legacy";
 import { resolveDownloadTargetFile } from "@/downloads/cache-file";
+import { downloadProblem } from "@/downloads/problem";
 import { readSavedContent } from "@/downloads/saved-content";
 import { saveFile } from "@/downloads/save-file";
 import type { OpenWithFile } from "@/downloads/open-with";
@@ -266,8 +267,7 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
         }),
       );
     } catch (error) {
-      const message = error instanceof Error ? error.message : i18n.t("downloads.failed");
-      get().failDownload(id, message);
+      get().failDownload(id, downloadProblem(error));
     }
   },
 
