@@ -318,7 +318,6 @@ function openOfflineTimelines() {
     applyTurnLiveness: NOOP,
     ports: {
       afterPaint: createManualAfterPaintScheduler(),
-      whenRevealed: unused,
       canCheckFreshness: () => false,
       observe: unused,
       readCursor: () => undefined,
