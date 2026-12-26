@@ -69,7 +69,7 @@ export function makePlanStyles(theme: PluginTheme) {
     screenContent: { alignItems: "center", paddingHorizontal: 12, paddingTop: 12, paddingBottom: 40 },
     column: { width: "100%", maxWidth: 720, gap: 24 },
     section: { gap: 8 },
-    sectionTitle: { color: c.foreground, fontSize: base, fontWeight: "600", paddingHorizontal: 4 },
+    sectionTitle: { color: c.foreground, fontSize: base, fontWeight: "600" },
     cardRoom: { maxHeight: 620 },
     row: {
       flexDirection: "row",

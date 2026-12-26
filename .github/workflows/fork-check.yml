@@ -214,12 +214,13 @@ jobs:
           printf '<?xml version="1.0"?><!DOCTYPE fontconfig SYSTEM "fonts.dtd"><fontconfig>%s</fontconfig>' \
             "$(for f in system-ui sans-serif ui-sans-serif; do printf '<match target="pattern"><test name="family"><string>%s</string></test><edit name="family" mode="prepend" binding="strong"><string>Roboto</string></edit></match>' $f; done)" > ~/.config/fontconfig/fonts.conf
           fc-cache -f; fc-match system-ui
-          cd packages/app && npx playwright test --project=browser --retries=0 e2e/browser/send-card.spec.ts
+          cd packages/app && npx playwright test --project=browser --retries=0 e2e/browser/send-card.spec.ts ${ONLY:+-g "$ONLY"}
         env:
           JOB: ${{ matrix.job }}
           FORK_CHECK_TIMES: ${{ inputs.times }}
           E2E_WEB_DIST_DIR: ${{ github.workspace }}/packages/app/dist
           E2E_WORKERS: "3"
+          ONLY: ${{ inputs.times }}
           NODE_COMPILE_CACHE: /tmp/node-compile-cache
 
       - name: Name the artifacts

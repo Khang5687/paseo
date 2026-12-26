@@ -42,7 +42,7 @@ const LONG = `${"Hi Jordan, the crates left the dock this morning and they shoul
 let files: string;
 let fake: string;
 
-test.describe.configure({ mode: "parallel", timeout: 420_000 });
+test.describe.configure({ mode: "parallel", timeout: 720_000 });
 
 test.beforeEach(async () => {
   files = await mkdtemp(path.join(tmpdir(), "send-card-files-"));
@@ -131,7 +131,7 @@ async function shoot(page: Page, name: string, focus?: string) {
   if (focus) await expect(page.getByTestId(focus).first()).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(1300);
     await page.screenshot({ path: path.join(dir, `${name}-${colorScheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: "light" });
@@ -841,9 +841,17 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await expect(card.getByTestId("send-card-blank")).toHaveCount(3);
     await shootEverywhere(page, "job-1-ask", "send-card-main");
     await card.getByTestId("send-card-plan").click();
-    await shootEverywhere(page, "job-2-terms", "send-card-terms-panel");
+    await shoot(page, "job-2-terms-phone", "send-card-terms-panel");
+    await card.getByTestId("send-card-quiet").click();
+    await page.setViewportSize(SCREENS.mac);
+    await card.getByTestId("send-card-plan").click();
+    await shoot(page, "job-2-terms-mac", "send-card-terms-panel");
+    await page.setViewportSize(PHONE);
+    await card.getByTestId("send-card-plan").or(card.getByTestId("send-card-terms-panel")).click();
     await card.getByTestId(CHIP("wait-0")).click();
+    await card.getByTestId("send-card-quiet").click();
     await expect(card.getByTestId("send-card-plan")).toContainText("at once when the job is done");
+    await card.getByTestId("send-card-plan").click();
     await card.getByTestId(CHIP("wait-10")).click();
     await main.click();
     await expect(line).toBeVisible();
@@ -921,7 +929,14 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await shootEverywhere(page, "later-1-plain", "send-card-main");
     await card.getByTestId("send-card-extra").click();
     await expect(card.getByTestId("send-card-time-panel")).toBeVisible();
-    await shootEverywhere(page, "later-2-panel", "send-card-time-panel");
+    await shoot(page, "later-2-panel-phone", "send-card-time-panel");
+    await card.getByTestId("send-card-quiet").click();
+    await page.setViewportSize(SCREENS.mac);
+    await card.getByTestId("send-card-extra").click();
+    await shoot(page, "later-2-panel-mac", "send-card-time-panel");
+    await page.setViewportSize(PHONE);
+    await page.waitForTimeout(1500);
+    if ((await card.getByTestId("send-card-time-panel").count()) === 0) await card.getByTestId("send-card-extra").click();
     await card.getByTestId(CHIP("own")).click();
     await card.getByTestId(CHIP("day-2")).click();
     await card.getByTestId("send-card-time").fill("99");
@@ -1025,11 +1040,14 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     await parts.getByTestId("sends-Scheduled").getByTestId("sends-row").first().click();
     await expect(parts.getByTestId("sends-Scheduled").getByTestId("send-card")).toHaveCount(1);
     await shoot(page, "page-4-row-open-phone");
-    await parts.getByTestId("sends-Scheduled").getByTestId("send-card-fold").click();
     await parts.getByTestId("sends-Last 7 days").getByTestId("sends-row").first().click();
     await low("page-5-over-open-phone");
 
     const url = page.url();
+    await expect(parts.getByTestId("sends-Scheduled").getByTestId("send-card")).toHaveCount(0);
+    await parts.getByTestId("sends-Scheduled").getByTestId("sends-row").first().click();
+    await parts.getByTestId("sends-Scheduled").getByTestId("send-card-fold").click();
+    await expect(parts.getByTestId("sends-Scheduled").getByTestId("send-card")).toHaveCount(0);
     await setTextSize(page, 18);
     await keepStorageOnNextLoad(page);
     await page.goto(url);
@@ -1065,7 +1083,7 @@ test("Sends in the settings, and an empty page", async ({ page }) => {
     const opened = await page.evaluate(() => location.pathname);
     const server = /\/h\/([^/]+)/.exec(opened)![1]!;
     await keepStorageOnNextLoad(page);
-    await page.goto(`/h/${server}/plugin/chatbridge-approve/screen/sends`);
+    await page.goto(`/h/${server}/plugin/chatbridge-approve/surface/sends`);
     await expect(page.getByTestId("sends-empty")).toBeVisible({ timeout: 60_000 });
     await page.setViewportSize(PHONE);
     await shootEverywhere(page, "page-0-empty", "sends-empty");

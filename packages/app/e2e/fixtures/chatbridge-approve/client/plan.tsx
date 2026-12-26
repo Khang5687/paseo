@@ -1,6 +1,6 @@
 // When a send goes out: the line that says it, and the two panels that change it.
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { CardJob, JobTerms, SendCard } from "../shared/approval";
 import type { PlanStyles } from "./plan-styles";
@@ -77,8 +77,11 @@ interface Chip {
 }
 
 function Chips({ label, chips, plan }: { label: string; chips: readonly Chip[]; plan: PlanStyles }) {
+  const row = useRef<ComponentRef<typeof ScrollView>>(null);
+  const shown = useRef(false);
   return (
     <ScrollView
+      ref={row}
       horizontal
       keyboardShouldPersistTaps="handled"
       showsHorizontalScrollIndicator={false}
@@ -92,6 +95,12 @@ function Chips({ label, chips, plan }: { label: string; chips: readonly Chip[]; 
           accessibilityRole="radio"
           accessibilityState={{ checked: chip.on }}
           onPress={chip.onPress}
+          onLayout={(event) => {
+            // What is on when the row opens can stand past the edge of a phone.
+            if (!chip.on || shown.current) return;
+            shown.current = true;
+            row.current?.scrollTo({ x: Math.max(0, event.nativeEvent.layout.x - 48), animated: false });
+          }}
           style={chip.on ? plan.chipOn : plan.chip}
           testID={`send-card-chip-${chip.key}`}
         >
@@ -246,14 +255,13 @@ export function TermsPanel({ job, terms, onTerms, plan }: { job: CardJob; terms:
 }
 
 /** What the line over the buttons says for a card that has a time or a job. */
-export function planText(card: SendCard, terms: JobTerms | null, now: number): string | null {
-  if (card.state === "armed" && card.job) {
+export function planText(card: SendCard, terms: JobTerms | null, changed: boolean, now: number): string | null {
+  if (card.state === "armed" && card.job && !changed) {
     const until = whenText(card.job.validUntil ?? now, now).replace(/^at /, "");
     return `${waitText(card.job)} You said yes until ${until}.`;
   }
   if (card.state === "scheduled" && card.due !== null) return `Goes out ${whenText(card.due, now)}`;
-  if (card.state !== "waiting") return null;
-  if (terms) return `${waitText(terms)} Your yes lasts ${spanText(terms.validMs)}.`;
-  if (card.at !== null && !card.job) return card.at > now ? `Goes out ${whenText(card.at, now)}` : `It was for ${whenText(card.at, now).replace(/^at /, "")}`;
+  if (terms && (card.state === "waiting" || card.state === "armed")) return `${waitText(terms)} Your yes lasts ${spanText(terms.validMs)}.`;
+  if (card.state === "waiting" && card.at !== null && !card.job) return card.at > now ? `Goes out ${whenText(card.at, now)}` : `It was for ${whenText(card.at, now).replace(/^at /, "")}`;
   return null;
 }

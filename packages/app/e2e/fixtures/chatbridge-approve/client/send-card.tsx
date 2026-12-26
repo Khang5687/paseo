@@ -122,7 +122,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   // His saved edits too: "Undo edit" takes its own line away, and the buttons move up under his finger.
   const acts = `${card.digest} ${place} ${JSON.stringify([...allChanges])} ${panel}`;
   const question = confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still send ${alone ? "it" : "them"}?` : againText(card);
-  const line = planText(card, terms, now);
+  const line = planText(card, terms, ownTerms !== null, now);
   const strange = typing ? strangeBlanks(card, typing.text) : [];
   const inOne = typing !== undefined && typingIn !== undefined && !alone;
   return (
@@ -189,12 +189,11 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
       ) : (
         <>
           {card.state === "holding" ? <Countdown card={card} skew={skew} plan={plan} /> : null}
-          {line && !time ? (
+          {line && (!panel || typing) ? (
             <PlanLine
               icon={forJob ? "Timer" : "Clock"}
               text={line}
-              onPress={typing ? null : () => setPanel((open) => !open)}
-              open={panel}
+              onPress={typing ? null : () => setPanel(true)}
               plan={plan}
             />
           ) : null}
@@ -212,6 +211,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
             time={time}
             terms={terms}
             newTerms={ownTerms !== null}
+            onBack={panel && !typing ? () => setPanel(false) : null}
             onAnswer={act}
             onTime={() => {
               if (typing) {
@@ -219,7 +219,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
                 setDraft(card.id, undefined);
               }
               setPicked(null);
-              setPanel((open) => !open);
+              setPanel(true);
             }}
             onUndo={
               typing || changes.size > 0 || ownTerms
@@ -598,7 +598,9 @@ interface ChoicesProps {
   /** He changed the terms of one he said yes to. */
   newTerms: boolean;
   onAnswer: (action: Action, extra?: Extra) => void;
-  /** Opens and closes the time panel. */
+  /** Closes the open panel. Null while there is none. */
+  onBack: (() => void) | null;
+  /** Opens the time panel. */
   onTime: () => void;
   /** Takes back what he changed here. Null while that is nothing. */
   onUndo: (() => void) | null;
@@ -607,7 +609,7 @@ interface ChoicesProps {
 }
 
 /** The buttons that fit what the card is. */
-function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, terms, newTerms, onAnswer, onTime, onUndo, typing }: ChoicesProps) {
+function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, terms, newTerms, onAnswer, onBack, onTime, onUndo, typing }: ChoicesProps) {
   if (!isOpen(card.state)) return null;
   if (card.state === "sending") return <BusyButton styles={styles} />;
   const row = { acts, styles, busy };
@@ -639,18 +641,19 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
   const nothing = kept.length === 0 || kept.some((m) => isEmpty(m, editOf(m)));
   const started = unsent.length < card.messages.length;
   const decline = { label: started ? "Stop here" : "Don't send", onPress: () => onAnswer("decline") };
+  const back = onBack ? { label: "Back", onPress: onBack } : null;
   const undo = onUndo ? { label: typing ? "Undo edit" : "Undo", onPress: onUndo } : null;
 
   if (terms) {
     const changed = undo !== null && (typing || newTerms || changes.size > 0);
     if (card.state === "armed" && !changed) {
-      return <QuietRow {...row} choices={[decline, { label: "Ask me first", onPress: () => onAnswer("stop") }]} />;
+      return <QuietRow {...row} choices={back ? [back] : [decline, { label: "Ask me first", onPress: () => onAnswer("stop") }]} />;
     }
     return (
       <Buttons
         {...row}
         blocked={blocked || nothing}
-        quiet={card.state === "armed" || typing ? undo : decline}
+        quiet={back ?? (card.state === "armed" || typing ? undo : decline)}
         main={{ label: card.state === "armed" ? "Save" : "Send when done", onPress: () => onAnswer("when-done", { terms }) }}
       />
     );
@@ -673,7 +676,7 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
           {...row}
           acts={`${acts} ${at === null || at === "now" ? at : "later"}`}
           blocked={off || at === null || (at !== "now" && at <= now)}
-          quiet={{ label: "Back", onPress: onTime }}
+          quiet={back}
           main={
             typeof at === "number"
               ? { label: `Send ${whenText(at, now)}`, onPress: () => onAnswer("later", { at }) }
