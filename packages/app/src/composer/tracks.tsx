@@ -33,7 +33,7 @@ import { StatusRing } from "@/components/status-ring";
 import { StatusWaitingRing } from "@/components/status-ring/waiting";
 import { bySizing, resolveLayoutValue } from "@/components/ui/control-geometry";
 import {
-  HorizontalScrollBoundaryShades,
+  HorizontalScrollFade,
   useHorizontalScrollBoundary,
 } from "@/components/ui/horizontal-scroll-boundary";
 import { STATUS_RING_HALO_INSET } from "@/components/status-ring/geometry";
@@ -129,35 +129,32 @@ export function ComposerTrackBar({
         pointerEvents="box-none"
         onLayout={handleRowLayout}
       >
-        <GestureDetector gesture={scrollGesture}>
-          <Animated.ScrollView
-            testID="composer-track-scroll"
-            style={styles.trackScroller}
-            horizontal
-            keyboardShouldPersistTaps="handled"
-            showsHorizontalScrollIndicator={false}
-            onLayout={scrollBoundary.onLayout}
-            onContentSizeChange={scrollBoundary.onContentSizeChange}
-            onScroll={scrollBoundary.onScroll}
-            scrollEventThrottle={16}
-          >
-            <View
-              style={styles.track}
-              pointerEvents="box-none"
-              onLayout={isCompact ? handlePillsLayout : undefined}
-            >
-              <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>
-            </View>
-          </Animated.ScrollView>
-        </GestureDetector>
-        <HorizontalScrollBoundaryShades
-          visible
-          backdrop="surface"
-          testIDPrefix="composer-track-scroll-shade"
-          bottomInset={0}
-          leftStyle={scrollBoundary.leftShadeStyle}
-          rightStyle={scrollBoundary.rightShadeStyle}
-        />
+        <HorizontalScrollFade hidden={scrollBoundary.hidden} style={styles.trackScroller}>
+          {(fade) => (
+            <GestureDetector gesture={scrollGesture}>
+              <Animated.ScrollView
+                {...fade.props}
+                testID="composer-track-scroll"
+                style={[styles.trackScroller, fade.style]}
+                horizontal
+                keyboardShouldPersistTaps="handled"
+                showsHorizontalScrollIndicator={false}
+                onLayout={scrollBoundary.onLayout}
+                onContentSizeChange={scrollBoundary.onContentSizeChange}
+                onScroll={scrollBoundary.onScroll}
+                scrollEventThrottle={16}
+              >
+                <View
+                  style={styles.track}
+                  pointerEvents="box-none"
+                  onLayout={isCompact ? handlePillsLayout : undefined}
+                >
+                  <ComposerPillRowContext value={pillRow}>{children}</ComposerPillRowContext>
+                </View>
+              </Animated.ScrollView>
+            </GestureDetector>
+          )}
+        </HorizontalScrollFade>
       </View>
     </View>
   );
