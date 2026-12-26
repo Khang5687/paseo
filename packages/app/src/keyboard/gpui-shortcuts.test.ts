@@ -151,7 +151,7 @@ describe("GPUI keyboard shortcuts", () => {
 
     expect(shortcuts.ranIds()).toEqual([
       "paseo/command-center.toggle",
-      "paseo/workspace.navigate.index",
+      "paseo/sidebar.project.navigate.index",
     ]);
     shortcuts.dispose();
   });

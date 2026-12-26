@@ -61,8 +61,11 @@ function clientOf(connection: string, options: ClientOptions = {}): Promise<Daem
 }
 
 /** A session over a link its own client opened, with no other daemon in between. */
-function channelOf(link: DaemonClient, options: ClientOptions = {}): Promise<DaemonClient> {
-  const serverId = link.getLastServerInfoMessage()!.serverId;
+function channelOf(
+  link: DaemonClient,
+  options: ClientOptions = {},
+  serverId = link.getLastServerInfoMessage()!.serverId,
+): Promise<DaemonClient> {
   return connected(
     new DaemonClient({
       url: "ws://channel/ws",
@@ -533,7 +536,8 @@ test("a link edits no account as the account it carries, and a revoked account c
   const channel = await channelOf(link);
   await owner.revokeAccessAccount(alex.id);
   await expect.poll(() => channel.isConnected, { timeout: 10_000 }).toBe(false);
-  await expect(channelOf(link)).rejects.toThrow();
+  // The link may be closed by now too, and then no longer knows which host it led to.
+  await expect(channelOf(link, {}, serverId)).rejects.toThrow();
   await expect(clientOf(tcp, alex.device)).rejects.toThrow();
 }, 90_000);
 

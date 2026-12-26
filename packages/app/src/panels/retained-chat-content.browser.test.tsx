@@ -940,7 +940,8 @@ it("web keeps the hover card visible while a Suspense boundary temporarily hides
   }
 });
 
-const chatStyle = { width: 240 };
+// As wide as a real chat: a narrow box that moves is a toolbar's button, and its card stays.
+const chatStyle = { width: 600 };
 
 it("dismisses a hover card when a sidebar shifts its trigger without resizing the window", async () => {
   act(() =>
