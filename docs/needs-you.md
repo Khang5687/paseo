@@ -79,6 +79,26 @@ a draft that Send skips ([docs/questions.md](questions.md#the-questions-bar)).
 
 Permission boxes answer on their own buttons, at once, as in the chat.
 
+## A quick second press
+
+A card that leaves or folds brings the next one up under the finger, and the second tap of a double
+tap would answer that one. `MovedPressGuard` (`packages/app/src/components/ui/moved-press-guard/`)
+wraps this page, the Watch column and the questions box's panel. When the thing you pressed leaves or
+moves, a press in that same place does nothing for 400 ms, and each such press starts the 400 ms
+again. Scrolling, every other place and the same button work at once.
+
+- It watches the one view you pressed last, not the cards, so a plugin's own cards need nothing.
+  Two cases get past it: a plugin that draws the next item in the same view without a `key`, which
+  is the same button to the page, and on iOS and Android a button of `react-native-gesture-handler`,
+  which takes its touches before React Native does.
+- On iOS and Android it knows the innermost view under the finger, not the button around it: a button
+  that swaps its icon on a tap ignores a second quick tap on that icon. A text field takes the cursor
+  without asking, so an ignored tap on one still opens the keyboard.
+- The list does not keep its gap open until the finger is up: between two taps no finger is down.
+- A pressed card can leave late, when its host answers. It looks for 5 seconds.
+- The wrapper needs the flex values of the scroll view in it. A sheet measures a body that stops
+  short as one with a fixed height, and Send then ends below the edge.
+
 ## The number
 
 The rail button and the phone chip carry a count in the signature color (purple by default), the color of a chat asking you. It counts

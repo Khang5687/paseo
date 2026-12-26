@@ -11,6 +11,7 @@ import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
+import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
@@ -62,7 +63,7 @@ function NeedsYouScreenContent(): ReactElement {
   const empty = chats.length === 0 && todos.every((row) => row.todo.old) && pluginCount === 0;
 
   return (
-    <View style={styles.container} testID="needs-you-screen">
+    <MovedPressGuard style={styles.container} testID="needs-you-screen">
       <MenuHeader title={t("needsYou.title")} rightContent={watchColumnShowButton} />
       <ScrollView
         {...scroll}
@@ -89,7 +90,7 @@ function NeedsYouScreenContent(): ReactElement {
       {total > 0 ? (
         <NeedsYouFooter chats={chats} answerFor={answerFor} total={total} answered={answered} />
       ) : null}
-    </View>
+    </MovedPressGuard>
   );
 }
 

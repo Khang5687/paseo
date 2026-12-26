@@ -17,6 +17,7 @@ import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
 import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
+import { MovedPressGuard } from "@/components/ui/moved-press-guard";
 import { useToast } from "@/contexts/toast-context";
 import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { useAppSettings } from "@/hooks/use-settings";
@@ -230,7 +231,7 @@ function OpenQuestionsPanel({
   );
 
   return (
-    <>
+    <MovedPressGuard style={styles.body}>
       <ComposerTrackScroll contentStyle={styles.panel} testID="open-questions-panel">
         {questions.map((question) => (
           <QuestionCard
@@ -260,11 +261,17 @@ function OpenQuestionsPanel({
       >
         <AllPicksButton questions={questions} picks={picks} testID="open-questions-all-picks" />
       </AnswersFooter>
-    </>
+    </MovedPressGuard>
   );
 }
 
 const styles = StyleSheet.create((theme) => ({
+  // As the scroll view in it: a sheet reads a body that stops short as one with its own height.
+  body: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minHeight: 0,
+  },
   panel: {
     gap: theme.spacing[2],
     paddingHorizontal: theme.spacing[2],
