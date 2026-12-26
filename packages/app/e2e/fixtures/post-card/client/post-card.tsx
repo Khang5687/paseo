@@ -50,7 +50,9 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
   const { typing, edit } = editable ? kept : { typing: undefined, edit: undefined };
   const text = edit ?? card.text;
   const { answer, busy, confirm, dropConfirm } = useAnswer(card, now);
-  const acts = `${card.digest} ${place}`;
+  // "Show less" or "Undo edit" makes the card shorter, and the buttons move up under his finger.
+  const [height, setHeight] = useState(0);
+  const acts = [card.digest, place, edit, typing ? null : height].join(" ");
   const [details, setDetails] = useState(false);
 
   const close = () => remember(key, { typing: undefined });
@@ -66,7 +68,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
   const toast = useToast();
   const note = noteText(card, now);
   return (
-    <View style={styles.card} testID="post-card">
+    <View onLayout={(event) => setHeight(Math.round(event.nativeEvent.layout.height))} style={styles.card} testID="post-card">
       <Head card={card} wishing={typing?.what === "wish"} now={now} styles={styles} details={details} onDetails={() => setDetails((shown) => !shown)} onFold={onFold} />
       {details ? (
         <View style={styles.details}>
