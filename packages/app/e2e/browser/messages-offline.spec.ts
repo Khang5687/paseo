@@ -4,6 +4,7 @@ import { composerLocator, expectComposerText, submitMessage } from "../support/h
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { tapSheetBackdrop } from "../support/helpers/sheet";
 
 const QUESTIONS = [
   "Two things before I build.",
@@ -120,6 +121,9 @@ test("answers sent with no host leave their cards and go out", async ({ page }) 
     await expect(answer.getByTestId("message-wait")).toContainText("Goes out when");
     await expect(page.getByTestId("open-question-Q818")).toHaveCount(0);
 
+    // The sheet stays for the other question, and it covers the row.
+    await tapSheetBackdrop(page);
+    await expect(send).toHaveCount(0);
     await answer.getByTestId("message-wait-cancel").click();
     await expect(answer).toHaveCount(0);
     await expect(pill).toContainText("2 open questions");

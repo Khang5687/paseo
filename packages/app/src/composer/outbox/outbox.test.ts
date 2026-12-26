@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
-import { useSessionStore } from "@/stores/session-store";
+import { selectAgentTimelineTurnPresentation, useSessionStore } from "@/stores/session-store";
 import { cancelOutboxMessage, createComposerOutbox } from "./index";
 import { selectMessageWait, useOutboxStore } from "./store";
 
@@ -208,6 +208,9 @@ it("shows a message sent with no host in the chat until the host has it", async 
       .get(agentId)
       ?.every((submission) => submission.waitsForHost),
   ).toBe(true);
+  // So the chat shows no work under it.
+  const session = useSessionStore.getState().sessions[serverId];
+  expect(selectAgentTimelineTurnPresentation(session, agentId).isActive).toBe(false);
   expect(runtime.asked).toBeGreaterThan(0);
 
   host.setConnected(true);
