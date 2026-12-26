@@ -1,8 +1,8 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pino from "pino";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGitMutationService } from "../server/session/git-mutation/git-mutation-service.js";
 import { createNoopWorkspaceGitService } from "../server/test-utils/workspace-git-service-stub.js";
 import { createTempDirSync, removeTempDirSync } from "../test-utils/temp-dir.js";
@@ -59,7 +59,10 @@ beforeEach(() => {
   }
   git(repo, "worktree", "add", "-q", mainWorktree, "main");
 });
-afterEach(() => removeTempDirSync(root));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  removeTempDirSync(root);
+});
 
 const OPEN: Record<GitOperation, (cwd: string) => void> = {
   merge: (cwd) => stop(cwd, ["merge", "side"]),
@@ -213,6 +216,121 @@ it.each(["false", "true"])(
     expect(everything(repo)).toEqual(before);
   },
 );
+
+describe("rule: a squash into base that does not finish leaves the base as it was", () => {
+  const squash = () => mergeToBase(repo, { baseRef: "main", mode: "squash" });
+  const write = (file: string, text: string) => writeFileSync(join(mainWorktree, file), text);
+  const read = (file: string) => readFileSync(join(mainWorktree, file), "utf8");
+  const STAGED = "Nothing was changed: files are staged in";
+
+  beforeEach(() => {
+    commit(repo, "new.txt", "from the branch\n");
+    commit(mainWorktree, "mine.txt", "committed\n");
+  });
+
+  it.each(["false", "true"])(
+    "with changes of his own in other files, with merge.autostash %s",
+    async (autostash) => {
+      git(repo, "config", "merge.autostash", autostash);
+      write("mine.txt", "changed\n");
+      write("untracked.txt", "mine\n");
+      const before = everything(mainWorktree);
+      await expect(squash()).rejects.toThrow("Merge conflict");
+      expect(everything(mainWorktree)).toEqual(before);
+      expect(read("mine.txt")).toBe("changed\n");
+    },
+  );
+
+  it("in the checkout of the branch itself, which goes back to the branch", async () => {
+    git(repo, "worktree", "remove", mainWorktree);
+    const before = everything(repo);
+    await expect(squash()).rejects.toThrow("Merge conflict");
+    expect(everything(repo)).toEqual(before);
+  });
+
+  it("with a squash of his own open there, before and after he solved it", async () => {
+    stop(mainWorktree, ["merge", "--squash", "side"]);
+    for (const isSolved of [false, true]) {
+      if (isSolved) solve(mainWorktree);
+      const before = everything(mainWorktree);
+      await expect(squash()).rejects.toThrow(STAGED);
+      expect(everything(mainWorktree)).toEqual(before);
+    }
+  });
+
+  it.each(["has commits of its own", "is behind the branch", "is behind, with a file in the way"])(
+    "with a staged file of his own, when the base %s",
+    async (base) => {
+      if (base !== "has commits of its own") {
+        git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+      }
+      if (base === "is behind, with a file in the way") {
+        commit(repo, "merge-conflict.txt", "from the branch\n");
+        write("merge-conflict.txt", "mine\n");
+      }
+      write("work.txt", "mine\n");
+      git(mainWorktree, "add", "work.txt");
+      const before = everything(mainWorktree);
+      await expect(squash()).rejects.toThrow(STAGED);
+      expect(everything(mainWorktree)).toEqual(before);
+      expect(read("work.txt")).toBe("mine\n");
+    },
+  );
+
+  describe.skipIf(process.platform === "win32")("while someone else works there", () => {
+    const hook = (name: string, script: string) =>
+      writeFileSync(join(repo, ".git", "hooks", name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+
+    it("who stages a file during the checkout", async () => {
+      git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+      commit(repo, "merge-conflict.txt", "from the branch\n");
+      write("merge-conflict.txt", "mine\n");
+      write("work.txt", "mine\n");
+      hook("post-checkout", "git add work.txt");
+      await expect(squash()).rejects.toThrow(STAGED);
+      expect(git(mainWorktree, "status", "--porcelain")).toBe(
+        "A  work.txt\n?? merge-conflict.txt\n",
+      );
+      expect(read("work.txt")).toBe("mine\n");
+    });
+
+    it("who stages a file right before git starts", async () => {
+      git(mainWorktree, "reset", "-q", "--hard", "feature~1");
+      commit(repo, "merge-conflict.txt", "from the branch\n");
+      write("merge-conflict.txt", "mine\n");
+      write("work.txt", "mine\n");
+      const realGit = execFileSync("sh", ["-c", "command -v git"]).toString().trim();
+      mkdirSync(join(root, "bin"));
+      writeFileSync(
+        join(root, "bin", "git"),
+        `#!/bin/sh\ncase "$*" in *--squash*) '${realGit}' add work.txt ;; esac\nexec '${realGit}' "$@"\n`,
+        { mode: 0o755 },
+      );
+      vi.stubEnv("PATH", `${join(root, "bin")}:${process.env.PATH}`);
+      await expect(squash()).rejects.toThrow();
+      expect(git(mainWorktree, "status", "--porcelain")).toBe(
+        "A  work.txt\n?? merge-conflict.txt\n",
+      );
+      expect(read("work.txt")).toBe("mine\n");
+    });
+
+    it("who stashes in another worktree before his own changes are back", async () => {
+      git(repo, "config", "merge.autostash", "true");
+      write("mine.txt", "changed\n");
+      writeFileSync(join(repo, "new.txt"), "theirs\n");
+      const { status } = everything(mainWorktree);
+      hook(
+        "reference-transaction",
+        `[ "$1" = committed ] && grep -q refs/stash && mkdir '${join(root, "once")}' 2>/dev/null || exit 0
+(unset $(git rev-parse --local-env-vars); git -C '${repo}' stash push -qm theirs) >/dev/null 2>&1`,
+      );
+      await expect(squash()).rejects.toThrow("Merge conflict");
+      expect(everything(mainWorktree).status).toBe(status);
+      expect(read("mine.txt")).toBe("changed\n");
+      expect(git(repo, "stash", "list", "-1")).toContain("theirs");
+    });
+  });
+});
 
 describe.skipIf(process.platform === "win32")("while an action runs", () => {
   /** A script for git to call, which first runs `command` as someone else would, in `repo`. */

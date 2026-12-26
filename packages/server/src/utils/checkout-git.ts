@@ -66,6 +66,8 @@ import {
 import type { CheckoutReadSession } from "./checkout-read-session.js";
 import {
   assertNoOpenGitOperation,
+  assertNothingStaged,
+  cancelConflictedSquash,
   cancelOwnGitOperation,
   readFetchedCommits,
 } from "./git-open-operation.js";
@@ -5157,7 +5159,7 @@ export async function discardChanges(
 
 interface DetectMergeToBaseConflictInput {
   operationCwd: string;
-  merged: readonly string[];
+  cancel: () => Promise<void>;
   error: unknown;
   baseRef: string;
   currentBranch: string;
@@ -5166,7 +5168,7 @@ interface DetectMergeToBaseConflictInput {
 async function detectAndThrowMergeToBaseConflict(
   input: DetectMergeToBaseConflictInput,
 ): Promise<void> {
-  const { operationCwd, merged, error, baseRef, currentBranch } = input;
+  const { operationCwd, cancel, error, baseRef, currentBranch } = input;
   const errorDetails =
     error instanceof Error
       ? `${error.message}\n${getErrorStderr(error)}\n${getErrorStdout(error)}`
@@ -5198,7 +5200,7 @@ async function detectAndThrowMergeToBaseConflict(
     const conflictDetected =
       conflicts.length > 0 || /CONFLICT|Automatic merge failed/i.test(errorDetails);
     if (conflictDetected) {
-      await abortConflictedMerge(operationCwd, merged);
+      await cancel();
       throw new MergeConflictError({
         baseRef,
         currentBranch,
@@ -5246,16 +5248,32 @@ export async function mergeToBase(
   const mode = options.mode ?? "merge";
   await requireNoOpenGitOperation(operationCwd, context);
   const merged = [await resolveMergedCommit(operationCwd, sourceRef), sourceRef];
+  let cancel = () => abortConflictedMerge(operationCwd, merged);
+  const target = { cwd: operationCwd, runGit: runGitCommand };
+  if (mode === "squash") await assertNothingStaged(target);
   try {
     await runGitCommand(["checkout", normalizedBaseRef], {
       cwd: operationCwd,
       timeout: 120_000,
     });
     if (mode === "squash") {
-      await runGitCommand(["merge", "--squash", sourceRef], {
+      // An agent may have staged something during the checkout.
+      await assertNothingStaged(target);
+      const squash = await runGitCommand(["merge", "--squash", sourceRef], {
         cwd: operationCwd,
         timeout: 120_000,
+        acceptExitCodes: [0, 1],
       });
+      if (squash.exitCode === 1) {
+        // Where it could fast-forward it met no conflict: a file was in the way and nothing started.
+        // An agent may have staged a file since the check, and a reset would delete it.
+        const fastForward = await runGitCommand(
+          ["merge-base", "--is-ancestor", "HEAD", sourceRef],
+          { cwd: operationCwd, envOverlay: READ_ONLY_GIT_ENV, acceptExitCodes: [0, 1] },
+        );
+        if (fastForward.exitCode === 1) cancel = () => cancelConflictedSquash(target);
+        throw new Error(`Squash merge failed\n${squash.stderr}\n${squash.stdout}`);
+      }
       const message =
         options.commitMessage ?? `Squash merge ${currentBranch} into ${normalizedBaseRef}`;
       await runGitCommand(["commit", "-m", message], {
@@ -5268,7 +5286,7 @@ export async function mergeToBase(
   } catch (error) {
     await detectAndThrowMergeToBaseConflict({
       operationCwd,
-      merged,
+      cancel,
       error,
       baseRef: normalizedBaseRef,
       currentBranch,
