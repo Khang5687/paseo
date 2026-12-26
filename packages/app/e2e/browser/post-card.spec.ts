@@ -496,6 +496,7 @@ test("double tap in Needs you: a card that gets shorter does not post", async ({
       const { id } = await ask(agent.agentId, { to: null, their_words: null, text: `First\n${old}Last` });
       await revise(agent.agentId, id, "First\nLast");
       await card.getByText("Show the old words").click();
+      await page.waitForTimeout(1500);
       await expect(main).toBeEnabled();
       return id;
     };
@@ -509,6 +510,8 @@ test("double tap in Needs you: a card that gets shorter does not post", async ({
     const id = await withOldLines(lines);
     const link = (await hide.boundingBox())!;
     const button = (await main.boundingBox())!;
+    console.log("lines", lines, "link", JSON.stringify(link), "button", JSON.stringify(button));
+    await page.screenshot({ path: path.resolve(__dirname, "../../test-results/pictures/shorter-before.png") });
     const spot = [Math.max(link.x, button.x) + 8, link.y + link.height / 2] as const;
     expect(spot[0]).toBeLessThan(link.x + link.width);
     await page.mouse.click(...spot);
