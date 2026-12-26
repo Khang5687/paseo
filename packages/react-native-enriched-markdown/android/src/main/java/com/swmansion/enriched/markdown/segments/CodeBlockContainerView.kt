@@ -13,6 +13,7 @@ import android.text.SpannableString
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.util.LruCache
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.MotionEvent
@@ -83,7 +84,14 @@ class CodeBlockContainerView(
       rebuildCodeText()
     }
 
-  private val textView =
+  private val linesView =
+    CodeLinesView(context, ::createLinesTextView, ::styledCode).apply {
+      val horizontalPad = (inset - borderW).coerceAtLeast(0)
+      setPadding(horizontalPad, inset, horizontalPad, inset)
+      setOnLongClickListener { view -> showContextMenu(view) }
+    }
+
+  private fun createLinesTextView() =
     AppCompatTextView(context).apply {
       includeFontPadding = false
       setLineSpacing(0f, 1f)
@@ -94,9 +102,6 @@ class CodeBlockContainerView(
       setTextSize(TypedValue.COMPLEX_UNIT_PX, codeBlockStyle.fontSize)
       typeface = createCodePaint(codeBlockStyle, context).typeface
       setTextColor(codeBlockStyle.color)
-      val horizontalPad = (inset - borderW).coerceAtLeast(0)
-      setPadding(horizontalPad, inset, horizontalPad, inset)
-      setOnLongClickListener { view -> showContextMenu(view) }
     }
 
   private val scrollView =
@@ -110,7 +115,7 @@ class CodeBlockContainerView(
             cornerRadius = context.resources.displayMetrics.density * 2
           }
       }
-      addView(textView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+      addView(linesView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
     }
 
   private val languageView =
@@ -186,12 +191,14 @@ class CodeBlockContainerView(
 
   // Highlighting is deferred while pending, applied once the block closes.
   private fun rebuildCodeText() {
-    val plainCode = buildCodeText(code, codeBlockStyle)
-    if (!pending) {
-      CodeBlockHighlighter.highlight(plainCode, code, language, codeBlockStyle)
-    }
-    textView.text = plainCode
+    linesView.setCode(code, if (pending) null else CodeBlockHighlighter.blockTokens(code, language))
   }
+
+  private fun styledCode(
+    code: String,
+    tokens: IntArray,
+  ): SpannableString =
+    buildCodeText(code, codeBlockStyle).also { CodeBlockHighlighter.applyTokens(it, tokens, codeBlockStyle) }
 
   override fun onMeasure(
     widthSpec: Int,
@@ -339,9 +346,27 @@ class CodeBlockContainerView(
       val style = config.codeBlockStyle
       val inset = contentInset(style)
       val headerH = headerHeight(style)
-      val text = buildCodeText(CodeBlockNode.extractCode(node), style)
-      if (text.isEmpty()) return headerH + inset * 2f
+      val code = CodeBlockNode.extractCode(node)
+      if (code.isEmpty()) return headerH + inset * 2f
+      var height = 0
       val paint = createCodePaint(style, context)
+      CodeLinesView.forEachPart(code) { start, end ->
+        height += partHeight(code.substring(start, end), style, paint)
+      }
+      return height.toFloat() + inset * 2 + headerH
+    }
+
+    // A streaming block is measured for each new piece of text; only its last part is new then.
+    private val partHeights = LruCache<Pair<CodeBlockStyle, String>, Int>(64)
+
+    private fun partHeight(
+      code: String,
+      style: CodeBlockStyle,
+      paint: TextPaint,
+    ): Int {
+      val key = Pair(style, code)
+      partHeights.get(key)?.let { return it }
+      val text = buildCodeText(code, style)
       val contentWidth = ceil(Layout.getDesiredWidth(text, paint)).toInt().coerceAtLeast(1)
       val layout =
         StaticLayout.Builder
@@ -351,7 +376,8 @@ class CodeBlockContainerView(
           .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
           .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
           .build()
-      return layout.height.toFloat() + inset * 2 + headerH
+      partHeights.put(key, layout.height)
+      return layout.height
     }
   }
 }
