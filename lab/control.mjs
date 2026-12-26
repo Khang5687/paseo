@@ -218,7 +218,12 @@ async function interrupted(variant, link) {
   const list = () => shell(`ls -lA ${WORK} | tail -n +2`).trim() || "(empty)";
   await ask("settings", { updates: { downloadAskWhere: false, uiBaseFontSize: 15, contentFontSize: 15 } });
   const button = async () => {
-    const [x, y, w, h] = await box("file-download");
+    let found;
+    for (let left = 20; left > 0 && !found; left -= 1) {
+      found = (await ask("texts")).find((text) => text.words === "Download");
+      if (!found) await sleep(1000);
+    }
+    const [x, y, w, h] = found.box;
     return `input tap ${Math.round((x + w / 2) * DP)} ${Math.round((y + h / 2) * DP)}`;
   };
   const emptied = async (name) => {
