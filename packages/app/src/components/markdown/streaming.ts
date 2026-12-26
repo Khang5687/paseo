@@ -56,9 +56,19 @@ function hasDefinition(node: Nodes): boolean {
   return "children" in node && node.children.some(hasDefinition);
 }
 
+/** The space under a code block, a quote or a table is dropped at the end of a part. */
+function endsWithText(block: Nodes): boolean {
+  if (block.type !== "list" && block.type !== "listItem") {
+    return block.type === "paragraph" || block.type === "heading";
+  }
+  const last = block.children.at(-1);
+  return last === undefined || endsWithText(last);
+}
+
 /**
  * The offset of the last item of `list` that starts at least `OPEN_LIST_LENGTH` after `from` or after
- * the item found before it; never past `limit`. `from` when there is none.
+ * the item found before it, and follows an item that ends with text; never past `limit`. `from` when
+ * there is none.
  *
  * Items count only while the ones after them would look the same as a list of their own. A list with
  * a blank line between its items has other spacing than its last item alone, and one that writes
@@ -77,7 +87,7 @@ function closedListItemsEnd(source: string, list: List, from: number, limit: num
     }
     const lineStart = source.lastIndexOf("\n", start - 1) + 1;
     if (lineStart > limit) break;
-    if (lineStart - end >= OPEN_LIST_LENGTH) end = lineStart;
+    if (lineStart - end >= OPEN_LIST_LENGTH && endsWithText(previous)) end = lineStart;
   }
   return end;
 }

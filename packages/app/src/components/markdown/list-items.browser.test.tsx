@@ -99,21 +99,29 @@ it.each([
   expect(style.unicodeBidi).toBe(embedding);
 });
 
-it("shows a long list that is still growing the same as the finished one", () => {
-  const list = Array.from({ length: 150 }, (_, index) => `${index + 1}. Item ${index}\n`).join("");
-  const itemTops = () => {
-    const top = container.getBoundingClientRect().top;
-    return [...container.querySelectorAll("li")].map((item) => [
-      item.innerText.trim(),
-      Math.round(item.getBoundingClientRect().top - top),
-    ]);
+it.each([
+  ["text", (index: number) => (index % 9 === 0 ? "     - nested\n" : "")],
+  ["code", (index: number) => (index % 4 === 0 ? "" : "     ```\n     code\n     ```\n")],
+  ["a quote", (index: number) => (index % 4 === 0 ? "" : "     > quote\n")],
+  ["a table", (index: number) => (index % 4 === 0 ? "" : "     | a |\n     |---|\n     | b |\n")],
+])("shows a growing long list the same as the finished one: items with %s", (_name, more) => {
+  const list = Array.from(
+    { length: 150 },
+    (_, index) => `${index + 1}. Item ${index}\n${more(index)}`,
+  ).join("");
+  const itemPlaces = () => {
+    const box = container.getBoundingClientRect();
+    return [...container.querySelectorAll("li")].map((item) => {
+      const { top, left } = item.getBoundingClientRect();
+      return [item.innerText.trim(), Math.round(top - box.top), Math.round(left - box.left)];
+    });
   };
   render(`Intro.\n\n${list}`);
-  const finished = itemTops();
-  expect(finished).toHaveLength(150);
-  expect(container.querySelectorAll("ol")).toHaveLength(1);
+  const finished = itemPlaces();
+  const lists = container.querySelectorAll("ol").length;
+  expect(lists).toBe(1);
 
   render(`Intro.\n\n${list}`, true);
-  expect(container.querySelectorAll("ol").length).toBeGreaterThan(1);
-  expect(itemTops()).toEqual(finished);
+  expect(container.querySelectorAll("ol").length).toBeGreaterThan(lists);
+  expect(itemPlaces()).toEqual(finished);
 });
