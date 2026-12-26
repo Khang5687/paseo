@@ -20,6 +20,7 @@ import { OmpAgentClient } from "./agent.js";
 import { parseOmpMountNotice } from "./mount-notice.js";
 import type { OmpRuntimeEvent } from "./rpc-types.js";
 import { FakeOmp } from "./test-utils/fake-omp.js";
+import { MCP_SERVERS_TOOL_NAME, type McpMountGroup } from "./xdev-mount-notice.js";
 
 const AGENT_ID = "8b0c7a52-6f4e-4c4b-9f55-6a5f0f2f6b11";
 const BROWSER_AND_LINEAR = "xd://: mounted browser, mcp__linear__search";
@@ -39,8 +40,27 @@ function notice(
   };
 }
 
+/** The names OMP sent, read back from the row's servers and tools. */
+function mountNames(groups: readonly McpMountGroup[]): string {
+  return groups
+    .flatMap(({ server, tools }) =>
+      tools.map((tool) => (tool === server ? tool : `mcp__${server}_${tool}`)),
+    )
+    .join(", ");
+}
+
+/** What the chat shows, in OMP's words: a mount notice is a row of its own kind. */
 function notifications(items: readonly AgentTimelineItem[]): string[] {
-  return items.flatMap((item) => (item.type === "notification" ? [item.message] : []));
+  return items.flatMap((item) => {
+    if (item.type === "notification") return [item.message];
+    if (item.type !== "tool_call" || item.name !== MCP_SERVERS_TOOL_NAME) return [];
+    const { added, removed } = item.metadata as Record<"added" | "removed", McpMountGroup[]>;
+    const parts = [
+      ...(added.length > 0 ? [`mounted ${mountNames(added)}`] : []),
+      ...(removed.length > 0 ? [`unmounted ${mountNames(removed)}`] : []),
+    ];
+    return [`xd://: ${parts.join("; ")}`];
+  });
 }
 
 const cleanups: Array<() => Promise<void>> = [];
@@ -479,7 +499,7 @@ describe("OMP mount notices in the daemon timeline", () => {
     expect(daemon.omp.recordedLaunches.at(-1)?.session).toBe(handle.nativeHandle);
     expect(fetched.epoch).toBe(epoch);
     expect(fetched.rows.slice(historyRows).map((row) => row.item)).toEqual([
-      { type: "notification", level: "info", message: BROWSER_AND_LINEAR },
+      expect.objectContaining({ type: "tool_call", name: MCP_SERVERS_TOOL_NAME }),
       expect.objectContaining({ type: "user_message", text: "first prompt" }),
       { type: "notification", level: "info", message: "Session saved" },
       expect.objectContaining({ type: "user_message", text: "second prompt" }),

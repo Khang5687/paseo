@@ -172,7 +172,6 @@ import {
   parseCompactCommand,
   type CompactionEnd,
 } from "../compact-command.js";
-import { OmpXdevMountNotices } from "./xdev-mount-notice.js";
 import { mapOmpAdvisorMessageToToolCall } from "./advisor-message.js";
 import { renderOmpToolResultImages, splitOmpToolResultImages } from "./tool-result-images.js";
 import { handleOmpHostToolRuntimeEvent, OmpHostToolRouter } from "./host-tools.js";
@@ -905,7 +904,6 @@ export class OmpAgentSession implements AgentSession {
   private readonly subagentIndex = new OmpSubagentIndex();
   private readonly subagentCardTracker: OmpSubagentCardTracker;
   private lastTodoItem: Extract<AgentTimelineItem, { type: "todo" }> | null = null;
-  private readonly xdevMountNotices = new OmpXdevMountNotices();
   private readonly mountNotices: OmpMountNoticeLedgers;
   private readonly agentId: string | undefined;
   private readonly sessionMountNotices = new TimelineDeliveryHistory();
@@ -2590,7 +2588,7 @@ export class OmpAgentSession implements AgentSession {
       }
       return true;
     }
-    const mappedEvent = mapOmpRuntimeEventToTimelineItem(event, this.xdevMountNotices);
+    const mappedEvent = mapOmpRuntimeEventToTimelineItem(event);
     if (!mappedEvent.handled) {
       return false;
     }

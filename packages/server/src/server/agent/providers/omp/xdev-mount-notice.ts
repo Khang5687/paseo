@@ -1,20 +1,13 @@
 import { randomUUID } from "node:crypto";
 
 import type { AgentTimelineItem } from "../../agent-sdk-types.js";
-import type { OmpNoticeEvent } from "./rpc-types.js";
+import type { OmpMountNotice } from "./mount-notice.js";
 
 /** Tool name the app keys the plug icon and "MCP" label on. */
 export const MCP_SERVERS_TOOL_NAME = "mcp_servers";
 
-const XDEV_NOTICE_SOURCE = "xdev";
-const XDEV_NOTICE_PREFIX = "xd://: ";
 const MCP_TOOL_PREFIX = "mcp__";
 const MAX_LABEL_SERVERS = 3;
-
-export interface XdevMountChange {
-  added: string[];
-  removed: string[];
-}
 
 export interface McpMountGroup {
   /** Sanitized server id as OMP minted it, e.g. `gmail_usa`; a non-MCP device keeps its name. */
@@ -25,24 +18,6 @@ export interface McpMountGroup {
 }
 
 type McpServersStatusLine = Extract<AgentTimelineItem, { type: "tool_call" }>;
-
-/**
- * OMP announces `xd://` mount changes as `xd://: mounted a, b; unmounted c` (session-tools.ts
- * `#notifyXdevMountDelta`). Returns null for every other notice so it keeps the plain row.
- */
-export function parseXdevMountNotice(notice: OmpNoticeEvent): XdevMountChange | null {
-  if (notice.source !== undefined && notice.source !== XDEV_NOTICE_SOURCE) return null;
-  if (!notice.message.startsWith(XDEV_NOTICE_PREFIX)) return null;
-  const change: XdevMountChange = { added: [], removed: [] };
-  for (const part of notice.message.slice(XDEV_NOTICE_PREFIX.length).split("; ")) {
-    const match = /^(mounted|unmounted) (.+)$/.exec(part);
-    if (!match) return null;
-    const names = match[2]!.split(", ").filter((name) => name.length > 0);
-    if (match[1] === "mounted") change.added.push(...names);
-    else change.removed.push(...names);
-  }
-  return change.added.length > 0 || change.removed.length > 0 ? change : null;
-}
 
 /**
  * Splits OMP tool names into servers. OMP mints `mcp__<server>_<tool>` with one underscore, and
@@ -148,9 +123,9 @@ function formatTextSection(title: string, groups: readonly McpMountGroup[]): str
   return lines.join("\n");
 }
 
-export function buildMcpServersStatusLine(change: XdevMountChange): McpServersStatusLine {
-  const added = groupXdevMountNames(change.added);
-  const removed = groupXdevMountNames(change.removed);
+export function buildMcpServersStatusLine(notice: OmpMountNotice): McpServersStatusLine {
+  const added = groupXdevMountNames(notice.mounted);
+  const removed = groupXdevMountNames(notice.unmounted);
   const labelParts: string[] = [];
   const textSections: string[] = [];
   if (added.length > 0) {
@@ -177,22 +152,4 @@ export function buildMcpServersStatusLine(change: XdevMountChange): McpServersSt
     },
     metadata: { synthetic: true, source: "omp_xdev_mounts", added, removed },
   };
-}
-
-/**
- * Per-session filter for OMP's mount notices. OMP repeats an identical delta, for example when a
- * restarted runtime remounts the same MCP servers, so a notice that matches the last announced
- * change is dropped. Any different change, including an unmount between two identical mounts,
- * resets the comparison, so real churn always shows.
- */
-export class OmpXdevMountNotices {
-  private lastSignature: string | null = null;
-
-  /** Null when the notice repeats the last announced change. */
-  map(change: XdevMountChange): McpServersStatusLine | null {
-    const signature = JSON.stringify([[...change.added].sort(), [...change.removed].sort()]);
-    if (signature === this.lastSignature) return null;
-    this.lastSignature = signature;
-    return buildMcpServersStatusLine(change);
-  }
 }

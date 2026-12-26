@@ -10051,7 +10051,8 @@ export class AgentManager {
       if (streamEventRecordsActivity({ event, lifecycle: agent.lifecycle })) {
         this.touchUpdatedAt(agent);
       }
-      if (this.agentStreamCoalescer.handle(agent.id, event)) {
+      // The coalescer merges events and keeps no delivery check, so one that has a check goes on alone.
+      if (!options?.delivery && this.agentStreamCoalescer.handle(agent.id, event)) {
         this.traceCoalescerBuffered(agent, event, eventTurnId);
         return false;
       }
