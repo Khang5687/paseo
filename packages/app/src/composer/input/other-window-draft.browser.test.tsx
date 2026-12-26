@@ -4,7 +4,6 @@ import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { useAgentInputDraft } from "@/composer/draft/input-draft";
-import { createDraftStoreLocal } from "@/composer/draft/use-agent-draft-sync";
 import { ComposerKeyboardScopeProvider } from "@/composer/keyboard-scope";
 import type { MessagePayload } from "@/composer/types";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
@@ -19,11 +18,9 @@ const EMPTY_MENU_ITEMS: [] = [];
 
 const sent: string[] = [];
 const submit = (payload: MessagePayload) => void sent.push(payload.text);
-let showRemoteText: (text: string) => void = () => {};
 
 function Composer() {
   const draft = useAgentInputDraft({ draftKey: DRAFT_KEY });
-  showRemoteText = draft.showRemoteText;
   const { subscribe, getSnapshot } = draft.textSource;
   const text = React.useSyncExternalStore(subscribe, getSnapshot);
   return (
@@ -53,13 +50,27 @@ afterEach(() => {
   useDraftStore.getState().clearDraftInput({ draftKey: DRAFT_KEY, lifecycle: "abandoned" });
 });
 
-/** Types over all the box holds, with no time for React to draw before it. */
-function typeAtOnce(text: string): void {
+/** Another window of this browser saves the draft; the browser then tells this one. */
+function saveInOtherWindow(text: string, version: number): void {
+  const record = {
+    input: { text, attachments: [] },
+    lifecycle: text ? "active" : "sent",
+    updatedAt: Date.now() + version,
+    version,
+  };
+  const state = { drafts: { [DRAFT_KEY]: record }, createModalDraft: null };
+  const newValue = JSON.stringify({ version: 5, state });
+  window.dispatchEvent(new StorageEvent("storage", { key: "paseo-drafts", newValue }));
+}
+
+/** The first key that can come after the browser told this window: its own task's work is done. */
+async function typeNext(text: string): Promise<void> {
+  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve();
   document.execCommand("selectAll");
   document.execCommand("insertText", false, text);
 }
 
-it("sends what he typed right as another device's draft arrived", async () => {
+it("sends what he typed right after another window sent the shared draft", async () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <CoreRegistriesProvider>
@@ -74,14 +85,12 @@ it("sends what he typed right as another device's draft arrived", async () => {
     </QueryClientProvider>,
   );
   const box = page.getByRole("textbox", { name: "Message agent..." });
-  const local = createDraftStoreLocal(DRAFT_KEY, showRemoteText);
-  local.apply({ text: "Sent from the tab.", attachments: [] }, Date.now());
-  await expect.element(box).toHaveTextContent("Sent from the tab.");
+  saveInOtherWindow("Sent from the other window.", 10);
+  await expect.element(box).toHaveTextContent("Sent from the other window.");
   await box.click();
 
-  // The other device sent it, so its draft is empty now.
-  local.apply({ text: "", attachments: [] }, Date.now());
-  typeAtOnce("Sent from here.");
+  saveInOtherWindow("", 11);
+  await typeNext("Sent from here.");
   await userEvent.keyboard("{Enter}");
 
   await expect.poll(() => sent).toEqual(["Sent from here."]);
