@@ -395,6 +395,7 @@ export const fr: TranslationResources = {
     },
     sendingPhotos_one: "Envoi de {{count}} photo…",
     sendingPhotos_other: "Envoi de la photo {{current}} sur {{count}}…",
+    comesBackToEmptyBox: "« {{message}} » reviendra ici quand ce champ sera vide.",
     messageDeclinesRequest: "Envoyer un message refuse la demande ci-dessus.",
     sendInBackground: {
       notice_one: "Envoi de {{count}} photo à {{chat}}",

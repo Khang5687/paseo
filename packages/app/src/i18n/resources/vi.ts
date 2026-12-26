@@ -394,6 +394,7 @@ export const vi: TranslationResources = {
     },
     sendingPhotos_one: "Đang gửi {{count}} ảnh…",
     sendingPhotos_other: "Đang gửi ảnh {{current}}/{{count}}…",
+    comesBackToEmptyBox: "“{{message}}” sẽ trở lại đây khi ô này trống.",
     messageDeclinesRequest: "Gửi tin nhắn sẽ từ chối yêu cầu ở trên.",
     sendInBackground: {
       notice_one: "Đang gửi {{count}} ảnh tới {{chat}}",

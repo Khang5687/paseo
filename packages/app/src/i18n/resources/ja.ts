@@ -394,6 +394,7 @@ export const ja: TranslationResources = {
     },
     sendingPhotos_one: "写真 {{count}} 枚を送信中…",
     sendingPhotos_other: "写真を送信中（{{current}}/{{count}}）…",
+    comesBackToEmptyBox: "「{{message}}」は、この入力欄が空になるとここに戻ります。",
     messageDeclinesRequest: "メッセージを送ると、上のリクエストは拒否されます。",
     sendInBackground: {
       notice_one: "写真 {{count}} 枚を {{chat}} に送信中",

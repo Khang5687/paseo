@@ -57,12 +57,19 @@ export async function readOutboxAttachmentIds(): Promise<string[]> {
   );
 }
 
-/** One chat's newest entry that ended without being sent; its composer gets it back. */
-export function selectReturnedEntry(
+/** One chat's entries that ended without being sent, oldest first; its composer gets them back. */
+export function selectReturnedEntries(
   state: Pick<OutboxState, "entries">,
   chat: { serverId: string; agentId: string },
-): OutboxEntry | null {
-  return newestOf(state, chat, (entry) => entry.failure !== null);
+): OutboxEntry[] {
+  return Object.values(state.entries)
+    .filter(
+      (entry) =>
+        entry.failure !== null &&
+        entry.serverId === chat.serverId &&
+        entry.agentId === chat.agentId,
+    )
+    .sort((a, b) => a.createdAt - b.createdAt);
 }
 
 /** One chat's newest entry whose photos are uploading now: "Sending 2 of 4 photos". */
@@ -70,22 +77,12 @@ export function selectUploadingEntry(
   state: Pick<OutboxState, "entries" | "waiting">,
   chat: { serverId: string; agentId: string },
 ): OutboxEntry | null {
-  return newestOf(
-    state,
-    chat,
-    (entry) => entry.failure === null && !state.waiting[entry.id] && countOutboxPhotos(entry) > 0,
-  );
-}
-
-function newestOf(
-  state: Pick<OutboxState, "entries">,
-  chat: { serverId: string; agentId: string },
-  matches: (entry: OutboxEntry) => boolean,
-): OutboxEntry | null {
   let newest: OutboxEntry | null = null;
   for (const entry of Object.values(state.entries)) {
     if (entry.serverId !== chat.serverId || entry.agentId !== chat.agentId) continue;
-    if (!matches(entry)) continue;
+    if (entry.failure !== null || state.waiting[entry.id] || countOutboxPhotos(entry) === 0) {
+      continue;
+    }
     if (!newest || entry.createdAt > newest.createdAt) newest = entry;
   }
   return newest;

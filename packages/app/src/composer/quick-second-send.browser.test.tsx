@@ -1,0 +1,402 @@
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
+import { act } from "react";
+import { makeMutable } from "react-native-reanimated";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import type { AttachmentMetadata, UserComposerAttachment } from "@/attachments/types";
+import { installComposerTextReader } from "../../e2e/support/composer-text.mjs";
+import { CommandCenterProvider } from "@/command-center/provider";
+import { Composer } from "@/composer";
+import { useAgentInputDraft } from "@/composer/draft/input-draft";
+import { useOutboxStore } from "@/composer/outbox/store";
+import { KeyboardShiftContext } from "@/keyboard/shift/internal/context";
+import { useDraftStore } from "@/stores/draft-store";
+import { useSessionStore } from "@/stores/session-store";
+import { makeChat, workFields } from "@/test/chat-family";
+import { createConnectedHostClient, createHostConnection } from "@/test/connected-host";
+import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
+import { seedSessionHostClient } from "@/test/seed-session";
+
+const HOST = "omen";
+const CHAT = "chat-1";
+const FEATURES = {
+  inlineAttachmentRefs: true,
+  uploadedImageAttachments: true,
+  agentMessageQueue: true,
+};
+
+const NO_KEYBOARD = {
+  shift: makeMutable(0),
+  layoutShift: makeMutable(0),
+  isMoving: makeMutable(false),
+  bottomInset: makeMutable(0),
+};
+
+interface HeldSend {
+  text: string;
+  behavior: string | undefined;
+  accept: () => void;
+  refuse: (error: string) => void;
+}
+
+/** What reached the host, in order. The host answers when the test says so. */
+let sends: HeldSend[] = [];
+let commands: string[] = [];
+let draft!: ReturnType<typeof useAgentInputDraft>;
+
+beforeAll(async () => {
+  installComposerTextReader();
+  await seedSessionHostClient(
+    HOST,
+    createConnectedHostClient({
+      serverId: HOST,
+      features: FEATURES,
+      connection: createHostConnection(),
+      answers: {
+        sendAgentMessage: (_agentId, text, options) =>
+          new Promise((resolve, reject) => {
+            sends.push({
+              text,
+              behavior: options?.activeTurnBehavior,
+              accept: () => resolve({} as never),
+              refuse: (error) => reject(new Error(error)),
+            });
+          }),
+        cancelAgent: async () => {},
+      },
+    }),
+  );
+  useSessionStore.getState().updateSessionServerInfo(HOST, {
+    serverId: HOST,
+    hostname: "omen",
+    version: "0.23.0",
+    features: FEATURES,
+  });
+});
+afterAll(unmountFromApp);
+
+function Chat() {
+  draft = useAgentInputDraft({ draftKey: `agent:${HOST}:${CHAT}` });
+  return (
+    <Composer
+      agentId={CHAT}
+      serverId={HOST}
+      isPaneFocused
+      textSource={draft.textSource}
+      onChangeText={draft.editText}
+      onReplaceText={draft.replaceText}
+      onReturnDraft={draft.returnDraft}
+      textReplacement={draft.textReplacement}
+      attachments={draft.attachments}
+      onChangeAttachments={draft.setAttachments}
+      cwd="/repo"
+      getDraftRevision={draft.getRevision}
+      clearDraft={draft.clear}
+      onClientSlashCommand={runCommand}
+    />
+  );
+}
+
+async function runCommand(command: { name: string }) {
+  commands.push(command.name);
+}
+
+async function openChat({ isWorking = false, isPhone = false } = {}): Promise<void> {
+  const chat = makeChat({
+    id: CHAT,
+    serverId: HOST,
+    ...workFields({ working: isWorking, jobs: 0, jobsReportedAs: "summary" }),
+  });
+  useSessionStore.getState().setAgents(HOST, () => new Map([[CHAT, chat]]));
+  await mountInApp(
+    <CommandCenterProvider>
+      <KeyboardShiftContext.Provider value={NO_KEYBOARD}>
+        <Chat />
+      </KeyboardShiftContext.Provider>
+    </CommandCenterProvider>,
+    { keyboard: isPhone ? "none" : "attached" },
+  );
+}
+
+beforeEach(async () => {
+  await page.viewport(1280, 800);
+  sends = [];
+  commands = [];
+  useOutboxStore.setState({ entries: {}, waiting: {}, unanswered: {} });
+  useDraftStore.setState({ drafts: {}, textReplacementRequestByDraftKey: {} });
+  const sessions = useSessionStore.getState();
+  sessions.setAgentStreamTail?.(HOST, new Map());
+});
+
+// A message left on its way would hold up the next test's.
+afterEach(async () => {
+  let answered = 0;
+  while (answered < sends.length) {
+    for (; answered < sends.length; answered += 1) sends[answered]!.accept();
+    await settle();
+  }
+});
+
+const input = () => document.querySelector<HTMLElement>("[data-prompt-editor]")!;
+/** What the box shows; the draft must hold the same. */
+const shown = () => {
+  const text = window.__readComposerText?.(input()) ?? null;
+  return text === draft.textSource.getSnapshot() ? text : `not the draft: ${text}`;
+};
+const errorText = () => find("composer-error")?.textContent ?? null;
+const noteText = () => find("composer-send-progress")?.textContent ?? null;
+const listed = () =>
+  Object.values(useOutboxStore.getState().entries).map(({ text, failure }) => [text, failure]);
+
+async function type(text: string): Promise<void> {
+  await expect.poll(input).not.toBeNull();
+  input().focus();
+  await userEvent.keyboard(text.replaceAll("{", "{{").replaceAll("[", "[["));
+  await expect.poll(shown).toContain(text);
+}
+
+async function enter(text: string): Promise<void> {
+  await type(text);
+  await userEvent.keyboard("{Enter}");
+}
+
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 60)));
+const reached = () => sends.map((send) => send.text);
+const waitForSends = (count: number) => expect.poll(() => sends.length).toBe(count);
+
+/** Sends and answers as told, then answers the rest: all he typed must have arrived in order. */
+async function typeAndAnswer(steps: string[]): Promise<void> {
+  sends = [];
+  await openChat();
+  const typed: string[] = [];
+  for (const step of ["send", ...steps]) {
+    if (step === "send") {
+      typed.push(`message ${typed.length}`);
+      await enter(typed.at(-1)!);
+      await expect.poll(shown).toBe("");
+    } else {
+      sends.at(-1)?.accept();
+      await settle();
+    }
+  }
+  for (let index = 0; index < typed.length; index += 1) {
+    await expect.poll(() => sends.length).toBeGreaterThan(index);
+    sends[index]!.accept();
+  }
+  await settle();
+  expect(reached()).toEqual(typed);
+  expect(listed()).toEqual([]);
+}
+
+describe("a second message while the first is on its way", () => {
+  it("rule: the box takes each at once, and they arrive in order, each once", async () => {
+    await assertProperty(
+      asyncProperty(
+        array(constantFrom("send", "answer"), { minLength: 2, maxLength: 7 }),
+        typeAndAnswer,
+      ),
+      { numRuns: 8 },
+    );
+  }, 90_000);
+
+  it("both come back above his words, with his caret where it was", async () => {
+    await openChat();
+    await enter("first");
+    await enter("second");
+    await type("third one");
+    await userEvent.keyboard("{ArrowLeft>4/}");
+    await waitForSends(1);
+    sends[0]!.refuse("The disk is full");
+
+    await expect.poll(() => shown()).toBe("first\n\nsecond\n\nthird one");
+    expect(errorText()).toBe("The disk is full");
+    await userEvent.keyboard("!");
+    await expect.poll(shown).toBe("first\n\nsecond\n\nthird! one");
+    expect(reached()).toEqual(["first"]);
+
+    find("composer-retry-send")!.click();
+    await waitForSends(2);
+    expect(reached()[1]).toBe("first\n\nsecond\n\nthird! one");
+  });
+
+  it("a letter pressed as they come back stays his own", async () => {
+    await openChat();
+    await enter("first");
+    await enter("second");
+    await waitForSends(1);
+    await act(async () => sends[0]!.refuse("The disk is full"));
+    await expect.poll(() => shown()).toBe("first\n\nsecond");
+    await userEvent.keyboard("n");
+    await expect.poll(shown).toBe("first\n\nsecond\n\nn");
+  });
+
+  it("the pictures and files of both come back once each, under their own numbers", async () => {
+    await openChat();
+    const picture = (id: string): AttachmentMetadata => ({
+      id,
+      mimeType: "image/png",
+      storageType: "web-indexeddb",
+      storageKey: id,
+      createdAt: 1,
+      fileName: `${id}.png`,
+      byteSize: 3,
+    });
+    const attach = async (attachments: UserComposerAttachment[]) => {
+      act(() => draft.setAttachments(attachments));
+      await settle();
+    };
+    await attach([{ kind: "image", metadata: picture("cat") }]);
+    await enter("look [Image #1]");
+    const file = {
+      type: "uploaded_file" as const,
+      id: "plan",
+      fileName: "plan.md",
+      mimeType: "text/markdown",
+      size: 3,
+      path: "/plan.md",
+    };
+    await attach([
+      { kind: "image", metadata: picture("dog") },
+      { kind: "file", attachment: file },
+    ]);
+    await enter("and [Image #1]");
+    await waitForSends(1);
+    sends[0]!.refuse("The disk is full");
+
+    await expect.poll(() => shown()).toBe("look [Image #1]\n\nand [Image #2]");
+    expect(
+      draft.attachments.map((attachment) => {
+        if (attachment.kind === "image") return attachment.metadata.id;
+        return attachment.kind === "file" ? attachment.attachment.id : attachment.kind;
+      }),
+    ).toEqual(["cat", "dog", "plan"]);
+  });
+
+  it("a command is never joined to other words", async () => {
+    await openChat();
+    await enter("first");
+    await enter("/compact");
+    await enter("after it");
+    await waitForSends(1);
+    sends[0]!.refuse("The disk is full");
+
+    await expect.poll(() => shown()).toBe("first");
+    expect(errorText()).toBe(
+      "The disk is full\n“/compact” comes back here once this box is empty.",
+    );
+    find("composer-retry-send")!.click();
+    await waitForSends(2);
+    // The first is on its way again, and the command waits in the empty box for his Enter.
+    await expect.poll(() => shown()).toBe("/compact");
+    expect(noteText()).toBe("“after it” comes back here once this box is empty.");
+    await userEvent.keyboard("{Enter}");
+    await expect.poll(() => shown()).toBe("after it");
+    await userEvent.keyboard("{Enter}");
+    sends[1]!.accept();
+    await waitForSends(3);
+    sends[2]!.accept();
+    await waitForSends(4);
+    expect(reached().slice(1)).toEqual(["first", "/compact", "after it"]);
+  });
+
+  it("a refused command says why and waits while he types", async () => {
+    await openChat();
+    await enter("/compact");
+    await type("next thing");
+    await waitForSends(1);
+    sends[0]!.refuse("Nothing to compact");
+
+    await expect
+      .poll(errorText)
+      .toBe("Nothing to compact\n“/compact” comes back here once this box is empty.");
+    await expect.poll(shown).toBe("next thing");
+    expect(find("composer-retry-send")).toBeNull();
+    await userEvent.keyboard("{Control>}a{/Control}{Backspace}");
+    await expect.poll(() => shown()).toBe("/compact");
+    expect(errorText()).toBe("Nothing to compact");
+    expect(find("composer-retry-send")).not.toBeNull();
+  });
+
+  it("the app's own command runs after the message before it, and not when that one is refused", async () => {
+    await openChat();
+    await enter("first");
+    await enter("/clear");
+    await waitForSends(1);
+    await settle();
+    expect(commands).toEqual([]);
+    sends[0]!.accept();
+    await expect.poll(() => commands).toEqual(["clear"]);
+
+    await enter("second");
+    await enter("/clear");
+    await waitForSends(2);
+    sends[1]!.refuse("The disk is full");
+    await expect.poll(() => shown()).toBe("second");
+    expect(errorText()).toContain("“/clear” comes back here once this box is empty.");
+    expect(commands).toEqual(["clear"]);
+  });
+
+  it("comes back when he opens the chat again", async () => {
+    await openChat();
+    await enter("first");
+    await enter("second");
+    await waitForSends(1);
+    await mountInApp(null);
+    sends[0]!.refuse("The disk is full");
+    await vi.waitFor(() =>
+      expect(listed()).toEqual([
+        ["first", "The disk is full"],
+        ["second", ""],
+      ]),
+    );
+    await openChat();
+    await expect.poll(() => shown()).toBe("first\n\nsecond");
+    expect(errorText()).toBe("The disk is full");
+  });
+
+  it("Enter on the empty box sends nothing, and a double click on Send sends once", async () => {
+    await openChat();
+    await type("only once");
+    const button = page.getByRole("button", { name: "Send message" });
+    await button.dblClick();
+    input().focus();
+    await userEvent.keyboard("{Enter}{Enter}");
+    await settle();
+    sends[0]!.accept();
+    await settle();
+    expect(reached()).toEqual(["only once"]);
+  });
+
+  it("each message keeps the way he sent it while the agent works", async () => {
+    await openChat({ isWorking: true });
+    await enter("steer this");
+    await type("queue that");
+    await userEvent.keyboard("{Control>}{Enter}{/Control}");
+    await enter("steer again");
+    for (let index = 0; index < 3; index += 1) {
+      await expect.poll(() => sends.length).toBeGreaterThan(index);
+      sends[index]!.accept();
+    }
+    expect(sends.map((send) => [send.text, send.behavior])).toEqual([
+      ["steer this", "steer"],
+      ["queue that", "queue"],
+      ["steer again", "steer"],
+    ]);
+  });
+});
+
+it("a phone sends the second message with the button at once too", async () => {
+  await page.viewport(360, 792);
+  await openChat({ isPhone: true });
+  const sendWithButton = async (text: string) => {
+    await type(text);
+    await page.getByRole("button", { name: /^Send (message|and steer)$/ }).click();
+    await expect.poll(shown).toBe("");
+  };
+  await sendWithButton("first");
+  await sendWithButton("second");
+  await waitForSends(1);
+  sends[0]!.accept();
+  await waitForSends(2);
+  expect(reached()).toEqual(["first", "second"]);
+});
