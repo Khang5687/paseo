@@ -46,6 +46,7 @@ Needs the fork's Paseo for the place above the message box and for Needs you. An
 ## Limits
 
 - An agent that is signed in on XDA could post there without this card. The skill forbids it; nothing here can stop it.
+- In Needs you a card of another plugin that leaves can move a post card up without the second of sleep.
 - The chat id on the loopback door is what the caller says it is, so another agent on this machine could take an approved text.
 - The read-back comes from the agent. It catches a wrong paste, not a lie.
 - Whoever holds the Paseo daemon's credential can answer as the owner, as with the send card.

@@ -35,8 +35,8 @@ interface PostCardViewProps {
   openFile: OpenFile;
   /** Null where the card always shows in full. */
   onFold: (() => void) | null;
-  /** Where the card stands among others that can come and go above it. */
-  place?: number;
+  /** Changes when the card moves. */
+  place?: string;
 }
 
 /** A card this new under his finger takes no tap: he can't have read it. */
@@ -53,7 +53,7 @@ function useSettled(shown: string): boolean {
 }
 
 /** One post that waits for the owner. Its buttons and the lines below are the only code that answers one. */
-export function PostCardView({ card, now, theme, compact, openFile, onFold, place = 0 }: PostCardViewProps) {
+export function PostCardView({ card, now, theme, compact, openFile, onFold, place = "" }: PostCardViewProps) {
   const styles = useMemo(() => makePostStyles(theme, compact, card.site), [card.site, compact, theme]);
   const key = editKey(card);
   const editable = card.state === "waiting" || card.state === "failed";
@@ -273,7 +273,7 @@ function Head({
   // The badge names the site in letters; a phone has one line here.
   const under = wishing
     ? [cardTitle(card)]
-    : [card.where ?? siteName(card.site), card.version > 1 ? `v${card.version}` : null, shortAge(card.askedAt, now)];
+    : [shortAge(card.askedAt, now), card.version > 1 ? `v${card.version}` : null, card.where ?? siteName(card.site)];
   return (
     <View style={styles.head}>
       <Badge card={card} styles={styles} />
@@ -286,7 +286,7 @@ function Head({
         testID="post-card-details"
       >
         <Text numberOfLines={1} style={styles.name}>
-          {wishing ? "What should be different?" : cardTitle(card)}
+          {wishing ? "What to change?" : cardTitle(card)}
         </Text>
         <Text accessibilityLabel={`${siteName(card.site)}, ${under.filter((part) => part !== null).join(", ")}`} numberOfLines={1} style={styles.small}>
           {under.filter((part) => part !== null).join(" · ")}

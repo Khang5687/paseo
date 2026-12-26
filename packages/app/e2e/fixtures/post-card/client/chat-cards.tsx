@@ -5,7 +5,7 @@ import {
   type PluginNeedsYouItemProps,
 } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PostCard } from "../shared/post";
 import type { OpenFile } from "./files";
@@ -59,10 +59,19 @@ export function ChatCards({ agentId, theme, layout }: PluginChatFooterItemProps)
 /** Every post on this host that needs him, in Needs you. */
 export function NeedsYouCards({ theme, layout, navigation }: PluginNeedsYouItemProps) {
   const { cards, now } = useCards();
+  const open = cards.filter(needsHim);
   return (
     <View style={makePostStyles(theme, layout.compact).page}>
-      {cards.filter(needsHim).map((card) => (
-        <NeedsYouCard key={card.id} card={card} now={now} theme={theme} layout={layout} navigation={navigation} />
+      {open.map((card, index) => (
+        <NeedsYouCard
+          key={card.id}
+          card={card}
+          above={open.slice(0, index).map(({ digest }) => digest).join()}
+          now={now}
+          theme={theme}
+          layout={layout}
+          navigation={navigation}
+        />
       ))}
     </View>
   );
@@ -70,19 +79,24 @@ export function NeedsYouCards({ theme, layout, navigation }: PluginNeedsYouItemP
 
 function NeedsYouCard({
   card,
+  above,
   now,
   theme,
   layout,
   navigation,
-}: Pick<PluginNeedsYouItemProps, "theme" | "layout" | "navigation"> & { card: PostCard; now: number }) {
+}: Pick<PluginNeedsYouItemProps, "theme" | "layout" | "navigation"> & {
+  card: PostCard;
+  /** Names the cards over this one. When it changes, this one moved. */
+  above: string;
+  now: number;
+}) {
   const agent = useAgent(card.agentId ?? "");
   const styles = makePostStyles(theme, layout.compact);
-  const [top, setTop] = useState(0);
   const draw = (openFile: OpenFile) => (
-    <PostCardView card={card} now={now} theme={theme} compact={layout.compact} openFile={openFile} onFold={null} place={top} />
+    <PostCardView card={card} now={now} theme={theme} compact={layout.compact} openFile={openFile} onFold={null} place={above} />
   );
   return (
-    <View style={styles.pageCard} onLayout={(event) => setTop(event.nativeEvent.layout.y)}>
+    <View style={styles.pageCard}>
       {agent ? (
         <Pressable
           accessibilityRole="button"
