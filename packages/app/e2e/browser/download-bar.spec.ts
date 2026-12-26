@@ -68,7 +68,7 @@ test.describe("files sent to this device", () => {
 test("a download from a file sheet shows its note in the sheet, which covers the header", async ({
   page,
 }) => {
-  const fileName = "report.bin";
+  const fileName = "report.docx";
   await page.setViewportSize({ width: 390, height: 844 });
   const agent = await seedMockAgentWorkspace({
     repoPrefix: "sheet-download-",
