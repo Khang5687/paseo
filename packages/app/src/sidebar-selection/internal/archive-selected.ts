@@ -7,6 +7,7 @@ import {
 } from "@/git/worktree-archive-warning";
 import type { SidebarWorkspaceEntry } from "@/hooks/use-sidebar-workspaces-list";
 import { i18n } from "@/i18n/i18next";
+import { hostAwayText } from "@/hosts/use-say-host-away";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { useWorkspaceLayoutStore } from "@/stores/workspace-layout-store";
@@ -50,6 +51,7 @@ export interface BulkArchiveClient
     SaveBeforeArchiveClient {}
 
 export interface BulkArchiveWorkspacesDeps {
+  /** The host's client, or null while the host is away. */
   getClient: (serverId: string) => BulkArchiveClient | null;
   supportsUndo: (serverId: string) => boolean;
   supportsArchiveWarnings: (serverId: string) => boolean;
@@ -75,7 +77,10 @@ export function createDefaultBulkArchiveDeps(
   getActiveWorkspaceSelection: () => ActiveWorkspaceSelection | null,
 ): BulkArchiveWorkspacesDeps {
   return {
-    getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
+    getClient: (serverId) => {
+      const client = getHostRuntimeStore().getClient(serverId);
+      return client?.isConnected ? client : null;
+    },
     supportsUndo: supportsWorkspaceArchiveUndo,
     supportsArchiveWarnings: supportsWorkspaceArchiveWarnings,
     readWorktreeRisk: readWorktreeArchiveRisk,
@@ -415,7 +420,7 @@ export async function archiveSelectedWorkspaces(input: {
   for (const entry of workspaces) {
     const client = deps.getClient(entry.serverId);
     if (!client) {
-      toast.error(i18n.t("sidebar.workspace.toasts.hostDisconnected"));
+      toast.error(hostAwayText(i18n.t, entry.serverId));
       return false;
     }
     selected.push({ entry, client });

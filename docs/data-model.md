@@ -122,7 +122,7 @@ Persistent server stores write atomically by writing a temp file in the target d
 | `attentionTimestamp` | `string?` (ISO 8601)                     | When attention was flagged                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `internal`           | `boolean?`                               | Whether this is a system-internal agent                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `archivedAt`         | `string?` (ISO 8601)                     | Soft-delete timestamp                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
-| `draft`              | `AgentDraft?`                            | The unsent agent chat composer draft every client shows: `{ text, attachments, revision, updatedAt, updatedBy }`. Only `AgentDraftService` writes it (`AgentStorage.mutateDraft`); every other record write keeps the stored value, because those writers build records from older reads. Last write wins on the writing client's `updatedAt`.                                                                                                                                       |
+| `draft`              | `AgentDraft?`                            | The unsent agent chat composer draft every client shows: `{ text, attachments, revision, updatedAt, updatedBy }`. Only `AgentDraftService` writes it (`AgentStorage.mutateDraft`); every other record write keeps the stored value, because those writers build records from older reads. Last write wins on the writing client's `updatedAt`. A client that typed while it was offline joins its words with the host's before it writes, its own first (`agent-draft-sync.ts`).     |
 | `draftHistory`       | `AgentDraftSnapshot[]?`                  | Up to 10 earlier drafts for "Restore draft", newest first, recorded when the box is emptied, loses more than half its text, or a stale write overwrites another client's text. Pruned past `agents.draftHistoryRetentionDays` (default 7). Cleared with `draft` on archive. An image upload neither field references any more is deleted. File uploads never are: a sent message names their path, and the composer drops them from the draft before that message reaches the agent. |
 
 ### Nested: SerializableConfig
@@ -246,11 +246,14 @@ queues, creation and message receipts, and MCP Server tokens live here. Each sto
   files to mode `0600` on every open. SQLite gives the WAL files it creates the mode of the database
   file.
 - **Durability.** The database uses WAL with `synchronous = NORMAL`. A power loss can drop the
-  last commits but does not corrupt the file.
+  commits of about the last second but does not corrupt the file.
 - **Checkpoints.** A checkpoint syncs the file to disk and takes up to 100 ms. SQLite's
   auto-checkpoint runs it on the committing thread, which stalled the event loop during streaming.
   The daemon turns it off and checkpoints from a worker thread with its own connection. If the
-  worker exits, the daemon turns auto-checkpoint back on.
+  worker exits, the daemon turns auto-checkpoint back on. The first write after a checkpoint still
+  waits for the disk: it starts the WAL over, and SQLite syncs the new header on the writing thread.
+  So the worker checkpoints only once the WAL holds 4,000 pages or commits have waited 30 s, and
+  syncs the WAL itself every second in between.
 - **Transactions.** `write` and `read` callbacks are synchronous, so a transaction never spans an
   `await` and transactions never interleave.
 - **Node.** `node:sqlite` needs Node 22.16 or later. Node 22 prints an experimental warning once,

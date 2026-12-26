@@ -24,7 +24,7 @@ The indexer pulls; the timeline knows nothing about it. Every 3 s, and for up to
 
 - a head that is gone: its messages are removed;
 - a new epoch or retirement count (history replaced, rewound, or switched provider): the agent is indexed again from the start;
-- a higher next seq: only messages whose `seq_end` reached the old next seq are read again, which covers new messages and messages that grew while streaming.
+- a higher next seq: only messages whose `seq_end` reached the old next seq are read again, which covers new messages and messages that grew while streaming. They are found through `timeline_source_ranges`: no index holds `seq_end`, and asking for it reads the whole chat.
 
 Work runs in 20 ms slices on the daemon's event loop, saved batch by batch, so a large first build never blocks the daemon and resumes after a restart where it stopped.
 

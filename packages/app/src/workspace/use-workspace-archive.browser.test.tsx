@@ -241,6 +241,7 @@ async function mountArchiveHook(input: {
   agents?: Agent[];
   /** The host checks archives itself and answers inspect with these warnings. */
   hostWarnings?: WorkspaceArchiveWarning[];
+  isHostAway?: boolean;
   /** The host's answers to successive archive requests. Defaults to archived. */
   archiveResponses?: ArchivePayload[];
 }) {
@@ -275,7 +276,7 @@ async function mountArchiveHook(input: {
     error: null,
   }));
   const client = {
-    isConnected: true,
+    isConnected: !input.isHostAway,
     getLastServerInfoMessage: () => null,
     supportsBackgroundWorkspaces: () => false,
     on: () => () => {},
@@ -358,6 +359,24 @@ async function mountArchiveHook(input: {
       useSessionStore.getState().sessions[SERVER_ID]?.workspaces.has(WORKSPACE_ID) === true,
   };
 }
+
+it("names the host that is away, and asks nothing", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm");
+  const { trigger, inspectWorkspaceArchive, archiveWorkspace } = await mountArchiveHook({
+    workspaceKind: "worktree",
+    hostWarnings: [],
+    isHostAway: true,
+  });
+
+  await act(async () => {
+    trigger();
+  });
+
+  await expect.element(page.getByText("Local is not connected")).toBeVisible();
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(inspectWorkspaceArchive).not.toHaveBeenCalled();
+  expect(archiveWorkspace).not.toHaveBeenCalled();
+});
 
 describe("useWorkspaceArchive running-agent confirmations", () => {
   // Fork: every archive asks first; with nothing to warn about, the plain archive question.

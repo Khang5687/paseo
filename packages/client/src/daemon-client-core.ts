@@ -5309,7 +5309,8 @@ export class DaemonClientCore {
 
   private readonly creations = new CreationClient({
     supports: (feature) => {
-      return this.hostFeatures()?.[feature] === true;
+      this.assertOpen();
+      return this.lastServerInfoMessage?.features?.[feature] === true;
     },
     requestId: () => this.createRequestId(),
     request: (kind, input) =>
@@ -10925,10 +10926,14 @@ export class DaemonClientCore {
     );
   }
 
-  /** Feature flags to reject a call on. A closed client has none, so it must not blame the host. */
+  /**
+   * Feature flags to reject a call on. A client that is closed or has no host has none, so it must
+   * not blame the host.
+   */
   private hostFeatures(): ServerInfoStatusPayload["features"] {
     this.assertOpen();
-    return this.lastServerInfoMessage?.features;
+    if (!this.lastServerInfoMessage) throw this.unavailableError();
+    return this.lastServerInfoMessage.features;
   }
 
   private readonly legacyOptions = new LegacyProviderOptions();

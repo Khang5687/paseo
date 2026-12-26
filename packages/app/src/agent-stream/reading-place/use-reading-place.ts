@@ -3,7 +3,11 @@ import { useStableEvent } from "@/hooks/use-stable-event";
 import { hasMessageJump } from "@/message-search";
 import { subscribeLatest, takeLatest } from "@/navigation/open-latest";
 import { useNoteFocusStore } from "@/notes/focus-store";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import {
+  getHostRuntimeStore,
+  isHostRuntimeConnected,
+  useHostRuntimeIsConnected,
+} from "@/runtime/host-runtime";
 import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
 import type { StreamItem } from "@/types/stream";
 import type { NearBottom } from "../near-bottom";
@@ -21,8 +25,8 @@ function opensElsewhere(serverId: string, agentId: string): boolean {
 
 /**
  * Returns the chat to where it was being read when the app was closed. A chat opened for what came
- * in it goes to its end instead. `onShown` tells it the first rows are in place, and `report` the
- * row at the top of the screen.
+ * in it goes to its end instead. `onShown` tells it the first rows are in place, `report` the row
+ * at the top of the screen, and `leave` that the reader asked for another place in this chat.
  */
 export function useReadingPlace(input: {
   serverId: string;
@@ -39,6 +43,7 @@ export function useReadingPlace(input: {
 }) {
   const { serverId, workspaceId, agentId, active, epoch, items, followingEnd } = input;
   const { shownMessageIds } = input;
+  const isConnected = useHostRuntimeIsConnected(serverId);
   const latest = useRef(input);
   latest.current = input;
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -53,8 +58,13 @@ export function useReadingPlace(input: {
     const model = new ReadingPlace({
       read: () => useReadingPlaceStore.getState().places[key] ?? null,
       save,
+      isConnected: () => isHostRuntimeConnected(getHostRuntimeStore().getSnapshot(serverId)),
       load: (target) =>
-        getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelinePromptJump(target)),
+        getHostRuntimeStore().readAgentTimelineAhead(
+          serverId,
+          agentId,
+          planTimelinePromptJump(target),
+        ),
       reveal: (messageId) => latest.current.revealLoadedMessage(messageId),
       isShown: (messageId) => latest.current.shownMessageIds.has(messageId),
       scrollTo: (messageId) => latest.current.viewportRef.current?.scrollToMessage?.(messageId),
@@ -79,7 +89,7 @@ export function useReadingPlace(input: {
     goToEnd();
     return subscribeLatest(goToEnd);
   }, [active, agentId, serverId, visit, workspaceId]);
-  useEffect(goBack, [epoch, goBack, items, visit, shownMessageIds]);
+  useEffect(goBack, [epoch, goBack, isConnected, items, visit, shownMessageIds]);
   useEffect(() => useReadingPlaceStore.persist.onFinishHydration(goBack), [goBack]);
   // The list can report the row at the top before it reports that it stopped following the end.
   // Scrolling away before the chat got back means the reader is already elsewhere.
@@ -96,6 +106,9 @@ export function useReadingPlace(input: {
     onShown: useStableEvent((visible: boolean) => {
       visit.isShown = visible;
       goBack();
+    }),
+    leave: useStableEvent(() => {
+      visit.isOpen = visit.place.stop();
     }),
     report: useStableEvent((seq: number | null) => {
       visit.at = epoch !== null && seq !== null ? { epoch, seq } : null;

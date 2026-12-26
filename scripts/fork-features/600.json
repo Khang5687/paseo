@@ -1,0 +1,5 @@
+{
+  "pr": 600,
+  "title": "test(app): a seeded host is ready before a test adds its chats",
+  "tests": ["packages/app/src/composer/away-buttons.browser.test.tsx"]
+}

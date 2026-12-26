@@ -678,6 +678,20 @@ export function readTimelineMessageHead(sql: ReadSql, agentId: string): Timeline
   return record ? toMessageHead(record) : null;
 }
 
+const MESSAGES_AFTER =
+  `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+  "AND item_type IN ('user_message', 'assistant_message') AND seq_start > ? ";
+
+/**
+ * No index holds `seq_end`, so asking for it would read every row of the chat, tool output
+ * included. The source ranges are in order and name the row each event went to.
+ */
+export const CHANGED_MESSAGES_SQL =
+  `${MESSAGES_AFTER}AND seq_start IN (SELECT row_seq_start FROM timeline_source_ranges ` +
+  "WHERE scope_id = ? AND end_seq >= ? AND start_seq >= COALESCE((" +
+  "SELECT start_seq FROM timeline_source_ranges WHERE scope_id = ? AND start_seq <= ? " +
+  "ORDER BY start_seq DESC LIMIT 1), 0)) ORDER BY seq_start LIMIT ?";
+
 /**
  * Active messages that took a source event at `sinceSeq` or later (new rows, and rows that grew),
  * anchored after `afterSeqStart`, in order, at most `limit`.
@@ -686,30 +700,39 @@ export function readTimelineMessages(
   sql: ReadSql,
   input: { scopeId: number; sinceSeq: number; afterSeqStart: number; limit: number },
 ): TimelineMessage[] {
-  return sql
-    .all<RowRecord>(
-      `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
-        "AND item_type IN ('user_message', 'assistant_message') AND seq_end >= ? " +
-        "AND seq_start > ? ORDER BY seq_start LIMIT ?",
-      input.scopeId,
-      input.sinceSeq,
-      input.afterSeqStart,
-      input.limit,
-    )
-    .map((record) => {
-      const row = withText(sql, input.scopeId, parseRow(record));
-      const item = row.item as Extract<
-        AgentTimelineItem,
-        { type: "user_message" | "assistant_message" }
-      >;
-      return {
-        seqStart: row.seqStart,
-        seqEnd: row.seqEnd,
-        role: item.type === "user_message" ? "user" : "assistant",
-        text: item.text,
-        timestamp: row.timestamp,
-      };
-    });
+  const { scopeId, sinceSeq, afterSeqStart, limit } = input;
+  const records =
+    sinceSeq === 0
+      ? sql.all<RowRecord>(
+          `${MESSAGES_AFTER}ORDER BY seq_start LIMIT ?`,
+          scopeId,
+          afterSeqStart,
+          limit,
+        )
+      : sql.all<RowRecord>(
+          CHANGED_MESSAGES_SQL,
+          scopeId,
+          afterSeqStart,
+          scopeId,
+          sinceSeq,
+          scopeId,
+          sinceSeq,
+          limit,
+        );
+  return records.map((record) => {
+    const row = withText(sql, scopeId, parseRow(record));
+    const item = row.item as Extract<
+      AgentTimelineItem,
+      { type: "user_message" | "assistant_message" }
+    >;
+    return {
+      seqStart: row.seqStart,
+      seqEnd: row.seqEnd,
+      role: item.type === "user_message" ? "user" : "assistant",
+      text: item.text,
+      timestamp: row.timestamp,
+    };
+  });
 }
 
 function describe(record: ScopeRecord): TimelineHead {

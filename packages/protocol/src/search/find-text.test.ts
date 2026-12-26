@@ -39,7 +39,7 @@ describe("findPattern", () => {
       text.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gi, "d").toLowerCase();
     assertProperty(
       property(
-        array(letters, { maxLength: 40 }),
+        array(letters, { maxLength: 40, size: "max" }),
         array(constantFrom(..."aeioudx.*("), { minLength: 1, maxLength: 3 }),
         (textLetters, queryLetters) => {
           const text = textLetters.join("");
