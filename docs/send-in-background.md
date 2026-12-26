@@ -35,9 +35,9 @@ A steer the agent process took counts as sent even when the turn ended while it 
 
 ## Answers to a permission, a plan or a question box
 
-The to-send list does not carry these. `answerPermission` (`agent-stream/permission-answers.ts`) keeps the answer in memory, outside the card, so it goes out after the user left the chat, and every card of that request (chat, board, Needs you) shows the same line. It waits as long as the app is open, with Cancel until it left the device once. It is not saved: an OK that goes out days later, after a restart of the app, is worse than being asked again.
+The to-send list does not carry these. `answerPermission` (`agent-stream/permission-answers.ts`) keeps the answer in memory, outside the card, so it goes out after the user left the chat, and every card of that request (chat, board, Needs you) shows the same line and what the user picked. It waits as long as the app is open, with Cancel until it left the device once. It is not saved: an OK that goes out days later, after a restart of the app, is worse than being asked again.
 
-After a wait `deliverPermissionAnswer` asks the host first whether the request is still open. When it ended in the meantime (another device answered, the daemon restarted), nothing is sent and a toast says so, since the card is gone by then.
+After a wait `deliverPermissionAnswer` asks the host first whether the request is still open. When it ended in the meantime (another device answered, the daemon restarted), nothing is sent and a toast says so, since the card is gone by then. A refusal gets the same look, because another device can answer in between. When the answer left once and its reply got lost, the app cannot tell whose answer ended the request, so the toast says the answer may not have arrived.
 
 ## Retries and real failures
 

@@ -487,6 +487,8 @@ export const en = {
       question: "How would you like to proceed?",
       proposedPlan: "Proposed plan",
       closedBeforeSent: "Your answer was not sent: the question closed before {{host}} was back.",
+      closedUnsure:
+        "The question closed, and your answer may not have reached {{host}}. Check the chat.",
     },
     failure: {
       stopped: "The agent stopped: {{reason}}",

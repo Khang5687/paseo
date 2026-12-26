@@ -504,6 +504,7 @@ export const ru: TranslationResources = {
       proposedPlan: "Предлагаемый план",
       closedBeforeSent:
         "Ваш ответ не отправлен: вопрос закрылся до того, как {{host}} вернулся на связь.",
+      closedUnsure: "Вопрос закрылся, и ваш ответ мог не дойти до {{host}}. Проверьте чат.",
     },
     failure: {
       stopped: "Агент остановился: {{reason}}",

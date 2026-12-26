@@ -1,12 +1,17 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import type { AgentPermissionResponse } from "@getpaseo/protocol/agent-types";
+import type {
+  AgentPermissionDraft,
+  AgentPermissionRequest,
+  AgentPermissionResponse,
+} from "@getpaseo/protocol/agent-types";
 import type { ToastApi } from "@/components/toast-host";
 import { useToast } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { deliverPermissionAnswer, type PermissionAnswerClient } from "./permission-delivery";
+import { isSameRequest } from "./same-request";
 
 /**
  * His answer to a pending request, until the host took it. It lives here and not in the card, so
@@ -14,16 +19,21 @@ import { deliverPermissionAnswer, type PermissionAnswerClient } from "./permissi
  */
 export interface PermissionAnswer {
   status: "sending" | "waiting" | "failed";
-  /** The button he tapped; null for a box of questions, which shows his picks itself. */
-  actionId: string | null;
+  /** What he gave, for the card to show, also one drawn after he left the chat. */
+  given: GivenAnswer;
   /** Nothing left this device yet, so Cancel really takes it back. */
   canCancel: boolean;
 }
 
-interface PermissionTarget {
+/** The button he tapped, or what he picked and typed in a box of questions. */
+export type GivenAnswer =
+  | { kind: "action"; actionId: string }
+  | { kind: "questions"; action: "submit" | "dismiss"; picks: AgentPermissionDraft };
+
+export interface PermissionTarget {
   serverId: string;
   agentId: string;
-  requestId: string;
+  request: AgentPermissionRequest;
 }
 
 const usePermissionAnswers = create<{ answers: Record<string, PermissionAnswer> }>(() => ({
@@ -34,9 +44,15 @@ let appToast: ToastApi | null = null;
 
 // As the call has waited until now for a host that is connected.
 const HOST_REPLY_TIMEOUT_MS = 15_000;
+const LOOK_AGAIN_MS = 2_000;
 
-function keyOf({ serverId, agentId, requestId }: PermissionTarget): string {
-  return JSON.stringify([serverId, agentId, requestId]);
+function keyOf({ serverId, agentId, request }: PermissionTarget): string {
+  return JSON.stringify([serverId, agentId, request.id]);
+}
+
+function hostLabel(serverId: string): string {
+  const hosts = getHostRuntimeStore().getHosts();
+  return hosts.find((host) => host.serverId === serverId)?.label ?? serverId;
 }
 
 function setAnswer(key: string, answer: PermissionAnswer | null): void {
@@ -47,13 +63,13 @@ function setAnswer(key: string, answer: PermissionAnswer | null): void {
 }
 
 function toAnswerClient(client: DaemonClient, target: PermissionTarget): PermissionAnswerClient {
-  const { agentId, requestId } = target;
+  const { agentId, request } = target;
   return {
     respond: (response) =>
-      client.respondToPermissionAndWait(agentId, requestId, response, HOST_REPLY_TIMEOUT_MS),
+      client.respondToPermissionAndWait(agentId, request.id, response, HOST_REPLY_TIMEOUT_MS),
     isOpen: async () => {
       const result = await client.fetchAgent({ agentId, timeout: HOST_REPLY_TIMEOUT_MS });
-      return result?.agent.pendingPermissions.some(({ id }) => id === requestId) ?? false;
+      return result?.agent.pendingPermissions.some((open) => isSameRequest(open, request)) ?? false;
     },
   };
 }
@@ -90,30 +106,36 @@ function waitForClient(
 export async function answerPermission(
   target: PermissionTarget,
   response: AgentPermissionResponse,
-  actionId: string | null,
+  given: GivenAnswer,
 ): Promise<void> {
   const key = keyOf(target);
   if (cancels.has(key)) return;
   const abort = new AbortController();
   cancels.set(key, () => abort.abort());
-  setAnswer(key, { status: "sending", actionId, canCancel: false });
+  setAnswer(key, { status: "sending", given, canCancel: false });
   try {
     const delivery = await deliverPermissionAnswer(response, {
       connectedClient: () => connectedClient(target),
       waitForClient: async () => {
         const client = await waitForClient(target, abort.signal);
-        if (client) setAnswer(key, { status: "sending", actionId, canCancel: false });
+        if (client) setAnswer(key, { status: "sending", given, canCancel: false });
         return client;
       },
       onWaiting: ({ mayHaveArrived }) =>
-        setAnswer(key, { status: "waiting", actionId, canCancel: !mayHaveArrived }),
+        setAnswer(key, { status: "waiting", given, canCancel: !mayHaveArrived }),
+      pause: () => new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS)),
     });
     setAnswer(key, null);
     // The request is gone and its card with it, so the word goes where he is now.
-    if (delivery === "closed") appToast?.error(i18n.t("agentStream.permission.closedBeforeSent"));
+    const host = hostLabel(target.serverId);
+    if (delivery === "closed") {
+      appToast?.error(i18n.t("agentStream.permission.closedBeforeSent", { host }));
+    } else if (delivery === "unsure") {
+      appToast?.error(i18n.t("agentStream.permission.closedUnsure", { host }));
+    }
   } catch (error) {
     console.error("[permission] Failed to respond to permission:", error);
-    setAnswer(key, { status: "failed", actionId, canCancel: false });
+    setAnswer(key, { status: "failed", given, canCancel: false });
   } finally {
     cancels.delete(key);
   }

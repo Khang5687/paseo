@@ -2030,7 +2030,7 @@ export function PermissionRequestCard({
   const client = useHostRuntimeClient(serverId);
   const given = usePermissionAnswer(serverId, permission);
   const { isPlanRequest, title, description, detail, actions, planMarkdown } = given;
-  const { answer, isLocked, respond, takeAction } = given;
+  const { answer, isLocked, pickedActionId, respond, takeAction } = given;
 
   // Several ways to say yes are a list to pick from: one per row, with no mark that reads as picked.
   const isChoiceList = actions.filter((action) => action.behavior === "allow").length > 1;
@@ -2066,6 +2066,7 @@ export function PermissionRequestCard({
           onRespond={respond}
           isLocked={isLocked}
           isSending={answer?.status === "sending"}
+          given={answer?.given.kind === "questions" ? answer.given : null}
           notice={notice}
           client={client}
           onDraftChange={given.saveDraft}
@@ -2085,7 +2086,7 @@ export function PermissionRequestCard({
         {actions.map((action) => {
           const isAllow = action.behavior === "allow";
           const isPrimary = action.variant === "primary" || (isChoiceList && isAllow);
-          const isPicked = answer?.actionId === action.id;
+          const isPicked = pickedActionId === action.id;
           const allowIcon = isChoiceList ? null : ThemedCheckIcon;
           const Icon = isAllow ? allowIcon : ThemedXIcon;
 
@@ -2093,7 +2094,7 @@ export function PermissionRequestCard({
             <PermissionActionButton
               key={action.id}
               action={action}
-              isSending={isPicked && answer.status === "sending"}
+              isSending={isPicked && answer?.status === "sending"}
               isPassedOver={!isPicked && answer?.status === "waiting"}
               isLocked={isLocked}
               isPrimary={isPrimary}

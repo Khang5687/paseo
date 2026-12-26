@@ -492,6 +492,8 @@ export const ko: TranslationResources = {
       proposedPlan: "제안된 계획",
       closedBeforeSent:
         "답변이 전송되지 않았습니다. {{host}}이(가) 다시 연결되기 전에 질문이 닫혔습니다.",
+      closedUnsure:
+        "질문이 닫혔고 답변이 {{host}}에 도착하지 않았을 수 있습니다. 채팅을 확인하세요.",
     },
     failure: {
       stopped: "에이전트가 중단되었습니다: {{reason}}",

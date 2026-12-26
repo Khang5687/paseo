@@ -489,6 +489,7 @@ export const zhCN: TranslationResources = {
       question: "你想如何继续？",
       proposedPlan: "建议计划",
       closedBeforeSent: "你的回答未发送：{{host}} 恢复连接前，该问题已关闭。",
+      closedUnsure: "该问题已关闭，你的回答可能没有送达 {{host}}。请查看聊天。",
     },
     failure: {
       stopped: "代理已停止：{{reason}}",

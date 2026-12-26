@@ -293,6 +293,7 @@ describe("scoped Markdown occurrence surfaces", () => {
           onRespond={NOOP_RESPOND}
           isLocked={false}
           isSending={false}
+          given={null}
           notice={null}
         />
       ),

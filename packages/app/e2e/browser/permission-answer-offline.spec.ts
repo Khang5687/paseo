@@ -73,9 +73,11 @@ test("an answer another device beat to it is not sent, and he hears that", async
       .toBe(0);
     gate.restore();
 
-    await expect(page.getByText("Your answer was not sent", { exact: false })).toBeVisible({
-      timeout: 60_000,
-    });
+    // The whole sentence, with the name of the host in it.
+    const word = page.getByText(
+      /^Your answer was not sent: the question closed before [^{}]+ was back\.$/,
+    );
+    await expect(word).toBeVisible({ timeout: 60_000 });
     await expect(page.getByTestId("permission-request-question")).toHaveCount(0);
   } finally {
     await session.cleanup();

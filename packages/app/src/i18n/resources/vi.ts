@@ -491,6 +491,8 @@ export const vi: TranslationResources = {
       proposedPlan: "Kế hoạch đề xuất",
       closedBeforeSent:
         "Câu trả lời của bạn chưa được gửi: câu hỏi đã đóng trước khi {{host}} kết nối lại.",
+      closedUnsure:
+        "Câu hỏi đã đóng và câu trả lời của bạn có thể chưa tới {{host}}. Hãy xem lại cuộc trò chuyện.",
     },
     failure: {
       stopped: "Agent đã dừng: {{reason}}",

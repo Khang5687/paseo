@@ -16,13 +16,20 @@ export interface PermissionDeliveryPorts {
   waitForClient: () => Promise<PermissionAnswerClient | null>;
   /** The answer waits for the host. `mayHaveArrived`: it left once, so it cannot be taken back. */
   onWaiting: (state: { mayHaveArrived: boolean }) => void;
+  /** Between two looks at a request the host is working on. */
+  pause: () => Promise<void>;
 }
 
-/** `closed`: the request ended some other way before this answer left. */
-export type PermissionDelivery = "answered" | "closed" | "cancelled";
+/**
+ * `closed`: the request ended some other way, and this answer did nothing. `unsure`: this answer
+ * left, its reply got lost, and the request ended: by this answer, or by one from another device.
+ */
+export type PermissionDelivery = "answered" | "closed" | "unsure" | "cancelled";
 
 // A host that keeps dropping the connection in the middle of the answer is not going to take it.
 const MAX_ATTEMPTS = 20;
+// A yes to a plan can keep the host busy longer than its reply may take.
+const MAX_LOOKS = 30;
 
 /**
  * Sends an answer to a pending request, and waits for the host when it is away. After a wait it
@@ -43,19 +50,37 @@ export async function deliverPermissionAnswer(
       throw error;
     }
   };
+  const send = async (client: PermissionAnswerClient): Promise<PermissionDelivery> => {
+    try {
+      await respond(client);
+      return "answered";
+    } catch (error) {
+      if (isTransientSendError(error)) throw error;
+      return settleRefusal(client, error);
+    }
+  };
+  // The host refuses an answer to a request that ended, and one that it is already working on.
+  const settleRefusal = async (
+    client: PermissionAnswerClient,
+    refusal: unknown,
+  ): Promise<PermissionDelivery> => {
+    if (!(await client.isOpen())) return mayHaveArrived ? "unsure" : "closed";
+    if (!mayHaveArrived) throw refusal;
+    for (let look = 1; look < MAX_LOOKS; look += 1) {
+      await ports.pause();
+      if (!(await client.isOpen())) return "answered";
+    }
+    throw refusal;
+  };
   let connected = ports.connectedClient();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     try {
-      if (connected) {
-        await respond(connected);
-        return "answered";
-      }
+      if (connected) return await send(connected);
       ports.onWaiting({ mayHaveArrived });
       const client = await ports.waitForClient();
       if (!client) return "cancelled";
-      if (!(await client.isOpen())) return mayHaveArrived ? "answered" : "closed";
-      await respond(client);
-      return "answered";
+      if (!(await client.isOpen())) return mayHaveArrived ? "unsure" : "closed";
+      return await send(client);
     } catch (error) {
       if (!isTransientSendError(error)) throw error;
       lastError = error;

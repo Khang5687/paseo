@@ -509,6 +509,7 @@ export const ar: TranslationResources = {
       question: "كيف تريد المتابعة؟",
       proposedPlan: "الخطة المقترحة",
       closedBeforeSent: "لم يُرسل ردك: أُغلق السؤال قبل عودة اتصال {{host}}.",
+      closedUnsure: "أُغلق السؤال، وربما لم يصل ردك إلى {{host}}. راجع المحادثة.",
     },
     failure: {
       stopped: "توقف الوكيل: {{reason}}",
