@@ -450,9 +450,15 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
     };
   }, [client, serverId, setInitializingAgents, setViewedTimelineSync, voiceRuntime]);
 
-  useEffect(() => {
-    viewedTimelineSyncRef.current?.setConnected(isConnected);
-  }, [isConnected]);
+  // Straight from the client: a sign-in draws the whole app again, and the question for the chat on
+  // screen would wait behind that.
+  useEffect(
+    () =>
+      client.subscribeConnectionStatus(({ status }) =>
+        viewedTimelineSyncRef.current?.setConnected(status === "connected"),
+      ),
+    [client],
+  );
 
   // Fired notes ride their own feed: hosts that predate notes reject the unknown event name,
   // which would break the main feed below.
