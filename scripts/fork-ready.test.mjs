@@ -290,6 +290,35 @@ test("a stacked branch does not answer for the branch below it, only for its own
   assert.match(ready().output, PASSED_ON);
 });
 
+test("a branch refused a second time, and one stacked on two, come out right too", (t) => {
+  const { handoff, git, commit, branch, ready } = createFork(t);
+  branch("fix/again", "upstream");
+  takeWayOut(git, ready().output);
+  git("merge", "-q", "--no-edit", "upstream/main");
+  commit("later");
+  takeWayOut(git, ready().output);
+  assert.equal(git("log", "--format=%s", "synced..HEAD"), "later\nfix-again");
+  assert.ok(git("branch", "--list", "fix/again-old-2"));
+
+  for (const name of ["fix/one", "fix/two"]) {
+    branch(name, "synced");
+    git("push", "-q", "origin", name);
+  }
+  branch("fix/above", "fix/one");
+  git("merge", "-q", "--no-edit", "fix/two", "upstream/main");
+  commit("above-2");
+  writeFileSync(
+    handoff,
+    "## Open\n\n### #8 fix/two\n\n- status: wip\n\n### #7 fix/one\n\n- status: wip\n\n## Merged\n",
+  );
+  takeWayOut(git, ready("--stacked", "#7, #8").output);
+  assert.equal(
+    git("log", "--no-merges", "--format=%s", "HEAD", "^fix/one", "^fix/two"),
+    "above-2\nfix-above",
+  );
+  git("merge-base", "--is-ancestor", "fix/two", "HEAD");
+});
+
 test("a branch below that was never pushed is named", (t) => {
   const { handoff, branch, ready } = createFork(t);
   branch("fix/below", "synced");

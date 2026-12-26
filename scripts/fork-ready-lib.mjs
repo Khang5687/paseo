@@ -81,13 +81,22 @@ export function strayUpstream({ git, branch, stackedOn }) {
     ...own,
   );
   const merges = lines("rev-list", "--reverse", "--merges", "--abbrev-commit", ...own);
-  const start = stackedOn[0] ?? git("merge-base", "origin/main", "upstream/main").slice(0, 10);
+  const [below, ...alsoBelow] = stackedOn;
+  const names = lines("branch", "--list", "--format=%(refname:short)", `${branch}-old*`);
+  let old = `${branch}-old`;
+  for (let next = 2; names.includes(old); next += 1) old = `${branch}-old-${next}`;
+  const start = below ?? git("merge-base", "origin/main", "upstream/main").slice(0, 10);
   return [
     `${branch} holds ${count} upstream commit(s) that fork main does not have yet. Merging it would bring them all in. Nothing was pushed or changed.`,
-    `- Nobody else builds on this branch: make it again from ${stackedOn[0] ? "the branch it is stacked on" : "the newest upstream commit main has"}, with your own commits, then rerun this. The old one stays as ${branch}-old.`,
-    `    git branch -m ${branch}-old`,
+    `- Nobody else builds on this branch: make it again from ${below ? "the branch it is stacked on" : "the newest upstream commit main has"}, with your own commits, then rerun this. The old one stays as ${old}.`,
+    `    git branch -m ${old}`,
     `    git switch --no-track -c ${branch} ${start}`,
-    ...(commits.length > 0 ? [`    git cherry-pick ${commits.join(" ")}`] : []),
+    ...alsoBelow.map((ref) => `    git merge --no-edit ${ref}`),
+    ...(commits.length > 0
+      ? [
+          `    git cherry-pick ${commits.join(" ")}      (it stops on a commit that is there already: git cherry-pick --skip)`,
+        ]
+      : []),
     `    git push --force-with-lease origin ${branch}      (only when it was pushed before)`,
     "    node ~/git/paseo/scripts/fork-prepare.mjs --update      (the packages of the older base)",
     ...(merges.length > 0
