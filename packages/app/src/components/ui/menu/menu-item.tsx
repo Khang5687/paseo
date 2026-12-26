@@ -362,7 +362,7 @@ function MenuRow({
 }: PropsWithChildren<
   MenuItemProps & { accessibilityRole: "menuitem" | "checkbox" }
 >): ReactElement {
-  const { selectItem, presentation } = useMenuContext("MenuItem");
+  const { selectItem, presentation, labelLines } = useMenuContext("MenuItem");
   const isPending = status === "pending" || loading;
   const isSuccess = status === "success";
   const isDisabled = disabled || isPending || isSuccess;
@@ -450,7 +450,7 @@ function MenuRow({
         <View style={styles.customItemContent}>{label}</View>
       ) : (
         <View style={slotStyles.content}>
-          <Text numberOfLines={1} style={itemTextStyle}>
+          <Text numberOfLines={labelLines} style={itemTextStyle}>
             {label}
           </Text>
           {description && !isPending && !isSuccess ? (

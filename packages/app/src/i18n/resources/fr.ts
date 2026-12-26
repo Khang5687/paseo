@@ -4148,8 +4148,8 @@ export const fr: TranslationResources = {
     undoClose: "Annuler",
     newTopic: "Nouveau sujet",
     meta: {
-      new: "Un nouveau sujet interroge une copie de {{chat}}. La copie peut lire, rien modifier.",
-      copyOf: "Copie de {{chat}} · lecture seule",
+      new: "Un nouveau sujet interroge une copie de ce chat. La copie peut lire, rien modifier.",
+      copyOf: "Copie de ce chat · lecture seule",
       questions_one: "{{count}} question",
       questions_other: "{{count}} questions",
       fresh: "copie créée {{ago}}",

@@ -47,6 +47,8 @@ export interface ComposerPillRow {
   hasOnePill: boolean;
   /** How wide the row is; null until it is measured. */
   width: number | null;
+  /** How wide its pills are together, gaps included; null until they are measured. */
+  pillsWidth: number | null;
 }
 
 /** The row of pills above the message box; null for a pill that stands anywhere else. */

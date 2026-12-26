@@ -88,7 +88,7 @@ interface ScheduleRowProps extends ScheduleRowActions {
 
 // Meta reads as identity → history → future: how often, when it was created, when it last ran, and
 // (only while it can still run) when it runs next. Status lives on the badge, never repeated here.
-// One line has room for all of it on a wide screen; on a phone the runs get lines of their own, or
+// One line has room for all of it on a wide screen; on a phone the runs get a line of their own, or
 // they are what the "…" eats.
 function buildMetaLines(input: {
   schedule: ScheduleSummary;
@@ -105,7 +105,9 @@ function buildMetaLines(input: {
   const runs = [schedule.lastRunAt ? `Last run ${input.lastRunAgo}` : "Never run"];
   const next = state === "active" ? formatNextRun(schedule.nextRunAt) : "";
   if (next) runs.push(`Next run ${next}`);
-  return input.isCompact ? [identity.join(" · "), ...runs] : [[...identity, ...runs].join(" · ")];
+  return input.isCompact
+    ? [identity.join(" · "), runs.join(" · ")]
+    : [[...identity, ...runs].join(" · ")];
 }
 
 function ScheduleMeta({
@@ -218,6 +220,8 @@ export function ScheduleRow({
   const openLastRun = useCallback(() => {
     if (lastRunAgentId) navigateToAgent({ serverId, agentId: lastRunAgentId });
   }, [lastRunAgentId, serverId]);
+  // On a phone the badge takes a third of the row, and "Active" only repeats the tab above.
+  const showsBadge = !isCompact || state !== "active" || failure !== null;
   const onOpenLastRun = lastRunAgentId ? openLastRun : undefined;
   const canRun = schedule.target.type === "new-agent" && (state === "active" || state === "paused");
 
@@ -272,7 +276,7 @@ export function ScheduleRow({
         </View>
 
         <View style={styles.trailing}>
-          <StatusBadge label={badge.label} variant={badge.variant} />
+          {showsBadge ? <StatusBadge label={badge.label} variant={badge.variant} /> : null}
           <ScheduleKebabMenu
             schedule={schedule}
             canRun={canRun}

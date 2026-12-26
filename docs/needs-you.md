@@ -87,6 +87,10 @@ waiting chats plus what plugins count (`addNeedsYouItem`, see
 due-today tasks. `useNeedsYouCount` selects a number from the session store, so streaming in
 other chats does not redraw the rail.
 
+Plugins can also put a row at the top of the page that opens their own screen (`addNeedsYouLink`),
+such as a list of planned messages. It waits on nobody: it does not count, and the page still says
+that nothing waits. The watch column leaves it out.
+
 ## Peek from the rail
 
 A project with a waiting chat answers from the strip without leaving the open chat. On the

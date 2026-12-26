@@ -37,6 +37,7 @@ import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
   countFinishedSubagents,
+  withoutParentName,
 } from "./track-presentation";
 
 const ThemedArchive = withUnistyles(Archive);
@@ -259,7 +260,9 @@ function SubagentsTrackRow({
   const hostLabel = useHosts().find((host) => host.serverId === rowServerId)?.label ?? rowServerId;
   const presentation = useSubagentRowPresentation(row, rowServerId);
   const displayLabel =
-    presentation.titleState === "loading" ? t("common.states.loading") : presentation.label;
+    presentation.titleState === "loading"
+      ? t("common.states.loading")
+      : withoutParentName(presentation.label);
   const showProviderArchive =
     row.kind === "provider" && isFinishedSubagent(row) && Boolean(onArchiveProviderSubagent);
   const handlePress = useCallback(() => {
@@ -286,7 +289,8 @@ function SubagentsTrackRow({
       <>
         <WorkspaceTabIcon presentation={presentation} backdrop={active ? "surface2" : "surface1"} />
         <View style={styles.rowText}>
-          <Text style={styles.rowTitle} numberOfLines={1}>
+          {/* A phone leaves the name half of the width, and siblings differ at its end. */}
+          <Text style={styles.rowTitle} numberOfLines={isCompact ? 2 : 1}>
             {displayLabel}
           </Text>
           {row.kind === "paseo" ? (

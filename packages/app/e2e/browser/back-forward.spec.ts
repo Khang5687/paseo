@@ -193,11 +193,14 @@ test.describe("phone width", () => {
       await page.getByTestId("sidebar-project-chip-needs-you").tap();
       const top = await openLastFromNeedsYou(page, last);
       await expect(backKey).toBeVisible();
+      // It takes the menu button's place, so the title keeps its room.
+      await expect(page.locator('[data-testid="menu-button"]:visible')).toHaveCount(0);
       await page.screenshot({ path: test.info().outputPath("phone-chat-from-needs-you.png") });
 
       await backKey.tap();
       await expect(page.getByTestId("needs-you-screen")).toBeVisible({ timeout: 30_000 });
       await expect.poll(() => cardTop(page, last)).toBe(top);
+      await expect(page.locator('[data-testid="menu-button"]:visible')).toHaveCount(1);
       await page.screenshot({ path: test.info().outputPath("phone-needs-you-back.png") });
     } finally {
       for (const chat of chats) await chat.cleanup();

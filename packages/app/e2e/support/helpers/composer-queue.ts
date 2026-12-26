@@ -70,21 +70,32 @@ export async function queueMessage(page: Page, text: string): Promise<void> {
  * before another client queues, or that client's messages can land ahead of this one.
  */
 export async function expectHostHasQueued(page: Page, text: string): Promise<void> {
-  await expect(
-    queuedRow(page, text).getByRole("button", { name: "Edit queued message", exact: true }),
-  ).toBeEnabled();
+  await expect(editQueuedMessageButton(page, text)).toBeEnabled();
+}
+
+/** On a phone the message itself is the edit button, and Cancel is in the row's menu. */
+const isPhone = (page: Page): boolean => page.viewportSize()!.width < 600;
+
+export function editQueuedMessageButton(page: Page, text: string): Locator {
+  const row = queuedRow(page, text);
+  return isPhone(page)
+    ? row.getByTestId(/^composer-queue-edit-/)
+    : row.getByRole("button", { name: "Edit queued message", exact: true });
 }
 
 export async function editQueuedMessage(page: Page, text: string): Promise<void> {
-  await queuedRow(page, text)
-    .getByRole("button", { name: "Edit queued message", exact: true })
-    .click();
+  await editQueuedMessageButton(page, text).click();
 }
 
 export async function cancelQueuedMessage(page: Page, text: string): Promise<void> {
-  await queuedRow(page, text)
-    .getByRole("button", { name: "Cancel queued message", exact: true })
-    .click();
+  const row = queuedRow(page, text);
+  const name = "Cancel queued message";
+  if (!isPhone(page)) {
+    await row.getByRole("button", { name, exact: true }).click();
+    return;
+  }
+  await row.getByTestId(/^composer-queue-menu-/).click();
+  await page.getByRole("menuitem", { name, exact: true }).click();
 }
 
 export async function sendQueuedMessageNow(page: Page, text: string): Promise<void> {

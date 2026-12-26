@@ -4066,8 +4066,8 @@ export const en = {
     undoClose: "Undo",
     newTopic: "New topic",
     meta: {
-      new: "A new topic asks a copy of {{chat}}. The copy can read, not change anything.",
-      copyOf: "Copy of {{chat}} · read-only",
+      new: "A new topic asks a copy of this chat. The copy can read, not change anything.",
+      copyOf: "Copy of this chat · read-only",
       questions_one: "{{count}} question",
       questions_other: "{{count}} questions",
       fresh: "copy made {{ago}}",

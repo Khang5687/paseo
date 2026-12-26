@@ -7,7 +7,7 @@ export async function runCompactComposerRegression(page) {
   const composer = page
     .getByRole("textbox", { name: "Message agent..." })
     .filter({ visible: true });
-  await expect(page.getByRole("button", { name: /Switch tabs/ })).toBeVisible();
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible();
 
   await composer.fill(prompt);
   await composer.press("Shift+Enter");

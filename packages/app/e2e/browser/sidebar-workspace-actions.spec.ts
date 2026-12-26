@@ -406,7 +406,7 @@ async function reopenWorkspaceAfterBackgroundTurn(
   await workspace.client.sendAgentMessage(workspace.agentId, prompt);
   await workspace.client.waitForFinish(workspace.agentId, 20_000);
   await page.goto(route);
-  await expect(page.getByRole("button", { name: /Switch tabs/ })).toBeVisible();
+  await expect(page.getByTestId("workspace-header-menu-trigger")).toBeVisible();
 }
 
 async function switchToFrench(page: Page): Promise<void> {

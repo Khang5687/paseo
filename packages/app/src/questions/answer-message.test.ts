@@ -101,6 +101,9 @@ describe("the pill above the composer", () => {
     expect(openQuestionsPillText(questions, () => undefined, t)).toBe(
       "3 open questions · Q100 · Q101 · Q104",
     );
+    expect(openQuestionsPillText(questions, () => undefined, t, { withLabels: false })).toBe(
+      "3 open questions",
+    );
   });
 });
 

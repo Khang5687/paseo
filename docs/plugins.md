@@ -873,6 +873,9 @@ owns the page.
   so each copy counts and draws what only its machine knows.
 - `needsYouItems` is optional on `EvaluatedPlugin`, so placeholder installations and test fixtures
   need no new field.
+- `addNeedsYouLink` rows live in `packages/app/src/plugins/needs-you-links/`, apart from the items:
+  they never touch the count store, so the number and the empty notice stay as they are. The app
+  draws them itself; only the note comes from the plugin, and one that throws leaves the row bare.
 
 ## Contribute project rail items
 

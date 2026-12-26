@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { PaneFind, type PaneFindHandle } from "@/pane-find";
 import type { ChatFindFailure, ChatFindModel } from "./model";
 import { subscribeChatFindRequests, takeChatFindRequest } from "./request";
+import { useReportChatFindTyping } from "./typing";
 
 const FAILURE_TEXT: Record<ChatFindFailure, string> = {
   connection: "paneFind.connectionFailure",
@@ -37,6 +38,8 @@ export function useChatFindRequests(input: {
 
 /** The find field with its position, and why a search stopped. The caller places it. */
 export function ChatFindBar({
+  serverId,
+  agentId,
   model,
   state,
   widget,
@@ -44,6 +47,8 @@ export function ChatFindBar({
   onPrevious,
   onClose,
 }: {
+  serverId: string;
+  agentId: string;
   model: ChatFindModel;
   state: ReturnType<ChatFindModel["getSnapshot"]>;
   widget: RefObject<PaneFindHandle | null>;
@@ -52,6 +57,7 @@ export function ChatFindBar({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const reportTyping = useReportChatFindTyping({ serverId, agentId });
   // More matches may turn up while the rest of the chat is searched.
   const total = state.complete ? state.count : `${state.count}+`;
   let status = "";
@@ -77,6 +83,7 @@ export function ChatFindBar({
         onNext={onNext}
         onPrevious={onPrevious}
         onClose={onClose}
+        onFocusChange={reportTyping}
       />
       {state.failure ? (
         <View style={styles.error}>

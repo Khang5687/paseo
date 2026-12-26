@@ -120,6 +120,8 @@ export function ChatFind({
       {state.open && (
         <View style={styles.overlay} dataSet={WIDGET_DATASET}>
           <ChatFindBar
+            serverId={serverId}
+            agentId={agentId}
             model={model}
             state={state}
             widget={widget}

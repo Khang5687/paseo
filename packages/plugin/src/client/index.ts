@@ -31,6 +31,7 @@ export type {
   PluginWorkspaceRowBadgeItemContribution,
   PluginNeedsYouItemProps,
   PluginNeedsYouItemContribution,
+  PluginNeedsYouLinkContribution,
   PluginIcon,
   PluginProviderIconProps,
   PluginPanelLocation,

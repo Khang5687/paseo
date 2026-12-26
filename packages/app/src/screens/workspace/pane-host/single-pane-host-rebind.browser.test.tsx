@@ -1421,7 +1421,7 @@ test("rule: taking a queued message back to edit keeps the words he was typing",
         await setComposerText(typing);
         await dropAttachments();
         await act(async () =>
-          document.querySelector<HTMLElement>('[aria-label="Edit queued message"]')!.click(),
+          document.querySelector<HTMLElement>('[data-testid^="composer-queue-edit-"]')!.click(),
         );
         const all = typing ? `${message}\n\n${typing}` : message;
         expect(composerText().replace(/\s/g, "")).toBe(all.replace(/\s/g, ""));
@@ -1492,7 +1492,7 @@ for (const { host, canMove, order } of [
     queue.hold("one", "two", "three");
     seedAgent(A, RUNNING);
     await switchTo(A);
-    const edits = document.querySelectorAll<HTMLElement>('[aria-label="Edit queued message"]');
+    const edits = document.querySelectorAll<HTMLElement>('[data-testid^="composer-queue-edit-"]');
     await act(async () => edits[1]!.click());
     expect(composerText()).toBe("two");
     expect(queue.texts()).toEqual(["one", "three"]);

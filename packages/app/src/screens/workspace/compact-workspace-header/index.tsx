@@ -18,6 +18,8 @@ interface CompactWorkspaceHeaderProps {
   /** A line under the title. */
   subtitle: ReactNode;
   titleAction?: TitleAction | null;
+  /** Takes the menu button's place: the way back to the page that opened this chat. */
+  leading?: ReactNode;
   inDesktopTitlebar: boolean;
   /** Leads the actions, for a problem with the host. */
   hostNotice: ReactNode;
@@ -36,6 +38,7 @@ export function CompactWorkspaceHeader({
   title,
   subtitle,
   titleAction,
+  leading,
   inDesktopTitlebar,
   hostNotice,
   tabSwitcher,
@@ -61,6 +64,7 @@ export function CompactWorkspaceHeader({
       {headerVariant === "compact" ? (
         <CompactHeader
           navigation="menu"
+          leading={leading}
           inDesktopTitlebar={inDesktopTitlebar}
           title={title}
           titleTestID="workspace-header-title"

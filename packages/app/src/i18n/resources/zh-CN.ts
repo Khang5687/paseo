@@ -4007,8 +4007,8 @@ export const zhCN: TranslationResources = {
     undoClose: "撤销",
     newTopic: "新话题",
     meta: {
-      new: "新话题会询问 {{chat}} 的一个副本。副本只读，不会改动任何东西。",
-      copyOf: "{{chat}} 的副本 · 只读",
+      new: "新话题会询问此对话的一个副本。副本只读，不会改动任何东西。",
+      copyOf: "此对话的副本 · 只读",
       questions_one: "{{count}} 个问题",
       questions_other: "{{count}} 个问题",
       fresh: "副本创建于 {{ago}}",

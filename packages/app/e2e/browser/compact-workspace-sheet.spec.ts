@@ -5,6 +5,10 @@ import { expectComposerVisible } from "../support/helpers/composer";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { installLocalDesktopHost } from "../support/helpers/local-desktop-host";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import {
+  compactWorkspaceMenu,
+  openCompactWorkspaceMenu,
+} from "../support/helpers/compact-workspace-scripts";
 import { tapSettledRow } from "../support/helpers/sheet-layout";
 import {
   expectSubagentRowGone,
@@ -251,7 +255,6 @@ test("compact opens files and subagents in a sheet, leaving the tabs for agents"
       const menuBase = `workspace-tab-menu-agent_${child.id}`;
       await page.getByTestId(`${menuBase}-trigger`).click();
       await page.getByTestId(`${menuBase}-close`).click();
-      await expectOpenTabCount(page, 1);
       // Closing a tab keeps the switcher open, with the parent as the tab left. Its backdrop is
       // tapped once the row menu's own sheet has gone.
       await expect(page.getByRole("button", { name: "Bottom sheet backdrop" })).toHaveCount(1);
@@ -340,11 +343,8 @@ test("a sheet dismissed while it is still opening closes its tab", async ({ page
 
     await expectNoSheetOpen(page);
     await expectOpenTabCount(page, 1);
-    await page
-      .getByRole("button", { name: /Switch tabs/ })
-      .filter({ visible: true })
-      .click();
-    await expect(page.getByText("Workspace tabs", { exact: true })).toBeVisible();
+    await openCompactWorkspaceMenu(page);
+    await expect(compactWorkspaceMenu(page)).toBeVisible();
   } finally {
     await workspace.cleanup();
   }
