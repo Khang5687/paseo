@@ -4,6 +4,7 @@ import { composerLocator, expectComposerText, submitMessage } from "../support/h
 import { connectDaemonClient } from "../support/helpers/daemon-client-loader";
 import { installDaemonWebSocketGate } from "../support/helpers/daemon-websocket-gate";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { getServerId } from "../support/helpers/server-id";
 import { tapSheetBackdrop } from "../support/helpers/sheet";
 
 const QUESTIONS = [
@@ -105,6 +106,40 @@ test("a message left waiting goes out after the app was closed", async ({ page }
     await expect(page.getByTestId("message-wait")).toHaveCount(0);
   } finally {
     await session.cleanup();
+  }
+});
+
+test("a chat that never loaded waits for its host again when its only message is taken back", async ({
+  page,
+}) => {
+  test.setTimeout(240_000);
+  const gate = await installDaemonWebSocketGate(page);
+  const opened = await seed("Opened before", "Hi.");
+  const never = await seed("Never opened", "Unread words.");
+  try {
+    await openAgentRoute(page, opened);
+    await expect(page.getByText("Hi.", { exact: true })).toBeVisible({ timeout: 120_000 });
+    const neverRow = page.getByTestId(
+      `sidebar-workspace-row-${getServerId()}:${never.workspaceId}`,
+    );
+    await expect(neverRow).toBeVisible();
+    await gate.drop();
+    await gate.waitForBlockedConnection();
+    await neverRow.click();
+    await expect(page.getByTestId("agent-history-offline")).toBeVisible();
+
+    await submitMessage(page, "too early");
+    await row(page, "too early").getByTestId("message-wait-cancel").click();
+    await expect(row(page, "too early")).toHaveCount(0);
+    await expect(page.getByTestId("agent-history-offline")).toBeVisible();
+    await expect(page.getByText("Start chatting with this agent...")).toHaveCount(0);
+
+    gate.restore();
+    await expect(page.getByText("Unread words.", { exact: true })).toBeVisible({ timeout: 60_000 });
+    await expectComposerText(composerLocator(page), "too early");
+  } finally {
+    await opened.cleanup();
+    await never.cleanup();
   }
 });
 
