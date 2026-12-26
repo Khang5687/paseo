@@ -1,0 +1,161 @@
+// Lab only, never shipped. Types letters into the box that has the keyboard, and times each from the moment it is
+// sent to the end of the main thread's turn that handed the picture with it to iOS.
+// /tmp/lab-type (letters, then the ms between them) starts it, /tmp/lab-typed.json is the answer.
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
+#import <mach/mach.h>
+#import <objc/runtime.h>
+#include <vector>
+
+static __weak UIResponder *gFirst;
+
+@interface UIResponder (ENRMLab)
+- (void)enrmLabTakeFirst:(id)sender;
+@end
+@implementation UIResponder (ENRMLab)
+- (void)enrmLabTakeFirst:(id)sender
+{
+  gFirst = self;
+}
+@end
+
+@interface ENRMLab : NSObject
+@end
+
+@implementation ENRMLab {
+  std::vector<double> _pending;
+  std::vector<double> _letters;
+  std::vector<double> _turns;
+  double _turnStart;
+  BOOL _on;
+}
+
+static double nowMs(void)
+{
+  return CACurrentMediaTime() * 1000;
+}
+
+/// Processor time of the main thread, in ms.
+static double mainCpu(thread_t thread)
+{
+  thread_basic_info_data_t info;
+  mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+  if (thread_info(thread, THREAD_BASIC_INFO, (thread_info_t)&info, &count) != KERN_SUCCESS)
+    return -1;
+  return (info.user_time.seconds + info.system_time.seconds) * 1000.0 +
+         (info.user_time.microseconds + info.system_time.microseconds) / 1000.0;
+}
+
++ (void)load
+{
+  // No question about notifications over the chat.
+  Method ask = class_getInstanceMethod(UNUserNotificationCenter.class,
+                                       @selector(requestAuthorizationWithOptions:completionHandler:));
+  method_setImplementation(
+      ask, imp_implementationWithBlock(^(id center, NSUInteger options, void (^done)(BOOL, NSError *)) {
+        if (done)
+          done(NO, nil);
+      }));
+  static ENRMLab *lab;
+  lab = [ENRMLab new];
+  [lab performSelectorOnMainThread:@selector(start) withObject:nil waitUntilDone:NO];
+}
+
+- (void)start
+{
+  // After Core Animation's own observer (order 2000000), which hands the picture over.
+  CFRunLoopObserverRef end = CFRunLoopObserverCreateWithHandler(
+      NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, INT_MAX,
+      ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { [self turnEnded]; });
+  CFRunLoopObserverRef begin =
+      CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopAfterWaiting, true, INT_MIN,
+                                         ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { self->_turnStart = nowMs(); });
+  CFRunLoopAddObserver(CFRunLoopGetMain(), end, kCFRunLoopCommonModes);
+  CFRunLoopAddObserver(CFRunLoopGetMain(), begin, kCFRunLoopCommonModes);
+  thread_t main = mach_thread_self();
+  [NSThread detachNewThreadWithBlock:^{
+    while (true) {
+      [NSThread sleepForTimeInterval:0.1];
+      NSString *order = [NSString stringWithContentsOfFile:@"/tmp/lab-type" encoding:NSUTF8StringEncoding error:nil];
+      if (!order.length)
+        continue;
+      [NSFileManager.defaultManager removeItemAtPath:@"/tmp/lab-type" error:nil];
+      [self type:[order componentsSeparatedByString:@" "] main:main];
+    }
+  }];
+}
+
+- (void)turnEnded
+{
+  if (!_on)
+    return;
+  double now = nowMs();
+  if (_turnStart)
+    _turns.push_back(now - _turnStart);
+  _turnStart = 0;
+  for (double sent : _pending)
+    _letters.push_back(now - sent);
+  _pending.clear();
+}
+
+- (void)type:(NSArray<NSString *> *)order main:(thread_t)main
+{
+  NSString *letters = order[0];
+  double pause = order[1].doubleValue;
+  __block NSString *box = nil;
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    gFirst = nil;
+    [UIApplication.sharedApplication sendAction:@selector(enrmLabTakeFirst:) to:nil from:nil forEvent:nil];
+    box = NSStringFromClass(gFirst.class);
+    self->_letters.clear();
+    self->_turns.clear();
+    self->_on = YES;
+  });
+  double cpu = mainCpu(main);
+  double start = nowMs();
+  for (NSUInteger i = 0; i < letters.length; i++) {
+    NSString *letter = [letters substringWithRange:NSMakeRange(i, 1)];
+    double sent = nowMs();
+    dispatch_async(dispatch_get_main_queue(), ^{
+      if ([gFirst conformsToProtocol:@protocol(UIKeyInput)])
+        [(id<UIKeyInput>)gFirst insertText:letter];
+      self->_pending.push_back(sent);
+    });
+    [NSThread sleepForTimeInterval:(pause + arc4random_uniform(60)) / 1000];
+  }
+  double took = nowMs() - start;
+  cpu = mainCpu(main) - cpu;
+  __block NSDictionary *answer;
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    self->_on = NO;
+    NSMutableArray *shown = [NSMutableArray new], *turns = [NSMutableArray new];
+    for (double ms : self->_letters)
+      [shown addObject:@(round(ms * 10) / 10)];
+    for (double ms : self->_turns)
+      [turns addObject:@(round(ms * 10) / 10)];
+    NSString *text = [gFirst isKindOfClass:UITextView.class]    ? ((UITextView *)gFirst).text
+                     : [gFirst isKindOfClass:UITextField.class] ? ((UITextField *)gFirst).text
+                                                                : @"";
+    answer = @{
+      @"box" : box ?: @"none",
+      @"text" : text ?: @"",
+      @"letters" : shown,
+      @"turns" : turns,
+      @"took" : @(took),
+      @"cpu" : @(cpu)
+    };
+  });
+  [[NSJSONSerialization dataWithJSONObject:answer options:0 error:nil] writeToFile:@"/tmp/lab-typed.json"
+                                                                        atomically:YES];
+  // An empty box for the next part.
+  [NSThread sleepForTimeInterval:1];
+  dispatch_sync(dispatch_get_main_queue(), ^{
+    if ([gFirst conformsToProtocol:@protocol(UIKeyInput)])
+      for (NSUInteger i = 0; i < letters.length; i++)
+        [(id<UIKeyInput>)gFirst deleteBackward];
+    [gFirst resignFirstResponder];
+  });
+}
+
+@end

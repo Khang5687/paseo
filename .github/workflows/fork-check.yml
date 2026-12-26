@@ -43,6 +43,7 @@ on:
         type: string
 permissions:
   contents: read
+  actions: read
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
@@ -88,7 +89,7 @@ jobs:
           path: /tmp/out
           retention-days: 7
   native:
-    if: inputs.native != ''
+    if: inputs.native != '' && inputs.native != 'ios'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -136,6 +137,49 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - run: bash /tmp/lab/native/run.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
+          LABEL: ${{ inputs.build }}
+          ROUNDS: ${{ inputs.rounds }}
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native
+          path: /tmp/out
+          retention-days: 14
+  ios:
+    if: inputs.native == 'ios'
+    runs-on: xcode-27
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: native
+        uses: actions/cache/restore@v4
+        with:
+          path: /tmp/native-apps
+          key: speed-lab-ios-${{ hashFiles('lab/native/ios/ENRMLab.mm') }}-${{ inputs.sha }}
+      - run: |
+          sudo xcode-select -s /Applications/Xcode_27.1.app
+          cp -r lab /tmp/lab && cp packages/app/scripts/seed-app-speed.mjs /tmp/lab/
+          git switch --quiet --detach --force origin/main
+          GITHUB_REF_NAME=main node scripts/fork-kept.mjs restore ios-kept
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - run: bash /tmp/lab/native/ios/build.sh
+        env:
+          VARIANTS: ${{ inputs.sha }}
+          LABEL: ${{ inputs.build }}
+      - if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /tmp/native-apps
+          key: ${{ steps.native.outputs.cache-primary-key }}
+      - run: bash /tmp/lab/native/ios/run.sh
         env:
           VARIANTS: ${{ inputs.sha }}
           LABEL: ${{ inputs.build }}

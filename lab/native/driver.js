@@ -627,6 +627,14 @@ commands.tapTrace = async ({ chat, go, testID, ms }) => {
   return { start, log };
 };
 commands.stamps = () => stamps;
+/** The keyboard to the text box of the chat on screen, for a simulator that takes no taps. */
+commands.focus = ({ chat }) => {
+  const panel = inTree((node) => testIdOf(node) === chat && node.memoizedProps.active === true);
+  const root = panel?.child && walk(panel.child, (node) => testIdOf(node) === "message-input-root");
+  const box = root && walk(root.child, (node) => node.tag === 5 && /TextInput/.test(String(node.type)));
+  if (!box) throw new Error("no text box");
+  box.stateNode.canonical.publicInstance.focus();
+};
 
 /** The least any code of ours could take: the same views as a screen has now, with none of our code around them. */
 let setFloor = null;
