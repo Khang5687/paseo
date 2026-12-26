@@ -10,7 +10,7 @@ import {
 import { describe, expect, test } from "vitest";
 
 import { mapOmpRuntimeEventToTimelineItem } from "./event-mapper.js";
-import { type McpMountGroup, OmpXdevMountNotices } from "./xdev-mount-notice.js";
+import type { McpMountGroup } from "./xdev-mount-notice.js";
 
 const GMAIL_TOOLS = ["download_attachment", "read_email", "search_emails"];
 const gmailNames = (account: string) =>
@@ -20,8 +20,8 @@ function xdevNotice(message: string, source: string | undefined = "xdev") {
   return { type: "notice", level: "info", message, ...(source ? { source } : {}) };
 }
 
-function mountRow(message: string, notices = new OmpXdevMountNotices(), source?: string) {
-  const mapped = mapOmpRuntimeEventToTimelineItem(xdevNotice(message, source), notices);
+function mountRow(message: string, source?: string) {
+  const mapped = mapOmpRuntimeEventToTimelineItem(xdevNotice(message, source));
   if (!mapped.handled || !mapped.item || mapped.item.type !== "tool_call") {
     throw new Error(`Expected an MCP servers row, got ${JSON.stringify(mapped)}`);
   }
@@ -165,7 +165,7 @@ describe("OMP xd:// mount notices", () => {
   });
 
   test("recognizes the xd:// prefix when OMP omits the notice source", () => {
-    const row = mountRow("xd://: mounted mcp__porkbun_check_domain", undefined, undefined);
+    const row = mountRow("xd://: mounted mcp__porkbun_check_domain", "");
 
     expect(row.label).toBe("Porkbun connected (1 tool)");
   });
@@ -179,33 +179,6 @@ describe("OMP xd:// mount notices", () => {
       level: "info",
       message: "xd://: refreshed devices",
     });
-  });
-
-  test("drops an exact repeat but shows a remount after an unmount", () => {
-    const notices = new OmpXdevMountNotices();
-    const mount = `xd://: mounted ${gmailNames("usa").join(", ")}`;
-    const reordered = `xd://: mounted ${gmailNames("usa").toReversed().join(", ")}`;
-    const first = mountRow(mount, notices);
-
-    expect(mapOmpRuntimeEventToTimelineItem(xdevNotice(mount), notices)).toEqual({
-      handled: true,
-      item: null,
-      logReason: "repeated_omp_xdev_mount_notice",
-    });
-    expect(mapOmpRuntimeEventToTimelineItem(xdevNotice(reordered), notices).item).toBeNull();
-    // Other notices between two identical mounts do not make the repeat new.
-    mapOmpRuntimeEventToTimelineItem(
-      xdevNotice("Provider quota is getting low", "anthropic"),
-      notices,
-    );
-    expect(mapOmpRuntimeEventToTimelineItem(xdevNotice(mount), notices).item).toBeNull();
-
-    const unmount = mountRow(`xd://: unmounted ${gmailNames("usa").join(", ")}`, notices);
-    const remount = mountRow(mount, notices);
-
-    expect(unmount.label).toBe("Gmail Usa disconnected (3 tools)");
-    expect(remount.label).toBe("Gmail Usa connected (3 tools)");
-    expect(new Set([first.item.callId, unmount.item.callId, remount.item.callId]).size).toBe(3);
   });
 });
 
