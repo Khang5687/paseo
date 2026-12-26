@@ -1,5 +1,15 @@
 import { writeFileSync } from "node:fs";
 import path from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  nat,
+  property,
+  record,
+  uniqueArray,
+} from "fast-check";
 import type pino from "pino";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
@@ -26,6 +36,12 @@ function createLogger(): pino.Logger {
   return logger as unknown as pino.Logger;
 }
 
+/** How often a device's name is in the list, and how many of those entries are open. */
+function entriesNamed(listed: FileSendDevice[], name: string) {
+  const named = listed.filter((device) => device.name === name);
+  return { all: named.length, open: named.filter((device) => device.reachable).length };
+}
+
 describe("send to device", () => {
   let home: string;
   let clip: string;
@@ -35,6 +51,7 @@ describe("send to device", () => {
   let live: Map<string, FileSendLiveTarget[]>;
   let service: FileSendService;
 
+  const clock = () => now;
   const reopen = () =>
     FileDeviceRegistry.open(createLogger(), path.join(home, "devices.json"), () => now);
 
@@ -46,16 +63,18 @@ describe("send to device", () => {
     registry = await reopen();
     pushes = [];
     live = new Map();
-    service = new FileSendService({
-      registry,
-      serverId: "omen-server",
-      hostName: () => "Omen",
-      sendPush: async (tokens, payload) => {
-        pushes.push({ tokens, payload });
-      },
-      liveTargets: (deviceId) => live.get(deviceId) ?? [],
-      logger: createLogger(),
-    });
+    service = new FileSendService(deps());
+  });
+
+  const deps = () => ({
+    registry,
+    serverId: "omen-server",
+    hostName: () => "Omen",
+    sendPush: async (tokens: string[], payload: PushPayload) => {
+      pushes.push({ tokens, payload });
+    },
+    liveTargets: (deviceId: string) => live.get(deviceId) ?? [],
+    logger: createLogger(),
   });
 
   afterEach(() => {
@@ -181,6 +200,39 @@ describe("send to device", () => {
 
     // Hidden is not deleted: every entry is still there after a restart.
     expect((await reopen()).list()).toHaveLength(3);
+  });
+
+  test("rule: a device I name is one device, however often it registered: the open one, else the last seen", () => {
+    const names = ["Mac app", "Studio Mac", "iPad", "Pixel (Paseo Debug)", "Máy của Ken"];
+    const ownName = uniqueArray(constantFrom(...names), { minLength: 1, maxLength: 4 });
+    const entry = record({ device: nat(3), open: boolean() });
+    const run = property(
+      ownName,
+      array(entry, { minLength: 1, maxLength: 10 }),
+      boolean(),
+      (owned, entries, shout) => {
+        registry = FileDeviceRegistry.inMemory(clock);
+        service = new FileSendService({ ...deps(), registry });
+        live.clear();
+        const best = new Map<string, { id: string; open: number }>();
+        for (const [index, { device, open }] of entries.entries()) {
+          const name = owned[device % owned.length];
+          const id = `route-${index}`;
+          now += 60_000;
+          registry.register({ deviceId: id, name, kind: name.includes("Mac") ? "desktop" : "web" });
+          if (open) live.set(id, [target(true).liveTarget]);
+          const opened = best.get(name)?.open ?? 0;
+          if (open || opened === 0) best.set(name, { id, open: opened + Number(open) });
+        }
+        const listed = service.listDevices();
+        for (const [name, { id, open }] of best) {
+          expect(entriesNamed(listed, name)).toEqual({ all: Math.max(1, open), open });
+          const wanted = shout ? name.toUpperCase() : name;
+          expect(pickSendTarget(listed, wanted).deviceId).toBe(id);
+        }
+      },
+    );
+    assertProperty(run);
   });
 
   test("an open phone wins over a later registration with the same name", () => {

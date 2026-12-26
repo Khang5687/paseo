@@ -1,3 +1,12 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  integer,
+  nat,
+  option,
+  record,
+} from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   DaemonClient,
@@ -20,6 +29,10 @@ interface HistoryRequest {
 /** A host behind a link that is alive (it answers pings) and slow (each page takes PAGE_MS). */
 class SlowHost {
   readonly requests: HistoryRequest[] = [];
+  /** The most requests of one direction that were on the wire together. */
+  mostAtOnce = 0;
+  pageMs = PAGE_MS;
+  private readonly unanswered = new Map<string, number>();
   private onMessage: (data: unknown, isBinary: boolean) => void = () => {};
   private onOpen: () => void = () => {};
   private onClose: (event?: unknown) => void = () => {};
@@ -86,8 +99,12 @@ class SlowHost {
     if (frame.message?.type !== "fetch_agent_timeline_request") return;
     const request: HistoryRequest = frame.message;
     this.requests.push(request);
-    this.linkFreeAt = Math.max(Date.now(), this.linkFreeAt) + PAGE_MS;
+    this.linkFreeAt = Math.max(Date.now(), this.linkFreeAt) + this.pageMs;
+    const atOnce = (this.unanswered.get(request.direction) ?? 0) + 1;
+    this.unanswered.set(request.direction, atOnce);
+    this.mostAtOnce = Math.max(this.mostAtOnce, atOnce);
     setTimeout(() => {
+      this.unanswered.set(request.direction, this.unanswered.get(request.direction)! - 1);
       this.reply({
         type: "fetch_agent_timeline_response",
         payload: {
@@ -124,6 +141,37 @@ beforeEach(async () => {
 afterEach(async () => {
   await host.client.close();
   vi.useRealTimers();
+});
+
+test("rule: on a slow link a chat asks for one page at a time in each direction, and every ask is answered", async () => {
+  const ask = record({ waitMs: integer({ min: 0, max: 100_000 }), after: option(nat(3)) });
+  await assertProperty(
+    asyncProperty(
+      array(ask, { minLength: 2, maxLength: 8 }),
+      integer({ min: 1_000, max: 140_000 }),
+      async (asks, pageMs) => {
+        const slow = new SlowHost();
+        slow.pageMs = pageMs;
+        await slow.connect();
+        const answers: Promise<unknown>[] = [];
+        for (const { waitMs, after } of asks) {
+          await vi.advanceTimersByTimeAsync(waitMs);
+          const plan =
+            after === null
+              ? planTimelineTailFetch()
+              : planTimelineCatchUpAfter({ epoch: "epoch-1", seq: after });
+          answers.push(slow.ask(plan));
+        }
+        const outcomes = Promise.allSettled(answers);
+        await vi.advanceTimersByTimeAsync(pageMs * (asks.length + 1));
+        expect(await outcomes).toEqual(
+          asks.map(() => expect.objectContaining({ status: "fulfilled" })),
+        );
+        expect(slow.mostAtOnce).toBe(1);
+        await slow.client.close();
+      },
+    ),
+  );
 });
 
 test("a page slower than a minute is waited for, and asking again joins it", async () => {

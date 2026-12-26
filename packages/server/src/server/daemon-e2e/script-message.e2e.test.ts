@@ -1,3 +1,11 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  oneof,
+  record,
+  string,
+} from "fast-check";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createTempDir, removeTempDir } from "../../test-utils/temp-dir.js";
 import { createDaemonTestContext, type DaemonTestContext } from "../test-utils/index.js";
@@ -74,3 +82,55 @@ test.each([
   await vi.waitFor(() => expect(reportsSeen()).toBe(1));
   expect(canceled).toEqual([]);
 });
+
+test("rule: a script's message never cuts a turn and never ends a hold, whatever it says", async () => {
+  const canceled: string[] = [];
+  ctx.client.on("agent_stream", ({ payload }) => {
+    if (payload.event.type === "turn_canceled") canceled.push(payload.agentId);
+  });
+  let runs = 0;
+  const message = record({
+    before: constantFrom("", "\n", "  \n\t"),
+    opening: constantFrom(
+      '<system-agent-home kind="script">',
+      "<system-agent-home>",
+      '<system-agent-home from="hook" kind="script">',
+      "[agent-watchdog]",
+    ),
+    words: oneof(constantFrom("yes", "stop", "Q3 yes", "/compact", "carry on"), string()),
+  });
+  const chat = constantFrom("working", "on hold");
+  await assertProperty(
+    asyncProperty(message, chat, async ({ before, opening, words }, state) => {
+      runs += 1;
+      held = Promise.withResolvers<void>();
+      const mark = `#run-${runs}-`;
+      const closing = opening.startsWith("<") ? "\n</system-agent-home>" : "";
+      const text = `${before}${opening}\n${mark} ${words}${closing}`;
+      const arrived = () => prompts.some((prompt) => prompt.includes(mark));
+      const { id } = await ctx.client.createAgent({
+        provider: "codex",
+        cwd,
+        labels: { role: "main" },
+      });
+      if (state === "on hold") {
+        await ctx.client.setAgentPaused(id, true);
+        await ctx.client.sendAgentMessage(id, text);
+        expect((await ctx.client.fetchAgent(id))?.agent.pausedBy).toBe(id);
+        expect(arrived()).toBe(false);
+      } else {
+        await ctx.client.sendAgentMessage(id, `hold ${mark}`);
+        await vi.waitFor(() => expect(arrived()).toBe(true));
+        prompts.length = 0;
+        const answer = ctx.client.sendAgentMessage(id, text);
+        expect(await answer.then(() => "taken", String)).toBe("taken");
+        expect(arrived()).toBe(false);
+        held.resolve();
+        await vi.waitFor(() => expect(arrived()).toBe(true));
+      }
+      expect(canceled).toEqual([]);
+      await ctx.client.archiveAgent(id);
+    }),
+    { numRuns: 15 },
+  );
+}, 60_000);
