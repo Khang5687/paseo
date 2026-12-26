@@ -149,6 +149,7 @@ import {
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { useReadingPlace } from "@/agent-stream/reading-place/use-reading-place";
+import { useMarkdownParserReady } from "@/components/markdown/parser-ready";
 import { useStableEvent } from "@/hooks/use-stable-event";
 import { useForkAgent } from "@/hooks/use-fork-agent";
 import { isWeb } from "@/constants/platform";
@@ -1429,6 +1430,9 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
       () => [...effectiveStreamItems, ...(effectiveStreamHead ?? [])],
       [effectiveStreamItems, effectiveStreamHead],
     );
+    // A web app that just started cannot draw Markdown yet. Answers without a height would put the
+    // chat somewhere it does not stay, so it is drawn once they have one.
+    const isTextReady = useMarkdownParserReady();
     const readingPlace = useReadingPlace({
       serverId: resolvedServerId,
       workspaceId: context.workspaceId,
@@ -1608,42 +1612,43 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
               <MessageOuterSpacingProvider disableOuterSpacing>
                 <ToolCallExpansionContext.Provider value={toolCallExpansion}>
                   <UserMessageExpansionContext.Provider value={userMessageExpansion}>
-                    {streamRenderStrategy.render({
-                      readingRowReplacements: presentation.readingRowReplacements,
-                      agentId,
-                      segments: renderModel.segments,
-                      historyRowRevision,
-                      revealedHistory,
-                      liveHeadRowRevision: expandedToolCallGroups,
-                      boundary,
-                      renderers,
-                      listEmptyComponent,
-                      pluginFooters,
-                      viewportRef,
-                      routeBottomAnchorRequest,
-                      isAuthoritativeHistoryReady,
-                      isInitialHistoryLoading,
-                      revealInitialHistory,
-                      suppressInitialHide,
-                      onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
-                      onNearBottomChange: nearBottom.set,
-                      onFollowingEndChange: turnCollapse.followingEnd.set,
-                      onReadingPositionChange: handleReadingPositionChange,
-                      onScrollOffset: scrollMoves.report,
-                      onNearHistoryStart: loadOlder,
-                      isLoadingOlderHistory: isLoadingOlder,
-                      hasOlderHistory: hasOlder,
-                      olderHistoryProgressKey: progressKey,
-                      scrollEnabled: streamScrollEnabled,
-                      listStyle: stylesheet.list,
-                      baseListContentContainerStyle: isMobile
-                        ? stylesheet.listContentContainerCompact
-                        : stylesheet.listContentContainerWide,
-                      forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
-                      contentMaxWidth,
-                      outlineInset,
-                      bottomOverlayInset,
-                    })}
+                    {isTextReady &&
+                      streamRenderStrategy.render({
+                        readingRowReplacements: presentation.readingRowReplacements,
+                        agentId,
+                        segments: renderModel.segments,
+                        historyRowRevision,
+                        revealedHistory,
+                        liveHeadRowRevision: expandedToolCallGroups,
+                        boundary,
+                        renderers,
+                        listEmptyComponent,
+                        pluginFooters,
+                        viewportRef,
+                        routeBottomAnchorRequest,
+                        isAuthoritativeHistoryReady,
+                        isInitialHistoryLoading,
+                        revealInitialHistory,
+                        suppressInitialHide,
+                        onInitialHistoryVisibilityChange: handleInitialHistoryVisibilityChange,
+                        onNearBottomChange: nearBottom.set,
+                        onFollowingEndChange: turnCollapse.followingEnd.set,
+                        onReadingPositionChange: handleReadingPositionChange,
+                        onScrollOffset: scrollMoves.report,
+                        onNearHistoryStart: loadOlder,
+                        isLoadingOlderHistory: isLoadingOlder,
+                        hasOlderHistory: hasOlder,
+                        olderHistoryProgressKey: progressKey,
+                        scrollEnabled: streamScrollEnabled,
+                        listStyle: stylesheet.list,
+                        baseListContentContainerStyle: isMobile
+                          ? stylesheet.listContentContainerCompact
+                          : stylesheet.listContentContainerWide,
+                        forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
+                        contentMaxWidth,
+                        outlineInset,
+                        bottomOverlayInset,
+                      })}
                   </UserMessageExpansionContext.Provider>
                 </ToolCallExpansionContext.Provider>
               </MessageOuterSpacingProvider>

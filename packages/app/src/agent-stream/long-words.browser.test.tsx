@@ -13,7 +13,8 @@ import {
   tuple,
 } from "fast-check";
 import { View } from "react-native";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { preloadMarkdownParser } from "react-native-enriched-markdown";
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { AgentStreamView, type AgentStreamViewProps } from "@/agent-stream/view";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
@@ -31,6 +32,10 @@ const FILL = { flex: 1 };
 const queryClient = new QueryClient();
 const noToast: ToastApi = { show: () => () => {}, copied: () => {}, error: () => {} };
 const focus = createPaneFocusContextValue({ isWorkspaceFocused: true, isPaneFocused: true });
+
+beforeAll(async () => {
+  await preloadMarkdownParser();
+});
 
 beforeEach(() => {
   vi.stubGlobal("React", React);
