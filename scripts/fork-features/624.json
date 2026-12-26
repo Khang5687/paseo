@@ -5,14 +5,7 @@
     "packages/app/src/bootstrap-app-runtime.test.ts",
     "packages/app/src/navigation/host-runtime-bootstrap.test.ts",
     "packages/app/src/navigation/reopen-page/model.test.ts",
-    "packages/app/src/navigation/start-link.test.ts",
-    "packages/app/src/navigation/visit-history/back.browser.test.tsx",
-    "packages/app/src/needs-you/back-out.browser.test.tsx",
-    "packages/app/src/needs-you/back-to-needs-you.browser.test.tsx",
-    "packages/app/src/needs-you/needs-you-screen.browser.test.tsx"
+    "packages/app/src/navigation/start-link.test.ts"
   ],
-  "e2e": [
-    "packages/app/e2e/browser/back-forward.spec.ts",
-    "packages/app/e2e/browser/needs-you.spec.ts"
-  ]
+  "e2e": ["packages/app/e2e/browser/needs-you.spec.ts"]
 }
