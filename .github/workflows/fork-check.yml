@@ -188,7 +188,7 @@ jobs:
         id: check
         run: |
           mkdir -p fork-check-results
-          cd packages/app && npx playwright test --project=browser --retries=0 e2e/browser/send-card.spec.ts
+          cd packages/app && npx playwright test --project=browser --retries=0 e2e/browser/send-card.spec.ts -g missed:
         env:
           JOB: ${{ matrix.job }}
           FORK_CHECK_TIMES: ${{ inputs.times }}

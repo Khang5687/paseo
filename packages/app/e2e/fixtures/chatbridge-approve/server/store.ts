@@ -48,7 +48,19 @@ export const sendRecord = z.object({
   originalText: z.string().nullable(),
   attachments: z.array(attachment),
   askedAt: z.number(),
-  state: z.enum(["waiting", "sending", "sent", "allowed", "failed", "unknown", "declined", "withdrawn", "used", "lapsed"]),
+  state: z.enum([
+    "waiting",
+    "sending",
+    "sent",
+    "allowed",
+    "failed",
+    "unknown",
+    "missed",
+    "declined",
+    "withdrawn",
+    "used",
+    "lapsed",
+  ]),
   stateAt: z.number(),
   attempt: z
     .object({
@@ -59,6 +71,8 @@ export const sendRecord = z.object({
       consumedAt: z.number().nullable(),
     })
     .nullable(),
+  /** An earlier try ended unclear. A later one that did not go out says nothing about it. */
+  maybeOut: z.boolean(),
   error: z.string().nullable(),
   msgIds: z.array(z.string().nullable()),
   parts: z.number(),

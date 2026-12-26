@@ -31,7 +31,7 @@ export interface SendsOptions {
 }
 
 const MAX_WAITING = 100;
-const OPEN = new Set<SendRecord["state"]>(["waiting", "sending", "failed", "unknown"]);
+const OPEN = new Set<SendRecord["state"]>(["waiting", "sending", "failed", "unknown", "missed"]);
 
 type Content = Pick<SendRecord, "kind" | "platform" | "chatId" | "chatName" | "profile" | "text" | "attachments">;
 
@@ -50,6 +50,56 @@ function bindingOf(r: Pick<SendRecord, "platform" | "chatId" | "text" | "attachm
   const marks = (kind: "image" | "file") =>
     r.attachments.filter((a) => a.kind === kind).map((a) => ({ name: a.name, sha256: a.sha256 ?? "" }));
   return { platform: r.platform, chatId: r.chatId, text: r.text, images: marks("image"), files: marks("file") };
+}
+
+function sourcesOf(req: SendRequest): { kind: "image" | "file"; path: string }[] {
+  return [
+    ...req.images.map((path) => ({ kind: "image" as const, path })),
+    ...req.files.map((path) => ({ kind: "file" as const, path })),
+  ];
+}
+
+/** For a card that sends nothing itself: the names, no copies. */
+function namesOf(req: SendRequest): SendRecord["attachments"] {
+  return sourcesOf(req).map(({ kind, path }) => ({
+    kind,
+    name: path.split("/").pop() ?? path,
+    from: path,
+    path: null,
+    size: null,
+    sha256: null,
+  }));
+}
+
+function newRecord(id: string, req: SendRequest, attachments: SendRecord["attachments"], now: number): SendRecord {
+  return {
+    v: 1,
+    id,
+    kind: req.kind,
+    platform: req.platform,
+    ref: req.ref,
+    chatId: req.chatId,
+    chatName: req.chatName,
+    profile: req.profile,
+    agentId: req.agentId,
+    qid: req.qid,
+    plannedAt: req.plannedAt,
+    text: req.text,
+    originalText: null,
+    attachments,
+    askedAt: now,
+    state: "waiting",
+    stateAt: now,
+    attempt: null,
+    maybeOut: false,
+    error: null,
+    msgIds: [],
+    parts: partCount({ platform: req.platform, text: req.text, attachments }),
+    allowedUntil: null,
+    closed: false,
+    ahead: false,
+    notices: [],
+  };
 }
 
 /** WhatsApp puts the text under the first picture; Zalo sends it as a message of its own. */
@@ -88,56 +138,14 @@ export class Sends {
       this.sweep();
       // One queue entry is one card for good. The queue asks again when it did not hear the answer, and by then
       // the owner may have sent it.
-      const queued = req.qid && [...this.records.values()].find((r) => r.qid === req.qid && r.profile === req.profile);
+      const queued = this.ofQueue(req);
       if (queued) return queued;
       const grant = req.kind === "send" ? this.takeGrant(req) : null;
       if (!grant && this.waitingCount() >= MAX_WAITING) throw new Error(`${MAX_WAITING} sends already wait for a tap`);
       const id = randomUUID();
-      const sources = [
-        ...req.images.map((path) => ({ kind: "image" as const, path })),
-        ...req.files.map((path) => ({ kind: "file" as const, path })),
-      ];
       try {
-        const attachments =
-          req.kind === "allow"
-            ? sources.map(({ kind, path }) => ({
-                kind,
-                name: path.split("/").pop() ?? path,
-                from: path,
-                path: null,
-                size: null,
-                sha256: null,
-              }))
-            : this.store.stage(id, sources);
-        const now = this.options.now();
-        const record: SendRecord = {
-          v: 1,
-          id,
-          kind: req.kind,
-          platform: req.platform,
-          ref: req.ref,
-          chatId: req.chatId,
-          chatName: req.chatName,
-          profile: req.profile,
-          agentId: req.agentId,
-          qid: req.qid,
-          plannedAt: req.plannedAt,
-          text: req.text,
-          originalText: null,
-          attachments,
-          askedAt: now,
-          state: "waiting",
-          stateAt: now,
-          attempt: null,
-          error: null,
-          msgIds: [],
-          parts: 0,
-          allowedUntil: null,
-          closed: false,
-          ahead: false,
-          notices: [],
-        };
-        record.parts = partCount(record);
+        const attachments = req.kind === "allow" ? namesOf(req) : this.store.stage(id, sourcesOf(req));
+        const record = newRecord(id, req, attachments, this.options.now());
         const same = grant ? undefined : this.sameOpenAsk(record);
         if (same) {
           this.store.remove(id);
@@ -159,6 +167,26 @@ export class Sends {
         if (grant) this.grants.set(contentDigest(grant), grant.id);
         throw err;
       }
+    });
+  }
+
+  /**
+   * A queued send that never got to its card: refused at its planned time, or too late. Tells the agent and puts
+   * up a card that only says so. The queue asks until it hears an answer, so once per entry.
+   */
+  missed(req: SendRequest, reason: string): Promise<SendRecord> {
+    return this.oneAtATime(async () => {
+      this.sweep();
+      const known = this.ofQueue(req);
+      if (known) return known;
+      const record = newRecord(randomUUID(), req, namesOf(req), this.options.now());
+      record.state = "missed";
+      record.error = reason;
+      this.addNotice(record);
+      this.store.save(record);
+      this.records.set(record.id, record);
+      this.changed();
+      return record;
     });
   }
 
@@ -347,11 +375,11 @@ export class Sends {
     if (result?.chat_name !== undefined) record.chatName = result.chat_name;
     const spent = record.attempt.consumedAt !== null;
     record.msgIds = spent ? (result?.msg_ids ?? []) : [];
-    if (!spent || result?.not_sent) {
-      this.setState(record, "failed", result?.error ?? "Paseo restarted before it went out", true);
-      return;
-    }
-    this.setState(record, "unknown", result?.error ?? "Paseo restarted while it was going out", true);
+    const unsent = !spent || result?.not_sent === true;
+    const error = result?.error ?? `Paseo restarted ${spent ? "while it was going out" : "before it went out"}`;
+    if (!unsent) record.maybeOut = true;
+    const unclear = !unsent || (record.maybeOut && record.msgIds.length === 0);
+    this.setState(record, unclear ? "unknown" : "failed", error, true);
   }
 
   private recover(record: SendRecord): void {
@@ -384,7 +412,7 @@ export class Sends {
 
   private putAway(record: SendRecord): Refusal | null {
     const partly = record.msgIds.length > 0 && (record.state === "failed" || record.state === "unknown");
-    if (record.state !== "sent" && record.state !== "allowed" && !partly) return "gone";
+    if (record.state !== "sent" && record.state !== "allowed" && record.state !== "missed" && !partly) return "gone";
     record.closed = true;
     this.saveOrLog(record);
     this.store.dropFiles(record.id);
@@ -401,11 +429,19 @@ export class Sends {
     record.state = state;
     record.stateAt = this.options.now();
     record.error = error;
-    const text = tell ? noticeFor(record) : null;
-    if (text) record.notices.push({ id: `${record.id}-${record.notices.length + 1}`, text, at: record.stateAt, done: false });
+    if (tell) this.addNotice(record);
     if (state === "sending") this.store.save(record);
     else this.saveOrLog(record);
     this.changed();
+  }
+
+  private addNotice(record: SendRecord): void {
+    const text = noticeFor(record);
+    if (text) record.notices.push({ id: `${record.id}-${record.notices.length + 1}`, text, at: record.stateAt, done: false });
+  }
+
+  private ofQueue({ qid, profile }: SendRequest): SendRecord | undefined {
+    return qid === null ? undefined : [...this.records.values()].find((r) => r.qid === qid && r.profile === profile);
   }
 
   /**

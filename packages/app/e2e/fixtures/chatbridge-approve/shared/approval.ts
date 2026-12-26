@@ -21,8 +21,9 @@ export type CardAttachment = z.infer<typeof attachment>;
  * - `sent`, `allowed`: done; the line leaves by itself.
  * - `failed`: did not go out, or only `partsSent` of `parts` did.
  * - `unknown`: it may have gone out. Never sent again without the owner saying so.
+ * - `missed`: a queued send that was refused or too late at its planned time. The card only says so.
  */
-export const cardState = z.enum(["waiting", "sending", "sent", "allowed", "failed", "unknown"]);
+export const cardState = z.enum(["waiting", "sending", "sent", "allowed", "failed", "unknown", "missed"]);
 export type CardState = z.infer<typeof cardState>;
 
 export const sendCard = z.object({

@@ -80,11 +80,12 @@ export default function contribute(server: PluginServerContext) {
     for (const card of sends.cards()) {
       if (knocked.has(card.id)) continue;
       knocked.add(card.id);
-      if (card.state !== "waiting" || (card.agentId && card.plannedAt === null)) continue;
+      const missed = card.state === "missed";
+      if (!missed && (card.state !== "waiting" || (card.agentId && card.plannedAt === null))) continue;
       server.notifications
         .send({
-          title: `Message to ${card.chatName ?? card.chatId} waits for you`,
-          body: `${platformName(card.platform)}. It goes out when you tap Send.`,
+          title: `Message to ${card.chatName ?? card.chatId} ${missed ? "was not sent" : "waits for you"}`,
+          body: `${platformName(card.platform)}. ${missed ? card.error : "It goes out when you tap Send."}`,
           key: card.id,
           ...(card.agentId ? { open: { type: "agent" as const, agentId: card.agentId } } : {}),
         })

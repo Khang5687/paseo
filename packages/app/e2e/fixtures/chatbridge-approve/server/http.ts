@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
-import type { Sends } from "./sends";
+import type { SendRequest, Sends } from "./sends";
 import type { SendRecord } from "./store";
 
 /** Raised when the two sides stop understanding each other. Each side refuses the other's number. */
@@ -23,6 +23,29 @@ const sendBody = z.object({
   text: z.string(),
   images: z.array(absolute).max(30),
   files: z.array(absolute).max(30),
+});
+
+/** No limits here: a send that was refused for its size has to be told too. */
+const missedBody = sendBody.omit({ kind: true }).extend({
+  qid: z.string().min(1),
+  images: z.array(z.string()),
+  files: z.array(z.string()),
+  reason: z.string().min(1),
+});
+type AskBody = Omit<z.infer<typeof sendBody>, "v">;
+const toRequest = (b: AskBody): SendRequest => ({
+  kind: b.kind,
+  platform: b.platform,
+  ref: b.ref,
+  chatId: b.chat_id,
+  chatName: b.chat_name,
+  profile: b.profile,
+  agentId: b.agent_id,
+  qid: b.qid,
+  plannedAt: b.planned_at === null ? null : b.planned_at * 1000,
+  text: b.text,
+  images: b.images,
+  files: b.files,
 });
 
 const lookupBody = z.object({ v: z.literal(WIRE_VERSION), profile: z.string().min(1), id: z.string().optional() });
@@ -93,8 +116,8 @@ function toWire(r: SendRecord) {
 
 /**
  * Loopback endpoints for chatbridge. There is deliberately none that answers a card: `/send` puts one
- * up and returns at once, `/status` and `/withdraw` follow it, and a sender spends the token of a tap
- * on `/consume`.
+ * up and returns at once, `/missed` puts up one that nothing can send, `/status` and `/withdraw` follow
+ * them, and a sender spends the token of a tap on `/consume`.
  */
 export function startServer(sends: Sends, port: number): Promise<{ port: number; close(): Promise<void> }> {
   const allowedHosts = new Set<string>();
@@ -119,21 +142,11 @@ export function startServer(sends: Sends, port: number): Promise<{ port: number;
     if (route === "POST /send") {
       const b = parse(sendBody, await readJson(req));
       if (!b.text.trim() && b.images.length + b.files.length === 0) throw new BadRequest("nothing to send");
-      const record = await sends.request({
-        kind: b.kind,
-        platform: b.platform,
-        ref: b.ref,
-        chatId: b.chat_id,
-        chatName: b.chat_name,
-        profile: b.profile,
-        agentId: b.agent_id,
-        qid: b.qid,
-        plannedAt: b.planned_at === null ? null : b.planned_at * 1000,
-        text: b.text,
-        images: b.images,
-        files: b.files,
-      });
-      return reply(res, 200, toWire(record));
+      return reply(res, 200, toWire(await sends.request(toRequest(b))));
+    }
+    if (route === "POST /missed") {
+      const b = parse(missedBody, await readJson(req));
+      return reply(res, 200, toWire(await sends.missed(toRequest({ ...b, kind: "send" }), b.reason)));
     }
     if (route === "POST /status") {
       const b = parse(lookupBody, await readJson(req));

@@ -13,7 +13,7 @@ import { ageText, appName, chatName, clockText, lineText, problemText } from "./
 const REFUSALS: Record<Exclude<Refusal, "confirm-old" | "confirm-again">, string> = {
   gone: "Already answered",
   changed: "The message changed. Look at it again.",
-  files: "Its files changed on that machine, so nothing went out. The agent has been told.",
+  files: "Its files changed on that machine, so it was not sent now. The agent has been told.",
   empty: "There is nothing to send",
   "not-owner": "Only you can answer this, from the Paseo app",
 };
@@ -201,7 +201,8 @@ function Body({
   onEdit: () => void;
 }) {
   const [details, setDetails] = useState(false);
-  const editable = card.kind === "send" && card.partsSent === 0 && card.state !== "sending" && card.state !== "unknown";
+  const editable =
+    card.kind === "send" && card.partsSent === 0 && (card.state === "waiting" || card.state === "failed");
   return (
     <ScrollView
       nestedScrollEnabled
@@ -310,8 +311,9 @@ function Choices({
       </View>
     );
   }
-  // What is in the chat already must not go out twice, so a part send can only be put away.
-  if (card.partsSent > 0) {
+  // What is in the chat already must not go out twice, so a part send can only be put away. A missed one was never
+  // this card's to send.
+  if (card.partsSent > 0 || card.state === "missed") {
     return <Buttons styles={styles} busy={busy} quiet={null} main={{ label: "Close", onPress: () => answer("close") }} />;
   }
   if (card.state === "unknown") {

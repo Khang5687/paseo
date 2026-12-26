@@ -29,8 +29,13 @@ export function noticeFor(r: SendRecord): string | null {
         : `${what} was NOT sent: ${r.error}. The card stays up with "Try again", so do not ask for it a second time.`;
     case "unknown":
       return `${what} may or may not have gone out${r.msgIds.length > 0 ? ` (${r.msgIds.length} of ${r.parts} messages did)` : ""}: ${r.error}. Check the chat before you do anything. The owner settles it on the card; do not ask for it a second time.`;
+    case "missed":
+      return `${what} was queued with --at and was NOT sent at its planned time: ${r.error}. The owner sees that on a card, but he cannot send it from there. If it still has to go out, put right what was wrong and ask for it again.`;
     case "withdrawn":
-      return r.error && `${what} was NOT sent and its card is gone: ${r.error}. If it still has to go out, ask for it again.`;
+      if (!r.error) return null;
+      return r.maybeOut
+        ? `${what} may or may not have gone out, and its card is gone: ${r.error}. Check the chat before you ask for it again.`
+        : `${what} was NOT sent and its card is gone: ${r.error}. If it still has to go out, ask for it again.`;
     default:
       return null;
   }
