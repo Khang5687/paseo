@@ -125,13 +125,14 @@ function askBody(agentId: string | null, over: object) {
   };
 }
 
-async function shoot(page: Page, name: string, focus?: string) {
+async function shoot(page: Page, name: string, focus?: string, before?: () => Promise<unknown>) {
   const dir = path.resolve(__dirname, "../../test-results/pictures");
   await mkdir(dir, { recursive: true });
   if (focus) await expect(page.getByTestId(focus).first()).toBeVisible();
   for (const colorScheme of ["light", "dark"] as const) {
     await page.emulateMedia({ colorScheme });
     await page.waitForTimeout(1300);
+    await before?.();
     await page.screenshot({ path: path.join(dir, `${name}-${colorScheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: "light" });
@@ -411,8 +412,13 @@ test("pictures: failed, unclear, part, sending, several, Needs you", async ({ pa
     const more: string[] = [];
     for (let n = 1; n <= 5; n += 1)
       more.push((await ask(agent.agentId, { text: `Number ${n}`, chat_name: `Friend ${n}` })).id);
-    await expect(page.getByTestId("send-card-line")).toHaveCount(6);
+    const moreLines = page.getByTestId("send-card-more-lines");
+    await expect(moreLines).toHaveText("5 more");
+    await expect(page.getByTestId("send-card-line")).toHaveCount(1);
     await shoot(page, "many-phone", "send-card-line");
+    await moreLines.click();
+    await expect(page.getByTestId("send-card-line")).toHaveCount(6);
+    await shoot(page, "many-open-phone", "send-card-line");
     await page.setViewportSize(PHONE_KEYBOARD);
     await shoot(page, "many-keyboard-phone", "send-card-line");
     await expect(card.getByTestId("send-card-main")).toBeInViewport({ ratio: 1 });
@@ -875,6 +881,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await main.click();
     await expect(main).toHaveText("Send");
     await expect(card.getByTestId("send-card-countdown")).toHaveCount(0);
+    await expect(card).toContainText("It does not go out by itself");
     await shoot(page, "job-6-stopped-phone");
     expect(await sent()).toEqual([]);
     await main.click();
@@ -908,7 +915,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await card.getByTestId("send-card-edit").first().click();
     await page.getByTestId("send-card-input").fill("Jordan, {month} is ready: {total}.");
     await fill(typing.id);
-    await expect(card).toContainText("ou had it open to change it", { timeout: 30_000 });
+    await expect(card).toContainText("you were changing it when the job was done", { timeout: 30_000 });
     await expect(page.getByTestId("send-card-input")).toHaveValue("Jordan, December is ready: 12.4M.");
     await shoot(page, "job-9-typing-when-done-phone", "send-card-input");
     await main.click();
@@ -921,6 +928,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await main.click();
     await fill(third.id, { refused: "the total does not match the bank: 12.4M and 12.1M" });
     await expect(card).toContainText("the total does not match the bank", { timeout: 30_000 });
+    await expect(main).toHaveText("Try again");
     await shoot(page, "job-7-check-said-no-phone", "send-card-problem");
     await quiet.click();
     await expect(card).toHaveCount(0);
@@ -928,6 +936,8 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await main.click();
     await fill(fourth.id, { values: { month: "December" }, files: [], give_up: "the bank page was down" });
     await expect(card).toContainText("the bank page was down", { timeout: 30_000 });
+    await expect(card).toContainText("Missing");
+    await expect(card.getByTestId("send-card-extra")).toBeDisabled();
     await shootEverywhere(page, "job-8-gaps", "send-card-problem");
     expect(await sent()).toHaveLength(3);
   });
@@ -1012,7 +1022,7 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     const first = await ask(agent.agentId);
     await openPage();
     await post("/withdraw", { profile: "personal", id: first.id });
-    await expect(page.getByText("Taken back")).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByText(/^Not sent, /)).toBeVisible({ timeout: 30_000 });
     await shoot(page, "page-1-one-over-phone", "sends-row");
 
     await openAgentChat(page, agent);
@@ -1050,16 +1060,18 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     await expect(parts.getByTestId("sends-Waits for a job").getByTestId("sends-row")).toHaveCount(1);
     await expect(parts.getByTestId("sends-Scheduled").getByTestId("sends-row")).toHaveCount(2);
     await shootEverywhere(page, "page-2-all", "sends-row");
-    const low = async (name: string) => {
-      await page.mouse.move(180, 500);
-      await page.mouse.wheel(0, 5000);
-      await page.waitForTimeout(500);
-      await shoot(page, name, "sends-row");
-    };
+    // Another theme brings the page back to its top.
+    const low = (name: string) =>
+      shoot(page, name, "sends-row", async () => {
+        await parts.evaluate((el) => el.scrollTo(0, el.scrollHeight));
+        await page.waitForTimeout(500);
+      });
     await low("page-3-bottom-phone");
     await parts.getByTestId("sends-Scheduled").getByTestId("sends-row").first().click();
     await expect(parts.getByTestId("sends-Scheduled").getByTestId("send-card")).toHaveCount(1);
-    await shoot(page, "page-4-row-open-phone");
+    await shoot(page, "page-4-row-open-phone", "send-card", () =>
+      parts.getByTestId("sends-Scheduled").getByTestId("send-card").scrollIntoViewIfNeeded(),
+    );
     await parts.getByTestId("sends-Last 7 days").getByTestId("sends-row").first().click();
     await low("page-5-over-open-phone");
 

@@ -13,6 +13,8 @@ export type OpenFile = ((path: string) => void) | null;
 interface AttachmentsProps {
   cardId: string;
   message: CardMessage;
+  /** The job is over, so a file that is not here does not come any more. */
+  jobDone: boolean;
   /** The ones he took off, by `index`. */
   without?: readonly number[];
   /** Set while he changes the message: takes a file off. */
@@ -22,13 +24,13 @@ interface AttachmentsProps {
   plan: PlanStyles;
 }
 
-export function Attachments({ cardId, message, without = [], onTakeOff, openFile, styles, plan }: AttachmentsProps) {
+export function Attachments({ cardId, message, jobDone, without = [], onTakeOff, openFile, styles, plan }: AttachmentsProps) {
   const shown = message.attachments.filter(({ index }) => !without.includes(index));
   return (
     <View style={styles.tiles}>
       {shown.map((file) => {
         const { index } = file;
-        const props = { file, openFile, styles, plan };
+        const props = { file, jobDone, openFile, styles, plan };
         if (onTakeOff) return <FileTile key={index} {...props} onTakeOff={() => onTakeOff(index)} />;
         return file.kind === "image" ? (
           <PictureTile
@@ -49,6 +51,7 @@ export function Attachments({ cardId, message, without = [], onTakeOff, openFile
 
 interface TileProps {
   file: CardAttachment;
+  jobDone: boolean;
   openFile: OpenFile;
   styles: CardStyles;
   plan: PlanStyles;
@@ -56,6 +59,7 @@ interface TileProps {
 
 function PictureTile({
   file,
+  jobDone,
   openFile,
   styles,
   plan,
@@ -71,7 +75,7 @@ function PictureTile({
     staleTime: Infinity,
     enabled: file.path !== null,
   });
-  if (!data?.uri) return <FileTile file={file} openFile={openFile} styles={styles} plan={plan} />;
+  if (!data?.uri) return <FileTile file={file} jobDone={jobDone} openFile={openFile} styles={styles} plan={plan} />;
   const { path } = file;
   return (
     <Pressable
@@ -87,9 +91,10 @@ function PictureTile({
   );
 }
 
-function FileTile({ file, openFile, styles, plan, onTakeOff }: TileProps & { onTakeOff?: () => void }) {
+function FileTile({ file, jobDone, openFile, styles, plan, onTakeOff }: TileProps & { onTakeOff?: () => void }) {
   const { path } = file;
   const comes = path === null && file.later;
+  const still = jobDone ? "TriangleAlert" : "Hourglass";
   const tile = (
     <Pressable
       accessibilityRole="button"
@@ -100,13 +105,13 @@ function FileTile({ file, openFile, styles, plan, onTakeOff }: TileProps & { onT
       testID="send-card-file"
     >
       <View style={styles.fileIcon}>
-        <Icon name={comes ? "Hourglass" : file.kind === "image" ? "Image" : "FileText"} size={18} color={styles.muted.color} />
+        <Icon name={comes ? still : file.kind === "image" ? "Image" : "FileText"} size={18} color={styles.muted.color} />
       </View>
       <View style={styles.fileText}>
         <Text numberOfLines={1} ellipsizeMode="middle" style={styles.fileName}>
           {file.name}
         </Text>
-        {comes ? <Text style={styles.small}>Comes with the job</Text> : null}
+        {comes ? <Text style={styles.small}>{jobDone ? "Missing" : "Comes with the job"}</Text> : null}
         {file.size === null ? null : <Text style={styles.small}>{sizeText(file.size)}</Text>}
       </View>
     </Pressable>

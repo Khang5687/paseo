@@ -135,7 +135,7 @@ export class Sends {
         // Asked before anything in the record changes: this is what the yes was for.
         ...(early && !this.yes.holds(record.id, yesDigest(record)) ? [NO_FIT] : []),
         ...(early ? this.tooLate(record) : []),
-        ...(early && record.editingSince !== null ? ["you had it open to change it when the job was done"] : []),
+        ...(early && record.editingSince !== null ? ["not sent, because you were changing it when the job was done"] : []),
       ];
       const staged = slots.map(({ message, at, from }) => ({
         message,
@@ -197,7 +197,7 @@ export class Sends {
       return this.backToHim(record, `${files.join(" and ")} changed after your yes, and this is the new one`);
     }
     if (record.due === null || now < record.due) return;
-    if (record.editingSince !== null) return this.backToHim(record, "you had it open to change it when its time came");
+    if (record.editingSince !== null) return this.backToHim(record, "not sent, because you were changing it when its time came");
     if (record.state === "holding" && record.job) {
       // The machine slept over its time. That can be the middle of the night by now, or after his yes.
       const [late] = now - record.due > ON_TIME_MS ? this.tooLate(record) : [];

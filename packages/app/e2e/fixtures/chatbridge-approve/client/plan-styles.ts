@@ -37,8 +37,11 @@ export function makePlanStyles(theme: PluginTheme) {
     // Gives way before the buttons do, and scrolls then.
     panel: { flexGrow: 0, flexShrink: 100 },
     panelContent: { gap: 8, paddingTop: 8 },
-    chips: { flexGrow: 0 },
-    chipsContent: { gap: 8, paddingHorizontal: 12 },
+    chips: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingHorizontal: 12 },
+    days: { flexGrow: 0 },
+    daysContent: { gap: 8, paddingHorizontal: 12 },
+    ready: { minHeight: 44, justifyContent: "center" },
+    readyText: { color: c.foreground, fontSize: small + 1, fontWeight: "500" },
     chip: { ...chip, borderColor: c.border, backgroundColor: c.surface1 },
     chipOn: { ...chip, borderColor: c.accent, backgroundColor: c.surface2 },
     chipText: { color: c.foreground, fontSize: small + 1 },
@@ -63,10 +66,9 @@ export function makePlanStyles(theme: PluginTheme) {
     // Words of the message, on the app's own bubble colors.
     blank: { fontWeight: "600", backgroundColor: "rgba(255, 176, 0, 0.32)" },
     filled: { fontWeight: "600", backgroundColor: "rgba(20, 140, 255, 0.2)" },
-    later: { borderStyle: "dashed", backgroundColor: "transparent" },
+    later: { borderStyle: "dashed", borderColor: c.foregroundMuted, backgroundColor: "transparent" },
     // With the keyboard up there is little room: the files scroll, the words and the buttons stay.
-    editorFiles: { flexGrow: 0, flexShrink: 100, minHeight: 0 },
-    editorProblem: { color: c.statusDanger, fontSize: small, paddingTop: 6 },
+    editorFiles: { flexGrow: 0, flexShrink: 100, minHeight: 0, marginTop: 6 },
     fileOff: { width: 44, height: 44, alignItems: "center", justifyContent: "center" },
 
     screen: { flex: 1 },

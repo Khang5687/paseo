@@ -4,6 +4,7 @@ import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/u
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
+  CHECK_SAID_NO,
   OLD_AFTER_MS,
   decideCard,
   isOpen,
@@ -135,6 +136,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
       <Head
         card={card}
         what={inOne ? `message ${card.messages.indexOf(typingIn) + 1} of ${card.messages.length}` : null}
+        off={[...changes.values()].reduce((sum, edit) => sum + (edit?.without.length ?? 0), 0)}
         now={now}
         styles={styles}
         details={details}
@@ -142,6 +144,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
         onFold={onFold}
       />
       {details ? <Details card={card} now={now} styles={styles} onPage={onPage} /> : null}
+      {typing ? <Problem text={problemText(card)} styles={styles} /> : null}
       {typing && typingIn ? (
         <View style={styles.editor}>
           <TextInput
@@ -154,17 +157,15 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
             testID="send-card-input"
             value={typing.text}
           />
-          {card.error ? (
-            <Text numberOfLines={2} style={plan.editorProblem}>
-              {problemText(card)}
-            </Text>
-          ) : null}
-          <EditorFiles cardId={card.id} message={typingIn} draft={typing} styles={styles} plan={plan} />
+          <EditorFiles cardId={card.id} jobDone={card.job?.done === true} message={typingIn} draft={typing} styles={styles} plan={plan} />
         </View>
       ) : (
         <Body card={card} changes={changes} styles={styles} plan={plan} openFile={isOpen(card.state) ? openFile : null} onStopToEdit={() => answer("stop")} />
       )}
       {!panel && !typing && sentenceIn(card) ? <Text style={plan.hint}>{`${sentenceIn(card)}: the agent writes up to 200 characters here`}</Text> : null}
+      {card.state === "waiting" && card.job?.done && !card.error && !typing && !panel ? (
+        <Text style={plan.hint}>It does not go out by itself. Only when you tap Send.</Text>
+      ) : null}
       {isOpen(card.state) ? null : <Text style={plan.ended}>{lineText(card, now)}</Text>}
       {strange.length > 0 ? <Text style={plan.hint}>{`The agent does not know {${strange[0]}}. It fills only the parts that were there.`}</Text> : null}
       {inOne ? (
@@ -362,6 +363,7 @@ export function AppIcon({ card, size, styles }: { card: SendCard; size: number; 
 function Head({
   card,
   what,
+  off,
   now,
   styles,
   details,
@@ -371,6 +373,8 @@ function Head({
   card: SendCard;
   /** In place of what the card holds and how old it is. */
   what: string | null;
+  /** How many files he took off here. */
+  off: number;
   now: number;
   styles: CardStyles;
   details: boolean;
@@ -378,7 +382,7 @@ function Head({
   onFold: (() => void) | null;
 }) {
   return (
-    <View style={styles.head}>
+    <View style={onFold ? styles.head : [styles.head, styles.headAlone]}>
       <AppIcon card={card} size={32} styles={styles} />
       <Pressable
         accessibilityRole="button"
@@ -392,7 +396,7 @@ function Head({
           {chatTitle(card)}
         </Text>
         <Text numberOfLines={2} style={styles.small}>
-          {`${appName(card)} · ${what ?? summary(card, now)}`}
+          {`${appName(card)} · ${what ?? summary(card, off, now)}`}
         </Text>
       </Pressable>
       {onFold ? (
@@ -411,9 +415,9 @@ function Head({
 }
 
 /** "2 messages · 4 h", short enough for one line on a phone. */
-function summary(card: SendCard, now: number): string {
+function summary(card: SendCard, off: number, now: number): string {
   const count = card.messages.length;
-  const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0);
+  const files = card.messages.reduce((sum, m) => sum + m.attachments.length, 0) - off;
   const what = count > 1 ? `${count} messages · ` : files > 0 ? `${plural(files, "file")} · ` : "";
   return what + shortAge(card.askedAt, now);
 }
@@ -432,12 +436,14 @@ function Details({ card, now, styles, onPage }: { card: SendCard; now: number; s
 /** The files of the message he is changing. */
 function EditorFiles({
   cardId,
+  jobDone,
   message,
   draft,
   styles,
   plan,
 }: {
   cardId: string;
+  jobDone: boolean;
   message: CardMessage;
   draft: Edit & { index: number };
   styles: CardStyles;
@@ -451,6 +457,7 @@ function EditorFiles({
         <View style={styles.filesRow}>
           <Attachments
             cardId={cardId}
+            jobDone={jobDone}
             message={message}
             without={draft.without}
             onTakeOff={(index) => setWithout([...draft.without, index])}
@@ -576,7 +583,7 @@ function Message({
       styles={styles}
     >
       {attachments.length > off.length ? (
-        <Attachments cardId={card.id} message={message} without={without} openFile={openFile} styles={styles} plan={plan} />
+        <Attachments cardId={card.id} jobDone={card.job?.done === true} message={message} without={without} openFile={openFile} styles={styles} plan={plan} />
       ) : null}
     </Bubble>
   );
@@ -645,7 +652,7 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
       <Buttons
         {...row}
         quiet={{ label: "Send now", onPress: () => onAnswer("send") }}
-        main={{ label: "Stop", onPress: () => onAnswer("stop") }}
+        main={{ label: "Stop", tone: "stop", onPress: () => onAnswer("stop") }}
       />
     );
   }
@@ -660,7 +667,7 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
   if (terms) {
     const changed = undo !== null && (typing || newTerms || changes.size > 0);
     if (card.state === "armed" && !changed) {
-      return <QuietRow {...row} choices={back ? [back] : [decline, { label: "Ask me first", onPress: () => onAnswer("stop") }]} />;
+      return <QuietRow {...row} choices={back ? [back] : [decline, { label: "Take back my yes", onPress: () => onAnswer("stop") }]} />;
     }
     return (
       <Buttons
@@ -672,13 +679,15 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
     );
   }
 
+  let noFile = false;
   const missing = kept.flatMap((m) => {
     const { text, without } = editOf(m);
     const files = m.attachments.filter((file) => file.path === null && !without.includes(file.index));
+    noFile ||= files.length > 0;
     return [...openBlanks(card, m, text === m.text ? undefined : text), ...files.map((file) => file.name)];
   });
   const off = blocked || nothing || missing.length > 0;
-  const hint = missing.length > 0 ? <Text style={plan.hint}>{`Still missing: ${missing.join(", ")}. Tap the message to fill it in or take it out.`}</Text> : null;
+  const hint = missing.length > 0 ? <Text style={plan.hint}>{`Still missing: ${missing.join(", ")}. Tap the message to change it.${noFile ? " For a file, ask the agent in its chat." : ""}`}</Text> : null;
 
   if (time) {
     const at = time.at;
@@ -725,25 +734,29 @@ function Choices({ acts, card, changes, styles, plan, now, busy, blocked, time, 
         blocked={off}
         quiet={typing ? undo : decline}
         extra={state === "waiting" ? { label: "Later", onPress: onTime } : null}
-        main={{ label: sendLabel(card, kept.length, started), onPress: () => onAnswer("send") }}
+        extraBlocked={off}
+        main={{ label: sendLabel(card, kept.length, started), tone: checkSaidNo(card) ? "plain" : undefined, onPress: () => onAnswer("send") }}
       />
     </>
   );
 }
 
-/** For a send that goes out by itself: nothing here is what he most likely wants, so no button is the big one. */
+/**
+ * For a send that goes out by itself: nothing here is what he most likely wants, so no button is the big one. The first
+ * stands at the other edge, so a slip does not do the opposite.
+ */
 function QuietRow({ acts, styles, busy, choices }: { acts: string; styles: CardStyles; busy: boolean; choices: readonly Choice[] }) {
   const { resting, finger, guard } = useRest([acts, ...choices.map(({ label }) => label)].join("\n"));
   const off = busy || resting;
   return (
     <View style={styles.buttons} {...finger}>
-      {choices.map(({ label, onPress }) => (
+      {choices.map(({ label, onPress }, at) => (
         <Pressable
           key={label}
           accessibilityRole="button"
           disabled={off}
           onPress={guard(onPress)}
-          style={off ? [styles.quiet, styles.faded] : styles.quiet}
+          style={[styles.quiet, at === choices.length - 1 ? styles.outlined : styles.quietFirst, off && styles.faded]}
           testID={`send-card-${label}`}
         >
           <Text numberOfLines={1} style={styles.quietText}>
@@ -755,9 +768,12 @@ function QuietRow({ acts, styles, busy, choices }: { acts: string; styles: CardS
   );
 }
 
+/** That check runs again at the send, so a tap is a new try and not a way around it. */
+const checkSaidNo = (card: SendCard): boolean => card.error?.includes(CHECK_SAID_NO) === true;
+
 function sendLabel(card: SendCard, count: number, started: boolean): string {
   if (started) return count > 1 ? `Send the other ${count}` : "Send the other one";
-  if (card.state === "failed") return "Try again";
+  if (card.state === "failed" || checkSaidNo(card)) return "Try again";
   if (count > 1) return count === 2 ? "Send both" : `Send all ${count}`;
   return "Send";
 }

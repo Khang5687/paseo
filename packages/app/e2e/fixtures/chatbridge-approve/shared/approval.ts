@@ -76,6 +76,9 @@ export const isUnsent = (m: Outcome): boolean => m.partsSent === 0 && (m.state =
 /** Nobody knows. Only he can say, or send it a second time. */
 export const isUnclear = (m: Outcome): boolean => m.partsSent === 0 && m.state === "unknown";
 
+/** How a no of the project's own check starts, on a card and from a sender. It is asked again at every send. */
+export const CHECK_SAID_NO = "the project's own check said no";
+
 /** What he can choose for a send that goes out when a job is done. */
 export const jobTerms = z.object({
   /** Between the finished message and the send, for a last look. 0 is at once. */

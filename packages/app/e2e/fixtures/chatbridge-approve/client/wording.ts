@@ -82,11 +82,11 @@ export function lineText(card: SendCard, now: number): string {
     case "waiting":
       return count > 1 ? `${count} messages to ${to} wait` : `Message to ${to} waits`;
     case "armed":
-      return `When done, to ${to}`;
+      return `Goes out when done, to ${to}`;
     case "holding":
       return card.due === null ? `Goes out soon to ${to}` : `Goes out ${whenText(card.due, now)} to ${to}`;
     case "scheduled":
-      return `${capital(whenText(card.due ?? now, now))} to ${to}`;
+      return `Goes out ${whenText(card.due ?? now, now)} to ${to}`;
     case "sending":
       return `Sending to ${to}`;
     case "failed":

@@ -1,4 +1,5 @@
 // What the agent may hand in for a message he said yes to before the job was done.
+import { CHECK_SAID_NO } from "../shared/approval";
 import { blanksOf, fillIn } from "../shared/blanks";
 import { keptOf } from "./content";
 import type { SendMessage, SendRecord } from "./store";
@@ -73,7 +74,7 @@ export function foreignWords({ giveUp, refused }: Pick<FillRequest, "giveUp" | "
   };
   return [
     ...(giveUp === null ? [] : [`the agent could not finish it: ${quote(giveUp)}`]),
-    ...(refused === null ? [] : [`the project's own check said no: ${quote(refused.replace(/^the project's own check said no: /, ""))}`]),
+    ...(refused === null ? [] : [`${CHECK_SAID_NO}: ${quote(refused.replace(`${CHECK_SAID_NO}: `, ""))}`]),
   ];
 }
 

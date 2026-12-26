@@ -140,7 +140,7 @@ function rowWhen(card: SendCard, now: number): string {
     case "declined":
       return `You said no, ${clockText(card.stateAt, now)}`;
     case "withdrawn":
-      return `Taken back, ${clockText(card.stateAt, now)}`;
+      return `Not sent, ${clockText(card.stateAt, now)}`;
     default:
       return `Sent ${clockText(card.stateAt, now)}`;
   }

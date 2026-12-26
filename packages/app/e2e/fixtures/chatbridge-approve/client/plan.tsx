@@ -1,7 +1,7 @@
 // When a send goes out: the line that says it, and the two panels that change it.
 import { Icon, ScrollView, TextInput } from "@getpaseo/plugin/client/ui";
 import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type LayoutChangeEvent } from "react-native";
 import type { CardJob, JobTerms, SendCard } from "../shared/approval";
 import type { PlanStyles } from "./plan-styles";
 import { atMinutes, countdownText, dayAhead, dayName, quickTimes, readTime, spanText, timeOf, waitText, whenText } from "./times";
@@ -60,7 +60,36 @@ interface Chip {
   onPress: () => void;
 }
 
+/** All of them in sight, on more lines where one is too short. */
 function Chips({ label, chips, plan }: { label: string; chips: readonly Chip[]; plan: PlanStyles }) {
+  return (
+    <View accessibilityLabel={label} accessibilityRole="radiogroup" style={plan.chips}>
+      {chips.map((chip) => (
+        <ChipButton key={chip.key} chip={chip} plan={plan} />
+      ))}
+    </View>
+  );
+}
+
+function ChipButton({ chip, plan, onLayout }: { chip: Chip; plan: PlanStyles; onLayout?: (event: LayoutChangeEvent) => void }) {
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: chip.on }}
+      onPress={chip.onPress}
+      onLayout={onLayout}
+      style={chip.on ? plan.chipOn : plan.chip}
+      testID={`send-card-chip-${chip.key}`}
+    >
+      <Text numberOfLines={1} style={chip.on ? plan.chipTextOn : plan.chipText}>
+        {chip.label}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** Two weeks of them, in one line that scrolls. */
+function Days({ chips, plan }: { chips: readonly Chip[]; plan: PlanStyles }) {
   const row = useRef<ComponentRef<typeof ScrollView>>(null);
   const shown = useRef(false);
   return (
@@ -69,29 +98,22 @@ function Chips({ label, chips, plan }: { label: string; chips: readonly Chip[]; 
       horizontal
       keyboardShouldPersistTaps="handled"
       showsHorizontalScrollIndicator={false}
-      accessibilityLabel={label}
-      style={plan.chips}
-      contentContainerStyle={plan.chipsContent}
+      accessibilityLabel="Day"
+      style={plan.days}
+      contentContainerStyle={plan.daysContent}
     >
       {chips.map((chip) => (
-        <Pressable
+        <ChipButton
           key={chip.key}
-          accessibilityRole="radio"
-          accessibilityState={{ checked: chip.on }}
-          onPress={chip.onPress}
+          chip={chip}
+          plan={plan}
           onLayout={(event) => {
             // What is on when the row opens can stand past the edge of a phone.
             if (!chip.on || shown.current) return;
             shown.current = true;
             row.current?.scrollTo({ x: Math.max(0, event.nativeEvent.layout.x - 48), animated: false });
           }}
-          style={chip.on ? plan.chipOn : plan.chip}
-          testID={`send-card-chip-${chip.key}`}
-        >
-          <Text numberOfLines={1} style={chip.on ? plan.chipTextOn : plan.chipText}>
-            {chip.label}
-          </Text>
-        </Pressable>
+        />
       ))}
     </ScrollView>
   );
@@ -142,7 +164,7 @@ export function TimePanel({
   const bad = own !== null && (picked.at === null || (typeof picked.at === "number" && picked.at <= now));
   return (
     <Panel plan={plan} testID="send-card-time-panel">
-      {/* First, so the keyboard leaves it in sight. */}
+      {/* Alone, so the keyboard leaves the time and the day in sight. */}
       {own ? (
         <>
           <View style={plan.timeRow}>
@@ -156,10 +178,12 @@ export function TimePanel({
               testID="send-card-time"
               value={own.typed}
             />
-            <Text style={plan.timeText}>{timeHint(picked, now)}</Text>
+            <Text style={plan.timeText}>{bad ? (picked.at === null ? "Type it like 0830" : "That time is over") : null}</Text>
+            <Pressable accessibilityRole="button" onPress={() => onPick(pickedFrom(null, now))} style={plan.ready} testID="send-card-ready-times">
+              <Text style={plan.readyText}>Ready times</Text>
+            </Pressable>
           </View>
-          <Chips
-            label="Day"
+          <Days
             plan={plan}
             chips={Array.from({ length: DAYS }, (_, ahead) => dayAhead(now, ahead)).map((day, ahead) => ({
               key: `day-${ahead}`,
@@ -169,33 +193,29 @@ export function TimePanel({
             }))}
           />
         </>
-      ) : null}
-      <Chips
-        label="When it goes out"
-        plan={plan}
-        chips={[
-          ...(withNow ? [{ key: "now", label: "Now", on: picked.at === "now", onPress: () => onPick({ at: "now", own: null }) }] : []),
-          ...quickTimes(now).map(({ label, at }) => ({
-            key: label.replace(/ \d.*| /g, "").toLowerCase(),
-            label,
-            on: !own && picked.at === at,
-            onPress: () => onPick({ at, own: null }),
-          })),
-          {
-            key: "own",
-            label: "Other time",
-            on: own !== null,
-            onPress: () => setOwn(new Date(start).setHours(0, 0, 0, 0), timeOf(start)),
-          },
-        ]}
-      />
+      ) : (
+        <Chips
+          label="When it goes out"
+          plan={plan}
+          chips={[
+            ...(withNow ? [{ key: "now", label: "Now", on: picked.at === "now", onPress: () => onPick({ at: "now", own: null }) }] : []),
+            ...quickTimes(now).map(({ label, at }) => ({
+              key: label.replace(/ \d.*| /g, "").toLowerCase(),
+              label,
+              on: picked.at === at,
+              onPress: () => onPick({ at, own: null }),
+            })),
+            {
+              key: "own",
+              label: "Other time",
+              on: false,
+              onPress: () => setOwn(new Date(start).setHours(0, 0, 0, 0), timeOf(start)),
+            },
+          ]}
+        />
+      )}
     </Panel>
   );
-}
-
-function timeHint({ at }: PickedTime, now: number): string {
-  if (typeof at !== "number") return "Type a time, like 0830 or 14:15";
-  return at <= now ? "That time is over" : `${dayName(at, now)} ${timeOf(at)}`;
 }
 
 /** The three choices behind "Goes out 10 min after the job". */
@@ -210,7 +230,7 @@ export function TermsPanel({ job, terms, onTerms, plan }: { job: CardJob; terms:
         plan={plan}
         chips={waits.map((waitMs) => ({
           key: `wait-${waitMs / MINUTE}`,
-          label: `${waitMs === 0 ? "None, at once" : spanText(waitMs)}${waitMs === job.suggestedWait ? " (agent's idea)" : ""}`,
+          label: `${waitMs === 0 ? "At once" : spanText(waitMs)}${waitMs === job.suggestedWait ? " (agent's idea)" : ""}`,
           on: waitMs === terms.waitMs,
           onPress: () => onTerms({ ...terms, waitMs }),
         }))}
@@ -243,10 +263,10 @@ export function TermsPanel({ job, terms, onTerms, plan }: { job: CardJob; terms:
 export function planText(card: SendCard, terms: JobTerms | null, changed: boolean, now: number): string | null {
   if (card.state === "armed" && card.job && !changed) {
     const until = whenText(card.job.validUntil ?? now, now).replace(/^at /, "");
-    return `${waitText(card.job, null)} You said yes until ${until}.`;
+    return `Goes out ${waitText(card.job, null)} You said yes until ${until}.`;
   }
   if (card.state === "scheduled" && card.due !== null) return `Goes out ${whenText(card.due, now)}`;
-  if (terms && (card.state === "waiting" || card.state === "armed")) return `${waitText(terms, card.job?.suggestedWait ?? null)} Your yes lasts ${spanText(terms.validMs)}.`;
-  if (card.state === "waiting" && card.at !== null && !card.job) return card.at > now ? `Goes out ${whenText(card.at, now)}` : `It was for ${whenText(card.at, now).replace(/^at /, "")}`;
+  if (terms && (card.state === "waiting" || card.state === "armed")) return `With your yes: ${waitText(terms, card.job?.suggestedWait ?? null)} Your yes lasts ${spanText(terms.validMs)}.`;
+  if (card.state === "waiting" && card.at !== null && !card.job) return card.at > now ? `With your yes: ${whenText(card.at, now)}` : `It was for ${whenText(card.at, now).replace(/^at /, "")}`;
   return null;
 }

@@ -9,7 +9,7 @@ const HOUR = 60 * MINUTE;
 const WAITS = [0, 5 * MINUTE, 10 * MINUTE, 20 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR];
 const LASTS = [4 * HOUR, 12 * HOUR, 24 * HOUR, 72 * HOUR, 168 * HOUR];
 
-const optionsOf = (spans: readonly number[]) => spans.map((ms) => ({ value: String(ms), label: ms === 0 ? "None, at once" : spanText(ms) }));
+const optionsOf = (spans: readonly number[]) => spans.map((ms) => ({ value: String(ms), label: ms === 0 ? "At once" : spanText(ms) }));
 
 /** What a send that waits for a job starts with. Each card can change it. */
 export function SendSettings() {

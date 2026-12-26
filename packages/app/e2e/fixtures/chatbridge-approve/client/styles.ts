@@ -47,7 +47,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
   return StyleSheet.create({
     stack: { gap: 8, flexShrink: 1, minHeight: 0, paddingBottom: 8 },
     // One line of the other sends stays in view however little room there is; the rest scroll.
-    lines: { flexGrow: 0, flexShrink: 1000, minHeight: 44, maxHeight: 148 },
+    lines: { flexGrow: 0, flexShrink: 1000, minHeight: 46, maxHeight: 3 * 46 + 2 * 8 },
     linesContent: { gap: 8 },
     card: {
       flexShrink: 1,
@@ -59,6 +59,7 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
       overflow: "hidden",
     },
     head: { flexDirection: "row", alignItems: "center", gap: 10, paddingLeft: PAD, paddingRight: 2, paddingTop: 4 },
+    headAlone: { paddingRight: PAD },
     headText: { flex: 1, minWidth: 0, minHeight: 44, justifyContent: "center" },
     name: { color: c.foreground, fontSize: base + 1, fontWeight: "600" },
     small: { color: c.foregroundMuted, fontSize: small },
@@ -139,6 +140,8 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
     buttons: { flexDirection: "row", justifyContent: "flex-end", gap: 8, paddingHorizontal: PAD, paddingTop: 8, paddingBottom: PAD },
     // Never wraps: the big one gives way first.
     quiet: { ...button, flexShrink: 0, paddingHorizontal: 10 },
+    quietFirst: { marginRight: "auto" },
+    outlined: { borderWidth: 1, borderColor: c.border, paddingHorizontal: 14 },
     quietText: { color: c.foregroundMuted, fontSize: base, fontWeight: "500" },
     main: {
       ...button,
@@ -147,6 +150,10 @@ export function makeStyles(theme: PluginTheme, compact: boolean, own?: BubbleCol
       backgroundColor: c.accent,
       ...(compact ? { flexGrow: 1, flexBasis: 0, minWidth: 0 } : { minWidth: 140 }),
     },
+    // Not green: green is for what goes out.
+    mainStop: { flexDirection: "row", gap: 8, backgroundColor: c.surface2, borderWidth: 1, borderColor: c.statusDanger },
+    mainPlain: { backgroundColor: c.surface2, borderWidth: 1, borderColor: c.foregroundMuted },
+    mainTextPlain: { color: c.foreground },
     mainText: { color: c.accentForeground, fontSize: base, fontWeight: "600", textAlign: "center" },
     faded: { opacity: 0.5 },
     line: {

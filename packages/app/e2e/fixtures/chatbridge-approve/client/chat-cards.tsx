@@ -5,7 +5,7 @@ import {
   type PluginNeedsYouItemProps,
 } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { SendCard } from "../shared/approval";
 import { APP_BUBBLES } from "./app-icons";
@@ -30,21 +30,34 @@ export function ChatCards({ agentId, theme, layout, openScreen }: PluginChatFoot
   );
   const full = mine.find((card) => keyOf(card) === openKey);
   const draft = useDraft(full?.id ?? "");
+  const [allLines, setAllLines] = useState(false);
   if (mine.length === 0) return null;
   // While he types, the keyboard leaves room for this one card only.
-  const lines = draft === undefined ? mine.filter((card) => card !== full) : [];
+  const lines =
+    draft === undefined ? mine.filter((card) => card !== full).sort((a, b) => Number(needsHim(b)) - Number(needsHim(a))) : [];
   const styles = makeStyles(theme, layout.compact);
+  // Whole lines only: one cut in half, or none at all, is one he misses.
+  const room = full && layout.compact ? 2 : 3;
+  const short = allLines || lines.length <= room ? lines : lines.slice(0, room - 1);
   const draw = (openFile: OpenFile) => (
     <View style={styles.stack}>
       {lines.length > 0 ? (
         <ScrollView nestedScrollEnabled style={styles.lines} contentContainerStyle={styles.linesContent}>
-          {lines.map((card) =>
+          {short.map((card) =>
             card.state === "sent" ? (
               <DoneLine key={card.id} card={card} now={now} styles={styles} />
             ) : (
               <FoldedLine key={card.id} card={card} now={now} styles={styles} onOpen={() => open(keyOf(card))} />
             ),
           )}
+          {short.length < lines.length ? (
+            <Pressable accessibilityRole="button" onPress={() => setAllLines(true)} style={styles.line} testID="send-card-more-lines">
+              <Text style={styles.lineText}>{`${lines.length - short.length} more`}</Text>
+              <View style={styles.iconButton}>
+                <Icon name="ChevronUp" size={20} color={styles.muted.color} />
+              </View>
+            </Pressable>
+          ) : null}
         </ScrollView>
       ) : null}
       {full ? (

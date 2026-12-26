@@ -53,6 +53,7 @@ export function Buttons({
   blocked = false,
   quiet,
   extra = null,
+  extraBlocked = false,
   main,
 }: {
   /** What the buttons act on, as far as their labels do not say it: the card's digest and its place. */
@@ -64,23 +65,27 @@ export function Buttons({
   quiet: Choice | null;
   /** A second quiet one. */
   extra?: Choice | null;
-  main: Choice;
+  extraBlocked?: boolean;
+  /** `stop` keeps it from going out, `plain` is no answer to tap by habit. Neither looks like Send. */
+  main: Choice & { tone?: "stop" | "plain" };
 }) {
   const { resting, finger, guard } = useRest([acts, quiet?.label, extra?.label, main.label].join("\n"));
   const off = busy || resting;
+  const look = [styles.main, main.tone === "stop" && styles.mainStop, main.tone === "plain" && styles.mainPlain, (off || blocked) && styles.faded];
   const guarded = ({ label, onPress }: Choice): Choice => ({ label, onPress: guard(onPress) });
   return (
     <View style={styles.buttons} {...finger}>
       {quiet ? <QuietButton choice={guarded(quiet)} off={off} styles={styles} testID="send-card-quiet" /> : null}
-      {extra ? <QuietButton choice={guarded(extra)} off={off} styles={styles} testID="send-card-extra" /> : null}
+      {extra ? <QuietButton choice={guarded(extra)} off={off || extraBlocked} styles={styles} testID="send-card-extra" /> : null}
       <Pressable
         accessibilityRole="button"
         disabled={off || blocked}
         onPress={guard(main.onPress)}
-        style={off || blocked ? [styles.main, styles.faded] : styles.main}
+        style={look}
         testID="send-card-main"
       >
-        <Text style={styles.mainText}>{main.label}</Text>
+        {main.tone === "stop" ? <Icon name="CircleStop" size={18} color={styles.danger.color} /> : null}
+        <Text style={main.tone ? [styles.mainText, styles.mainTextPlain] : styles.mainText}>{main.label}</Text>
       </Pressable>
     </View>
   );
