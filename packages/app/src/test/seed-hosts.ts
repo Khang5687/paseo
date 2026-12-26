@@ -31,8 +31,6 @@ export interface SeededHost {
   label: string;
   /** Null for a computer this device knows but has not reached. */
   online: { client: Partial<DaemonClient>; features: DaemonServerInfo["features"] } | null;
-  /** For a computer that is not reached: how that stands. It gave up unless this says otherwise. */
-  unreached?: keyof typeof UNREACHED;
 }
 
 interface RuntimeInternals {
@@ -52,9 +50,9 @@ export function seedHosts(hosts: readonly SeededHost[]): void {
     runtime.setHostsAndSync([]);
     runtime.setHostsAndSync(hosts.map(({ serverId, label }) => makeHost(serverId, label)));
     runtime.markHostRegistryLoaded();
-    for (const { serverId, online, unreached = "gave up" } of hosts) {
+    for (const { serverId, online } of hosts) {
       if (!online) {
-        runtime.controllers.get(serverId)?.updateSnapshot(UNREACHED[unreached]);
+        runtime.controllers.get(serverId)?.updateSnapshot(UNREACHED["gave up"]);
         continue;
       }
       const client = {

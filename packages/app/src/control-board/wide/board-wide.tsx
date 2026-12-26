@@ -6,6 +6,7 @@ import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";
 import { KeyboardRoom, useKeyboardIsOver } from "@/keyboard/shift";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
+import { useChatListState } from "@/needs-you/use-needs-you";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { afterTyping, AnswerTypingArea } from "../answer-typing";
 import { useIdleWords } from "../away-line";
@@ -434,9 +435,13 @@ interface HeadPlace {
 function IdleHead({ lists, ...place }: HeadPlace & { lists: BoardLists }): ReactElement {
   const { t } = useTranslation();
   const idle = useIdleWords("board.idle");
+  const isKnown = useChatListState().whenEmpty === "nothingWaits";
+  const { working, ready } = lists;
   const words = [
-    t("board.workingCount", { count: lists.working.length }),
-    t("board.wide.finishedUnread", { total: lists.ready.length }),
+    ...(isKnown || working.length > 0 ? [t("board.workingCount", { count: working.length })] : []),
+    ...(isKnown || ready.length > 0
+      ? [t("board.wide.finishedUnread", { total: ready.length })]
+      : []),
   ];
   return (
     <WideHead

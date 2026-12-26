@@ -6,9 +6,8 @@ import type {
 } from "@getpaseo/protocol/messages";
 import { waitingCommandTodos } from "@getpaseo/protocol/owner-todo-commands";
 import { isQuestionHeld } from "@getpaseo/protocol/question-hold";
-import { hostReach } from "@/hosts/host-reach";
+import type { HostReach } from "@/hosts/host-reach";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import type { HostRuntimeConnectionStatus } from "@/runtime/host-runtime";
 import type { NavigateToWorkspaceInput } from "@/stores/navigation-active-workspace-store";
 import type { SessionState, WorkspaceDescriptor } from "@/stores/session-store";
 import type { PendingPermission } from "@/types/shared";
@@ -362,9 +361,7 @@ export function holdPlaces(
 /** One host as the chat list sees it. */
 export interface ListedHost {
   label: string;
-  status: HostRuntimeConnectionStatus;
-  /** Its first connection since the app opened has not ended yet, well or badly. */
-  connectingFirst: boolean;
+  reach: HostReach;
   /** Its chats arrived on this connection. */
   listed: boolean;
 }
@@ -383,8 +380,8 @@ export function chatListState(
 ): ChatListState {
   const loading =
     !hostListLoaded ||
-    hosts.some((host) => host.connectingFirst || (host.status === "online" && !host.listed));
-  const away = hosts.filter((host) => hostReach(host) === "away").map((host) => host.label);
+    hosts.some(({ reach, listed }) => reach === "opening" || (reach === "here" && !listed));
+  const away = hosts.filter(({ reach }) => reach === "away").map(({ label }) => label);
   if (loading) return { whenEmpty: "loading", away };
   return { whenEmpty: away.length === 0 ? "nothingWaits" : null, away };
 }

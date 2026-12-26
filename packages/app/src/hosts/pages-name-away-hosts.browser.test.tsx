@@ -1,6 +1,14 @@
-import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
+import type { QueryClient } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  nat,
+  tuple,
+} from "fast-check";
 import { act, type ReactElement } from "react";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { page } from "vitest/browser";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import type { Note } from "@/notes/model";
@@ -8,7 +16,13 @@ import { NotesScreen } from "@/notes/screen/notes-screen";
 import { useNotesStore } from "@/notes/store";
 import { SchedulesScreen } from "@/screens/schedules-screen";
 import { find, mountInApp, unmountFromApp } from "@/test/mount-in-app";
-import { seedHosts, type SeededHost } from "@/test/seed-hosts";
+import { seedHosts, setHostReached } from "@/test/seed-hosts";
+
+const { HOLD_MS } = vi.hoisted(() => ({ HOLD_MS: 60 }));
+vi.mock("@/hosts/host-reach", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hosts/host-reach")>()),
+  AWAY_AFTER_MS: HOLD_MS,
+}));
 
 const AT = "2026-12-20T00:00:00.000Z";
 
@@ -37,16 +51,22 @@ const schedule = (serverId: string): ScheduleSummary => ({
   maxRuns: null,
 });
 
+/** What each computer holds now, and how long it takes to say so. */
+const held = new Map<string, number>();
+const ANSWER_MS = 15;
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 /** The pages that list what every computer holds. */
 const PAGES = {
   Notes: {
     screen: <NotesScreen />,
     none: "No notes yet",
     missing: "Notes there may be missing here.",
-    client: (serverId: string, count: number) => ({
+    client: (serverId: string) => ({
       observeNotes: () => ({
         subscribe: (listener: { snapshot: (payload: unknown) => void }) => {
-          listener.snapshot({ notes: count > 0 ? [note(serverId)] : [] });
+          const notes = held.get(serverId) ? [note(serverId)] : [];
+          setTimeout(() => act(() => listener.snapshot({ notes })), ANSWER_MS);
           return () => {};
         },
         release: async () => {},
@@ -57,12 +77,12 @@ const PAGES = {
     screen: <SchedulesScreen />,
     none: "No active schedules",
     missing: "Schedules there may be missing here.",
-    client: (serverId: string, count: number) => ({
-      scheduleList: async () => ({
-        requestId: "r",
-        error: null,
-        schedules: count > 0 ? [schedule(serverId)] : [],
-      }),
+    client: (serverId: string) => ({
+      scheduleList: async () => {
+        const schedules = held.get(serverId) ? [schedule(serverId)] : [];
+        await pause(ANSWER_MS);
+        return { requestId: "r", error: null, schedules };
+      },
     }),
   },
 } as const satisfies Record<
@@ -71,17 +91,19 @@ const PAGES = {
 >;
 type Page = keyof typeof PAGES;
 
-const COMPUTERS = ["has none", "has one", "gave up", "tries again", "first try"] as const;
-type Computer = (typeof COMPUTERS)[number];
-const isAway = (computer: Computer) => computer === "gave up" || computer === "tries again";
+const HERE = ["has none", "has one"] as const;
+const AWAY = ["gave up", "tries again"] as const;
+type Computer = (typeof HERE | typeof AWAY)[number] | "first try";
+const isHere = (computer: Computer) => HERE.some((state) => state === computer);
+const isAway = (computer: Computer) => AWAY.some((state) => state === computer);
 
-function toHost(shown: Page, computer: Computer, index: number): SeededHost {
-  const host = { serverId: `srv-${index}`, label: `computer-${index}` };
-  if (computer === "gave up" || computer === "tries again" || computer === "first try") {
-    return { ...host, online: null, unreached: computer };
-  }
-  const client = PAGES[shown].client(host.serverId, computer === "has one" ? 1 : 0);
-  return { ...host, online: { client: client as never, features: { notes: true } } };
+const srv = (index: number) => `srv-${index}`;
+
+function reach(computer: Computer, index: number): void {
+  if (computer === "has none" || computer === "has one") {
+    held.set(srv(index), computer === "has one" ? 1 : 0);
+    setHostReached(srv(index), "online");
+  } else setHostReached(srv(index), computer);
 }
 
 beforeEach(() => page.viewport(390, 844));
@@ -91,42 +113,112 @@ afterEach(() => {
   useNotesStore.setState({ hosts: {} });
 });
 
-async function open(shown: Page, computers: readonly Computer[]): Promise<string> {
-  unmountFromApp();
-  useNotesStore.setState({ hosts: {} });
-  seedHosts(computers.map((computer, index) => toHost(shown, computer, index)));
-  const queryClient = await mountInApp(PAGES[shown].screen);
-  await expect.poll(() => queryClient.isFetching()).toBe(0);
-  // The page draws an answer one task after it arrives.
-  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
-  return document.body.textContent ?? "";
+const words = () => document.body.textContent ?? "";
+
+/** One page, what its computers do, and what he should read there. */
+class OpenPage {
+  /** Per computer: whether it had one when it last answered; undefined before that. */
+  private readonly answers: (boolean | undefined)[] = [];
+
+  private constructor(
+    private readonly shown: Page,
+    private readonly computers: Computer[],
+    private readonly queryClient: QueryClient,
+  ) {}
+
+  static async open(shown: Page, computers: readonly Computer[]): Promise<OpenPage> {
+    unmountFromApp();
+    useNotesStore.setState({ hosts: {} });
+    held.clear();
+    seedHosts(
+      computers.map((_, index) => ({
+        serverId: srv(index),
+        label: `computer-${index}`,
+        online: { client: PAGES[shown].client(srv(index)) as never, features: { notes: true } },
+      })),
+    );
+    computers.forEach(reach);
+    const opened = new OpenPage(shown, [...computers], await mountInApp(PAGES[shown].screen));
+    opened.saysSomething();
+    await opened.settle();
+    return opened;
+  }
+
+  private line(): string | null {
+    return find(`${this.shown.toLowerCase()}-away`)?.textContent ?? null;
+  }
+
+  /** The page is never blank: something, nothing, who is away, or that it loads. */
+  private saysSomething(): void {
+    const { none } = PAGES[this.shown];
+    const spins = document.querySelector('[role="progressbar"]') !== null;
+    expect(
+      spins || words().includes(none) || words().includes("Remember") || this.line(),
+    ).toBeTruthy();
+  }
+
+  private async settle(): Promise<void> {
+    await act(() => pause(ANSWER_MS + 10));
+    await expect.poll(() => this.queryClient.isFetching()).toBe(0);
+    // The page draws an answer one task after it arrives.
+    await act(() => pause(0));
+    this.computers.forEach((computer, index) => {
+      if (isHere(computer)) this.answers[index] = computer === "has one";
+    });
+  }
+
+  async change(index: number, next: Computer): Promise<void> {
+    const before = this.computers[index];
+    // A computer is asked again when it is back.
+    if (isHere(before) && isHere(next)) return;
+    const line = this.line();
+    this.computers[index] = next;
+    reach(next, index);
+    this.saysSomething();
+    if (isHere(before) && isAway(next)) {
+      // A short drop, as on each return to the app, changes nothing he reads.
+      await act(() => pause(0));
+      expect(this.line()).toBe(line);
+      this.check(this.computers.map((computer, at) => (at === index ? before : computer)));
+      await act(() => pause(HOLD_MS));
+    }
+    this.saysSomething();
+    await this.settle();
+  }
+
+  check(computers: readonly Computer[] = this.computers): void {
+    const { none, missing } = PAGES[this.shown];
+    const away = computers.flatMap((computer, index) =>
+      isAway(computer) ? [`computer-${index}`] : [],
+    );
+    const hasAny = this.answers.includes(true);
+    // While a computer is on its first try and nothing is here yet, the page still loads.
+    const isLoading = computers.includes("first try") && !hasAny;
+    const line = away.length > 0 && !isLoading;
+    expect(this.line()).toBe(line ? `Not connected: ${away.join(", ")}. ${missing}` : null);
+    expect(words().includes(none)).toBe(!hasAny && !isLoading && away.length === 0);
+    // What a computer sent stays while it is away.
+    computers.forEach((_, index) => {
+      expect(words().includes(`Remember ${srv(index)}`)).toBe(this.answers[index] === true);
+    });
+  }
 }
 
-it("rule: a page of every computer says there is nothing only when none is away, and names the ones that are", async () => {
+it("rule: a page of every computer says there is nothing only when each one said so, names the ones that are away, and is never blank", async () => {
   await assertProperty(
     asyncProperty(
       constantFrom(...(Object.keys(PAGES) as Page[])),
-      array(constantFrom(...COMPUTERS), { minLength: 1, maxLength: 4 }),
-      async (shown, computers) => {
-        const text = await open(shown, computers);
-        const { none, missing } = PAGES[shown];
-        const away = computers.flatMap((computer, index) =>
-          isAway(computer) ? [`computer-${index}`] : [],
-        );
-        const isOpening = computers.includes("first try");
-        const hasAny = computers.includes("has one");
-        const line = find(`${shown.toLowerCase()}-away`)?.textContent ?? null;
-        // While a computer is on its first try and nothing is here yet, the page still loads.
-        const isLoading = isOpening && !hasAny;
-        if (away.length === 0) expect(line).toBeNull();
-        else if (!isLoading) expect(line).toBe(`Not connected: ${away.join(", ")}. ${missing}`);
-        if (hasAny || away.length > 0) expect(text).not.toContain(none);
-        else if (!isOpening) expect(text).toContain(none);
-        computers.forEach((computer, index) => {
-          if (computer === "has one") expect(text).toContain(`Remember srv-${index}`);
-        });
+      array(constantFrom<Computer>(...HERE, ...AWAY, "first try"), { minLength: 1, maxLength: 4 }),
+      array(tuple(nat(), constantFrom<Computer>(...HERE, ...AWAY)), { maxLength: 4 }),
+      async (shown, computers, changes) => {
+        const opened = await OpenPage.open(shown, computers);
+        opened.check();
+        for (const [at, next] of changes) {
+          await opened.change(at % computers.length, next);
+          opened.check();
+        }
       },
     ),
-    { numRuns: 60 },
+    { numRuns: 60, interruptAfterTimeLimit: 45_000, markInterruptAsFailure: true },
   );
 }, 60_000);

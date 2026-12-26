@@ -281,7 +281,8 @@ gray line names each host that is away and says chats there may be missing: unde
 wide board, under the clock on a phone's page (one line on a phone on its side). It is the line
 [Needs you](needs-you.md) has. An empty list or box says so ("Nothing needs you", "Nothing running") only
 while every host has sent its chats: on a host's first try it says it is loading, and while a host is
-away it says nothing (`away-line.tsx`, `idleWords`). Beside a phone's question the chat's own Reconnecting pill says it.
+away it says nothing, and the phone's empty boxes and the head's zero counts are left out
+(`away-line.tsx`, `idleWords`). Beside a phone's question the chat's own Reconnecting pill says it.
 
 ## Act where the wait is
 

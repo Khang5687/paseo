@@ -18,6 +18,12 @@ import {
   type TestChat,
 } from "./board-testing";
 
+const { HOLD_MS } = vi.hoisted(() => ({ HOLD_MS: 60 }));
+vi.mock("@/hosts/host-reach", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/hosts/host-reach")>()),
+  AWAY_AFTER_MS: HOLD_MS,
+}));
+
 // What the board says while its computer is away, on any screen.
 
 const RUNS = { numRuns: 25, interruptAfterTimeLimit: 45_000, markInterruptAsFailure: true };
@@ -69,6 +75,9 @@ function said(): string {
   return [screen.textContent, ...labels].join("\n");
 }
 
+/** A box of the board with no row in it. */
+const isIdle = (box: HTMLElement) => /\D0$/.test(box.textContent ?? "");
+
 const isInWindow = (rect: DOMRect) =>
   rect.width > 0 && rect.top >= 0 && rect.bottom <= window.innerHeight + 1;
 
@@ -86,22 +95,30 @@ it("rule: the board says a part of it is empty only while its computer is here, 
         // A phone on its side has the least height for the question.
         const question = count > 0 && screen.height < 500 ? await shown("board-chat-asks-0") : null;
         const before = question ? (await settledRect(question)).top : 0;
+        const away = reached === "gave up" || reached === "tries again";
         setHostReached(BOARD_HOST, reached);
+        // A short drop, as on each return to the app, does not move the keys under his thumb.
+        expect(all("board-away")).toEqual([]);
+        if (away) await shown("board-away");
         const send = await settledRect(await shown("board-send"));
         // An empty part of the board: no chat works, and one that waits is not "next".
+        const isKnown = reached === "online";
         const empty = [
           ...(count === 0 ? ["Nothing needs you"] : []),
           ...(all("board-next-up").length > 0 && count < 2 ? ["Nothing else waiting"] : []),
           ...(all("board-running").length > 0 ? ["Nothing running"] : []),
         ];
-        const away = reached === "gave up" || reached === "tries again";
         const words = said();
         for (const none of ["Nothing needs you", "Nothing else waiting", "Nothing running"]) {
-          expect(words.includes(none)).toBe(reached === "online" && empty.includes(none));
+          expect(words.includes(none)).toBe(isKnown && empty.includes(none));
         }
         expect(words.includes("Loading your chats")).toBe(
           reached === "first try" && empty.length > 0,
         );
+        // No box or sentence that only says none, while nobody knows.
+        if (away)
+          expect([...all("board-next-up"), ...all("board-running")].filter(isIdle)).toEqual([]);
+        if (!isKnown) expect(words).not.toContain("0 working");
         const lines = all("board-away");
         expect(lines.map((line) => line.textContent)).toEqual(
           away ? [`Not connected: ${BOARD_HOST}. Chats there may be missing here.`] : [],

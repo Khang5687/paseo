@@ -40,8 +40,8 @@ export interface ScheduleHostWarning extends ScheduleHostInput {
 }
 
 export interface FetchAggregatedSchedulesUnansweredResult {
-  /** No host can be asked yet, or (`away`) none that this device knows is connected. */
-  status: "connecting" | "away";
+  /** No host can be asked, and none answered since the app opened. */
+  status: "unanswered";
 }
 
 export interface FetchAggregatedSchedulesResult {
@@ -55,7 +55,6 @@ export type FetchAggregatedSchedulesState =
   | FetchAggregatedSchedulesResult;
 
 export type AggregateLoadState<T> =
-  | { status: "connecting" }
   | { status: "loading" }
   /** Every host is away, so there is nothing to say about what they hold. */
   | { status: "away" }
@@ -64,6 +63,8 @@ export type AggregateLoadState<T> =
 export interface FetchAggregatedSchedulesInput {
   hosts: readonly ScheduleHostInput[];
   runtime: ScheduleRuntime;
+  /** Each host's last answer, by server id; an answer from this fetch is put in here. */
+  lastAnswers: Map<string, readonly ScheduleSummary[]>;
 }
 
 /**
@@ -71,27 +72,30 @@ export interface FetchAggregatedSchedulesInput {
  * Connectivity is checked here at execution time, so explicit query refreshes
  * pick up the currently connected host set.
  *
- * Hosts that are away are skipped; the screen names them itself. Hosts on their first
- * connection or that fail to load schedules contribute warnings. If every request fails, the screen shows
+ * A host that is away keeps the schedules of its last answer; the screen names it as away. Hosts on
+ * their first connection or that fail to load schedules contribute warnings. If every request fails, the screen shows
  * a full error instead.
  */
 export async function fetchAggregatedSchedules(
   input: FetchAggregatedSchedulesInput,
 ): Promise<FetchAggregatedSchedulesState> {
-  const hasSettlingHost = input.hosts.some((host) =>
-    isScheduleHostConnectionSettling(input.runtime.getSnapshot(host.serverId)),
-  );
-  const hasAskableHost = input.hosts.some((host) => {
+  const canAnswer = input.hosts.some((host) => {
+    if (input.lastAnswers.has(host.serverId)) return true;
     const snapshot = input.runtime.getSnapshot(host.serverId);
     return snapshot?.connectionStatus === "online" && input.runtime.getClient(host.serverId);
   });
 
-  if (!hasAskableHost && input.hosts.length > 0) {
-    return { status: hasSettlingHost ? "connecting" : "away" };
+  if (!canAnswer && input.hosts.length > 0) {
+    return { status: "unanswered" };
   }
 
   const schedules: AggregatedSchedule[] = [];
   const hostWarnings: ScheduleHostWarning[] = [];
+  const addAnswer = (host: ScheduleHostInput, answer: readonly ScheduleSummary[]) => {
+    for (const schedule of answer) {
+      schedules.push({ ...schedule, serverId: host.serverId, serverName: host.serverName });
+    }
+  };
   let connectedAttempts = 0;
   let failedAttempts = 0;
 
@@ -104,6 +108,7 @@ export async function fetchAggregatedSchedules(
         if (isScheduleHostConnectionSettling(snapshot)) {
           hostWarnings.push({ ...host, reason: "connecting" });
         }
+        addAnswer(host, input.lastAnswers.get(host.serverId) ?? []);
         return;
       }
       connectedAttempts += 1;
@@ -112,9 +117,8 @@ export async function fetchAggregatedSchedules(
         if (payload.error) {
           throw new Error(payload.error);
         }
-        for (const schedule of payload.schedules) {
-          schedules.push({ ...schedule, serverId: host.serverId, serverName: host.serverName });
-        }
+        input.lastAnswers.set(host.serverId, payload.schedules);
+        addAnswer(host, payload.schedules);
       } catch {
         failedAttempts += 1;
         hostWarnings.push({ ...host, reason: "request-failed" });

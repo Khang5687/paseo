@@ -233,7 +233,12 @@ function SchedulesScreenBody({
     ],
     [t],
   );
-  const bodyState = resolveSchedulesScreenBodyState({ loadState, showLoadError });
+  const isOpening = hostWarnings.some(
+    ({ reason, serverId }) =>
+      reason === "connecting" &&
+      (selectedHost === ALL_HOSTS_OPTION_ID || serverId === selectedHost),
+  );
+  const bodyState = resolveSchedulesScreenBodyState({ loadState, showLoadError, isOpening });
 
   if (bodyState.kind === "loading") {
     return (
@@ -280,6 +285,12 @@ function SchedulesScreenBody({
         </View>
         <SchedulesTable rows={rows} onEditSchedule={onEdit} />
       </>
+    );
+  } else if (isOpening) {
+    schedulesContent = (
+      <View style={styles.filterEmpty}>
+        <LoadingSpinner size="large" color={styles.spinner.color} />
+      </View>
     );
   } else if (statusFilter === "ended") {
     schedulesContent = <SchedulesEndedEmptyState awayHosts={awayHosts} />;

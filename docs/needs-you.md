@@ -23,7 +23,9 @@ still open keeps its red dot, and waits here all the same.
   page says it is loading. A host that is away is named in a gray line, since its chats may be
   missing. Notes, Schedules and the [board](control-board.md#a-host-that-is-away) name it the same
   way (`HostsAwayLine`), and none of them says "none" while a host is away. A host is away once its
-  first try since the app opened has ended, also while the app keeps trying (`hostReach`).
+  first try since the app opened has ended, also while the app keeps trying (`hostReach`). One that
+  drops counts as here for two more seconds: a phone closes its connection in the background, and
+  the line would come and go on every return, moving what is under his thumb (`useHostReaches`).
 - Open chat goes to the agent that asks, since a chat can hold several (`openChatInput`), at the end
   of its chat. A notification does the same; the sidebar opens a chat where he was reading it
   (`packages/app/src/navigation/open-latest.ts`).

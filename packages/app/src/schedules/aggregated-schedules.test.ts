@@ -79,6 +79,7 @@ function makeTransitionRuntime(
 describe("fetchAggregatedSchedules load state", () => {
   it("does not report loaded empty while known hosts are still connecting", async () => {
     const result = await fetchAggregatedSchedules({
+      lastAnswers: new Map(),
       hosts: [
         { serverId: "host-a", serverName: "Host A" },
         { serverId: "host-b", serverName: "Host B" },
@@ -92,11 +93,12 @@ describe("fetchAggregatedSchedules load state", () => {
     });
 
     expect(result.status).not.toBe("loaded");
-    expect(result).toEqual({ status: "connecting" });
+    expect(result).toEqual({ status: "unanswered" });
   });
 
   it("reports loaded empty after all reachable hosts answer with no schedules", async () => {
     const result = await fetchAggregatedSchedules({
+      lastAnswers: new Map(),
       hosts: [
         { serverId: "host-a", serverName: "Host A" },
         { serverId: "host-b", serverName: "Host B" },
@@ -118,6 +120,7 @@ describe("fetchAggregatedSchedules load state", () => {
 
   it("shows the empty result with a warning while another host is connecting", async () => {
     const result = await fetchAggregatedSchedules({
+      lastAnswers: new Map(),
       hosts: [
         { serverId: "host-a", serverName: "Host A" },
         { serverId: "host-b", serverName: "Host B" },
@@ -146,12 +149,24 @@ describe("fetchAggregatedSchedules load state", () => {
     });
   });
 
-  it("stops loading once no known host is reached on its first try", async () => {
-    const result = await fetchAggregatedSchedules({
-      hosts: [{ serverId: "host-a", serverName: "Host A" }],
-      runtime: makeRuntime({ snapshots: { "host-a": HOST["trying again"] } }),
+  it("keeps the schedules of a host that dropped, under its name of now", async () => {
+    const schedule = makeSchedule();
+    const lastAnswers = new Map();
+    const snapshots: Record<string, ScheduleRuntimeSnapshot> = { "host-a": HOST.online };
+    const runtime = makeRuntime({ snapshots, schedules: { "host-a": [schedule] } });
+    const read = (serverName: string) =>
+      fetchAggregatedSchedules({
+        hosts: [{ serverId: "host-a", serverName }],
+        runtime,
+        lastAnswers,
+      });
+    await read("Host A");
+    snapshots["host-a"] = HOST["trying again"];
+    expect(await read("Renamed")).toEqual({
+      status: "loaded",
+      data: [{ ...schedule, serverId: "host-a", serverName: "Renamed" }],
+      hostWarnings: [],
     });
-    expect(result).toEqual({ status: "away" });
   });
 
   it.each([
@@ -162,6 +177,7 @@ describe("fetchAggregatedSchedules load state", () => {
     async ({ initial, next, includedHosts, missingHosts }) => {
       const schedule = makeSchedule();
       const result = await fetchAggregatedSchedules({
+        lastAnswers: new Map(),
         hosts: [
           { serverId: "host-a", serverName: "Host A" },
           { serverId: "host-b", serverName: "Host B" },
@@ -183,6 +199,7 @@ describe("fetchAggregatedSchedules load state", () => {
   it("keeps the error state when the only connected host fails", async () => {
     await expect(
       fetchAggregatedSchedules({
+        lastAnswers: new Map(),
         hosts: [
           { serverId: "host-a", serverName: "Host A" },
           { serverId: "host-b", serverName: "Host B" },
@@ -202,6 +219,7 @@ describe("fetchAggregatedSchedules load state", () => {
   it("loads reachable host data when another known host is still connecting", async () => {
     const schedule = makeSchedule();
     const result = await fetchAggregatedSchedules({
+      lastAnswers: new Map(),
       hosts: [
         { serverId: "host-a", serverName: "Host A" },
         { serverId: "host-b", serverName: "Host B" },

@@ -2,14 +2,9 @@ import { useMemo } from "react";
 import { useShallow } from "zustand/shallow";
 import type { UsageStoreReport } from "@getpaseo/protocol/usage-store/schemas";
 import { useFetchQuery } from "@/data/query";
+import { useHostReaches } from "@/hosts/use-host-reach";
 import { hostSupportsFeature } from "@/runtime/host-features";
-import {
-  getHostRuntimeStore,
-  useHostRegistryLoaded,
-  useHostRuntimeConnectionStatuses,
-  useHosts,
-  useHostsOnFirstConnection,
-} from "@/runtime/host-runtime";
+import { getHostRuntimeStore, useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import {
   usageStoreRangeStarts,
@@ -101,8 +96,7 @@ export function useUsageStoreStatus(report: UsageStoreReportState): UsageStoreSt
   const hosts = useHosts();
   const hostListLoaded = useHostRegistryLoaded();
   const serverIds = useMemo(() => hosts.map((host) => host.serverId), [hosts]);
-  const statuses = useHostRuntimeConnectionStatuses(serverIds);
-  const connectingFirst = useHostsOnFirstConnection(serverIds);
+  const reaches = useHostReaches(serverIds);
   const answered = useSessionStore(
     useShallow((state) =>
       serverIds.filter((serverId) => Boolean(state.sessions[serverId]?.serverInfo)),
@@ -113,8 +107,7 @@ export function useUsageStoreStatus(report: UsageStoreReportState): UsageStoreSt
     hostListLoaded,
     hosts: hosts.map(({ serverId, label }) => ({
       label,
-      status: statuses.get(serverId) ?? "connecting",
-      connectingFirst: connectingFirst.has(serverId),
+      reach: reaches.get(serverId) ?? "opening",
       listed: answered.includes(serverId),
     })),
   });

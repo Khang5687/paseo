@@ -1564,19 +1564,20 @@ function RailBlock({
 }: {
   title: string;
   count: number;
+  /** Null while nobody knows whether it is empty; the box is left out then. */
   empty: string | null;
   children: ReactElement[];
   testID: string;
-}): ReactElement {
-  const rows = children.length > 0 ? children : null;
+}): ReactElement | null {
+  if (children.length === 0 && empty === null) return null;
+  const rows = children.length > 0 ? children : <Text style={styles.none}>{empty}</Text>;
   return (
     <Panel style={styles.block} testID={testID}>
       <View style={styles.blockHead}>
         <Engraved>{title}</Engraved>
         <Text style={styles.blockCount}>{count}</Text>
       </View>
-      {rows ? <View style={styles.blockRows}>{rows}</View> : null}
-      {!rows && empty !== null ? <Text style={styles.none}>{empty}</Text> : null}
+      <View style={styles.blockRows}>{rows}</View>
     </Panel>
   );
 }
