@@ -106,16 +106,18 @@ async function where(name) {
 const finger = (kind, x, y) =>
   shell(`input motionevent ${kind} ${Math.round(x)} ${Math.round(y)}`);
 /** A slow finger over the output. What moved is read while it is still down. */
-async function drag(name, dy) {
+async function drag(name, dy, dx = 0) {
   const n = await at("code-run-output");
   const x = (n.x1 + n.x2) / 2 - 120;
   const from = (n.y1 + n.y2) / 2 - (dy * 3) / 2;
   finger("DOWN", x, from);
-  for (let i = 1; i <= 10; i += 1) finger("MOVE", x, from + (dy * 3 * i) / 10);
+  const steps = dx ? 40 : 10;
+  for (let i = 1; i <= steps; i += 1)
+    finger("MOVE", x + (dx * 3 * i) / steps, from + (dy * 3 * i) / steps);
   await sleep(300);
   picture(`${name}-held`);
   const held = await where(`${name} held`);
-  finger("UP", x, from + dy * 3);
+  finger("UP", x + dx * 3, from + dy * 3);
   await sleep(1200);
   const after = await where(`${name} after`);
   return { held, after };
@@ -173,6 +175,12 @@ async function sheet(s) {
   const back = await drag(s("03-down"), 110);
   check(s("a drag down shows older lines"), back.held.out.offset < back.held.out.range - 60);
   check(s("the sheet stays while he drags down"), stays(back.held, first));
+  const slant = await drag(s("03-slanted"), 90, 90);
+  check(s("the sheet stays with a slow slanted drag"), stays(slant.held, first));
+  check(
+    s("a slow slanted drag scrolls"),
+    slant.held.out.offset < back.after.out.offset - 40 || slant.held.out.offset <= 2,
+  );
   await flick(s("04-flick-to-top"), 120);
   check(s("a flick down leaves the sheet open"), await isOpen());
   await open();
