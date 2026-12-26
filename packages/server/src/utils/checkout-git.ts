@@ -1192,7 +1192,8 @@ async function requireGitWorktreeRoot(cwd: string, context?: CheckoutContext): P
       cwd,
       envOverlay: READ_ONLY_GIT_ENV,
     });
-    const worktreeRoot = parseGitRevParsePath(stdout);
+    // One question, so all of the answer is the path: a folder's name may hold a line break.
+    const worktreeRoot = stdout.replace(/\r?\n$/, "");
     if (!worktreeRoot) {
       throw new Error("Git returned no worktree root");
     }
