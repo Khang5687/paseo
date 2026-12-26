@@ -446,6 +446,8 @@ function createService(options?: CreateServiceOptions) {
   return new WorkspaceGitServiceImpl({
     logger: createLogger() as never,
     paseoHome: "/tmp/paseo-test",
+    // The default is 0 on Windows.
+    workingTreeWatchIdleMs: 30 * 60_000,
     deps: buildServiceDeps(options),
   });
 }
@@ -2984,14 +2986,15 @@ describe("WorkspaceGitServiceImpl D2 read methods", () => {
       const forgeSub = service.observeForge({ cwd: tempDir }, () => {});
       fullSub.unsubscribe();
 
-      // Filesystem watchers drop immediately to 0, while the existing PR poll stays uninterrupted!
+      // The repository watch drops immediately and the working-tree watch only waits for its next
+      // user, while the existing PR poll stays uninterrupted!
       expect(retainCurrentPullRequestStatusPoll).toHaveBeenCalledTimes(1);
       expect(pollUnsubscribe).toHaveBeenCalledTimes(0);
       expect(service.getMetrics()).toMatchObject({
         workspaceTargetCount: 1,
         workspaceListenerCount: 0,
         forgeListenerCount: 1,
-        workingTreeWatchTargetCount: 0,
+        workingTreeWatchTargetCount: 1,
         repositoryTargetCount: 0,
       });
 

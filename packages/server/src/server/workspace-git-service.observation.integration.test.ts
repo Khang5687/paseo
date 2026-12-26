@@ -774,6 +774,46 @@ test("Git event identity retains a symlink's literal target before canonicalizin
 });
 
 test.skipIf(process.platform !== "linux")(
+  "a folder made again while its watch was unused is watched, not the one that is gone",
+  async () => {
+    const root = createTempDirSync("workspace-git-remade-");
+    const cwd = path.join(root, "repo");
+    const makeRepo = (source: string) => {
+      mkdirSync(path.join(cwd, source), { recursive: true });
+      execFileSync("git", ["init", "-b", "main"], { cwd, stdio: "pipe" });
+    };
+    makeRepo("old");
+    const service = new WorkspaceGitServiceImpl({
+      logger: pino({ enabled: false }),
+      paseoHome: path.join(root, "home"),
+    });
+    cleanup.push(async () => {
+      await service.dispose();
+      await removeTempDir(root);
+    });
+    const first = await service.requestWorkingTreeWatch(cwd, () => {});
+    first.unsubscribe();
+    expect(service.getMetrics().workingTreeWatchTargetCount).toBe(1);
+
+    await removeTempDir(cwd);
+    makeRepo("new");
+
+    const listener = vi.fn();
+    const second = await service.requestWorkingTreeWatch(cwd, listener);
+    await expect
+      .poll(
+        () => {
+          writeFileSync(path.join(cwd, "new", "file.txt"), `${Date.now()}`);
+          return listener.mock.calls.length;
+        },
+        { timeout: 10_000, interval: 200 },
+      )
+      .toBeGreaterThan(0);
+    second.unsubscribe();
+  },
+);
+
+test.skipIf(process.platform !== "linux")(
   "missing folders stop degraded Git polling and explicit refreshes, then recover",
   async () => {
     const root = createTempDirSync("workspace-git-missing-");
