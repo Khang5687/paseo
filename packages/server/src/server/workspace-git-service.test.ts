@@ -339,6 +339,7 @@ function buildDefaultTestServiceDeps() {
     })),
     getWorkspaceGitSelfHealPhaseMs: vi.fn(() => 30_000),
     workspaceFolderExists: vi.fn(async () => true),
+    readFolderIdentity: async () => "same folder",
     createWatcherLivenessCanary: vi.fn(() => ({
       path: "",
       filterEvents: (events) => events,
@@ -369,6 +370,8 @@ function createService(options?: CreateServiceTestOptions) {
   return new WorkspaceGitServiceImpl({
     logger: (options?.logger ?? createLogger()) as unknown as pino.Logger,
     paseoHome: "/tmp/paseo-test",
+    // The default is 0 on Windows.
+    workingTreeWatchIdleMs: 30 * 60_000,
     deps,
   });
 }
@@ -2004,8 +2007,8 @@ describe("WorkspaceGitServiceImpl", () => {
     });
 
     subscription.unsubscribe();
+    await service.dispose();
     expect(unsubscribe).toHaveBeenCalledTimes(1);
-    service.dispose();
   });
 
   test("requestWorkingTreeWatch reference-counts watchers by cwd", async () => {
@@ -2027,10 +2030,15 @@ describe("WorkspaceGitServiceImpl", () => {
     expect(subscribe).toHaveBeenCalledTimes(1);
 
     first.unsubscribe();
+    await vi.advanceTimersByTimeAsync(60 * 60_000);
     expect(unsubscribe).not.toHaveBeenCalled();
 
     second.unsubscribe();
+    await vi.advanceTimersByTimeAsync(29 * 60_000);
+    expect(unsubscribe).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
     expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(service.getMetrics().workingTreeWatchTargetCount).toBe(0);
 
     service.dispose();
   });
@@ -2491,7 +2499,8 @@ describe("WorkspaceGitServiceImpl", () => {
         const readsAfterUnsubscribe = getCheckoutStatus.mock.calls.length;
         // Vitest reports any unhandled rejection as a suite failure.
         await vi.advanceTimersByTimeAsync(WORKSPACE_GIT_WATCHER_SUBSCRIBE_TIMEOUT_MS);
-        await vi.advanceTimersByTimeAsync(300_000);
+        // Long enough for the unused working-tree watch to close too.
+        await vi.advanceTimersByTimeAsync(30 * 60_000);
         expect(attempts).toBe(2);
         expect(vi.getTimerCount()).toBe(0);
         expect(getCheckoutStatus.mock.calls.length).toBe(readsAfterUnsubscribe);
