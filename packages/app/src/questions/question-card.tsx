@@ -25,6 +25,8 @@ import {
   togglePick,
   type AnswerDraft,
 } from "./answer-message";
+import { ANSWERED_CARD_DATASET, OPEN_CARD_DATASET } from "./card-marks";
+import { moveOnFromAnswer } from "./move-on";
 import {
   answerKey,
   changeAnswerFiles,
@@ -138,10 +140,12 @@ export function QuestionCard({
     typedRef.current = fieldText;
     setFieldKey((key) => key + 1);
   }, [fieldText]);
+  const cardRef = useRef<View>(null);
   // A lit pick tapped again is taken back and the card stays open.
   const handleGoWithPick = useCallback(() => {
     const next = togglePick(answer);
     save(next);
+    if (next.pick) moveOnFromAnswer(cardRef.current);
     setEditing(!next.pick);
   }, [answer, save]);
   const handleChangeText = useCallback(
@@ -158,6 +162,7 @@ export function QuestionCard({
     const text = answer?.pick ? "" : (answer?.text ?? "");
     if (!text.trim()) return;
     save({ pick: false, text, files });
+    moveOnFromAnswer(cardRef.current);
     setEditing(false);
   }, [answer?.pick, answer?.text, files, save]);
   // Change takes a pick back (the card opens fresh); typed words stay to be edited.
@@ -201,7 +206,12 @@ export function QuestionCard({
   }
 
   return (
-    <View style={styles.card} testID={`open-question-${question.id}`}>
+    <View
+      ref={cardRef}
+      style={styles.card}
+      dataSet={answered ? ANSWERED_CARD_DATASET : OPEN_CARD_DATASET}
+      testID={`open-question-${question.id}`}
+    >
       <Text style={styles.title}>{heading}</Text>
       {question.body ? <MarkdownRenderer text={question.body} compact muted /> : null}
       {question.pick ? (

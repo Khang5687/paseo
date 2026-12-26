@@ -26,6 +26,9 @@ import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { useSessionStore, type Agent } from "@/stores/session-store";
 import { raiseSheetKeyboard } from "@/test/phone-sheet";
 import { useQuestionAnswerStore } from "./answer-store";
+import { sendQuestionAnswers } from "./send-answers";
+import { createPaneFocusContextValue, PaneFocusProvider } from "@/panels/pane-context";
+import { focusWaitingBox } from "@/waiting-focus";
 import { OpenQuestionsTrack } from "./questions-track";
 
 /**
@@ -79,7 +82,9 @@ vi.mock("@/questions/answer-files", () => ({
 vi.mock("@/components/markdown/renderer", () => ({
   MarkdownRenderer: ({ text }: { text: string }) => <div>{text}</div>,
 }));
-vi.mock("@/questions/send-answers", () => ({ sendQuestionAnswers: vi.fn() }));
+vi.mock("@/questions/send-answers", () => ({
+  sendQuestionAnswers: vi.fn(() => Promise.resolve()),
+}));
 vi.mock("@/contexts/toast-context", () => ({ useToast: vi.fn() }));
 
 const SEND_ROW = ["open-questions-summary", "open-questions-copy", "open-questions-send"];
@@ -149,6 +154,12 @@ interface Asked {
   held: boolean;
 }
 
+const PANE_FOCUS = createPaneFocusContextValue({
+  isWorkspaceFocused: true,
+  isPaneFocused: true,
+  onFocusPane: () => {},
+});
+
 const find = (testID: string) => document.querySelector<HTMLElement>(`[data-testid="${testID}"]`);
 
 function element(testID: string): HTMLElement {
@@ -176,7 +187,11 @@ async function settle() {
   if (still < 8) throw new Error("the panel never came to rest");
 }
 
-async function openPanel(asked: readonly Asked[], room: Room) {
+async function openPanel(
+  asked: readonly Asked[],
+  room: Room,
+  open = () => element("open-questions-pill").click(),
+) {
   act(() => root.render(null));
   keyboard.move(0);
   await page.viewport(room.width, room.height);
@@ -205,14 +220,18 @@ async function openPanel(asked: readonly Asked[], room: Room) {
     root.render(
       <App clock={room.clock}>
         <div ref={composerRef} style={COMPOSER}>
-          <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+          <PaneFocusProvider value={PANE_FOCUS}>
+            <OpenQuestionsTrack serverId={serverId} agentId={agentId} />
+          </PaneFocusProvider>
         </div>
       </App>,
     );
   });
-  act(() => element("open-questions-pill").click());
+  act(open);
   await settle();
 }
+
+const focusedID = () => document.activeElement?.getAttribute("data-testid");
 
 /** The keyboard comes up: the composer with the pill rides it, and the sheet hears of it. */
 async function raiseKeyboard(height: number) {
@@ -448,5 +467,55 @@ describe("the row with Send in the panel of the questions bar", () => {
     const pill = element("open-questions-pill").getBoundingClientRect();
     expect(panel.bottom).toBeLessThanOrEqual(pill.top);
     expect(pill.top - panel.bottom).toBeLessThan(24);
+  });
+});
+
+describe("answering with the keyboard alone", () => {
+  const room = { width: 1440, height: 900, keyboard: 0 };
+  const openFields = (asked: readonly Asked[]) =>
+    asked.flatMap((question, index) =>
+      question.held || question.answered ? [] : [`open-question-Q${index}-text`],
+    );
+  const goToAnswer = () => focusWaitingBox({ serverId, agentId, kind: "questions" });
+
+  it("rule: each answer moves the cursor to the next open question, and the last one to Send", async () => {
+    await assertProperty(
+      asyncProperty(askedQuestions, async (asked) => {
+        const waiting = openFields(asked);
+        if (waiting.length === 0) return;
+        await openPanel(asked, room, goToAnswer);
+        for (const field of waiting) {
+          expect(focusedID()).toBe(field);
+          await userEvent.keyboard("mine{Enter}");
+          await settle();
+        }
+        expect(focusedID()).toBe("open-questions-send");
+      }),
+      { numRuns: 8 },
+    );
+  }, 120_000);
+
+  it("moves on from a pick taken with the keyboard, and stays put for the mouse", async () => {
+    await openPanel(cards(3), room, goToAnswer);
+    await userEvent.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(focusedID()).toBe("open-question-Q0-pick");
+    await userEvent.keyboard(" ");
+    await settle();
+    expect(focusedID()).toBe("open-question-Q1-text");
+
+    await userEvent.click(element("open-question-Q1-pick"));
+    await settle();
+    expect(find("open-question-Q1-answered")).not.toBeNull();
+    expect(focusedID()).not.toBe("open-question-Q2-text");
+  });
+
+  it("does not send with the Enter that is still held from the last answer", async () => {
+    await openPanel(cards(1), room, goToAnswer);
+    await userEvent.keyboard("mine{Enter>4}");
+    await settle();
+    expect(focusedID()).toBe("open-questions-send");
+    expect(sendQuestionAnswers).not.toHaveBeenCalled();
+    await userEvent.keyboard("{/Enter}{Enter}");
+    expect(sendQuestionAnswers).toHaveBeenCalledOnce();
   });
 });

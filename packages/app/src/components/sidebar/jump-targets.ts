@@ -27,6 +27,10 @@ export function resolveWaitingWorkspaces(
   return waiting.map((entry) => ({ serverId: entry.serverId, workspaceId: entry.workspaceId }));
 }
 
+export function isWaitingWorkspace(waiting: readonly JumpTarget[], target: JumpTarget): boolean {
+  return waiting.some((entry) => sameTarget(entry, target));
+}
+
 /** The waiting workspace after the open one, wrapping; the first one when the open one is not waiting. */
 export function nextWaitingWorkspace(
   waiting: readonly JumpTarget[],

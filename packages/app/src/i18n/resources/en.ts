@@ -5425,7 +5425,7 @@ export const en = {
         jumpToTab: "Jump to tab",
         previousWorkspace: "Previous workspace",
         nextWorkspace: "Next workspace",
-        nextWaitingWorkspace: "Next workspace waiting on you",
+        nextWaitingWorkspace: "Go to what waits for me",
         pinChat: "Pin chat",
         undoArchiveWorkspace: "Undo archive workspace",
         previousTab: "Previous tab",

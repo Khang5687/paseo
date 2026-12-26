@@ -5313,7 +5313,7 @@ export const ja: TranslationResources = {
         jumpToTab: "タブにジャンプ",
         previousWorkspace: "前のワークスペース",
         nextWorkspace: "次のワークスペース",
-        nextWaitingWorkspace: "あなたを待っている次のワークスペース",
+        nextWaitingWorkspace: "自分を待っているものへ移動",
         pinChat: "チャットをピン留め",
         undoArchiveWorkspace: "ワークスペースのアーカイブを元に戻す",
         previousTab: "前のタブ",

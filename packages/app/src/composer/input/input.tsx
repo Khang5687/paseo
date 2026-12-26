@@ -73,6 +73,7 @@ import { isRasterImageFile } from "@/attachments/file-types";
 import type { ComposerAttachment } from "@/attachments/types";
 import type { ImageAttachment, MessagePayload, TextReplacement } from "@/composer/types";
 import { focusWithRetries } from "@/utils/web-focus";
+import { isWaitingBoxTakingFocus } from "@/waiting-focus";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
 import {
@@ -649,7 +650,9 @@ function useAutoFocusOnWebEffect(
   useEffect(() => {
     if (!isWeb || !autoFocus) return;
     return focusWithRetries({
-      focus: () => textInputRef.current?.focus(),
+      focus: () => {
+        if (!isWaitingBoxTakingFocus()) textInputRef.current?.focus();
+      },
       isFocused: () => textInputRef.current?.isFocused() ?? false,
       deferInitialAttempt: true,
     });

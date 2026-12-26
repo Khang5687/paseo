@@ -5248,7 +5248,7 @@ export const zhCN: TranslationResources = {
         jumpToTab: "跳转到标签",
         previousWorkspace: "上一个工作区",
         nextWorkspace: "下一个工作区",
-        nextWaitingWorkspace: "下一个等你处理的工作区",
+        nextWaitingWorkspace: "前往等我处理的内容",
         pinChat: "置顶对话",
         undoArchiveWorkspace: "撤销归档工作区",
         previousTab: "上一个标签",

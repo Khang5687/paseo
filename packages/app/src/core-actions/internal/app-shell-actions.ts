@@ -17,6 +17,8 @@ import { useAgentListOverlays } from "@/shell-layout/provider";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
+import { focusWaitingBox, isInWaitingBox } from "@/waiting-focus";
+import { findWaitingBox } from "@/waiting-focus/find";
 import { type AppShell, createAppShellRuns, returnFromSettings } from "./app-shell-runs";
 import { useCoreActionRuns } from "./provider";
 import { getWorkspaceSwitcherReleaseModifier } from "./workspace-keys";
@@ -117,6 +119,9 @@ export function useAppShellActions({
       }
       navigateToWorkspace(target);
     },
+    findWaitingBox,
+    isInWaitingBox,
+    focusWaitingBox,
     navigateToLastWorkspace,
     cycleWorkspaceSwitcher: (delta) => {
       const currentWorkspace = readSelectedWorkspace();

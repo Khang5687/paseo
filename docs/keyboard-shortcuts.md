@@ -96,9 +96,11 @@ Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl
 | Jump                                                           | Mac desktop              | Windows/Linux desktop    | Web                  |
 | -------------------------------------------------------------- | ------------------------ | ------------------------ | -------------------- |
 | Switch recent workspace (Shift goes back), upstream's switcher | Ctrl+Tab, Ctrl+Shift+Tab | Ctrl+Tab, Ctrl+Shift+Tab | Alt+\`, Alt+Shift+\` |
-| Next workspace waiting on you, in any project                  | Cmd+J                    | Ctrl+J                   | Alt+J                |
+| Go to what waits for me, in any project                        | Cmd+J                    | Ctrl+J                   | Alt+J                |
 
 The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
+
+Cmd+J also puts the keyboard where you answer: on the permission or plan box, or in the first open question's field (`packages/app/src/waiting-focus`). In a chat that waits itself, the first press goes to its own box and the next press to the next chat. The box takes the focus, never its Allow button, so an Enter you still hold answers nothing; Tab goes on to the buttons. A key you type or a click before the box shows cancels the move. The Command Center lists the same action while a chat waits. iOS and Android have no focus to give a box: there the chat opens and its questions panel with it.
 
 Find in the open chat (`paseo/agent.find`) is Cmd+F on Apple devices and Ctrl+F elsewhere, on a
 hardware keyboard too. It runs in the chat of the focused pane. A focused terminal, a browser pane

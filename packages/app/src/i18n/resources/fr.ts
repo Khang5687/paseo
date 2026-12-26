@@ -5445,7 +5445,7 @@ export const fr: TranslationResources = {
         jumpToTab: "Aller à l’onglet",
         previousWorkspace: "Espace de travail précédent",
         nextWorkspace: "Espace de travail suivant",
-        nextWaitingWorkspace: "Espace de travail suivant qui vous attend",
+        nextWaitingWorkspace: "Aller à ce qui m'attend",
         pinChat: "Épingler le chat",
         undoArchiveWorkspace: "Annuler l’archivage de l’espace de travail",
         previousTab: "Onglet précédent",
