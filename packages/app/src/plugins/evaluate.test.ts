@@ -396,6 +396,26 @@ describe("evaluatePluginClientBundle", () => {
     ).toThrow("Needs you item tasks has no useCount");
   });
 
+  it("collects needs you links and rejects one that cannot open or note anything", () => {
+    const link = (fields: string) =>
+      evaluatePluginClientBundle("example", bundle(`plugin.addNeedsYouLink({ ${fields} });`));
+    const plugin = link(
+      `id: "sends", title: " Sends ", icon: "Send", screenId: "sends", everyHost: true, useNote: () => "2 scheduled"`,
+    );
+    expect(plugin.needsYouLinks).toMatchObject([
+      { id: "sends", title: "Sends", screenId: "sends", everyHost: true },
+    ]);
+    expect(plugin.needsYouLinks?.[0]?.useNote?.({} as never)).toBe("2 scheduled");
+    expect(plugin.needsYouItems).toEqual([]);
+
+    expect(() => link(`id: "sends", title: "Sends", icon: "Send", screenId: ""`)).toThrow(
+      "needs you link screen id",
+    );
+    expect(() =>
+      link(`id: "sends", title: "Sends", icon: "Send", screenId: "sends", useNote: "2"`),
+    ).toThrow("Needs you link sends useNote is not a function");
+  });
+
   it("collects composer cards and rejects duplicate and malformed ones", () => {
     const plugin = evaluatePluginClientBundle(
       "example",

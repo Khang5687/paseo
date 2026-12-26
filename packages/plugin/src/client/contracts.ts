@@ -295,6 +295,29 @@ export interface PluginNeedsYouItemContribution<Text extends PluginText = string
 }
 
 /**
+ * One row at the top of Needs you that opens one of the plugin's screens. It always shows, also
+ * when nothing waits, and never counts in the Needs you number: what waits on the owner belongs in
+ * `addNeedsYouItem`.
+ */
+export interface PluginNeedsYouLinkContribution<Text extends PluginText = string> {
+  id: string;
+  title: Text;
+  icon: PluginIcon;
+  /** The `addScreen` id the row opens. The row is left out while the plugin has no such screen. */
+  screenId: string;
+  /**
+   * Shows one row per host that has the plugin, each with its host's name. Set it when each host's
+   * copy holds things of its own; leave it out when all copies read the same thing.
+   */
+  everyHost?: boolean;
+  /**
+   * A few words after the title, such as `2 scheduled`. A React hook, called only while the Needs
+   * you page is open. Return null for the title alone.
+   */
+  useNote?: (props: PluginHostProps) => string | null | undefined;
+}
+
+/**
  * A Lucide icon name, inline SVG markup, or a component. Components receive the surface's size
  * and color; buttons widen the props with their host and target context.
  */
@@ -469,6 +492,7 @@ export interface PluginClientContext extends PluginCommandCapabilities, PluginCl
     contribution: PluginWorkspaceRowBadgeItemContribution<PluginText>,
   ): PluginCleanup;
   addNeedsYouItem(contribution: PluginNeedsYouItemContribution<PluginText>): PluginCleanup;
+  addNeedsYouLink(contribution: PluginNeedsYouLinkContribution<PluginText>): PluginCleanup;
   /**
    * Registers a workspace-scoped panel.
    *

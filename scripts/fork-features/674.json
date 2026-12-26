@@ -1,0 +1,8 @@
+{
+  "pr": 674,
+  "title": "feat(app): a plugin can put a row at the top of Needs you that opens its screen",
+  "tests": [
+    "packages/app/src/plugins/evaluate.test.ts",
+    "packages/app/src/plugins/needs-you-links/index.browser.test.tsx"
+  ]
+}

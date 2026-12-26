@@ -2284,6 +2284,28 @@ client.addNeedsYouItem({
 
 早于此 API 的应用没有 `addNeedsYouItem`；调用前请先检查。
 
+#### 打开你的界面的一行 {#a-row-that-opens-your-screen}
+
+`addNeedsYouLink({ id, title, icon, screenId, everyHost?, useNote? })` 在 等你处理 页面顶部放置一行，点按后打开你用 `addScreen` 添加的某个界面。这一行始终显示，没有任何事项等待时也一样，并且从不计入按钮上的数字。等待用户处理的事项请使用 `addNeedsYouItem`。
+
+`useNote` 是一个 React hook，返回显示在标题后面的几个字；返回 `null` 则只显示标题。应用只在该页面打开时用 `PluginHostProps` 调用它。安装在多台主机上的插件只有一行，对应你的界面上次显示的主机，没有则为第一台主机。设置 `everyHost: true` 后，每台主机各有一行，并标出主机名称。点按某一行会在该行对应的主机上打开界面。
+
+```tsx
+client.addNeedsYouLink?.({
+  id: "sends",
+  title: "Sends",
+  icon: "Send",
+  screenId: "sends",
+  everyHost: true,
+  useNote: () => {
+    const count = useScheduledCount();
+    return count > 0 ? `${count} scheduled` : null;
+  },
+});
+```
+
+插件没有该 id 的界面时，这一行不会显示。早于此 API 的应用没有 `addNeedsYouLink`，因此要写 `?.`。
+
 ### 项目栏按钮 {#project-rail-items}
 
 `addProjectRailItem({ id, title, icon, screen, useBadge? })` 在桌面端项目栏的项目下方添加一个按钮。它打开插件的 `screen`（某个 `addScreen` 的 id），该界面打开时按钮显示为选中。收起的项目栏只显示图标，`title` 作为提示；展开的项目栏在图标旁写出 `title`。项目栏只在宽布局且有两个或以上项目时显示，因此手机上从不显示这些按钮：请为该界面另设入口，例如侧边栏项。

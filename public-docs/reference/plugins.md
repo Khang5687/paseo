@@ -2818,6 +2818,34 @@ client.addNeedsYouItem({
 
 Apps older than this API have no `addNeedsYouItem`; check for it before calling.
 
+#### A row that opens your screen
+
+`addNeedsYouLink({ id, title, icon, screenId, everyHost?, useNote? })` puts one row at the top of the
+Needs you page that opens one of your `addScreen` screens. The row always shows, also when nothing
+waits, and it never adds to the number. Use `addNeedsYouItem` for what waits on the user.
+
+`useNote` is a React hook that gives a few words to show after the title, or `null` for the title
+alone. The app calls it with `PluginHostProps` only while the page is open. A plugin installed on
+several hosts has one row, for the host your screens last showed, else the first. With `everyHost: true` each host has
+its own row with the host's name on it. Pressing a row opens the screen on that row's host.
+
+```tsx
+client.addNeedsYouLink?.({
+  id: "sends",
+  title: "Sends",
+  icon: "Send",
+  screenId: "sends",
+  everyHost: true,
+  useNote: () => {
+    const count = useScheduledCount();
+    return count > 0 ? `${count} scheduled` : null;
+  },
+});
+```
+
+The row stays away while the plugin has no screen with that id. Apps older than this API have no
+`addNeedsYouLink`, hence the `?.`.
+
 ### Project rail items
 
 `addProjectRailItem({ id, title, icon, screen, useBadge? })` adds a button to the desktop project
