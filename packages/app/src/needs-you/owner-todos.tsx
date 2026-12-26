@@ -23,6 +23,7 @@ import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
 import { commandSteps, leadsWithOwnJob, todoSentence, type CommandStep } from "./command-steps";
 import { chatLabel, splitOldTodos, type OwnerTodoRow } from "./model";
+import { openChatFromCard } from "./open";
 import { TodoSkipPanel, todoButtonStyles, useTodoSkip } from "./skip-todo";
 import type { RunnableCommand } from "./todo-runs";
 import { SkippedCommands, StepCode, StepMark, StepMeta, StepTitle } from "./todo-step";
