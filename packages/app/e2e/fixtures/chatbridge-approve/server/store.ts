@@ -68,7 +68,7 @@ export type SendMessage = z.infer<typeof sendMessage>;
 const sendJob = jobTerms.extend({
   blanks: z.array(z.string()),
   sentence: z.string().nullable(),
-  suggestedWait: z.boolean(),
+  suggestedWait: z.number().nullable(),
   /** Its `chat fill` came. There is no second one. */
   done: z.boolean(),
   validUntil: z.number().nullable(),

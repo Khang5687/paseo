@@ -27,7 +27,7 @@ import {
 } from "./content";
 import type { Deliverer, DeliverJob, DeliverResult } from "./deliver";
 import { digestOf, hashFile, type SendBinding } from "./digest";
-import { putIn, readFill, tooMuch, type FillRequest } from "./fill";
+import { foreignWords, putIn, readFill, tooMuch, type FillRequest } from "./fill";
 import { noticeFor } from "./notices";
 import { filesOf, markOf, type SendMessage, type SendRecord, type SendStore } from "./store";
 import { clockOf, dueAfter } from "./when";
@@ -41,6 +41,8 @@ export interface SendsOptions {
   /** What a send that waits for a job starts with. */
   terms(): JobTerms;
   now(): number;
+  /** Milliseconds that really went by, whatever the clock says. */
+  uptime(): number;
 }
 
 const MAX_OPEN = 100;
@@ -48,6 +50,8 @@ const MAX_OPEN = 100;
 const MAX_ENDED = 100;
 /** Past its time by more than this it may be old news: he is asked again. */
 const MAX_LATE_MS = 2 * 60 * 60 * 1000;
+/** The next look at a send comes well within this. */
+const ON_TIME_MS = 60 * 1000;
 /** A file that was written to this short ago may be half done. */
 const SETTLE_MS = 10 * 1000;
 
@@ -67,6 +71,8 @@ export class Sends {
    * rest waits for a new tap.
    */
   private readonly next = new Map<string, SendMessage[]>();
+  /** When he was told about a finished message, in `uptime`: a clock that is set ahead must not eat his wait. */
+  private readonly toldAt = new Map<string, number>();
   private readonly listeners = new Set<() => void>();
   private disposed = false;
   /** Asks, taps and ticks run one at a time, so two devices or two equal asks cannot both win. */
@@ -124,12 +130,12 @@ export class Sends {
       const { values, slots } = readFill(record, req);
       const early = record.state === "armed";
       const why = [
-        ...(req.giveUp === null ? [] : [`the agent could not finish it: ${req.giveUp}`]),
-        ...(req.refused === null ? [] : [req.refused]),
+        ...foreignWords(req),
         ...tooMuch(values, record.job?.sentence ?? null),
         // Asked before anything in the record changes: this is what the yes was for.
         ...(early && !this.yes.holds(record.id, yesDigest(record)) ? [NO_FIT] : []),
-        ...(early && this.isOver(record) ? [this.ranOut(record)] : []),
+        ...(early ? this.tooLate(record) : []),
+        ...(early && record.editingSince !== null ? ["you had it open to change it when the job was done"] : []),
       ];
       const staged = slots.map(({ message, at, from }) => ({
         message,
@@ -156,7 +162,10 @@ export class Sends {
       const record = this.records.get(id);
       if (this.disposed || !record?.job || record.state !== "holding" || record.due !== null) return;
       if (!this.yes.holds(id, yesDigest(record))) return this.backToHim(record, NO_FIT);
+      const [late] = this.tooLate(record);
+      if (late !== undefined) return this.backToHim(record, late);
       const due = dueAfter(this.options.now(), record.job);
+      this.toldAt.set(id, this.options.uptime());
       await this.orAsBefore(record, () => this.approve(record, "holding", due));
     });
   }
@@ -181,6 +190,7 @@ export class Sends {
     const now = this.options.now();
     if (!this.yes.holds(record.id, yesDigest(record))) return this.backToHim(record, NO_FIT);
     if (record.state === "armed" && this.isOver(record)) return this.backToHim(record, this.ranOut(record));
+    if (this.waitsOn(record)) return;
     const files = this.takeNewerFiles(record, now);
     if (files === "in-work") return;
     if (files.length > 0) {
@@ -188,6 +198,13 @@ export class Sends {
     }
     if (record.due === null || now < record.due) return;
     if (record.editingSince !== null) return this.backToHim(record, "you had it open to change it when its time came");
+    if (record.state === "holding" && record.job) {
+      // The machine slept over its time. That can be the middle of the night by now, or after his yes.
+      const [late] = now - record.due > ON_TIME_MS ? this.tooLate(record) : [];
+      if (late !== undefined) return this.backToHim(record, late);
+      const morning = dueAfter(now, { waitMs: 0, anyHour: record.job.anyHour });
+      if (morning > now) return this.approve(record, "holding", morning);
+    }
     if (now - record.due > MAX_LATE_MS) {
       return this.backToHim(record, `it was for ${clockOf(record.due, now)}, and Paseo was not running then`);
     }
@@ -214,7 +231,7 @@ export class Sends {
         return null;
       }
       if (input.action === "edit") {
-        if (record.state !== "scheduled") return "gone";
+        if (record.state !== "scheduled" && record.state !== "armed") return "gone";
         record.editingSince = input.editing ? this.options.now() : null;
         this.saveOrLog(record);
         return null;
@@ -492,6 +509,7 @@ export class Sends {
   /** The early yes is over: the card waits for a tap again and says why. Without a reason he stopped it himself. */
   private backToHim(record: SendRecord, why: string | null, tell = true): void {
     this.yes.drop(record.id);
+    this.toldAt.delete(record.id);
     if (record.job) record.job.validUntil = null;
     Object.assign(record, { due: null, editingSince: null, byItself: false, askedAt: this.options.now() });
     this.setState(record, "waiting", why, tell);
@@ -512,6 +530,23 @@ export class Sends {
 
   private isOver({ job }: SendRecord): boolean {
     return this.options.now() >= (job?.validUntil ?? 0);
+  }
+
+  /** Why the yes to a finished message does not reach to its send, counted from now. A wait may run over its end. */
+  private tooLate(record: SendRecord): string[] {
+    const { job } = record;
+    if (!job) return [];
+    if (this.isOver(record)) return [this.ranOut(record)];
+    const now = this.options.now();
+    const due = dueAfter(now, job);
+    if (due === now + job.waitMs || due <= (job.validUntil ?? 0)) return [];
+    return [`it would wait for the morning, and your yes ends before that, at ${clockOf(job.validUntil ?? 0, now)}`];
+  }
+
+  /** His wait is not over yet, though the clock may say so. After a restart only the clock is left. */
+  private waitsOn({ id, state, job }: SendRecord): boolean {
+    const told = this.toldAt.get(id);
+    return state === "holding" && told !== undefined && this.options.uptime() - told < (job?.waitMs ?? 0);
   }
 
   private ranOut({ job }: SendRecord): string {

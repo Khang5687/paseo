@@ -54,7 +54,7 @@ export function readFill(record: SendRecord, req: FillRequest): { values: Record
     message.attachments.flatMap((a, at) => (a.later && !a.off ? [{ message, at, name: a.name }] : [])),
   );
   const missing = [
-    ...blanksOf(kept.map((m) => m.text)).flatMap((name) => (job.blanks.includes(name) && !(name in values) ? [`{${name}}`] : [])),
+    ...blanksOf(kept.map((m) => m.text)).flatMap((name) => (job.blanks.includes(name) && !Object.hasOwn(values, name) ? [`{${name}}`] : [])),
     ...wanted.flatMap(({ name }) => (files.has(name) ? [] : [name])),
   ];
   if (missing.length > 0 && req.giveUp === null) throw new Error(`still open: ${missing.join(", ")}`);
@@ -63,6 +63,18 @@ export function readFill(record: SendRecord, req: FillRequest): { values: Record
     return from === undefined ? [] : [{ message, at, from }];
   });
   return { values, slots };
+}
+
+/** What the agent and the project's check say, as a quote on one line: it must not read like the card's own words. */
+export function foreignWords({ giveUp, refused }: Pick<FillRequest, "giveUp" | "refused">): string[] {
+  const quote = (words: string): string => {
+    const line = words.replace(/[\s\p{C}\p{Zl}\p{Zp}"]+/gu, " ").trim();
+    return `"${[...line].length > SENTENCE ? `${[...line].slice(0, SENTENCE).join("")}…` : line}"`;
+  };
+  return [
+    ...(giveUp === null ? [] : [`the agent could not finish it: ${quote(giveUp)}`]),
+    ...(refused === null ? [] : [`the project's own check said no: ${quote(refused.replace(/^the project's own check said no: /, ""))}`]),
+  ];
 }
 
 /** Why the values are more than he said yes to. Empty when they fit their blanks. */
@@ -81,7 +93,7 @@ export function putIn(record: SendRecord, values: Readonly<Record<string, string
   for (const message of keptOf(record)) {
     const here = blanksOf([message.text]).filter((name) => record.job?.blanks.includes(name));
     if (here.length === 0) continue;
-    const own = Object.fromEntries(here.flatMap((name) => (name in values ? [[name, values[name] ?? ""]] : [])));
+    const own = Object.fromEntries(here.flatMap((name) => (Object.hasOwn(values, name) ? [[name, values[name] ?? ""]] : [])));
     message.filled = { template: message.text, values: own };
     message.text = fillIn(message.text, own);
   }

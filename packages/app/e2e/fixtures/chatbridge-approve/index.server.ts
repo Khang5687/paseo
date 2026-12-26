@@ -15,6 +15,8 @@ const DEFAULT_PORT = 47821;
 const TEN_MINUTES = 10 * 60 * 1000;
 const ONE_DAY = 24 * 60 * 60 * 1000;
 /** How close to its time a send goes out. */
+/** So long another one may hold the port before he hears of it. */
+const PORT_PATIENCE_MS = 60_000;
 const TICK_MS = 5_000;
 const PREVIEW_MAX_BYTES = 3 * 1024 * 1024;
 
@@ -55,6 +57,7 @@ export default function contribute(server: PluginServerContext) {
     keepMs: 7 * ONE_DAY,
     terms: () => terms,
     now: Date.now,
+    uptime: () => performance.now(),
   });
   const notices = new NoticeRunner(sends, {
     async tell(agentId, text, messageId) {
@@ -114,24 +117,40 @@ export default function contribute(server: PluginServerContext) {
   let ticking: NodeJS.Timeout | undefined;
   let stopped = false;
   const port = Number(process.env.CHATBRIDGE_APPROVE_PORT ?? DEFAULT_PORT);
-  const listening = startServer(sends, port).then(
-    (s) => {
-      console.log(`chatbridge approval listening on 127.0.0.1:${s.port}`);
-      // Only the plugin that holds the port starts sends by itself, so two of them never both do.
-      const tick = (): void => {
-        void sends.tick().then(() => knocks.flush());
-      };
+  const startedAt = performance.now();
+  let toldOfPort = false;
+  let listening: ReturnType<typeof listen>;
+  // Only the plugin that holds the port starts sends by itself, so two of them never both do.
+  const tick = (): void => {
+    void sends.tick().then(() => knocks.flush());
+  };
+  async function listen(): Promise<Awaited<ReturnType<typeof startServer>> | null> {
+    try {
+      const open = await startServer(sends, port);
+      console.log(`chatbridge approval listening on 127.0.0.1:${open.port}`);
       if (!stopped) {
         ticking = setInterval(tick, TICK_MS);
         tick();
       }
-      return s;
-    },
-    (err: unknown) => {
+      return open;
+    } catch (err) {
+      if (stopped) return null;
+      ticking = setTimeout(() => (listening = listen()), TICK_MS);
+      // The plugin from before a reload may hold it for a moment.
+      if (toldOfPort || performance.now() - startedAt < PORT_PATIENCE_MS) return null;
+      toldOfPort = true;
       console.error(`chatbridge approval could not listen on 127.0.0.1:${port}`, err);
+      server.notifications
+        .send({
+          title: "No WhatsApp or Zalo message can go out",
+          body: `Another program holds port ${port} on this machine. Scheduled messages wait too, until it is free.`,
+          key: "chatbridge-port",
+        })
+        .catch((failed: unknown) => console.error("chatbridge approval: no notification", failed));
       return null;
-    },
-  );
+    }
+  }
+  listening = listen();
 
   return async () => {
     stopped = true;

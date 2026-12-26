@@ -80,6 +80,9 @@ export const isChange = ({ text, without }: Edit, asked: string): boolean => tex
 export const forgetEdits = (id: string): void =>
   change(id, { draft: undefined, changes: undefined, removed: undefined, folded: undefined });
 
+/** He stopped its countdown, so he wants to see it, though he folded the same card before. */
+export const keepOpen = (id: string): void => change(id, { folded: false });
+
 /**
  * Which one of a chat's open cards shows in full: the one he opened, else the oldest he never folded. A `quiet` one
  * shows only when he opened it. `key` tells the times apart that one card asks for him.

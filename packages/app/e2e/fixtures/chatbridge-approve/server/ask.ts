@@ -81,8 +81,9 @@ export function newRecord(id: string, req: SendRequest, stage: Stage, terms: Job
     }),
     job: job && {
       ...terms,
-      waitMs: job.waitMs ?? terms.waitMs,
-      suggestedWait: job.waitMs !== null && job.waitMs !== terms.waitMs,
+      // Less time to stop it than he is used to is his to choose, on the card.
+      waitMs: Math.max(job.waitMs ?? 0, terms.waitMs),
+      suggestedWait: job.waitMs === terms.waitMs ? null : job.waitMs,
       blanks: blanksOf(messages.map((m) => m.text)),
       sentence: job.sentence,
       done: false,

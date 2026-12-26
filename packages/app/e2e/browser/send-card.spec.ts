@@ -899,6 +899,23 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     expect(await sent()).toHaveLength(2);
     await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
 
+    // He is typing when the job ends: it waits for him, with the numbers in his own words.
+    const typing = await askLater(agent.agentId, { job: { sentence: "note", wait: 0 } });
+    await expect(card).toContainText("The agent asks for no wait");
+    await expect(card).toContainText("note: here the agent may write a sentence");
+    await main.click();
+    await line.click();
+    await card.getByTestId("send-card-edit").first().click();
+    await page.getByTestId("send-card-input").fill("Jordan, {month} is ready: {total}.");
+    await fill(typing.id);
+    await expect(card).toContainText("you had it open to change it", { timeout: 30_000 });
+    await expect(page.getByTestId("send-card-input")).toHaveValue("Jordan, December is ready: 12.4M.");
+    await shoot(page, "job-9-typing-when-done-phone", "send-card-input");
+    await main.click();
+    await expect(page.getByTestId("send-card-done")).toBeVisible({ timeout: 40_000 });
+    expect((await sent()).at(-1).text).toBe("Jordan, December is ready: 12.4M.");
+    await page.getByTestId("send-card-done").getByRole("button", { name: "Close" }).click();
+
     // The project's check says no, and the gaps of a job that did not work out.
     const third = await askLater(agent.agentId);
     await main.click();
@@ -912,7 +929,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await fill(fourth.id, { values: { month: "December" }, files: [], give_up: "the bank page was down" });
     await expect(card).toContainText("the bank page was down", { timeout: 30_000 });
     await shootEverywhere(page, "job-8-gaps", "send-card-problem");
-    expect(await sent()).toHaveLength(2);
+    expect(await sent()).toHaveLength(3);
   });
 });
 
@@ -945,6 +962,7 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await shoot(page, "later-3-own-time-phone", "send-card-time");
     await page.setViewportSize(PHONE_KEYBOARD);
     await shoot(page, "later-3-own-time-keyboard-phone", "send-card-time");
+    await expect(card.getByTestId("send-card-time")).toBeInViewport({ ratio: 1 });
     await expect(main).toBeInViewport({ ratio: 1 });
     await page.setViewportSize(PHONE);
     await main.click();
@@ -962,6 +980,9 @@ test("later: a time in one tap, change it, take a file off, and it goes out", as
     await page.setViewportSize(PHONE_KEYBOARD);
     await shoot(page, "later-6-edit-keyboard-phone", "send-card-input");
     await expect(main).toBeInViewport({ ratio: 1 });
+    const save = (await main.boundingBox())!;
+    const lowest = (await page.getByTestId("send-card-input").boundingBox())!;
+    expect(lowest.y + lowest.height).toBeLessThanOrEqual(save.y);
     await page.setViewportSize(PHONE);
     await main.click();
     await expect(line).toContainText("08:30");
@@ -1030,10 +1051,9 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     await expect(parts.getByTestId("sends-Scheduled").getByTestId("sends-row")).toHaveCount(2);
     await shootEverywhere(page, "page-2-all", "sends-row");
     const low = async (name: string) => {
-      await parts.evaluate((el) => {
-        const box = [el, ...el.querySelectorAll("*")].find((e) => e.scrollHeight > e.clientHeight + 20 && getComputedStyle(e).overflowY !== "visible");
-        box?.scrollTo(0, box.scrollHeight);
-      });
+      await page.mouse.move(180, 500);
+      await page.mouse.wheel(0, 5000);
+      await page.waitForTimeout(500);
       await shoot(page, name, "sends-row");
     };
     await low("page-3-bottom-phone");

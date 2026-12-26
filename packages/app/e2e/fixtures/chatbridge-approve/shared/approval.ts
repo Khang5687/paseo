@@ -92,8 +92,8 @@ const cardJob = jobTerms.extend({
   blanks: z.array(z.string()),
   /** The one blank that may hold a short sentence. The others hold a few words. */
   sentence: z.string().nullable(),
-  /** The agent asked for this wait; not the usual one. */
-  suggestedWait: z.boolean(),
+  /** The wait the agent would like, when it is not the usual one. A shorter one counts only once he picks it. */
+  suggestedWait: z.number().nullable(),
   /** The agent handed in its work, or gave up. From then on it changes nothing any more. */
   done: z.boolean(),
   validUntil: z.number().nullable(),

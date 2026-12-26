@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { useRpc } from "@getpaseo/plugin/client";
-import { Icon, TextInput, useToast } from "@getpaseo/plugin/client/ui";
+import { Icon, ScrollView, TextInput, useToast } from "@getpaseo/plugin/client/ui";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import {
@@ -16,10 +16,12 @@ import {
   type Refusal,
   type SendCard,
 } from "../shared/approval";
+import { fillIn } from "../shared/blanks";
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
 import {
   forgetEdits,
+  keepOpen,
   isChange,
   putMessageBack,
   removeMessage,
@@ -46,6 +48,7 @@ import {
   openBlanks,
   plural,
   problemText,
+  sentenceIn,
   shortAge,
   strangeBlanks,
   stretchesOf,
@@ -83,13 +86,15 @@ interface SendCardViewProps {
 export function SendCardView({ card, now, skew, theme, compact, openFile, onFold, onPage, place = "" }: SendCardViewProps) {
   const styles = useMemo(() => makeStyles(theme, compact, APP_BUBBLES[card.platform]), [card.platform, compact, theme]);
   const plan = useMemo(() => makePlanStyles(theme), [theme]);
-  const allChanges = useChanges(card.id);
-  const draft = useDraft(card.id);
+  const allChanges = withValues(card, useChanges(card.id));
+  const kept = useDraft(card.id);
+  const draft = kept && { ...kept, text: wordsWithValues(card, kept) };
   const toast = useToast();
   const [panel, setPanel] = useState(false);
   const [picked, setPicked] = useState<PickedTime | null>(null);
   const [ownTerms, setOwnTerms] = useState<JobTerms | null>(null);
   const { answer, busy, confirm, dropConfirm } = useAnswer(card, now, (action, extra) => {
+    if (action === "stop") keepOpen(card.id);
     if (action === "stop" || action === "sent-already" || action === "close") return;
     forgetEdits(card.id);
     setPanel(false);
@@ -111,7 +116,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
   const forJob = waitsForJob(card);
   const terms = forJob && card.job ? (ownTerms ?? { waitMs: card.job.waitMs, anyHour: card.job.anyHour, validMs: card.job.validMs }) : null;
   const time = panel && !typing && !forJob && (card.state === "waiting" || card.state === "scheduled") ? (picked ?? pickedFrom(card.due ?? card.at, now)) : null;
-  useHoldWhileChanging(card, time !== null, draft !== undefined || changes.size > 0);
+  useHoldWhileChanging(card, (panel && !typing) || ownTerms !== null, draft !== undefined || changes.size > 0);
 
   const act = (action: Action, extra: Extra = {}) =>
     answer(action, {
@@ -154,6 +159,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
       ) : (
         <Body card={card} changes={changes} styles={styles} plan={plan} openFile={isOpen(card.state) ? openFile : null} onStopToEdit={() => answer("stop")} />
       )}
+      {sentenceIn(card) ? <Text style={plan.hint}>{`${sentenceIn(card)}: here the agent may write a sentence, up to 200 characters.`}</Text> : null}
       {strange.length > 0 ? <Text style={plan.hint}>{`The agent does not know {${strange[0]}}. It fills only the parts that were there.`}</Text> : null}
       {inOne ? (
         <Buttons
@@ -189,14 +195,7 @@ export function SendCardView({ card, now, skew, theme, compact, openFile, onFold
       ) : (
         <>
           {card.state === "holding" ? <Countdown card={card} skew={skew} plan={plan} /> : null}
-          {line && (!panel || typing) ? (
-            <PlanLine
-              icon={forJob ? "Timer" : "Clock"}
-              text={line}
-              onPress={typing ? null : () => setPanel(true)}
-              plan={plan}
-            />
-          ) : null}
+          {line && !panel && !typing ? <PlanLine icon={forJob ? "Timer" : "Clock"} text={line} onPress={() => setPanel(true)} plan={plan} /> : null}
           {panel && terms && card.job && !typing ? <TermsPanel job={card.job} terms={terms} onTerms={setOwnTerms} plan={plan} /> : null}
           {time ? <TimePanel picked={time} onPick={setPicked} withNow={card.at !== null || card.state === "scheduled"} now={now} plan={plan} /> : null}
           <Choices
@@ -254,8 +253,8 @@ function useHoldWhileChanging(card: SendCard, picking: boolean, changed: boolean
   const told = useRef(false);
   const latest = useRef(changed);
   latest.current = changed;
-  const scheduled = card.state === "scheduled";
-  const holding = scheduled && (picking || changed);
+  const byItself = card.state === "scheduled" || card.state === "armed";
+  const holding = byItself && (picking || changed);
   const tell = useRef((_editing: boolean) => {});
   tell.current = (editing) => {
     told.current = editing;
@@ -264,9 +263,9 @@ function useHoldWhileChanging(card: SendCard, picking: boolean, changed: boolean
   };
   useEffect(() => {
     // A save, or its time, ended it on the host already.
-    if (!scheduled) told.current = false;
+    if (!byItself) told.current = false;
     else if (holding !== told.current) tell.current(holding);
-  }, [scheduled, holding]);
+  }, [byItself, holding]);
   useEffect(
     () => () => {
       if (told.current && !latest.current) tell.current(false);
@@ -274,6 +273,14 @@ function useHoldWhileChanging(card: SendCard, picking: boolean, changed: boolean
     [],
   );
 }
+
+/** The agent was done while he wrote: what it filled in goes into his words too. */
+const wordsWithValues = (card: SendCard, { index, text }: Edit & { index: number }): string => {
+  const filled = card.messages.find((m) => m.index === index)?.filled;
+  return filled ? fillIn(text, filled.values) : text;
+};
+const withValues = (card: SendCard, changes: Changes): Changes =>
+  new Map([...changes].map(([index, edit]) => [index, edit && { ...edit, text: wordsWithValues(card, { ...edit, index }) }]));
 
 /** His words and files can change until it goes out. While it counts down a tap stops it first. */
 const isEditable = ({ state, messages }: SendCard): boolean =>
@@ -433,7 +440,7 @@ function EditorFiles({
   const setWithout = (without: number[]) => setDraft(cardId, { ...draft, without });
   const off = message.attachments.filter(({ index }) => draft.without.includes(index));
   return (
-    <>
+    <ScrollView nestedScrollEnabled keyboardShouldPersistTaps="handled" style={plan.editorFiles}>
       {message.attachments.length > off.length ? (
         <View style={styles.filesRow}>
           <Attachments
@@ -458,7 +465,7 @@ function EditorFiles({
         />
       ))}
       <Text style={styles.small}>To add a file, ask the agent in its chat.</Text>
-    </>
+    </ScrollView>
   );
 }
 

@@ -82,11 +82,11 @@ export function lineText(card: SendCard, now: number): string {
     case "waiting":
       return count > 1 ? `${count} messages to ${to} wait` : `Message to ${to} waits`;
     case "armed":
-      return `To ${to} when the job is done`;
+      return `When done, to ${to}`;
     case "holding":
       return card.due === null ? `Goes out soon to ${to}` : `Goes out ${whenText(card.due, now)} to ${to}`;
     case "scheduled":
-      return `To ${to} ${whenText(card.due ?? now, now)}`;
+      return `${capital(whenText(card.due ?? now, now))} to ${to}`;
     case "sending":
       return `Sending to ${to}`;
     case "failed":
@@ -175,6 +175,12 @@ export function stretchesOf(card: SendCard, message: CardMessage, edited?: strin
 /** The same rule as on the host: with one of these open it cannot go out. */
 export const openBlanks = (card: SendCard, message: CardMessage, edited?: string): string[] =>
   stretchesOf(card, message, edited).flatMap(({ text, as }) => (as === "blank" ? [text] : []));
+
+/** The open blank that takes more than a few words. */
+export const sentenceIn = (card: SendCard): string | null => {
+  const name = card.job?.done ? null : (card.job?.sentence ?? null);
+  return name !== null && card.messages.some((m) => blanksOf([m.text]).includes(name)) ? name : null;
+};
 
 /** Blanks in his words that the agent never asked for. It fills none of them. */
 export const strangeBlanks = (card: SendCard, text: string): string[] =>

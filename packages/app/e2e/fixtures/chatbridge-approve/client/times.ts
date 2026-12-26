@@ -79,7 +79,9 @@ export function countdownText(ms: number): string {
 }
 
 /** What happens once the job is done. */
-export function waitText({ waitMs, anyHour }: Pick<JobTerms, "waitMs" | "anyHour">): string {
+export function waitText({ waitMs, anyHour }: Pick<JobTerms, "waitMs" | "anyHour">, suggested: number | null): string {
   const wait = waitMs === 0 ? "Goes out at once when the job is done" : `Goes out ${spanText(waitMs)} after the job`;
-  return `${wait}${anyHour ? ", also at night" : ", not at night"}.`;
+  const idea = suggested === waitMs ? " (the agent's idea)" : "";
+  const less = suggested !== null && suggested < waitMs ? ` The agent asks for ${suggested === 0 ? "no wait" : spanText(suggested)}.` : "";
+  return `${wait}${idea}${anyHour ? ", also at night" : ", not at night"}.${less}`;
 }

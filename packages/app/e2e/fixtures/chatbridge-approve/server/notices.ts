@@ -77,11 +77,14 @@ function changesOf(r: SendRecord): string {
   return lines.map((line) => `\n${line}`).join("");
 }
 
+/** A file name can hold anything, also what a shell would run. */
+const inShell = (word: string): string => (/^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", `'"'"'`)}'`);
+
 /** The command that hands in the work, with what is open. */
 function fillCommand(r: SendRecord): string {
   const open = r.messages.filter((m) => m.state !== "removed");
   const blanks = [...new Set(open.flatMap((m) => openBlanks(r, m)))].map((name) => ` --set ${JSON.stringify(`${name}=...`)}`);
-  const files = open.flatMap(filesOf).flatMap((a) => (a.path === null ? [` --file ${JSON.stringify(`.../${a.name}`)}`] : []));
+  const files = open.flatMap(filesOf).flatMap((a) => (a.path === null ? [` --file ${inShell(`.../${a.name}`)}`] : []));
   return ["chat fill ", r.id, ...blanks, ...files].join("");
 }
 
