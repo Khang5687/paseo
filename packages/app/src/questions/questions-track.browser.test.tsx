@@ -18,7 +18,7 @@ import {
   record,
 } from "fast-check";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { cdp, page, userEvent } from "vitest/browser";
 import type { AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { i18n } from "@/i18n/i18next";
@@ -476,7 +476,8 @@ describe("answering with the keyboard alone", () => {
     asked.flatMap((question, index) =>
       question.held || question.answered ? [] : [`open-question-Q${index}-text`],
     );
-  const goToAnswer = () => focusWaitingBox({ serverId, agentId, kind: "questions" });
+  const goToAnswer = () =>
+    focusWaitingBox({ serverId, agentId, kind: "questions" }, () => undefined);
 
   it("rule: each answer moves the cursor to the next open question, and the last one to Send", async () => {
     await assertProperty(
@@ -509,13 +510,56 @@ describe("answering with the keyboard alone", () => {
     expect(focusedID()).not.toBe("open-question-Q2-text");
   });
 
-  it("does not send with the Enter that is still held from the last answer", async () => {
-    await openPanel(cards(1), room, goToAnswer);
-    await userEvent.keyboard("mine{Enter>4}");
+  /** Real key events, in the order a fast typist makes them: a letter comes up after Enter is down. */
+  const sendKey = (type: "keyDown" | "keyUp", key: "n" | "Enter", autoRepeat = false) => {
+    const isEnter = key === "Enter";
+    const typed = isEnter ? "\r" : key;
+    return (cdp() as unknown as { send(name: string, event: object): Promise<void> }).send(
+      "Input.dispatchKeyEvent",
+      {
+        type,
+        key,
+        code: isEnter ? "Enter" : "KeyN",
+        windowsVirtualKeyCode: isEnter ? 13 : 78,
+        ...(type === "keyDown" ? { text: typed } : {}),
+        autoRepeat,
+      },
+    );
+  };
+
+  it("does not send, or finish the next half answer, with an Enter that is still held", async () => {
+    vi.mocked(sendQuestionAnswers).mockClear();
+    const answerAndHoldEnter = async () => {
+      await userEvent.keyboard("mi");
+      await sendKey("keyDown", "n");
+      await sendKey("keyDown", "Enter");
+      await sendKey("keyUp", "n");
+      await settle();
+      for (let repeat = 0; repeat < 4; repeat += 1) {
+        await sendKey("keyDown", "Enter", true);
+        await settle();
+      }
+    };
+    await openPanel(cards(2), room, goToAnswer);
+    const { sessions, setAgents } = useSessionStore.getState();
+    const agent = sessions[serverId]?.agents.get(agentId) as Agent;
+    const half = { pick: false, draft: true, text: "half", updatedAt: 5 };
+    const openQuestions = agent.openQuestions?.map((question, index) =>
+      index === 1 ? { ...question, answer: half } : question,
+    );
+    act(() => setAgents(serverId, new Map([[agentId, { ...agent, openQuestions } as Agent]])));
     await settle();
+
+    await answerAndHoldEnter();
+    expect(focusedID()).toBe("open-question-Q1-text");
+    expect(find("open-question-Q1-answered")).toBeNull();
+    await sendKey("keyUp", "Enter");
+
+    await answerAndHoldEnter();
     expect(focusedID()).toBe("open-questions-send");
     expect(sendQuestionAnswers).not.toHaveBeenCalled();
-    await userEvent.keyboard("{/Enter}{Enter}");
+    await sendKey("keyUp", "Enter");
+    await userEvent.keyboard("{Enter}");
     expect(sendQuestionAnswers).toHaveBeenCalledOnce();
   });
 });

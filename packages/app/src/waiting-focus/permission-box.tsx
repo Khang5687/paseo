@@ -17,10 +17,13 @@ const BOX_DATASET = { waitingBox: "true" };
 export function WaitingPermissionBox({
   serverId,
   agentId,
+  isNext,
   children,
 }: {
   serverId: string;
   agentId: string;
+  /** Whether it is the first of the chat's boxes, the one the keyboard goes to. */
+  isNext: boolean;
   children: ReactNode;
 }): ReactElement {
   const { t } = useTranslation();
@@ -28,7 +31,7 @@ export function WaitingPermissionBox({
   const isInteractive = useEnclosingPaneFocus()?.isInteractive ?? false;
   const box = useMemo(
     () =>
-      isInteractive
+      isInteractive && isNext
         ? {
             serverId,
             agentId,
@@ -37,7 +40,7 @@ export function WaitingPermissionBox({
             hasFocus: () => containsFocus(ref.current),
           }
         : null,
-    [agentId, isInteractive, serverId],
+    [agentId, isInteractive, isNext, serverId],
   );
   useWaitingBox(box);
   return (

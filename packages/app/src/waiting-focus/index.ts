@@ -1,5 +1,6 @@
 import { useLayoutEffect } from "react";
 import { focusWithRetries } from "@/utils/web-focus";
+import { isFocusNowhere } from "./contains-focus";
 import { onNextWordOrPress } from "./next-input";
 
 /** The box in a chat that waits for his answer. */
@@ -46,12 +47,16 @@ function take(box: WaitingBox): void {
 
 /**
  * Puts the keyboard in a chat's box, now or as soon as the chat shows it. What he types or clicks
- * before that wins.
+ * before that wins. A box that never shows, such as one answered on another device, leaves the
+ * keyboard to `focusInstead`.
  */
-export function focusWaitingBox(address: WaitingBoxAddress): void {
+export function focusWaitingBox(address: WaitingBoxAddress, focusInstead: () => void): void {
   forget();
   const stopListening = onNextWordOrPress(forget);
-  const timer = setTimeout(forget, WANTED_MS);
+  const timer = setTimeout(() => {
+    forget();
+    if (isFocusNowhere()) focusInstead();
+  }, WANTED_MS);
   wanted = {
     address,
     forget: () => {
@@ -68,6 +73,11 @@ export function focusWaitingBox(address: WaitingBoxAddress): void {
 export function isInWaitingBox(address: WaitingBoxAddress): boolean {
   if (wanted && isSame(wanted.address, address)) return true;
   return [...boxes].some((box) => isSame(box, address) && box.hasFocus());
+}
+
+/** Whether the box belongs to the chat he is in. */
+export function isWaitingBoxHere(address: WaitingBoxAddress): boolean {
+  return [...boxes].some((box) => isSame(box, address));
 }
 
 /** Whether a box has the keyboard or is about to: the message box then leaves it alone. */

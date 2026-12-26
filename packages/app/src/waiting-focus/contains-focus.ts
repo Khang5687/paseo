@@ -2,3 +2,7 @@
 export function containsFocus(_element: unknown): boolean {
   return false;
 }
+
+export function isFocusNowhere(): boolean {
+  return false;
+}

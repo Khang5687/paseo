@@ -195,25 +195,16 @@ function renderPendingPermissionsNode(input: {
   }
   return (
     <View style={stylesheet.permissionsContainer}>
-      {input.pendingPermissions.map((permission, index) => {
-        const card = (
-          <PermissionRequestCard
-            key={permission.key}
-            permission={permission}
-            serverId={input.serverId}
-          />
-        );
-        if (index > 0) return card;
-        return (
-          <WaitingPermissionBox
-            key={permission.key}
-            serverId={input.serverId}
-            agentId={permission.agentId}
-          >
-            {card}
-          </WaitingPermissionBox>
-        );
-      })}
+      {input.pendingPermissions.map((permission, index) => (
+        <WaitingPermissionBox
+          key={permission.key}
+          serverId={input.serverId}
+          agentId={permission.agentId}
+          isNext={index === 0}
+        >
+          <PermissionRequestCard permission={permission} serverId={input.serverId} />
+        </WaitingPermissionBox>
+      ))}
     </View>
   );
 }

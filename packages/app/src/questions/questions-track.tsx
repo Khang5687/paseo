@@ -18,6 +18,7 @@ import { ComposerTrackScroll } from "@/composer/track-scroll";
 import { ComposerTrackPill, type ComposerTrackPillSegment } from "@/composer/tracks";
 import { resolveSendNowBehavior } from "@/composer/input/state";
 import { useToast } from "@/contexts/toast-context";
+import { hasFinePointer } from "@/hooks/pointer-capabilities";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useEnclosingPaneFocus } from "@/panels/pane-context";
 import { recordTap } from "@/usage-store/taps";
@@ -131,7 +132,8 @@ function usePanelForKeyboard({ serverId, agentId }: { serverId: string; agentId:
             agentId,
             kind: "questions" as const,
             focus: () => {
-              setStartsInAnswer(true);
+              // By touch the on-screen keyboard would cover the cards.
+              setStartsInAnswer(hasFinePointer());
               setOpenState(true);
             },
             hasFocus: () => openRef.current,

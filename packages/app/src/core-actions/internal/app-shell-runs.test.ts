@@ -30,8 +30,10 @@ interface ShellState {
   hasLastWorkspace?: boolean;
   switcherTakesStep?: boolean;
   projectPickerHost?: boolean;
-  /** The box each waiting workspace wants answered, by workspace. */
-  waitingBoxes?: Record<string, WaitingBoxAddress>;
+  /** The boxes each waiting workspace wants answered, by workspace. */
+  waitingBoxes?: Record<string, WaitingBoxAddress[]>;
+  /** The box of the chat he looks at. */
+  boxHere?: WaitingBoxAddress;
   overrides?: ShortcutOverrides;
 }
 
@@ -52,7 +54,8 @@ function createShell(state: ShellState = {}) {
     },
     selectedWorkspace: () => state.selectedWorkspace ?? null,
     navigateToWorkspace: (target) => did.push(["navigate-workspace", target]),
-    findWaitingBox: (target) => state.waitingBoxes?.[target.workspaceId] ?? null,
+    findWaitingBoxes: (target) => state.waitingBoxes?.[target.workspaceId] ?? [],
+    isWaitingBoxHere: (box) => box === state.boxHere,
     isInWaitingBox: (box) => box === focusedBox,
     focusWaitingBox: (box) => {
       focusedBox = box;
@@ -245,7 +248,7 @@ describe("workspace.waiting.next", () => {
 
   const permission = { serverId: "srv", agentId: "agent-5", kind: "permission" } as const;
   const questions = { serverId: "other", agentId: "agent-9", kind: "questions" } as const;
-  const waitingBoxes = { "ws-5": permission, "ws-9": questions };
+  const waitingBoxes = { "ws-5": [permission], "ws-9": [questions] };
   const openAt = (workspaceId: string, serverId: string, agentId: string, latest: boolean) => [
     "navigate-workspace",
     { serverId, workspaceId, target: { kind: "agent", agentId }, latest },
@@ -268,6 +271,21 @@ describe("workspace.waiting.next", () => {
       openAt("ws-9", "other", "agent-9", false),
       ["focus-box", questions],
     ]);
+  });
+
+  it("starts at the chat he looks at, then the others in its workspace, then round again", () => {
+    useKeyboardShortcutsStore.setState({ waitingWorkspaces: waitingWorkspaces.slice(0, 1) });
+    const second = { serverId: "srv", agentId: "agent-6", kind: "permission" } as const;
+    const third = { serverId: "srv", agentId: "agent-7", kind: "questions" } as const;
+    const { actions, did } = createShell({
+      pathname: "/h/srv/workspace/ws-5",
+      waitingBoxes: { "ws-5": [permission, second, third] },
+      boxHere: second,
+    });
+    for (let press = 0; press < 4; press += 1) actions.dispatch("paseo/workspace.waiting.next");
+    expect(did.filter((step) => Array.isArray(step) && step[0] === "focus-box")).toEqual(
+      [second, third, permission, second].map((box) => ["focus-box", box]),
+    );
   });
 
   it("declines when nothing else is waiting", () => {

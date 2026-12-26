@@ -21,19 +21,25 @@ function focusField(card: HTMLElement): void {
 const isUnanswered = (card: HTMLElement) =>
   card.dataset.answerCard === OPEN_CARD_DATASET.answerCard;
 
-/** The Enter that finished the last answer may still be down, and Send must not hear it. */
+const isAnswerKey = (event: KeyboardEvent) => event.key === "Enter" || event.key === " ";
+
+/**
+ * The Enter that finished an answer may still be down. Until it is up, neither Send nor half an
+ * answer in the next question hears it. Letters typed just before it may come up after it is down.
+ */
 function ignoreHeldKey(): void {
   const handleKeyDown = (event: KeyboardEvent) => {
-    if (!event.repeat) return;
+    if (!event.repeat || !isAnswerKey(event)) return;
     event.preventDefault();
     event.stopPropagation();
   };
+  const handleKeyUp = (event: KeyboardEvent) => {
+    if (!isAnswerKey(event)) return;
+    document.removeEventListener("keydown", handleKeyDown, true);
+    document.removeEventListener("keyup", handleKeyUp, true);
+  };
   document.addEventListener("keydown", handleKeyDown, true);
-  document.addEventListener(
-    "keyup",
-    () => document.removeEventListener("keydown", handleKeyDown, true),
-    { capture: true, once: true },
-  );
+  document.addEventListener("keyup", handleKeyUp, true);
 }
 
 /**
@@ -49,11 +55,11 @@ export function moveOnFromAnswer(card: unknown): void {
   const cards = [...list.querySelectorAll<HTMLElement>(CARD)];
   const at = cards.indexOf(card);
   const next = [...cards.slice(at + 1), ...cards.slice(0, at)].find(isUnanswered);
+  ignoreHeldKey();
   if (next) {
     focusField(next);
     return;
   }
-  ignoreHeldKey();
   const send = () => [...list.querySelectorAll<HTMLElement>(`${FOOTER} button`)].at(-1);
   focusWithRetries({
     // Send works once the answer is in.

@@ -5,18 +5,25 @@ import { useSessionStore } from "@/stores/session-store";
 import type { WaitingBoxAddress } from "./index";
 
 /**
- * The box a waiting workspace wants answered, in the chat that asks: a permission first, as it
- * stops the agent. Null when it waits for a command or a plain reply, which have no box.
+ * The boxes a waiting workspace wants answered, in the chats that ask: permissions first, as they
+ * stop an agent. None when it waits for a command or a plain reply, which have no box.
  */
-export function findWaitingBox({ serverId, workspaceId }: JumpTarget): WaitingBoxAddress | null {
+export function findWaitingBoxes({ serverId, workspaceId }: JumpTarget): WaitingBoxAddress[] {
   const session = useSessionStore.getState().sessions[serverId];
-  if (!session) return null;
+  if (!session) return [];
   const chat = withoutAnswersOnTheWay(
     listNeedsYouChats({ [serverId]: session }),
     getQuestionsOnTheWay(),
   ).find((entry) => entry.workspaceId === workspaceId);
-  const permission = chat?.permissions[0];
-  if (permission) return { serverId, agentId: permission.agentId, kind: "permission" };
-  const group = chat?.questionGroups[0];
-  return group ? { serverId, agentId: group.agentId, kind: "questions" } : null;
+  if (!chat) return [];
+  // One chat can hold several permissions; its next one shows once he answered the first.
+  const asking = new Set(chat.permissions.map((permission) => permission.agentId));
+  return [
+    ...[...asking].map((agentId) => ({ serverId, agentId, kind: "permission" as const })),
+    ...chat.questionGroups.map(({ agentId }) => ({
+      serverId,
+      agentId,
+      kind: "questions" as const,
+    })),
+  ];
 }
