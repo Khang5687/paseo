@@ -122,14 +122,16 @@ export const previewImage = defineRpc({
   output: z.object({ uri: z.string().nullable() }),
 });
 
-const NAMES: Record<string, string> = {
-  xda: "XDA",
-  github: "GitHub",
-  x: "X",
-  reddit: "Reddit",
-  youtube: "YouTube",
-  hn: "Hacker News",
-  linkedin: "LinkedIn",
-  facebook: "Facebook",
-};
-export const siteName = (site: string): string => NAMES[site] ?? site;
+const NAMES = new Map([
+  ["xda", "XDA"],
+  ["github", "GitHub"],
+  ["x", "X"],
+  ["reddit", "Reddit"],
+  ["youtube", "YouTube"],
+  ["hn", "Hacker News"],
+  ["linkedin", "LinkedIn"],
+  ["facebook", "Facebook"],
+]);
+/** Any other site goes by its host. */
+export const isKnownSite = (site: string): boolean => NAMES.has(site);
+export const siteName = (site: string): string => NAMES.get(site) ?? site;

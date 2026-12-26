@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { z } from "zod";
 import { MAX_TEXT, agentPosts } from "../shared/post";
-import { isPageOf } from "./pages";
+import { siteOf } from "./pages";
 import { PostError, type Posts } from "./posts";
 import type { PostRecord } from "./store";
 
@@ -71,7 +71,6 @@ function toWire(r: PostRecord) {
 }
 
 function check(b: z.infer<typeof askBody>): void {
-  if (!isPageOf(b.site, b.page)) throw new PostError(`${b.page} is not an https page of ${b.site}`);
   if (b.to !== null && b.their_words === null) throw new PostError("a reply needs --their-words: he has to see what he answers");
   if (b.text.trim() === "" && b.files.length === 0) throw new PostError("nothing to post");
   if (!agentPosts(b.site)) {
@@ -98,7 +97,10 @@ export function startServer(posts: Posts, port: number): Promise<{ port: number;
 
   const routes: Record<string, (body: unknown) => unknown> = {
     "POST /ask": (body) => {
-      const b = askBody.parse(body);
+      const asked = askBody.parse(body);
+      const site = siteOf(asked.site, asked.page);
+      if (site === null) throw new PostError(`${asked.page} is not an https page of ${asked.site}`);
+      const b = { ...asked, site };
       check(b);
       const { agent_id: agentId, their_words: theirWords, live_text: liveText, not_before, v, ...rest } = b;
       return toWire(posts.ask({ ...rest, agentId, theirWords, liveText, notBefore: millis(not_before) }));

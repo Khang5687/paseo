@@ -1,13 +1,14 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { BubbleList, Buttons, BusyButton, Problem, type Choice } from "./copied/review-parts";
+import { BubbleList, Buttons, BusyButton, Problem, useRest, type Choice } from "./copied/review-parts";
 import {
   OLD_AFTER_MS,
   agentPosts,
   decidePost,
+  isKnownSite,
   siteName,
   type DecideInput,
   type PostCard,
@@ -39,19 +40,6 @@ interface PostCardViewProps {
   place?: string;
 }
 
-/** A card this new under his finger takes no tap: he can't have read it. */
-const SETTLE_MS = 1000;
-
-/** Whether what the card shows, and where, has stood still long enough to be read. */
-function useSettled(shown: string): boolean {
-  const [settled, setSettled] = useState<string | null>(null);
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(shown), SETTLE_MS);
-    return () => clearTimeout(timer);
-  }, [shown]);
-  return settled === shown;
-}
-
 /** One post that waits for the owner. Its buttons and the lines below are the only code that answers one. */
 export function PostCardView({ card, now, theme, compact, openFile, onFold, place = "" }: PostCardViewProps) {
   const styles = useMemo(() => makePostStyles(theme, compact, card.site), [card.site, compact, theme]);
@@ -61,8 +49,8 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
   // He may have answered from another device since.
   const { typing, edit } = editable ? kept : { typing: undefined, edit: undefined };
   const text = edit ?? card.text;
-  const { answer, busy: sending, confirm, dropConfirm, press } = useAnswer(card, now);
-  const busy = !useSettled(`${card.digest} ${place}`) || sending;
+  const { answer, busy, confirm, dropConfirm } = useAnswer(card, now);
+  const acts = `${card.digest} ${place}`;
   const [details, setDetails] = useState(false);
 
   const close = () => remember(key, { typing: undefined });
@@ -102,13 +90,12 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
       ) : (
         <>
           <Problem text={problemText(card, kept.copyFailed === true, now)} styles={styles} />
-          <Body card={card} text={text} editable={editable} openFile={openFile} styles={styles} />
+          <Body card={card} text={text} editable={editable} compact={compact} openFile={openFile} styles={styles} />
         </>
       )}
-      {/* The finger goes down on what he read. A tap that ends on another version is refused by the host. */}
-      <View onTouchStart={press} onPointerDown={press}>
       {typing ? (
         <Buttons
+          acts={acts}
           styles={styles}
           busy={busy}
           blocked={typing.text.trim() === "" && (typing.what === "wish" || card.files.length === 0)}
@@ -129,6 +116,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
             {confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still post it?` : "Post it a second time?"}
           </Text>
           <Buttons
+            acts={acts}
             styles={styles}
             busy={busy}
             quiet={{ label: "Not now", onPress: dropConfirm }}
@@ -143,6 +131,7 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
             </Text>
           ) : null}
           <Choices
+            acts={acts}
             card={card}
             blocked={text.trim() === "" && card.files.length === 0}
             busy={busy}
@@ -154,7 +143,6 @@ export function PostCardView({ card, now, theme, compact, openFile, onFold, plac
           />
         </>
       )}
-      </View>
     </View>
   );
 }
@@ -177,7 +165,6 @@ function useAnswer(card: PostCard, now: number) {
   const [busy, setBusy] = useState(false);
   // His second yes is for what the card said when it asked, so the question goes when the card changes.
   const [question, setQuestion] = useState<{ confirm: Extra["confirm"]; digest: string } | null>(null);
-  const pressed = useRef<string | null>(null);
   const setConfirm = (confirm: Extra["confirm"]) => setQuestion({ confirm, digest: card.digest });
 
   const done = (action: Action) => {
@@ -195,11 +182,9 @@ function useAnswer(card: PostCard, now: number) {
       if (card.state === "unclear") return setConfirm("again");
       if (now - card.askedAt > OLD_AFTER_MS) return setConfirm("old");
     }
-    const seen = pressed.current ?? card.digest;
-    pressed.current = null;
     setBusy(true);
     try {
-      const { reason } = await decide({ id: card.id, action, seen, ...extra });
+      const { reason } = await decide({ id: card.id, action, seen: card.digest, ...extra });
       if (reason === "confirm-old") setConfirm("old");
       else if (reason === "confirm-again") setConfirm("again");
       else {
@@ -219,9 +204,6 @@ function useAnswer(card: PostCard, now: number) {
     busy,
     confirm: question?.digest === card.digest ? question.confirm : undefined,
     dropConfirm: () => setQuestion(null),
-    press: () => {
-      pressed.current = card.digest;
-    },
   };
 }
 
@@ -273,7 +255,13 @@ function Head({
   // The badge names the site in letters; a phone has one line here.
   const under = wishing
     ? [cardTitle(card)]
-    : [shortAge(card.askedAt, now), card.version > 1 ? `v${card.version}` : null, card.where ?? siteName(card.site)];
+    : [
+        shortAge(card.askedAt, now),
+        card.version > 1 ? `v${card.version}` : null,
+        // A site without its own badge is named by its host.
+        isKnownSite(card.site) ? null : card.site,
+        card.where ?? (isKnownSite(card.site) ? siteName(card.site) : null),
+      ];
   return (
     <View style={styles.head}>
       <Badge card={card} styles={styles} />
@@ -304,12 +292,14 @@ function Body({
   card,
   text,
   editable,
+  compact,
   openFile,
   styles,
 }: {
   card: PostCard;
   text: string;
   editable: boolean;
+  compact: boolean;
   openFile: OpenFile;
   styles: PostStyles;
 }) {
@@ -317,11 +307,12 @@ function Body({
   const edited = text !== card.text;
   const wrong = card.onPage;
   // From the second version on he has read their words, and his own text needs the room.
-  const lines = card.version > 1 ? 2 : 4;
+  const lines = card.version > 1 ? 2 : 3;
+  const label = card.liveText !== null ? "Your new text" : card.theirWords !== null ? "Your reply" : null;
   const parts =
     wrong !== null
       ? [
-          <Quote label="You approved" text={text} styles={styles} />,
+          <Quote label="You approved" text={text} compact={compact} styles={styles} />,
           <View>
             <Text style={styles.quoteLabel}>On the page, with what differs marked</Text>
             <PostText text={wrong} base={text} onEdit={null} showOld styles={styles} />
@@ -329,11 +320,12 @@ function Body({
         ]
       : [
           card.theirWords === null ? null : (
-            <Quote label={`${card.to ?? "They"} wrote`} text={card.theirWords} lines={lines} styles={styles} />
+            <Quote label={`${card.to ?? "They"} wrote`} text={card.theirWords} lines={lines} compact={compact} styles={styles} />
           ),
-          card.liveText === null ? null : <Quote label="On the page now" text={card.liveText} lines={lines} styles={styles} />,
+          card.liveText === null ? null : <Quote label="On the page now" text={card.liveText} lines={lines} compact={compact} styles={styles} />,
           card.wish !== null && editable ? <Text numberOfLines={2} style={styles.wish}>{`You asked: ${card.wish}`}</Text> : null,
           <View>
+            {label === null ? null : <Text style={styles.quoteLabel}>{label}</Text>}
             {card.title === null ? null : <Text selectable style={styles.title}>{card.title}</Text>}
             <PostText
               key={key}
@@ -351,6 +343,7 @@ function Body({
 
 /** The buttons that fit what the card is. */
 function Choices({
+  acts,
   card,
   blocked,
   busy,
@@ -360,6 +353,7 @@ function Choices({
   onChange,
   onAnswer,
 }: {
+  acts: string;
   card: PostCard;
   blocked: boolean;
   busy: boolean;
@@ -370,7 +364,7 @@ function Choices({
   onAnswer: (action: Action) => void;
 }) {
   const does = (label: string, action: Action): Choice => ({ label, onPress: () => onAnswer(action) });
-  const row = (quiet: Choice | null, main: Choice) => <Buttons styles={styles} busy={busy} quiet={quiet} main={main} />;
+  const row = (quiet: Choice | null, main: Choice) => <Buttons acts={acts} styles={styles} busy={busy} quiet={quiet} main={main} />;
   switch (card.state) {
     case "posting":
       return <BusyButton styles={styles} />;
@@ -391,12 +385,13 @@ function Choices({
     default:
       return (
         <Buttons
+          acts={acts}
           styles={styles}
           busy={busy}
           blocked={blocked}
           quiet={does("Don't post", "decline")}
           // After a try the truth may be that it is there after all; a tap on the text still edits it.
-          extra={card.tried ? does("It is out", "posted") : { label: "Change", onPress: onChange }}
+          extra={card.state === "failed" && card.tried ? does("It is out", "posted") : { label: "Change", onPress: onChange }}
           main={
             agentPosts(card.site)
               ? { label: card.state === "failed" ? "Try again" : "Post", onPress: onPost }
@@ -410,11 +405,13 @@ function Choices({
 /** A card in one line: folded, on its way, or done. */
 export function PostLine({ card, now, styles, onOpen }: { card: PostCard; now: number; styles: PostStyles; onOpen: () => void }) {
   const { answer, busy } = useAnswer(card, now);
+  // It comes up where his finger was when he tapped Post.
+  const { resting, finger, guard } = useRest(card.digest);
   const openLink = useOpenPage(card.link ?? card.page);
   const done = isDone(card);
   const moving = card.state === "ready" || card.state === "posting";
   return (
-    <View style={styles.line} testID={done ? "post-card-done" : "post-card-line"}>
+    <View style={styles.line} {...finger} testID={done ? "post-card-done" : "post-card-line"}>
       <Pressable accessibilityRole="button" onPress={done ? openLink : onOpen} style={styles.linePress} testID="post-card-line-open">
         {done ? (
           <Icon name="Check" size={18} color={styles.success.color} />
@@ -428,7 +425,7 @@ export function PostLine({ card, now, styles, onOpen }: { card: PostCard; now: n
         </Text>
       </Pressable>
       {card.state === "planned" || card.state === "ready" ? (
-        <Pressable accessibilityRole="button" disabled={busy} onPress={() => answer("cancel")} style={styles.lineButton} testID="post-card-cancel">
+        <Pressable accessibilityRole="button" disabled={busy || resting} onPress={guard(() => answer("cancel"))} style={resting ? [styles.lineButton, styles.faded] : styles.lineButton} testID="post-card-cancel">
           <Text style={styles.lineButtonText}>Cancel</Text>
         </Pressable>
       ) : done ? (

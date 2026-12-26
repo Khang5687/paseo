@@ -1,6 +1,6 @@
 // The look of a card that holds words for the owner to check. Nothing here knows about chats or apps.
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import { useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { FADE, MORE, type CardStyles } from "./styles";
 
@@ -9,7 +9,45 @@ export interface Choice {
   onPress: () => void;
 }
 
+/** Longer than the gap between two quick taps, and long enough to see that something changed. */
+const REST_MS = 1000;
+
+/**
+ * Buttons change under his finger: Done becomes Send, Send becomes "Yes, send", one card leaves and the next moves up.
+ * So a row takes no press for a moment after `row` changed, and a press counts only for the row the finger went down on.
+ */
+export function useRest(row: string) {
+  const [resting, setResting] = useState(true);
+  const awake = useRef(false);
+  /** The row under the finger, "" while it rested. Null for a press without a finger, as from a screen reader. */
+  const under = useRef<string | null>(null);
+  // Before the new row is on the screen, so no press can come first.
+  useLayoutEffect(() => {
+    awake.current = false;
+    setResting(true);
+    const timer = setTimeout(() => {
+      awake.current = true;
+      setResting(false);
+    }, REST_MS);
+    return () => clearTimeout(timer);
+  }, [row]);
+  const onDown = () => {
+    under.current = awake.current ? row : "";
+  };
+  return {
+    resting,
+    /** For the view around the buttons. */
+    finger: { onTouchStart: onDown, onPointerDown: onDown },
+    guard: (press: () => void) => () => {
+      const from = under.current;
+      under.current = null;
+      if (awake.current && (from === null || from === row)) press();
+    },
+  };
+}
+
 export function Buttons({
+  acts,
   styles,
   busy,
   blocked = false,
@@ -17,6 +55,8 @@ export function Buttons({
   extra = null,
   main,
 }: {
+  /** What the buttons act on, as far as their labels do not say it: the card's digest and its place. */
+  acts: string;
   styles: CardStyles;
   busy: boolean;
   /** Nothing to send. */
@@ -26,15 +66,18 @@ export function Buttons({
   extra?: Choice | null;
   main: Choice;
 }) {
+  const { resting, finger, guard } = useRest([acts, quiet?.label, extra?.label, main.label].join("\n"));
+  const off = busy || resting;
+  const guarded = ({ label, onPress }: Choice): Choice => ({ label, onPress: guard(onPress) });
   return (
-    <View style={styles.buttons}>
-      {quiet ? <QuietButton choice={quiet} busy={busy} styles={styles} testID="send-card-quiet" /> : null}
-      {extra ? <QuietButton choice={extra} busy={busy} styles={styles} testID="send-card-extra" /> : null}
+    <View style={styles.buttons} {...finger}>
+      {quiet ? <QuietButton choice={guarded(quiet)} off={off} styles={styles} testID="send-card-quiet" /> : null}
+      {extra ? <QuietButton choice={guarded(extra)} off={off} styles={styles} testID="send-card-extra" /> : null}
       <Pressable
         accessibilityRole="button"
-        disabled={busy || blocked}
-        onPress={main.onPress}
-        style={busy || blocked ? [styles.main, styles.faded] : styles.main}
+        disabled={off || blocked}
+        onPress={guard(main.onPress)}
+        style={off || blocked ? [styles.main, styles.faded] : styles.main}
         testID="send-card-main"
       >
         <Text style={styles.mainText}>{main.label}</Text>
@@ -43,9 +86,9 @@ export function Buttons({
   );
 }
 
-function QuietButton({ choice, busy, styles, testID }: { choice: Choice; busy: boolean; styles: CardStyles; testID: string }) {
+function QuietButton({ choice, off, styles, testID }: { choice: Choice; off: boolean; styles: CardStyles; testID: string }) {
   return (
-    <Pressable accessibilityRole="button" disabled={busy} onPress={choice.onPress} style={styles.quiet} testID={testID}>
+    <Pressable accessibilityRole="button" disabled={off} onPress={choice.onPress} style={off ? [styles.quiet, styles.faded] : styles.quiet} testID={testID}>
       <Text numberOfLines={1} style={styles.quietText}>
         {choice.label}
       </Text>

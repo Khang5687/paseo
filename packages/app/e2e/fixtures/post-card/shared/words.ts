@@ -117,7 +117,7 @@ export function isSamePost({ text, to, files }: Approved, onPage: string): boole
   };
   if (same(body)) return true;
   const quote = to === null ? null : /^\s*\[QUOTE="([^"\]]*)"\][\s\S]*?\[\/QUOTE\]/i.exec(body);
-  return quote !== null && (quote[1] ?? "").split(", post:")[0] === to && same(body.slice(quote[0].length));
+  return quote !== null && (quote[1] ?? "").split(", post:")[0]?.toLowerCase() === to?.toLowerCase() && same(body.slice(quote[0].length));
 }
 
 const HIDDEN =

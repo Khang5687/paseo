@@ -49,4 +49,5 @@ Needs the fork's Paseo for the place above the message box and for Needs you. An
 - In Needs you a card of another plugin that leaves can move a post card up without the second of sleep.
 - The chat id on the loopback door is what the caller says it is, so another agent on this machine could take an approved text.
 - The read-back comes from the agent. It catches a wrong paste, not a lie.
+- The read-back may say "other words" for a good post: when the forum turns an address into a player, or for a link with other tags inside it. Then his card shows both texts and he closes it.
 - Whoever holds the Paseo daemon's credential can answer as the owner, as with the send card.

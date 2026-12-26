@@ -20,7 +20,8 @@ export function makePostStyles(theme: PluginTheme, compact: boolean, site?: stri
   const small = theme.fontSize?.sm ?? 13;
   const base = theme.fontSize?.base ?? 15;
   return {
-    ...makeStyles(theme, compact),
+    // His own words are tinted, the other person's are muted.
+    ...makeStyles(theme, compact, { light: `${c.accent}22`, dark: `${c.accent}3d` }),
     ...StyleSheet.create({
       badge: {
         width: 32,
@@ -42,7 +43,7 @@ export function makePostStyles(theme: PluginTheme, compact: boolean, site?: stri
         marginBottom: 6,
       },
       quoteLabel: { color: c.foregroundMuted, fontSize: small, fontWeight: "600" },
-      quoteText: { color: c.foreground, fontSize: base, lineHeight: Math.round(base * 1.4) },
+      quoteText: { color: c.foregroundMuted, fontSize: base, lineHeight: Math.round(base * 1.4) },
       wish: { color: c.foregroundMuted, fontSize: small + 1, fontStyle: "italic", paddingBottom: 4 },
       showAll: { color: c.foregroundMuted, fontSize: small, fontWeight: "600", paddingTop: 2 },
       title: { color: c.foreground, fontSize: base, fontWeight: "700", paddingBottom: 4 },

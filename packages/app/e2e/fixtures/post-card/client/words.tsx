@@ -5,22 +5,21 @@ import { ChangeLine, Link } from "./copied/review-parts";
 import { changedWords } from "../shared/words";
 import type { PostStyles } from "./post-styles";
 
-
-/** About one line of text on his phone. */
-const LINE_LENGTH = 38;
-
 interface QuoteProps {
   label: string;
   text: string;
   /** How much of a long one shows before he taps it. */
   lines?: number;
+  compact: boolean;
   styles: PostStyles;
 }
 
 /** Words that stand somewhere already: what the other person wrote, or his live post. */
-export function Quote({ label, text, lines = 4, styles }: QuoteProps) {
+export function Quote({ label, text, lines = 4, compact, styles }: QuoteProps) {
   const [whole, setWhole] = useState(false);
-  const long = text.length > lines * LINE_LENGTH || text.split("\n").length > lines;
+  // Letters in one line of a phone, and of a wide card.
+  const width = compact ? 38 : 90;
+  const long = text.length > lines * width || text.split("\n").length > lines;
   return (
     <Pressable
       accessibilityRole={long ? "button" : undefined}

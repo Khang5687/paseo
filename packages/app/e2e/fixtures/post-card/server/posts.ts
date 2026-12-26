@@ -11,7 +11,7 @@ import {
 } from "../shared/post";
 import { hiddenCharacters, isSamePost } from "../shared/words";
 import { noticeFor } from "./notices";
-import { isPageOf } from "./pages";
+import { siteOf } from "./pages";
 import type { FileSource, PostFile, PostRecord, PostStore } from "./store";
 
 export interface NewPost {
@@ -199,7 +199,8 @@ export class Posts {
         if (state !== "copied") return "gone";
         return this.move(record, "waiting", null, false);
       case "posted":
-        if (state !== "copied" && state !== "unclear" && !(state === "failed" && record.attempts > 0)) return "gone";
+        // After a try it may turn up on the page, whatever the card says now.
+        if (state !== "copied" && state !== "unclear" && !((state === "failed" || state === "waiting") && record.attempts > 0)) return "gone";
         record.maybeOut = false;
         return this.move(record, "posted", null, true);
       case "take-back":
@@ -294,7 +295,7 @@ export class Posts {
     if (record.attempts === 0 || record.link !== null) {
       throw new PostError(`post ${id} is "${record.state}", so it was not yours to post. ${this.advice(record)}`);
     }
-    if (!isPageOf(record.site, link)) throw new PostError(`${link} is not a page of ${record.site}`);
+    if (siteOf(record.site, link) === null) throw new PostError(`${link} is not a page of ${record.site}`);
     if (record.title !== null && titleOnPage === null) throw new PostError("it has a title: read that back too, with --title-read-back");
     const same =
       (record.title === null || record.title === titleOnPage?.trim()) &&
