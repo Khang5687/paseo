@@ -1,5 +1,14 @@
-import { array, assert as assertRule, boolean, constantFrom, property, record } from "fast-check";
+import {
+  array,
+  assert as assertRule,
+  boolean,
+  constantFrom,
+  oneof,
+  property,
+  record,
+} from "fast-check";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { afterEach, describe, expect, test } from "vitest";
 import { deriveProjectStatus } from "@/hooks/sidebar-workspaces-view-model";
@@ -70,8 +79,20 @@ const CHAT_STATES = {
 >;
 type ChatState = keyof typeof CHAT_STATES;
 const chatStates = Object.keys(CHAT_STATES) as ChatState[];
-const CHATS = ["chat-a", "chat-b"] as const;
-type ChatId = (typeof CHATS)[number];
+/**
+ * The row's chats. The host counts each one. This device does not count a subagent whose parent is
+ * gone or hidden, and it has not loaded the last chat when the row arrives.
+ */
+const CHATS = {
+  "chat-a": {},
+  "chat-b": {},
+  "parent deleted": { parent: "gone" },
+  "parent hidden": { parent: "hidden-parent" },
+  "not loaded": {},
+} satisfies Record<string, { parent?: string }>;
+type ChatId = keyof typeof CHATS;
+const chatIds = Object.keys(CHATS) as ChatId[];
+const countedHere = (id: ChatId) => !("parent" in CHATS[id]);
 
 function question() {
   return {
@@ -85,25 +106,31 @@ function question() {
 }
 
 interface HostWord {
-  asks: boolean;
-  terminalAsks: boolean;
+  agentIds: ChatId[];
+  terminal: boolean;
 }
+
+const asksIn = (word: HostWord) => word.terminal || word.agentIds.length > 0;
 
 /** One host with one row. Chat news and row news travel apart; each keeps its own order. */
 class Host {
-  private readonly chats: Record<ChatId, ChatState> = { "chat-a": "done", "chat-b": "done" };
-  private terminalAsks = false;
+  private readonly chats: Record<ChatId, ChatState>;
+  private terminal = false;
   private clock = Date.parse("2026-01-01T12:00:00.000Z");
   private readonly chatNews: { id: ChatId; state: ChatState; at: number }[] = [];
   private readonly rowNews: HostWord[] = [];
 
   /** What this device has been told so far. */
-  readonly known: Record<ChatId, ChatState> = { "chat-a": "done", "chat-b": "done" };
-  lastWord: HostWord = { asks: false, terminalAsks: false };
-  answeredSinceLastWord = false;
+  readonly known: Partial<Record<ChatId, ChatState>> = {};
+  lastWord: HostWord;
+  /** The chats of the last word this device has seen answered since. */
+  readonly seenAnswered = new Set<ChatId>();
   lastWordLost = false;
 
-  constructor(private readonly saysWhoAsks: boolean) {
+  constructor(
+    private readonly saysWhoAsks: boolean,
+    notLoaded: ChatState = "done",
+  ) {
     const store = useSessionStore.getState();
     store.initializeSession(HOST, null as unknown as DaemonClient);
     store.updateSessionServerInfo(
@@ -117,14 +144,27 @@ class Host {
         features: { ownerTodoCommands: true },
       } as never),
     );
-    for (const id of CHATS) this.showChat(id, "done", this.clock);
+    this.chats = {
+      "chat-a": "done",
+      "chat-b": "done",
+      "parent deleted": "done",
+      "parent hidden": "done",
+      "not loaded": notLoaded,
+    };
+    this.showChat("hidden-parent", "hidden", this.clock);
+    for (const id of chatIds) {
+      if (id === "not loaded") continue;
+      this.known[id] = "done";
+      this.showChat(id, "done", this.clock);
+    }
+    this.lastWord = this.truth();
     this.showRow(this.lastWord);
   }
 
   truth(): HostWord {
     return {
-      asks: this.terminalAsks || CHATS.some((id) => CHAT_STATES[this.chats[id]].asks),
-      terminalAsks: this.terminalAsks,
+      agentIds: chatIds.filter((id) => CHAT_STATES[this.chats[id]].asks),
+      terminal: this.terminal,
     };
   }
 
@@ -136,7 +176,7 @@ class Host {
   }
 
   setTerminal(asks: boolean): void {
-    this.terminalAsks = asks;
+    this.terminal = asks;
     this.tellRow(false);
   }
 
@@ -148,31 +188,63 @@ class Host {
   deliverChat(): void {
     const next = this.chatNews.shift();
     if (!next) return;
-    const askedBefore = this.knownAsks();
+    const before = this.known[next.id];
     this.known[next.id] = next.state;
-    if (askedBefore && !this.knownAsks()) this.answeredSinceLastWord = true;
+    if (CHAT_STATES[next.state].asks) this.seenAnswered.delete(next.id);
+    else if (before && CHAT_STATES[before].asks && this.lastWord.agentIds.includes(next.id)) {
+      this.seenAnswered.add(next.id);
+    }
     this.showChat(next.id, next.state, next.at);
   }
 
   deliverRow(): void {
     const next = this.rowNews.shift();
     if (!next) return;
+    if (JSON.stringify(next) !== JSON.stringify(this.lastWord)) this.seenAnswered.clear();
     this.lastWord = next;
-    this.answeredSinceLastWord = false;
     this.showRow(next);
   }
 
   deliverAll(): void {
+    this.chatNews.push({ id: "not loaded", state: this.chats["not loaded"], at: this.clock });
+    this.deliverNews();
+  }
+
+  deliverNews(): void {
     while (this.chatNews.length > 0) this.deliverChat();
     while (this.rowNews.length > 0) this.deliverRow();
   }
 
+  /** A chat this device counts for the row asks, by what the device was told of that chat. */
   knownAsks(): boolean {
-    return CHATS.some((id) => CHAT_STATES[this.known[id]].asks);
+    return chatIds.some((id) => {
+      const state = this.known[id];
+      return state !== undefined && countedHere(id) && CHAT_STATES[state].asks;
+    });
   }
 
-  private showChat(id: ChatId, state: ChatState, at: number): void {
+  /** The device was told of an open question or a command to run, in any chat of the row. */
+  knowsOpenItems(): boolean {
+    return chatIds.some((id) =>
+      ["open question", "command to run"].includes(this.known[id] ?? "done"),
+    );
+  }
+
+  /** The host's last word names something this device has not seen answered. */
+  wordHolds(): boolean {
+    return (
+      this.lastWord.terminal || this.lastWord.agentIds.some((id) => !this.seenAnswered.has(id))
+    );
+  }
+
+  /** The row is sent again with nothing new about who asks, as when a script starts. */
+  repeatRow(): void {
+    this.showRow(this.lastWord);
+  }
+
+  private showChat(id: ChatId | "hidden-parent", state: ChatState, at: number): void {
     const time = new Date(at).toISOString();
+    const chat: { parent?: string } = id === "hidden-parent" ? {} : CHATS[id];
     const snapshot = {
       id,
       provider: "claude",
@@ -182,7 +254,7 @@ class Host {
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: time,
       attentionTimestamp: null,
-      labels: {},
+      labels: chat.parent ? { [PARENT_AGENT_ID_LABEL]: chat.parent } : {},
       ...CHAT_STATES[state].snapshot,
     } as unknown as AgentSnapshotPayload;
     useSessionStore
@@ -202,8 +274,8 @@ class Host {
         workspaceKind: "checkout",
         name: "row",
         archivingAt: null,
-        status: word.asks ? "needs_input" : "running",
-        ...(word.asks && this.saysWhoAsks ? { terminalAsks: word.terminalAsks } : {}),
+        status: asksIn(word) ? "needs_input" : "running",
+        ...(asksIn(word) && this.saysWhoAsks ? { askedBy: word } : {}),
         statusEnteredAt: "2026-01-01T11:00:00.000Z",
         activityAt: null,
         diffStat: null,
@@ -229,12 +301,14 @@ function rowStatus() {
 }
 
 /** Every surface says the same as the row. Returns whether they say it waits for an answer. */
-function showsAsk(): boolean {
+function showsAsk(host: Host): boolean {
   const sessions = { [HOST]: session() };
   const { status } = rowStatus();
   const asks = status === "needs_input";
-  expect(countNeedsYouChats(sessions)).toBe(asks ? 1 : 0);
-  expect(listNeedsYouChats(sessions)).toHaveLength(asks ? 1 : 0);
+  // A row that failed keeps its red dot, and Needs you lists it with what its chats still ask.
+  const waits = asks || (status === "failed" && host.knowsOpenItems());
+  expect(countNeedsYouChats(sessions)).toBe(waits ? 1 : 0);
+  expect(listNeedsYouChats(sessions)).toHaveLength(waits ? 1 : 0);
   expect(
     deriveProjectStatus({ workspaces: [{ serverId: HOST, workspaceId: ROW } as never], sessions })
       .bucket,
@@ -249,12 +323,21 @@ afterEach(() => useSessionStore.getState().clearSession(HOST));
 
 const steps = array(
   record({
-    kind: constantFrom("chat", "chat", "terminal", "deliverChat", "deliverChat", "deliverRow"),
-    id: constantFrom(...CHATS),
-    state: constantFrom(...chatStates),
+    kind: constantFrom(
+      "chat",
+      "chat",
+      "terminal",
+      "deliverChat",
+      "deliverChat",
+      "deliverRow",
+      "repeatRow",
+    ),
+    id: constantFrom<ChatId>("chat-a", "parent deleted", ...chatIds),
+    // Asks and answers come most, so that runs hold the turns between them.
+    state: oneof(constantFrom<ChatState>("open question", "working"), constantFrom(...chatStates)),
     on: boolean(),
   }),
-  { maxLength: 30 },
+  { maxLength: 40, size: "max" },
 );
 interface Step {
   kind: string;
@@ -268,36 +351,35 @@ function take(host: Host, step: Step): void {
   if (step.kind === "terminal") host.setTerminal(step.on);
   if (step.kind === "deliverChat") host.deliverChat();
   if (step.kind === "deliverRow") host.deliverRow();
+  if (step.kind === "repeatRow") host.repeatRow();
 }
 
 describe("a row that waits for an answer", () => {
   test("rule: whatever order the news comes in, no open question is hidden and no answered one stays", () => {
     assertRule(
-      property(steps, (run) => {
+      property(steps, constantFrom(...chatStates), (run, notLoaded) => {
         useSessionStore.getState().clearSession(HOST);
-        const host = new Host(true);
+        const host = new Host(true, notLoaded);
         for (const step of run) {
           take(host, step);
-          const shows = showsAsk();
-          if (host.knownAsks() || host.lastWord.terminalAsks) expect(shows).toBe(true);
-          else if (!host.lastWord.asks || host.answeredSinceLastWord) expect(shows).toBe(false);
+          expect(showsAsk(host)).toBe(host.knownAsks() || host.wordHolds());
         }
         host.deliverAll();
-        if (!host.lastWordLost) expect(showsAsk()).toBe(host.truth().asks);
-        else if (host.knownAsks()) expect(showsAsk()).toBe(true);
+        if (!host.lastWordLost) expect(showsAsk(host)).toBe(asksIn(host.truth()));
+        else if (host.knownAsks()) expect(showsAsk(host)).toBe(true);
       }),
       { numRuns: 500 },
     );
   });
 
-  test("rule: a host that cannot say whether a terminal asks keeps its word until its next one", () => {
+  test("rule: a host that cannot say who asks keeps its word until its next one", () => {
     assertRule(
-      property(steps, (run) => {
+      property(steps, constantFrom(...chatStates), (run, notLoaded) => {
         useSessionStore.getState().clearSession(HOST);
-        const host = new Host(false);
+        const host = new Host(false, notLoaded);
         for (const step of run) {
           take(host, step);
-          expect(showsAsk()).toBe(host.knownAsks() || host.lastWord.asks);
+          expect(showsAsk(host)).toBe(host.knownAsks() || asksIn(host.lastWord));
         }
       }),
       { numRuns: 300 },
@@ -311,7 +393,7 @@ describe("a row that waits for an answer", () => {
       host.setChat("chat-a", state, true);
       host.deliverChat();
       expect(session().workspaces.get(ROW)?.status).toBe("running");
-      expect(showsAsk()).toBe(true);
+      expect(showsAsk(host)).toBe(true);
       expect(rowStatus().commandsOnly).toBe(state === "command to run");
 
       host.setChat("chat-a", "working", true);
@@ -327,7 +409,69 @@ describe("a row that waits for an answer", () => {
     host.setChat("chat-a", "working", true);
     host.deliverChat();
     expect(session().workspaces.get(ROW)?.status).toBe("needs_input");
-    expect(showsAsk()).toBe(false);
+    expect(showsAsk(host)).toBe(false);
+  });
+
+  test.each(["parent deleted", "parent hidden", "not loaded"] as const)(
+    "a question in another chat (%s) stays when this one is answered",
+    (other) => {
+      const host = new Host(true, "open question");
+      if (other !== "not loaded") {
+        host.setChat("not loaded", "done");
+        host.setChat(other, "open question");
+      }
+      host.setChat("chat-a", "open question");
+      host.deliverNews();
+      host.setChat("chat-a", "working", true);
+      host.deliverNews();
+      expect(showsAsk(host)).toBe(true);
+    },
+  );
+
+  test("an answered question stays answered when the row is sent again for another reason", () => {
+    const host = new Host(true);
+    host.setChat("chat-a", "open question");
+    host.deliverAll();
+    host.setChat("chat-a", "working", true);
+    host.deliverChat();
+    host.repeatRow();
+    expect(showsAsk(host)).toBe(false);
+  });
+
+  test("a chat this device does not count itself still shows when it asks again", () => {
+    const host = new Host(true);
+    host.setChat("parent deleted", "open question");
+    host.deliverNews();
+    host.setChat("parent deleted", "working", true);
+    host.deliverNews();
+    expect(showsAsk(host)).toBe(false);
+    host.setChat("parent deleted", "open question", true);
+    host.deliverNews();
+    expect(showsAsk(host)).toBe(true);
+  });
+
+  test("the host's next word about who asks starts fresh", () => {
+    const host = new Host(true);
+    host.setChat("chat-a", "open question");
+    host.deliverNews();
+    host.setChat("chat-a", "working", true);
+    host.deliverNews();
+    host.setTerminal(true);
+    host.deliverNews();
+    expect(session().workspaces.get(ROW)?.answeredAgentIds).toBeUndefined();
+    expect(showsAsk(host)).toBe(true);
+  });
+
+  test("a command to run counts when the host's info comes after the chat", () => {
+    const store = useSessionStore.getState();
+    const host = new Host(true);
+    const info = session().serverInfo!;
+    store.updateSessionServerInfo(HOST, { ...info, features: {} });
+    host.setChat("chat-a", "command to run", true);
+    host.deliverChat();
+    expect(showsAsk(host)).toBe(false);
+    store.updateSessionServerInfo(HOST, info);
+    expect(showsAsk(host)).toBe(true);
   });
 
   test("a terminal's question stays when the chat's is answered", () => {
@@ -337,7 +481,7 @@ describe("a row that waits for an answer", () => {
     host.deliverAll();
     host.setChat("chat-a", "working", true);
     host.deliverChat();
-    expect(showsAsk()).toBe(true);
+    expect(showsAsk(host)).toBe(true);
   });
 
   test("Needs you counts the wait from the ask, not from when the chat began to run", () => {

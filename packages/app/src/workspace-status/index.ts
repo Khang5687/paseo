@@ -1,7 +1,7 @@
 import { useShallow } from "zustand/shallow";
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
 import { useSessionStore, type WorkspaceDescriptor } from "@/stores/session-store";
-import type { WorkspaceAgentActivity } from "@/utils/workspace-agent-activity";
+import { hostStillAsks, type WorkspaceAgentActivity } from "@/utils/workspace-agent-activity";
 import { resolveWorkspaceMapKeyByIdentity } from "@/utils/workspace-identity";
 
 interface EffectiveWorkspaceStatus {
@@ -26,8 +26,7 @@ export function deriveEffectiveWorkspaceStatus(input: {
 }): EffectiveWorkspaceStatus {
   const { workspace } = input;
   const activity = input.workspaceAgentActivity?.get(workspace.id);
-  const hostAsks = workspace.status === "needs_input" && !workspace.asksAnswered;
-  if (hostAsks) {
+  if (hostStillAsks(workspace)) {
     return {
       status: "needs_input",
       enteredAt: workspace.statusEnteredAt,
@@ -41,7 +40,9 @@ export function deriveEffectiveWorkspaceStatus(input: {
       commandsOnly: activity.commandsOnly === true,
     };
   }
-  if (workspace.status !== "done" && !workspace.asksAnswered) {
+  // A needs_input that got here has been answered; the chats say what goes on now.
+  const answered = workspace.status === "needs_input";
+  if (workspace.status !== "done" && !answered) {
     return {
       status: workspace.status,
       enteredAt: workspace.statusEnteredAt,
@@ -58,7 +59,7 @@ export function deriveEffectiveWorkspaceStatus(input: {
     return { status: "running", enteredAt: pendingStartedAt, commandsOnly: false };
   }
 
-  if (activity && (activity.status !== "done" || workspace.asksAnswered)) {
+  if (activity && (activity.status !== "done" || answered)) {
     return { status: activity.status, enteredAt: activity.enteredAt, commandsOnly: false };
   }
 

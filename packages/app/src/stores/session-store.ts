@@ -69,6 +69,8 @@ import {
 } from "@/stores/session-agent-index";
 import {
   buildWorkspaceAgentActivityIndex,
+  keepAllAnsweredAsks,
+  keepAnsweredAsks,
   markAnsweredAsks,
   type WorkspaceAgentActivity,
 } from "@/utils/workspace-agent-activity";
@@ -194,13 +196,13 @@ export interface WorkspaceDescriptor {
   heartbeatCount?: number;
   /** `status` is needs_input only because commands wait on the user. Absent from older daemons. */
   commandsOnly?: boolean;
-  /** Set with needs_input: whether an agent in a terminal asks. Absent from older daemons. */
-  terminalAsks?: boolean;
+  /** Set with needs_input: the chats that ask, and whether a terminal does. Absent from older daemons. */
+  askedBy?: WorkspaceDescriptorPayload["askedBy"];
   /**
-   * This client's own mark, never the host's: every chat the needs_input was about has been
-   * answered since the host sent this descriptor. The next descriptor starts without it.
+   * This client's own note, never the host's: the chats of `askedBy` it has seen answered since.
+   * It lasts as long as the host's word about who asks (`keepAnsweredAsks`).
    */
-  asksAnswered?: true;
+  answeredAgentIds?: readonly string[];
   archivingAt: string | null;
   /** Fork (docs/save-before-archive.md): the host saves its chats before archiving, or failed to. */
   archiveSave?: WorkspaceDescriptorPayload["archiveSave"];
@@ -284,7 +286,7 @@ export function normalizeWorkspaceDescriptor(
     waitingOn: payload.waitingOn,
     heartbeatCount: payload.heartbeatCount,
     commandsOnly: payload.commandsOnly,
-    terminalAsks: payload.terminalAsks,
+    askedBy: payload.askedBy,
     archivingAt: payload.archivingAt ?? null,
     ...archiveSaveField(payload),
     diffStat: payload.diffStat ?? null,
@@ -1161,6 +1163,10 @@ function createInitialSessionState(
   };
 }
 
+function commandsWaitOnUser(serverInfo: DaemonServerInfo | null): boolean {
+  return serverInfo?.features?.ownerTodoCommands === true;
+}
+
 /** The only way to write `agents`, so what is derived from it cannot fall behind. */
 function replaceSessionAgents(
   session: SessionState,
@@ -1186,10 +1192,11 @@ function replaceSessionAgents(
       threadAgents,
     };
   }
+  const commandsWait = commandsWaitOnUser(session.serverInfo);
   const workspaceAgentActivity = buildWorkspaceAgentActivityIndex(
     agents,
     session.workspaceAgentActivity,
-    { commandsWait: session.serverInfo?.features?.ownerTodoCommands === true },
+    { commandsWait },
   );
   return {
     agents,
@@ -1202,11 +1209,7 @@ function replaceSessionAgents(
     workspaceAgentActivity,
     workspaces:
       agents.size > 0
-        ? markAnsweredAsks(
-            session.workspaces,
-            session.workspaceAgentActivity,
-            workspaceAgentActivity,
-          )
+        ? markAnsweredAsks(session.workspaces, session.agents, agents, commandsWait)
         : session.workspaces,
     workspaceParents: buildWorkspaceParentIndex(agents, session.workspaceParents),
     threadAgents: buildThreadAgentIndex(agents, session.threadAgents),
@@ -1471,6 +1474,15 @@ export const useSessionStore = create<SessionStore>()(
               ...prev.sessions,
               [serverId]: {
                 ...session,
+                // The chats may be here before the host said whether commands wait on the user.
+                workspaceAgentActivity:
+                  commandsWaitOnUser(session.serverInfo) === commandsWaitOnUser(info)
+                    ? session.workspaceAgentActivity
+                    : buildWorkspaceAgentActivityIndex(
+                        session.agents,
+                        session.workspaceAgentActivity,
+                        { commandsWait: commandsWaitOnUser(info) },
+                      ),
                 serverInfo: {
                   ...converted,
                   hostname: nextHostname,
@@ -2318,7 +2330,10 @@ export const useSessionStore = create<SessionStore>()(
           }
           const nextWorkspaces =
             typeof workspaces === "function" ? workspaces(session.workspaces) : workspaces;
-          const preservedWorkspaces = preserveMapIdentity(session.workspaces, nextWorkspaces);
+          const preservedWorkspaces = preserveMapIdentity(
+            session.workspaces,
+            keepAllAnsweredAsks(nextWorkspaces, session.workspaces),
+          );
           if (session.workspaces === preservedWorkspaces) {
             return prev;
           }
@@ -2443,7 +2458,10 @@ export const useSessionStore = create<SessionStore>()(
               changed = true;
             }
             const existing = next.get(workspace.id);
-            const nextWorkspace = preserveWorkspaceDescriptorIdentity(workspace, existing);
+            const nextWorkspace = preserveWorkspaceDescriptorIdentity(
+              keepAnsweredAsks(workspace, existing),
+              existing,
+            );
             if (existing === nextWorkspace) {
               continue;
             }

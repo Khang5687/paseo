@@ -15,9 +15,11 @@ project's mark and count, the board and the dock badge do. One case differs: a c
 still open keeps its red dot, and waits here all the same.
 
 - A chat's own open question wins over the host's word for its row. The two travel apart, and the
-  row's word can be late. Once the app sees the chats answered, an older `needs_input` from the host
-  counts no more (`markAnsweredAsks`). The host's next word starts fresh. A terminal's question shows
-  in no chat, so the host says whether one asks (`terminalAsks`), and a host that does not say keeps
+  row's word can be late. The host names who asks (`askedBy`): the chats, and whether a terminal does,
+  whose question shows in no chat. Once the app has seen each named chat answered, that
+  `needs_input` counts no more (`markAnsweredAsks`), until the host says something else about who
+  asks. The app goes by the names and not by the chats it would count itself: the host also counts a
+  subagent whose parent is gone, and chats the app has not loaded. A host that names nobody keeps
   its word.
 - Hidden (`background`) and archiving workspaces are left out.
 - The longest waiting chat comes first, by the host's `statusEnteredAt`, or by when the chat asked

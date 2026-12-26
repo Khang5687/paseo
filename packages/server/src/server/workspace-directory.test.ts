@@ -243,12 +243,12 @@ class WorkspaceStatus {
     return Object.fromEntries(entries.entries.map((entry) => [entry.id, entry.status]));
   }
 
-  async terminalAsks(): Promise<boolean | undefined> {
+  async askedBy(): Promise<WorkspaceDescriptorPayload["askedBy"]> {
     const entries = await this.directory.listFetchEntries({
       type: "fetch_workspaces_request",
-      requestId: "workspace-terminal-asks",
+      requestId: "workspace-asked-by",
     });
-    return entries.entries[0]?.terminalAsks;
+    return entries.entries[0]?.askedBy;
   }
 
   async commandsOnly(): Promise<boolean | undefined> {
@@ -1150,19 +1150,31 @@ describe("WorkspaceDirectory", () => {
     await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
   });
 
-  test("says whether a terminal asks too, which no chat can show", async () => {
+  test("names the chats that ask, and says whether a terminal does", async () => {
     const chat = new WorkspaceStatus();
     chat.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
-    await expect(chat.terminalAsks()).resolves.toBe(false);
+    chat.hasRootAgentWithUnavailableParent({
+      id: "agent-also",
+      status: "idle",
+      pendingPermissionCount: 1,
+    });
+    chat.hasRootAgent({ id: "agent-works", status: "running" });
+    await expect(chat.askedBy()).resolves.toEqual({
+      agentIds: ["agent-also", "agent-asks"],
+      terminal: false,
+    });
 
     const both = new WorkspaceStatus();
     both.hasRootAgent({ id: "agent-asks", status: "idle", pendingPermissionCount: 1 });
     both.hasAskingTerminal(new Date(NOW).getTime());
-    await expect(both.terminalAsks()).resolves.toBe(true);
+    await expect(both.askedBy()).resolves.toEqual({
+      agentIds: ["agent-asks"],
+      terminal: true,
+    });
 
     const quiet = new WorkspaceStatus();
     quiet.hasRootAgent({ id: "agent-works", status: "running" });
-    await expect(quiet.terminalAsks()).resolves.toBeUndefined();
+    await expect(quiet.askedBy()).resolves.toBeUndefined();
   });
 
   test("working terminal statusEnteredAt uses terminal changedAt", async () => {

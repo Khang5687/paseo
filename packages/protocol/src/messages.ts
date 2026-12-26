@@ -6927,10 +6927,11 @@ export const WorkspaceDescriptorPayloadSchema = z
     // to-dos wait on the user (no question, permission or prompt): the dot takes the command
     // colour. Absent from older daemons and otherwise, which reads as a question.
     commandsOnly: z.boolean().optional(),
-    // COMPAT(terminalAsks): fork. Sent with `needs_input`: whether an agent in a terminal asks.
-    // False means only chats ask, so a client that sees them answered need not wait for the next
-    // status. Absent from older daemons, which reads as "cannot tell".
-    terminalAsks: z.boolean().optional(),
+    // COMPAT(askedBy): fork, added in v0.23.0, remove optional after 2027-06-26. Sent with
+    // `needs_input`: the chats that ask, and whether an agent in a terminal asks too. A client that
+    // saw each of these chats answered need not wait for the next status. Absent from older daemons,
+    // which reads as "cannot tell".
+    askedBy: z.object({ agentIds: z.array(z.string()), terminal: z.boolean() }).optional(),
     /** The sum of `waitingOn` over the workspace's non-background agents. Absent from older daemons. */
     waitingOn: z.number().int().nonnegative().optional(),
     /**

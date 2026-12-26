@@ -1,3 +1,4 @@
+import equal from "fast-deep-equal";
 import { isMainAgentLabels, isUnseenAgentLabels } from "@getpaseo/protocol/agent-labels";
 import {
   deriveAgentStateBucket,
@@ -229,27 +230,77 @@ export function buildWorkspaceAgentActivityIndex(
   return activityByWorkspaceId;
 }
 
+function chatAsks(agent: Agent, commandsWait: boolean): boolean {
+  if (agent.archivedAt || agent.background) return false;
+  return deriveAgentStateBucket(toAgentStateBucketInput(agent, commandsWait)) === "needs_input";
+}
+
 /**
- * Marks the workspaces whose chats stopped asking after the host said `needs_input`, so the row
- * does not wait for the host's next word. The host speaks last: its next descriptor has no mark. A
- * host that cannot say whether a terminal asks too (`terminalAsks`) keeps its word, because a
- * terminal's question shows in no chat.
+ * Notes which of the chats a row's `needs_input` names have been answered since, so the row need
+ * not wait for the host's next word (`hostStillAsks`). It goes by the chats the host names, not by
+ * the ones this client would count for the row: the two can differ, for a subagent whose parent is
+ * gone. A chat counts as answered only when this client saw it ask and then stop.
  */
 export function markAnsweredAsks(
   workspaces: Map<string, WorkspaceDescriptor>,
-  before: ReadonlyMap<string, WorkspaceAgentActivity>,
-  after: ReadonlyMap<string, WorkspaceAgentActivity>,
+  before: ReadonlyMap<string, Agent>,
+  after: ReadonlyMap<string, Agent>,
+  commandsWait: boolean,
 ): Map<string, WorkspaceDescriptor> {
-  if (before === after) return workspaces;
   let next = workspaces;
-  for (const [workspaceId, activity] of before) {
-    if (activity.status !== "needs_input") continue;
-    if (after.get(workspaceId)?.status === "needs_input") continue;
-    const workspace = workspaces.get(workspaceId);
-    if (workspace?.status !== "needs_input" || workspace.terminalAsks !== false) continue;
-    if (workspace.asksAnswered) continue;
+  for (const [agentId, is] of after) {
+    const was = before.get(agentId);
+    if (!was || was === is || !is.workspaceId) continue;
+    const asks = chatAsks(is, commandsWait);
+    if (asks === chatAsks(was, commandsWait)) continue;
+    const workspace = next.get(is.workspaceId);
+    if (!workspace?.askedBy?.agentIds.includes(agentId)) continue;
+    const others = (workspace.answeredAgentIds ?? []).filter((id) => id !== agentId);
     if (next === workspaces) next = new Map(workspaces);
-    next.set(workspaceId, { ...workspace, asksAnswered: true });
+    next.set(is.workspaceId, {
+      ...workspace,
+      answeredAgentIds: asks ? others : [...others, agentId],
+    });
+  }
+  return next;
+}
+
+/** Whether the host's `needs_input` still holds: something it names has not been answered here. */
+export function hostStillAsks(
+  workspace: Pick<WorkspaceDescriptor, "status" | "askedBy" | "answeredAgentIds">,
+): boolean {
+  if (workspace.status !== "needs_input") return false;
+  const { askedBy, answeredAgentIds } = workspace;
+  if (!askedBy || askedBy.terminal || askedBy.agentIds.length === 0) return true;
+  return askedBy.agentIds.some((agentId) => !answeredAgentIds?.includes(agentId));
+}
+
+/**
+ * Descriptors are written again without news about who asks: a script starts, a project is renamed.
+ * What this client saw answered stays answered until the host's word about it changes.
+ */
+export function keepAnsweredAsks(
+  incoming: WorkspaceDescriptor,
+  existing: WorkspaceDescriptor | undefined,
+): WorkspaceDescriptor {
+  if (!existing?.answeredAgentIds || incoming.answeredAgentIds) return incoming;
+  const sameWord =
+    incoming.status === existing.status &&
+    incoming.statusEnteredAt?.getTime() === existing.statusEnteredAt?.getTime() &&
+    equal(incoming.askedBy, existing.askedBy);
+  return sameWord ? { ...incoming, answeredAgentIds: existing.answeredAgentIds } : incoming;
+}
+
+export function keepAllAnsweredAsks(
+  incoming: Map<string, WorkspaceDescriptor>,
+  existing: ReadonlyMap<string, WorkspaceDescriptor>,
+): Map<string, WorkspaceDescriptor> {
+  let next = incoming;
+  for (const [key, workspace] of incoming) {
+    const kept = keepAnsweredAsks(workspace, existing.get(key));
+    if (kept === workspace) continue;
+    if (next === incoming) next = new Map(incoming);
+    next.set(key, kept);
   }
   return next;
 }

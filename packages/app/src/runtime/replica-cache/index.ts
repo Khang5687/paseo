@@ -412,7 +412,7 @@ const StoredWorkspaceSchema = z.strictObject({
   status: z.enum(["needs_input", "failed", "running", "waiting", "attention", "done"]),
   statusEnteredAt: IsoDateSchema.nullable(),
   // Optional: hosts that predate it send none, and it comes only with needs_input.
-  terminalAsks: z.boolean().optional(),
+  askedBy: z.strictObject({ agentIds: z.array(z.string()), terminal: z.boolean() }).optional(),
   // Optional because entries written before the count existed have none.
   runningSubagentCount: z.number().optional(),
   // Required, with null for a daemon that does not send it: a row cached without the key would
@@ -501,9 +501,10 @@ const DirectoryCheckpointSchema = z.strictObject({
 // written before asleep agents persisted modes, controls, options, and runtimeInfo (and before the
 // daemon persisted asleep modes and capabilities). Version 5 was written by two lines of builds:
 // one dropped those fields, the other dropped questions, to-dos and permission requests, and a
-// current cursor never sends either again. Rejecting them revalidates directory contents once
+// current cursor never sends either again. Version 6 was written before chats kept whether their
+// unread reply asks something. Rejecting them revalidates directory contents once
 // without evicting cached rows or timelines.
-const DIRECTORY_CHECKPOINT_VERSION = 6;
+const DIRECTORY_CHECKPOINT_VERSION = 7;
 
 const StoredDirectoryCheckpointSchema = z.strictObject({
   version: z.literal(DIRECTORY_CHECKPOINT_VERSION),
@@ -976,7 +977,7 @@ function serializeWorkspace(workspace: WorkspaceDescriptor): StoredWorkspace {
     metadata: workspace.metadata ?? {},
     status: workspace.status,
     statusEnteredAt: workspace.statusEnteredAt?.toISOString() ?? null,
-    terminalAsks: workspace.terminalAsks,
+    askedBy: workspace.askedBy,
     runningSubagentCount: workspace.runningSubagentCount,
     waitingOn: workspace.waitingOn ?? null,
     heartbeatCount: workspace.heartbeatCount ?? null,

@@ -204,7 +204,7 @@ function workspacePayload(): WorkspaceDescriptorPayload {
     name: "main",
     status: "running",
     statusEnteredAt: "2026-07-18T08:00:00.000Z",
-    terminalAsks: false,
+    askedBy: { agentIds: [], terminal: false },
     activityAt: null,
     archivingAt: null,
     diffStat: null,
@@ -582,6 +582,10 @@ describe("ReplicaCache", () => {
     [
       "by a build that kept only half of an agent row",
       (checkpoint: DirectoryCheckpoint): unknown => ({ version: 5, cursors: checkpoint }),
+    ],
+    [
+      "before chats kept whether their unread reply asks something",
+      (checkpoint: DirectoryCheckpoint): unknown => ({ version: 6, cursors: checkpoint }),
     ],
   ])(
     "rejects checkpoints written %s without discarding cached rows or timelines",

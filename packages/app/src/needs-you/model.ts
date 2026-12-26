@@ -211,15 +211,17 @@ function toOwnerTodoRow(input: {
 
 /**
  * The chat's agents that may ask the owner for something. One on hold asks for nothing until it is
- * resumed (docs/pause.md); its questions and to-dos stay readable in the chat itself.
+ * resumed (docs/pause.md); its questions and to-dos stay readable in the chat itself. A hidden one
+ * reports to the agent that started it.
  */
 function askingAgentIds(
   session: Pick<SessionState, "agents" | "threadAgents">,
   workspaceId: string,
 ): string[] {
-  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).filter(
-    (agentId) => !session.agents.get(agentId)?.pausedBy,
-  );
+  return (session.threadAgents.get(workspaceId)?.agentIds ?? []).filter((agentId) => {
+    const agent = session.agents.get(agentId);
+    return !agent?.pausedBy && !agent?.background;
+  });
 }
 
 /** Since when the chat waits on the owner (null when nobody said); undefined when it does not. */
