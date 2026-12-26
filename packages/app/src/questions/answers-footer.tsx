@@ -11,7 +11,6 @@ export function AnswersFooter({
   getCopyText,
   answered,
   sending,
-  connected = true,
   onSend,
   style,
   ids,
@@ -21,8 +20,6 @@ export function AnswersFooter({
   getCopyText: () => string | null;
   answered: number;
   sending: boolean;
-  /** False while the one host that takes the answers is away. */
-  connected?: boolean;
   onSend: () => void;
   style?: StyleProp<ViewStyle>;
   /** The test IDs' prefix. */
@@ -38,7 +35,7 @@ export function AnswersFooter({
         <Button
           variant="default"
           size="sm"
-          disabled={answered === 0 || !connected}
+          disabled={answered === 0}
           loading={sending}
           onPress={onSend}
           testID={`${ids}-send`}

@@ -8,6 +8,7 @@ import { useHostReaches } from "@/hosts/use-host-reach";
 import { usePluginNeedsYouCount } from "@/plugins/needs-you-items";
 import { hasUnsentAnswer } from "@/questions/answer-message";
 import { answerKey, useQuestionAnswerStore } from "@/questions/answer-store";
+import { useQuestionsOnTheWay } from "@/questions/on-the-way";
 import { useHostRegistryLoaded, useHosts } from "@/runtime/host-runtime";
 import { useSessionStore, type SessionState } from "@/stores/session-store";
 import {
@@ -17,6 +18,7 @@ import {
   listHeldQuestionChats,
   listNeedsYouChats,
   listOwnerTodos,
+  withoutAnswersOnTheWay,
   type ChatPlaces,
   type HeldQuestionsChat,
   type NeedsYouChat,
@@ -28,14 +30,18 @@ interface HostSessions {
   sessions: Record<string, SessionState>;
 }
 
-const selectNeedsYouChats = ({ sessions }: HostSessions) => listNeedsYouChats(sessions);
 const selectHeldQuestionChats = ({ sessions }: HostSessions) => listHeldQuestionChats(sessions);
 const selectOwnerTodos = ({ sessions }: HostSessions) => listOwnerTodos(sessions);
 const selectWorkingChats = ({ sessions }: HostSessions) => listWorkingChats(sessions);
 
 /** The rail's Needs you number: waiting chats on every host, plus what plugins count. */
 export function useNeedsYouCount(): number {
-  const chats = useSessionStore((state) => countNeedsYouChats(state.sessions));
+  const onTheWay = useQuestionsOnTheWay();
+  const chats = useSessionStore((state) =>
+    onTheWay.size === 0
+      ? countNeedsYouChats(state.sessions)
+      : withoutAnswersOnTheWay(listNeedsYouChats(state.sessions), onTheWay).length,
+  );
   return chats + usePluginNeedsYouCount();
 }
 
@@ -44,7 +50,12 @@ export function useNeedsYouCount(): number {
  * a chat streaming beside the Watch column does not render it.
  */
 export function useNeedsYouChats(): NeedsYouChat[] {
-  return useStoreWithEqualityFn(useSessionStore, selectNeedsYouChats, equal);
+  const onTheWay = useQuestionsOnTheWay();
+  const select = useCallback(
+    ({ sessions }: HostSessions) => withoutAnswersOnTheWay(listNeedsYouChats(sessions), onTheWay),
+    [onTheWay],
+  );
+  return useStoreWithEqualityFn(useSessionStore, select, equal);
 }
 
 /**
@@ -60,9 +71,11 @@ export function useAnswerableChats(): NeedsYouChat[] {
       hasUnsentAnswer(answerFor(serverId, agentId, question)),
     [answerFor, focusedCard],
   );
+  const onTheWay = useQuestionsOnTheWay();
   const select = useCallback(
-    ({ sessions }: HostSessions) => listNeedsYouChats(sessions, isInHand),
-    [isInHand],
+    ({ sessions }: HostSessions) =>
+      withoutAnswersOnTheWay(listNeedsYouChats(sessions, isInHand), onTheWay),
+    [isInHand, onTheWay],
   );
   const chats = useStoreWithEqualityFn(useSessionStore, select, equal);
   const [keepPlaces] = useState(createPlaceKeeper);

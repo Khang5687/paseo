@@ -49,7 +49,12 @@ import { isQueuedDeliveryResult, type MessageDelivery } from "@/composer/submiss
 import { sendAndConfirm } from "@/composer/submission/send-and-confirm";
 import type { PickedImageAttachmentInput } from "@/hooks/image-attachment-picker";
 import { remapImageRefsToUploadedAttachments } from "@/composer/attachments/inline-refs";
-import { toOutboxAttachments, type OutboxEntry } from "@/composer/outbox/model";
+import {
+  toOutboxAttachments,
+  type OutboxEntry,
+  type OutboxSendResult,
+} from "@/composer/outbox/model";
+import { i18n } from "@/i18n/i18next";
 
 export interface AttachmentPersister {
   persistFromBlob: (input: {
@@ -105,12 +110,14 @@ export interface ComposerCancelClient {
   cancelAgent: (agentId: string) => Promise<void> | void;
 }
 
+export interface SubmissionOptions {
+  providerSwitch?: ProviderSwitchItem;
+  /** The message waits on this device for its host, so it starts nothing there yet. */
+  waitsForHost?: boolean;
+}
+
 export interface MessageSubmissionWriter {
-  begin: (
-    agentId: string,
-    message: UserMessageItem,
-    options?: { providerSwitch?: ProviderSwitchItem },
-  ) => void;
+  begin: (agentId: string, message: UserMessageItem, options?: SubmissionOptions) => void;
   accept: (agentId: string, clientMessageId: string) => void;
   reject: (agentId: string, clientMessageId: string) => MessageSubmissionRejectionOutcome;
 }
@@ -267,7 +274,8 @@ export function cancelComposerAgent(input: CancelComposerAgentInput): Promise<vo
 }
 
 export interface DispatchComposerAgentMessageInput {
-  client: ComposerSendClient;
+  /** Null while the app has no connection to the host; only the to-send list can wait for one. */
+  client: ComposerSendClient | null;
   agentId: string;
   text: string;
   /** Some of the text came from the message box mic: the agent gets it in the spoken-input tag. */
@@ -290,8 +298,10 @@ export interface DispatchComposerAgentMessageInput {
   checkDelivery?: (clientMessageId: string) => Promise<MessageDelivery>;
   /** The client to send such a message again with, once the host answered it does not have it. */
   resendClient?: () => ComposerSendClient | null;
-  /** Sends a message with photos through the phone's to-send list. Without it: inline, once. */
+  /** The device's to-send list, which waits for a host that is away. Without it: once, now. */
   outbox?: ComposerOutbox;
+  /** The ❓ questions this message answers. */
+  questionIds?: string[];
   /**
    * The runs that wait on the chat. The host adds them to the message, so one with no words of its
    * own shows them from the start instead of an empty bubble.
@@ -304,13 +314,16 @@ export interface ComposerOutbox {
   serverId: string;
   /** The end of the agent's history the app has now; the message can only come after it. */
   since: OutboxEntry["since"];
-  send: (entry: OutboxEntry) => Promise<Exclude<MessageDelivery, "missing">>;
+  send: (entry: OutboxEntry) => Promise<OutboxSendResult>;
 }
 
+/** `waiting`: the host is away, and the message goes out by itself when it is back. */
+export type ComposerSendOutcome = "sent" | "waiting";
+
 /**
- * The to-send list entry for a send, or null when the send stays on the old path: no list, no
- * photo to upload, a host that takes pictures only inline, an upload override (voice), a staged
- * provider switch, or an attachment the list cannot store.
+ * The to-send list entry for a send, or null when the send stays on the old path: no list, a host
+ * that takes pictures only inline, an upload override (voice), a staged provider switch, or an
+ * attachment the list cannot store.
  */
 function buildOutboxEntry(
   input: Pick<
@@ -323,16 +336,16 @@ function buildOutboxEntry(
     | "spoken"
     | "attachments"
     | "attachmentSubmitFormat"
+    | "questionIds"
   >,
-  message: { id: string; text: string; activeTurnBehavior: OutboxEntry["activeTurnBehavior"] },
+  message: Pick<OutboxEntry, "id" | "text" | "activeTurnBehavior"> & { shownText: string },
 ): OutboxEntry | null {
   const { outbox } = input;
   if (!outbox || input.uploadImages || input.stagedProviderSwitch) return null;
-  if (!input.attachments.some((attachment) => attachment.kind === "image")) return null;
   // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
-  if (input.client.getLastServerInfoMessage()?.features?.uploadedImageAttachments !== true) {
-    return null;
-  }
+  const host = input.client?.getLastServerInfoMessage();
+  const hasPhotos = input.attachments.some((attachment) => attachment.kind === "image");
+  if (hasPhotos && host && host.features?.uploadedImageAttachments !== true) return null;
   const attachments = toOutboxAttachments(input.attachments);
   if (!attachments) return null;
   return {
@@ -349,7 +362,31 @@ function buildOutboxEntry(
     since: outbox.since,
     createdAt: Date.now(),
     failure: null,
+    ...(input.questionIds ? { questionIds: input.questionIds } : {}),
+    // Run results sent with no words of his own.
+    ...(message.text ? {} : { shownText: message.shownText }),
   };
+}
+
+/** The message as its chat shows it from the moment it is sent. */
+export function createSentUserMessage(input: {
+  clientMessageId: string;
+  text: string;
+  attachments: ComposerAttachment[];
+  attachmentSubmitFormat?: ComposerAttachmentSubmitFormat;
+  timestamp: Date;
+}): UserMessageItem {
+  const wire = splitComposerAttachmentsForSubmit(input.attachments, {
+    format: input.attachmentSubmitFormat,
+  });
+  const sent = separateUploadedImages(wire.attachments);
+  return createUserMessage({
+    clientMessageId: input.clientMessageId,
+    text: input.text,
+    timestamp: input.timestamp,
+    images: [...wire.images, ...sent.images],
+    attachments: sent.attachments,
+  });
 }
 
 function buildPendingProviderSwitch(
@@ -359,7 +396,7 @@ function buildPendingProviderSwitch(
 ): ProviderSwitchItem | undefined {
   if (
     !input.stagedProviderSwitch ||
-    !input.client.switchAgentProvider ||
+    !input.client?.switchAgentProvider ||
     !input.currentProvider ||
     input.stagedProviderSwitch.provider === input.currentProvider
   ) {
@@ -378,20 +415,19 @@ function buildPendingProviderSwitch(
 // oxlint-disable-next-line complexity
 export async function dispatchComposerAgentMessage(
   input: DispatchComposerAgentMessageInput,
-): Promise<void> {
+): Promise<ComposerSendOutcome> {
   const wirePayload = splitComposerAttachmentsForSubmit(input.attachments, {
     format: input.attachmentSubmitFormat,
   });
   const clientMessageId = generateMessageId();
   const timestamp = new Date();
   const text = agentMessageText(input.text, input.spoken);
-  const sent = separateUploadedImages(wirePayload.attachments);
-  const userMessage = createUserMessage({
+  const userMessage = createSentUserMessage({
     clientMessageId,
     text: text || appendTodoRunResults("", input.runResults ?? []),
+    attachments: input.attachments,
+    attachmentSubmitFormat: input.attachmentSubmitFormat,
     timestamp,
-    images: [...wirePayload.images, ...sent.images],
-    attachments: sent.attachments,
   });
   const pendingProviderSwitch = buildPendingProviderSwitch(input, clientMessageId, timestamp);
   input.submission.begin(
@@ -404,20 +440,25 @@ export async function dispatchComposerAgentMessage(
     const outboxEntry = buildOutboxEntry(input, {
       id: clientMessageId,
       text: input.text,
+      shownText: userMessage.text,
       activeTurnBehavior: input.activeTurnBehavior ?? null,
     });
     if (outboxEntry && input.outbox) {
       const delivery = await input.outbox.send(outboxEntry);
-      if (delivery === "queued") {
-        input.submission.reject(input.agentId, clientMessageId);
-        return;
-      }
-      input.submission.accept(input.agentId, clientMessageId);
-      return;
+      // The list ends the row itself.
+      if (delivery === "waiting") return "waiting";
+      if (delivery === "queued") input.submission.reject(input.agentId, clientMessageId);
+      else input.submission.accept(input.agentId, clientMessageId);
+      return "sent";
     }
-    const files = await prepareMessageFiles(input, wirePayload);
-    if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
-      const result = await input.client.switchAgentProvider(input.agentId, {
+    const { client } = input;
+    if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
+    const files = await prepareMessageFiles(
+      { client, uploadImages: input.uploadImages },
+      wirePayload,
+    );
+    if (input.stagedProviderSwitch && client.switchAgentProvider) {
+      const result = await client.switchAgentProvider(input.agentId, {
         provider: input.stagedProviderSwitch.provider,
         model: input.stagedProviderSwitch.model,
         modeId: input.stagedProviderSwitch.modeId,
@@ -430,32 +471,30 @@ export async function dispatchComposerAgentMessage(
       if (isQueuedDeliveryResult(result)) {
         input.submission.reject(input.agentId, clientMessageId);
         input.onProviderSwitchQueued?.();
-        return;
+        return "sent";
       }
       input.submission.accept(input.agentId, clientMessageId);
       await input.onProviderSwitchCommitted?.(result.agent);
-      return;
+      return "sent";
     }
     const delivery = await sendAndConfirm({
       agentId: input.agentId,
       clientMessageId,
       text,
       attachments: input.attachments,
-      client: input.client,
+      client,
       checkDelivery: input.checkDelivery,
       resendClient: input.resendClient,
-      send: (client) =>
-        client.sendAgentMessage(input.agentId, text, {
+      send: (sendClient) =>
+        sendClient.sendAgentMessage(input.agentId, text, {
           messageId: clientMessageId,
           ...(input.activeTurnBehavior ? { activeTurnBehavior: input.activeTurnBehavior } : {}),
           ...files,
         }),
     });
-    if (delivery === "queued") {
-      input.submission.reject(input.agentId, clientMessageId);
-      return;
-    }
-    input.submission.accept(input.agentId, clientMessageId);
+    if (delivery === "queued") input.submission.reject(input.agentId, clientMessageId);
+    else input.submission.accept(input.agentId, clientMessageId);
+    return "sent";
   } catch (error) {
     input.submission.reject(input.agentId, clientMessageId);
     if (error instanceof AgentProviderSwitchError && error.agent) {
@@ -467,7 +506,7 @@ export async function dispatchComposerAgentMessage(
 
 /** Uploads the pictures of a message, and points its `[Image #N]` numbers at the uploads. */
 async function prepareMessageFiles(
-  input: Pick<DispatchComposerAgentMessageInput, "client" | "uploadImages">,
+  input: Pick<DispatchComposerAgentMessageInput, "uploadImages"> & { client: ComposerSendClient },
   wirePayload: ReturnType<typeof splitComposerAttachmentsForSubmit>,
 ) {
   const { images, attachments, attachmentRefs } = wirePayload;
@@ -553,6 +592,23 @@ function buildOptimisticQueueItem(input: {
   };
 }
 
+function showInQueue(
+  input: Pick<DispatchComposerAgentMessageInput, "client" | "agentId" | "stagedProviderSwitch">,
+  message: Pick<
+    Parameters<typeof buildOptimisticQueueItem>[0],
+    "messageId" | "text" | "wirePayload"
+  >,
+) {
+  const { client, agentId, stagedProviderSwitch } = input;
+  if (!client?.sync) return null;
+  const canSwitchProvider = Boolean(client.switchAgentProvider);
+  return optimisticEnqueueAgentMessage(
+    { sync: client.sync },
+    agentId,
+    buildOptimisticQueueItem({ ...message, stagedProviderSwitch, canSwitchProvider }),
+  );
+}
+
 /**
  * Hands a message to the host's queue. The timeline gets no row until the host dispatches it;
  * until then the queue track shows it optimistically while the send is in flight. A staged
@@ -561,7 +617,9 @@ function buildOptimisticQueueItem(input: {
  * `activeTurnBehavior` is what the host does with the message once nothing keeps it waiting. It
  * matters while the agent compacts: a steer still steers the answer the compaction interrupted.
  *
- * Returns the message's id, or null when there was nothing to send.
+ * A message that waits for its host has no queue to stand in yet, so it shows in the chat until it
+ * goes out. Returns the message's id once the host has it; null when it waits, or when there was
+ * nothing to send.
  */
 export async function enqueueComposerAgentMessage(
   input: Omit<
@@ -581,38 +639,34 @@ export async function enqueueComposerAgentMessage(
     format: input.attachmentSubmitFormat,
   });
   const messageId = generateMessageId();
-  const optimistic = input.client.sync
-    ? optimisticEnqueueAgentMessage(
-        { sync: input.client.sync },
-        input.agentId,
-        buildOptimisticQueueItem({
-          messageId,
-          text: shownText,
-          wirePayload,
-          stagedProviderSwitch: input.stagedProviderSwitch,
-          canSwitchProvider: Boolean(input.client.switchAgentProvider),
-        }),
-      )
-    : null;
+  const optimistic = showInQueue(input, { messageId, text: shownText, wirePayload });
   try {
     await input.waitForAgentArchiveSettled?.();
     const outboxEntry = buildOutboxEntry(input, {
       id: messageId,
       text: trimmed,
+      shownText,
       activeTurnBehavior,
     });
     if (outboxEntry && input.outbox) {
-      await input.outbox.send(outboxEntry);
-      optimistic?.commit();
-      return messageId;
+      const delivery = await input.outbox.send(outboxEntry);
+      if (delivery !== "waiting") {
+        optimistic?.commit();
+        return messageId;
+      }
+      // No queue on this device can hold it, so the list shows it in the chat.
+      optimistic?.rollback();
+      return null;
     }
+    const { client } = input;
+    if (!client) throw new Error(i18n.t("workspace.terminal.hostDisconnected"));
     const queued = {
       messageId,
       activeTurnBehavior,
-      ...(await prepareMessageFiles(input, wirePayload)),
+      ...(await prepareMessageFiles({ client, uploadImages: input.uploadImages }, wirePayload)),
     };
-    if (input.stagedProviderSwitch && input.client.switchAgentProvider) {
-      await input.client.switchAgentProvider(input.agentId, {
+    if (input.stagedProviderSwitch && client.switchAgentProvider) {
+      await client.switchAgentProvider(input.agentId, {
         ...input.stagedProviderSwitch,
         ...queued,
         activeTurnBehavior: "queue",
@@ -627,10 +681,10 @@ export async function enqueueComposerAgentMessage(
       clientMessageId: messageId,
       text,
       attachments: input.attachments,
-      client: input.client,
+      client,
       checkDelivery: input.checkDelivery,
       resendClient: input.resendClient,
-      send: (client) => client.sendAgentMessage(input.agentId, text, queued),
+      send: (sendClient) => sendClient.sendAgentMessage(input.agentId, text, queued),
     });
     optimistic?.commit();
     return messageId;

@@ -1,10 +1,11 @@
 import { useCallback, useState } from "react";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import type { ActiveTurnBehavior, AgentOpenQuestion } from "@getpaseo/protocol/messages";
 import { resolveSendNowBehavior } from "@/composer/input/state";
-import { isTransientSendError } from "@/composer/outbox/model";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
+import { goesOutText } from "@/hosts/goes-out-text";
 import { answerOnCard, buildAnswerMessage, isQuestionAnswered } from "@/questions/answer-message";
 import {
   answerKey,
@@ -12,7 +13,6 @@ import {
   useQuestionAnswerStore,
 } from "@/questions/answer-store";
 import { sendQuestionAnswers } from "@/questions/send-answers";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { questionKey, type AnswerFor, type NeedsYouChat } from "./model";
 
@@ -50,6 +50,11 @@ export function countAnswers(chats: readonly NeedsYouChat[], answerFor: AnswerFo
   return { total, answered };
 }
 
+/** What the toast after one Send says. */
+export function sentToastText(t: TFunction, count: number, waitsForHost: string | null): string {
+  return waitsForHost ? goesOutText(t, waitsForHost) : t("needsYou.sent", { count });
+}
+
 /** Why a send failed, in the error's own words; null when it has none. */
 export function readFailureReason(error: unknown): string | null {
   return (error instanceof Error && error.message.trim()) || null;
@@ -60,6 +65,8 @@ export interface SendEveryChatResult {
   sentChats: number;
   /** The questions those messages answered (`questionKey`); the host closes them shortly. */
   sentQuestions: string[];
+  /** A host one of them waits for; null when every message is with its host. */
+  waitsForHost: string | null;
 }
 
 /**
@@ -70,20 +77,12 @@ export async function sendEveryChat(input: {
   chats: readonly NeedsYouChat[];
   answerFor: AnswerFor;
   activeTurnBehavior: ActiveTurnBehavior;
-  /**
-   * The host is away (`offline`), or it did not take the message; `reason` is the error's own
-   * words.
-   */
-  onFailed: (chat: NeedsYouChat, reason: string | null, offline: boolean) => void;
+  /** The host did not take the message; `reason` is the error's own words. */
+  onFailed: (chat: NeedsYouChat, reason: string | null) => void;
 }): Promise<SendEveryChatResult> {
-  const runtime = getHostRuntimeStore();
+  let waitsForHost: string | null = null;
   const results = await Promise.all(
     input.chats.map(async (chat): Promise<string[] | null> => {
-      const client = runtime.getClient(chat.serverId);
-      if (!client) {
-        if (countAnswers([chat], input.answerFor).answered > 0) input.onFailed(chat, null, true);
-        return null;
-      }
       try {
         const sent = await Promise.all(
           chat.questionGroups.map(async (group) => {
@@ -91,32 +90,32 @@ export async function sendEveryChat(input: {
               input.answerFor(chat.serverId, group.agentId, question);
             // Read before sending: a sent message clears this device's copies.
             const ids = buildAnswerMessage(group.questions, answerFor)?.questionIds ?? [];
-            const didSend = await sendQuestionAnswers({
-              client,
+            const outcome = await sendQuestionAnswers({
               serverId: chat.serverId,
               agentId: group.agentId,
               questions: group.questions,
               answerFor,
               activeTurnBehavior: input.activeTurnBehavior,
             });
-            return didSend ? ids.map((id) => questionKey(chat.serverId, group.agentId, id)) : [];
+            if (outcome === "waiting") waitsForHost = chat.serverId;
+            return outcome ? ids.map((id) => questionKey(chat.serverId, group.agentId, id)) : [];
           }),
         );
         const keys = sent.flat();
         return keys.length > 0 ? keys : null;
       } catch (error) {
-        input.onFailed(chat, readFailureReason(error), isTransientSendError(error));
+        input.onFailed(chat, readFailureReason(error));
         return null;
       }
     }),
   );
   const sentKeys = results.filter((keys): keys is string[] => keys !== null);
-  return { sentChats: sentKeys.length, sentQuestions: sentKeys.flat() };
+  return { sentChats: sentKeys.length, sentQuestions: sentKeys.flat(), waitsForHost };
 }
 
 /**
- * Send with the page's toasts: "Sent to 2 chats", one error per chat that failed, and one line
- * for every chat whose host is away: their answers are kept on this device.
+ * Send with the page's toasts: "Sent to 2 chats" or "Goes out when omen is back", and one error
+ * per chat that failed.
  */
 export function useSendEveryChat(answerFor: AnswerFor) {
   const { t } = useTranslation();
@@ -127,19 +126,15 @@ export function useSendEveryChat(answerFor: AnswerFor) {
     async (chats: readonly NeedsYouChat[]): Promise<SendEveryChatResult> => {
       recordTap("needs_you_answer");
       setSending(true);
-      let anyOffline = false;
       try {
         const result = await sendEveryChat({
           chats,
           answerFor,
           activeTurnBehavior: resolveSendNowBehavior(settings),
-          onFailed: (chat, _reason, offline) => {
-            if (offline) anyOffline = true;
-            else toast.error(t("needsYou.sendFailed", { title: chat.title }));
-          },
+          onFailed: (chat) => toast.error(t("needsYou.sendFailed", { title: chat.title })),
         });
-        if (anyOffline) toast.error(t("questions.notConnected"));
-        if (result.sentChats > 0) toast.show(t("needsYou.sent", { count: result.sentChats }));
+        if (result.sentChats > 0)
+          toast.show(sentToastText(t, result.sentChats, result.waitsForHost));
         return result;
       } finally {
         setSending(false);

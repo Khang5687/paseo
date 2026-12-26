@@ -1,13 +1,15 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { ActiveTurnBehavior } from "@getpaseo/protocol/messages";
-import { dispatchComposerAgentMessage } from "@/composer/actions";
+import { dispatchComposerAgentMessage, type ComposerSendOutcome } from "@/composer/actions";
 import { resolveSendNowBehavior } from "@/composer/input/state";
+import { createComposerOutbox } from "@/composer/outbox";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
+import { goesOutText } from "@/hosts/goes-out-text";
 import type { AnswerFor, NeedsYouChat } from "@/needs-you/model";
-import { readFailureReason, sendEveryChat } from "@/needs-you/send-every-chat";
+import { readFailureReason, sendEveryChat, sentToastText } from "@/needs-you/send-every-chat";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { recordTap } from "@/usage-store/taps";
 import { holdSendingAnswers, listAnsweredKeys } from "./model";
@@ -22,22 +24,22 @@ async function sendMessage(
   { serverId, agentId }: { serverId: string; agentId: string },
   text: string,
   activeTurnBehavior: ActiveTurnBehavior,
-): Promise<void> {
-  const client = getHostRuntimeStore().getClient(serverId);
-  if (!client) throw new Error();
-  await dispatchComposerAgentMessage({
-    client,
+): Promise<ComposerSendOutcome> {
+  return await dispatchComposerAgentMessage({
+    client: getHostRuntimeStore().getClient(serverId),
     agentId,
     text,
     attachments: [],
     submission: createMessageSubmissionWriter(serverId),
+    outbox: createComposerOutbox(serverId, agentId),
     activeTurnBehavior,
   });
 }
 
 async function sendReply(reply: BoardReply, activeTurnBehavior: ActiveTurnBehavior) {
-  await sendMessage(reply, reply.text.trim(), activeTurnBehavior);
+  const outcome = await sendMessage(reply, reply.text.trim(), activeTurnBehavior);
   takeOutBoardReply(reply.key);
+  return outcome;
 }
 
 /** A key that says a fixed line to a chat ("Try again"). It goes at once, and a toast says so. */
@@ -51,8 +53,12 @@ export function useBoardMessage(): (
   return useCallback(
     async (chat, text) => {
       try {
-        await sendMessage(chat, text, resolveSendNowBehavior(settings));
-        toast.show(t("markup.sent", { title: chat.title }));
+        const outcome = await sendMessage(chat, text, resolveSendNowBehavior(settings));
+        toast.show(
+          outcome === "waiting"
+            ? goesOutText(t, chat.serverId)
+            : t("markup.sent", { title: chat.title }),
+        );
       } catch {
         toast.error(t("needsYou.sendFailed", { title: chat.title }));
       }
@@ -106,13 +112,10 @@ export function useBoardSend(answerFor: AnswerFor): {
           }),
           Promise.all(
             replies.map((reply) =>
-              sendReply(reply, activeTurnBehavior).then(
-                () => true,
-                (error: unknown) => {
-                  fail(reply, { questions: [], reason: readFailureReason(error) });
-                  return false;
-                },
-              ),
+              sendReply(reply, activeTurnBehavior).catch((error: unknown) => {
+                fail(reply, { questions: [], reason: readFailureReason(error) });
+                return null;
+              }),
             ),
           ),
         ]);
@@ -121,7 +124,9 @@ export function useBoardSend(answerFor: AnswerFor): {
           replies.filter((_, index) => replyResults[index]).map(chatKeyOf),
         );
         const sentChats = answers.sentChats + repliedChats.size;
-        if (sentChats > 0) toast.show(t("needsYou.sent", { count: sentChats }));
+        const waitingReply = replies.find((_, index) => replyResults[index] === "waiting");
+        const waitsForHost = answers.waitsForHost ?? waitingReply?.serverId ?? null;
+        if (sentChats > 0) toast.show(sentToastText(t, sentChats, waitsForHost));
         if (answers.sentQuestions.length > 0) onSent(answers.sentQuestions);
       } finally {
         setSendFailures(failures);

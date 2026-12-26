@@ -395,7 +395,8 @@ export const en = {
     sendInBackground: {
       notice_one: "Sending {{count}} photo to {{chat}}",
       notice_other: "Sending {{count}} photos to {{chat}}",
-      channel: "Sending photos",
+      messageNotice: "Sending a message to {{chat}}",
+      channel: "Sending messages",
       untitledChat: "a chat",
     },
     errors: {
@@ -3428,7 +3429,6 @@ export const en = {
     draft: "Not finished, so Send skips it.",
     useDraft: "Use it",
     sentWaiting: 'You sent: "{{text}}". Waiting for the agent.',
-    notConnected: "Not connected. Your answers are kept, tap Send again.",
     pillNotSent_one: "{{count}} answer not sent",
     pillNotSent_other: "{{count}} answers not sent",
   },
@@ -3724,7 +3724,6 @@ export const en = {
       more_other: "{{count}} more need you",
       openChat: "Open chat ›",
       send: "Send",
-      notConnected: "Not connected. Nothing was sent, try again.",
     },
     loading: "Loading your chats…",
     hostsAway: "Not connected: {{hosts}}. Chats there may be missing here.",
@@ -4934,9 +4933,9 @@ export const en = {
           "Count which screens and buttons you use on this device, for Agent usage. Names and counts only, never text.",
       },
       sendPhotosInBackground: {
-        label: "Keep sending photos in the background",
+        label: "Keep sending in the background",
         description:
-          "Save messages with photos on this device and finish sending them after a lost connection or when you leave the app",
+          "Finish sending photos, and messages that wait for their host, when you leave the app",
       },
       pluginExecutionBypass: {
         label: "Run plugins without asking",

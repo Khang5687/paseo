@@ -24,7 +24,7 @@ import { queuedItem, startAgentQueueDaemon } from "@/test/agent-queue-daemon";
 import { garbageCollectAttachments, persistAttachmentFromBytes } from "@/attachments/service";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
-import type { OutboxEntry } from "@/composer/outbox/model";
+import type { OutboxEntry, OutboxSendResult } from "@/composer/outbox/model";
 import type {
   AgentAttachment,
   ForgeSearchItem,
@@ -1078,7 +1078,7 @@ describe("dispatchComposerAgentMessage", () => {
   });
 
   describe("with the phone's to-send list", () => {
-    function outbox(delivery: "delivered" | "queued" = "delivered") {
+    function outbox(delivery: OutboxSendResult = "delivered") {
       const entries: OutboxEntry[] = [];
       return {
         entries,
@@ -1135,14 +1135,32 @@ describe("dispatchComposerAgentMessage", () => {
       expect(stream.tail.get("agent")).toHaveLength(1);
     });
 
-    it("sends a message without photos directly", async () => {
+    it("hands a message without photos to the list too, also with no client yet", async () => {
+      const list = outbox();
+      const stream = createFakeStream();
+
+      const sent = await dispatchComposerAgentMessage({
+        client: null,
+        agentId: "agent",
+        text: "no photos",
+        attachments: [],
+        submission: stream,
+        outbox: list,
+      });
+
+      expect(sent).toBe("sent");
+      expect(list.entries[0]).toMatchObject({ text: "no photos", attachments: [] });
+      expect(stream.tail.get("agent")).toHaveLength(1);
+    });
+
+    it("sends what the list cannot store directly", async () => {
       const list = outbox();
       const client = createFakeSendClient();
       await dispatchComposerAgentMessage({
         client,
         agentId: "agent",
-        text: "no photos",
-        attachments: [],
+        text: "this button",
+        attachments: [browserElementWorkspaceAttachment()],
         submission: createFakeStream(),
         outbox: list,
       });
@@ -1429,7 +1447,12 @@ describe("enqueueComposerAgentMessage", () => {
   it("sends nothing for an empty message with no attachments", async () => {
     const client = createFakeSendClient();
 
-    await enqueueComposerAgentMessage({ client, agentId: "agent", text: "  ", attachments: [] });
+    await enqueueComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "  ",
+      attachments: [],
+    });
 
     expect(client.calls).toEqual([]);
   });
@@ -1464,7 +1487,11 @@ describe("enqueueComposerAgentMessage", () => {
     };
     await enqueueComposerAgentMessage(input);
     // Nothing to send leaves the switch with the composer.
-    await enqueueComposerAgentMessage({ ...input, text: " ", attachments: [] });
+    await enqueueComposerAgentMessage({
+      ...input,
+      text: " ",
+      attachments: [],
+    });
 
     expect(queuedSwitches).toBe(1);
     expect(client.calls).toEqual([]);
@@ -1492,7 +1519,12 @@ describe("enqueueComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection });
 
     await expect(
-      enqueueComposerAgentMessage({ client, agentId: "agent", text: "hello", attachments: [] }),
+      enqueueComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "hello",
+        attachments: [],
+      }),
     ).rejects.toBe(rejection);
   });
 

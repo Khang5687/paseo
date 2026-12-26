@@ -9,12 +9,11 @@ import { PermissionRequestCard } from "@/agent-stream/view";
 import { Button } from "@/components/ui/button";
 import { MenuTextField } from "@/components/ui/menu";
 import { resolveSendNowBehavior } from "@/composer/input/state";
-import { isTransientSendError } from "@/composer/outbox/model";
+import { goesOutText } from "@/hosts/goes-out-text";
 import { useToast } from "@/contexts/toast-context";
 import { useAppSettings } from "@/hooks/use-settings";
 import { questionHeading } from "@/questions/question-card";
 import { sendQuestionAnswers } from "@/questions/send-answers";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { buildNeedsYouRoute } from "@/utils/host-routes";
 import { recordTap } from "@/usage-store/taps";
@@ -94,7 +93,7 @@ export function ProjectPeek({
     return (
       <View style={styles.container} testID={testID}>
         <Text style={styles.sent} testID={`${testID}-sent`}>
-          {t("needsYou.peek.sent", { answer: sentText })}
+          {sentText}
         </Text>
       </View>
     );
@@ -189,34 +188,23 @@ function PeekQuestion({
 
   const send = useCallback(
     (answer: Omit<AgentQuestionAnswer, "updatedAt">, shown: string) => {
-      const client = getHostRuntimeStore().getClient(chat.serverId);
-      if (!client) {
-        toast.error(t("needsYou.peek.notConnected"));
-        return;
-      }
       recordTap("needs_you_answer");
       setSending(true);
       onSending();
       const full: AgentQuestionAnswer = { ...answer, updatedAt: Date.now() };
       void sendQuestionAnswers({
-        client,
         serverId: chat.serverId,
         agentId,
         questions: [question],
         answerFor: () => full,
         activeTurnBehavior: resolveSendNowBehavior(settings),
       })
-        .then((sent) => {
-          if (sent) onSent(shown);
-          return sent;
+        .then((outcome) => {
+          if (outcome === "sent") onSent(t("needsYou.peek.sent", { answer: shown }));
+          if (outcome === "waiting") onSent(goesOutText(t, chat.serverId));
+          return outcome;
         })
-        .catch((error: unknown) =>
-          toast.error(
-            isTransientSendError(error)
-              ? t("needsYou.peek.notConnected")
-              : t("needsYou.sendFailed", { title: chat.title }),
-          ),
-        )
+        .catch(() => toast.error(t("needsYou.sendFailed", { title: chat.title })))
         .finally(() => setSending(false));
     },
     [agentId, chat.serverId, chat.title, onSending, onSent, question, settings, t, toast],

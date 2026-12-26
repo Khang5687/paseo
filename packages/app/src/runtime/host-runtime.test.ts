@@ -1949,6 +1949,32 @@ describe("HostRuntimeController", () => {
     await controller.stop();
   });
 
+  it("rule: a host the app never reached is there at once when he asks for it, however long it was away", async () => {
+    useHostRuntimeClock();
+    await assertProperty(
+      asyncProperty(integer({ min: 0, max: 600 }), async (seconds) => {
+        const latencies: Record<string, number | Error> = {
+          "direct:lan:6767": new Error("no network"),
+          "relay:relay.paseo.sh:443": new Error("no network"),
+        };
+        const controller = new HostRuntimeController({
+          host: makeHost(),
+          deps: makeDeps(latencies, []),
+        });
+        await controller.start();
+        await vi.advanceTimersByTimeAsync(seconds * 1000);
+        latencies["relay:relay.paseo.sh:443"] = 20;
+
+        controller.reconnectNow();
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(controller.getSnapshot().connectionStatus).toBe("online");
+        await controller.stop();
+      }),
+      { numRuns: 25 },
+    );
+  });
+
   /** Signs in for real, over sockets that run `signIn` with the connection's id. */
   function startWithSignIn(
     connections: HostConnection[],
@@ -2050,6 +2076,28 @@ describe("HostRuntimeController", () => {
         expect(await msUntilOnline(startedAfterMs, true)).toBeLessThanOrEqual(withFirstLimits);
       }),
       { numRuns: 100 },
+    );
+  });
+
+  it("rule: on a new network the app does not wait for a try from the old one", async () => {
+    useHostRuntimeClock();
+    let isReachable = false;
+    const signIn = async () => {
+      if (!isReachable) await never();
+    };
+    await assertProperty(
+      asyncProperty(integer({ min: 0, max: 90_000 }), async (offlineMs) => {
+        isReachable = false;
+        const { controller } = startWithSignIn([liveAddress, deadAddress], signIn);
+        await vi.advanceTimersByTimeAsync(offlineMs);
+        isReachable = true;
+        controller.networkChanged();
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(controller.getSnapshot().connectionStatus).toBe("online");
+        await controller.stop();
+      }),
+      { numRuns: 50 },
     );
   });
 
@@ -4343,6 +4391,32 @@ describe("HostRuntimeStore", () => {
       expect(world.clients.map((client) => client.suspendCalls)).toEqual([0, 0]);
       vi.advanceTimersByTime(1);
       expect(world.clients.map((client) => client.suspendCalls)).toEqual([1, 1]);
+    } finally {
+      world.dispose();
+    }
+  });
+
+  it("tries the hosts now when asked, and leaves the ones it closed alone", async () => {
+    const world = await startTwoRelayHosts(NATIVE_BACKGROUND_POLICY);
+    const tries = () => world.clients.map((client) => client.connectionVerifications);
+    try {
+      world.store.reconnectNow("srv_a");
+      expect(tries()).toEqual([1, 0]);
+      world.store.networkChanged();
+      expect(tries()).toEqual([2, 1]);
+
+      // On a slow link a sign-in takes longer than the time to his next message.
+      world.clients[0]!.setConnectionState({ status: "connecting", attempt: 1 });
+      world.store.reconnectNow("srv_a");
+      expect(tries()).toEqual([2, 1]);
+      world.store.networkChanged();
+      expect(tries()).toEqual([3, 2]);
+
+      world.changeAppState("background");
+      vi.advanceTimersByTime(60_000);
+      world.store.reconnectNow("srv_a");
+      world.store.networkChanged();
+      expect(tries()).toEqual([3, 2]);
     } finally {
       world.dispose();
     }

@@ -398,7 +398,8 @@ export const es: TranslationResources = {
     sendInBackground: {
       notice_one: "Enviando {{count}} foto a {{chat}}",
       notice_other: "Enviando {{count}} fotos a {{chat}}",
-      channel: "Envío de fotos",
+      messageNotice: "Enviando un mensaje a {{chat}}",
+      channel: "Envío de mensajes",
       untitledChat: "un chat",
     },
     errors: {
@@ -3474,7 +3475,6 @@ export const es: TranslationResources = {
     draft: "Sin terminar, así que Enviar la omite.",
     useDraft: "Usarlo",
     sentWaiting: "Enviaste: «{{text}}». Esperando al agente.",
-    notConnected: "Sin conexión. Tus respuestas se conservan, toca Enviar otra vez.",
     pillNotSent_one: "{{count}} respuesta sin enviar",
     pillNotSent_other: "{{count}} respuestas sin enviar",
   },
@@ -3770,7 +3770,6 @@ export const es: TranslationResources = {
       more_other: "{{count}} más para ti",
       openChat: "Abrir chat ›",
       send: "Enviar",
-      notConnected: "Sin conexión. No se envió nada, inténtalo de nuevo.",
     },
     loading: "Cargando tus chats…",
     hostsAway: "Sin conexión: {{hosts}}. Pueden faltar chats de ahí.",
@@ -4856,9 +4855,9 @@ export const es: TranslationResources = {
           "Cuenta qué pantallas y botones usas en este dispositivo, para Uso de agentes. Solo nombres y cuentas, nunca texto.",
       },
       sendPhotosInBackground: {
-        label: "Seguir enviando fotos en segundo plano",
+        label: "Seguir enviando en segundo plano",
         description:
-          "Guarda en este dispositivo los mensajes con fotos y termina de enviarlos tras perder la conexión o al salir de la app",
+          "Termina de enviar las fotos y los mensajes que esperan a su host cuando sales de la app",
       },
       pluginExecutionBypass: {
         label: "Ejecutar plugins sin preguntar",

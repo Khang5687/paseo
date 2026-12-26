@@ -397,7 +397,8 @@ export const ko: TranslationResources = {
     sendInBackground: {
       notice_one: "{{chat}}에 사진 {{count}}장 보내는 중",
       notice_other: "{{chat}}에 사진 {{count}}장 보내는 중",
-      channel: "사진 보내기",
+      messageNotice: "{{chat}}에 메시지 보내는 중",
+      channel: "메시지 보내기",
       untitledChat: "채팅",
     },
     errors: {
@@ -3431,7 +3432,6 @@ export const ko: TranslationResources = {
     draft: "아직 끝나지 않아 보내기에서 제외됩니다.",
     useDraft: "사용",
     sentWaiting: '보냄: "{{text}}". 에이전트를 기다리는 중입니다.',
-    notConnected: "연결되지 않았습니다. 답변은 보관됩니다. 보내기를 다시 누르세요.",
     pillNotSent_one: "보내지 않은 답변 {{count}}개",
     pillNotSent_other: "보내지 않은 답변 {{count}}개",
   },
@@ -3727,7 +3727,6 @@ export const ko: TranslationResources = {
       more_other: "{{count}}개 더 응답 필요",
       openChat: "채팅 열기 ›",
       send: "보내기",
-      notConnected: "연결되지 않았습니다. 아무것도 보내지 않았습니다. 다시 시도하세요.",
     },
     loading: "채팅을 불러오는 중…",
     hostsAway: "연결되지 않음: {{hosts}}. 그곳의 채팅이 빠져 있을 수 있습니다.",
@@ -4855,9 +4854,8 @@ export const ko: TranslationResources = {
           "이 기기에서 쓰는 화면과 버튼을 세어 에이전트 사용량에 보여 줍니다. 이름과 횟수만, 텍스트는 저장하지 않습니다.",
       },
       sendPhotosInBackground: {
-        label: "백그라운드에서 사진 계속 보내기",
-        description:
-          "사진이 있는 메시지를 이 기기에 저장하고 연결이 끊기거나 앱을 나가도 끝까지 보냅니다",
+        label: "백그라운드에서 계속 보내기",
+        description: "앱을 나가도 사진과 호스트를 기다리는 메시지를 끝까지 보냅니다",
       },
       pluginExecutionBypass: {
         label: "확인 없이 플러그인 실행",

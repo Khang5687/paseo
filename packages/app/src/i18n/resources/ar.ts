@@ -417,7 +417,8 @@ export const ar: TranslationResources = {
       notice_two: "جارٍ إرسال صورتين ({{count}}) إلى {{chat}}",
       notice_few: "جارٍ إرسال {{count}} صور إلى {{chat}}",
       notice_many: "جارٍ إرسال {{count}} صورة إلى {{chat}}",
-      channel: "إرسال الصور",
+      messageNotice: "جارٍ إرسال رسالة إلى {{chat}}",
+      channel: "إرسال الرسائل",
       untitledChat: "محادثة",
     },
     errors: {
@@ -3484,7 +3485,6 @@ export const ar: TranslationResources = {
     draft: "غير مكتملة، لذلك يتخطاها الإرسال.",
     useDraft: "استخدمها",
     sentWaiting: "أرسلت: «{{text}}». بانتظار الوكيل.",
-    notConnected: "غير متصل. إجاباتك محفوظة، اضغط إرسال مرة أخرى.",
     pillNotSent_one: "إجابة واحدة لم تُرسل ({{count}})",
     pillNotSent_other: "{{count}} إجابة لم تُرسل",
     pillNotSent_zero: "لا إجابات غير مرسلة ({{count}})",
@@ -3845,7 +3845,6 @@ export const ar: TranslationResources = {
       more_many: "{{count}} أخرى بانتظارك",
       openChat: "افتح المحادثة ›",
       send: "إرسال",
-      notConnected: "غير متصل. لم يُرسل شيء، حاول مرة أخرى.",
     },
     loading: "جارٍ تحميل محادثاتك…",
     hostsAway: "غير متصل: {{hosts}}. قد تنقص محادثاته هنا.",
@@ -4995,9 +4994,8 @@ export const ar: TranslationResources = {
           "احسب الشاشات والأزرار التي تستخدمها على هذا الجهاز لصفحة استخدام الوكلاء. أسماء وأعداد فقط، بلا أي نص.",
       },
       sendPhotosInBackground: {
-        label: "متابعة إرسال الصور في الخلفية",
-        description:
-          "احفظ الرسائل التي تحتوي على صور على هذا الجهاز وأكمل إرسالها بعد انقطاع الاتصال أو عند مغادرة التطبيق",
+        label: "متابعة الإرسال في الخلفية",
+        description: "أكمل إرسال الصور والرسائل التي تنتظر المضيف عند مغادرة التطبيق",
       },
       pluginExecutionBypass: {
         label: "تشغيل الإضافات دون سؤال",

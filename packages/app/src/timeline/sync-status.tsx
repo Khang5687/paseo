@@ -6,6 +6,7 @@ import { withUnistyles } from "react-native-unistyles";
 import { ToastViewport, type ToastState } from "@/components/toast-host";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { selectAgentTimelineTurnPresentation, useSessionStore } from "@/stores/session-store";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSlowMessages } from "./use-slow-messages";
 
 const spinnerColor = (theme: Theme) => ({ color: theme.colors.foreground });
@@ -50,9 +51,12 @@ export function TimelineSyncStatus({
             variant: "default",
             durationMs: null,
             testID: `agent-${state}-toast`,
+            ...(state === "reconnecting"
+              ? { onPress: () => getHostRuntimeStore().reconnectNow(serverId) }
+              : {}),
           }
         : null,
-    [state, label],
+    [state, label, serverId],
   );
   return (
     <ToastViewport

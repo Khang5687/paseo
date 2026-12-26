@@ -16,10 +16,11 @@ import {
 import {
   acceptMessageSubmission,
   beginMessageSubmission,
-  hasActiveMessageSubmission,
+  hasSubmissionOnItsWay,
   hasSubmissionAwaitingHost,
   observeMessageSubmissionCanonical,
   rejectMessageSubmission,
+  setMessageSubmissionWaiting,
   type MessageSubmissionRecord,
   type MessageSubmissionRejectionOutcome,
 } from "@/composer/submission/model";
@@ -665,7 +666,7 @@ export function selectAgentTimelineTurnPresentation(
   return resolveTimelineTurnPresentation(
     selectAgentTurnPresentation(session, agentId),
     session?.agentTimelineUnsettledTurn.get(agentId),
-    hasActiveMessageSubmission(session?.messageSubmissions.get(agentId)),
+    hasSubmissionOnItsWay(session?.messageSubmissions.get(agentId)),
   );
 }
 
@@ -940,7 +941,14 @@ interface SessionStoreActions {
     serverId: string,
     agentId: string,
     message: UserMessageItem,
-    options?: { providerSwitch?: ProviderSwitchItem },
+    options?: { providerSwitch?: ProviderSwitchItem; waitsForHost?: boolean },
+  ) => void;
+  /** Whether the message waits on this device for its host. */
+  setAgentMessageSubmissionWaiting: (
+    serverId: string,
+    agentId: string,
+    clientMessageId: string,
+    waitsForHost: boolean,
   ) => void;
   acceptAgentMessageSubmission: (
     serverId: string,
@@ -1643,7 +1651,10 @@ export const useSessionStore = create<SessionStore>()(
           });
           const submissions = beginMessageSubmission(
             session.messageSubmissions.get(agentId) ?? [],
-            { clientMessageId: message.clientMessageId },
+            {
+              clientMessageId: message.clientMessageId,
+              ...(options?.waitsForHost ? { waitsForHost: true } : {}),
+            },
             hostPromptedAt(session, agentId),
           );
           const messageSubmissions = new Map(session.messageSubmissions);
@@ -1665,6 +1676,21 @@ export const useSessionStore = create<SessionStore>()(
                 messageSubmissions,
               },
             },
+          };
+        });
+      },
+
+      setAgentMessageSubmissionWaiting: (serverId, agentId, clientMessageId, waitsForHost) => {
+        set((prev) => {
+          const session = prev.sessions[serverId];
+          const current = session?.messageSubmissions.get(agentId);
+          if (!session || !current) return prev;
+          const submissions = setMessageSubmissionWaiting(current, clientMessageId, waitsForHost);
+          if (submissions === current) return prev;
+          const messageSubmissions = new Map(session.messageSubmissions).set(agentId, submissions);
+          return {
+            ...prev,
+            sessions: { ...prev.sessions, [serverId]: { ...session, messageSubmissions } },
           };
         });
       },

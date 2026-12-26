@@ -397,7 +397,8 @@ export const zhCN: TranslationResources = {
     sendInBackground: {
       notice_one: "正在向 {{chat}} 发送 {{count}} 张照片",
       notice_other: "正在向 {{chat}} 发送 {{count}} 张照片",
-      channel: "发送照片",
+      messageNotice: "正在向 {{chat}} 发送消息",
+      channel: "发送消息",
       untitledChat: "对话",
     },
     errors: {
@@ -3371,7 +3372,6 @@ export const zhCN: TranslationResources = {
     draft: "尚未写完，发送时会跳过。",
     useDraft: "使用",
     sentWaiting: "你已发送：“{{text}}”。正在等待智能体。",
-    notConnected: "未连接。你的回答已保留，请再次点击发送。",
     pillNotSent_one: "{{count}} 个回答未发送",
     pillNotSent_other: "{{count}} 个回答未发送",
   },
@@ -3665,7 +3665,6 @@ export const zhCN: TranslationResources = {
       more_other: "还有 {{count}} 个等你处理",
       openChat: "打开聊天 ›",
       send: "发送",
-      notConnected: "未连接。什么都没有发送，请重试。",
     },
     loading: "正在加载你的对话…",
     hostsAway: "未连接：{{hosts}}。那里的对话可能没有显示。",
@@ -4767,8 +4766,8 @@ export const zhCN: TranslationResources = {
           "统计你在此设备上使用的界面和按钮，用于智能体用量页面。只记名称和次数，不记文字。",
       },
       sendPhotosInBackground: {
-        label: "在后台继续发送照片",
-        description: "将带照片的消息保存在此设备上，断开连接或离开应用后也会继续发送",
+        label: "在后台继续发送",
+        description: "离开应用后，继续发送照片和等待主机的消息",
       },
       pluginExecutionBypass: {
         label: "无需询问直接运行插件",

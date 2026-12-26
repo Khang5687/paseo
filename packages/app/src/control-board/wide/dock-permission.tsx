@@ -2,9 +2,9 @@ import { useCallback, useMemo, type ReactElement } from "react";
 import { Text, View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
+import { useGoesOutText } from "@/hosts/goes-out-text";
 import type { AgentPermissionAction } from "@getpaseo/protocol/agent-types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
-import { useWaitingAnswerText } from "@/agent-stream/permission-answer-notice";
 import { PermissionRequestCard } from "@/agent-stream/view";
 import { PlanCard } from "@/components/plan-card";
 import { PressHighlight } from "@/components/ui/press-highlight";
@@ -52,7 +52,7 @@ function OkDock({ serverId, permission }: PermissionDockProps): ReactElement {
   const given = usePermissionAnswer(serverId, permission);
   const { answer, pickedActionId } = given;
   const isWaiting = answer?.status === "waiting";
-  const waitingText = useWaitingAnswerText(serverId);
+  const waitingText = useGoesOutText(serverId);
   // Allow first, as his thumb expects it on every ask; the rest as the agent listed them.
   const actions = useMemo(
     () => [

@@ -1310,11 +1310,8 @@ export class HostRuntimeController {
   suspend(): void {
     if (!this.started || this.suspended) return;
     this.suspended = true;
-    this.probeRequestVersion += 1;
-    // Its results no longer count, so the first round after resume does not wait for it.
-    this.probeCycleInFlight = null;
-    this.connectionTimeouts.clear();
-    // Nor for the wait between tries, which grows to 30 s.
+    this.dropProbeCycle();
+    // The first round after resume does not wait for the pause between tries, which grows to 30 s.
     if (this.snapshot.connectionStatus !== "online") this.connectionLastProbedAt.clear();
     if (this.probeIntervalHandle) {
       clearInterval(this.probeIntervalHandle);
@@ -1330,6 +1327,37 @@ export class HostRuntimeController {
       if (this.started) this.startProbeInterval();
     }
     this.activeClient?.ensureConnected({ verify: true });
+  }
+
+  /** Ends the round on its way: its results no longer count, and the next one does not wait for it. */
+  private dropProbeCycle(): void {
+    this.probeRequestVersion += 1;
+    this.probeCycleInFlight = null;
+    this.connectionTimeouts.clear();
+  }
+
+  /** The device joined another network, which carries nothing of the tries on their way. */
+  networkChanged(): void {
+    if (this.snapshot.connectionStatus !== "online") this.dropProbeCycle();
+    this.connectNow({ replaceTry: true });
+  }
+
+  /** He asks for the host: tries now instead of after the backoff. */
+  reconnectNow(): void {
+    // A sign-in on its way is left to finish: on a slow link a new one would start from zero.
+    this.connectNow({ replaceTry: false });
+  }
+
+  private connectNow({ replaceTry }: { replaceTry: boolean }): void {
+    if (!this.started || this.suspended) return;
+    if (replaceTry || this.activeClient?.getConnectionState().status !== "connecting") {
+      this.ensureConnected({ verify: true });
+    }
+    if (this.snapshot.connectionStatus === "online") return;
+    // Each connection waits up to 30 s between tries. One on its way now is left to finish, and
+    // the next one follows at once.
+    this.connectionLastProbedAt.clear();
+    void this.runProbeCycleNow();
   }
 
   async reconnectVia(originServerId: string): Promise<void> {
@@ -3944,6 +3972,15 @@ export class HostRuntimeStore {
     for (const controller of this.controllers.values()) {
       controller.ensureConnected(options);
     }
+  }
+
+  /** Tries the host now. A host whose socket the app closed stays closed. */
+  reconnectNow(serverId: string): void {
+    this.controllers.get(serverId)?.reconnectNow();
+  }
+
+  networkChanged(): void {
+    for (const controller of this.controllers.values()) controller.networkChanged();
   }
 
   setAppVisible(visible: boolean): void {

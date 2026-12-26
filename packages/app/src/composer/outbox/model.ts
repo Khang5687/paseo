@@ -11,9 +11,9 @@ import type { ComposerAttachmentSubmitFormat } from "@/composer/attachments/subm
 import { UserComposerAttachmentSchema } from "@/stores/draft-store/state";
 
 /**
- * One message with photos on the phone's to-send list. It is saved before the first upload and
- * after each one, so a send cut off by a lost connection, or by the app being closed, picks up
- * where it stopped. See docs/send-in-background.md.
+ * One message on the device's to-send list. It is saved before it goes and after each photo, so a
+ * send cut off by a lost connection, or by the app being closed, picks up where it stopped. See
+ * docs/send-in-background.md.
  */
 export interface OutboxEntry {
   /** The message's id on the wire, the same on every try. */
@@ -22,6 +22,8 @@ export interface OutboxEntry {
   agentId: string;
   /** The words as typed, before the spoken-input tag. */
   text: string;
+  /** What the chat shows for a message with no words. */
+  shownText?: string;
   spoken: boolean;
   attachments: UserComposerAttachment[];
   attachmentSubmitFormat: ComposerAttachmentSubmitFormat;
@@ -34,15 +36,24 @@ export interface OutboxEntry {
   /** The end of the agent's history when it was sent; the message can only come after it. */
   since: { epoch: string; seq: number } | null;
   createdAt: number;
-  /** Why a send resumed after a restart failed; the chat's composer hands it back. */
+  /**
+   * Why a send nobody waits for any more failed, or "" when he took it back. The chat's composer
+   * hands it back.
+   */
   failure: string | null;
+  /** The ❓ questions the message answers. Their cards are away while it is on the list. */
+  questionIds?: string[];
 }
+
+/** How a send ends: `waiting` when the host is away and the message goes out by itself later. */
+export type OutboxSendResult = "delivered" | "queued" | "waiting";
 
 export const OutboxEntrySchema = z.strictObject({
   id: z.string(),
   serverId: z.string(),
   agentId: z.string(),
   text: z.string(),
+  shownText: z.string().optional(),
   spoken: z.boolean(),
   attachments: z.array(UserComposerAttachmentSchema),
   attachmentSubmitFormat: z.enum(["forge", "legacy-github"]),
@@ -52,6 +63,7 @@ export const OutboxEntrySchema = z.strictObject({
   since: z.strictObject({ epoch: z.string(), seq: z.number() }).nullable(),
   createdAt: z.number(),
   failure: z.string().nullable(),
+  questionIds: z.array(z.string()).optional(),
 }) satisfies z.ZodType<OutboxEntry>;
 
 /**
@@ -107,11 +119,3 @@ export function isTransientSendError(error: unknown): boolean {
 
 const TRANSIENT_MESSAGE =
   /transport (not connected|closed)|connection (aborted|lost|closed|reset)|socket|network request failed|waiting for connection/i;
-
-/** The host stayed away longer than the to-send list waits. */
-export class OutboxOfflineError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "OutboxOfflineError";
-  }
-}

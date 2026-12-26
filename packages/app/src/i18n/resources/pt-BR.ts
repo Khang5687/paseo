@@ -398,7 +398,8 @@ export const ptBR: TranslationResources = {
     sendInBackground: {
       notice_one: "Enviando {{count}} foto para {{chat}}",
       notice_other: "Enviando {{count}} fotos para {{chat}}",
-      channel: "Envio de fotos",
+      messageNotice: "Enviando uma mensagem para {{chat}}",
+      channel: "Envio de mensagens",
       untitledChat: "um chat",
     },
     errors: {
@@ -3451,7 +3452,6 @@ export const ptBR: TranslationResources = {
     draft: "Não terminada, então Enviar a ignora.",
     useDraft: "Usar",
     sentWaiting: 'Você enviou: "{{text}}". Aguardando o agente.',
-    notConnected: "Sem conexão. Suas respostas estão guardadas, toque em Enviar de novo.",
     pillNotSent_one: "{{count}} resposta não enviada",
     pillNotSent_other: "{{count}} respostas não enviadas",
   },
@@ -3747,7 +3747,6 @@ export const ptBR: TranslationResources = {
       more_other: "Mais {{count}} para você",
       openChat: "Abrir chat ›",
       send: "Enviar",
-      notConnected: "Sem conexão. Nada foi enviado, tente de novo.",
     },
     loading: "Carregando seus chats…",
     hostsAway: "Sem conexão: {{hosts}}. Podem faltar chats de lá.",
@@ -4831,9 +4830,9 @@ export const ptBR: TranslationResources = {
           "Conta quais telas e botões você usa neste dispositivo, para Uso de agentes. Só nomes e contagens, nunca texto.",
       },
       sendPhotosInBackground: {
-        label: "Continuar enviando fotos em segundo plano",
+        label: "Continuar enviando em segundo plano",
         description:
-          "Salva neste dispositivo as mensagens com fotos e termina de enviá-las após perder a conexão ou ao sair do app",
+          "Termina de enviar as fotos e as mensagens que esperam pelo host quando você sai do app",
       },
       pluginExecutionBypass: {
         label: "Executar plugins sem perguntar",

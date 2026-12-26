@@ -5,7 +5,7 @@ import type { UploadedFileAttachment } from "@getpaseo/protocol/messages";
 import type { AttachmentMetadata } from "@/attachments/types";
 import type { DeliveryCheckPage } from "@/composer/submission/delivery";
 import { deliverOutboxEntry, type OutboxClient, type OutboxDeliveryPorts } from "./deliver";
-import { OutboxOfflineError, type OutboxEntry } from "./model";
+import type { OutboxEntry } from "./model";
 
 function photo(id: string): AttachmentMetadata {
   return {
@@ -111,7 +111,7 @@ function ports(host: FakeHost, saved: OutboxEntry[] = []): OutboxDeliveryPorts {
     readBytes: async () => new Uint8Array([1, 2, 3]),
     uploadLimitBytes: async () => 1024,
     save: (next) => saved.push(next),
-    offlineMessage: "offline",
+    place: { myTurn: async () => true, setLeft: () => {} },
   };
 }
 
@@ -200,17 +200,27 @@ describe("deliverOutboxEntry", () => {
     expect(host.uploaded).toHaveLength(2);
   });
 
-  it("fails with the offline error when the host stays away", async () => {
+  it("ends without sending when he takes it back while the host is away", async () => {
     const host = new FakeHost();
     host.dropOnUpload.add(1);
     let waits = 0;
-    const offline: OutboxDeliveryPorts = {
+    const takenBack: OutboxDeliveryPorts = {
       ...ports(host),
       waitForClient: async () => (waits++ === 0 ? host.client() : null),
     };
 
-    await expect(deliverOutboxEntry(entry(2), offline)).rejects.toBeInstanceOf(OutboxOfflineError);
+    await expect(deliverOutboxEntry(entry(2), takenBack)).resolves.toBe("cancelled");
     expect(host.sends).toHaveLength(0);
+  });
+
+  it("can still be taken back after a send that never left the device", async () => {
+    const host = new FakeHost();
+    host.dropBeforeSend.add(1);
+    const saved: OutboxEntry[] = [];
+
+    await deliverOutboxEntry(entry(0), ports(host, saved));
+
+    expect(saved.map((next) => next.sendStarted)).toEqual([true, false, true]);
   });
 
   it("fails at once, without retrying, when a photo is too large", async () => {

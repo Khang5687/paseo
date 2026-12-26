@@ -1,3 +1,4 @@
+import { addNetworkStateListener } from "expo-network";
 import { useHardwareKeyboardPresent } from "@/keyboard";
 import { LaunchScreen, useNativeSplashLaunchCommit } from "@/native-splash";
 import { useIsFirstScreenDone } from "@/native-splash/first-screen-done";
@@ -117,6 +118,7 @@ import {
   resolveStartupNavigationReady,
   startHostRuntimeBootstrap,
   bindHostRuntimeAppState,
+  bindHostRuntimeNetwork,
   type StartupBlocker,
 } from "@/navigation/host-runtime-bootstrap";
 import { registerWorkspaceRouteNavigationRef } from "@/navigation/workspace-route-navigation";
@@ -328,7 +330,12 @@ async function shouldStartBuiltInDaemon(): Promise<boolean> {
 function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const store = getHostRuntimeStore();
-    return bindHostRuntimeAppState(store, AppState);
+    const unbindAppState = bindHostRuntimeAppState(store, AppState);
+    const unbindNetwork = bindHostRuntimeNetwork(store, addNetworkStateListener);
+    return () => {
+      unbindAppState();
+      unbindNetwork();
+    };
   }, []);
   useEffect(watchDroppedHosts, []);
 

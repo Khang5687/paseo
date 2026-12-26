@@ -1,12 +1,11 @@
 import type { AttachmentMetadata } from "@/attachments/types";
-import type { MessageSubmissionWriter } from "@/composer/actions";
+import type { MessageSubmissionWriter, SubmissionOptions } from "@/composer/actions";
 import { useSessionStore } from "@/stores/session-store";
 import { useSentMessageImagesStore } from "@/stores/sent-message-images-store";
 import { useMarkupStore } from "@/markup/store";
 import {
   appendSubmittedUserMessage,
   removeSubmittedUserMessage,
-  type ProviderSwitchItem,
   type UserMessageItem,
 } from "@/types/stream";
 
@@ -39,7 +38,7 @@ function appendUntrackedSubmission(
   serverId: string,
   agentId: string,
   message: UserMessageItem,
-  options?: { providerSwitch?: ProviderSwitchItem },
+  options?: SubmissionOptions,
 ) {
   const session = useSessionStore.getState().sessions[serverId];
   if (!session) return;
@@ -91,10 +90,9 @@ function createUntrackedMessageSubmissionWriter(serverId: string): MessageSubmis
 }
 
 export function createMessageSubmissionWriter(serverId: string): MessageSubmissionWriter {
-  const supportsTrackedMessageSubmissions =
-    useSessionStore.getState().sessions[serverId]?.serverInfo?.features
-      ?.canonicalSubmittedPrompts === true;
-  if (!supportsTrackedMessageSubmissions) {
+  // Null until the host answers for the first time: he may send with the host away.
+  const serverInfo = useSessionStore.getState().sessions[serverId]?.serverInfo;
+  if (serverInfo && serverInfo.features?.canonicalSubmittedPrompts !== true) {
     // COMPAT(canonicalSubmittedPrompts): added in v0.2.6; remove the gate after 2027-01-31 once daemon floor >= v0.2.6.
     return createUntrackedMessageSubmissionWriter(serverId);
   }
