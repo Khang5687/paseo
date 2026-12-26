@@ -590,6 +590,25 @@ for (const variant of variants) {
         await waits(variant, link);
         continue;
       }
+      if (LAB.startsWith("n")) {
+        if (link === "relay") continue;
+        for (const size of [15, 18]) {
+          await ask("settings", { updates: { uiBaseFontSize: size, contentFontSize: size } });
+          const notes = {
+            en: "The file did not arrive whole, so it was not saved. Try again.",
+            fr: "Le fichier n'est pas arrivé en entier, il n'a donc pas été enregistré. Réessayez.",
+            full: "This phone is full. Make some space and try again.",
+          };
+          for (const [which, message] of Object.entries(notes)) {
+            await clean();
+            await openFromChat("report.docx");
+            await ask("failedNote", { fileName: which === "full" ? "report.docx" : "Báo cáo doanh thu quý 4 (bản cuối).docx", message });
+            await sleep(1500);
+            picture(`note-${size}-${which}`);
+          }
+        }
+        continue;
+      }
       if (LAB.startsWith("k")) {
         await interrupted(variant, link);
         continue;

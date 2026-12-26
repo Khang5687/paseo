@@ -137,6 +137,12 @@ const commands = {
   },
   skin: ({ skin }) => globalThis.__labSkin(skin),
   forget: () => require("./offline-files/store").clearOfflineFiles().then(() => null),
+  failedNote: ({ fileName, message }) => {
+    const { useDownloadStore } = require("./stores/download-store");
+    const download = { id: "lab", serverId: "x", scopeId: "x", fileName, status: "error", startedAt: Date.now(), message };
+    useDownloadStore.setState({ downloads: new Map([["lab", download]]), activeDownloadId: "lab" });
+    return null;
+  },
   settings: ({ updates }) => require("./hooks/use-settings").persistAppSettings(updates).then(() => null),
   /** What the tap on "<file> is ready" does. */
   sentFile: (args) => require("./send-to/store").useSendToStore.getState().tap(args),
