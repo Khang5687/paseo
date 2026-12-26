@@ -32,6 +32,7 @@ import {
 } from "react-native";
 import { EditingTextInput as TextInput } from "@/components/ui/text-input";
 import { StyleSheet, useUnistyles, withUnistyles } from "react-native-unistyles";
+import { bySizing } from "@/components/ui/control-geometry";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isWeb } from "@/constants/platform";
 import ChevronDown from "lucide-react-native/icons/chevron-down";
@@ -251,7 +252,9 @@ function EntryNameInputRow({
   );
 
   return (
-    <View style={[workspaceTreeRowStyles.row, { paddingLeft: treeRowPaddingLeft(depth) }]}>
+    <View
+      style={[workspaceTreeRowStyles.row, styles.row, { paddingLeft: treeRowPaddingLeft(depth) }]}
+    >
       <TreeIndentGuides depth={depth} />
       <View style={styles.entryInfo} testID="file-explorer-draft-row">
         <View style={styles.entryIcon}>
@@ -342,6 +345,7 @@ function TreeRowItem({
   const pressableStyle = useCallback(
     ({ hovered, pressed }: PressableStateCallbackType & { hovered?: boolean }) => [
       workspaceTreeRowStyles.row,
+      styles.row,
       { paddingLeft: treeRowPaddingLeft(depth) },
       (Boolean(hovered) || pressed || isSelected) && workspaceTreeRowStyles.active,
     ],
@@ -1894,6 +1898,10 @@ const styles = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
     fontSize: theme.fontSize.base,
     userSelect: "none",
+  },
+  // The rows stack without a gap, so a thumb needs them taller than a pointer does.
+  row: {
+    minHeight: bySizing({ touch: 40, pointer: 0 }),
   },
   matchDirectory: {
     flex: 1,

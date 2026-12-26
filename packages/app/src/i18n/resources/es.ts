@@ -4113,8 +4113,8 @@ export const es: TranslationResources = {
     undoClose: "Deshacer",
     newTopic: "Tema nuevo",
     meta: {
-      new: "Un tema nuevo pregunta a una copia de {{chat}}. La copia puede leer, no cambiar nada.",
-      copyOf: "Copia de {{chat}} · solo lectura",
+      new: "Un tema nuevo pregunta a una copia de este chat. La copia puede leer, no cambiar nada.",
+      copyOf: "Copia de este chat · solo lectura",
       questions_one: "{{count}} pregunta",
       questions_other: "{{count}} preguntas",
       fresh: "copia creada {{ago}}",

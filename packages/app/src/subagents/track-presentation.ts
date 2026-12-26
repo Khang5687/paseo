@@ -31,6 +31,14 @@ export function deriveSubagentStatusBucket(
   return deriveAgentStateBucket({ status, ...waiting });
 }
 
+/**
+ * A name such as "↳ Release: check the notes" starts with the chat that started the subagent. In
+ * that chat's own list every row would start the same, and a phone would show nothing else.
+ */
+export function withoutParentName(label: string): string {
+  return label.replace(/^↳\s*[^:]+:\s+(?=\S)/, "").replace(/^↳\s*(?=\S)/, "");
+}
+
 export interface SubagentRowPresentationData {
   key: string;
   kind: "agent";

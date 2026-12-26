@@ -4223,8 +4223,8 @@ export const ar: TranslationResources = {
     undoClose: "تراجع",
     newTopic: "موضوع جديد",
     meta: {
-      new: "الموضوع الجديد يسأل نسخة من {{chat}}. النسخة تقرأ فقط ولا تغيّر شيئًا.",
-      copyOf: "نسخة من {{chat}} · للقراءة فقط",
+      new: "الموضوع الجديد يسأل نسخة من هذه المحادثة. النسخة تقرأ فقط ولا تغيّر شيئًا.",
+      copyOf: "نسخة من هذه المحادثة · للقراءة فقط",
       questions_one: "الأسئلة: {{count}}",
       questions_other: "الأسئلة: {{count}}",
       questions_zero: "الأسئلة: {{count}}",

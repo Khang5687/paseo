@@ -4167,8 +4167,8 @@ export const ru: TranslationResources = {
     undoClose: "Отменить",
     newTopic: "Новая тема",
     meta: {
-      new: "Новая тема спрашивает копию {{chat}}. Копия может читать, но ничего не меняет.",
-      copyOf: "Копия {{chat}} · только чтение",
+      new: "Новая тема спрашивает копию этого чата. Копия может читать, но ничего не меняет.",
+      copyOf: "Копия этого чата · только чтение",
       questions_one: "{{count}} вопрос",
       questions_other: "Вопросов: {{count}}",
       questions_few: "{{count}} вопроса",

@@ -889,13 +889,16 @@ export function ModelRow({
   onEditProfiles?: () => void;
 }) {
   const { t } = useTranslation();
+  const isCompact = useIsCompactFormFactor();
   const [isHovered, setIsHovered] = useState(false);
   const leadingSlot = useMemo(
     () => <ModelProviderGlyph provider={row.provider} serverId={serverId} size={ICON_SIZE.sm} />,
     [row.provider, serverId],
   );
 
-  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : row.description;
+  // Beside the name a phone has room for a word or two of the description, which says nothing.
+  const ownDescription = isCompact ? undefined : row.description;
+  const description = showProviderLabel ? buildProviderQualifiedDescription(row) : ownDescription;
   const primary = profiledRows[profiledRows.length - 1];
 
   const handleCreateProfile = useCallback(() => {
@@ -1001,7 +1004,6 @@ export function ModelRow({
     [isActive],
   );
 
-  const isCompact = useIsCompactFormFactor();
   return (
     <View
       style={[styles.modelRowHoverBoundary, styles.browserModelRow]}

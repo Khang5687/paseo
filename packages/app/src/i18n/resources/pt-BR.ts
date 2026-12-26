@@ -4090,8 +4090,8 @@ export const ptBR: TranslationResources = {
     undoClose: "Desfazer",
     newTopic: "Novo tópico",
     meta: {
-      new: "Um novo tópico pergunta a uma cópia de {{chat}}. A cópia pode ler, não mudar nada.",
-      copyOf: "Cópia de {{chat}} · somente leitura",
+      new: "Um novo tópico pergunta a uma cópia deste chat. A cópia pode ler, não mudar nada.",
+      copyOf: "Cópia deste chat · somente leitura",
       questions_one: "{{count}} pergunta",
       questions_other: "{{count}} perguntas",
       fresh: "cópia criada {{ago}}",
