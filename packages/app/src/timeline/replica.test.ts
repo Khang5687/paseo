@@ -36,6 +36,7 @@ import {
 import { useCreateFlowStore, type PendingCreateAttempt } from "@/stores/create-flow-store";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import type { StreamItem } from "@/types/stream";
+import { announcedNews } from "./news";
 import type { AgentStreamReducerEvent } from "./session-stream-reducers";
 import {
   planTimelineTailFetch,
@@ -1868,6 +1869,24 @@ describe("the turn footer changes together with its messages", () => {
       chat.owner.dispose();
     },
   );
+
+  // The last message held here is from 10:00:00.
+  it("a notification's chat asks for its news at once, and only that one time", async () => {
+    const chat = createCheckedChat("Done.");
+    idleSnapshotArrives();
+    announcedNews.add(SERVER_ID, AGENT_ID);
+    chat.owner.setConnected(true);
+    chat.owner.replaceVisibleAgentIds("test", [AGENT_ID]);
+    await expect.poll(() => chat.fetchCount()).toBe(1);
+    chat.finishFetch();
+    await expect.poll(() => chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("ready");
+
+    leaveAndReturn(chat.owner, "reconnect");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(chat.fetchCount()).toBe(1);
+    expect(chat.owner.getAgentTimelineStatus(AGENT_ID)).toBe("reattaching");
+    chat.owner.dispose();
+  });
 
   it("freshness check: an idle row carried by the current answer settles the footer in the same step", async () => {
     const chat = createCheckedChat("Done.");

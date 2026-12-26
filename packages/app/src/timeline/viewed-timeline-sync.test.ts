@@ -335,6 +335,8 @@ class TimelineWorld {
   readonly reportedCurrent: TimelineCurrentReport[] = [];
   cacheGate: Deferred<void> | null = null;
   readonly paint = createManualAfterPaintScheduler();
+  /** Chats whose own row says the daemon has rows after the cursor held here. */
+  readonly withNews = new Set<string>();
   /** Chats a synchronous cache read proved to have no history. */
   readonly withoutHistory = new Set<string>();
   private readonly ports: ViewedTimelineSyncPorts = {
@@ -386,6 +388,7 @@ class TimelineWorld {
       };
     },
     readCursor: (agentId) => this.cursors.get(agentId),
+    expectsNews: (agentId) => this.withNews.has(agentId),
     fetchPage: async (agentId, request, options) => {
       const result = deferred<{
         hasNewer: boolean;
@@ -2351,6 +2354,41 @@ describe.each([false, true])("a chat with no history (checks freshness: %s)", (c
     expect((await world.nextFetch("agent-a")).request.direction).toBe("tail");
     world.sync.dispose();
   });
+});
+
+test("a chat with news fetches what is new while the attach is unanswered", async () => {
+  const world = freshnessWorld();
+  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 42 });
+  world.cursors.set("agent-b", { epoch: "epoch-b", endSeq: 7 });
+  world.openedEarlier(["agent-b"]);
+  world.withNews.add("agent-a").add("agent-b");
+  world.show("pane", ["agent-a"]);
+  world.sync.setConnected(true);
+
+  // Only the chat on screen skips the question. The hidden one may wait for its answer.
+  const membership = await world.nextMembership();
+  expect(membership.agentIds).toEqual(["agent-a", "agent-b"]);
+  expect(membership.cursors).toEqual({ "agent-b": { epoch: "epoch-b", seq: 7 } });
+  const news = await world.nextFetch("agent-a");
+  expect(news.request).toMatchObject({
+    direction: "after",
+    cursor: { epoch: "epoch-a", seq: 42 },
+  });
+
+  world.cursors.set("agent-a", { epoch: "epoch-a", endSeq: 50 });
+  news.respond({ hasNewer: false, seq: 50 });
+  await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-a")).toBe("ready"));
+  world.expectNoPendingFetch();
+
+  // A row appended between that read and the attach reached neither.
+  membership.succeed({ "agent-b": "current" });
+  await runQueuedContinuations();
+  world.paint.run();
+  expect((await world.nextFetch("agent-a")).request).toMatchObject({
+    direction: "after",
+    cursor: { epoch: "epoch-a", seq: 50 },
+  });
+  world.sync.dispose();
 });
 
 test("a tail fetch does not run ahead of an attach that compares cursors", async () => {

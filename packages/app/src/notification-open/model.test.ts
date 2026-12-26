@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Note } from "@/notes/model";
 import { createNotificationOpenRouter, parseNotificationOpenTarget } from "./model";
 import type { NotificationOpenSource, NotificationTap } from "./source";
+import { announcedNews } from "@/timeline/news";
 
 class FakeSource implements NotificationOpenSource {
   listeners = new Set<(tap: NotificationTap) => void>();
@@ -245,6 +246,8 @@ describe("notification open", () => {
     await flush();
     expect(agents).toEqual([]);
     expect(source.acknowledged).toEqual([]);
+    // The chat restored at a start can be this one, and it asks the host before the tap opens it.
+    expect(announcedNews.has("host", "agent")).toBe(true);
     ready();
     await flush();
     expect(agents).toEqual([{ serverId: "host", agentId: "agent" }]);
