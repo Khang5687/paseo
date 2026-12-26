@@ -1,31 +1,27 @@
 #!/usr/bin/env bash
-# Starts the emulator and a host with a few chats, then takes the pictures.
+# Starts the simulator and the seeded host, then measures.
 set -uo pipefail
 out=/tmp/out
-mkdir -p "$out"
-export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
-image="system-images;android-35;google_apis;x86_64"
-yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "$image" > /dev/null
-export ANDROID_AVD_HOME=/tmp/avd
-mkdir -p "$ANDROID_AVD_HOME"
-echo no | "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n lab -k "$image" -d pixel_7 > /dev/null
-emulator -avd lab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 3 \
-  > "$out/emulator.log" 2>&1 &
-timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done' || exit 1
-adb root
-sleep 3
-adb wait-for-device
-adb shell settings put global package_verifier_enable 0
-adb shell svc power stayon true
-adb shell wm dismiss-keyguard
-
+xcrun simctl list runtimes
+runtime=$(xcrun simctl list runtimes | grep '^iOS' | grep -v unavailable | tail -1 | awk '{print $NF}')
+device=$(xcrun simctl create lab "iPhone 17" "$runtime" || xcrun simctl create lab "iPhone 16" "$runtime")
+echo "$runtime $device"
+xcrun simctl boot "$device"
+xcrun simctl bootstatus "$device" -b | tail -3
 env -u GITHUB_ACTIONS -u CI PASEO_HOME=/tmp/lab-home PASEO_LISTEN=127.0.0.1:6812 PASEO_RELAY_ENABLED=false \
   PASEO_NODE_ENV=development PASEO_DICTATION_ENABLED=false node packages/server/dist/scripts/supervisor-entrypoint.js \
   >> "$out/daemon.log" 2>&1 &
-node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js" || exit 1
+curl -s -o /dev/null --retry 90 --retry-delay 2 --retry-all-errors http://127.0.0.1:6812/api/health
+if ! node /tmp/lab/seed.mjs "$PWD/packages/client/dist/daemon-client.js"; then
+  tail -40 "$out/daemon.log"
+  exit 1
+fi
+defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+export DEVICE="$device"
 names=$(for pair in $VARIANTS; do echo "${pair%%=*}"; done)
 cp /tmp/lab/control.mjs packages/app/scripts/lab-control.mjs
-timeout 3600 node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
+node packages/app/scripts/lab-control.mjs $names 2>&1 | tee "$out/control.log"
 status=${PIPESTATUS[0]}
-adb logcat -d -t 2000 > "$out/logcat.txt"
+xcrun simctl spawn booted log show --last 5m --predicate 'process BEGINSWITH "Paseo"' 2> /dev/null | tail -400 > "$out/app.log"
+cp ~/Library/Logs/DiagnosticReports/Paseo* "$out/" 2> /dev/null
 exit "$status"

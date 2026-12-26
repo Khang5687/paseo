@@ -13,7 +13,7 @@ const dark: ActiveSkin = { state: "on", id: "lab:dark", error: null, images: { d
     intensity: ALWAYS, luminance: { low: 0.007, high: 0.106 }, attribution: null, createdAt: 1 } };
 type LabSkin = "bright" | "dark" | "off";
 const saved = typeof localStorage === "undefined" ? null : localStorage.getItem("lab-skin");
-export const useLabSkinStore = create<{ skin: LabSkin }>()(() => ({ skin: (saved as LabSkin | null) ?? "off" }));
+export const useLabSkinStore = create<{ skin: LabSkin }>()(() => ({ skin: (saved as LabSkin | null) ?? "bright" }));
 export function useLabSkin(): ActiveSkin | null {
   const skin = useLabSkinStore((state) => state.skin);
   return skin === "off" ? null : { bright, dark }[skin];

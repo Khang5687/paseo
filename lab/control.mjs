@@ -1,6 +1,6 @@
 // Lab only. control.mjs <variant...>: a Run card with thirty lines, in the sheet, by finger.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 
@@ -8,13 +8,7 @@ const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const OUT = "/tmp/out";
 const { serverId, chats } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
-const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
-const shell = (command) => adb("shell", command);
-const picture = (name) =>
-  writeFileSync(
-    `${OUT}/${name}.png`,
-    execFileSync("adb", ["exec-out", "screencap", "-p"], { maxBuffer: 1 << 26 }),
-  );
+const picture = (name) => simctl("io", "booted", "screenshot", `${OUT}/${name}.png`);
 
 const server = new WebSocketServer({ port: 6900, host: "127.0.0.1" });
 let phone = null;
@@ -39,92 +33,104 @@ const ask = (name, args) =>
     phone.send(JSON.stringify({ id, name, args }));
     setTimeout(() => answers.delete(id) && reject(new Error(`${name}: no answer`)), 30_000);
   });
+const simctl = (...args) => execFileSync("xcrun", ["simctl", ...args], { encoding: "utf8", maxBuffer: 1 << 26 });
+const hand = (...args) => {
+  const all = [...args.map(String), "--platform", "ios", "--udid", process.env.DEVICE, "--session", "lab"];
+  try {
+    return execFileSync("agent-device", all, { encoding: "utf8", maxBuffer: 1 << 26, timeout: 240_000 });
+  } catch (error) {
+    throw new Error(`agent-device ${args.join(" ")}: ${error.stdout ?? ""} ${error.stderr ?? ""}`.slice(0, 1200));
+  }
+};
 async function launch() {
-  shell(`am force-stop ${APP}`);
-  await sleep(1500);
-  adb("reverse", "tcp:6900", "tcp:6900");
-  adb("reverse", "tcp:6812", "tcp:6812");
   const hello = new Promise((resolve) => (onHello = resolve));
-  shell("cmd statusbar collapse");
-  shell(`am start -n ${APP}/.MainActivity`);
+  hand("open", APP, "--relaunch", "--no-snapshot");
   if (!(await Promise.race([hello, sleep(90_000)]))) throw new Error("the app never said hello");
   await sleep(6000);
 }
-
-const nodes = () => {
-  shell("uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true");
-  const xml = shell("cat /sdcard/ui.xml");
-  return [...xml.matchAll(/<node [^>]*>/g)].map(([node]) => {
-    const of = (name) => node.match(new RegExp(` ${name}="([^"]*)"`))?.[1] ?? "";
-    const [x1, y1, x2, y2] = of("bounds").match(/-?\d+/g).map(Number);
-    return { id: of("resource-id"), focused: of("focused"), cls: of("class"), x1, y1, x2, y2 };
-  });
-};
-/** Where a view with this ID is on the glass, in pixels. Android's own answer, not React's. */
+/** Where a view with this ID is, in points: [x, y, width, height]. The last one is the front one. */
 async function at(id, left = 20) {
+  const pattern = id instanceof RegExp ? id.source : `^${id}$`;
   for (; left > 0; left -= 1) {
-    const node = nodes().findLast(
-      (n) => (id instanceof RegExp ? id.test(n.id) : n.id === id) && n.y2 > n.y1,
-    );
-    if (node) return node;
+    const found = (await ask("boxes", { pattern })).filter((b) => b.box?.[3] > 0);
+    if (found.length) return found.at(-1).box;
     await sleep(700);
   }
-  const there = nodes().map((n) => n.id).filter(Boolean);
-  throw new Error(`nothing called ${id}: ${JSON.stringify(there).slice(0, 1500)}`);
+  throw new Error(`nothing called ${id}`);
 }
 async function tap(id) {
-  const n = await at(id);
-  shell(`input tap ${Math.round((n.x1 + n.x2) / 2)} ${Math.round((n.y1 + n.y2) / 2)}`);
+  const [x, y, w, h] = await at(id);
+  hand("press", Math.round(x + w / 2), Math.round(y + h / 2));
   await sleep(1200);
 }
-const keyboardUp = () => shell("dumpsys input_method").includes("mInputShown=true");
+const type = (words) => hand("type", words);
 const hideKeyboard = async () => {
-  if (keyboardUp()) shell("input keyevent 4");
+  try {
+    hand("keyboard", "dismiss");
+  } catch (error) {
+    console.log(String(error).slice(0, 200));
+  }
   await sleep(1500);
 };
-const dp = (pixels) => Math.round(pixels / 3);
 /** How far the output is scrolled, how far it can be, and where the sheet stands, in dp. */
 async function where(name) {
   await sleep(300);
   const out = await ask("scroller", { testID: "code-run-output" });
-  const all = nodes();
+  const all = await ask("boxes", { pattern: "^code-run-" });
   const span = (id) => {
-    const n = all.findLast((node) => node.id === id && node.y2 > node.y1);
-    return n ? [dp(n.y1), dp(n.y2)] : null;
+    const n = all.findLast((node) => node.id === id && node.box?.[3] > 0);
+    return n ? [n.box[1], n.box[1] + n.box[3]] : null;
   };
   const row = {
     out,
     output: span("code-run-output"),
-    run: span("code-run-status") ?? span("code-run-close"),
+    run: span("code-run-close"),
     answer: span("code-run-answer"),
     send: span("code-run-answer-send"),
-    focused: all.filter((n) => n.focused === "true").map((n) => n.id || n.cls),
   };
   console.log(name, JSON.stringify(row));
   return row;
 }
-const finger = (kind, x, y) =>
-  shell(`input motionevent ${kind} ${Math.round(x)} ${Math.round(y)}`);
-/** A slow finger over the output. What moved is read while it is still down. */
+/** The middle of the output as it shows, in points. */
+async function middle() {
+  const [x, y] = await at("code-run-close");
+  return [Math.round(x - 160), Math.round(y + 40 + 140)];
+}
+/** A slow finger over the output. The sheet springs back, so its place is read all the way. */
 async function drag(name, dy) {
-  const n = await at("code-run-output");
-  const x = (n.x1 + n.x2) / 2 - 120;
-  const from = (n.y1 + n.y2) / 2 - (dy * 3) / 2;
-  finger("DOWN", x, from);
-  for (let i = 1; i <= 10; i += 1) finger("MOVE", x, from + (dy * 3 * i) / 10);
-  await sleep(300);
-  picture(`${name}-held`);
-  const held = await where(`${name} held`);
-  finger("UP", x, from + dy * 3);
+  const [x, y] = await middle();
+  const from = Math.round(y - dy / 2);
+  const start = await where(`${name} start`);
+  let most = start;
+  let running = true;
+  const watch = (async () => {
+    while (running) {
+      const run = (await ask("boxes", { pattern: "^code-run-close$" })).at(-1)?.box;
+      if (run && Math.abs(run[1] - start.run[0]) > Math.abs(most.run[0] - start.run[0]))
+        most = { ...most, run: [run[1], run[1] + run[3]] };
+      await sleep(60);
+    }
+  })();
+  await handLater("gesture", "pan", x, from, 0, dy, 1500);
+  running = false;
+  await watch;
   await sleep(1200);
   const after = await where(`${name} after`);
-  return { held, after };
+  console.log(name, "sheet moved", most.run[0] - start.run[0]);
+  return { held: { ...after, run: most.run }, after };
+}
+async function handLater(...args) {
+  const { execFile } = await import("node:child_process");
+  const all = [...args.map(String), "--platform", "ios", "--udid", process.env.DEVICE, "--session", "lab"];
+  await new Promise((resolve, reject) =>
+    execFile("agent-device", all, { timeout: 240_000 }, (error, out, err) =>
+      error ? reject(new Error(`${args.join(" ")}: ${out} ${err}`.slice(0, 1200))) : resolve(out),
+    ),
+  );
 }
 async function flick(name, dy) {
-  const n = await at("code-run-output");
-  const x = Math.round((n.x1 + n.x2) / 2 - 120);
-  const mid = (n.y1 + n.y2) / 2;
-  shell(`input swipe ${x} ${Math.round(mid - dy * 1.5)} ${x} ${Math.round(mid + dy * 1.5)} 90`);
+  const [x, y] = await middle();
+  hand("swipe", x, Math.round(y - dy / 2), x, Math.round(y + dy / 2));
   await sleep(1800);
   return where(name);
 }
@@ -174,15 +180,12 @@ async function sheet(s) {
   await sleep(2000);
   const typing = await where(s("09-keyboard"));
   picture(s("09-keyboard"));
-  console.log("keyboard up", keyboardUp());
-  shell("dumpsys window > /sdcard/window.txt");
-  console.log(shell("grep -iE 'type=ime' /sdcard/window.txt | head -4 || true"));
   check(
     s("answer and Send are whole with the keyboard"),
     Boolean(typing.answer && typing.send) && typing.send[1] - typing.send[0] >= 28,
   );
   check(s("the last line is there with the keyboard"), atEnd(typing) && Boolean(typing.output));
-  shell("input text again");
+  type("again");
   await tap("code-run-answer-send");
   await sleep(4500);
   const more = await where(s("10-more-output"));
@@ -194,7 +197,7 @@ async function sheet(s) {
 
   const older = await flick(s("12-read-older"), 100);
   await tap("code-run-answer");
-  shell("input text more");
+  type("more");
   await tap("code-run-answer-send");
   await sleep(4000);
   const kept = await where(s("13-more-while-older"));
@@ -205,18 +208,20 @@ async function sheet(s) {
   await hideKeyboard();
 
   const panel = await at("waiting-commands-panel");
-  shell(`input swipe 540 ${panel.y1 + 60} 540 ${panel.y1 + 1400} 200`);
+  hand("swipe", 200, Math.round(panel[1] + 20), 200, Math.round(panel[1] + 480));
   await sleep(2000);
-  const gone = nodes().every((n) => n.id !== "waiting-commands-panel");
+  const gone = (await ask("boxes", { pattern: "^waiting-commands-panel$" })).length === 0;
   check(s("a drag on the rest closes the sheet"), gone);
-  if (!gone) shell("input keyevent 4");
-  await sleep(1500);
+  if (!gone) {
+    hand("press", 200, 90);
+    await sleep(1500);
+  }
   await tap("waiting-commands-pill");
   await sleep(1500);
   const again = await where(s("15-reopened"));
   picture(s("15-reopened"));
   check(s("opened again, it is at the newest line"), atEnd(again));
-  shell("input keyevent 4");
+  hand("press", 200, 90);
   await sleep(1500);
 }
 async function place(s, name) {
@@ -229,12 +234,11 @@ async function place(s, name) {
 
 for (const variant of variants) {
   try {
-    shell(`pm uninstall ${APP} || true`);
-    adb("install", "-g", `/tmp/apk/${variant}.apk`);
-    shell("wm size 1080x2376");
-    shell("wm density 480");
-    shell("cmd uimode night yes");
-    shell("settings put secure show_ime_with_hard_keyboard 1");
+    try {
+      simctl("uninstall", "booted", APP);
+    } catch {}
+    simctl("install", "booted", `/tmp/apps/${variant}.app`);
+    simctl("ui", "booted", "appearance", "dark");
     await launch();
     await ask("addHost", { serverId, endpoint: "localhost:6812" });
     await sleep(6000);
@@ -262,8 +266,6 @@ for (const variant of variants) {
     console.log(variant, "FAILED", error.stack?.slice(0, 900));
     picture(`${variant}-failed`);
   }
-  writeFileSync(`${OUT}/${variant}-logcat.txt`, adb("logcat", "-d", "-s", "ReactNativeJS"));
-  shell("logcat -c || true");
 }
 console.log(failures.length ? `RED:\n${failures.join("\n")}` : "all green");
 process.exit(failures.length ? 1 : 0);
