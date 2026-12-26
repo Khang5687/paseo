@@ -260,18 +260,23 @@ it("rule: Enter right after /goal never sends a goal that is not whole", async (
       constantFrom(
         { text: "/goal ", isWhole: false },
         { text: "/goal p", isWhole: false },
+        { text: "/goal res", isWhole: false },
         { text: "/goal pause", isWhole: true },
+        { text: "/goal resume", isWhole: true },
         { text: "/goal win the race", isWhole: true },
       ),
-      async ({ text, isWhole }) => {
+      constantFrom("/go", "/goal ", "/goal p"),
+      async ({ text, isWhole }, listFor) => {
         const composer = openComposer(false);
-        await composer.type("/go");
+        await composer.type(listFor);
         await pass(300);
         expect(composer.menu().isVisible).toBe(true);
 
-        // The same answer while the list still shows /goal and once it shows its choices.
-        expect(await composer.press("Enter", text)).toBe(!isWhole);
-        expect(composer.text()).toBe("/go");
+        // The same answer while the list is still for an older text and once it has caught up.
+        if (text !== listFor) {
+          expect(await composer.press("Enter", text)).toBe(!isWhole);
+          expect(composer.text()).toBe(listFor);
+        }
         await composer.type(text);
         await pass(300);
         expect(await composer.press("Enter", text)).toBe(!isWhole);

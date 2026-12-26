@@ -132,6 +132,10 @@ function isSameSlashCommand(a: SlashCommandRange | null, b: SlashCommandRange | 
   return a?.start === b?.start && a?.query === b?.query;
 }
 
+function isSameSlashArgument(a: SlashArgumentRange | null, b: SlashArgumentRange | null): boolean {
+  return a?.commandName === b?.commandName && a?.start === b?.start && a?.query === b?.query;
+}
+
 interface DirectorySuggestionEntry {
   path: string;
   kind: "file" | "directory";
@@ -1072,22 +1076,18 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
     (option: AutocompleteOption, event?: AgentAutocompleteKeyPressEvent) => {
       // The cursor reaches the menu after paint, so a key can land while the options still
       // belong to an older query. Never pick from that list. A click picks what the user sees.
-      if (
-        mode === "command" &&
-        event &&
-        !isSameSlashCommand(
-          findActiveSlashCommand({
-            text: event.input.text,
-            cursorIndex: event.input.selection.start,
-          }),
-          activeSlashCommand,
-        )
-      ) {
-        return;
+      if (event) {
+        const at = { text: event.input.text, cursorIndex: event.input.selection.start };
+        const isOlder =
+          (mode === "command" &&
+            !isSameSlashCommand(findActiveSlashCommand(at), activeSlashCommand)) ||
+          (mode === "argument" &&
+            !isSameSlashArgument(findActiveSlashArgument(at), activeSlashArgument));
+        if (isOlder) return;
       }
       onSelectOption(option, event?.input);
     },
-    [activeSlashCommand, mode, onSelectOption],
+    [activeSlashArgument, activeSlashCommand, mode, onSelectOption],
   );
 
   const { selectedIndex, onKeyPress: onMenuKeyPress } = useAutocomplete({
@@ -1109,8 +1109,9 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       // The key is the message's then: Enter sends it.
       const { text, selection } = event.input;
       const at = { text, cursorIndex: selection.start };
+      const argument = findActiveSlashArgument(at);
       const choices = buildArgumentAutocomplete({
-        argument: findActiveSlashArgument(at),
+        argument,
         commands: commandsQuery.commands,
         pluginCommands: pluginClientSlashCommands,
         isDraftContext,
@@ -1118,15 +1119,17 @@ export function useAgentAutocomplete(input: UseAgentAutocompleteInput): AgentAut
       });
       const takesArgument =
         choices.options.length > 0 &&
-        (mode === "argument" || choices.enterSelects || event.key !== "Enter");
+        (isSameSlashArgument(argument, activeSlashArgument) ||
+          choices.enterSelects ||
+          event.key !== "Enter");
       const isWordOpen =
         findActiveFileMention(at) !== null || findActiveSlashCommand(at) !== null || takesArgument;
       return isWordOpen && onMenuKeyPress(event);
     },
     [
+      activeSlashArgument,
       commandsQuery.commands,
       isDraftContext,
-      mode,
       onMenuKeyPress,
       pluginClientSlashCommands,
       supportsAgentFork,
