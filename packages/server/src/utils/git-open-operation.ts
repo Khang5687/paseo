@@ -146,8 +146,14 @@ export async function cancelConflictedSquash({
   }
 }
 
-export function isMergeOpen(gitDir: string): Promise<boolean> {
-  return exists(join(gitDir, "MERGE_HEAD"));
+/** A squash has no merge open, but it can have put changes aside. */
+export async function readOpenMerge(
+  gitDir: string,
+): Promise<{ isOpen: boolean; hasAutostash: boolean }> {
+  const [isOpen, hasAutostash] = await Promise.all(
+    ["MERGE_HEAD", "MERGE_AUTOSTASH"].map((name) => exists(join(gitDir, name))),
+  );
+  return { isOpen, hasAutostash };
 }
 
 /** The commits the last fetch in this checkout got for merging. */

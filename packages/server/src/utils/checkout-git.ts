@@ -69,7 +69,7 @@ import {
   assertNothingStaged,
   cancelConflictedSquash,
   cancelOwnGitOperation,
-  isMergeOpen,
+  readOpenMerge,
   readFetchedCommits,
 } from "./git-open-operation.js";
 import {
@@ -5177,10 +5177,19 @@ class GitStoppedError extends Error {
   readonly command: string;
   readonly hasConflict: boolean;
 
-  constructor(command: string, { stdout, stderr }: { stdout: string; stderr: string }) {
-    super([stderr.trim(), stdout.trim()].filter(Boolean).join("\n"));
+  /** Our time limit ended it, most likely in a hook. Git then had no time to write what is open. */
+  readonly isKilled: boolean;
+
+  constructor(
+    command: string,
+    { stdout, stderr }: { stdout: string; stderr: string },
+    { isKilled = false } = {},
+  ) {
+    const said = [stderr.trim(), stdout.trim()].filter(Boolean).join("\n");
+    super(said || `git ${command} gave no reason`);
     this.name = "GitStoppedError";
     this.command = command;
+    this.isKilled = isKilled;
     // Git's own lines. The word can also be in a file name or in what a hook says.
     this.hasConflict = /^(CONFLICT \(|Automatic merge failed)/m.test(stdout);
   }
@@ -5194,8 +5203,10 @@ async function runUntilStopped(
   const result = await runGitCommand(args, {
     cwd,
     timeout: 120_000,
-    acceptExitCodes: [0, 1, 128],
+    acceptExitCodes: [0, 1, 2, 128],
     envOverlay,
+  }).catch((error: Error) => {
+    throw new GitStoppedError(args[0], { stdout: "", stderr: error.message }, { isKilled: true });
   });
   if (result.exitCode !== 0) throw new GitStoppedError(args[0], result);
 }
@@ -5217,12 +5228,11 @@ async function readMergeConflict(cwd: string, error: unknown): Promise<string[] 
  */
 async function explainRefusedCommit(cwd: string, error: unknown): Promise<Error | null> {
   if (!(error instanceof GitStoppedError)) return null;
-  let state = "The changes are staged";
-  if (error.command === "merge") {
-    const gitDir = await resolveAbsoluteGitDir(cwd);
-    if (!gitDir || !(await isMergeOpen(gitDir))) return null;
-    state = "The merge is still open";
-  } else {
+  const gitDir = await resolveAbsoluteGitDir(cwd);
+  if (!gitDir) return null;
+  const merge = await readOpenMerge(gitDir);
+  if (!merge.isOpen) {
+    if (error.command === "merge" && !error.isKilled) return null;
     const staged = await runGitCommand(["diff", "--cached", "--quiet"], {
       cwd,
       envOverlay: READ_ONLY_GIT_ENV,
@@ -5230,8 +5240,13 @@ async function explainRefusedCommit(cwd: string, error: unknown): Promise<Error 
     });
     if (staged.exitCode === 0) return null;
   }
+  const what = error.isKilled ? "Git did not finish the commit" : "Git refused the commit";
+  const state = merge.isOpen ? "The merge is still open" : "The changes are staged";
+  const aside = merge.hasAutostash
+    ? " Your own changes are put aside and come back when you commit."
+    : "";
   return new Error(
-    `Git refused the commit: ${error.message}\n${state} in ${cwd}, on ${await getCurrentBranch(cwd)}. Commit there, or undo the merge.`,
+    `${what}: ${error.message}\n${state} in ${cwd}, on ${await getCurrentBranch(cwd)}. Commit there, or undo the merge.${aside}`,
   );
 }
 

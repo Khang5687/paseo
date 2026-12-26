@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import pino from "pino";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -391,6 +391,33 @@ exit 1
     const before = everything(cwd);
     expect(await fail()).toMatch(/Nothing was changed: |uncommitted changes/);
     expect(everything(cwd)).toEqual(before);
+  });
+
+  it.skipIf(process.platform === "win32").each([
+    // Our time limit ends git the same way.
+    ["kills git", "kill -9 $PPID; sleep 0.2", /^Error: Git did not finish the commit: \S/],
+    ["says nothing", "exit 1", /^Error: Git refused the commit: \S/],
+  ])("tells where the changes are when the hook %s", async (_hook, script, expected) => {
+    const cwd = action.checkout();
+    const isAutostash = name !== "update from base";
+    commit(cwd, "remote.txt", "in git\n");
+    if (isAutostash) {
+      git(cwd, "config", "merge.autostash", "true");
+      writeFileSync(join(cwd, "remote.txt"), "edited\n");
+    }
+    for (const hook of ["pre-commit", "pre-merge-commit"]) {
+      writeFileSync(join(repo, ".git", "hooks", hook), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    }
+    const text = await fail();
+    expect(text).toMatch(expected);
+    expect(text).toContain(`in ${cwd}, on ${cwd === repo ? "feature" : "main"}. Commit there`);
+    expect(text.includes("Your own changes are put aside")).toBe(isAutostash);
+    if (!isAutostash) return;
+    for (const hook of ["pre-commit", "pre-merge-commit"]) {
+      rmSync(join(repo, ".git", "hooks", hook));
+    }
+    git(cwd, "commit", "-qm", "his own");
+    expect(readFileSync(join(cwd, "remote.txt"), "utf8")).toBe("edited\n");
   });
 
   it("says so when signing fails", async () => {
