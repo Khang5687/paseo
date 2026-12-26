@@ -92,14 +92,16 @@ async function listFilesFromMerge(
       "merge-tree",
       "--write-tree",
       "--no-messages",
+      "-z",
       ...(base ? [`--merge-base=${base}`] : []),
       "HEAD",
       commit,
     ],
     { acceptExitCodes: [0, 1, 128, 129] },
   );
-  // A merge driver of the user's own can print something before it.
-  const [tree] = merge.stdout.match(/([0-9a-f]{64}|[0-9a-f]{40})$/m) ?? [];
+  // A merge driver of the user's own can print anything before it, also an id. Only git's ends in NUL.
+  const [printed] = merge.stdout.split("\0", 1);
+  const [tree] = printed.match(/([0-9a-f]{64}|[0-9a-f]{40})$/) ?? [];
   if (tree && merge.exitCode !== null && merge.exitCode <= 1) {
     return listDifferentFiles(checkout, "A", ["HEAD", tree]);
   }

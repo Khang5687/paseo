@@ -222,7 +222,12 @@ it.each(MERGES)("%s sees the file when a merge driver of his own prints", async 
   git(other(), "merge", "-q", action.into);
   commit(target, "both.txt", "ours\ntwo\nthree\nfour\nfive\n");
   commit(other(), "both.txt", "one\ntwo\nthree\nfour\ntheirs\n");
-  git(target, "config", "merge.mine.driver", "printf 'solved %P'; git merge-file %A %O %B");
+  git(
+    target,
+    "config",
+    "merge.mine.driver",
+    "git rev-parse HEAD; printf 'solved %P'; git merge-file %A %O %B",
+  );
   writeFileSync(join(root, "attributes"), "both.txt merge=mine\n");
   git(target, "config", "core.attributesFile", join(root, "attributes"));
   commit(other(), ".env", "theirs\n");
