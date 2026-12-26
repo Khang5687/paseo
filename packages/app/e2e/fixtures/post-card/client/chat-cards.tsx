@@ -5,7 +5,7 @@ import {
   type PluginNeedsYouItemProps,
 } from "@getpaseo/plugin/client";
 import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
 import type { PostCard } from "../shared/post";
 import type { OpenFile } from "./files";
@@ -77,11 +77,12 @@ function NeedsYouCard({
 }: Pick<PluginNeedsYouItemProps, "theme" | "layout" | "navigation"> & { card: PostCard; now: number }) {
   const agent = useAgent(card.agentId ?? "");
   const styles = makePostStyles(theme, layout.compact);
+  const [top, setTop] = useState(0);
   const draw = (openFile: OpenFile) => (
-    <PostCardView card={card} now={now} theme={theme} compact={layout.compact} openFile={openFile} onFold={null} />
+    <PostCardView card={card} now={now} theme={theme} compact={layout.compact} openFile={openFile} onFold={null} place={top} />
   );
   return (
-    <View style={styles.pageCard}>
+    <View style={styles.pageCard} onLayout={(event) => setTop(event.nativeEvent.layout.y)}>
       {agent ? (
         <Pressable
           accessibilityRole="button"

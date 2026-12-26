@@ -5,13 +5,22 @@ import { ChangeLine, Link } from "./copied/review-parts";
 import { changedWords } from "../shared/words";
 import type { PostStyles } from "./post-styles";
 
-const SHORT_LINES = 4;
-const SHORT_LENGTH = 150;
 
-/** Words that are on the page already: what the other person wrote, or his live post. Folded when long. */
-export function Quote({ label, text, styles }: { label: string; text: string; styles: PostStyles }) {
+/** About one line of text on his phone. */
+const LINE_LENGTH = 38;
+
+interface QuoteProps {
+  label: string;
+  text: string;
+  /** How much of a long one shows before he taps it. */
+  lines?: number;
+  styles: PostStyles;
+}
+
+/** Words that stand somewhere already: what the other person wrote, or his live post. */
+export function Quote({ label, text, lines = 4, styles }: QuoteProps) {
   const [whole, setWhole] = useState(false);
-  const long = text.length > SHORT_LENGTH || text.split("\n").length > SHORT_LINES;
+  const long = text.length > lines * LINE_LENGTH || text.split("\n").length > lines;
   return (
     <Pressable
       accessibilityRole={long ? "button" : undefined}
@@ -22,7 +31,7 @@ export function Quote({ label, text, styles }: { label: string; text: string; st
       testID="post-card-quote"
     >
       <Text style={styles.quoteLabel}>{label}</Text>
-      <Text numberOfLines={long && !whole ? SHORT_LINES : undefined} style={styles.quoteText}>
+      <Text numberOfLines={long && !whole ? lines : undefined} style={styles.quoteText}>
         {text}
       </Text>
       {long ? <Text style={styles.showAll}>{whole ? "Show less" : "Show all"}</Text> : null}
@@ -48,12 +57,13 @@ export function PostText({ text, base, onEdit, onUndo = null, showOld = false, s
   const [old, setOld] = useState(showOld);
   const pieces = useMemo(() => (base === null ? [] : changedWords(base, text)), [base, text]);
   const changed = pieces.some((piece) => piece.kind !== "same");
+  const shown = pieces.filter((piece) => old || piece.kind !== "old");
   const words = changed
-    ? pieces
-        .filter((piece) => old || piece.kind !== "old")
-        .map((piece, index) => (
+    ? shown.map((piece, index) => (
           <Text key={index} style={piece.kind === "same" ? null : piece.kind === "new" ? styles.newWords : styles.oldWords}>
             {piece.text}
+            {/* An old word and the new one in its place would read as one. */}
+            {piece.kind === "old" && shown[index + 1]?.kind === "new" && /\S$/.test(piece.text) ? " " : null}
           </Text>
         ))
     : text;

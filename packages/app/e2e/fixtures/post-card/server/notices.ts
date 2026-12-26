@@ -41,7 +41,7 @@ export function noticeFor(r: PostRecord): string {
  * own words, and a "Q2 yes" inside a post he edited would answer an open question.
  */
 export function asScriptMessage(text: string): string {
-  return `<system-agent-home kind="script">\nFrom the post card: ${text.replaceAll("</system-agent-home>", "")}\n</system-agent-home>`;
+  return `<system-agent-home kind="script">\nFrom the post card: ${text.replace(/<(?=\s*\/?\s*system-agent)/gi, "&lt;")}\n</system-agent-home>`;
 }
 
 export interface AgentLine {

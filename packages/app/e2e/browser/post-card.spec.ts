@@ -172,7 +172,7 @@ test("ask for a change, edit, post later, restart, post, done", async ({ page, i
 
     const second = REPLY.replace(" I'm working on hiding them on KernelSU.", "").replace("Put the", "Pick the");
     await revise(agent.agentId, id, second);
-    await expect(card).toContainText("version 2");
+    await expect(card).toContainText("v2");
     await expect(card).toContainText("does it hide itself", { ignoreCase: true });
     await shootEverywhere(page, "4-new-version", "send-card-main");
     await card.getByText("Show the old words").click();
@@ -212,7 +212,7 @@ test("ask for a change, edit, post later, restart, post, done", async ({ page, i
     // The same post, now without a time.
     await post("/cancel", agent.agentId, { id });
     const now = (await ask(agent.agentId, { text: mine })).id;
-    await expect(card).toContainText("Goes out right after your tap");
+    await expect(card).toContainText("now");
     await main.dblclick();
     await expect(line).toContainText("Goes out now");
     await shoot(page, "9-ready-phone", "post-card-line");
@@ -220,7 +220,7 @@ test("ask for a change, edit, post later, restart, post, done", async ({ page, i
     expect((await post("/take", agent.agentId, { id: now })).text).toBe(mine);
     await line.getByTestId("post-card-line-open").click();
     await shoot(page, "9-posting-open-phone", "post-card");
-    await post("/done", agent.agentId, { id: now, link: `${PAGE}1`, on_page: mine });
+    await post("/done", agent.agentId, { id: now, link: `${PAGE}1`, on_page: mine, title_on_page: null });
     await expect(page.getByTestId("post-card-done")).toContainText(/Posted \d\d:\d\d: reply to yaros1av/);
     await shootEverywhere(page, "10-posted", "post-card-done");
     await page.getByTestId("post-card-X").click();
@@ -320,7 +320,7 @@ test("pictures: long, video, live change, wrong words, unclear, failed, several"
 
     await main.click();
     await post("/take", me, { id: live });
-    await post("/done", me, { id: live, link: PAGE, on_page: "Works on: OnePlus 13, Pixel 9 Pro XL, Xperia 1 VII.\nNeeds root." });
+    await post("/done", me, { id: live, link: PAGE, on_page: "Works on: OnePlus 13, Pixel 9 Pro XL, Xperia 1 VII.\nNeeds root.", title_on_page: null });
     await expect(card).toContainText("does not show the words you approved");
     await shootEverywhere(page, "wrong-words", "send-card-main");
     await main.click();
@@ -337,6 +337,8 @@ test("pictures: long, video, live change, wrong words, unclear, failed, several"
     await shoot(page, "unclear-again-phone");
     await main.click();
     await post("/take", me, { id });
+    await post("/failed", me, { id, why: "XDA asks for the password again", maybe_out: false });
+    await expect(card).toContainText("An earlier one may be out");
     await post("/failed", me, { id, why: "XDA asks for the password again", maybe_out: false });
     await expect(main).toHaveText("Try again");
     await shoot(page, "failed-phone");
@@ -378,4 +380,46 @@ test("big text", async ({ page }) => {
     },
     18,
   );
+});
+
+test("a tap never lands on words that just came up", async ({ page }) => {
+  await withCard(page, async (agent) => {
+    const card = page.getByTestId("post-card");
+    const main = card.getByTestId("send-card-main");
+    const { id } = await ask(agent.agentId);
+    await expect(main).toBeEnabled();
+    const box = (await main.boundingBox())!;
+    const spot = [box.x + box.width / 2, box.y + box.height / 2] as const;
+
+    // His finger is down on version 1 when version 2 comes, and stays until the buttons are awake again.
+    await page.mouse.move(...spot);
+    await page.mouse.down();
+    await revise(agent.agentId, id, "Buy my app");
+    await expect(card).toContainText("Buy my app");
+    await page.waitForTimeout(1500);
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    expect((await state(agent.agentId, id)).state).toBe("waiting");
+
+    // Version 3 comes and he taps in the same moment.
+    await revise(agent.agentId, id, "Buy my other app");
+    await expect(card).toContainText("other app");
+    await page.mouse.click(...spot);
+    await page.waitForTimeout(500);
+    expect((await state(agent.agentId, id)).state).toBe("waiting");
+
+    // The same in Needs you, where the card above leaves and this one moves up.
+    await ask(agent.agentId, { to: "second", text: "Second" });
+    await ask(agent.agentId, { to: "third", text: "Third" });
+    await page.goto("/needs-you");
+    await expect(card).toHaveCount(3, { timeout: 60_000 });
+    await expect(main.first()).toBeEnabled();
+    await main.first().dblclick({ delay: 20 });
+    await page.waitForTimeout(500);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(card).toHaveCount(2);
+    await main.first().click();
+    await expect(card).toHaveCount(1);
+  });
 });

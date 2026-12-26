@@ -96,16 +96,21 @@ export function lineText(card: PostCard, now: number): string {
   }
 }
 
+const laterText = (card: PostCard, now: number): string | null =>
+  card.notBefore !== null && card.notBefore > now ? `Goes out at ${clockText(card.notBefore, now)}, not before.` : null;
+
 /** What went wrong, in full. Null while nothing did. */
-export function problemText(card: PostCard, copyFailed: boolean): string | null {
+export function problemText(card: PostCard, copyFailed: boolean, now: number): string | null {
+  const later = laterText(card, now);
+  const time = later ? ` ${later}` : "";
   const reason = card.error ? sentence(card.error) : "";
   switch (card.state) {
     case "waiting":
-      return card.error ? `${reason} Tap Post once more.` : null;
+      return card.error ? `${reason} Tap Post once more.${time}` : null;
     case "copied":
       return copyFailed ? "Could not copy the text. Hold it here to copy it by hand." : null;
     case "failed":
-      return `Not posted. ${reason}`;
+      return `Not posted. ${reason}${time}`;
     case "unclear":
       return `It may be out. Look at the page before you post it again. ${reason}`;
     case "posted":
@@ -119,10 +124,9 @@ export function problemText(card: PostCard, copyFailed: boolean): string | null 
 export function noteText(card: PostCard, now: number): string | null {
   switch (card.state) {
     case "waiting":
-    case "failed":
-      if (card.notBefore !== null && card.notBefore > now) return `Goes out at ${clockText(card.notBefore, now)}, not before.`;
-      if (!agentPosts(card.site)) return card.files.length > 0 ? "You post it yourself. Open each file to save it first." : null;
-      return "Goes out right after your tap.";
+      if (card.error) return null; // the problem says it, and with the keyboard open there is no room for both
+      if (!agentPosts(card.site) && card.files.length > 0) return "Open each file to save it first.";
+      return laterText(card, now);
     case "changing":
       return `You asked: ${card.wish}`;
     case "planned":

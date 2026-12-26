@@ -60,6 +60,8 @@ export const postRecord = z.object({
   stateAt: z.number(),
   /** How many times an agent took the text to post it. */
   attempts: z.number(),
+  /** A try ended without anyone knowing how. Stays until someone looked at the page. */
+  maybeOut: z.boolean(),
   error: z.string().nullable(),
   link: z.string().nullable(),
   onPage: z.string().nullable(),

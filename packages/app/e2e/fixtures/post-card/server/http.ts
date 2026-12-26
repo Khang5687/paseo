@@ -32,7 +32,7 @@ const askBody = agent.extend({
   not_before: time,
 });
 const reviseBody = one.extend({ text: words, title: line.nullable(), files: files.nullable(), not_before: time });
-const doneBody = one.extend({ link: z.string().max(2000), on_page: words.min(1) });
+const doneBody = one.extend({ link: z.string().max(2000), on_page: words.min(1), title_on_page: z.string().max(400).nullable() });
 const failedBody = one.extend({ why: z.string().trim().min(1).max(2000), maybe_out: z.boolean() });
 
 const millis = (seconds: number | null): number | null => (seconds === null ? null : seconds * 1000);
@@ -118,7 +118,7 @@ export function startServer(posts: Posts, port: number): Promise<{ port: number;
     },
     "POST /done": (body) => {
       const b = doneBody.parse(body);
-      return toWire(posts.done(b.id, b.agent_id, b.link, b.on_page));
+      return toWire(posts.done(b.id, b.agent_id, b.link, b.on_page, b.title_on_page));
     },
     "POST /failed": (body) => {
       const b = failedBody.parse(body);

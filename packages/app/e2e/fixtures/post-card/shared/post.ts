@@ -73,6 +73,8 @@ export const postCard = z.object({
   state: cardState,
   stateAt: z.number(),
   error: z.string().nullable(),
+  /** An agent had the text already. */
+  tried: z.boolean(),
   link: z.string().nullable(),
   onPage: z.string().nullable(),
 });

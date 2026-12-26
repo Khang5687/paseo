@@ -14,14 +14,14 @@ Shows the owner every public post an agent wrote for him before it goes out: who
 | ready | the agent was told to post | `take`; Cancel; after 2 hours back to waiting |
 | posting | the agent has the text | `done` or `failed`; after 30 minutes unclear |
 | copied | he posts it himself | I posted it, or Not yet |
-| unclear | may be out | he says it is out, or posts again after a second yes |
-| failed | not out | Try again |
+| unclear | may be out | he says it is out, or posts again after a second yes. It stays so through a cancel or a restart, until the agent looked at the page |
+| failed | not out | Try again, or It is out |
 | posted | out. Other words on the page: the card stays and shows both | Close |
 
 - XDA: `take` hands the approved text to the agent once. Every other site: the button copies the text and opens the page, and only he says that it is out.
 - **A yes lives in memory only.** A restart turns planned and ready back into waiting, tells him and tells the agent "on hold". The Omen's Paseo restarts at 04:00 when a build waits, so a yes in the evening for the next day may need a second tap.
 - "posting" is on disk before the text leaves, so a crash can never look like "not posted".
-- Only the owner's Paseo app can answer (`server/copied/caller.ts`). A tap names the exact version, state and try that was on the screen.
+- Only the owner's Paseo app can answer (`server/copied/caller.ts`). A yes, a copy and an ask for a change name the exact version, state and try that was on the screen, taken when the finger goes down; the buttons sleep for a second after the card changed or moved. The other answers send nothing out and need no such check.
 - Stored in the plugin's data folder, one folder per post with its own copy of each file, 30 days after its end.
 
 ## Look
@@ -46,5 +46,6 @@ Needs the fork's Paseo for the place above the message box and for Needs you. An
 ## Limits
 
 - An agent that is signed in on XDA could post there without this card. The skill forbids it; nothing here can stop it.
+- The chat id on the loopback door is what the caller says it is, so another agent on this machine could take an approved text.
 - The read-back comes from the agent. It catches a wrong paste, not a lie.
 - Whoever holds the Paseo daemon's credential can answer as the owner, as with the send card.

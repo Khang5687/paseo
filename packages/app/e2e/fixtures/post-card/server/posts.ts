@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { statSync } from "node:fs";
 import { hashFile, hashParts } from "./copied/digest";
 import {
   DONE_LINE_MS,
@@ -8,7 +9,7 @@ import {
   type PostCard,
   type Refusal,
 } from "../shared/post";
-import { isSamePost } from "../shared/words";
+import { hiddenCharacters, isSamePost } from "../shared/words";
 import { noticeFor } from "./notices";
 import { isPageOf } from "./pages";
 import type { FileSource, PostFile, PostRecord, PostStore } from "./store";
@@ -50,6 +51,8 @@ export interface PostsOptions {
 }
 
 const MAX_WAITING = 100;
+/** Of all files of one post. They are copied and hashed inside Paseo, which stands still that long. */
+const MAX_BYTES = 100 * 1024 * 1024;
 /** Its text may still change. Once it is taken or copied, words that are no longer on the card may be on the page. */
 const REPLACEABLE = new Set<PostRecord["state"]>(["waiting", "changing", "planned", "ready", "failed"]);
 const OVER = new Set<PostRecord["state"]>(["posted", "declined", "withdrawn"]);
@@ -62,6 +65,13 @@ function contentDigest(r: Omit<NewPost, "files"> & { files: readonly PostFile[] 
     String(r.notBefore),
     ...r.files.flatMap((f) => [f.kind, f.name, f.sha256]),
   ]);
+}
+
+/** The same post for whoever reads it, whatever time it was asked for. His own words in place of the agent's count too. */
+function isSameAsk(r: PostRecord, wanted: PostRecord): boolean {
+  const place = (p: PostRecord) =>
+    hashParts([p.site, p.page, p.to ?? "", p.title ?? "", p.liveText ?? "", ...p.files.flatMap((f) => [f.kind, f.name, f.sha256])]);
+  return (r.text === wanted.text || r.agentText === wanted.text) && place(r) === place(wanted);
 }
 
 /** What was on the screen: also which version, how far it got, and how often it was tried. */
@@ -91,7 +101,7 @@ export class Posts {
     for (const record of store.load()) this.records.set(record.id, record);
     for (const record of this.records.values()) {
       if (record.state === "planned" || record.state === "ready") {
-        this.hold(record, "Paseo restarted before it went out, so nothing was posted");
+        this.hold(record, "Paseo restarted before it went out");
       }
     }
     this.tick();
@@ -100,6 +110,7 @@ export class Posts {
   /** Puts a card up, or answers with the one that already asks the same. Never waits for the tap. */
   ask(post: NewPost): PostRecord {
     this.tick();
+    checkContent(post);
     if (this.count("waiting") >= MAX_WAITING) throw new PostError(`${MAX_WAITING} posts already wait for a tap`);
     const id = randomUUID().slice(0, 8);
     if (this.records.has(id)) return this.ask(post);
@@ -109,16 +120,17 @@ export class Posts {
         ...post,
         ...{ v: 1, id, version: 1, files: this.store.stage(id, 1, post.files) },
         ...{ against: null, wish: null, agentText: null },
-        ...{ askedAt: now, state: "waiting", stateAt: now, attempts: 0 },
+        ...{ askedAt: now, state: "waiting", stateAt: now, attempts: 0, maybeOut: false },
         ...{ error: null, link: null, onPage: null, closed: false, notice: null, notices: 0 },
       };
-      const digest = contentDigest(record);
-      const same = [...this.records.values()].find(
-        (r) => !OVER.has(r.state) && r.agentId === post.agentId && contentDigest(r) === digest,
-      );
-      if (same) {
+      const same = [...this.records.values()].filter((r) => isSameAsk(r, record));
+      const posted = same.find((r) => r.state === "posted");
+      if (posted) throw new PostError(`exactly this is out already (post ${posted.id}, ${posted.link ?? posted.page})`);
+      const open = same.find((r) => !OVER.has(r.state));
+      if (open && open.agentId !== post.agentId) throw new PostError(`another chat asks for exactly this already (post ${open.id})`);
+      if (open) {
         this.store.remove(id);
-        return same;
+        return open;
       }
       this.store.save(record); // the agent hears "waits" only when it does, also after a restart
       this.records.set(id, record);
@@ -134,7 +146,8 @@ export class Posts {
   revise(next: NewVersion): PostRecord {
     this.tick();
     const record = this.own(next.id, next.agentId);
-    if (!REPLACEABLE.has(record.state)) {
+    checkContent({ text: next.text, title: next.title, files: next.files ?? [] });
+    if (!REPLACEABLE.has(record.state) || record.maybeOut) {
       throw new PostError(`post ${record.id} is "${record.state}", so its text cannot change any more. ${this.advice(record)}`);
     }
     const version = record.version + 1;
@@ -179,13 +192,15 @@ export class Posts {
       case "cancel":
         // Once the agent has the text, "taken back" would be a lie.
         if (state !== "planned" && state !== "ready") return "gone";
+        if (record.maybeOut) return this.hold(record, "he took his second yes back");
         this.approved.delete(record.id);
         return this.move(record, "waiting", null, state === "ready");
       case "not-yet":
         if (state !== "copied") return "gone";
         return this.move(record, "waiting", null, false);
       case "posted":
-        if (state !== "copied" && state !== "unclear") return "gone";
+        if (state !== "copied" && state !== "unclear" && !(state === "failed" && record.attempts > 0)) return "gone";
+        record.maybeOut = false;
         return this.move(record, "posted", null, true);
       case "take-back":
         if (state !== "changing") return "gone";
@@ -268,17 +283,27 @@ export class Posts {
     return record;
   }
 
-  /** The agent says it is out, and shows what the page says. */
-  done(id: string, agentId: string | null, link: string, onPage: string): PostRecord {
+  /**
+   * The agent says it is out, and shows what the page says. Heard in every state once it had the text: a try that
+   * was given up can still turn up on the page, and then no yes may post it again.
+   */
+  done(id: string, agentId: string | null, link: string, onPage: string, titleOnPage: string | null): PostRecord {
     this.tick();
     const record = this.own(id, agentId);
-    if (record.state === "posted" && record.link === link) return record;
-    if (record.state !== "posting" && record.state !== "unclear") {
+    if (record.link === link) return record;
+    if (record.attempts === 0 || record.link !== null) {
       throw new PostError(`post ${id} is "${record.state}", so it was not yours to post. ${this.advice(record)}`);
     }
     if (!isPageOf(record.site, link)) throw new PostError(`${link} is not a page of ${record.site}`);
+    if (record.title !== null && titleOnPage === null) throw new PostError("it has a title: read that back too, with --title-read-back");
+    const same =
+      (record.title === null || record.title === titleOnPage?.trim()) &&
+      isSamePost({ text: record.text, to: record.to, files: record.files.length }, onPage);
+    this.approved.delete(id);
     record.link = link;
-    record.onPage = isSamePost(record.text, onPage) ? null : onPage;
+    record.maybeOut = false;
+    record.onPage = same ? null : [record.title === null ? null : titleOnPage, onPage].filter((part) => part !== null).join("\n\n");
+    if (!same) record.closed = false;
     this.move(record, "posted", null, false);
     return record;
   }
@@ -287,11 +312,19 @@ export class Posts {
   failed(id: string, agentId: string | null, why: string, maybeOut: boolean): PostRecord {
     this.tick();
     const record = this.own(id, agentId);
-    if (record.state !== "posting" && record.state !== "ready" && record.state !== "unclear") {
-      throw new PostError(`post ${id} is "${record.state}", so there is nothing to report. ${this.advice(record)}`);
+    const { state } = record;
+    if (state !== "posting" && state !== "ready" && state !== "unclear") {
+      throw new PostError(`post ${id} is "${state}", so there is nothing to report. ${this.advice(record)}`);
     }
     this.approved.delete(id);
-    this.move(record, maybeOut && record.state !== "ready" ? "unclear" : "failed", why, false);
+    // Only a look at the page settles an earlier try, and that is what "unclear" asks the agent for.
+    if (state === "unclear" && !maybeOut) record.maybeOut = false;
+    else if (state === "posting" && maybeOut) record.maybeOut = true;
+    if (record.maybeOut && state !== "unclear" && !maybeOut) {
+      this.hold(record, why);
+      return record;
+    }
+    this.move(record, record.maybeOut ? "unclear" : "failed", why, false);
     return record;
   }
 
@@ -299,7 +332,9 @@ export class Posts {
   withdraw(id: string, agentId: string | null): PostRecord {
     this.tick();
     const record = this.own(id, agentId);
-    if (!REPLACEABLE.has(record.state)) throw new PostError(`post ${id} is "${record.state}" and cannot be taken back`);
+    if (!REPLACEABLE.has(record.state) || record.maybeOut) {
+      throw new PostError(`post ${id} is "${record.state}" and cannot be taken back`);
+    }
     this.approved.delete(id);
     this.move(record, "withdrawn", null, false);
     return record;
@@ -338,7 +373,7 @@ export class Posts {
   /** The agent of an approved post is archived or gone, so nobody would post it. */
   nobodyThere(record: PostRecord): void {
     if (this.disposed || record.state !== "ready") return;
-    this.hold(record, "the chat that asked is closed, so nobody can post it. Nothing was posted");
+    this.hold(record, "the chat that asked is closed, so nobody can post it");
   }
 
   subscribe(listener: () => void): () => void {
@@ -383,11 +418,12 @@ export class Posts {
 
   private overdue(record: PostRecord, late: number): void {
     if (record.state === "planned") {
-      if (late > this.options.lateMs) this.hold(record, "its time passed while this machine slept. Nothing was posted");
+      if (late > this.options.lateMs) this.hold(record, "its time passed while this machine slept");
       else this.move(record, "ready", null, true);
     } else if (record.state === "ready") {
-      this.hold(record, "the agent did not pick it up in time. Nothing was posted");
+      this.hold(record, "the agent did not pick it up in time");
     } else if (record.state === "posting") {
+      record.maybeOut = true;
       this.move(record, "unclear", "the agent took it and did not say how it ended", true);
     } else {
       this.records.delete(record.id);
@@ -395,10 +431,14 @@ export class Posts {
     }
   }
 
-  /** Back to the owner: his yes is gone and only a new tap posts it. The agent hears that it is no "no". */
-  private hold(record: PostRecord, why: string): void {
+  /**
+   * Back to the owner: his yes is gone and only a new tap posts it. The agent hears that it is no "no". When an
+   * earlier try may be out, the card goes on saying so.
+   */
+  private hold(record: PostRecord, why: string): null {
     this.approved.delete(record.id);
-    this.move(record, "waiting", why, true);
+    if (!record.maybeOut) return this.move(record, "waiting", `${why}. Nothing was posted`, true);
+    return this.move(record, "unclear", `the last try did not go out: ${why}. An earlier one may be out`, true);
   }
 
   private move(record: PostRecord, state: PostRecord["state"], error: string | null, tell: boolean): null {
@@ -436,7 +476,7 @@ export class Posts {
       case "posting":
         return `The text was handed out already. Look at the page, then say how it ended: agent-home post done ${record.id} or agent-home post failed ${record.id}.`;
       case "unclear":
-        return "Look at the page. The owner settles it on the card.";
+        return `Look at the page, then run agent-home post done ${record.id} or agent-home post failed ${record.id}.`;
       case "copied":
         return "The owner posts it himself.";
       case "posted":
@@ -472,17 +512,26 @@ export class Posts {
   }
 }
 
+/** What he could not see on the card, or what Paseo should not carry. */
+function checkContent({ text, title, files }: Pick<NewPost, "text" | "title" | "files">): void {
+  const hidden = hiddenCharacters(`${title ?? ""} ${text}`);
+  if (hidden.length > 0) throw new PostError(`the text has characters he cannot see on the card: ${hidden.join(", ")}. Take them out`);
+  const size = files.reduce((sum, { path }) => sum + (statSync(path, { throwIfNoEntry: false })?.size ?? 0), 0);
+  if (size > MAX_BYTES) throw new PostError(`the files are ${Math.ceil(size / 1024 / 1024)} MB together; 100 MB is the most`);
+}
+
 function isOnScreen(r: PostRecord, now: number): boolean {
   if (r.closed || r.state === "declined" || r.state === "withdrawn") return false;
   return r.state !== "posted" || r.onPage !== null || now - r.stateAt < DONE_LINE_MS;
 }
 
 function toCard(r: PostRecord): PostCard {
-  const { v, agentText, attempts, closed, notice, notices, files, state, ...shown } = r;
+  const { v, agentText, attempts, maybeOut, closed, notice, notices, files, state, ...shown } = r;
   return {
     ...shown,
     state: state as PostCard["state"], // isOnScreen lets only card states through
     files: files.map(({ sha256, ...file }) => file),
+    tried: attempts > 0,
     digest: screenDigest(r),
   };
 }
