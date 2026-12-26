@@ -1,0 +1,5 @@
+{
+  "pr": 631,
+  "title": "fix(android): after Android shut the app, the start link is the one tapped now",
+  "tests": ["packages/app/plugins/with-android-start-link.test.ts"]
+}

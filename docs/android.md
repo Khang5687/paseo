@@ -173,6 +173,10 @@ near-empty bundle:
 ./gradlew :paseo-saved-state:connectedDebugAndroidTest --no-daemon --max-workers=2 -Dorg.gradle.parallel=false
 ```
 
+`plugins/with-android-start-link.js` keeps `getInitialURL` true after Android shut the app. Android
+starts the activity again with the intent it was first opened with, so without the plugin the icon
+opens an old link again, and a link tapped now is lost.
+
 ### Diagnostic logs without ADB
 
 In a dogfood build, open Android's Files app → Downloads → **Paseo diagnostics** and share all
