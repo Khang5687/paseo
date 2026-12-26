@@ -149,7 +149,7 @@ export function SheetPane({
           <SheetHeaderView header={header} onClose={onClose} testID="sheet-tab-header" />
         </SheetDragArea>
         {/* The sheet covers the screen header, and with it the strip there. */}
-        <DownloadStrip inSheet />
+        <DownloadStrip leaveSheet={onClose} />
         <SheetBottomInset
           style={styles.body}
           role="dialog"
