@@ -56,8 +56,14 @@ export async function assertRebaseKeepsIgnoredFiles(
   const count = async (...args: string[]) =>
     Number((await run(checkout, ["rev-list", "--count", ...args])).stdout);
   const hasNews = (await count(`HEAD..${commit}`)) > 0;
-  // With nothing new git leaves the commits as they are, unless there is a merge to take out.
-  if (!hasNews && (await count("--merges", `${commit}..HEAD`)) === 0) return;
+  // Git also takes out a commit that was on the remote and was dropped there.
+  const fork = await run(checkout, ["merge-base", "--fork-point", "@{upstream}", "HEAD"], {
+    acceptExitCodes: [0, 1, 128],
+  });
+  const forkPoint = fork.stdout.trim();
+  const hasDropped = forkPoint !== "" && (await count(`${commit}..${forkPoint}`)) > 0;
+  // With nothing new git leaves the commits as they are, unless there is one to take out.
+  if (!hasNews && !hasDropped && (await count("--merges", `${commit}..HEAD`)) === 0) return;
   // It writes the files of `commit`, then those of each commit it replays: also one that a later
   // commit took out again.
   const replayed = await run(checkout, ["rev-list", "--no-merges", `${commit}..HEAD`]);
