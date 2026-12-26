@@ -3182,6 +3182,7 @@ export const ko: TranslationResources = {
     iosFolder: "파일 › Paseo › Downloads",
     showInFolder: "폴더에서 보기",
     showInFinder: "Finder에서 보기",
+    folderGone: "선택한 폴더가 없어졌습니다. {{where}}에 저장했습니다",
     savedNote: "{{fileName}} 저장됨",
     open: "열기",
     openWith: "다른 앱으로 열기",
@@ -3803,6 +3804,8 @@ export const ko: TranslationResources = {
       openFrom: "열 위치",
       chooseFile: "어떤 파일인가요?",
       failedToLoadPreview: "파일 미리보기를 불러오지 못했습니다",
+      pdfLocked: "이 PDF에는 비밀번호가 있습니다. 다른 앱으로 여세요.",
+      pdfBroken: "이 PDF를 표시할 수 없습니다. 다른 앱으로 여세요.",
       editor: {
         preview: "미리보기",
         source: "소스",
@@ -4561,13 +4564,14 @@ export const ko: TranslationResources = {
           desktop:
             "다운로드하면 저장 대화상자가 열립니다. 끄면 다운로드 › Paseo에 바로 저장합니다.",
           ios: "다운로드하면 ‘파일에 저장’이 있는 공유 시트가 열립니다. 끄면 파일 앱의 Paseo 폴더에 바로 저장합니다.",
-          android:
-            "다운로드하면 폴더 선택기가 열립니다. 끄면 폴더를 한 번만 고르고 이후 그곳에 바로 저장합니다.",
+          android: "파일은 아래 폴더에 바로 저장됩니다. 켜면 다운로드할 때마다 폴더를 고릅니다.",
         },
         folder: "저장 폴더",
         folderNone: "아직 선택하지 않음",
         choose: "선택",
         change: "변경",
+        backToDefault: "{{folder}}(으)로 되돌리기",
+        useDefault: "사용",
       },
       askEveryTime: "매번 묻기",
       askAgain: "다시 묻기",

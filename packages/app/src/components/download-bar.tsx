@@ -14,7 +14,11 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { getIsElectronMac } from "@/constants/platform";
 import { useToast } from "@/contexts/toast-context";
-import { canInstallPackage, installSavedPackage } from "@/downloads/install-package";
+import {
+  canInstallPackage,
+  installPackageUri,
+  installSavedPackage,
+} from "@/downloads/install-package";
 import { canOpenWith, openSavedFileWith, openWith } from "@/downloads/open-with";
 import { canRevealSavedFile, revealSavedFile } from "@/downloads/reveal-file";
 import { useHasFilePanel } from "@/file-panels";
@@ -39,6 +43,13 @@ function getNoteText(download: Download, t: TFunction): string {
     return `${download.fileName} · ${download.message ?? t("common.states.downloadFailed")}`;
   }
   if (download.saved) return t("downloads.savedNote", { fileName: download.fileName });
+  if (download.savedTo && download.folderGone) {
+    return t("downloads.folderGone", { where: download.savedTo });
+  }
+  // A phone's note is one short line beside its button, so the place comes before the name.
+  if (download.savedTo && download.openWith) {
+    return `${t("downloads.savedTo", { where: download.savedTo })} · ${download.fileName}`;
+  }
   return `${download.fileName} · ${
     download.savedTo
       ? t("downloads.savedTo", { where: download.savedTo })
@@ -196,10 +207,10 @@ function DownloadNoteRow({
   const { id, saved, revealPath, fileName } = download;
   const savedFile = useSavedFile(saved);
   const shownByPaseo = useHasFilePanel(download.serverId, savedFile);
-  const installs = Boolean(saved) && canInstallPackage(fileName);
+  const handOff = download.openWith;
+  const installs = Boolean(saved || handOff) && canInstallPackage(fileName);
   // A file Paseo cannot show has one thing to do next: the app that can.
-  const opensElsewhere =
-    canOpenWith && !installs && (download.openWith || (savedFile && !shownByPaseo));
+  const opensElsewhere = canOpenWith && !installs && (handOff || (savedFile && !shownByPaseo));
 
   const dismiss = useCallback(() => onDismiss(id), [id, onDismiss]);
   const open = useCallback(() => {
@@ -208,25 +219,29 @@ function DownloadNoteRow({
     router.navigate(buildSavedFileRoute(saved));
   }, [id, onDismiss, saved]);
   const install = useCallback(async () => {
-    if (!saved) return;
     onDismiss(id);
     try {
+      if (handOff) {
+        await installPackageUri(handOff.uri);
+        return;
+      }
+      if (!saved) return;
       const file = await getOfflineFile(saved.serverId, saved.path);
       if (!file) throw new Error(t("downloads.installFailed"));
       await installSavedPackage(file);
     } catch {
       toast.error(t("downloads.installFailed"));
     }
-  }, [id, onDismiss, saved, t, toast]);
+  }, [handOff, id, onDismiss, saved, t, toast]);
   const openElsewhere = useCallback(async () => {
     onDismiss(id);
     try {
-      if (download.openWith) await openWith(download.openWith);
+      if (handOff) await openWith(handOff);
       else if (savedFile) await openSavedFileWith(savedFile);
     } catch (error) {
       toast.error(toErrorMessage(error));
     }
-  }, [download.openWith, id, onDismiss, savedFile, toast]);
+  }, [handOff, id, onDismiss, savedFile, toast]);
   const reveal = useCallback(() => {
     if (revealPath) void revealSavedFile(revealPath);
   }, [revealPath]);

@@ -5,6 +5,11 @@ import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-fi
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
 import { shareFileUri } from "./share-file";
+import {
+  canSaveToSystemDownloads,
+  saveToSystemDownloads,
+  SYSTEM_DOWNLOADS_NAME,
+} from "./system-downloads";
 import type { SaveOutcome, SaveRequest } from "./types";
 import { writeWhole } from "./write-whole";
 
@@ -14,8 +19,8 @@ const IOS_SAVE_DIRECTORY = "Downloads";
 /**
  * iOS and Android. "Ask" opens the system's own destination UI: the share sheet on iOS (it has
  * Save to Files and Save Video), a folder picker on Android. "Don't ask" saves to a place the
- * owner can open without Paseo: the app's folder in the Files app on iOS, a folder picked once
- * on Android.
+ * owner can open without Paseo: the app's folder in the Files app on iOS; on Android the folder
+ * picked in Settings, else Downloads/Paseo.
  */
 export async function saveFile(request: SaveRequest): Promise<SaveOutcome> {
   const cached = await toCacheFile(request);
@@ -67,12 +72,24 @@ async function saveToFilesApp(file: FSFile, fileName: string): Promise<SaveOutco
 
 async function saveToAndroidFolder(file: FSFile, request: SaveRequest): Promise<SaveOutcome> {
   const { preferences } = request;
-  if (!preferences.askWhere && preferences.folderUri) {
-    const stored = new Directory(preferences.folderUri);
-    if (directoryIsUsable(stored)) {
+  if (!preferences.askWhere) {
+    const stored = preferences.folderUri ? new Directory(preferences.folderUri) : null;
+    if (stored && directoryIsUsable(stored)) {
       return writeIntoFolder(stored, file, request);
     }
-    // The folder was deleted or its permission was revoked: choose again below.
+    if (canSaveToSystemDownloads) {
+      const uri = await saveToSystemDownloads(file, sanitizeDownloadFileName(request.fileName));
+      // The folder was deleted or its permission was revoked. Say it once, then stay here.
+      if (stored) preferences.onFolderGone?.();
+      return {
+        kind: "saved",
+        where: SYSTEM_DOWNLOADS_NAME,
+        revealPath: null,
+        openWith: { uri, mimeType: request.mimeType },
+        ...(stored ? { folderGone: true } : {}),
+      };
+    }
+    // A binary without the shared folder: choose one below.
   }
   const picked = await pickDirectory();
   if (!picked) {

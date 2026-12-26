@@ -19,7 +19,7 @@ class PaseoFilesModule : Module() {
     Name("PaseoFiles")
 
     // The document stays hidden from other apps until it is whole (IS_PENDING).
-    AsyncFunction("saveToDownloads") { fileUri: String, folder: String, name: String, mimeType: String ->
+    AsyncFunction("saveToDownloads") { fileUri: String, size: Double, folder: String, name: String, mimeType: String ->
       val resolver = context.contentResolver
       val target =
         resolver.insert(
@@ -34,18 +34,20 @@ class PaseoFilesModule : Module() {
       try {
         val source =
           resolver.openInputStream(Uri.parse(fileUri)) ?: throw IOException("Cannot read $fileUri")
-        val size =
-          source.use { input ->
-            val output = resolver.openOutputStream(target, "w") ?: throw IOException("Cannot write $target")
-            output.use { input.copyTo(it, COPY_BUFFER) }
-          }
+        source.use { input ->
+          val output = resolver.openOutputStream(target, "w") ?: throw IOException("Cannot write $target")
+          output.use { input.copyTo(it, COPY_BUFFER) }
+        }
+        // The size of the file that is there, not of what was sent to it.
+        val landed = resolver.openFileDescriptor(target, "r")?.use { it.statSize } ?: 0L
+        if (landed != size.toLong()) throw IOException("Only $landed of ${size.toLong()} bytes arrived")
         resolver.update(
           target,
           ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
           null,
           null,
         )
-        mapOf("uri" to target.toString(), "size" to size.toDouble())
+        target.toString()
       } catch (error: Exception) {
         resolver.delete(target, null, null)
         throw error
