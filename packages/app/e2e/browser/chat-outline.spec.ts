@@ -1,4 +1,5 @@
 import { expect, test } from "../support/fixtures";
+import { scrollChatAwayFromBottom } from "../support/helpers/agent-bottom-anchor";
 import { trackPromptJumpRequests } from "../support/helpers/agent-timeline-gate";
 import {
   chatOutlineList,
@@ -495,6 +496,48 @@ test.describe("your messages on a phone", () => {
     }
   });
 
+  test("a tap in the list holds while the place the chat was read at still loads", async ({
+    page,
+  }) => {
+    test.setTimeout(150_000);
+    const agent = await seedLongMockAgentTimeline({ turns: TURNS });
+    try {
+      const jumps = await trackPromptJumpRequests(page, agent.agentId);
+      await openAgentChat(page, agent);
+      await expectTimelinePromptVisible(page, agent.newestPrompt);
+      await scrollChatAwayFromBottom(page, { deltaY: -1_500, minDistanceFromBottom: 600 });
+      const readPlaces = () =>
+        page.evaluate(() => localStorage.getItem("chat-reading-places") ?? "");
+      await expect.poll(readPlaces).toContain(agent.agentId);
+      // A jump would leave its page on the device, so the place is written by hand: his message 5.
+      const places = (await readPlaces()).replace(/"seq":\d+/, '"seq":9');
+      await page.evaluate((value) => localStorage.setItem("chat-reading-places", value), places);
+
+      jumps.hold();
+      await page.reload();
+      await expect.poll(() => jumps.heldCount(), { timeout: 60_000 }).toBe(1);
+      const target = Math.round(TURNS / 2);
+      await page.getByTestId("workspace-header-menu-trigger").click();
+      await page.getByTestId("workspace-header-own-messages").click();
+      await page.getByTestId("chat-outline-messages").hover();
+      const row = page.getByRole("button", { name: new RegExp(`^Message ${target}, `) });
+      await expect(async () => {
+        await page.mouse.wheel(0, -200);
+        await expect(row).toBeInViewport({ timeout: 300 });
+      }).toPass();
+      await row.click();
+      await expect(page.getByTestId("chat-outline-messages")).toHaveCount(0);
+
+      // The ask for the tapped message's page waits in line behind the held one.
+      jumps.release();
+      await expectTimelinePromptLandedBelowTop(page, agent.prompts[target - 1]);
+      // The older rows come in after the jump has landed.
+      await page.waitForTimeout(1_500);
+      await expectTimelinePromptLandedBelowTop(page, agent.prompts[target - 1]);
+    } finally {
+      await agent.cleanup();
+    }
+  });
   test("the chat menu opens the list, and scripts are out of it until asked for", async ({
     page,
   }, testInfo) => {
