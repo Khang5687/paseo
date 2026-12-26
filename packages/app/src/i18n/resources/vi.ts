@@ -108,6 +108,7 @@ export const vi: TranslationResources = {
     bottomSheetBackdrop: "Nền mờ của bảng dưới",
     back: "Quay lại",
     loading: "Đang tải...",
+    hostNotConnected: "{{host}} chưa kết nối",
     actions: {
       save: "Lưu",
       back: "Quay lại",
@@ -668,7 +669,6 @@ export const vi: TranslationResources = {
     startFailed: "Không thể chạy lệnh",
     closeFailed: "Không thể đóng terminal",
     hostOffline: "Máy chủ ngoại tuyến. Kết nối lại để chạy lệnh này.",
-    hostNotConnected: "{{host}} chưa kết nối",
     hostUnknown: "{{host}} không thuộc các máy chủ của bạn",
     homeUnknown: "{{host}} không báo thư mục home",
     workspaceFailed: "Không thể mở workspace trên {{host}}: {{error}}",
@@ -2077,6 +2077,7 @@ export const vi: TranslationResources = {
       createWorktreeFailed: "Không thể tạo worktree",
       composerStateRequired: "Đã xảy ra lỗi. Hãy đóng lại rồi thử lần nữa.",
       selectModel: "Chọn một model",
+      selectModelLater: "Chưa chọn mô hình. Bạn có thể chọn khi {{host}} kết nối lại.",
       branchInProjectDirectory:
         "{{branch}} đang được checkout trong thư mục dự án. Chọn Thư mục dự án để làm việc trên nó, hoặc tạo branch mới từ nó.",
       branchInWorktree:

@@ -110,6 +110,7 @@ export const ru: TranslationResources = {
     bottomSheetBackdrop: "Фон нижней панели",
     back: "Назад",
     loading: "Загрузка...",
+    hostNotConnected: "{{host}} не подключён",
     actions: {
       save: "Сохранить",
       back: "Назад",
@@ -686,7 +687,6 @@ export const ru: TranslationResources = {
     startFailed: "Не удалось запустить команду",
     closeFailed: "Не удалось закрыть терминал",
     hostOffline: "Хост не в сети. Подключитесь снова, чтобы запустить эту команду.",
-    hostNotConnected: "{{host}} не подключён",
     hostUnknown: "{{host}} нет среди ваших хостов",
     homeUnknown: "{{host}} не сообщил свою домашнюю папку",
     workspaceFailed: "Не удалось открыть рабочее пространство на {{host}}: {{error}}",
@@ -2120,6 +2120,8 @@ export const ru: TranslationResources = {
       createWorktreeFailed: "Не удалось создать worktree.",
       composerStateRequired: "Что-то пошло не так. Закройте это и попробуйте ещё раз.",
       selectModel: "Выберите модель",
+      selectModelLater:
+        "Модель ещё не выбрана. Её можно будет выбрать, когда {{host}} снова будет на связи.",
       branchInProjectDirectory:
         "Ветка {{branch}} уже открыта в папке проекта. Выберите «Папка проекта», чтобы работать в ней, или создайте от неё новую ветку.",
       branchInWorktree:

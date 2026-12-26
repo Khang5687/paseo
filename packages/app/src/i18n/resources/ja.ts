@@ -110,6 +110,7 @@ export const ja: TranslationResources = {
     bottomSheetBackdrop: "ボトムシートの背景",
     back: "戻る",
     loading: "読み込み中...",
+    hostNotConnected: "{{host}} は接続されていません",
     actions: {
       save: "保存",
       back: "戻る",
@@ -675,7 +676,6 @@ export const ja: TranslationResources = {
     startFailed: "コマンドを開始できませんでした",
     closeFailed: "ターミナルを閉じられませんでした",
     hostOffline: "ホストがオフラインです。再接続するとこのコマンドを実行できます。",
-    hostNotConnected: "{{host}} は接続されていません",
     hostUnknown: "{{host}} は登録済みのホストではありません",
     homeUnknown: "{{host}} がホームフォルダーを報告していません",
     workspaceFailed: "{{host}} でワークスペースを開けませんでした: {{error}}",
@@ -2093,6 +2093,7 @@ export const ja: TranslationResources = {
       createWorktreeFailed: "ワークツリーの作成に失敗しました",
       composerStateRequired: "問題が発生しました。閉じてもう一度お試しください。",
       selectModel: "モデルを選択してください",
+      selectModelLater: "モデルがまだ選択されていません。{{host}} が復帰したら選べます。",
       branchInProjectDirectory:
         "{{branch}} はプロジェクトディレクトリでチェックアウト済みです。そこで作業するにはプロジェクトディレクトリを選ぶか、そこから新しいブランチを作成してください。",
       branchInWorktree:

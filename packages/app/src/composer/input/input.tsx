@@ -211,6 +211,8 @@ export interface MessageInputProps {
   cwd: string;
   attachmentMenuItems: AttachmentMenuItem[];
   onAttachButtonRef?: (node: View | null) => void;
+  /** The attach button was pressed while the host is away, so there is no menu to show. */
+  onAttachAway?: () => void;
   onAddImages?: (images: ImageAttachment[]) => void;
   onPasteFiles?: (files: File[]) => void;
   onPasteImages?: (files: readonly NativePastedFile[]) => void;
@@ -357,6 +359,7 @@ function AttachmentDropdown({
   renderAttachButtonIcon,
   attachmentMenuItems,
   addAttachmentLabel,
+  onPressAway,
 }: {
   visible: boolean;
   isConnected: boolean;
@@ -365,15 +368,23 @@ function AttachmentDropdown({
   renderAttachButtonIcon: (input: { hovered?: boolean }) => React.ReactElement;
   attachmentMenuItems: AttachmentMenuItem[];
   addAttachmentLabel: string;
+  onPressAway: (() => void) | undefined;
 }) {
-  const isButtonDisabled = !isConnected || disabled;
+  const [open, setOpen] = useState(false);
+  const handleOpenChange = useCallback(
+    (next: boolean) => {
+      if (next && !isConnected) onPressAway?.();
+      else setOpen(next);
+    },
+    [isConnected, onPressAway],
+  );
   if (!visible) return null;
   return (
-    <DropdownMenu compactMode="sheet">
+    <DropdownMenu compactMode="sheet" open={open} onOpenChange={handleOpenChange}>
       <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger
-            disabled={isButtonDisabled}
+            disabled={disabled}
             accessibilityLabel={addAttachmentLabel}
             accessibilityRole="button"
             testID="message-input-attach-button"
@@ -1229,6 +1240,7 @@ interface ResolvedMessageInputProps {
   cwd: string;
   attachmentMenuItems: AttachmentMenuItem[];
   onAttachButtonRef: ((node: View | null) => void) | undefined;
+  onAttachAway: (() => void) | undefined;
   onAddImages: ((images: ImageAttachment[]) => void) | undefined;
   onPasteFiles: ((files: File[]) => void) | undefined;
   onPasteImages: ((files: readonly NativePastedFile[]) => void) | undefined;
@@ -1283,6 +1295,7 @@ function resolveMessageInputProps(props: MessageInputProps): ResolvedMessageInpu
     cwd: props.cwd,
     attachmentMenuItems: props.attachmentMenuItems,
     onAttachButtonRef: props.onAttachButtonRef,
+    onAttachAway: props.onAttachAway,
     onAddImages: props.onAddImages,
     onPasteFiles: props.onPasteFiles,
     onPasteImages: props.onPasteImages,
@@ -1371,6 +1384,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
       cwd,
       attachmentMenuItems,
       onAttachButtonRef,
+      onAttachAway,
       onAddImages,
       onPasteFiles,
       onPasteImages,
@@ -2509,6 +2523,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
                 renderAttachButtonIcon={renderAttachButtonIcon}
                 attachmentMenuItems={attachmentMenuItems}
                 addAttachmentLabel={t("composer.input.addAttachment")}
+                onPressAway={onAttachAway}
               />
               {leftContent}
             </View>
@@ -2544,6 +2559,7 @@ export const MessageInput = forwardRef<MessageInputRef, MessageInputProps>(
         attachButtonStyle,
         renderAttachButtonIcon,
         attachmentMenuItems,
+        onAttachAway,
         t,
         leftContent,
         beforeVoiceContent,

@@ -191,7 +191,7 @@ function UnreachableTarget({
   let reason: string;
   if (target.kind === "unknownHost") reason = t("codeRun.hostUnknown", { host: target.name });
   else if (target.kind === "offline")
-    reason = t("codeRun.hostNotConnected", { host: target.hostLabel });
+    reason = t("common.hostNotConnected", { host: target.hostLabel });
   else reason = t("codeRun.homeUnknown", { host: target.hostLabel });
   return (
     <>

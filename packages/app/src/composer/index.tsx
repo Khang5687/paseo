@@ -140,6 +140,7 @@ import {
 } from "@/composer/attachments/inline-refs";
 import { useVoiceOptional } from "@/contexts/voice-context";
 import { useToast } from "@/contexts/toast-context";
+import { useSayHostAway } from "@/hosts/use-say-host-away";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useShortcutKeys } from "@/keyboard";
@@ -816,7 +817,6 @@ interface ComposerCancelButtonProps {
   discGlyphSize: number;
   cancelButtonStyle: (state: PressableStateCallbackType) => object[];
   handleCancelAgent: () => void;
-  isConnected: boolean;
   isCancellingAgent: boolean;
   agentInterruptKeys: ReturnType<typeof useShortcutKeys>;
   t: TFunction;
@@ -826,7 +826,6 @@ function ComposerCancelButton({
   discGlyphSize,
   cancelButtonStyle,
   handleCancelAgent,
-  isConnected,
   isCancellingAgent,
   agentInterruptKeys,
   t,
@@ -844,7 +843,6 @@ function ComposerCancelButton({
     <Tooltip delayDuration={0} enabledOnDesktop enabledOnMobile={false}>
       <TooltipTrigger
         onPress={handleCancelAgent}
-        disabled={!isConnected}
         accessibilityLabel={accessibilityLabel}
         accessibilityRole="button"
         style={cancelButtonStyle}
@@ -1043,6 +1041,7 @@ function ComposerContentImpl({
   const isConnected = useHostRuntimeIsConnected(serverId);
   const supportsAgentFork = useHostFeature(serverId, "agentFork");
   const agentDirectoryStatus = useHostRuntimeAgentDirectoryStatus(serverId);
+  const sayHostAway = useSayHostAway(serverId);
   const toast = useToast();
   const toastErrorRef = useRef(toast.error);
   toastErrorRef.current = toast.error;
@@ -2333,8 +2332,8 @@ function ComposerContentImpl({
   const sendTapGuard = useSendTapGuard();
   // The buttons only: Escape and the other keys stop at once.
   const handleStopPress = useMemo(
-    () => sendTapGuard.guardPress(handleCancelAgent),
-    [handleCancelAgent, sendTapGuard],
+    () => sendTapGuard.guardPress(isConnected ? handleCancelAgent : sayHostAway),
+    [handleCancelAgent, isConnected, sayHostAway, sendTapGuard],
   );
   const handleVoiceModePress = useMemo(
     () => sendTapGuard.guardPress(handleToggleRealtimeVoice),
@@ -2347,21 +2346,12 @@ function ComposerContentImpl({
         discGlyphSize={discGlyphSize}
         cancelButtonStyle={cancelButtonStyle}
         handleCancelAgent={handleStopPress}
-        isConnected={isConnected}
         isCancellingAgent={isCancellingAgent}
         agentInterruptKeys={agentInterruptKeys}
         t={t}
       />
     ),
-    [
-      agentInterruptKeys,
-      discGlyphSize,
-      cancelButtonStyle,
-      handleStopPress,
-      isCancellingAgent,
-      isConnected,
-      t,
-    ],
+    [agentInterruptKeys, discGlyphSize, cancelButtonStyle, handleStopPress, isCancellingAgent, t],
   );
 
   const voiceModeContent = useMemo(
@@ -2930,6 +2920,7 @@ function ComposerContentImpl({
         cwd={cwd}
         attachmentMenuItems={attachmentMenuItems}
         onAttachButtonRef={handleAttachButtonRef}
+        onAttachAway={sayHostAway}
         onAddImages={mode.showAttachments ? addImages : undefined}
         onPasteFiles={mode.showAttachments ? handlePasteFiles : undefined}
         onPasteImages={mode.showAttachments ? handleNativePasteImages : undefined}

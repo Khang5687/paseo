@@ -110,6 +110,7 @@ export const fr: TranslationResources = {
     bottomSheetBackdrop: "Arrière-plan du panneau inférieur",
     back: "Retour",
     loading: "Chargement…",
+    hostNotConnected: "{{host}} n'est pas connecté",
     actions: {
       save: "Enregistrer",
       back: "Retour",
@@ -675,7 +676,6 @@ export const fr: TranslationResources = {
     startFailed: "Impossible de lancer la commande",
     closeFailed: "Impossible de fermer le terminal",
     hostOffline: "Hôte hors ligne. Reconnectez-vous pour exécuter cette commande.",
-    hostNotConnected: "{{host}} n'est pas connecté",
     hostUnknown: "{{host}} ne fait pas partie de vos hôtes",
     homeUnknown: "{{host}} n'a pas indiqué son dossier personnel",
     workspaceFailed: "Impossible d'ouvrir un espace de travail sur {{host}} : {{error}}",
@@ -2111,6 +2111,8 @@ export const fr: TranslationResources = {
       createWorktreeFailed: "Impossible de créer le worktree",
       composerStateRequired: "Un problème est survenu. Fermez ceci et réessayez.",
       selectModel: "Sélectionnez un modèle",
+      selectModelLater:
+        "Aucun modèle choisi. Vous pourrez en choisir un quand {{host}} sera de retour.",
       branchInProjectDirectory:
         "{{branch}} est extraite dans le répertoire du projet. Choisissez Répertoire du projet pour y travailler, ou créez une branche à partir d’elle.",
       branchInWorktree:

@@ -107,6 +107,7 @@ export const en = {
     bottomSheetBackdrop: "Bottom sheet backdrop",
     back: "Back",
     loading: "Loading...",
+    hostNotConnected: "{{host}} is not connected",
     actions: {
       save: "Save",
       back: "Back",
@@ -665,7 +666,6 @@ export const en = {
     startFailed: "Unable to start the command",
     closeFailed: "Unable to close the terminal",
     hostOffline: "Host offline. Reconnect to run this command.",
-    hostNotConnected: "{{host}} is not connected",
     hostUnknown: "{{host}} is not one of your hosts",
     homeUnknown: "{{host}} did not report its home folder",
     workspaceFailed: "Unable to open a workspace on {{host}}: {{error}}",
@@ -2083,6 +2083,7 @@ export const en = {
       createWorktreeFailed: "Failed to create worktree",
       composerStateRequired: "Something went wrong. Close this and try again.",
       selectModel: "Select a model",
+      selectModelLater: "No model picked yet. You can pick one when {{host}} is back.",
       branchInProjectDirectory:
         "{{branch}} is checked out in the project directory. Choose Project directory to work on it, or branch off it.",
       branchInWorktree:
