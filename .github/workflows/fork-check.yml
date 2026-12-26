@@ -122,6 +122,8 @@ jobs:
       - if: steps.apk.outputs.cache-hit != 'true'
         run: bash /tmp/lab/native/apk.sh
         env:
+          FORK_GOOGLE_SERVICES: ${{ contains(inputs.build, 'push') && secrets.FORK_GOOGLE_SERVICES || '' }}
+          FORK_EAS_JSON: ${{ contains(inputs.build, 'push') && secrets.FORK_EAS_JSON || '' }}
           VARIANTS: ${{ inputs.sha }}
           LABEL: ${{ inputs.build }}
       - if: steps.apk.outputs.cache-hit != 'true'

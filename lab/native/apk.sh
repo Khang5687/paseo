@@ -18,6 +18,12 @@ NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.
 
 export APP_VARIANT=development NODE_ENV=production JAVA_HOME=$JAVA_HOME_21_X64
 cd packages/app
+# "push": the fork's own Google and Expo project, as in its real app, so that a real push arrives.
+if [[ -n ${FORK_GOOGLE_SERVICES:-} ]]; then
+  mkdir -p .secrets
+  printf '%s' "$FORK_GOOGLE_SERVICES" > .secrets/google-services.debug.json
+  printf '%s' "$FORK_EAS_JSON" > .secrets/eas.json
+fi
 npx expo prebuild --platform android --no-install --clean
 cd android
 main=$(find app/src/main/java -name MainApplication.kt)

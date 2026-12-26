@@ -550,6 +550,7 @@ async function session(variant, count) {
   await ask("go", { serverId, workspaceId: home.workspaceId });
   await sleep(8000);
   writeFileSync(`${out}/${variant}-home.png`, execFileSync("adb", ["exec-out", "screencap", "-p"]));
+  if (process.env.LABEL.includes("pushproof")) return proofSession(variant);
 
   if (process.env.LABEL.includes("methods")) {
     for (let time = 0; time < 4; time += 1)
@@ -1936,6 +1937,85 @@ async function aheadSession(variant) {
     compiledState(`${variant}-night`, APP, 0);
   });
   await starts("boot-night");
+}
+/** The address Google gave the app, as the app told the host. */
+async function pushAddress() {
+  for (let time = 0; time < 60; time += 1) {
+    try {
+      const [address] = /ExponentPushToken\[[^\]"]+\]/.exec(readFileSync("/tmp/speed-home/push-tokens.json", "utf8"));
+      return address;
+    } catch {
+      await sleep(3000);
+    }
+  }
+  throw new Error("no push address");
+}
+/** What packages/server/src/server/push/push-service.ts sends, through Expo and Google. */
+async function sendPush(address, workspace, reason) {
+  const post = (path, body) =>
+    fetch(`https://exp.host/--/api/v2/push/${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(body),
+    }).then((answer) => answer.json());
+  const at = Date.now();
+  const sent = await post("send", [
+    {
+      to: address,
+      title: "Agent needs permission",
+      body: "Lab",
+      data: { serverId, workspaceId: workspace.workspaceId, agentId: workspace.agentId, reason },
+      sound: "default",
+      priority: "high",
+    },
+  ]);
+  return {
+    at,
+    took: Date.now() - at,
+    receipt: async () =>
+      JSON.stringify([sent.data, await post("getReceipts", { ids: sent.data.map(({ id }) => id).filter(Boolean) })])
+        .replaceAll(address, "<address>"),
+  };
+}
+const proofLog = (at) =>
+  shell("logcat -d -v epoch -s PROOF:I ActivityManager:I SPEEDMARK:I FirebaseMessaging:V")
+    .split("\n")
+    .filter((line) => /PROOF|sh\.paseo\.debug|Firebase|SPEEDMARK/.test(line))
+    .map((line) => {
+      const time = Number(line.trim().split(/\s+/)[0]) * 1000;
+      return `${Math.round(time - at)} ${line.trim().replace(/^\S+\s+/, "").slice(0, 600)}`;
+    })
+    .join("\n");
+/** Can a push from Google start work in an app that is closed? */
+async function proofSession(variant) {
+  const address = await pushAddress();
+  console.log("the host has an address for this phone");
+  const cases = {
+    killed: () => shell(`input keyevent HOME; sleep 3; am kill ${APP}`),
+    swiped: () => {
+      const task = /Task\{\S+ #(\d+) type=standard A=\d+:sh\.paseo\.debug/.exec(shell("dumpsys activity activities"))?.[1];
+      shell(`input keyevent HOME; sleep 2; am stack remove ${task}; sleep 2; am kill ${APP}`);
+      return task;
+    },
+    dozing: () =>
+      shell(`input keyevent HOME; sleep 3; am kill ${APP}; svc power stayon false; input keyevent POWER; dumpsys battery unplug; dumpsys deviceidle force-idle`),
+    stopped: () => shell(`input keyevent HOME; am force-stop ${APP}`),
+  };
+  for (const [name, close] of Object.entries(cases)) {
+    await launch();
+    await sleep(10_000);
+    shell("cmd notification cancel_all 2>/dev/null || true");
+    console.log(name, "closed:", close());
+    await sleep(4000);
+    console.log(name, "process before:", await adbAnyway("shell", `pidof ${APP}`));
+    shell("logcat -c");
+    const push = await sendPush(address, chats[5], "permission");
+    await sleep(75_000);
+    console.log(`== ${name}: sent in ${push.took} ms, ${await push.receipt()}\n${proofLog(push.at)}`);
+    console.log(name, "process after:", await adbAnyway("shell", `pidof ${APP}`));
+    if (name === "dozing")
+      shell("dumpsys deviceidle unforce; dumpsys battery reset; svc power stayon true; input keyevent WAKEUP; wm dismiss-keyguard");
+  }
 }
 async function warmSession(variant) {
   if (process.env.LABEL.includes("push")) {

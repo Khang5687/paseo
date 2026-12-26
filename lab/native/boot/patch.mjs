@@ -87,6 +87,21 @@ if (process.env.LABEL.includes("warm")) {
     ["</application>", '  <receiver android:name=".LabWake" android:exported="true"/>\n  </application>'],
   ]);
 }
+if (process.env.LABEL.includes("pushproof")) {
+  const [packageLine] = /^package .*$/m.exec(readFileSync(app, "utf8"));
+  const proof = readFileSync(new URL("../push/ProofPush.kt", import.meta.url), "utf8");
+  writeFileSync(app.replace("MainApplication.kt", "ProofPush.kt"), packageLine + proof);
+  edit(`${android}/app/src/main/AndroidManifest.xml`, [
+    [
+      "</application>",
+      `  <receiver android:name=".ProofReceiver" android:exported="true" android:permission="com.google.android.c2dm.permission.SEND">
+      <intent-filter android:priority="-1"><action android:name="com.google.android.c2dm.intent.RECEIVE"/></intent-filter>
+    </receiver>
+    <service android:name=".ProofJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>
+  </application>`,
+    ],
+  ]);
+}
 const splash = "SplashScreenManager.registerOnActivity(this)";
 if (isPicture)
   edit(activity, [[splash, `if (LastPicture.has()) setTheme(R.style.AppTheme) else ${splash}`]]);
