@@ -3,8 +3,8 @@ import type { Agent } from "@/stores/session-store";
 import {
   createTimelineReadAhead,
   READ_AHEAD_CHARS_PER_HOUR,
-  READ_AHEAD_CHATS_PER_HOUR,
-  selectReadAheadAgentIds,
+  READ_AHEAD_READS_PER_HOUR,
+  selectReadAheadChats,
   type TimelineReadAheadSource,
 } from "./read-ahead";
 
@@ -24,12 +24,17 @@ function agent(id: string, hoursAgo: number, fields: Partial<Agent> = {}): Agent
   return { id, lastActivityAt, parentAgentId: null, ...fields } as Agent;
 }
 
-/** A host that answers each read when the test says so. */
-function host(candidates: string[], options: { saved?: string[]; quiet?: () => boolean } = {}) {
+/** A host that answers each read when the test says so. `news` says when a chat finished. */
+function host(
+  candidates: string[],
+  options: { saved?: string[]; quiet?: () => boolean; news?: Record<string, number> } = {},
+) {
   const reads: string[] = [];
   const answers: ((chars: number) => void)[] = [];
   const source: TimelineReadAheadSource = {
-    candidates: () => candidates,
+    serverId: `server-${candidates.join()}`,
+    candidates: () =>
+      candidates.map((agentId) => ({ agentId, newsAt: options.news?.[agentId] ?? 0 })),
     has: async (agentId) => options.saved?.includes(agentId) === true,
     isQuiet: options.quiet ?? (() => true),
     read: (agentId) => {
@@ -52,17 +57,17 @@ it("puts the latest news first and leaves out the chats he would not tap", () =>
     agent("this-morning", 2),
     agent("just-now", 0),
     agent("finished-long-ago", 40, { requiresAttention: true }),
-    agent("asks", 1, { requiresAttention: true }),
+    agent("asks", 1, { requiresAttention: true, attentionTimestamp: new Date(NOW - HOUR_MS) }),
     agent("archived", 0, { archivedAt: new Date(NOW) }),
     agent("background", 0, { background: true }),
     agent("subagent", 0, { parentAgentId: "just-now" }),
   ];
 
-  expect(selectReadAheadAgentIds(agents, NOW)).toEqual([
-    "just-now",
-    "asks",
-    "this-morning",
-    "finished-long-ago",
+  expect(selectReadAheadChats(agents, NOW)).toEqual([
+    { agentId: "just-now", newsAt: 0 },
+    { agentId: "asks", newsAt: NOW - HOUR_MS },
+    { agentId: "this-morning", newsAt: 0 },
+    { agentId: "finished-long-ago", newsAt: 0 },
   ]);
 });
 
@@ -76,6 +81,32 @@ it("reads chats that are not on this device, one at a time and once each", async
   expect(reads).toEqual(["a", "b"]);
   await answer();
   expect(reads).toEqual(["a", "b"]);
+});
+
+it("reads a chat again when it finishes, and once for each time", async () => {
+  const news: Record<string, number> = {};
+  const { source, reads, answer } = host(["saved"], { saved: ["saved"], news });
+  const reader = readAhead();
+  const first = reader.start(source);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(reads).toEqual([]);
+
+  news.saved = NOW + 1;
+  first.wake();
+  await vi.advanceTimersByTimeAsync(5_000);
+  await answer();
+  expect(reads).toEqual(["saved"]);
+
+  // The app left the screen and came back.
+  first.stop();
+  const second = reader.start(source);
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(reads).toEqual(["saved"]);
+
+  news.saved = NOW + 2;
+  second.wake();
+  await vi.advanceTimersByTimeAsync(5_000);
+  expect(reads).toEqual(["saved", "saved"]);
 });
 
 it("reads one chat at a time over two hosts", async () => {
@@ -136,8 +167,8 @@ it("goes on with the next chat when one cannot be read", async () => {
   expect(reads).toEqual(["broken", "b"]);
 });
 
-it("stops at the chats of one hour and goes on in the next", async () => {
-  const ids = Array.from({ length: READ_AHEAD_CHATS_PER_HOUR + 1 }, (_, index) => `chat-${index}`);
+it("stops at the reads of one hour and goes on in the next", async () => {
+  const ids = Array.from({ length: READ_AHEAD_READS_PER_HOUR + 1 }, (_, index) => `chat-${index}`);
   const { source, reads } = host(ids);
   const read = source.read;
   source.read = async (agentId) => {
@@ -147,7 +178,7 @@ it("stops at the chats of one hour and goes on in the next", async () => {
   readAhead().start(source);
 
   await vi.advanceTimersByTimeAsync(HOUR_MS / 2);
-  expect(reads).toHaveLength(READ_AHEAD_CHATS_PER_HOUR);
+  expect(reads).toHaveLength(READ_AHEAD_READS_PER_HOUR);
   await vi.advanceTimersByTimeAsync(HOUR_MS);
   expect(reads).toEqual(ids);
 });

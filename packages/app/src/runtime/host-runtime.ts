@@ -115,8 +115,7 @@ import {
   type WorkspaceDescriptor,
   type ProjectDescriptor,
 } from "@/stores/session-store";
-import { selectReadAheadAgentIds, timelineReadAhead } from "@/timeline/read-ahead";
-import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
+import { selectReadAheadChats, timelineReadAhead } from "@/timeline/read-ahead";
 import type { TurnLivenessTransition } from "@/timeline/turn-liveness";
 import { useWorkspaceSetupStore } from "@/stores/workspace-setup-store";
 import { invalidateCheckoutGitQueriesForServer } from "@/git/query-keys";
@@ -3975,20 +3974,23 @@ export class HostRuntimeStore {
    */
   readTimelinesAhead(serverId: string): () => void {
     const directory = this.directorySyncByServer.get(serverId);
-    const replica = this.timelineReplicaByServer.get(serverId);
-    if (!directory || !replica) throw new Error(`Unknown host runtime for serverId ${serverId}`);
+    if (!directory) throw new Error(`Unknown host runtime for serverId ${serverId}`);
     const session = () => useSessionStore.getState().sessions[serverId];
     const reader = timelineReadAhead.start({
-      candidates: () => selectReadAheadAgentIds(session()?.agents.values() ?? [], Date.now()),
+      serverId,
+      candidates: () => selectReadAheadChats(session()?.agents.values() ?? [], Date.now()),
       has: async (agentId) =>
         selectAgentTimelineState(session(), agentId).status !== "cold" ||
         (await this.replicaCache.hasTimeline(serverId, agentId)),
       isQuiet: () => ![...(session()?.initializingAgents.values() ?? [])].includes(true),
       read: async (agentId) => {
-        const request = { ...planTimelineTailFetch(), storedOnly: true };
-        const page = await directory.fetchTimeline(agentId, request);
-        replica.saveAhead(page);
-        return JSON.stringify(page.entries).length;
+        let chars = 0;
+        await session()?.viewedTimelineSync?.readAhead(agentId, async (request) => {
+          const page = await directory.fetchTimeline(agentId, { ...request, storedOnly: true });
+          chars += JSON.stringify(page.entries).length;
+          return page;
+        });
+        return chars;
       },
     });
     let agents = session()?.agents;

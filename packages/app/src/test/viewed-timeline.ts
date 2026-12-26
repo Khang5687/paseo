@@ -6,6 +6,7 @@ const NOOP = () => {};
 export const PENDING_VIEWED_TIMELINE: ViewedTimelineOwner = {
   getAgentTimelineStatus: () => "pending",
   getAgentTimelineError: () => null,
+  isVisible: () => false,
   subscribe: () => NOOP,
   replaceVisibleAgentIds: NOOP,
   replaceOpenTabAgentIds: NOOP,
@@ -14,6 +15,7 @@ export const PENDING_VIEWED_TIMELINE: ViewedTimelineOwner = {
   setConnected: NOOP,
   recoverGap: NOOP,
   dispose: NOOP,
+  readAhead: async () => {},
   applyTimelineResponse: () => "discarded",
   applyStreamEvent: NOOP,
   flushStreamAgent: NOOP,

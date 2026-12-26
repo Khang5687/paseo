@@ -1392,6 +1392,79 @@ test("reopening a cached chat while its previous subscription is pending recheck
   }
 });
 
+test("a chat whose messages are here asks the daemon without waiting for the rest of the cache", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cacheGate = deferred<void>();
+  world.cursors.set("agent-a", { epoch: "cached", endSeq: 9 });
+  world.sync.setConnected(true);
+  world.show("workspace", ["agent-a"]);
+
+  try {
+    const membership = await world.nextMembership();
+    expect(membership.cursors).toEqual({ "agent-a": { epoch: "cached", seq: 9 } });
+    membership.succeed({ "agent-a": "behind" });
+    const catchUp = await world.nextFetch("agent-a");
+    expect(catchUp.request.direction).toBe("after");
+  } finally {
+    world.cacheGate.resolve();
+    world.sync.dispose();
+  }
+});
+
+test("an answer about the opened chat counts after the chat it replaced has left", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("agent-a", { epoch: "cached", endSeq: 9 });
+  world.cursors.set("agent-b", { epoch: "cached", endSeq: 4 });
+  world.sync.setConnected(true);
+  world.show("old", ["agent-a"]);
+  (await world.nextMembership()).succeed({ "agent-a": "current" });
+
+  try {
+    world.show("new", ["agent-b"]);
+    const both = await world.nextMembership();
+    world.show("old", []);
+    world.sync.replaceOpenTabAgentIds(["agent-b"]);
+    const onlyNew = await world.nextMembership();
+    expect(onlyNew.agentIds).toEqual(["agent-b"]);
+
+    both.succeed({ "agent-b": "behind" });
+    const catchUp = await world.nextFetch("agent-b");
+    expect(catchUp.request).toMatchObject({ direction: "after", cursor: { seq: 4 } });
+    onlyNew.succeed({ "agent-b": "behind" });
+    await vi.waitFor(() => expect(world.releasedMemberships).toHaveLength(2));
+    await Promise.resolve();
+    catchUp.respond({ hasNewer: false });
+    await vi.waitFor(() => expect(world.sync.getAgentTimelineStatus("agent-b")).toBe("ready"));
+    world.expectNoPendingFetch();
+  } finally {
+    world.sync.dispose();
+  }
+});
+
+test("a newer answer that a chat is behind wins over an earlier one that it is current", async () => {
+  const world = new TimelineWorld(undefined, true);
+  world.cursors.set("agent-b", { epoch: "cached", endSeq: 4 });
+  world.sync.setConnected(true);
+  world.show("old", ["agent-a"]);
+  (await world.nextMembership()).succeed();
+  (await world.nextFetch("agent-a")).respond({ hasNewer: false });
+
+  try {
+    world.show("new", ["agent-b"]);
+    const both = await world.nextMembership();
+    world.show("old", []);
+    world.sync.replaceOpenTabAgentIds(["agent-b"]);
+    const onlyNew = await world.nextMembership();
+
+    both.succeed({ "agent-b": "current" });
+    await vi.waitFor(() => expect(world.appliedCurrent).toEqual(["agent-b"]));
+    onlyNew.succeed({ "agent-b": "behind" });
+    (await world.nextFetch("agent-b")).respond({ hasNewer: false });
+  } finally {
+    world.sync.dispose();
+  }
+});
+
 test("returning to an open hidden agent stays live after inactivity", async () => {
   const world = new TimelineWorld();
   world.sync.setConnected(true);
