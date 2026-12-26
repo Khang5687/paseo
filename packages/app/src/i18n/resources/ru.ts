@@ -3893,7 +3893,7 @@ export const ru: TranslationResources = {
       directoryMissing: "Каталог рабочего пространства не найден.",
       loading: "Загрузка файла...",
       noPreview: "Предварительный просмотр недоступен",
-      binaryPreviewUnavailable: "Предварительный просмотр двоичного файла недоступен.",
+      binaryPreviewUnavailable: "Paseo не может показать файл этого типа",
       tooLargeToDisplay: "Этот файл слишком велик для отображения",
       documentUnsupported: "Файлы {{type}} нельзя показать на этом устройстве",
       failedToLoad: "Не удалось загрузить файл",

@@ -3870,7 +3870,7 @@ export const fr: TranslationResources = {
       directoryMissing: "Répertoire de l’espace de travail introuvable.",
       loading: "Chargement du fichier…",
       noPreview: "Aucun aperçu disponible",
-      binaryPreviewUnavailable: "Aperçu indisponible pour un fichier binaire",
+      binaryPreviewUnavailable: "Paseo ne peut pas afficher ce type de fichier",
       tooLargeToDisplay: "Ce fichier est trop volumineux pour être affiché",
       documentUnsupported: "Les fichiers {{type}} ne peuvent pas être affichés sur cet appareil",
       failedToLoad: "Impossible de charger le fichier",

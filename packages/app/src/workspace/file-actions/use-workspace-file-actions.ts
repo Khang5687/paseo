@@ -2,10 +2,12 @@ import { useMemo } from "react";
 import * as Clipboard from "expo-clipboard";
 import { useTranslation } from "react-i18next";
 import { useIsCompactFormFactor } from "@/constants/layout";
+import { canOpenWith, openSavedFileWith } from "@/downloads/open-with";
 import { useToast } from "@/contexts/toast-context";
 import { revealWorkspaceExplorerEntry } from "@/file-explorer/workspace-tree";
 import { useFileDownload } from "@/hooks/use-file-download";
 import { useIsLocalDaemon } from "@/hooks/use-is-local-daemon";
+import { fetchDeviceCopy } from "@/offline-files/device-copy";
 import { useSessionStore } from "@/stores/session-store";
 import { openExplorerSidebarView } from "@/workspace-tabs/explorer-sidebar";
 import type { WorkspaceRef } from "@/workspace/ref";
@@ -25,6 +27,7 @@ const FAILURE_KEYS = {
   copy: "workspace.tabs.toasts.copyFailed",
   revealInFileManager: "workspace.fileExplorer.errors.revealFailed",
   openInDefaultApp: "workspace.fileActions.openInDefaultAppFailed",
+  openWith: "downloads.failed",
   outsideWorkspace: "workspace.fileActions.outsideWorkspace",
   notFoundInFiles: "workspace.fileActions.notFoundInFiles",
 } as const satisfies Record<WorkspaceFileActionFailure, string>;
@@ -87,6 +90,9 @@ export function useWorkspaceFileActions(input: WorkspaceFileActionsInput): Works
             }
           : null,
         defaultApp: canOpenInDefaultApp ? openInDesktopDefaultApp : null,
+        openWith: canOpenWith
+          ? async (filePath) => openSavedFileWith(await fetchDeviceCopy(serverId, filePath))
+          : null,
         writeClipboard: async (text) => {
           await Clipboard.setStringAsync(text);
         },
@@ -116,6 +122,7 @@ export function useWorkspaceFileActions(input: WorkspaceFileActionsInput): Works
       isCompact,
       onRevealInFiles,
       root,
+      serverId,
       t,
       toast,
       workspace,

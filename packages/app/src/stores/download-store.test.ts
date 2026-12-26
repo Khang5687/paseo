@@ -367,6 +367,28 @@ describe("download store transport selection", () => {
     });
   });
 
+  it("puts a saved copy where downloads go without asking the host", async () => {
+    const saver = createFileSaver({ kind: "saved", where: "Paseo", revealPath: null });
+
+    await useDownloadStore.getState().deliverSaved({
+      file: SAVED_FILE,
+      fileName: FILE_NAME,
+      destination: ASK_EVERY_TIME,
+      saveFile: saver.save,
+      readSaved: createSavedCopy().readSaved,
+    });
+
+    const { activeDownloadId, downloads } = useDownloadStore.getState();
+    expect(downloads.get(activeDownloadId!)).toMatchObject({
+      status: "complete",
+      fileName: FILE_NAME,
+      savedTo: "Paseo",
+    });
+    expect(saver.savedFiles).toMatchObject([
+      { content: SAVED_CONTENT, byteLength: SAVED_FILE.size, preferences: ASK_EVERY_TIME },
+    ]);
+  });
+
   it("drops the download when the owner cancels the Save dialog", async () => {
     const download = await startDownload({
       profile: profileWith([relayConnection]),

@@ -3839,7 +3839,7 @@ export const es: TranslationResources = {
       directoryMissing: "No se encontró el directorio de Workspace.",
       loading: "Cargando archivo...",
       noPreview: "No hay vista previa disponible",
-      binaryPreviewUnavailable: "Vista previa binaria no disponible",
+      binaryPreviewUnavailable: "Paseo no puede mostrar este tipo de archivo",
       tooLargeToDisplay: "Este archivo es demasiado grande para mostrarlo",
       documentUnsupported: "Los archivos {{type}} no se pueden mostrar en este dispositivo",
       failedToLoad: "No se pudo cargar el archivo",

@@ -3793,7 +3793,7 @@ export const en = {
       directoryMissing: "Workspace directory not found.",
       loading: "Loading file...",
       noPreview: "No preview available",
-      binaryPreviewUnavailable: "Binary preview unavailable",
+      binaryPreviewUnavailable: "Paseo can't show this kind of file",
       tooLargeToDisplay: "This file is too large to display",
       documentUnsupported: "{{type}} files can't be shown on this device",
       failedToLoad: "Failed to load file",

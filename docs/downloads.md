@@ -21,7 +21,7 @@ Share is a separate action. It always opens the share sheet on phones and the br
 
 `components/download-bar.tsx` shows the newest entry in `download-store.ts`, app-wide, right under the screen header. It holds the file name and percent while the download runs, then a one-line note. It never covers the composer. A copy under 5 MB gets no bar (`withTransferProgress`), only the note. Fork app updates never use it; their progress is on the Update card ([fork updates](fork-updates.md#phone)).
 
-- **Phone:** a full-width strip in its own row under the header (`DownloadStrip`, rendered by `CompactHeader`), so it pushes the screen down. Over the content it covered the chat's newest lines. While it shows, the chat's floating header stops floating (`FloatingHeaderLayout`). Every phone header can hold the strip, so it stays in view when the owner leaves the chat that started it; only the newest mounted header in an active panel draws it, so a screen under a pushed one or a kept workspace never shows a second copy.
+- **Phone:** a full-width strip in its own row under the header (`DownloadStrip`, rendered by `CompactHeader`), so it pushes the screen down. Over the content it covered the chat's newest lines. While it shows, the chat's floating header stops floating (`FloatingHeaderLayout`). Every phone header can hold the strip, and so can a sheet that covers one (`SheetPane`), so it stays in view when the owner leaves the chat that started it; only the newest mounted one in an active panel draws it, so a screen under a pushed one or a kept workspace never shows a second copy.
 - **Wide window:** a centered box over the content, mounted once at the root, so it leaves the sidebar alone.
 
 The note says where the file went and what it can do next: Show in folder on desktop, and, for a file another device sent ([notifications.md](notifications.md)), Open, which goes to the Saved copy. An APK there also gets Install on Android. A file Paseo has no panel for gets Open with instead of Open, and so does a file that went to a folder.
@@ -32,7 +32,9 @@ The note says where the file went and what it can do next: Show in folder on des
 
 ## Open with
 
-On Android a file Paseo cannot show is handed to an app that can. `FileHandOff` (`downloads/file-hand-off.tsx`) is that page's main action, on the file page and on the Saved page, with Share as the small second choice. The offline copy bar above a file Paseo does show has both too. An APK gets Install in its place where the build may install packages.
+A file Paseo cannot show has one page, `FileCard` (`file-pane/file-card.tsx`), in a workspace tab and on the Saved screen: icon, name, size, then the actions. On Android the first is Open with (Install for an APK where the build may install packages), then Download, with Share and Send to small under them. Elsewhere it is Download and Send to. Download on a Saved copy (`deliverSaved` in `download-store.ts`) works with every host asleep.
+
+A file Paseo does show has Open with in its file menu, next to Download (`workspace/file-actions`), and on the bar over an offline copy.
 
 `downloads/open-with.android.ts` calls `paseoFiles.chooseApp`, which starts Android's chooser with read access to one file. The chooser always lists the apps, where a plain `ACTION_VIEW` goes straight to the one the owner once answered "Always" for. The type comes from `openWithType`: hosts report `application/octet-stream` for most binaries, and few apps claim that, so the type Android knows for the file's extension stands in. When no app claims the type, the same file goes out once more as `*/*`, which lists every app that opens anything.
 
