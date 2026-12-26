@@ -30,9 +30,11 @@ const REPLIES = {
     "",
     "➡️ blue",
   ],
+  // Works for half an hour, so what the plugin tells it waits in the queue above the message box.
+  Busy: ["Busy."],
 };
+const agents = {};
 const chats = {};
-let agentId;
 await client.patchDaemonConfig({ pluginsEnabled: true });
 await client.installDirectoryPlugin(process.argv[3]);
 for (const [title, lines] of Object.entries(REPLIES)) {
@@ -49,22 +51,22 @@ for (const [title, lines] of Object.entries(REPLIES)) {
     title,
     agent: {
       provider: "mock",
-      model: "e2e-fast-stream",
+      model: title === "Busy" ? "thirty-minute-stream" : "e2e-fast-stream",
       modeId: "load-test",
       cwd: dir,
       title,
       initialPrompt: "Start.",
-      featureValues: { mockAssistantResponses: [lines.join("\n"), "Noted.", "Noted.", "Noted."] },
+      ...(title === "Busy" ? {} : { featureValues: { mockAssistantResponses: [lines.join("\n"), "Noted.", "Noted.", "Noted."] } }),
     },
   });
   if (made.error || !made.agent) throw new Error(JSON.stringify(made).slice(0, 500));
-  await client.waitForFinish(made.agent.id, 60_000);
-  agentId = made.agent.id;
+  if (title !== "Busy") await client.waitForFinish(made.agent.id, 60_000);
+  agents[title] = made.agent.id;
   chats[title] = made.workspace?.id ?? made.agent.workspaceId;
 }
 const serverId = client.getLastServerInfoMessage()?.serverId;
 if (!serverId) throw new Error("the daemon did not say its server id");
-writeFileSync("/tmp/world.json", JSON.stringify({ serverId, chats, agentId }));
+writeFileSync("/tmp/world.json", JSON.stringify({ serverId, chats, agents }));
 console.log(serverId, chats);
 await client.close();
 process.exit(0);

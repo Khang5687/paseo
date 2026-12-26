@@ -7,7 +7,7 @@ import { WebSocketServer } from "ws";
 const variants = process.argv.slice(2);
 const APP = "sh.paseo.debug";
 const OUT = "/tmp/out";
-const { serverId, chats, agentId } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
+const { serverId, chats, agents } = JSON.parse(readFileSync("/tmp/world.json", "utf8"));
 const adb = (...args) => execFileSync("adb", args, { encoding: "utf8", maxBuffer: 1 << 26 });
 const shell = (command) => adb("shell", command);
 const picture = (name) =>
@@ -97,7 +97,7 @@ const TEXTS = [
   "The last crate is the heavy one, so bring the trolley.",
   "Thanks!",
 ];
-const askSet = (count) =>
+const askSet = (count, agentId = agents.Manager) =>
   post("/send", {
     kind: "send",
     platform: "wa",
@@ -123,7 +123,7 @@ let failed = false;
 for (const variant of variants) {
   const say = async (name) => {
     picture(`${variant}-${name}`);
-    const rows = await ask("boxes", { pattern: "^send-card(-body|-more|-main|-quiet|-edit|-input|-fade-.*)?$|^message-input-root$" });
+    const rows = await ask("boxes", { pattern: "^send-card(-body|-more|-main|-quiet|-edit|-input|-problem|-fade-.*)?$|^message-input-root$|^composer-queue-(pause-toggle|clear)$" });
     console.log(variant, name, JSON.stringify(rows.map(({ id, box: b }) => [id.replace("send-card", "card"), ...(b ?? [])])));
   };
   try {
@@ -190,6 +190,49 @@ for (const variant of variants) {
     picture(`${variant}-sent`);
     console.log(variant, "went out", JSON.stringify(sent().slice(before)));
     await tap("send-card-done").catch(() => {});
+
+    // A chat with one queued message, and the keyboard open: the least room a card ever gets.
+    await ask("go", { serverId, workspaceId: chats.Busy });
+    await sleep(4000);
+    await askSet(1, agents.Busy);
+    await box("send-card");
+    await sleep(2000);
+    await tap("send-card-quiet");
+    await sleep(3000);
+    await askSet(3, agents.Busy);
+    await box("send-card");
+    await sleep(2500);
+    await say("queued");
+    await tap("send-card-edit", 0);
+    await sleep(2500);
+    shell("input text %snow");
+    await sleep(1500);
+    console.log("keyboard up", keyboardUp());
+    await say("queued-edit-keyboard");
+    await tap("send-card-main");
+    await sleep(1500);
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(2000);
+    await tap("message-input-root");
+    await sleep(2000);
+    console.log("keyboard up", keyboardUp());
+    await say("queued-keyboard");
+
+    // A tall message box, over the open keyboard and after it.
+    const [gx, gy, gw, gh] = await box("composer-resize-grip");
+    const grip = Math.round((gx + gw / 2) * DP);
+    shell(`input swipe ${grip} ${Math.round((gy + gh / 2) * DP)} ${grip} 200 800`);
+    await sleep(2000);
+    await say("tall-keyboard");
+    if (keyboardUp()) shell("input keyevent 4");
+    await sleep(3000);
+    console.log("keyboard up", keyboardUp());
+    await say("tall-after-keyboard");
+    const [ax, ay, aw, ah] = await box("composer-resize-grip");
+    const grown = Math.round((ax + aw / 2) * DP);
+    shell(`input swipe ${grown} ${Math.round((ay + ah / 2) * DP)} ${grown} 2200 800`);
+    await sleep(2500);
+    await say("tall-put-back");
   } catch (error) {
     failed = true;
     console.log(variant, "FAILED", error.stack?.slice(0, 700));
