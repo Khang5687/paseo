@@ -1702,7 +1702,10 @@ describe("voice-only speak MCP delivery", () => {
         );
         expect(toolNames).toEqual(["speak"]);
         // Voice makes its own fixed lines ahead of time; they are not the agent's.
-        expect(spokenTexts.filter((text) => text === "Hello from voice mode")).toHaveLength(1);
+        const fixedLines = new Set(["One sec.", "I'm not getting your words."]);
+        expect(spokenTexts.filter((text) => !fixedLines.has(text))).toEqual([
+          "Hello from voice mode",
+        ]);
 
         // Disabling voice mode drops paseo MCP on the restored non-voice session.
         await wsClient.setVoiceMode(false, claudeAgent.id);
@@ -2065,7 +2068,7 @@ describe("queued send_agent_prompt closure notifications", () => {
     }
   }, 30_000);
 
-  test("persisted archivedQueueIds prevents stale idle and Stop-held replay after failed SQLite clear across restart while preserving post-archive sends and paseo.db recreation", async () => {
+  test("persisted archivedQueueIds prevents stale idle and Stop-held replay after failed SQLite clear across restart while preserving post-archive sends", async () => {
     const paseoHomeRoot = await mkdtemp(path.join(os.tmpdir(), "paseo-archive-ids-restart-"));
     let idleTargetId = "";
     let heldTargetId = "";
@@ -2187,7 +2190,7 @@ describe("queued send_agent_prompt closure notifications", () => {
     // Restart 1: stale pre-archive idle + held rows are purged; post-archive and unrelated survive.
     const second = await openQueuedDaemon({
       paseoHomeRoot,
-      cleanup: false,
+      cleanup: true,
       holdPromptPredicate: (text) => text.includes("HOLD_TURN"),
     });
     try {

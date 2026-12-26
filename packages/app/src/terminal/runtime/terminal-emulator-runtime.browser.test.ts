@@ -540,6 +540,7 @@ describe("terminal emulator runtime in a real browser", () => {
     expect(mounted.filePastes).toHaveLength(1);
     const pasted = await mounted.filePastes[0];
     expect(pasted).toMatchObject({ fileName: "clipboard.jpg", mimeType: "image/jpeg" });
+    expect(pasted!.source.size).toBe(3);
     expect(await pasted!.source.read(0, 3)).toEqual(new Uint8Array([1, 2, 3]));
     expect(mounted.inputs).toEqual([]);
   });
@@ -561,6 +562,7 @@ describe("terminal emulator runtime in a real browser", () => {
     expect(mounted.filePastes).toHaveLength(1);
     const pasted = await mounted.filePastes[0];
     expect(pasted).toMatchObject({ fileName: "shot.png", mimeType: "image/png" });
+    expect(pasted!.source.size).toBe(3);
     expect(await pasted!.source.read(0, 3)).toEqual(new Uint8Array([1, 2, 3]));
     await nextFrame();
     expect(mounted.inputs).toEqual([]);

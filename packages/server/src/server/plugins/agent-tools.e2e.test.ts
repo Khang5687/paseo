@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -1511,9 +1512,14 @@ test.each([
       expect(h.launches.at(-1)!.context!.env!.OPEN_REASON).toBe("create");
       expect(Object.keys(h.launches.at(-1)!.config.mcpServers!)).toEqual(serverNames);
       await h.daemon.daemon.agentManager.closeAgent(a.id);
-      const record = await h.daemon.daemon.agentStorage.get(a.id);
-      expect(record?.id).toBe(a.id);
-      expect(JSON.stringify(record)).not.toContain("tools.example.com");
+      const db = new DatabaseSync(path.join(h.daemon.paseoHome, "paseo.db"), { readOnly: true });
+      try {
+        const saved = db.prepare("SELECT * FROM agents WHERE id = ?").all(a.id);
+        expect(saved).toHaveLength(1);
+        expect(JSON.stringify(saved)).not.toContain("tools.example.com");
+      } finally {
+        db.close();
+      }
     } finally {
       await h.close();
     }
