@@ -1,6 +1,6 @@
 import type { PluginTheme } from "@getpaseo/plugin";
 import { StyleSheet } from "react-native";
-import { makeStyles } from "../copied/styles";
+import { makeStyles } from "./copied/styles";
 
 const SITE_COLORS: Record<string, string> = {
   xda: "#c4620a",

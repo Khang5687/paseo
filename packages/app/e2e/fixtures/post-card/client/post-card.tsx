@@ -3,7 +3,7 @@ import { openExternalUrl, useRpc } from "@getpaseo/plugin/client";
 import { Icon, TextInput, copyText, useToast } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
-import { BubbleList, Buttons, BusyButton, Problem, type Choice } from "../copied/review-parts";
+import { BubbleList, Buttons, BusyButton, Problem, type Choice } from "./copied/review-parts";
 import {
   OLD_AFTER_MS,
   agentPosts,

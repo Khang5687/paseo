@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
-import { hashFile } from "../copied/digest";
+import { hashFile } from "./copied/digest";
 import { cardState, fileKind } from "../shared/post";
 
 const postFile = z.object({

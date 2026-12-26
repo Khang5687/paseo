@@ -1,7 +1,7 @@
 import { Icon } from "@getpaseo/plugin/client/ui";
 import { useMemo, useState } from "react";
 import { Pressable, Text, View } from "react-native";
-import { ChangeLine, Link } from "../copied/review-parts";
+import { ChangeLine, Link } from "./copied/review-parts";
 import { changedWords } from "../shared/words";
 import type { PostStyles } from "./post-styles";
 

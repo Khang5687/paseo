@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import type { PluginServerContext } from "@getpaseo/plugin/server";
-import { isOwner, type Caller } from "./copied/caller";
+import { isOwner, type Caller } from "./server/copied/caller";
 import { startServer } from "./server/http";
 import { NoticeRunner, postName } from "./server/notices";
 import { Posts } from "./server/posts";

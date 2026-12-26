@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { hashFile, hashParts } from "../copied/digest";
+import { hashFile, hashParts } from "./copied/digest";
 import {
   DONE_LINE_MS,
   OLD_AFTER_MS,

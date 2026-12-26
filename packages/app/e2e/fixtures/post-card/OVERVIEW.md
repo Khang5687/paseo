@@ -21,12 +21,12 @@ Shows the owner every public post an agent wrote for him before it goes out: who
 - XDA: `take` hands the approved text to the agent once. Every other site: the button copies the text and opens the page, and only he says that it is out.
 - **A yes lives in memory only.** A restart turns planned and ready back into waiting, tells him and tells the agent "on hold". The Omen's Paseo restarts at 04:00 when a build waits, so a yes in the evening for the next day may need a second tap.
 - "posting" is on disk before the text leaves, so a crash can never look like "not posted".
-- Only the owner's Paseo app can answer (`copied/caller.ts`). A tap names the exact version, state and try that was on the screen.
+- Only the owner's Paseo app can answer (`server/copied/caller.ts`). A tap names the exact version, state and try that was on the screen.
 - Stored in the plugin's data folder, one folder per post with its own copy of each file, 30 days after its end.
 
 ## Look
 
-`copied/` holds files of the send card (chatbridge `paseo-plugin/`), because Paseo refuses an import from outside a plugin's folder. Change them there, then copy them here; `copied/copied.test.ts` fails while they differ. What only a post has is in `client/`.
+`client/copied/` and `server/copied/` hold files of the send card (chatbridge `paseo-plugin/`), because Paseo refuses an import from outside a plugin's folder. Change them there, then copy them here; `server/copied/copied.test.ts` fails while they differ. What only a post has is in `client/`.
 
 ## Install
 
