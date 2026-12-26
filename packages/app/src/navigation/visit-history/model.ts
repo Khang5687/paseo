@@ -4,13 +4,14 @@
 export type VisitPlace =
   | { kind: "chat"; serverId: string; workspaceId: string }
   | { kind: "project"; viewKey: string }
-  | { kind: "board" };
+  | { kind: "board" }
+  | { kind: "needs-you" };
 
 export interface Visits {
   places: readonly VisitPlace[];
   /** The last place opened or gone back to; -1 before the first one. */
   index: number;
-  /** The place on screen, or null on a page that is no place (Needs you, New, Settings). */
+  /** The place on screen, or null on a page that is no place (New, Notes, Settings). */
   current: VisitPlace | null;
 }
 
@@ -29,7 +30,8 @@ export function placeKey(place: VisitPlace): string {
     case "project":
       return `project:${place.viewKey}`;
     case "board":
-      return "board";
+    case "needs-you":
+      return place.kind;
   }
 }
 
@@ -78,6 +80,21 @@ export function backIndex(visits: Visits, isOpen: IsPlaceOpen): number | null {
 /** Where Forward goes, or null when there is nowhere to go. */
 export function forwardIndex(visits: Visits, isOpen: IsPlaceOpen): number | null {
   return openIndexes(visits, 1, isOpen, 1)[0] ?? null;
+}
+
+/** Whether Needs you opened this chat: he is in it, and the place before it is Needs you. */
+export function cameFromNeedsYou(
+  { places, index }: Visits,
+  chat: { serverId: string; workspaceId: string },
+): boolean {
+  return (
+    places[index - 1]?.kind === "needs-you" &&
+    isSamePlace(places[index], {
+      kind: "chat",
+      serverId: chat.serverId,
+      workspaceId: chat.workspaceId,
+    })
+  );
 }
 
 /** The last places behind, newest first, each one once: what holding Back lists. */

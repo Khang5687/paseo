@@ -23,37 +23,19 @@ import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePointerCapabilities } from "@/hooks/pointer-capabilities";
 import { useSessionStore } from "@/stores/session-store";
 import type { ShortcutKey } from "@/utils/format-shortcut";
-import { backIndex, backList, forwardIndex, moveTo, type Visits } from "./model";
-import { describePlace, isPlaceOpen, openPlace } from "./places";
+import { goBack, goForward, goTo, type FindIndex } from "./go";
+import { backIndex, backList, forwardIndex, type Visits } from "./model";
+import { describePlace, isPlaceOpen } from "./places";
 import { useVisitStore } from "./store";
 
 const ThemedArrowLeft = withUnistyles(ArrowLeft);
 const ThemedArrowRight = withUnistyles(ArrowRight);
 const NO_KEYS: ShortcutKey[] = [];
 
-type FindIndex = typeof backIndex;
-
-function goTo(index: number): void {
-  const place = useVisitStore.getState().places[index];
-  if (!place) return;
-  useVisitStore.setState((visits) => moveTo(visits, index));
-  openPlace(place);
-}
-
 function useCanGo(find: FindIndex): boolean {
   const visits: Visits = useVisitStore();
   return useSessionStore((state) => find(visits, (place) => isPlaceOpen(state, place)) !== null);
 }
-
-/** Reads the target at the press, so two quick presses go two places back. */
-function go(find: FindIndex): void {
-  const sessions = useSessionStore.getState();
-  const index = find(useVisitStore.getState(), (place) => isPlaceOpen(sessions, place));
-  if (index !== null) goTo(index);
-}
-
-const goBack = () => go(backIndex);
-const goForward = () => go(forwardIndex);
 
 /** One row of the list. It names the place once, when the list opens. */
 function VisitRow({ index }: { index: number }): ReactElement | null {
@@ -62,10 +44,10 @@ function VisitRow({ index }: { index: number }): ReactElement | null {
   const [place] = useState(() => useVisitStore.getState().places[index]);
   if (!place) return null;
   const testID = `visit-history-item-${place.kind}`;
-  if (place.kind === "board") {
+  if (place.kind === "board" || place.kind === "needs-you") {
     return (
       <ContextMenuItem onSelect={handleSelect} testID={testID}>
-        {t("board.title")}
+        {t(place.kind === "board" ? "board.title" : "needsYou.title")}
       </ContextMenuItem>
     );
   }
@@ -164,7 +146,7 @@ function ForwardButton(): ReactElement {
 }
 
 /**
- * Back and Forward through the chats, project pages and Board you opened. Wide headers only.
+ * Back and Forward through the chats, project pages, Board and Needs you. Wide headers only.
  * `onBack` takes the next press of Back; holding it still lists the places.
  */
 export function VisitHistoryButtons({

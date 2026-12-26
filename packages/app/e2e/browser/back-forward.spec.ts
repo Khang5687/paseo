@@ -1,12 +1,16 @@
 import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { gotoAppShell } from "../support/helpers/app";
-import { seedMockAgentWorkspace, type MockAgentWorkspace } from "../support/helpers/mock-agent";
+import {
+  openAgentRoute,
+  seedMockAgentWorkspace,
+  type MockAgentWorkspace,
+} from "../support/helpers/mock-agent";
 import { seedWorkspace } from "../support/helpers/seed-client";
 import { getServerId } from "../support/helpers/server-id";
 
-// Back and Forward on an iPad held sideways: through chats and the Board, the held list, and an
-// archived chat that both step over. Driven by taps.
+// Back and Forward on an iPad held sideways: through chats, the Board and Needs you, the held list,
+// and an archived chat that both step over. On a phone, the way back to Needs you. Driven by taps.
 
 const QUESTION_REPLY = [
   "Before I go on.",
@@ -16,10 +20,13 @@ const QUESTION_REPLY = [
   "➡️ blue",
 ].join("\n");
 
-async function seedAskingChat(repoPrefix: string): Promise<MockAgentWorkspace> {
+async function seedAskingChat(
+  repoPrefix: string,
+  title = "Asking chat",
+): Promise<MockAgentWorkspace> {
   const chat = await seedMockAgentWorkspace({
     repoPrefix,
-    title: "Asking chat",
+    title,
     initialPrompt: "Plan alpha.",
     featureValues: { mockAssistantResponses: [QUESTION_REPLY] },
   });
@@ -115,4 +122,85 @@ test("the docked sidebar's Next for you button opens the waiting chat", async ({
     await other.cleanup();
     await asking.cleanup();
   }
+});
+
+/** Fills Needs you, so the last chat is far below the first screen. */
+async function seedAskingChats(count: number): Promise<MockAgentWorkspace[]> {
+  const chats: MockAgentWorkspace[] = [];
+  for (let index = 0; index < count; index += 1) {
+    chats.push(await seedAskingChat(`back-needs-you-${index}-`, `Asking chat ${index}`));
+  }
+  return chats;
+}
+
+/** Opens the last chat from Needs you, by tapping. Returns where its card stood on the page. */
+async function openLastFromNeedsYou(page: Page, last: MockAgentWorkspace): Promise<number> {
+  const openChat = page.getByTestId(`needs-you-open-${last.workspaceId}`);
+  await openChat.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: test.info().outputPath("needs-you-before.png") });
+  const top = await cardTop(page, last);
+  await openChat.tap();
+  await expectChatOpen(page, last.workspaceId);
+  return top;
+}
+
+async function cardTop(page: Page, chat: MockAgentWorkspace): Promise<number> {
+  const box = await page.getByTestId(`needs-you-chat-${chat.workspaceId}`).boundingBox();
+  if (!box) throw new Error("the card must be laid out");
+  return Math.round(box.y);
+}
+
+test("Back in a chat opened from Needs you goes back to the same card there", async ({ page }) => {
+  test.setTimeout(120_000);
+  const chats = await seedAskingChats(4);
+  const [first, last] = [chats[0]!, chats.at(-1)!];
+  try {
+    await gotoAppShell(page);
+    await openRow(page, first.workspaceId);
+    await page.getByTestId("sidebar-project-rail-needs-you").tap();
+    const top = await openLastFromNeedsYou(page, last);
+    await page.screenshot({ path: test.info().outputPath("chat-from-needs-you.png") });
+
+    await button(page, "back").tap();
+    await expect(page.getByTestId("needs-you-screen")).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => cardTop(page, last)).toBe(top);
+    await page.screenshot({ path: test.info().outputPath("needs-you-back.png") });
+
+    await button(page, "back").tap();
+    await expectChatOpen(page, first.workspaceId);
+    await button(page, "forward").tap();
+    await expect(page.getByTestId("needs-you-screen")).toBeVisible({ timeout: 30_000 });
+  } finally {
+    for (const chat of chats) await chat.cleanup();
+  }
+});
+
+test.describe("phone width", () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test("a chat opened from Needs you has a key back to it, another chat has none", async ({
+    page,
+  }) => {
+    test.setTimeout(120_000);
+    const chats = await seedAskingChats(3);
+    const [first, last] = [chats[0]!, chats.at(-1)!];
+    const backKey = page.locator('[data-testid="workspace-back-to-needs-you"]:visible');
+    try {
+      await openAgentRoute(page, first);
+      await expect(page.getByTestId("user-message").first()).toBeVisible({ timeout: 30_000 });
+      await expect(backKey).toHaveCount(0);
+      await page.getByRole("button", { name: "Open menu", exact: true }).tap();
+      await page.getByTestId("sidebar-project-chip-needs-you").tap();
+      const top = await openLastFromNeedsYou(page, last);
+      await expect(backKey).toBeVisible();
+      await page.screenshot({ path: test.info().outputPath("phone-chat-from-needs-you.png") });
+
+      await backKey.tap();
+      await expect(page.getByTestId("needs-you-screen")).toBeVisible({ timeout: 30_000 });
+      await expect.poll(() => cardTop(page, last)).toBe(top);
+      await page.screenshot({ path: test.info().outputPath("phone-needs-you-back.png") });
+    } finally {
+      for (const chat of chats) await chat.cleanup();
+    }
+  });
 });

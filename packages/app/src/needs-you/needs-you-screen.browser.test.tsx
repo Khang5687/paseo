@@ -3,10 +3,15 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { NeedsYouScreen } from "./needs-you-screen";
+import { getNeedsYouScroll, openNeedsYou } from "./open";
 
 const CHATS = 10;
 
 vi.mock("expo-router/react-navigation", () => ({ useIsFocused: () => true }));
+vi.mock("@/navigation/workspace-route-navigation", async (importActual) => ({
+  ...(await importActual<typeof import("@/navigation/workspace-route-navigation")>()),
+  navigateToRootPage: vi.fn(),
+}));
 vi.mock("@/components/headers/menu-header", () => ({ MenuHeader: () => null }));
 vi.mock("@/plugins/needs-you-items", () => ({
   PluginNeedsYouItems: () => null,
@@ -96,4 +101,41 @@ it("opens on a phone with three chats, adds the rest while the app is busy, and 
 
 it("opens with everything on a wide screen", async () => {
   expect(await openPage(false)).toEqual([{ chats: CHATS, hasTodos: true }]);
+});
+
+it.each([true, false])("comes back to where he left it, on a phone: %s", async (isPhone) => {
+  const host = document.createElement("div");
+  host.style.cssText = "display: flex; height: 500px";
+  document.body.append(host);
+  const tall = document.createElement("style");
+  tall.textContent = '[data-testid="chat"] { height: 300px }';
+  document.head.append(tall);
+  let root = createRoot(host);
+  const show = async () => {
+    root.unmount();
+    root = createRoot(host);
+    root.render(
+      <CompactViewportContext.Provider value={isPhone}>
+        <NeedsYouScreen />
+      </CompactViewportContext.Provider>,
+    );
+    await vi.waitFor(() => expect(host.querySelector('[data-testid="todos"]')).not.toBeNull(), {
+      timeout: 5000,
+    });
+    const chat = host.querySelector('[data-testid="chat"]');
+    return chat!.parentElement!.parentElement!;
+  };
+  openNeedsYou();
+  const list = await show();
+  expect(list.scrollTop).toBe(0);
+  list.scrollTop = 1400;
+  await vi.waitFor(() => expect(getNeedsYouScroll()).toBe(1400));
+
+  expect((await show()).scrollTop).toBe(1400);
+  // The button on the project strip starts it at the top again.
+  openNeedsYou();
+  expect((await show()).scrollTop).toBe(0);
+  root.unmount();
+  host.remove();
+  tall.remove();
 });
