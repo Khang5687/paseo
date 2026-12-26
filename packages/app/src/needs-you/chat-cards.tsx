@@ -13,6 +13,7 @@ import { AllPicksButton } from "@/questions/all-picks-button";
 import { listPicksToTake } from "@/questions/take-picks";
 import { AnswersFooter } from "@/questions/answers-footer";
 import { QuestionCard } from "@/questions/question-card";
+import { usePageGutter } from "@/styles/page-gutter";
 import { firstAndMore } from "./command-steps";
 import { chatLabel, openChatInput, type AnswerFor, type NeedsYouChat } from "./model";
 import { openChatFromCard } from "./open";
@@ -169,13 +170,14 @@ export function NeedsYouFooter({
   const { t } = useTranslation();
   const { sending, send } = useSendEveryChat(answerFor);
   const insets = useSafeAreaInsets();
+  const pageFooter = usePageGutter(styles.footer);
   const footerStyle = useMemo(
     () => [
-      styles.footer,
+      pageFooter,
       inColumn ? styles.footerInColumn : null,
       { paddingBottom: Math.max(insets.bottom, 12) },
     ],
-    [inColumn, insets.bottom],
+    [inColumn, insets.bottom, pageFooter],
   );
 
   const handleSend = useCallback(() => void send(chats), [chats, send]);
@@ -257,7 +259,6 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.sm,
   },
   footer: {
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingVertical: theme.spacing[3],
     borderTopWidth: 1,
     borderTopColor: theme.colors.border,

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState, type ReactElement } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { router } from "expo-router";
 import { useIsFocused } from "expo-router/react-navigation";
@@ -21,6 +21,8 @@ import { Button } from "@/components/ui/button";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { useAppSettings } from "@/hooks/use-settings";
+import { useIsCompactFormFactor } from "@/constants/layout";
+import { usePageGutter } from "@/styles/page-gutter";
 import {
   barPercent,
   buildAccountCards,
@@ -86,6 +88,7 @@ export function UsageStoreScreen(): ReactElement {
 
 function UsageStoreScreenContent(): ReactElement {
   const { t, i18n } = useTranslation();
+  const contentStyle = usePageGutter(styles.scrollContent);
   const [tab, setTab] = useState<UsageStoreTab>("agents");
   const reportState = useUsageStoreReport();
   const { host, report } = reportState;
@@ -103,7 +106,7 @@ function UsageStoreScreenContent(): ReactElement {
   return (
     <View style={styles.container} testID="usage-store-screen">
       <MenuHeader title={t("usageStore.title")} />
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent}>
+      <ScrollView style={styles.scroll} contentContainerStyle={contentStyle}>
         <SegmentedControl
           options={tabs}
           value={tab}
@@ -280,9 +283,7 @@ function CostRow({
   const { t } = useTranslation();
   return (
     <View style={styles.row} testID={`usage-store-row-${split}-${row.key || "unknown"}`}>
-      <Text style={styles.name} numberOfLines={1}>
-        {row.key || t("usageStore.unknown")}
-      </Text>
+      <RowName>{row.key || t("usageStore.unknown")}</RowName>
       <Bar percent={barPercent(row.costUsd, maxUsd)} />
       <Text style={styles.amount}>{formatDollars(row.costUsd)}</Text>
     </View>
@@ -486,10 +487,10 @@ function RunDayDetail({ day, onBack }: { day: UsageStoreRunDay; onBack: () => vo
           <View style={styles.rows}>
             {day.failedRuns.map((run) => (
               <View key={run.id} style={styles.row} testID={`usage-store-failed-${run.id}`}>
-                <Text style={styles.name} numberOfLines={1}>
+                <RowName>
                   {run.agent || t("usageStore.unknown")}
                   {run.job ? <Text style={styles.muted}>{` ${run.job}`}</Text> : null}
-                </Text>
+                </RowName>
                 <Bar percent={barPercent(run.durationS, longest)} tone="failed" />
                 <Text style={styles.amount}>{formatDuration(run.durationS)}</Text>
               </View>
@@ -575,11 +576,11 @@ function TapsTab({ taps }: { taps: UsageStoreTaps }): ReactElement {
               style={styles.row}
               testID={`usage-store-screen-${screen.event}`}
             >
-              <Text style={styles.name} numberOfLines={1}>
+              <RowName>
                 {t(`usageStore.taps.screens.${tapScreenKey(screen.event)}`, {
                   defaultValue: tapScreenKey(screen.event),
                 })}
-              </Text>
+              </RowName>
               <Bar percent={barPercent(screen.count, summary.maxScreen)} tone="limit" />
               <Text style={styles.amount}>{screen.count.toLocaleString(i18n.language)}</Text>
             </View>
@@ -670,10 +671,10 @@ function WaitList({ report }: { report: UsageStoreReport }): ReactElement {
       <Text style={styles.sectionLabel}>{t("usageStore.waits.longest")}</Text>
       {longest.map((wait) => (
         <View key={`${wait.project}:${wait.question}`} style={styles.row}>
-          <Text style={styles.name} numberOfLines={1}>
+          <RowName>
             {wait.question}
             <Text style={styles.muted}>{` ${wait.project}`}</Text>
-          </Text>
+          </RowName>
           <View style={styles.spacer} />
           {wait.answered === "" ? (
             <Text style={styles.openTag}>{t("usageStore.waits.open")}</Text>
@@ -682,6 +683,16 @@ function WaitList({ report }: { report: UsageStoreReport }): ReactElement {
         </View>
       ))}
     </View>
+  );
+}
+
+/** A row's name, as wide in every row, so that the bars start on one line. */
+function RowName({ children }: { children: ReactNode }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <Text style={[styles.name, isCompact ? styles.nameCompact : styles.nameWide]} numberOfLines={1}>
+      {children}
+    </Text>
   );
 }
 
@@ -703,7 +714,6 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[3],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },
@@ -762,9 +772,14 @@ const styles = StyleSheet.create((theme) => ({
     backgroundColor: theme.colors.surface1,
   },
   name: {
-    width: { xs: 128, md: 200 },
     color: theme.colors.foreground,
     fontSize: theme.fontSize.sm,
+  },
+  nameCompact: {
+    width: 128,
+  },
+  nameWide: {
+    width: 200,
   },
   bar: {
     flex: 1,

@@ -5331,7 +5331,7 @@ export const ptBR: TranslationResources = {
         jumpToTab: "Ir para aba",
         previousWorkspace: "Workspace anterior",
         nextWorkspace: "Próximo workspace",
-        nextWaitingWorkspace: "Próximo workspace esperando por você",
+        nextWaitingWorkspace: "Ir para o que espera por mim",
         pinChat: "Fixar chat",
         undoArchiveWorkspace: "Desfazer arquivamento do workspace",
         previousTab: "Aba anterior",

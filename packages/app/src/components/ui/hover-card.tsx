@@ -301,7 +301,9 @@ function PointerHoverCard({
       const { left, right } = trigger.getBoundingClientRect();
       const panes = wideAncestorLefts(trigger);
       observer = new IntersectionObserver(
-        ([entry]) => {
+        (entries) => {
+          // A busy page hands over every place it saw at once; only the last one counts.
+          const entry = entries.at(-1);
           if (!entry || Math.abs(entry.boundingClientRect.left - left) <= 1) return;
           const paneMoved = panes.some(
             (pane) => Math.abs(pane.node.getBoundingClientRect().left - pane.left) > 1,

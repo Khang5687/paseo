@@ -2,6 +2,7 @@ import { ChatFind, ChatFindExpansion } from "@/agent-stream/chat-find";
 import type { ChatFindProps } from "@/agent-stream/chat-find/types";
 import { permissionActionTestId, usePermissionAnswer } from "@/agent-stream/permission-answer";
 import { PermissionAnswerNotice } from "@/agent-stream/permission-answer-notice";
+import { WaitingPermissionBox } from "@/waiting-focus/permission-box";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import React, {
   forwardRef,
@@ -194,12 +195,15 @@ function renderPendingPermissionsNode(input: {
   }
   return (
     <View style={stylesheet.permissionsContainer}>
-      {input.pendingPermissions.map((permission) => (
-        <PermissionRequestCard
+      {input.pendingPermissions.map((permission, index) => (
+        <WaitingPermissionBox
           key={permission.key}
-          permission={permission}
           serverId={input.serverId}
-        />
+          agentId={permission.agentId}
+          isNext={index === 0}
+        >
+          <PermissionRequestCard permission={permission} serverId={input.serverId} />
+        </WaitingPermissionBox>
       ))}
     </View>
   );

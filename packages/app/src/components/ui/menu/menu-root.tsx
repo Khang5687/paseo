@@ -36,14 +36,17 @@ export function MenuRoot({
   defaultOpen,
   onOpenChange,
   compactMode,
+  startsInField,
   children,
 }: PropsWithChildren<{
   open?: boolean;
   defaultOpen?: boolean;
   onOpenChange?: (open: boolean) => void;
   compactMode?: MenuCompactMode;
+  /** Opens with the cursor in one of its own fields, so the keyboard stays up. */
+  startsInField?: boolean;
 }>): ReactElement {
-  const value = useMenuState({ open, defaultOpen, onOpenChange, compactMode });
+  const value = useMenuState({ open, defaultOpen, onOpenChange, compactMode, startsInField });
   return <MenuContextProvider value={value}>{children}</MenuContextProvider>;
 }
 

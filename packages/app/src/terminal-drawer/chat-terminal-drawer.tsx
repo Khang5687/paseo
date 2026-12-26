@@ -8,6 +8,7 @@ import { readHostRuns } from "@/code-run/host-runs";
 import { codeRunChatKey } from "@/code-run/run-key";
 import { setHostRuns } from "@/code-run/store";
 import { useKeyedState } from "@/hooks/use-keyed-state";
+import { blurFocusedTextInput } from "@/keyboard";
 import { usePaneContext, usePaneFocus } from "@/panels/pane-context";
 import { DrawerContent } from "./drawer-content";
 import { clampDesktopDrawerHeight, resolveDrawerToggle } from "./model";
@@ -83,14 +84,16 @@ function DrawerLayout({
 
   const handleToggle = useCallback(() => {
     const step = resolveDrawerToggle({ open, focused: focusedRef.current });
-    if (step === "open") {
-      show();
-    } else if (step === "focus") {
-      setFocused(true);
-    } else {
+    if (step === "close") {
       hide();
       actions.dispatch("paseo/message-input.focus");
+      return;
     }
+    // A terminal waits while a text has the keyboard, so one that shows by itself (a chat or a tab
+    // that opens) never takes his words. Here he asked for the terminal, so the text lets go.
+    blurFocusedTextInput();
+    if (step === "open") show();
+    else setFocused(true);
   }, [actions, hide, open, setFocused, show]);
 
   useActionHandler("paseo/workspace.terminal.drawer.toggle", handleToggle, {

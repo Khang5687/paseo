@@ -5480,7 +5480,7 @@ export const ru: TranslationResources = {
         jumpToTab: "Перейти на вкладку",
         previousWorkspace: "Предыдущее рабочее пространство",
         nextWorkspace: "Следующее рабочее пространство",
-        nextWaitingWorkspace: "Следующее пространство, ждущее вас",
+        nextWaitingWorkspace: "Перейти к тому, что ждёт меня",
         pinChat: "Закрепить чат",
         undoArchiveWorkspace: "Отменить архивацию рабочего пространства",
         previousTab: "Предыдущая вкладка",

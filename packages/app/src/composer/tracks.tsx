@@ -203,6 +203,11 @@ export interface ComposerTrackPillProps {
    * screen however long the list is, such as Send.
    */
   ownScroll?: boolean;
+  /** Controls the panel; left out, the pill opens and closes it alone. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  /** It opens with the cursor in a field of the panel. */
+  startsInField?: boolean;
 }
 
 /**
@@ -263,9 +268,17 @@ export function ComposerTrackPill({
   panelStatus,
   roomy = false,
   ownScroll = false,
+  open,
+  onOpenChange,
+  startsInField,
 }: ComposerTrackPillProps): ReactElement {
   return (
-    <MenuRoot compactMode="sheet">
+    <MenuRoot
+      compactMode="sheet"
+      open={open}
+      onOpenChange={onOpenChange}
+      startsInField={startsInField}
+    >
       <ComposerTrackPillTrigger
         segments={segments}
         testID={testID}

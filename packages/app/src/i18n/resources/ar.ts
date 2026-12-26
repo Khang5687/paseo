@@ -5485,7 +5485,7 @@ export const ar: TranslationResources = {
         jumpToTab: "انتقل إلى علامة التبويب",
         previousWorkspace: "مساحة العمل السابقة",
         nextWorkspace: "مساحة العمل التالية",
-        nextWaitingWorkspace: "مساحة العمل التالية التي تنتظرك",
+        nextWaitingWorkspace: "الانتقال إلى ما ينتظرني",
         pinChat: "تثبيت المحادثة",
         undoArchiveWorkspace: "التراجع عن أرشفة مساحة العمل",
         previousTab: "علامة التبويب السابقة",

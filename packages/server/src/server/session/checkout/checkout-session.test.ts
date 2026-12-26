@@ -1665,6 +1665,57 @@ describe("CheckoutSession", () => {
     });
   });
 
+  describe("stash pop", () => {
+    it("does not overwrite an ignored file, and keeps the stash", async () => {
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), "paseo-stash-ignored-")));
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+      const write = (file: string, text: string) => writeFileSync(join(cwd, file), text);
+      const read = (file: string) => readFileSync(join(cwd, file), "utf8");
+      try {
+        git("init", "-q", "-b", "main");
+        git("config", "user.email", "test@example.com");
+        git("config", "user.name", "Paseo Test");
+        git("config", "commit.gpgsign", "false");
+        write(".gitignore", ".env\n");
+        git("add", ".");
+        git("commit", "-qm", "base");
+        write(".env", "stashed\n");
+        git("add", "-f", ".env");
+        git("stash", "push", "-q");
+        write(".env", "the only copy\n");
+        const { checkout, emitted } = makeCheckoutSession();
+        const pop = (requestId: string) =>
+          checkout.handleStashPopRequest({
+            type: "stash_pop_request",
+            cwd,
+            stashIndex: 0,
+            requestId,
+          });
+
+        await pop("in the way");
+        expect(read(".env")).toBe("the only copy\n");
+        expect(git("stash", "list")).not.toBe("");
+
+        rmSync(join(cwd, ".env"));
+        await pop("moved");
+        expect(read(".env")).toBe("stashed\n");
+        expect(emitted).toMatchObject([
+          {
+            payload: {
+              requestId: "in the way",
+              success: false,
+              error: { message: expect.stringContaining("this would overwrite .env in") },
+            },
+          },
+          { payload: { requestId: "moved", success: true, error: null } },
+        ]);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
+    });
+  });
+
   describe("stash list", () => {
     it("returns stash entries scoped to paseo stashes by default", async () => {
       const listStashesCalls: Array<{ cwd: string; paseoOnly: boolean | undefined }> = [];

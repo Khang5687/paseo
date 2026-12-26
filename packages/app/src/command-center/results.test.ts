@@ -40,6 +40,7 @@ function action(input: {
   rank?: number;
   title: string;
   subtitle?: string;
+  searchSubtitle?: false;
   keywords?: readonly string[];
   visibility?: "always" | "query";
 }): CommandCenterContribution {
@@ -55,6 +56,7 @@ function action(input: {
       kind: "action",
       title: input.title,
       subtitle: input.subtitle,
+      searchSubtitle: input.searchSubtitle,
       sectionTitle: input.group,
     },
   };
@@ -680,6 +682,20 @@ describe("Command Center query tokenization", () => {
     );
 
     expect(sectionResultIds(sections)).toEqual(["open-changes"]);
+  });
+
+  it("does not find a row by the words of a line that only explains it", () => {
+    const rewind = action({
+      id: "rewind",
+      group: "rewind",
+      groupRank: 0,
+      title: "Rewind conversation",
+      subtitle: "Removes your last message and the answer.",
+      searchSubtitle: false,
+    });
+
+    expect(sectionResultIds(buildContributionSections([rewind], "answer"))).toEqual([]);
+    expect(sectionResultIds(buildContributionSections([rewind], "rewind"))).toEqual(["rewind"]);
   });
 
   it("ranks a visible match above one that only a hidden keyword reached", () => {

@@ -35,10 +35,9 @@ vi.mock("@/plugins/plugin-list", () => ({
 
 const DRAFT = { status: "ready", config: { provider: "omp", cwd: "/repo" } } as const;
 
-function setText() {}
-
 interface Menu {
   isVisible: boolean;
+  dismiss: () => boolean;
   options: ReadonlyArray<{ id: string }>;
   status: object | null;
 }
@@ -46,10 +45,14 @@ interface Menu {
 /** A composer whose text the test types and clears, with the / menu it shows. */
 function openComposer(isDraft: boolean) {
   let menu: Menu | null = null;
-  function Composer({ text }: { text: string }) {
+  let shown = "";
+  const setText = (next: string) => {
+    shown = next;
+  };
+  function Composer({ text, cursor }: { text: string; cursor: number }) {
     menu = useAgentAutocomplete({
       userInput: text,
-      cursorIndex: text.length,
+      cursorIndex: cursor,
       setUserInput: setText,
       serverId: "host",
       agentId: "chat",
@@ -59,15 +62,28 @@ function openComposer(isDraft: boolean) {
   }
   const queries = new QueryClient();
   const root = createRoot(document.createElement("div"));
-  return {
-    type: (text: string) =>
-      act(async () =>
-        root.render(
-          <QueryClientProvider client={queries}>
-            <Composer text={text} />
-          </QueryClientProvider>,
-        ),
+  const type = (text: string, cursor = text.length) => {
+    shown = text;
+    return act(async () =>
+      root.render(
+        <QueryClientProvider client={queries}>
+          <Composer text={text} cursor={cursor} />
+        </QueryClientProvider>,
       ),
+    );
+  };
+  return {
+    type,
+    /** Whether an open list took the key. */
+    async escape() {
+      let taken = false;
+      await act(async () => {
+        taken = menu?.dismiss() ?? false;
+      });
+      await type(shown);
+      return taken;
+    },
+    text: () => shown,
     menu() {
       if (!menu) throw new Error("The composer is not on screen");
       return menu;
@@ -137,6 +153,56 @@ it("rule: the / menu is open 0.3 s after I type /, and stays open, whatever the 
           // Never an empty box: the list, or one line that says what is going on.
           expect(options.length > 0).toBe(status === null);
         }
+        await composer.close();
+      },
+    ),
+  );
+});
+
+it("rule: Escape closes an open / list once, loses no other word, and a new / opens it again", async () => {
+  await assertProperty(
+    asyncProperty(
+      constantFrom("", "please ", "first line\n"),
+      constantFrom("/", "/rev"),
+      integer({ min: 0, max: 1_000 }),
+      integer({ min: 0, max: 1_000 }),
+      async (before, command, hostTakes, pressedAfter) => {
+        host.client.listCommands = async () => {
+          await new Promise((resolve) => setTimeout(resolve, hostTakes));
+          return commandList(["review"]);
+        };
+        const composer = openComposer(false);
+        await composer.type(`${before}${command}`);
+        await pass(pressedAfter);
+
+        expect(await composer.escape()).toBe(true);
+        await pass(2_000);
+        expect(composer.menu().isVisible).toBe(false);
+        expect(composer.text()).toBe(before === "" ? "" : `${before}${command}`);
+        // The next Escape is free to stop the agent, and going on with the word opens nothing.
+        await composer.type(`${composer.text()}${before === "" ? "" : "x"}`);
+        expect(await composer.escape()).toBe(false);
+
+        // Nor does a look at an earlier word, or a fix in it.
+        if (before !== "") {
+          await composer.type(composer.text(), 2);
+          await composer.type(`oh ${composer.text()}`, 3);
+          await composer.type(composer.text());
+          await pass(2_000);
+          expect(composer.menu().isVisible).toBe(false);
+        }
+
+        // A / typed over the whole message is a new one.
+        if (before !== "") {
+          await composer.type("/");
+          await pass(2_000);
+          expect(composer.menu().isVisible).toBe(true);
+        }
+
+        await composer.type(before);
+        await composer.type(`${before}/`);
+        await pass(2_000);
+        expect(composer.menu().isVisible).toBe(true);
         await composer.close();
       },
     ),

@@ -28,6 +28,7 @@ import { buildHostNameHints } from "@/hosts/host-name-hints";
 import { createControlGeometry, type ControlSize } from "@/components/ui/control-geometry";
 import { Field, FormTextInput } from "@/components/ui/form-field";
 import { Switch } from "@/components/ui/switch";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { useProviderIcon } from "@/components/provider-icons";
 import { CadenceEditor } from "@/components/schedules/cadence-editor";
 import {
@@ -458,11 +459,7 @@ function OpenScheduleFormSheet({
   const footer = useMemo(
     () => (
       <View style={styles.footerStack}>
-        {submitBlockerLabel ? (
-          <Text style={styles.submitBlocker} testID="schedule-form-submit-blocker">
-            {submitBlockerLabel}
-          </Text>
-        ) : null}
+        {submitBlockerLabel ? <SubmitBlocker>{submitBlockerLabel}</SubmitBlocker> : null}
         <SheetActions>
           <Button variant="secondary" onPress={requestClose} disabled={isSubmitting}>
             {t("common.actions.cancel")}
@@ -1117,6 +1114,21 @@ function ProviderGlyph({
   return <Icon size={16} color={styles.providerIcon.color} />;
 }
 
+function SubmitBlocker({ children }: { children: ReactNode }): ReactElement {
+  const isCompact = useIsCompactFormFactor();
+  return (
+    <Text
+      style={[
+        styles.submitBlocker,
+        isCompact ? styles.submitBlockerCompact : styles.submitBlockerWide,
+      ]}
+      testID="schedule-form-submit-blocker"
+    >
+      {children}
+    </Text>
+  );
+}
+
 const styles = StyleSheet.create((theme) => {
   const geometry = createControlGeometry(theme);
 
@@ -1158,7 +1170,12 @@ const styles = StyleSheet.create((theme) => {
     submitBlocker: {
       color: theme.colors.foregroundMuted,
       fontSize: theme.fontSize.sm,
-      textAlign: { xs: "center", md: "right" },
+    },
+    submitBlockerCompact: {
+      textAlign: "center",
+    },
+    submitBlockerWide: {
+      textAlign: "right",
     },
     submitError: {
       color: theme.colors.palette.red[300],

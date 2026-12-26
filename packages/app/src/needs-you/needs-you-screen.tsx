@@ -14,6 +14,7 @@ import { isWeb } from "@/constants/platform";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
+import { usePageGutter } from "@/styles/page-gutter";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
 import { chatLabel, type HeldQuestionsChat } from "./model";
 import {
@@ -51,6 +52,7 @@ function NeedsYouScreenContent(): ReactElement {
   const answerFor = useAnswerFor();
   const isCompact = useIsCompactFormFactor();
   const scroll = useKeptScroll();
+  const contentStyle = usePageGutter(styles.scrollContent);
   useForgetNeedsYouLeftFor();
   // Back where he left it further down, he sees the chats there: they are all needed at once.
   const isAtTop = scroll.contentOffset.y === 0;
@@ -65,7 +67,7 @@ function NeedsYouScreenContent(): ReactElement {
       <ScrollView
         {...scroll}
         style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={contentStyle}
         keyboardShouldPersistTaps="handled"
       >
         {empty ? null : <Text style={styles.subtitle}>{t("needsYou.subtitle")}</Text>}
@@ -163,7 +165,6 @@ const styles = StyleSheet.create((theme) => ({
     maxWidth: 760,
     alignSelf: "center",
     gap: theme.spacing[4],
-    paddingHorizontal: { xs: theme.spacing[3], md: theme.spacing[6] },
     paddingTop: theme.spacing[4],
     paddingBottom: theme.spacing[6],
   },

@@ -7,6 +7,7 @@ import Blocks from "lucide-react-native/icons/blocks";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
 import Camera from "lucide-react-native/icons/camera";
 import CircleDashed from "lucide-react-native/icons/circle-dashed";
+import CircleHelp from "lucide-react-native/icons/circle-question-mark";
 import Copy from "lucide-react-native/icons/copy";
 import Folder from "lucide-react-native/icons/folder";
 import FolderPlus from "lucide-react-native/icons/folder-plus";
@@ -80,6 +81,7 @@ const ThemedArrowLeftRight = withUnistyles(ArrowLeftRight, (theme) => ({
 const BrowserHostCopyIcon = getCommandCenterIcon(Copy);
 const PlainCaptureIcon = getCommandCenterIcon(Camera);
 const ThemeIcon = getCommandCenterIcon(Palette);
+const WaitingIcon = getCommandCenterIcon(CircleHelp);
 
 function PlusIcon({ size }: CommandCenterIconProps) {
   return <ThemedPlus size={size} strokeWidth={2.4} />;
@@ -140,6 +142,7 @@ export function CommandCenterRootActions() {
   const toast = useToast();
   const browserHostLabel = getDesktopHost()?.browserHostLabel;
   const shortcutsAvailable = useHardwareKeyboardPresent();
+  const somethingWaits = useKeyboardShortcutsStore((state) => state.waitingWorkspaces.length !== 0);
   const openAddProject = useOpenAddProject();
   const { open: openImportSession, sheet: importSessionSheet } = useImportSession();
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
@@ -355,6 +358,30 @@ export function CommandCenterRootActions() {
       },
     ];
 
+    if (somethingWaits) {
+      availableActions.push({
+        id: "go-to-waiting",
+        group: "actions",
+        groupRank: 0,
+        rank: -1,
+        keywords: ["waiting", "question", "answer", "permission", "plan", "next"],
+        visibility: "always",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          // A chat that waits for a plain reply is answered in its message box.
+          if (actionRegistry.dispatch("paseo/workspace.waiting.next")) return;
+          actionRegistry.dispatch("paseo/message-input.focus");
+        },
+        presentation: {
+          kind: "action",
+          title: t("settings.shortcuts.help.nextWaitingWorkspace"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: WaitingIcon,
+          shortcutKeys: shortcutKeys("paseo/workspace.waiting.next"),
+        },
+      });
+    }
+
     if (browserHostLabel) {
       availableActions.push({
         id: "copy-browser-host-name",
@@ -474,6 +501,7 @@ export function CommandCenterRootActions() {
     setShortcutsDialogOpen,
     settingsRoute,
     shortcutsAvailable,
+    somethingWaits,
     t,
     i18n.language,
     themeOptions,
