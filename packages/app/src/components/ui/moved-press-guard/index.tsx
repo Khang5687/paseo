@@ -26,7 +26,14 @@ export function MovedPressGuard(props: ViewProps) {
     },
     [guard],
   );
+  // Android takes the finger over for a scroll with a cancel; on iOS the moves go on.
+  const handleCancel = useCallback(() => guard.forget(), [guard]);
   return (
-    <View {...props} onStartShouldSetResponderCapture={handleStart} onTouchMove={handleMove} />
+    <View
+      {...props}
+      onStartShouldSetResponderCapture={handleStart}
+      onTouchMove={handleMove}
+      onTouchCancel={handleCancel}
+    />
   );
 }

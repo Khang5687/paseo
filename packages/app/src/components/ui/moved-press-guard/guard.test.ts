@@ -74,6 +74,14 @@ it("does not take a button that shrinks while it is pressed for one that moved",
   expect(guard.pressed(new Button(0), FINGER)).toBe(false);
 });
 
+it("does not take words without a box of their own for a thing that left", () => {
+  const link = new Button(0);
+  link.width = 0;
+  guard.pressed(link, FINGER);
+  vi.advanceTimersByTime(60);
+  expect(guard.pressed(new Button(0), FINGER)).toBe(false);
+});
+
 it("knows nothing of the last press once the finger scrolls", () => {
   pressAndLeave(0);
   vi.advanceTimersByTime(60);

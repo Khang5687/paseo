@@ -49,7 +49,9 @@ export class MovedPressGuard {
       return true;
     }
     this.forget();
-    const { x, y } = view.getBoundingClientRect();
+    const { x, y, width } = view.getBoundingClientRect();
+    // Words inside a text have no box of their own on a phone: nothing to see leave.
+    if (width === 0) return false;
     this.last = { view, point, corner: { x, y }, movedAt: null };
     const until = performance.now() + LOOK_FOR_MS;
     this.looking = setInterval(() => {

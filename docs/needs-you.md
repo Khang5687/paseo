@@ -91,6 +91,9 @@ again. Scrolling, every other place and the same button work at once.
   Two cases get past it: a plugin that draws the next item in the same view without a `key`, which
   is the same button to the page, and on iOS and Android a button of `react-native-gesture-handler`,
   which takes its touches before React Native does.
+- On iOS and Android it knows the innermost view under the finger, not the button around it: a button
+  that swaps its icon on a tap ignores a second quick tap on that icon. A text field takes the cursor
+  without asking, so an ignored tap on one still opens the keyboard.
 - The list does not keep its gap open until the finger is up: between two taps no finger is down.
 - A pressed card can leave late, when its host answers. It looks for 5 seconds.
 - The wrapper needs the flex values of the scroll view in it. A sheet measures a body that stops
