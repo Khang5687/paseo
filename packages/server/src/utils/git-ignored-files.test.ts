@@ -205,19 +205,16 @@ it.each(REAL_MERGES)(
   },
 );
 
-it.each(REAL_MERGES)(
-  "%s sees our file that follows a folder they renamed",
-  async (_name, action) => {
-    open(action);
-    commit(target, "tracked/data.db", "ours\n");
-    commit(other(), "tracked/b.txt", "four\nfive\nsix\n");
-    git(other(), "mv", "tracked", "local");
-    git(other(), "commit", "-qm", "rename");
-    write(target, "local/data.db", MINE);
-    await expect(action.run()).rejects.toThrow("overwrite local/data.db in");
-    expect(readFileSync(join(target, "local/data.db"), "utf8")).toBe(MINE);
-  },
-);
+it.each(MERGES)("%s sees our file that follows a folder they renamed", async (_name, action) => {
+  open(action);
+  commit(target, "tracked/data.db", "ours\n");
+  commit(other(), "tracked/b.txt", "four\nfive\nsix\n");
+  git(other(), "mv", "tracked", "local");
+  git(other(), "commit", "-qm", "rename");
+  write(target, "local/data.db", MINE);
+  await expect(action.run()).rejects.toThrow("overwrite local/data.db in");
+  expect(readFileSync(join(target, "local/data.db"), "utf8")).toBe(MINE);
+});
 
 it.each([
   ["only this branch had", false],
@@ -246,16 +243,107 @@ it("merges into a base in the same checkout only when neither step overwrites hi
   expect(state()).toEqual(before);
 });
 
-it("a stash comes back only when it does not overwrite his file", async () => {
-  open(ACTIONS.pull!);
-  write(target, ".env", "stashed\n");
-  git(target, "add", "-f", ".env");
-  git(target, "stash", "push", "-q");
-  await requireStashKeepsIgnoredFiles(target, "stash@{0}");
+it("a pull that rebases reads its commits whatever he set for git log", async () => {
+  const action = ACTIONS["pull that rebases"]!;
+  open(action);
+  git(target, "config", "log.showSignature", "true");
+  git(target, "config", "log.diffMerges", "first-parent");
+  git(target, "config", "diff.renames", "copies");
+  commit(target, ".env", "in git once\n");
+  git(target, "rm", "-q", "--cached", ".env");
+  git(target, "commit", "-qm", "take .env out");
+  commit(other(), "theirs.txt", "theirs\n");
   write(target, ".env", MINE);
-  await expect(requireStashKeepsIgnoredFiles(target, "stash@{0}")).rejects.toThrow(
-    "overwrite .env in",
-  );
+  await expect(action.run()).rejects.toThrow("overwrite .env in");
+});
+
+it("a pull that rebases sees a file that one of its commits makes ignored", async () => {
+  const action = ACTIONS["pull that rebases"]!;
+  open(action);
+  commit(target, "secret.txt", "in git once\n");
+  git(target, "rm", "-q", "--cached", "secret.txt");
+  git(target, "commit", "-qm", "take secret.txt out");
+  write(target, "secret.txt", MINE);
+  commit(other(), ".gitignore", `${IGNORED}secret.txt\n`);
+  await expect(action.run()).rejects.toThrow("overwrite secret.txt in");
+  expect(readFileSync(join(target, "secret.txt"), "utf8")).toBe(MINE);
+});
+
+it("a pull that rebases goes on with nothing new, unless it takes a merge apart", async () => {
+  const action = ACTIONS["pull that rebases"]!;
+  open(action);
+  git(target, "checkout", "-qb", "topic");
+  commit(target, ".env", "in git once\n");
+  git(target, "rm", "-q", "--cached", ".env");
+  git(target, "commit", "-qm", "take .env out");
+  git(target, "checkout", "-q", "feature");
+  git(target, "merge", "-q", "--ff-only", "topic");
+  write(target, ".env", MINE);
+  await action.run();
+  expect(readFileSync(join(target, ".env"), "utf8")).toBe(MINE);
+  git(target, "update-ref", "refs/heads/feature", git(target, "rev-parse", "remote").trim());
+  git(target, "reset", "-q");
+  git(target, "merge", "-q", "--no-ff", "--no-edit", "topic");
+  await expect(action.run()).rejects.toThrow("overwrite .env in");
+  expect(readFileSync(join(target, ".env"), "utf8")).toBe(MINE);
+});
+
+it.each(["feat/a=b", "a.b=c"])("pulls on the branch %s", async (branch) => {
+  open(ACTIONS.pull!);
+  git(target, "branch", "-m", branch);
+  commit(other(), "theirs.txt", "theirs\n");
+  await pull();
+  expect(readFileSync(join(target, "theirs.txt"), "utf8")).toBe("theirs\n");
+  commit(other(), ".env", "theirs\n");
+  write(target, ".env", MINE);
+  await expect(pull()).rejects.toThrow("overwrite .env in");
+});
+
+describe("rule: a stash that comes back never overwrites an ignored file", () => {
+  const check = () => requireStashKeepsIgnoredFiles(target, "stash@{0}");
+  const CASES: Record<string, () => string> = {
+    "it added": () => {
+      write(target, ".env", "stashed\n");
+      git(target, "add", "-f", ".env");
+      git(target, "stash", "push", "-q");
+      return ".env";
+    },
+    "it changed, taken out of git since": () => {
+      commit(target, ".env", "in git once\n");
+      write(target, ".env", "stashed\n");
+      git(target, "stash", "push", "-q");
+      git(target, "rm", "-q", ".env");
+      git(target, "commit", "-qm", "take .env out");
+      return ".env";
+    },
+    "that follows a folder renamed since": () => {
+      write(target, "tracked/data.db", "stashed\n");
+      git(target, "add", "-f", "tracked/data.db");
+      git(target, "stash", "push", "-q");
+      git(target, "mv", "tracked", "local");
+      git(target, "commit", "-qm", "rename");
+      return "local/data.db";
+    },
+  };
+
+  it("and comes back from another branch, whose own files it does not bring", async () => {
+    open(ACTIONS.pull!);
+    git(target, "checkout", "-qb", "topic");
+    commit(target, ".env", "in git on topic\n");
+    write(target, "tracked/a.txt", "stashed\n");
+    git(target, "stash", "push", "-q");
+    git(target, "checkout", "-q", "feature");
+    write(target, ".env", MINE);
+    await check();
+  });
+
+  it.each(Object.entries(CASES))("%s", async (_name, stash) => {
+    open(ACTIONS.pull!);
+    const file = stash();
+    await check();
+    write(target, file, MINE);
+    await expect(check()).rejects.toThrow(`overwrite ${file} in`);
+  });
 });
 
 it("names three files and counts the rest", async () => {
@@ -265,7 +353,7 @@ it("names three files and counts the rest", async () => {
     write(target, `local/${file}`, MINE);
   }
   await expect(mergeFromBase(target, { baseRef: "main" })).rejects.toThrow(
-    `Nothing was changed: this would overwrite local/a, local/b, local/c and 2 more in ${target}, which git ignores and has no copy of. Move or rename it, then try again.`,
+    `Nothing was changed: this would overwrite local/a, local/b, local/c and 2 more in ${target}, and git has no copy of what is there. Move or rename it, then try again.`,
   );
 });
 
@@ -291,6 +379,20 @@ describe.skipIf(process.platform === "win32")("with another git", () => {
       expect(readFileSync(join(target, ".env"), "utf8")).toBe(MINE);
     },
   );
+
+  it("a stash keeps the file when git is older than 2.40", async () => {
+    open(ACTIONS.pull!);
+    commit(target, ".env", "in git once\n");
+    write(target, ".env", "stashed\n");
+    git(target, "stash", "push", "-q");
+    git(target, "rm", "-q", ".env");
+    git(target, "commit", "-qm", "take .env out");
+    write(target, ".env", MINE);
+    wrapGit(`[ "$1" = merge-tree ] && echo 'error: unknown option' >&2 && exit 129`);
+    await expect(requireStashKeepsIgnoredFiles(target, "stash@{0}")).rejects.toThrow(
+      "overwrite .env in",
+    );
+  });
 
   it.each(MERGES)("%s keeps the file when git is older than 2.38", async (_name, action) => {
     open(action);

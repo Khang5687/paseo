@@ -5515,6 +5515,8 @@ async function readKeepIgnoredFilesConfig(
   branch: string,
   context?: CheckoutContext,
 ): Promise<string[]> {
+  // `git -c` ends the name of the setting at the first "=".
+  if (branch.includes("=")) return [];
   const key = `branch.${branch}.mergeOptions`;
   const { stdout } = await getRunGitCommand(context)(["config", "--get", key], {
     cwd,
