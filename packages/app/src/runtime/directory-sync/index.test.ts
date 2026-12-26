@@ -1,5 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
-import { array, assert as assertProperty, asyncProperty, constantFrom, integer } from "fast-check";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  shuffledSubarray,
+  uniqueArray,
+} from "fast-check";
 import { ReplicaCache } from "@/runtime/replica-cache";
 import {
   createSqliteReplicaRowStore,
@@ -19,6 +28,7 @@ import {
   normalizeProjectDescriptor,
   normalizeWorkspaceDescriptor,
   useSessionStore,
+  type WorkspaceDescriptor,
 } from "@/stores/session-store";
 import { normalizeAgentSnapshot, projectAgentSnapshot } from "@/utils/agent-snapshots";
 import { deriveProjectPlacementFromCwd } from "@/utils/project-placement";
@@ -1762,6 +1772,175 @@ function createSqliteCache() {
   };
 }
 
+/** The saved chats and the host's list arrive in either order; `host` answers once `list` is told. */
+async function startBesideSavedChats(
+  serverId: string,
+  input: { saved: readonly string[]; host: readonly string[] },
+) {
+  serverIds.add(serverId);
+  const { cache, database, reopen, holdRead } = createSqliteCache();
+  cache.setHosts([serverId]);
+  const workspace = (id: string) => ({ ...createWorkspaceEntry(id), projectId: null });
+  cache.replaceDirectoryBaseline(serverId, {
+    agents: new Map(input.saved.map((id) => [id, createAgent(serverId, id)])),
+    workspaces: new Map(input.saved.map((id) => [id, normalizeWorkspaceDescriptor(workspace(id))])),
+    projects: new Map(),
+  });
+  await cache.flush();
+  let endRead = () => {};
+  const read = new Promise<void>((resolve) => {
+    endRead = resolve;
+  });
+  let tellList = () => {};
+  const list = new Promise<void>((resolve) => {
+    tellList = resolve;
+  });
+  holdRead(() => read);
+  const pageInfo = { hasMore: false, nextCursor: null, prevCursor: null };
+  const entry = (id: string, archivedAt?: string) => ({
+    agent: { ...projectAgentSnapshot(createAgent(serverId, id)), title: "Host", archivedAt },
+    project: null,
+  });
+  const client = new FakeDirectoryClient();
+  client.fetchAgents = async () => {
+    await list;
+    return { requestId: "agents", entries: input.host.map((id) => entry(id)), pageInfo };
+  };
+  client.fetchWorkspaces = async () => {
+    await list;
+    const entries = input.host.map((id) => ({ ...workspace(id), name: "Host" }));
+    return { requestId: "workspaces", entries, emptyProjects: [], pageInfo };
+  };
+  const directory = new DirectorySync(
+    serverId,
+    {
+      markAgentLoading: () => undefined,
+      markAgentReady: () => undefined,
+      markAgentError: () => undefined,
+    },
+    cache,
+  );
+  const store = useSessionStore.getState();
+  store.initializeSession(serverId, client as unknown as DaemonClient, 1);
+  store.updateSessionServerInfo(serverId, {
+    serverId,
+    hostname: null,
+    version: "test",
+    features: { workspaceMultiplicity: true },
+  });
+  directory.connectionChanged({
+    client: client as unknown as DaemonClient,
+    status: "online",
+    source: { clientGeneration: 1, connectionEpoch: 1 },
+  });
+  return {
+    directory,
+    endRead,
+    tellList,
+    session: () => useSessionStore.getState().sessions[serverId]!,
+    openArchived: (id: string) =>
+      directory.acceptFetchedAgent(entry(id, "2026-09-11T00:00:00.000Z")),
+    /** What the next start of the app reads. */
+    savedNow: async () => {
+      await cache.flush();
+      const next = reopen();
+      next.setHosts([serverId]);
+      const saved = await next.readDirectory(serverId);
+      return { chats: [...saved.agents.keys()].sort(), rows: [...saved.workspaces.keys()].sort() };
+    },
+    close: async () => {
+      directory.dispose();
+      await cache.flush();
+      database.close();
+    },
+  };
+}
+
+const nextTurn = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("rule: once the host has sent its list, no saved chat it does not have comes back", async () => {
+  const chats = uniqueArray(constantFrom("a", "b", "c", "d"));
+  let run = 0;
+  await assertProperty(
+    asyncProperty(
+      chats,
+      chats,
+      boolean(),
+      constantFrom("chat", "sidebar"),
+      shuffledSubarray(["list", "read", "other view", "one saved chat", "archived chat"] as const, {
+        minLength: 5,
+      }),
+      constantFrom("a", "b", "c", "d"),
+      async (saved, host, savedArchived, firstView, steps, one) => {
+        const started = await startBesideSavedChats(`late-saved-${run++}`, {
+          saved: savedArchived ? [...saved, "archived"] : saved,
+          host,
+        });
+        const { directory, session } = started;
+        const view = {
+          chat: () => directory.setAgentRouteDemand([one]),
+          sidebar: () => directory.setDemand({}, true),
+        };
+        const waits: Promise<void>[] = [directory.restoreCachedDirectory()];
+        const open = (id: string) =>
+          waits.push(directory.prepareAgentRoute(id), directory.prepareWorkspaceRoute(id));
+        const act = {
+          list: started.tellList,
+          read: started.endRead,
+          "other view": () => (firstView === "chat" ? view.sidebar() : view.chat()),
+          "one saved chat": () => open(one),
+          "archived chat": () => {
+            open("archived");
+            started.openArchived("archived");
+          },
+        };
+        const onHost = [...host].sort();
+        let archivedOpen = false;
+
+        view[firstView]();
+        for (const step of steps) {
+          act[step]();
+          archivedOpen ||= step === "archived chat";
+          await nextTurn();
+          const now = session();
+          if (now.hasHydratedAgents) expect([...now.agents.keys()].sort()).toEqual(onHost);
+          if (now.hasHydratedWorkspaces) {
+            expect([...now.workspaces.keys()].sort()).toEqual(onHost);
+          }
+          if (archivedOpen) {
+            expect(now.agents.get("archived") ?? now.agentDetails.get("archived")).toBeDefined();
+          }
+        }
+        await Promise.all(waits);
+        await directory.waitForPendingDemandRefresh();
+
+        const end = session();
+        expect([...end.agents.keys()].sort()).toEqual(onHost);
+        expect([...end.agents.values()].every((agent) => agent.title === "Host")).toBe(true);
+        expect([...end.workspaces.keys()].sort()).toEqual(onHost);
+        expect(end.agentDetails.get("archived")?.archivedAt).toEqual(expect.any(Date));
+        expect(await started.savedNow()).toEqual({ chats: onHost, rows: onHost });
+        await started.close();
+      },
+    ),
+  );
+});
+
+it("keeps a chat the host no longer has away when only a chat is open and the read ends late", async () => {
+  const started = await startBesideSavedChats("late-saved-example", { saved: ["gone"], host: [] });
+  const reading = started.directory.restoreCachedDirectory();
+  started.directory.setAgentRouteDemand(["open"]);
+  started.tellList();
+  await started.directory.waitForPendingDemandRefresh();
+  started.endRead();
+  await reading;
+
+  expect([...started.session().agents.keys()]).toEqual([]);
+  expect([...started.session().workspaces.keys()]).toEqual([]);
+  expect(await started.savedNow()).toEqual({ chats: [], rows: [] });
+  await started.close();
+});
+
 it("fills every cached workspace beneath live updates received during the SQLite read", async () => {
   const serverId = "sqlite-directory-race";
   serverIds.add(serverId);
@@ -1819,8 +1998,21 @@ it("fills every cached workspace beneath live updates received during the SQLite
     version: "test",
     features: { workspaceMultiplicity: true },
   });
+  const wire = (workspace: WorkspaceDescriptor) => ({
+    ...workspace,
+    createdAt: undefined,
+    lastUserMessageAt: null,
+    activityAt: null,
+    statusEnteredAt: null,
+  });
+  const names = () =>
+    [...useSessionStore.getState().sessions[serverId].workspaces.values()]
+      .map(({ id, name }) => ({ id, name }))
+      .sort((a, b) => a.id.localeCompare(b.id));
+  const answerAgents = client.holdAgentFetch();
+  const answerWorkspaces = client.holdWorkspaceFetch();
   directory.setAgentRouteDemand(["agent"]);
-  await directory.refreshDemand();
+  const refresh = directory.waitForPendingDemandRefresh();
   let updated = false;
   holdRead(async () => {
     if (updated) return;
@@ -1829,24 +2021,29 @@ it("fills every cached workspace beneath live updates received during the SQLite
       type: "workspace_update",
       payload: {
         kind: "upsert",
-        workspace: {
-          ...workspaces[0],
-          createdAt: undefined,
-          lastUserMessageAt: null,
-          name: "Live",
-          activityAt: null,
-          statusEnteredAt: null,
-        },
+        workspace: { ...wire(workspaces[0]), name: "Live" },
       },
     });
   });
   await directory.restoreCachedDirectory();
+  expect(updated).toBe(true);
+  expect(names()).toEqual(["first", "second", "third"].map((id) => ({ id, name: id })));
+
+  const pageInfo = { hasMore: false, nextCursor: null, prevCursor: null };
+  answerAgents({
+    requestId: "agents",
+    entries: [{ agent: projectAgentSnapshot(createAgent(serverId, "agent")), project: null }],
+    pageInfo,
+  });
+  answerWorkspaces({
+    requestId: "workspaces",
+    entries: workspaces.map(wire),
+    emptyProjects: [],
+    pageInfo,
+  });
+  await refresh;
   const session = useSessionStore.getState().sessions[serverId];
-  expect(
-    [...session.workspaces.values()]
-      .map(({ id, name }) => ({ id, name }))
-      .sort((a, b) => a.id.localeCompare(b.id)),
-  ).toEqual([
+  expect(names()).toEqual([
     { id: "first", name: "Live" },
     { id: "second", name: "second" },
     { id: "third", name: "third" },
