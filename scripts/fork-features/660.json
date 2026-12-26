@@ -1,0 +1,8 @@
+{
+  "pr": 660,
+  "title": "fix(desktop): the app starts without loading the server's update code",
+  "tests": [
+    "packages/desktop/src/desktop-startup.test.ts",
+    "packages/desktop/src/features/fork-update.test.ts"
+  ]
+}
