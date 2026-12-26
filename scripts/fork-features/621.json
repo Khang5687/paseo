@@ -2,7 +2,6 @@
   "pr": 621,
   "title": "feat(app): Android's Back goes to the last place you were in",
   "tests": [
-    "packages/app/src/control-board/back-to-board-button.browser.test.tsx",
     "packages/app/src/navigation/visit-history/android-back.browser.test.tsx",
     "packages/app/src/navigation/visit-history/back.browser.test.tsx",
     "packages/app/src/needs-you/back-to-needs-you.browser.test.tsx",
