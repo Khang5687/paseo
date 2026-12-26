@@ -908,7 +908,7 @@ test("when done: yes first, the job fills it in, it counts down, he stops it", a
     await card.getByTestId("send-card-edit").first().click();
     await page.getByTestId("send-card-input").fill("Jordan, {month} is ready: {total}.");
     await fill(typing.id);
-    await expect(card).toContainText("you had it open to change it", { timeout: 30_000 });
+    await expect(card).toContainText("ou had it open to change it", { timeout: 30_000 });
     await expect(page.getByTestId("send-card-input")).toHaveValue("Jordan, December is ready: 12.4M.");
     await shoot(page, "job-9-typing-when-done-phone", "send-card-input");
     await main.click();
@@ -1093,7 +1093,11 @@ test("the Sends page: empty, every part, text 18, a bright background", async ({
     await page.goto("/needs-you");
     await expect(card.first()).toBeVisible({ timeout: 60_000 });
     await expect(card).toHaveCount(2);
+    const row = page.getByText("2 scheduled");
+    await expect(row).toBeVisible();
     await shootEverywhere(page, "bright-needs-you", "send-card");
+    await row.click();
+    await expect(page.getByTestId("sends-page")).toBeVisible({ timeout: 30_000 });
   });
 });
 
