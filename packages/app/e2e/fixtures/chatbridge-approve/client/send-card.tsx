@@ -76,7 +76,8 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold, plac
     answer("send", { changes: [...changes].map(([index, text]) => ({ index, text })), confirm: again });
 
   const [details, setDetails] = useState(false);
-  const acts = `${card.digest} ${place}`;
+  // His saved edits too: "Undo edit" takes its own line away, and the buttons move up under his finger.
+  const acts = `${card.digest} ${place} ${JSON.stringify([...allChanges])}`;
   const question = confirm === "old" ? `Asked ${ageText(card.askedAt, now)}. Still send ${alone ? "it" : "them"}?` : againText(card);
   return (
     <View style={styles.card} testID="send-card">
