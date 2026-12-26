@@ -1,5 +1,6 @@
 import { array, assert as assertProperty, boolean, constantFrom, property } from "fast-check";
 import { describe, expect, test, vi } from "vitest";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { DaemonClient, type DaemonTransport } from "@getpaseo/client/internal/daemon-client";
 import type { SessionInboundMessage, SessionOutboundMessage } from "@getpaseo/protocol/messages";
@@ -339,6 +340,7 @@ class TimelineWorld {
   private readonly ports: ViewedTimelineSyncPorts = {
     liveScope: "opened",
     afterPaint: this.paint,
+    whenRevealed: runAfterActiveSwitch,
     replaceDemandedAgentIds: () => undefined,
     onCatchUpEnded: (agentId) => {
       this.reportedCurrent.push({

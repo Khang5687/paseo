@@ -549,6 +549,12 @@ export const FRESHNESS_CHECK_QUIET_MS = 500;
 
 export type TimelineFreshness = "current" | "behind";
 
+/** The daemon compared chats and none of them has anything new. */
+export function saysAllCurrent(timelines: Record<string, TimelineFreshness> | undefined): boolean {
+  const answers = Object.values(timelines ?? {});
+  return answers.length > 0 && answers.every((answer) => answer === "current");
+}
+
 /** The empty after page the daemon would have returned for a cursor already at the head. */
 function buildCurrentTimelinePage(
   agentId: string,
@@ -618,6 +624,11 @@ export interface ViewedTimelineSyncPorts {
   fetchLatestTail(agentId: string): Promise<void>;
   /** Holds the read that follows an early fetch until the frame showing that fetch is on screen. */
   afterPaint: AfterPaintScheduler;
+  /**
+   * Runs `work` once no chat is being opened, at once when none is. For what he does not see: on
+   * the JS thread it would hold up the chat he tapped. Returns a canceller.
+   */
+  whenRevealed(work: () => void): () => void;
   /**
    * The sync no longer owes this chat a catch-up: it reached current, or it left the
    * demanded set. Disconnect and backgrounding keep the obligation and do not report here.
@@ -1095,7 +1106,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   // An opened chat reports "checking", short of "pending", for FRESHNESS_CHECK_QUIET_MS. The window
   // covers the daemon's answer and the catch-up behind it, or the subscribe and tail fetch of a
   // chat that has no cursor to ask about.
-  const openQuiet = new Map<string, ReturnType<typeof setTimeout>>();
+  const openQuiet = new Map<string, () => void>();
   const listeners = new Set<() => void>();
   let active = true;
   let connected = false;
@@ -1188,17 +1199,20 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
 
   const startOpenQuiet = (agentId: string) => {
     if (openQuiet.has(agentId)) return;
+    let cancel = () => clearTimeout(timer);
     const timer = setTimeout(() => {
-      openQuiet.delete(agentId);
-      notifyListeners();
+      cancel = ports.whenRevealed(() => {
+        openQuiet.delete(agentId);
+        notifyListeners();
+      });
     }, FRESHNESS_CHECK_QUIET_MS);
-    openQuiet.set(agentId, timer);
+    openQuiet.set(agentId, () => cancel());
   };
 
   const endOpenQuiet = (agentId: string) => {
-    const timer = openQuiet.get(agentId);
-    if (!timer) return;
-    clearTimeout(timer);
+    const cancel = openQuiet.get(agentId);
+    if (!cancel) return;
+    cancel();
     openQuiet.delete(agentId);
   };
 
@@ -1437,11 +1451,17 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   // A hidden chat keeps the read owed and takes it when it is shown again.
   const readAfterPaint = (agentId: string) => {
     if (!isVisible(agentId) || readsAwaitingPaint.has(agentId)) return;
-    const cancel = ports.afterPaint.schedule(() => {
-      readsAwaitingPaint.delete(agentId);
-      runCatchUp(agentId, { request: pendingCatchUps.get(agentId), supersede: true });
+    let cancelPaint = () => {};
+    const cancelReveal = ports.whenRevealed(() => {
+      cancelPaint = ports.afterPaint.schedule(() => {
+        readsAwaitingPaint.delete(agentId);
+        runCatchUp(agentId, { request: pendingCatchUps.get(agentId), supersede: true });
+      });
     });
-    readsAwaitingPaint.set(agentId, cancel);
+    readsAwaitingPaint.set(agentId, () => {
+      cancelReveal();
+      cancelPaint();
+    });
   };
 
   const startCatchUp = (agentId: string, options: Parameters<typeof runCatchUp>[1] = {}) => {

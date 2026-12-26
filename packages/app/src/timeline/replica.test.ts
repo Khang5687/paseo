@@ -1,5 +1,6 @@
 import { createStreamPresentation } from "@/agent-stream/presentation";
 import { afterPaintScheduler, type AfterPaintScheduler } from "@/utils/after-paint-scheduler";
+import { runAfterActiveSwitch } from "@/mobile-panels/switch-activity";
 import { createManualAfterPaintScheduler } from "@/test/after-paint";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -142,6 +143,7 @@ function createOwner(
     applyTurnLiveness,
     ports: {
       afterPaint,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () => checksFreshness,
       observe,
       readCursor: () => {
@@ -321,6 +323,7 @@ describe("viewed timeline persistence", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
+        whenRevealed: runAfterActiveSwitch,
         canCheckFreshness: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: () => undefined,
@@ -2202,6 +2205,7 @@ describe("create handoff lifetime", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
+        whenRevealed: runAfterActiveSwitch,
         canCheckFreshness: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: () => undefined,
@@ -2304,6 +2308,7 @@ function openChat(
     applyTurnLiveness: () => undefined,
     ports: {
       afterPaint: afterPaintScheduler,
+      whenRevealed: runAfterActiveSwitch,
       canCheckFreshness: () => true,
       observe:
         options?.observe ?? (() => ({ ready: Promise.resolve(), release: async () => undefined })),
@@ -3064,6 +3069,7 @@ describe("timeline memory lifetime", () => {
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
+        whenRevealed: runAfterActiveSwitch,
         canCheckFreshness: () => false,
         observe: () => ({ ready: Promise.resolve(), release: async () => undefined }),
         readCursor: () => undefined,

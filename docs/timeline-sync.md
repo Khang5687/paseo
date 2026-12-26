@@ -170,8 +170,11 @@ per chat. The daemon attaches before it compares, so an entry committed in betwe
 counts as behind. `current` means the agent is loaded, the epoch matches, and the cursor is at the
 head; it completes catch-up with no fetch. The response carries the agent row for each `current`
 chat, because the timeline fetch is also what refreshes that row and the replica cache stores only
-part of it. `behind`, or no entry, runs the bounded catch-up. The subscribe handler never loads an
-agent, so an agent the daemon has not loaded answers `behind` and resumes in that fetch. Hosts without `features.timelineFreshnessCheck` get no cursors and always fetch.
+part of it. An answer of only `current` waits until a phone's switch to the chat has ended
+(`whenRevealed`): storing it draws nothing new and would hold the JS thread before the chat is on
+screen. `behind`, or no entry, runs the bounded catch-up at once. The subscribe handler never loads
+an agent, so an agent the daemon has not loaded answers `behind` and resumes in that fetch. Hosts
+without `features.timelineFreshnessCheck` get no cursors and always fetch.
 
 A chat with no history, in memory or in a synchronous cache read, sends its `tail` fetch right after
 the subscribe request, without waiting for the response or for the rest of cache preparation. The
