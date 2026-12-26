@@ -59,12 +59,13 @@ export function collectScriptTerminalIds(input: {
   return terminalIds;
 }
 
+/** Terminals that get a workspace tab: not a script's, and not in a chat's terminal drawer. */
 export function collectStandaloneTerminalIds(input: {
   terminals: TerminalEntry[];
   scriptTerminalIds: Set<string>;
 }): string[] {
   return input.terminals
-    .filter((terminal) => !input.scriptTerminalIds.has(terminal.id))
+    .filter((terminal) => !input.scriptTerminalIds.has(terminal.id) && !terminal.ownerAgentId)
     .map((terminal) => terminal.id);
 }
 
@@ -78,6 +79,25 @@ export function removeTerminalFromPayload(terminalId: string) {
     return {
       ...current,
       terminals: current.terminals.filter((terminal) => terminal.id !== terminalId),
+    };
+  };
+}
+
+/** `null` hands the terminal to the workspace, which shows it as a tab. */
+export function setTerminalOwnerInPayload(terminalId: string, ownerAgentId: string | null) {
+  return function updatePayload(
+    current: ListTerminalsPayload | undefined,
+  ): ListTerminalsPayload | undefined {
+    if (!current) {
+      return current;
+    }
+    return {
+      ...current,
+      terminals: current.terminals.map((terminal) =>
+        terminal.id === terminalId
+          ? { ...terminal, ownerAgentId: ownerAgentId ?? undefined }
+          : terminal,
+      ),
     };
   };
 }

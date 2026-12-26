@@ -87,6 +87,7 @@ function makeInstalledPlugin(input: {
     sidebarItems: { header: [], footer: [] },
     legacySidebarItems: [],
     workspaceRowBadgeItems: [],
+    projectRailItems: [],
     filePanels: [],
     composerItems: [],
     composerPillItems: [],
@@ -100,6 +101,7 @@ function makeInstalledPlugin(input: {
     themes: [],
     timelineTransformers: [],
     timelineRenderers: [],
+    skins: [],
     chatFooterItems: [],
     notificationOpenHandlers: input.handlers ?? [],
   };

@@ -106,6 +106,12 @@ leave the chat on pre-rewind history while the new epoch streams.
 
 Initialization timeouts guard lack of catch-up progress, not the full multi-page sync. A successful page that queues the next `after` page refreshes the watchdog.
 
+A chat has one history request on the wire per direction. `fetchAgentTimelineOnce` is the only way
+the app asks: the same question joins the open request, and a different one waits for it. When the
+connection drops, the waiting ones fail with the open one, so a reconnect asks once instead of
+adding to a pile. The request may take `TIMELINE_FETCH_TIMEOUT_MS`. A shorter limit asked again for
+a page that was still on its way down a slow link, and the link then carried that page twice.
+
 Opening or resuming an agent fetches the latest available turns with a soft target of 40
 projected items. Backward pages and prompt-jump windows also include whole turns, including
 all currently available rows of an active run. There is no per-turn cap: a large run can
@@ -202,15 +208,23 @@ set when a check or catch-up becomes owed while the turn is open, or when cached
 painted that were saved while one was, and it is saved with those messages in the replica. It
 carries the turn's start time. While it is set and the agent reads idle, the chat keeps showing that
 running turn, with its loader and elapsed timer unchanged, and there is no separate catching-up
-footer. The commit that brings the chat current clears it, in the same store write as the rows, so
-the final messages and the completed footer land together. A `current` answer is that commit with no
-rows. A check in flight keeps the hold, and `behind` keeps it until the fetched rows land. A failed
+footer. Working dots under an idle agent would claim work that is over, so after
+`SLOW_MESSAGES_DELAY_MS` a quiet "Loading the reply. Slow connection." line takes their place, and
+the Updating messages toast steps aside for it. The commit that brings the chat current clears it,
+in the same store write as the rows, so the final messages and the completed footer land together.
+A `current` answer is that commit with no rows. A check in flight keeps the hold, and `behind` keeps it until the fetched rows land. A failed
 catch-up clears it too, and the footer takes the true status. Losing the connection is not a failed
 catch-up: none can run or fail until the host returns, so the running footer stays beside
 "Reconnecting to host" and the check on reconnect resolves it. Releasing it offline would put a
 completed footer under messages known to be behind. Surfaces outside the timeline (the sidebar,
-tabs, the composer's stop and send controls) read the true status and never see this state. Live
-delivery needs no hold because `applyStreamEvent` commits queued rows before it applies turn
+tabs, the composer's stop and send controls) read the true status and never see this state.
+
+A message the app sent keeps its turn open until the host has it. Its canonical row is one proof.
+The agent row is the other, and arrives first on a slow link: a `lastUserMessageAt` newer than the
+one the row held at the send means the host took the prompt, so the row's own status counts from
+there on. Without it, a finished agent kept its working dots and Stop button until the history came.
+
+Live delivery needs no hold because `applyStreamEvent` commits queued rows before it applies turn
 liveness. Queued prompts are published as canonical `user_message` rows before `turn_started` and
 before the queue store removes them, and the client commits accepted prompt rows synchronously so
 the prompt enters the transcript and leaves the queue tray in one store write. When a foreground
@@ -227,7 +241,10 @@ one; disconnect and backgrounding keep it.
 
 Foregrounding probes a nominally connected session immediately. A healthy response preserves the
 socket; a failed three-second probe starts reconnecting without waiting for the background heartbeat
-or retry backoff. This cannot keep a mobile socket alive after the operating system suspends it.
+or retry backoff. This cannot keep a mobile socket alive after the operating system suspends it, so
+iOS and Android do not try: ten seconds after the app leaves the foreground they close host sockets
+and stop probing, and foregrounding reconnects at once. Push notifications cover attention while
+the app is away. The policy is `NATIVE_BACKGROUND_POLICY` in `packages/app/src/runtime/host-runtime.ts`.
 
 - The same epoch and `window.maxSeq` is an exact display no-op. The app advances synchronization
   bookkeeping without replacing timeline arrays, preserving an upward-scrolled viewport.
@@ -289,10 +306,11 @@ The viewed-timeline owner also owns how long a transcript stays in memory. A sho
 mounted panel (a background tab or a retained workspace), and a chat with an unacknowledged
 send keep theirs. Of the other active chats, the most recently shown keep theirs, up to
 `hiddenTimelineRetentionLimit` in [`resource-budget-tables.ts`](../packages/app/src/constants/resource-budget-tables.ts),
-so switching back to one needs no fetch. A new owner over the same session, as after a connection
-switch, counts the transcripts already in memory against that limit, in the order the previous owner
-last showed them. The limit applies when the opened or shown chats change, before an unmounting
-panel has let go, so a chat can stay until the next change.
+so on desktop and browser switching back to one needs no fetch, and on iOS and Android it catches up
+from its cursor. A new owner over the same session, as after a connection switch, counts the
+transcripts already in memory against that limit, in the order the previous owner last showed them.
+The limit applies when the opened or shown chats change, before an unmounting panel has let go, so a
+chat can stay until the next change.
 
 An archived agent's transcript stays resident only while its chat is shown, for example when it is
 opened from History. When an agent is archived, or the active list drops it because its workspace
@@ -349,20 +367,28 @@ replica cache.
 
 The app chooses one delivery policy from `server_info.features.selectiveAgentTimeline`:
 
-- Selective daemons receive the chats this session has opened, plus any visible agent pane. A chat
-  enters that set the first time the user opens it and leaves when its tab closes, when its
-  transcript is [released](#client-replica-lifetime), or when the session ends. Switching
-  workspaces, evicting a retained view, app backgrounding, and reconnect do not by themselves
-  remove it.
+- Selective daemons receive the chats the platform's live scope keeps (`TimelineLiveScope` in
+  `viewed-timeline-sync.ts`):
+  - Desktop and browser keep the chats this session has opened, plus any visible agent pane. A chat
+    enters that set the first time the user opens it and leaves when its tab closes, when its
+    transcript is [released](#client-replica-lifetime), or when the session ends. Switching
+    workspaces, evicting a retained view, app backgrounding, and reconnect do not by themselves
+    remove it. Hidden chats update the replica while their retained presentation stays suspended
+    until revealed.
+  - iOS and Android keep only the chats on screen, and none while the app is not active. Each live
+    update is decrypted, parsed and committed, which a phone pays for in battery for chats nobody
+    sees. Showing a chat again catches up from its cached cursor like any reopen. Navigating away
+    ends the catch-up obligation; backgrounding keeps it.
+
   Restored workspace layout is a release signal, never a source. It carries a tab for every chat the
   user has ever opened on the host, and a catch-up fetch resumes its agent on the daemon, so
   subscribing from layout spawns a provider session per historical tab at every launch and stamps
   every one of those workspaces as just used (see
   [agent lifecycle](agent-lifecycle.md#workspace-activity)). Visible chats get the first catch-up
   attempt; the rest follow when those attempts settle, including failures, so a failed visible chat
-  does not starve background recovery. Split panes catch up together. Hidden chats update the
-  replica; on web their retained presentation stays suspended until revealed, on native it keeps
-  rendering. Revealing a chat reads the current store and preserves its local UI state.
+  does not starve background recovery. Split panes catch up together. Revealing a chat reads the
+  current store and preserves its local UI state.
+
 - Legacy daemons keep globally streaming agent timelines. Visibility still triggers the existing
   authoritative catch-up, but the app does not issue selective-subscription RPCs.
 
@@ -469,6 +495,13 @@ the wire. A correlated provider echo records the provider's native identity inte
 dispatching another timeline event. Rewind resolves the wire identity to that provider identity at
 the provider boundary. Daemon-handled prompts follow the same identity rule.
 
+A send can lose its answer after the request left the app: the socket drops, or no reply comes
+before the deadline. The client marks that failure `outcome: "unknown"`, because the host may have
+run the prompt. Handing the text back to the composer then gets it sent twice, so the composer
+keeps the submitted row and, once the host is connected again, asks it: the agent's queue first,
+then the history after the cursor the app had when it sent. Only a message found in neither fails
+the send and goes back to the composer (`packages/app/src/composer/submission/delivery.ts`).
+
 Content matching is limited to the dated compatibility path for daemon timelines created before
 that field existed. Canonical ingestion may match only an explicit unreconciled local candidate;
 the draft-create handoff is the one boundary that also permits the legacy canonical twin to have
@@ -481,9 +514,13 @@ acknowledged by the provider, and no other local row, crosses that destructive b
 reset without an existing epoch is destructive because the client has no continuity anchor.
 
 Tail rows are positioned history, so an unmatched local presentation is appended after the
-canonical replacement rather than ordered by timestamps from different machines. The head is a
-live overlay: cursorless items stay there during continuity replacement until canonical positions
-arrive, while a destructive replacement retains only active submission transactions.
+canonical replacement rather than ordered by timestamps from different machines. A local copy of
+a send the host already accepted is the exception: its host row lives in older history, so the
+replacement drops the copy instead of carrying it under later turns. A page with nothing new past
+the cursor is otherwise discarded, but it still settles a local copy whose host row it holds,
+because no later page will bring that row again. The head is a live overlay: cursorless items
+stay there during continuity replacement until canonical positions arrive, while a destructive
+replacement retains only active submission transactions.
 
 Canonical replacement owns both timeline lanes. A matching local row keeps its presentation ID and
 payload while taking the canonical row's ordered position. If a live assistant head is the

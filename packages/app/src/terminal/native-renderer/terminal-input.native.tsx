@@ -176,7 +176,10 @@ export function createTerminalTextInputState(): TerminalTextInputState {
 }
 
 export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>(
-  function TerminalInput({ isKeyboardVisible, onFocus, onInput, onTerminalKey, style }, ref) {
+  function TerminalInput(
+    { isKeyboardVisible, secure = false, onFocus, onInput, onTerminalKey, style },
+    ref,
+  ) {
     const inputRef = useRef<EditingTextInputHandle>(null);
     const isFocusedRef = useRef(false);
     const pendingFocusFrameRef = useRef<number | null>(null);
@@ -242,6 +245,25 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
     }, [showNativeKeyboard]);
 
     useEffect(() => clearPendingFocus, [clearPendingFocus]);
+
+    // React Native sets the trait on a focused input without reloading its keyboard
+    // (RCTTextInputComponentView), so refocus once to make the keyboard pick it up.
+    const appliedSecureRef = useRef(secure);
+    useEffect(() => {
+      if (appliedSecureRef.current === secure) return;
+      appliedSecureRef.current = secure;
+      const input = inputRef.current;
+      if (!input || !(isFocusedRef.current || input.isFocused())) return;
+      clearPendingFocus();
+      resetNativeInput();
+      input.blur();
+      isFocusedRef.current = false;
+      input.focus();
+      pendingFocusFrameRef.current = requestAnimationFrame(() => {
+        pendingFocusFrameRef.current = null;
+        inputRef.current?.focus();
+      });
+    }, [clearPendingFocus, resetNativeInput, secure]);
 
     useImperativeHandle(
       ref,
@@ -319,6 +341,9 @@ export const TerminalInput = forwardRef<TerminalInputHandle, TerminalInputProps>
         onBlur={handleBlur}
         onFocus={handleFocus}
         onKeyPress={handleKeyPress}
+        // The text is never shown (transparent, caret hidden); the trait is for the keyboard:
+        // no suggestions, no learning, no dictation of a password.
+        secureTextEntry={secure}
         showSoftInputOnFocus={true}
         spellCheck={false}
         style={inputStyle}

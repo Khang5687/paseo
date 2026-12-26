@@ -1,0 +1,5 @@
+{
+  "pr": 343,
+  "title": "fix(desktop): leave an externally launched daemon to its launcher on a version mismatch",
+  "tests": ["packages/desktop/src/daemon/daemon-manager.test.ts"]
+}

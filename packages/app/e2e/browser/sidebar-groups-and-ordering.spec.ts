@@ -38,7 +38,6 @@ import {
   copyBranchNameFromSidebar,
   expectDomTestIdOrder,
   expectMobileAgentSidebarHidden,
-  expectMobileAgentSidebarVisible,
   expectWorkspaceAbsentFromSidebar,
   filterSidebarByLabel,
   listOfferedSidebarSorts,
@@ -67,12 +66,12 @@ import {
   unarchiveResultButton,
   type HeldArchiveAnswers,
 } from "../support/helpers/sidebar-archived";
+import { toggleProjectGroup } from "../support/helpers/sidebar-sections";
 import { withCleanups } from "../support/helpers/sidebar-views";
 import {
   expectDirectoryPresence,
   pressArchiveShortcut,
   pressArchiveShortcutAnswering,
-  recordDialogs,
   undoButton,
 } from "../support/helpers/workspace-archive-undo";
 import {
@@ -143,30 +142,13 @@ async function quickDragFirstRowAfterSecond(
   await page.mouse.move(source.x, source.y);
   await page.mouse.down();
   if (options.expectOpensRow) {
-    await expect(rows.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(rows.nth(0)).toHaveAttribute("aria-current", "page");
   }
   await page.mouse.move(source.x, source.y + 7, { steps: 2 });
   await page.mouse.move(target.x, target.y, { steps: 15 });
   await page.mouse.up();
 
   await expectDomTestIdOrder(scope, selector, expectedAfterDrag);
-  await expectClicksDelivered(page);
-}
-
-async function dragWithoutReordering(
-  scope: Page | Locator,
-  selector: string,
-  expectedOrder: readonly string[],
-): Promise<void> {
-  const rows = scope.locator(selector);
-  const source = await visibleBoundingBox(rows.nth(0));
-  const target = await visibleBoundingBox(rows.nth(1));
-  const page = rows.page();
-  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 5 });
-  await page.mouse.up();
-  await expectDomTestIdOrder(scope, selector, expectedOrder);
   await expectClicksDelivered(page);
 }
 
@@ -246,7 +228,6 @@ function compactProjectRows(page: Page, seed: CompactProject["seed"]) {
     list,
     rows: list.locator('[data-testid^="sidebar-workspace-row-"]'),
     group: list.locator(".."),
-    project: page.getByTestId(`sidebar-project-row-${projectEquivalenceViewKey(seed.projectKey)}`),
   };
 }
 
@@ -374,10 +355,12 @@ async function runProjectAndPinnedReorderJourney(page: Page): Promise<void> {
         secondWorkspaceTestId,
         firstWorkspaceTestId,
       ]);
-      await dragWithoutReordering(page, ordinarySelector, [
-        secondWorkspaceTestId,
+      // Created is the default sort; a drag there switches to Manual and keeps the drop.
+      await quickDragFirstRowAfterSecond(page, ordinarySelector, [
         firstWorkspaceTestId,
+        secondWorkspaceTestId,
       ]);
+      await expect(page.getByText("Sorted by hand now", { exact: true })).toBeVisible();
 
       await firstProject.client.setWorkspacePinned(firstProject.workspaceId, true);
       await secondProject.client.setWorkspacePinned(secondProject.workspaceId, true);
@@ -499,7 +482,7 @@ async function runCompactGroupOverflowJourney(page: Page): Promise<void> {
       const { seed, ids, agent } = await seedCompactProject(cleanups);
       await gotoAppShell(page);
       await waitForSidebarHydration(page);
-      const { list, rows, group, project } = compactProjectRows(page, seed);
+      const { list, rows, group } = compactProjectRows(page, seed);
 
       await test.step("active overflow appears without intervening Done rows", async () => {
         await expectWorkspaceOrder(list, ids.slice(0, 7));
@@ -516,9 +499,9 @@ async function runCompactGroupOverflowJourney(page: Page): Promise<void> {
         await expectWorkspaceOrder(list, ids);
         await expect(group.getByLabel("Show less", { exact: true })).toBeVisible();
 
-        await project.click();
+        await toggleProjectGroup(page, seed.projectKey);
         await expect(rows).toHaveCount(0);
-        await project.click();
+        await toggleProjectGroup(page, seed.projectKey);
         await expectWorkspaceOrder(list, ids);
 
         await seed.client.sendAgentMessage(agent.id, "expanded overflow");
@@ -605,15 +588,15 @@ async function runCompactGroupOverflowJourney(page: Page): Promise<void> {
 
         await revealWorkspaces(group, "Show less");
         await expectWorkspaceOrder(list, [ids[9]!, ...ids.slice(0, 7)]);
-        await expect(workspaceRow(page, ids[9]!)).toHaveAttribute("aria-selected", "true");
+        await expect(workspaceRow(page, ids[9]!)).toHaveAttribute("aria-current", "page");
 
         await reconnectSidebar(page);
         await expectWorkspaceOrder(list, [ids[9]!, ...ids.slice(0, 7)]);
-        await expect(workspaceRow(page, ids[9]!)).toHaveAttribute("aria-selected", "true");
+        await expect(workspaceRow(page, ids[9]!)).toHaveAttribute("aria-current", "page");
 
         await openWorkspaceFromSidebar(page, ids[2]!);
         await expectWorkspaceOrder(list, ids.slice(0, 7));
-        await expect(workspaceRow(page, ids[2]!)).toHaveAttribute("aria-selected", "true");
+        await expect(workspaceRow(page, ids[2]!)).toHaveAttribute("aria-current", "page");
       });
 
       await test.step("a Manual drag in a collapsed group keeps the open workspace's saved place", async () => {
@@ -730,7 +713,12 @@ async function runUngroupedFlatListJourney(page: Page): Promise<void> {
         await expect(page.getByTestId("sidebar-project-workspace-list-scroll")).toBeVisible({
           timeout: 30_000,
         });
-        expect(await listOfferedSidebarSorts(page)).toEqual(["manual", "created", "lastPrompt"]);
+        expect(await listOfferedSidebarSorts(page)).toEqual([
+          "manual",
+          "created",
+          "lastPrompt",
+          "urgent",
+        ]);
         expect(await readSidebarSortValue(page)).toContain("Created");
 
         await selectSidebarGrouping(page, "status");
@@ -1059,7 +1047,8 @@ async function runArchivedTabLifecycleJourney(page: Page): Promise<void> {
         await expect(archivedWorkspaceName(page)).toHaveText("Billing cleanup", {
           timeout: 30_000,
         });
-        await page.keyboard.press("Enter");
+        // It has a chat, which is read here: only its button brings it back.
+        await unarchiveButton(page).click();
         await expect(liveRow(page, billing)).toBeVisible({ timeout: 30_000 });
       });
 
@@ -1274,7 +1263,7 @@ async function runArchivedTabWholeListJourney(page: Page): Promise<void> {
       await test.step("another workspace never shows the last workspace's archived agents", async () => {
         agents.hold();
         await liveRow(page, other).click();
-        await expect(liveRow(page, other)).toHaveAttribute("aria-selected", "true");
+        await expect(liveRow(page, other)).toHaveAttribute("aria-current", "page");
         const rows = await openArchivedCold([agents]);
         expect(rows.filter((row) => row.startsWith("command-center-archived-agent-"))).toEqual([
           `command-center-archived-agent-${otherArchived!.id}`,
@@ -1366,10 +1355,9 @@ async function runPhoneArchivedJourney(page: Page): Promise<void> {
         });
       });
 
-      await test.step("opens an archived workspace without chats", async () => {
-        await openMobileAgentSidebar(page);
-        await expectMobileAgentSidebarVisible(page);
-        await openArchivedFromPhoneMore(page);
+      await test.step("Back shows the list again, and an archived workspace without chats opens", async () => {
+        await page.getByTestId("header-back-button").click();
+        await expectCommandCenterTab(page.getByTestId("command-center-panel"), "Archived");
         await archivedResult(page, receipts).click();
         await expectMobileAgentSidebarHidden(page);
         await expect(archivedWorkspaceName(page)).toHaveText("Receipt export", { timeout: 30_000 });
@@ -1494,22 +1482,22 @@ async function runNoProjectJourney(page: Page): Promise<void> {
         await expect(pinned).toHaveCount(0);
       });
 
-      await test.step("an empty workspace archives without asking, and Undo recreates its folder", async () => {
+      await test.step("an empty workspace gets the plain question, and Undo recreates its folder", async () => {
         const scratch = await host.createWorkspace("Empty scratch");
         await expectInNoProjectGroup(page, scratch);
-        const dialogs = recordDialogs(page);
         await openNoProjectWorkspace(page, scratch);
-        await pressArchiveShortcut(page);
+        // Fork: every archive asks first, also when nothing would be lost.
+        const prompt = await pressArchiveShortcutAnswering(page, "accept");
+        expect(prompt.message()).toContain("Archive workspace “Empty scratch”?");
+        expect(prompt.message()).not.toContain("permanently deleted");
         await expectWorkspaceAbsentFromSidebar(page, scratch.workspaceId);
         await expectDirectoryPresence(scratch.directory, false);
-        expect(dialogs).toEqual([]);
 
         await undoButton(page).click();
         await expect(undoButton(page)).toHaveCount(0);
         await expectInNoProjectGroup(page, scratch);
         await expectDirectoryPresence(scratch.directory, true);
         expect(readdirSync(scratch.directory)).toEqual([]);
-        page.removeAllListeners("dialog");
       });
 
       await test.step("a workspace with files asks first and Undo brings back an empty folder", async () => {
@@ -1616,7 +1604,7 @@ async function runOldDaemonCompatibilityJourney(page: Page): Promise<void> {
         );
         await expect(primaryRow).toBeVisible({ timeout: 60_000 });
         await primaryRow.click();
-        await expect(primaryRow).toHaveAttribute("aria-selected", "true");
+        await expect(primaryRow).toHaveAttribute("aria-current", "page");
         await expect(page.getByTestId("sidebar-archived-group")).toHaveCount(0);
 
         const panel = await openArchivedTabFromSidebarFooter(page);
@@ -1669,7 +1657,7 @@ async function runOldDaemonCompatibilityJourney(page: Page): Promise<void> {
 test.describe("Sidebar ordering, drag-reorder, and compact group overflow", () => {
   test.describe.configure({ timeout: 180_000 });
 
-  test("projects and pinned chats reorder while ordinary workspaces stay newest first", async ({
+  test("projects, pinned chats, and workspaces under Created all reorder by drag", async ({
     page,
   }) => {
     await runProjectAndPinnedReorderJourney(page);

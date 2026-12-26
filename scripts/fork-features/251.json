@@ -1,0 +1,5 @@
+{
+  "pr": 251,
+  "title": "fix(fork): copy upstream's precompress step into the fork desktop build",
+  "tests": ["scripts/fork-update-checkout.test.mjs"]
+}

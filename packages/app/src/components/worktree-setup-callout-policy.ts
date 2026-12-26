@@ -6,6 +6,7 @@ export interface WorktreeSetupWorkspaceInput {
   projectId: string | null;
   projectKind: string | null;
   projectRootPath: string | null;
+  workspaceKind: string;
 }
 
 export interface ActiveGitWorkspaceProject {
@@ -34,8 +35,14 @@ export function selectActiveGitWorkspaceProject(
   serverId: string,
   workspace: WorktreeSetupWorkspaceInput,
 ): ActiveGitWorkspaceProject | null {
+  // The tip is about worktree setup scripts, so it shows only inside a worktree. A chat in the
+  // main checkout or a plain folder has no use for it.
   const projectId = workspace.projectId;
-  if (workspace.projectKind !== "git" || projectId === null) {
+  if (
+    workspace.projectKind !== "git" ||
+    workspace.workspaceKind !== "worktree" ||
+    projectId === null
+  ) {
     return null;
   }
 

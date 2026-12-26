@@ -29,7 +29,14 @@ export {
   type TimelineScope,
   type TimelineSeed,
 } from "./internal/agent-timeline.js";
-export { timelineSchema } from "./internal/sqlite-backend.js";
+export {
+  readTimelineMessageHead,
+  readTimelineMessageHeads,
+  readTimelineMessages,
+  timelineSchema,
+  type TimelineMessage,
+  type TimelineMessageHead,
+} from "./internal/sqlite-backend.js";
 
 /** The daemon's timeline, stored in the daemon database. Open the database with `timelineSchema`. */
 export function createStoredAgentTimeline(database: DaemonDatabase): AgentTimeline {

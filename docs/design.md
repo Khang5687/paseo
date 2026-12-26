@@ -72,7 +72,7 @@ the sidebar. Apply it as `backgroundColor`; setting `opacity` on the control als
 
 Controls come in two sizes, defined once in `control-geometry.ts`. The default is the right size almost everywhere — pages, dialogs, forms, settings rows, the setup flow — so don't pass a size. It is 32px tall where a pointer drives it and 44px where controls are touch-sized, so every touch control meets the iOS HIG's 44pt hit region. `sm` is 28px pointer and 32px touch, with `fontSize.sm` labels, and is for tight chrome only: toolbars, nested settings rows, dense inline row actions. A `size="sm"` on an ordinary page or dialog is wrong, and so is choosing a size from `useIsCompactFormFactor()`.
 
-Dense toolbar rows, such as the composer's, are the exception to the 44pt control. Touch-sized the row is 44pt tall and each control is a 36pt circle (`TOOLBAR_DISC_SIZE`): send and stop fill it, and every other control's pressed highlight fills it, so every highlight is the same fully rounded shape. Labelled pickers are 36pt pills. A control lays out at its full highlight (`toolbarSlot`, `toolbarContentSlot`) with no gap between controls (`TOOLBAR_CONTROL_GAP`), so neighbouring highlights touch and never overlap. Touch-sized toolbar glyphs are 20pt at the app's 1.5px stroke. An icon-only control's glyph matches the header icons and rests at `foreground`; a glyph beside a label rests at `foregroundMuted` so the two read as one quiet unit (`toolbarGlyphsFor`). The context ring is 18pt with a 2px stroke (`TOOLBAR_RINGS`): a circle fills its box where an outline glyph does not, and a thin circle reads lighter than a glyph at the same stroke. A disc's solid glyph, such as the stop square, stays at the `md` size (`TOOLBAR_DISC_GLYPH_SIZES`). Pointer-sized toolbars keep 28px controls, a 4px gap, and a 16pt muted glyph that brightens on hover.
+Dense toolbar rows, such as the composer's, are the exception to the 44pt control. Touch-sized the row is 44pt tall and each control is a 36pt circle (`toolbarDiscSize`), or 44pt with the [Comfort switch](comfort.md)'s bigger buttons: send and stop fill it, and every other control's pressed highlight fills it, so every highlight is the same fully rounded shape. Labelled pickers are 36pt pills. A control lays out at its full highlight (`toolbarSlot`, `toolbarContentSlot`) with no gap between controls (`TOOLBAR_CONTROL_GAP`), so neighbouring highlights touch and never overlap. Touch-sized toolbar glyphs are 20pt at the app's 1.5px stroke. An icon-only control's glyph matches the header icons and rests at `foreground`; a glyph beside a label rests at `foregroundMuted` so the two read as one quiet unit (`toolbarGlyphsFor`). The context ring is 18pt with a 2px stroke (`TOOLBAR_RINGS`): a circle fills its box where an outline glyph does not, and a thin circle reads lighter than a glyph at the same stroke. A disc's solid glyph, such as the stop square, stays at the `md` size (`TOOLBAR_DISC_GLYPH_SIZES`). Pointer-sized toolbars keep 28px controls, a 4px gap, and a 16pt muted glyph that brightens on hover.
 
 In the composer, the first glyph's ink starts on the text column's edge, and the trailing control is always a disc, so the row does not shift as it changes between voice mode, send and stop. The disc nests into the corner, as far from the right edge as from the bottom, and touch-sized the composer's corner radius is concentric with it (`packages/app/src/composer/input/toolbar-rails.ts`). Touch-sized the disc keeps a 6pt clearance from its neighbour, because it is always painted and a pressed neighbour would merge with it. The attach button sits 2pt closer to the picker than its highlight would put it: the plus is all thin arms, so the full gap reads wide. That offset is set by eye.
 
@@ -120,6 +120,8 @@ Five primitives. The pick is determined by option count, the need to search, and
 
 `<AdaptiveModalSheet>` owns the presentation. Its content inset — the gutter that puts sheet content on the same rails as the sheet header — and compact bottom safe-area padding are the sheet's, not the caller's. A caller declares layout intent through `contentStyle` and never branches on form factor to add its own margins. If a sheet's first snap point is shorter than its header, content, and safe-area clearance, raise that snap point rather than moving the sheet container.
 
+The buttons at the foot of a sheet are `<SheetActions>` (`packages/app/src/components/sheet-actions.tsx`), Cancel first: side by side across the width on a phone, small and at the end on a wide layout. A `<SegmentedControl>` that heads a page is as wide as its segments; give it `alignSelf: "flex-start"` when it sits in a column.
+
 The sheet header (`SheetHeaderView`) is the only sheet title row. A sheet that brings its own Gorhom modal still renders it. Back, Close and every action passed through `header.actions` are `SheetHeaderIconButton`, so all of them get the header island's chrome, as `CompactHeader` does: one frame, glyph, colour and hover. The first and last buttons hang into the row's padding, so their glyphs sit on the content rail.
 
 `confirmDialog` is for destructive yes/no and imperative confirmation. Promise-based: `await confirmDialog({ destructive: true, ... })`. Anything where a wrong click loses work.
@@ -156,6 +158,8 @@ Pick the rails from the content, then hold them. A settings card establishes a l
 
 The pressable is bigger than the glyph, and that is fine. Hit areas grow outward from the aligned content — they never move it. A button that looks two pixels off because its padding is asymmetric is misaligned even though its box is correct. The composer toolbar is the worked example: its outermost ink, the attach `+` on the left and the trailing glyph or send/stop disc on the right, sits on the text column's edges, and touch-sized the end highlights overhang into the composer padding by each end control's ink inset (`composerToolbarOverhang`).
 
+A control too small to tap where the layout has no room to draw it bigger, such as a tab's close button or the icons under a message, grows its hit area with `useTouchSlop` (`packages/app/src/components/ui/touch-slop.tsx`). React Native's `hitSlop` alone does nothing on the web, iPad Safari included. Leave a gap between neighbours of twice the slop, or the later one takes the other's presses. A slop under a 44pt target gets `bigger` edges for the [Comfort switch](comfort.md).
+
 Optical alignment beats arithmetic when a glyph disagrees with its bounding box. Icons with visual weight on one side, chevrons, and single-character labels usually need a small nudge to look centered. Trust the eye, then leave a comment saying the offset is optical.
 
 One row off the rail makes the whole card look unconsidered.
@@ -167,6 +171,8 @@ One row off the rail makes the whole card look unconsidered.
 Compact-first. The small case is designed; the large case adds chrome around it.
 
 Use `md: 600` for the compact/wide layout boundary, in logical points on native and CSS pixels on web. Do not add a separate density breakpoint; touch sizing comes from the control sizing gate in [Buttons](#4-buttons). Measured content constraints remain independent: composer controls use `COMPACT_CONTENT_WIDTH` (500), so a narrow pane can keep compact controls inside a wide window.
+
+A row whose buttons go under its text when there is no room beside it wraps by the text's `flexBasis`, and the text needs the same number as its `minWidth`: `{ flexGrow: 1, flexShrink: 1, flexBasis: 200, minWidth: 200 }`. On a phone Yoga sets the basis of a row's one child that both grows and shrinks to 0, so with `minWidth: 0` the row never wraps and the text gets what the buttons leave. A browser wraps either way, at any width, so only the app on a phone or an emulator shows the fault. `packages/app/src/styles/flex-basis-wrap.test.ts` fails on such a style. It reads one style at a time: a basis that a second style adds is yours to check. When the buttons sit in a view that wraps too, give that view `flexGrow: 1` and the text `flexGrow: 9999`: at exactly the buttons' width a rounding error in Yoga now and then puts the last button on a line of its own.
 
 The settings shell (`packages/app/src/screens/settings-screen.tsx`) and the projects screen (`packages/app/src/screens/projects-screen.tsx`) share the canonical list+detail navigation pattern:
 
@@ -233,6 +239,8 @@ State surfaces at the smallest scope it affects. Field error stays under the fie
 
 Changing state must not move the layout. A row that grows when its badge arrives, a card that reflows when a count resolves, a list that jumps as data streams in — all wrong. Reserve the space the loaded state will need, so the skeleton, the spinner, and the content occupy the same box. A surface that shifts under the user stops feeling calm.
 
+A row above the message box moves the end of the chat. One that only the host knows (the queue, the draft history, heartbeats) stands as it did on the last visit until the host answers: `packages/app/src/composer/last-seen/`. One that turns up late in an open chat stands over the margin under the last message and takes its room at the next visit, as the draft history does. A new row there needs the same.
+
 ---
 
 ## 12. List rows
@@ -245,7 +253,11 @@ Kebab menus (`<DropdownMenu>` with `<MoreVertical size={14} />` trigger) are for
 
 A row may carry both a chevron and a kebab when both navigation and row-level actions apply. Chevron sits at the end; kebab sits before it.
 
+Workspace rows put a copy-agent-ID button and a one-press Archive (`Archive` icon, same trigger box) directly before the kebab, shown on desktop hover only (`SidebarWorkspaceArchiveButton` in `packages/app/src/components/sidebar/sidebar-workspace-menu.tsx`). On touch both are in the row's menu, so the name gets the row and wraps to a second line.
+
 Switches and segmented controls also sit in the trailing slot. A row that both navigates and toggles passes its `<Switch>` as the `control` of `<SettingsDetailRow>`, before the chevron; the switch stops the press from reaching the row (`packages/app/src/provider-settings/internal/provider-row.tsx`). A list the user adds to ends with a muted `<SettingsAddRow>`. Sidebar items that hold a status dot, a count, and a kebab follow the same rule (`packages/app/src/components/sidebar-workspace-list.tsx`).
+
+A continuous value is a `<Slider>` (`packages/app/src/components/ui/slider.tsx`), not a segmented control of presets. It does not fit the trailing slot: the row stacks the title with the current value right-aligned in `foregroundMuted`, the hint, then the full-width slider (`packages/app/src/screens/settings/appearance/background/background-controls.tsx`).
 
 Selected state on rows in a desktop list+detail uses `surfaceSidebarHover` as the background (`packages/app/src/screens/projects-screen.tsx`). Selected state on rows in the sidebar list uses `surfaceSidebarSelected` (`packages/app/src/components/sidebar/sidebar-workspace-list.tsx`).
 
@@ -255,7 +267,23 @@ Selected state on rows in a desktop list+detail uses `surfaceSidebarHover` as th
 
 There is exactly one token per status signal — `statusSuccess`, `statusDanger`, `statusWarning`, `statusMerged` — and every status surface uses it: PR state icons, CI check icons and pies, diff stats, file-change icons, status pills, usage bars. A surface does not get a quieter or louder variant because of where it sits. If a dense list feels loud, that is a density or weight problem; fix the density, not the color. The tokens are generated, not hand-picked — see the rule in `packages/app/src/styles/theme.ts` and regenerate rather than nudging one value. The level is set by the densest consumer, the sidebar workspace list.
 
-Status **dots** are the one exception, and they are a family of their own — `statusDotSuccess`, `statusDotDanger`, `statusDotWarning`, `statusDotRunning`, read only by `getStatusDotColor` (`packages/app/src/utils/status-dot-color.ts`). Same hues and the same generation rule, but their own band: 90% of gamut chroma against the status family's 55–60%. A dot is a few points of solid color with no shape to read and no label attached, and the running one pulses, so at the status band's chroma the dots read dimmer than the metadata beside them — backwards, since the dot is the row's state. Lightness is set by hue separation rather than by distance from the surface: at 6pt four dark hues on a light surface all read as one dark blob no matter how much contrast they have. So the light band runs as bright as the contrast floor allows at L=0.62, the last step where all four clear 3:1 against the sidebar's `surface2`; the dark band sits at L=0.72, where danger turns pink above. All four move together; regenerate the set, never one hue.
+Status **dots** are the one exception, and they are a family of their own — `statusDotSuccess`, `statusDotDanger`, `statusDotWarning`, `statusDotRunning`, read by `getStatusDotColor` (`packages/app/src/utils/status-dot-color.ts`). The asking (`needs_input`) dot is not from the band: it is `theme.colors.signature`, so everything that asks you is one color (see [sidebar-project-strip.md](sidebar-project-strip.md#status-dots)). The user can repaint every dot token; see Dot colours below. Same hues and the same generation rule, but their own band: 90% of gamut chroma against the status family's 55–60%. A dot is a few points of solid color with no shape to read and no label attached, and the running one pulses, so at the status band's chroma the dots read dimmer than the metadata beside them — backwards, since the dot is the row's state. Lightness is set by hue separation rather than by distance from the surface: at 6pt four dark hues on a light surface all read as one dark blob no matter how much contrast they have. So the light band runs as bright as the contrast floor allows at L=0.62, the last step where all four clear 3:1 against the sidebar's `surface2`; the dark band sits at L=0.72, where danger turns pink above. All four move together; regenerate the set, never one hue.
+
+Settings → Appearance → Dot colors picks the color of each kind of dot, per device, like the theme. Each of its seven rows paints one token, and `applyAppearance` writes them into every registered theme, so they also survive a plugin theme:
+
+| Row                  | Token              | Default |
+| -------------------- | ------------------ | ------- |
+| Needs you            | `signature`        | purple  |
+| Command to run       | `statusDotCommand` | teal    |
+| Working              | `statusDotRunning` | blue    |
+| Waiting on subagents | `statusDotWaiting` | blue    |
+| Done, not opened     | `statusDotSuccess` | green   |
+| Failed               | `statusDotDanger`  | red     |
+| New main chat        | `statusDotNewChat` | purple  |
+
+The choices are eight swatches, each with a light and a dark value (`DOT_COLOR_SWATCHES` in `styles/theme.ts`); `resolveDotColorTokens` turns the saved names into tokens. Every dot, ring, glyph and count of a kind reads its token, never `palette`, or it stops following the setting. Host connection dots reuse `statusDotSuccess` and `statusDotDanger`, so they follow Done and Failed. `statusDotWarning` has no row.
+
+`signature` is the needs-you color, and it is more than a dot: the asking dots and alert icons, the Needs you count, the footer's open-questions pill dot, the control board lamps and the composer's feature highlight all read it. A chat that waits only on C-number commands (no question, no permission) still counts as asking you everywhere, but its dot takes `statusDotCommand`: the daemon marks such a workspace `commandsOnly`, and the app draws it as the `needs_command` dot bucket (`getStatusDotColor`). The old Highlight color setting (purple or orange) moved into the Asks you row. Terminal ANSI magenta is a terminal color, not a dot, and does not follow any of this.
 
 Status pills use the status token for text on the shared `surface3` and `border` shell. The neutral shell keeps the signal legible without manufacturing translucent colors outside the theme. The `<StatusBadge>` primitive (`packages/app/src/components/ui/status-badge.tsx`) is canonical; a pill never reaches into `palette`.
 

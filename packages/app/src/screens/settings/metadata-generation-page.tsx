@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Alert, Text, View } from "react-native";
+import { Alert, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import type { AgentProvider } from "@getpaseo/protocol/agent-types";
 import type { MutableDaemonConfigPatch } from "@getpaseo/protocol/messages";
-import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { CombinedModelSelector } from "@/components/combined-model-selector";
 import {
   SettingsCard,
@@ -12,137 +11,39 @@ import {
   SettingsRow,
   SettingsSection,
 } from "@/components/settings";
-import { Button } from "@/components/ui/button";
-import { FormTextInput } from "@/components/ui/form-field";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { useDaemonConfig } from "@/hooks/use-daemon-config";
 import { useProvidersSnapshot } from "@/hooks/use-providers-snapshot";
 import { buildSelectableProviderSelectorProviders } from "@/provider-selection/provider-selection";
 import { useHostFeature } from "@/runtime/host-features";
+import { SettingsTextSheet, useSettingsTextSheet } from "@/settings-edits/text-sheet";
 import { settingsStyles } from "@/styles/settings";
 
 const METADATA_GENERATION_DOCS_URL = "https://paseo.sh/docs/metadata-generation";
 type SelectionMode = "automatic" | "preferred";
 
-function MetadataInstructionsSheet({
-  initialInstructions,
-  patchConfig,
-  onClose,
-}: {
-  initialInstructions: string;
-  patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
-  onClose: () => void;
-}) {
-  const { t } = useTranslation();
-  const [draft, setDraft] = useState(initialInstructions);
-  const [isSaving, setIsSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const header = useMemo<SheetHeader>(
-    () => ({
-      title: t("settings.metadataGeneration.instructions"),
-      subtitle: (
-        <Text style={styles.sheetSubtitle}>
-          {t("settings.metadataGeneration.instructionsHint")}
-        </Text>
-      ),
-    }),
-    [t],
-  );
-
-  const normalizedDraft = draft.trim();
-  const canSave = normalizedDraft !== initialInstructions && !isSaving;
-
-  const handleChangeText = useCallback((nextText: string) => {
-    setDraft(nextText);
-    setError(null);
-  }, []);
-
-  const handleClose = useCallback(() => {
-    if (isSaving) return;
-    onClose();
-  }, [isSaving, onClose]);
-
-  const handleSave = useCallback(async () => {
-    setIsSaving(true);
-    setError(null);
-    try {
-      const updated = await patchConfig({
-        metadataGeneration: { instructions: normalizedDraft },
-      });
-      if (!updated) {
-        throw new Error(t("workspace.terminal.hostDisconnected"));
-      }
-      onClose();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setIsSaving(false);
-    }
-  }, [normalizedDraft, onClose, patchConfig, t]);
-
-  return (
-    <AdaptiveModalSheet
-      header={header}
-      visible
-      onClose={handleClose}
-      testID="metadata-generation-instructions-sheet"
-      desktopMaxWidth={560}
-    >
-      <FormTextInput
-        initialValue={initialInstructions}
-        onChangeText={handleChangeText}
-        placeholder={t("settings.metadataGeneration.instructionsPlaceholder")}
-        accessibilityLabel={t("settings.metadataGeneration.instructions")}
-        multiline
-        numberOfLines={4}
-        textAlignVertical="top"
-        autoFocus
-        editable={!isSaving}
-        invalid={error !== null}
-        style={styles.instructionsInput}
-        testID="metadata-generation-instructions-input"
-      />
-      {error ? (
-        <Text
-          accessibilityRole="alert"
-          style={settingsStyles.rowError}
-          testID="metadata-generation-instructions-error"
-        >
-          {error}
-        </Text>
-      ) : null}
-      <View style={styles.sheetActions}>
-        <Button variant="ghost" onPress={handleClose} disabled={isSaving}>
-          {t("common.actions.cancel")}
-        </Button>
-        <Button
-          variant="default"
-          onPress={handleSave}
-          disabled={!canSave}
-          loading={isSaving}
-          testID="metadata-generation-instructions-save"
-        >
-          {t("common.actions.save")}
-        </Button>
-      </View>
-    </AdaptiveModalSheet>
-  );
-}
-
 function MetadataInstructionsRow({
+  serverId,
   savedInstructions,
   patchConfig,
 }: {
+  serverId: string;
   savedInstructions: string;
   patchConfig: (patch: MutableDaemonConfigPatch) => Promise<unknown>;
 }) {
   const { t } = useTranslation();
-  const [isEditing, setIsEditing] = useState(false);
+  const editKey = `metadata-instructions::${serverId}`;
+  const sheet = useSettingsTextSheet(editKey);
   const summary = savedInstructions ? savedInstructions.replace(/\s+/g, " ") : undefined;
 
-  const handleOpen = useCallback(() => setIsEditing(true), []);
-  const handleClose = useCallback(() => setIsEditing(false), []);
+  const handleSave = useCallback(
+    async (text: string) => {
+      const saved = await patchConfig({ metadataGeneration: { instructions: text.trim() } });
+      if (!saved) throw new Error(t("workspace.terminal.hostDisconnected"));
+    },
+    [patchConfig, t],
+  );
 
   return (
     <>
@@ -150,14 +51,19 @@ function MetadataInstructionsRow({
         label={t("settings.metadataGeneration.instructions")}
         hint={t("settings.metadataGeneration.instructionsHint")}
         summary={summary}
-        onPress={handleOpen}
+        onPress={sheet.open}
         testID="metadata-generation-instructions-row"
       />
-      {isEditing ? (
-        <MetadataInstructionsSheet
-          initialInstructions={savedInstructions}
-          patchConfig={patchConfig}
-          onClose={handleClose}
+      {sheet.isOpen ? (
+        <SettingsTextSheet
+          editKey={editKey}
+          title={t("settings.metadataGeneration.instructions")}
+          hint={t("settings.metadataGeneration.instructionsHint")}
+          placeholder={t("settings.metadataGeneration.instructionsPlaceholder")}
+          savedText={savedInstructions}
+          onSave={handleSave}
+          onClose={sheet.close}
+          testID="metadata-generation-instructions"
         />
       ) : null}
     </>
@@ -324,6 +230,7 @@ export function MetadataGenerationPage({ serverId }: { serverId: string }) {
         {supportsInstructions ? (
           <MetadataInstructionsRow
             key={serverId}
+            serverId={serverId}
             savedInstructions={config.metadataGeneration.instructions ?? ""}
             patchConfig={patchConfig}
           />
@@ -341,17 +248,5 @@ const styles = StyleSheet.create((theme) => ({
   },
   spinnerColor: {
     color: theme.colors.foregroundMuted,
-  },
-  sheetSubtitle: {
-    color: theme.colors.foregroundMuted,
-    fontSize: theme.fontSize.sm,
-  },
-  instructionsInput: {
-    minHeight: 112,
-  },
-  sheetActions: {
-    flexDirection: "row",
-    justifyContent: "flex-end",
-    gap: theme.spacing[2],
   },
 }));

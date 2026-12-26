@@ -1,7 +1,8 @@
 import { memo, useMemo, type ReactNode } from "react";
+import { ChangedFileReader } from "@/changed-file-reader/panel";
+import { useChangedFileBeside } from "@/changed-file-reader/store";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { usePanelStore } from "@/stores/panel-store";
-import { AfterWorkspaceSwitch } from "@/mobile-panels/switch-cover";
 import type { WorkspaceLayoutTabs } from "@/screens/workspace/workspace-selectors";
 import {
   findPaneById,
@@ -10,6 +11,7 @@ import {
 } from "@/stores/workspace-layout-store";
 import { useWorkspaceRef } from "@/workspace/context";
 import { ExplorerSidebarDock } from "./dock";
+import { DrawerThroughSwitch } from "./drawer-through-switch";
 import { ExplorerFrame } from "./frame";
 
 export interface WorkspaceExplorerProps {
@@ -24,7 +26,10 @@ export interface WorkspaceExplorerProps {
   headerAction: ReactNode;
 }
 
-/** The enclosing workspace's Explorer: its Explorer pane in a sidebar or, on compact, a drawer. */
+/**
+ * The enclosing workspace's Explorer: its Explorer pane in a sidebar or, on compact, a drawer. A
+ * changed file read beside the chat takes its place, also in a workspace with no Explorer pane.
+ */
 export const WorkspaceExplorer = memo(function WorkspaceExplorer({
   isFocused,
   isPaneFocused,
@@ -32,7 +37,8 @@ export const WorkspaceExplorer = memo(function WorkspaceExplorer({
   layoutTabs,
   headerAction,
 }: WorkspaceExplorerProps) {
-  const { key: workspaceKey } = useWorkspaceRef();
+  const workspace = useWorkspaceRef();
+  const { key: workspaceKey } = workspace;
   const isCompact = useIsCompactFormFactor();
   const requested = usePanelStore((state) => state.mobilePanel.target === "file-explorer");
   const { workspaceLayout: layout, uiTabs } = layoutTabs;
@@ -43,22 +49,37 @@ export const WorkspaceExplorer = memo(function WorkspaceExplorer({
     () => (layout && paneId ? findPaneById(layout.root, paneId) : null),
     [layout, paneId],
   );
-  const content = pane ? (
-    <ExplorerFrame isWorkspaceActive={isFocused} persistenceKey={workspaceKey}>
-      <ExplorerSidebarDock
-        key={workspaceKey}
-        pane={pane}
-        uiTabs={uiTabs}
-        isWorkspaceFocused={isPaneFocused}
-        paneFocusSuspended={paneFocusSuspended}
-        headerAction={headerAction}
-      />
-    </ExplorerFrame>
-  ) : null;
-  // Old elements still read the new workspace context. Give each drawer its own mount gate.
+  const changedFilePath = useChangedFileBeside(workspaceKey);
+  const reader = useMemo(
+    () =>
+      changedFilePath === null ? null : (
+        <ChangedFileReader workspace={workspace} path={changedFilePath} />
+      ),
+    [changedFilePath, workspace],
+  );
+  const content =
+    pane || reader ? (
+      <ExplorerFrame
+        serverId={workspace.serverId}
+        isWorkspaceActive={isFocused}
+        persistenceKey={workspaceKey}
+        reader={reader}
+      >
+        {pane ? (
+          <ExplorerSidebarDock
+            key={workspaceKey}
+            pane={pane}
+            uiTabs={uiTabs}
+            isWorkspaceFocused={isPaneFocused}
+            paneFocusSuspended={paneFocusSuspended}
+            headerAction={headerAction}
+          />
+        ) : null}
+      </ExplorerFrame>
+    ) : null;
   return (
-    <AfterWorkspaceSwitch key={workspaceKey} needed={!isCompact || requested}>
+    <DrawerThroughSwitch workspace={workspace} needed={!isCompact || requested}>
       {content}
-    </AfterWorkspaceSwitch>
+    </DrawerThroughSwitch>
   );
 });

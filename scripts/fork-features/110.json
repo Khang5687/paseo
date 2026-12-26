@@ -1,0 +1,5 @@
+{
+  "pr": 110,
+  "title": "fix(fork): a remote daemon switch always brings the daemon back",
+  "tests": ["scripts/fork-remote-daemon.test.mjs"]
+}

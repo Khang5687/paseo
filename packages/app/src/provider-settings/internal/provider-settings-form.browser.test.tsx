@@ -245,7 +245,7 @@ describe("config-backed settings", () => {
     const host = connected({ dir: { mode: "custom", path: "" } });
     await button("Default").click();
     await host.answer();
-    await expect.element(button("Default")).toHaveAttribute("aria-selected", "true");
+    await expect.element(button("Default")).toHaveAttribute("aria-pressed", "true");
     expect(host.sent).toEqual([{}]);
   });
   it("previews edits to a saved Custom path before Save", async () => {
@@ -299,7 +299,7 @@ describe("config-backed settings", () => {
     await expect.element(page.getByRole("alert")).not.toBeInTheDocument();
     await button("Default").click();
     await host.answer();
-    await expect.element(button("Default")).toHaveAttribute("aria-selected", "true");
+    await expect.element(button("Default")).toHaveAttribute("aria-pressed", "true");
     expect(host.sent.at(-1)).toEqual({});
   });
   it("follows external changes until the user edits Custom", async () => {
@@ -326,7 +326,7 @@ describe("config-backed settings", () => {
     await button("Custom").click();
     await textbox("Folder").fill("/draft");
     await button("Default").click();
-    await expect.element(button("Default")).toHaveAttribute("aria-selected", "true");
+    await expect.element(button("Default")).toHaveAttribute("aria-pressed", "true");
     expect(host.sent).toEqual([]);
   });
   it("copies the managed path", async () => {

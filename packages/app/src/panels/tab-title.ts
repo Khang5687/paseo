@@ -50,6 +50,8 @@ export function readTabTitle({ serverId, workspaceId, target }: TabTitleInput): 
           providerSubagentKey(serverId, target.parentAgentId, target.subagentId),
         ),
       );
+    case "btw":
+      return i18n.t("btw.tabTitle");
     case "terminal":
       return readTerminalTitle(serverId, workspaceId, target.terminalId);
     case "browser": {

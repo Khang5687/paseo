@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { accessAccountKind, isServiceAccount } from "./access.js";
 import { CLIENT_CAPS } from "./client-capabilities.js";
 import {
   DaemonSessionSummarySchema,
@@ -449,5 +451,55 @@ describe("daemon accounts & device auth protocol schemas", () => {
         true,
       );
     }
+  });
+});
+
+// COMPAT(accessAccountKind): one account list, read across the v0.22.4 change from `kind` to
+// `service`. A reader that misses a required field drops its connection for good.
+describe("account list between an app and a host of different age", () => {
+  function accountsChanged(account: Record<string, unknown>) {
+    return {
+      type: "session",
+      message: {
+        type: "access.accounts.changed",
+        payload: {
+          subscriptionId: "sub_1",
+          accounts: [{ id: "acc_ci", label: "CI", avatarRevision: null, ...account }],
+        },
+      },
+    };
+  }
+
+  function readAccount(frame: unknown) {
+    const result = validateWSOutboundMessage(frame);
+    if (!result.success) throw result.error;
+    const { data } = result;
+    if (data.type !== "session" || data.message.type !== "access.accounts.changed") {
+      throw new Error("Expected an account list");
+    }
+    return data.message.payload.accounts[0];
+  }
+
+  it("an app reads the accounts of an older host, which sends only kind", () => {
+    expect(isServiceAccount(readAccount(accountsChanged({ kind: "service" })))).toBe(true);
+    expect(isServiceAccount(readAccount(accountsChanged({ kind: "user" })))).toBe(false);
+  });
+
+  it("an older app, which requires kind, reads the accounts of this host", () => {
+    const olderAccount = z.object({ id: z.string(), kind: z.enum(["owner", "user", "service"]) });
+    const sent = [
+      { id: "owner", service: false },
+      { id: "acc_alex", service: false },
+      { id: "acc_ci", service: true },
+    ].map((account) =>
+      readAccount(accountsChanged({ ...account, kind: accessAccountKind(account) })),
+    );
+
+    expect(sent.map((account) => olderAccount.parse(account).kind)).toEqual([
+      "owner",
+      "user",
+      "service",
+    ]);
+    expect(sent.map(isServiceAccount)).toEqual([false, false, true]);
   });
 });

@@ -3,6 +3,7 @@ import type { StyleProp, ViewStyle } from "react-native";
 import { getAssistantReply, type StreamItem } from "@/types/stream";
 import type { ReadingRowReplacements } from "./reading-anchor";
 import { continuesResponse } from "./turn-membership";
+import type { RevealedHistory } from "./use-stream-history-window";
 import type { StreamHistoryBoundary, StreamRenderSegments } from "./model";
 import type {
   BottomAnchorLocalRequest,
@@ -53,6 +54,12 @@ export interface ScrollToMessageOccurrence {
  */
 export type DisclosureTriggerEdge = "top" | "bottom";
 
+export interface FoundMatch {
+  messageId: string;
+  /** How far down the message the words are, 0 to 1. */
+  depth: number;
+}
+
 export interface StreamViewportHandle {
   /** Give keyboard navigation back to the scrolling surface on web. */
   focus?: () => void;
@@ -64,6 +71,13 @@ export interface StreamViewportHandle {
    */
   holdRow: (rowId: string, apply: () => void, triggerEdge: DisclosureTriggerEdge) => void;
   scrollToMessage?: (messageId: string, occurrence?: ScrollToMessageOccurrence) => void;
+  /** Keeps the exact place on screen. The result goes back there, or says false when it is gone. */
+  rememberPlace?: () => (() => boolean) | null;
+  /**
+   * Native: scrolls to a message find landed on, clear of the header's fade, the keyboard and the
+   * find bar, and keeps it clear when the keyboard comes up. Null lets go of it.
+   */
+  showMatch?: (match: FoundMatch | null) => void;
 }
 
 export interface StreamSegmentRenderers {
@@ -84,6 +98,7 @@ export interface StreamRenderInput {
   segments: StreamRenderSegments;
   historyRowRevision?: StreamHistoryRowRevision;
   liveHeadRowRevision?: unknown;
+  revealedHistory?: RevealedHistory | null;
   /** Presentation rows replaced by another row after history is folded. */
   readingRowReplacements?: ReadingRowReplacements;
   boundary: StreamHistoryBoundary;
@@ -100,9 +115,13 @@ export interface StreamRenderInput {
   /** When supplied, the host pane owns the full-pane initial-fill loading overlay. */
   onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   onNearBottomChange: (value: boolean) => void;
-  // The history row under the top of the viewport, for surfaces that mark where the reader
-  // is in the transcript. Only the web viewport measures it today.
+  /** Whether new output keeps the view at the end. False from the reader's first scroll up. */
+  onFollowingEndChange?: (value: boolean) => void;
+  // The history row under the top of the viewport, for surfaces that mark or keep where the reader
+  // is in the transcript.
   onReadingPositionChange?: (rowId: string | null) => void;
+  /** Where the list is, on every scroll event once it is placed. */
+  onScrollOffset?: (offsetY: number) => void;
   onNearHistoryStart: () => Promise<boolean>;
   isLoadingOlderHistory: boolean;
   hasOlderHistory: boolean;

@@ -1,0 +1,8 @@
+{
+  "pr": 583,
+  "title": "test: rules for the newer fix of lost words in a Run card",
+  "tests": [
+    "packages/app/src/code-run/output-links.test.ts",
+    "packages/server/src/terminal/headless-terminal.test.ts"
+  ]
+}

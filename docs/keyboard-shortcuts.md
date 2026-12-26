@@ -75,6 +75,47 @@ Composer send-key customization remains a separate capability. Native retains it
 existing Return submission path; advertising its web-only customization would expose
 settings the native composer does not implement.
 
+## Digit groups
+
+Three bindings share the digit keys, one per modifier set:
+
+| Jump                                                                                             | Mac desktop | Windows/Linux desktop | Web           |
+| ------------------------------------------------------------------------------------------------ | ----------- | --------------------- | ------------- |
+| Nth project in the [project strip](sidebar-project-strip.md), reopening its last chat on desktop | Cmd+1-9     | Ctrl+1-9              | Alt+1-9       |
+| Nth sidebar row                                                                                  | Cmd+Alt+1-9 | Ctrl+Alt+1-9          | Ctrl+Alt+1-9  |
+| Nth tab                                                                                          | Ctrl+1-9    | Alt+1-9               | Alt+Shift+1-9 |
+
+Projects take the plainest chord because there are few of them and their order is stable; rows shift as agents start and finish. Web cannot use Cmd/Ctrl+digit, since the browser owns its tab keys.
+
+Holding a group's modifiers shows that group's number badges, and only that group's. `resolveShortcutBadgeTarget` matches the held set exactly, so Cmd shows project numbers and Cmd+Alt shows row numbers. The badges read the effective bindings, so a rebind moves them too; a binding with a fixed digit, a second chord step, or no modifier shows none.
+
+Windows reports AltGr as Ctrl+Alt, so AltGr+7 on a German layout arrives as Ctrl+Alt+7 with `key` `{`. A digit binding on non-Mac does not match Ctrl+Alt when `key` is a character other than a digit, which leaves AltGr text to the input and keeps the row jump on layouts where Ctrl+Alt+7 still reports `7`.
+
+## Jump keys
+
+| Jump                                                           | Mac desktop              | Windows/Linux desktop    | Web                  |
+| -------------------------------------------------------------- | ------------------------ | ------------------------ | -------------------- |
+| Switch recent workspace (Shift goes back), upstream's switcher | Ctrl+Tab, Ctrl+Shift+Tab | Ctrl+Tab, Ctrl+Shift+Tab | Alt+\`, Alt+Shift+\` |
+| Next workspace waiting on you, in any project                  | Cmd+J                    | Ctrl+J                   | Alt+J                |
+
+The switcher (`packages/app/src/workspace-switcher`) works from terminal focus too; web uses Alt+\` because the browser owns Ctrl+Tab. A quick tap opens the previous workspace, holding shows the list, and releasing the modifier opens the pick. Web uses Alt+J because the browser owns Cmd/Ctrl+J for downloads. Ctrl+J is off in the terminal, where it types a newline.
+
+Find in the open chat (`paseo/agent.find`) is Cmd+F on Apple devices and Ctrl+F elsewhere, on a
+hardware keyboard too. It runs in the chat of the focused pane. A focused terminal, a browser pane
+and a file tab have their own Find on that key, so its binding leaves out the `terminal` and
+`browser` focus scopes and its handler is off while another tab of the main panes has the focus.
+Ctrl+F on a Mac or an iPad moves the text caret, so nothing binds it there.
+
+The tab docked in the Explorer sidebar counts as focused together with the main pane's. With a chat
+in both, the one that mounted first opens Find, wherever you clicked last. With a chat in one and a
+file in the other, the chat takes the key.
+
+The control board runs no shortcuts. In a browser and in the desktop app its chat listens for the
+default key itself (`useChatFindShortcutOutsideShell`), so a changed key does not apply there.
+
+Screenshot with plain background (Cmd+Shift+2) exists only in the Mac desktop app; see
+[Screenshots with a plain background](skins.md#screenshots-with-a-plain-background).
+
 ## Native sources
 
 Use the iOS window press stream for hardware keys. The stream reaches JavaScript
@@ -180,7 +221,12 @@ its DOM-derived scope.
 
 Escape interrupts an agent only in the message input or an unclaimed surface.
 A focused terminal excludes that binding. The source leaves terminal Escape alone;
-terminal Escape/Ctrl forwarding is a separate feature.
+terminal Escape/Ctrl forwarding is a separate feature. `` Ctrl+` ``, the terminal drawer
+toggle on every platform, is the exception: it fires from a focused terminal so the
+same key hides the drawer and returns focus to the composer
+([terminal-drawer.md](terminal-drawer.md)). It is VS Code's Toggle Terminal key. It
+used to be a second key for the Explorer sidebar, which keeps Cmd+E and Ctrl+E.
+Ctrl+J was not an option: it is "next waiting" and a terminal newline.
 
 Terminal arrows never pass through the shortcut pipeline. The Android hardware
 module claims them while the terminal's native input (`nativeID`) owns the focus,

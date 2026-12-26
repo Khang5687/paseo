@@ -51,6 +51,19 @@ export type {
 
 const RouteLocationContext = createContext<RouteLocationStore>(EMPTY_ROUTE_LOCATION_STORE);
 
+// Fork: our own full-page screens. `/board` is left out on purpose: the control board is full
+// screen, with no sidebar, and touch first, so the chrome's keyboard shortcuts stay off there
+// (docs/control-board.md).
+const FORK_APP_WIDE_PATHNAMES: Record<string, true> = {
+  "/notes": true,
+  "/needs-you": true,
+  "/project": true,
+  "/spend": true,
+  "/agent-usage": true,
+  "/saved": true,
+  "/saved/file": true,
+};
+
 export interface AppChromeRouteSlice {
   readonly routeServerId: string | null;
   /** A screen for every host, such as New workspace, Schedules or Plugins. */
@@ -69,7 +82,11 @@ function areAppChromeRouteSlicesEqual(a: AppChromeRouteSlice, b: AppChromeRouteS
 function selectAppChromeRouteSlice(location: RouteLocation): AppChromeRouteSlice {
   return {
     routeServerId: location.routeServerId,
-    isAppWide: location.isNewWorkspaceRoute || location.isSchedulesRoute || location.isPluginsRoute,
+    isAppWide:
+      location.isNewWorkspaceRoute ||
+      location.isSchedulesRoute ||
+      location.isPluginsRoute ||
+      FORK_APP_WIDE_PATHNAMES[location.pathname] === true,
     isSettings: location.isSettingsRoute,
   };
 }

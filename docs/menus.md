@@ -59,6 +59,12 @@ closes, because the tab replaces the pane the menu belongs to. The subagents tra
 store which sheet tab a row would show (`useSubagentSheetTab`), since the answer changes with the
 layout; a row with none opens its tab.
 
+On a popover the same `opensPage` row opens its page as a flyout beside the row, so the row has to
+tell the surface where it is: `ComposerTrackRow` registers itself as the page's anchor, the way a
+`MenuSubTrigger` does. A row that names a page without an anchor opens nothing on a wide screen
+(the flyout has nothing to sit beside), while the same row works on a phone, where pages replace
+the list.
+
 ## Pages
 
 A submenu is a page, declared as data on the surface and reached by a `MenuSubTrigger` whose `id`
@@ -106,7 +112,27 @@ that page, and both are set on the page definition rather than discovered later:
 
 The sheet keeps `keyboardBehavior="interactive"`. `extend` grows a sheet to its largest snap
 point, and with `enableDynamicSizing` that point is the content's own height — a short page does
-not grow, and the keyboard comes up over the field you are typing into.
+not grow, and the keyboard comes up over the field you are typing into. A long page goes up as far
+as the sheet can, so its surface passes the status bar's height as `topInset`.
+
+The popover treats the settled keyboard (`useSettledKeyboardHeight`) as the end of the window: it
+gets shorter, and it moves up with its anchor. An iPad opens popovers, so the keyboard is over them
+there too.
+
+## A button that has to stay on the screen
+
+A `scrollable` surface scrolls everything in it, so a button after a long list scrolls away, or is
+cut in half where the surface ends. Set `scrollable={false}` with a `maxHeight`, and give the list
+its own `ScrollView` from `@/components/ui/scroll-view`: what stands beside it stays put, in the
+popover and in the sheet, over the keyboard too. A track pill does this with `ownScroll` and
+`ComposerTrackScroll` (`packages/app/src/composer/track-scroll.tsx`), which also keeps the field
+you type in on the screen.
+
+On a phone each `flex: 1` box between the surface and that `ScrollView` also needs `flexShrink: 1`.
+Yoga sizes such a box by its content while the sheet has no height yet, keeps that size when the
+sheet gets one, and does not shrink it unless told to, so what stands under the list ends below the
+screen. A browser shrinks it by itself. `packages/app/src/test/phone-sheet.tsx`, the sheet the
+browser tests draw, sizes its boxes the way a phone does.
 
 ## A page that fills the sheet
 
@@ -207,6 +233,26 @@ per option. A menu whose every option is on screen at once does not survive its 
 Independent toggles stay on their page as a checkmark list. A pick-one group can share that page
 below a `MenuSeparator`; make selecting the checked row clear it, so "none" doesn't need a row of
 its own.
+
+## The chat menu
+
+A chat's menu is one list wherever it opens: the sidebar row's kebab, right click and long press,
+a Paseo subagent row's kebab, and the workspace top bar ⋯. Every surface renders `ChatMenuItems`
+(`packages/app/src/chat-menu/chat-menu-items.tsx`), which draws two labelled groups, This chat and
+Workspace, in the order `CHAT_MENU_GROUPS` fixes (`chat-menu/layout.ts`). A surface passes only the
+rows it can offer; a row left out keeps its neighbours in order, and an empty group draws nothing.
+
+- Add a chat or workspace row to `CHAT_MENU_GROUPS` and `ChatMenuItems`, never to one surface.
+  The sidebar and top bar menus were separate lists once and drifted into different rows and
+  orders.
+- Each surface keeps its own testIDs through the `testID(slug)` it passes.
+- Rows that are not about the chat or its workspace stay out of the list. The phone ⋯ puts its
+  tab, pane, script and plugin rows on one Tabs and tools page under the two groups; the ⋯ and
+  that row carry the dot while a script is unhealthy.
+
+Check route: at phone width (390×844) on the web app, tap a sidebar row's kebab and the top bar ⋯.
+Both show This chat then Workspace with the same rows in the same order, and the ⋯ ends with Tabs
+and tools ›, whose page holds Scripts, Reopen closed tab and the terminal profiles.
 
 ## Gotchas
 

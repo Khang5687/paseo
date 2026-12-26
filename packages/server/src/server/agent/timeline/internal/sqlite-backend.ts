@@ -12,7 +12,12 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../../agent-timeline-store-types.js";
-import { continuesAssistantMessage, readLastAssistantMessage } from "../../assistant-message.js";
+import {
+  continuesAssistantMessage,
+  readChatMessages,
+  readLastAssistantMessage,
+  type ChatMessage,
+} from "../../assistant-message.js";
 import {
   TimelineProjection,
   coalesceTimelineRetirements,
@@ -29,6 +34,7 @@ import type { ProviderSubagentDescriptor } from "../../provider-subagents/store.
 import type { DaemonDatabase, ReadSql, SchemaModule, WriteSql } from "../../../database/index.js";
 import type {
   AgentTimelineBackend,
+  ChatMessageRange,
   ChildUpdatePlan,
   RetiredChildSelector,
   TimelineBackendAppendResult,
@@ -550,6 +556,62 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
     });
   }
 
+  lastAssistantMessageSinceUserMessage(scope: TimelineScope): string | null {
+    const latest = this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      return sql.get<{ item_type: string }>(
+        `SELECT item_type FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type IN ('assistant_message', 'user_message') ORDER BY seq_start DESC LIMIT 1",
+        id,
+      );
+    });
+    return latest?.item_type === "assistant_message" ? this.lastAssistantMessage(scope) : null;
+  }
+
+  chatMessages(scope: TimelineScope, range: ChatMessageRange): ChatMessage[] {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      const records = sql.iterate<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND seq_start > ? AND seq_start <= ? ORDER BY seq_start",
+        id,
+        range.afterSeq,
+        range.throughSeq,
+      );
+      function* oldestFirst() {
+        for (const record of records) yield parseRow(record);
+      }
+      return readChatMessages(oldestFirst(), (row) => itemText(withText(sql, id, row).item));
+    });
+  }
+
+  scanAssistantMessagesNewestFirst(scope: TimelineScope, visit: (text: string) => boolean): void {
+    this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      for (const record of sql.iterate<RowRecord>(
+        `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'assistant_message' ORDER BY seq_start DESC",
+        id,
+      )) {
+        if (visit(itemText(withText(sql, id, parseRow(record)).item))) return;
+      }
+    });
+  }
+
+  firstUserMessage(scope: TimelineScope): string | null {
+    return this.database.read((sql) => {
+      const { id } = requireScope(sql, scope);
+      const first = sql.get<{ row: string }>(
+        `SELECT row FROM timeline_rows WHERE ${ACTIVE} ` +
+          "AND item_type = 'user_message' ORDER BY seq_start ASC LIMIT 1",
+        id,
+      );
+      if (!first) return null;
+      const { item } = parseRow(first);
+      return item.type === "user_message" ? item.text : null;
+    });
+  }
+
   /** Retired rows, oldest retirement first. Not part of the backend contract; tests read it. */
   retiredRows(scope: TimelineScope): ProjectedTimelineRow[] {
     return this.database.read((sql) => {
@@ -563,6 +625,114 @@ export class SqliteTimelineBackend implements AgentTimelineBackend {
         .map((record) => withText(sql, id, parseRow(record)));
     });
   }
+}
+
+/** A root history as a reader that follows every agent's messages sees it. */
+export interface TimelineMessageHead {
+  agentId: string;
+  scopeId: number;
+  epoch: string;
+  nextSeq: number;
+  retirementCount: number;
+}
+
+/** An active user or assistant message, its streamed text joined. */
+export interface TimelineMessage {
+  seqStart: number;
+  seqEnd: number;
+  role: "user" | "assistant";
+  text: string;
+  timestamp: string;
+}
+
+interface MessageHeadRecord {
+  id: number;
+  agent_id: string;
+  epoch: string;
+  next_seq: number;
+  retirement_count: number;
+}
+
+const MESSAGE_HEADS =
+  "SELECT id, agent_id, epoch, next_seq, retirement_count FROM timeline_scopes " +
+  "WHERE subagent_id IS NULL";
+
+function toMessageHead(record: MessageHeadRecord): TimelineMessageHead {
+  return {
+    agentId: record.agent_id,
+    scopeId: record.id,
+    epoch: record.epoch,
+    nextSeq: record.next_seq,
+    retirementCount: record.retirement_count,
+  };
+}
+
+/** Every agent's root history head, without reading any row. */
+export function readTimelineMessageHeads(sql: ReadSql): TimelineMessageHead[] {
+  return sql.all<MessageHeadRecord>(MESSAGE_HEADS).map(toMessageHead);
+}
+
+/** One agent's root history head, or null when the timeline holds none. */
+export function readTimelineMessageHead(sql: ReadSql, agentId: string): TimelineMessageHead | null {
+  const record = sql.get<MessageHeadRecord>(`${MESSAGE_HEADS} AND agent_id = ?`, agentId);
+  return record ? toMessageHead(record) : null;
+}
+
+const MESSAGES_AFTER =
+  `SELECT seq_start, item_type, row FROM timeline_rows WHERE ${ACTIVE} ` +
+  "AND item_type IN ('user_message', 'assistant_message') AND seq_start > ? ";
+
+/**
+ * No index holds `seq_end`, so asking for it would read every row of the chat, tool output
+ * included. The source ranges are in order and name the row each event went to.
+ */
+export const CHANGED_MESSAGES_SQL =
+  `${MESSAGES_AFTER}AND seq_start IN (SELECT row_seq_start FROM timeline_source_ranges ` +
+  "WHERE scope_id = ? AND end_seq >= ? AND start_seq >= COALESCE((" +
+  "SELECT start_seq FROM timeline_source_ranges WHERE scope_id = ? AND start_seq <= ? " +
+  "ORDER BY start_seq DESC LIMIT 1), 0)) ORDER BY seq_start LIMIT ?";
+
+/**
+ * Active messages that took a source event at `sinceSeq` or later (new rows, and rows that grew),
+ * anchored after `afterSeqStart`, in order, at most `limit`.
+ */
+export function readTimelineMessages(
+  sql: ReadSql,
+  input: { scopeId: number; sinceSeq: number; afterSeqStart: number; limit: number },
+): TimelineMessage[] {
+  const { scopeId, sinceSeq, afterSeqStart, limit } = input;
+  const records =
+    sinceSeq === 0
+      ? sql.all<RowRecord>(
+          `${MESSAGES_AFTER}ORDER BY seq_start LIMIT ?`,
+          scopeId,
+          afterSeqStart,
+          limit,
+        )
+      : sql.all<RowRecord>(
+          CHANGED_MESSAGES_SQL,
+          scopeId,
+          afterSeqStart,
+          scopeId,
+          sinceSeq,
+          scopeId,
+          sinceSeq,
+          limit,
+        );
+  return records.map((record) => {
+    const row = withText(sql, scopeId, parseRow(record));
+    const item = row.item as Extract<
+      AgentTimelineItem,
+      { type: "user_message" | "assistant_message" }
+    >;
+    return {
+      seqStart: row.seqStart,
+      seqEnd: row.seqEnd,
+      role: item.type === "user_message" ? "user" : "assistant",
+      text: item.text,
+      timestamp: row.timestamp,
+    };
+  });
 }
 
 function describe(record: ScopeRecord): TimelineHead {

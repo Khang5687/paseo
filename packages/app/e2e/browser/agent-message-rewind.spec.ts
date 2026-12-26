@@ -2,13 +2,16 @@ import type { Locator } from "@playwright/test";
 import { expect, test, type Page } from "../support/fixtures";
 import { expectAgentIdle, expectAgentReadyToInterrupt } from "../support/helpers/agent-stream";
 import {
+  attachComposerTestImage,
   blurComposerInput,
   cancelAgent,
-  fillComposerDraft,
-  expectComposerText,
+  expectAttachmentPill,
   expectComposerNotFocused,
+  expectComposerText,
   expectComposerVisible,
+  fillComposerDraft,
   submitMessage,
+  submitMessageWithButton,
 } from "../support/helpers/composer";
 import { expectNearBottom, scrollChatAwayFromBottom } from "../support/helpers/agent-bottom-anchor";
 import { holdRewindCompletion } from "../support/helpers/agent-timeline-gate";
@@ -42,7 +45,9 @@ async function completeSubmittedTurn(
 async function rewindConversation(page: Page, userMessage: Locator, prompt: string): Promise<void> {
   await userMessage.getByText(prompt, { exact: true }).hover();
   await userMessage.getByRole("button", { name: "Rewind to this message", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Rewind conversation", exact: true }).click();
+  await page
+    .getByRole("menuitem", { name: "Remove the messages from here on", exact: true })
+    .click();
 }
 
 async function expectTurnCompletesNormally(
@@ -263,11 +268,51 @@ test.describe("Agent message rewind", () => {
       await expect(userMessage).toBeVisible();
       await expectAgentReadyToInterrupt(page);
 
+      // The chat still works, so the rewind asks first.
+      const confirmed = page.waitForEvent("dialog").then((dialog) => dialog.accept());
       await rewindConversation(page, userMessage, prompt);
+      await confirmed;
 
       await expect(page.getByText(rewindError, { exact: true })).toBeVisible();
       await expectAgentReadyToInterrupt(page);
       await expectTurnCompletesNormally(page, agent);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
+  test("rewinds a prompt whose turn failed before the provider acknowledged it and restores its text and picture", async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    const prompt = "Fail synthetic turn before user message.";
+    const agent = await seedMockAgentWorkspace({
+      repoPrefix: "message-rewind-failed-before-ack-",
+      title: "Message rewind failed before ack",
+      model: "ten-second-stream",
+    });
+
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await attachComposerTestImage(page);
+      await expectAttachmentPill(page, "composer-image-attachment-pill");
+      await submitMessageWithButton(page, prompt);
+      const userMessage = page.getByTestId("user-message").filter({ hasText: prompt });
+      await expect(userMessage).toBeVisible();
+      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(0);
+      await agent.client.waitForAgentUpsert(
+        agent.agentId,
+        (snapshot) => snapshot.status === "error",
+        30_000,
+      );
+
+      await rewindConversation(page, userMessage, prompt);
+
+      await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
+      await expectComposerText(page, prompt);
+      await expectAttachmentPill(page, "composer-image-attachment-pill");
+      await expect(page.getByTestId("composer-image-attachment-pill")).toHaveCount(1);
     } finally {
       await agent.cleanup();
     }

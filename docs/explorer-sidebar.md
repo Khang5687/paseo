@@ -7,7 +7,11 @@ contracts.
 | ---------------- | ---------------------------- | ------------------------------------------ |
 | Explorer sidebar | Files and Changes navigation | Cmd+E shows or hides the dedicated dock    |
 | Side pane        | Ordinary workspace content   | Created and closed like any workspace pane |
+| Changed file     | One diff on a wide iPad      | Stands in for the Explorer until closed    |
 | Sheets           | Compact look-ups             | One tab each, on the app-wide sheet stack  |
+
+On a big window the [Watch column](needs-you.md#watch-column) sits right of the Explorer sidebar.
+It gives way first: the column hides when the Explorer needs the room.
 
 ## Panel host contract
 
@@ -30,6 +34,39 @@ The host keeps three recently used tabs plus modified tabs; unmodified tabs beyo
 can remount. Native retained content stays live, while web chat uses its existing deferred Freeze.
 Background workspaces retained in the workspace deck sit inside `ShellLayoutFreezeBoundary`, so
 shell resizes do not rerender offscreen workspaces until they regain focus.
+
+## A changed file beside the chat
+
+On a wide touch screen a file tapped in Changes opens beside the chat instead of as a tab over it
+(`packages/app/src/changed-file-reader/`). An iPad has no split panes, and one file next to the chat
+does not need them: the file takes the trailing region the Explorer docks in, and `ExplorerFrame`
+hosts it as `reader` with the Explorer kept mounted behind it. It is not a workspace tab, so it is
+not in the layout store, takes no tab slot and is not saved. `WorkspacePanelHost` and the pane host
+contract above do not apply to it; it renders `ChangesSurface` with the `file` presentation.
+
+- **When.** Touch screen, no mouse, no fold in the window, and at least 900 px wide
+  (`canReadChangedFileBeside`). A touch laptop driven by its trackpad keeps tabs; an iPad does not
+  lose the reader when one is attached.
+- **Turning.** The file on screen stays on screen, once (`turn.ts`). Upright, or in a Split View with
+  no room, it is the Diff tab in front of the chat. With the room back it stands beside the chat
+  again: that tab closes and the tab it covered comes to the front. A Diff tab he already had stays.
+  Another file tapped meanwhile is the one that moves; a Diff tab closed meanwhile stays closed.
+- **Which taps.** Only a file row in Changes (`openPreferredWorkspacePreview`, source `diffs`). Open
+  file, the file tree, chat links and Open to the side go where they went before. Here the reader
+  wins over the "open in side pane" setting. With the full Diff tab already showing in the chat's
+  pane, the tap scrolls that tab, so no diff shows twice.
+- **Room.** The chat list folds to the project rail
+  ([sidebar-project-strip.md](sidebar-project-strip.md#the-rail-alone)) and the file gets 57% of the
+  rest: 640 of 1180, with 488 for the chat. The solver does not know the rail, so the trailing region
+  it solves includes the rail's 52 px and `ExplorerFrame` takes them off again. The width is fixed.
+- **Closing.** The strip and the chat list come back because nothing was changed to hide them: the
+  store holds one path per workspace and the rest is derived. The list comes back only if opening the
+  file folded it (`agentListFolded` in the panel store), and a list you open or close meanwhile stays
+  the way you put it. Asking for the Explorer (its button or Cmd+E) closes the file.
+
+To check it: `npx playwright test --project=browser e2e/browser/changed-file-beside-chat.spec.ts`
+from `packages/app`. It taps a file at 1180x820 with touch, steps to the next one, turns the iPad
+upright and back, closes the file, and checks that an upright iPad still opens a tab.
 
 ## Sheets
 
@@ -143,8 +180,8 @@ keeps Explorer underneath and closing the sheet uncovers it. Semantic navigation
 actual destination before revealing it, including deduplicated targets.
 
 Compact overlay selection and saved dock visibility are independent. Folding changes geometry,
-not either mode’s visibility intent. Native workspace retention remains one workspace; web retains
-up to ten with its existing inactive TTL.
+not either mode’s visibility intent. Phones keep the open workspace and the last one built, the iPad
+one more, and web up to ten, all with the same inactive TTL. Low memory drops the ones not open.
 
 PR discovery belongs to the active workspace: split layouts discover while active, and other
 layouts discover while Explorer is active. The rail requests summary status; selected visible PR

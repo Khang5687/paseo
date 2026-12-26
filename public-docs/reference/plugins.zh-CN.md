@@ -23,6 +23,7 @@ nav: 插件 API
 - 在 daemon 旁运行、经过 schema 校验的 RPC 处理函数和事件流；
 - 修改或观察工作区、worktree 和 Agent 操作的[钩子](#hooks)；
 - [Agent Provider](/docs/plugins/providers)、[用量来源](#usage-sources)和 [worktree 管理器](#worktree-managers)；
+- 固定在 Agent 标签页消息输入框上方的[卡片](#composer-cards)；
 - 通过 TypeScript SDK 执行的普通 Paseo 操作。
 
 插件代码是受信任的，没有沙盒。客户端界面在 Paseo 应用中运行。后端贡献在一个子进程中运行，可以访问 daemon 所在的机器，包括它的文件、进程、凭据和网络。
@@ -2044,12 +2045,13 @@ export default function contribute(client: PluginClientContext) {
 
 `Component` 接收 `PluginSidebarItemProps`：
 
-| 字段                      | 含义                                                                             |
-| ------------------------- | -------------------------------------------------------------------------------- |
-| `theme`, `host`, `layout` | 与 `PluginScreenProps` 中相同。                                                  |
-| `currentScreen`           | 在该项所属主机上打开的、此插件的界面的 `{ screenId, params }`，没有时为 `null`。 |
-| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知的界面 ID 会抛出错误。        |
-| `openPopover(Content)`    | 在宽布局中把 `Content` 锚定在被按下的行旁边打开，在紧凑布局中以底部面板打开。    |
+| 字段                      | 含义                                                                                                                             |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`, `host`, `layout` | 与 `PluginScreenProps` 中相同。                                                                                                  |
+| `currentScreen`           | 在该项所属主机上打开的、此插件的界面的 `{ screenId, params }`，没有时为 `null`。                                                 |
+| `active`                  | `{ workspace, agent }`：应用中当前打开的聊天的引用，可在任意主机上。没有打开时字段为 `null`；聊天标签页获得焦点时 `agent` 有值。 |
+| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知的界面 ID 会抛出错误。                                                        |
+| `openPopover(Content)`    | 在宽布局中把 `Content` 锚定在被按下的行旁边打开，在紧凑布局中以底部面板打开。                                                    |
 
 `Content` 接收 `theme`、`host`、`layout`、`close()` 和 `openScreen(input)`。打开界面会关闭弹出框。
 
@@ -2057,11 +2059,11 @@ export default function contribute(client: PluginClientContext) {
 
 用 `@getpaseo/plugin/client/ui` 中的侧边栏组件渲染该项：
 
-| 组件                | 属性与行为                                                                                                                                                                                                                                             |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `SidebarRow`        | 必填 `onPress`；可选 `icon`（任意一种[图标](#icons)形式）、`label`、`active`、`trailing`、`id`。占满整行宽度。`trailing` 渲染在行的可按区域旁边，因此其中的按钮可以单独按下；按下其中其他位置则相当于按下该行。`id` 用于在测试 ID 中区分同一项的多行。 |
-| `SidebarFooterIcon` | 必填 `icon`（任意一种[图标](#icons)形式）和 `onPress`；可选 `label`、`active`、`badge: { text, tone?, accessibilityLabel? }`。在底部图标行中渲染图标按钮，在溢出或手机“更多”面板中渲染为菜单项。                                                       |
-| `SidebarSeparator`  | 没有属性。侧边栏的分隔线，放在各组行之间。                                                                                                                                                                                                             |
+| 组件                | 属性与行为                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SidebarRow`        | 必填 `onPress`；可选 `icon`（任意一种[图标](#icons)形式）、`label`、`active`、`trailing`、`badge`、`id`。占满整行宽度。`trailing` 渲染在行的可按区域旁边，因此其中的按钮可以单独按下；按下其中其他位置则相当于按下该行。`badge` 为 `{ count?, tone: "attention" \| "warning" }`：红色或琥珀色的数字，省略 `count` 时为圆点。它显示在标签之后；手机把顶部行画成圆形按钮时，它显示在按钮角上，而 `trailing` 在那里没有位置。`id` 用于在测试 ID 中区分同一项的多行。 |
+| `SidebarFooterIcon` | 必填 `icon`（任意一种[图标](#icons)形式）和 `onPress`；可选 `label`、`active`、`badge: { text, tone?, accessibilityLabel? }`。在底部图标行中渲染图标按钮，在溢出或手机“更多”面板中渲染为菜单项。                                                                                                                                                                                                                                                                  |
+| `SidebarSeparator`  | 没有属性。侧边栏的分隔线，放在各组行之间。                                                                                                                                                                                                                                                                                                                                                                                                                        |
 
 弹出框锚定在被按下的那一行，无论按下的是行本身还是它的 `trailing` 内容，因此每行的“More”按钮会在它自己的行旁边打开弹出框。
 
@@ -2218,6 +2220,30 @@ client.addWorkspaceRowBadgeItem({
 早于此 API 的应用没有 `addWorkspaceRowBadgeItem`；调用前请先检查它是否存在。
 
 参见[工作区行徽章示例](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges)。
+
+### 项目栏按钮 {#project-rail-items}
+
+`addProjectRailItem({ id, title, icon, screen, useBadge? })` 在桌面端项目栏的项目下方添加一个按钮。它打开插件的 `screen`（某个 `addScreen` 的 id），该界面打开时按钮显示为选中。收起的项目栏只显示图标，`title` 作为提示；展开的项目栏在图标旁写出 `title`。项目栏只在宽布局且有两个或以上项目时显示，因此手机上从不显示这些按钮：请为该界面另设入口，例如侧边栏项。
+
+`useBadge` 是按钮渲染时在插件运行时中调用的 React hook，因此可以使用插件的查询。返回 `{ count?, tone: "attention" | "warning" }` 会在按钮角上显示红色或琥珀色数字（省略 `count` 时为圆点），返回 `null` 则不显示。hook 抛出错误时按钮照常显示，只是没有徽章。插件装在多台主机上时，项目栏只显示一个按钮，在插件界面上次使用的主机上打开界面。
+
+```tsx
+function useAccountsBadge(): PluginBadge | null {
+  const low = useLowAccounts();
+  return low.length > 0 ? { count: low.length, tone: "warning" } : null;
+}
+
+client.addScreen({ id: "accounts", title: "Accounts", Component: AccountsScreen });
+client.addProjectRailItem?.({
+  id: "accounts",
+  title: "Accounts",
+  icon: "Gauge",
+  screen: "accounts",
+  useBadge: useAccountsBadge,
+});
+```
+
+早于此 API 的应用没有 `addProjectRailItem`；调用前请先检查它是否存在。
 
 ## 宿主 UI {#host-ui}
 
@@ -2632,6 +2658,50 @@ export default function contribute(client: PluginClientContext) {
   };
 }
 ```
+
+## Composer 卡片 {#composer-cards}
+
+`client.addComposerCard({ id, Component })` 会在插件所在主机上每个 Agent 标签页的消息输入框上方固定一张卡片，并返回一个清理函数。对话滚动时卡片始终可见。适用于在该对话中等待用户处理的内容；可以随对话滚走的卡片请使用[聊天底部栏项](#chat-footer-items)。
+
+`Component` 接收 `PluginComposerCardProps`：
+
+| 字段                      | 含义                                                                    |
+| ------------------------- | ----------------------------------------------------------------------- |
+| `theme`、`host`、`layout` | 同 `PluginScreenProps`。                                                |
+| `workspaceId`、`agentId`  | 该标签页的工作区 ID 和 Agent ID。                                       |
+| `openScreen(input)`       | 打开此插件的某个界面：`{ screenId, params? }`。未知界面 ID 会抛出错误。 |
+
+所有固定卡片合计最多占用标题栏与底部边缘之间空间的 60%；键盘打开时按键盘上方的空间计算。超出的内容会被裁掉，因此请为根元素设置 `flexShrink: 1, minHeight: 0`，把长内容放进 `style={{ flexGrow: 0, flexShrink: 1 }}` 的 `ScrollView`，并把按钮放在它外面。宿主不添加间距：请自行设置下边距，并在无需显示时返回 `null`。Composer 全屏时，以及在 `<AgentChat />` 嵌入视图、草稿和已归档的对话中，不显示卡片。
+
+```tsx
+import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
+
+function ReviewCard({ agentId, theme, openScreen }: PluginComposerCardProps) {
+  const text = { color: theme.colors.foreground };
+  return (
+    <View style={{ flexShrink: 1, minHeight: 0, marginBottom: 12, gap: 8 }}>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+        <Text style={text}>A long plan that waits for a yes.</Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => openScreen({ screenId: "plan", params: { agentId } })}
+      >
+        <Text style={text}>Open the plan</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  if (!client.addComposerCard) return () => {};
+  return client.addComposerCard({ id: "review", Component: ReviewCard });
+}
+```
+
+早于此 API 的应用没有 `addComposerCard`，调用前请先检查。
 
 ## 时间线条目 {#timeline-items}
 

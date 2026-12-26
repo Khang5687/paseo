@@ -1,0 +1,9 @@
+{
+  "pr": 405,
+  "title": "feat(app): Back and Forward arrows in wide headers, and Next waiting on the iPad sidebar",
+  "tests": [
+    "packages/app/src/navigation/visit-history/model.test.ts",
+    "packages/app/src/navigation/workspace-route-navigation.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/back-forward.spec.ts"]
+}

@@ -22,6 +22,7 @@ describe("availableCommandsOf", () => {
       commands: [providerCommand("review", "skill")],
       pluginCommands: [pluginCommand("review")],
       isDraftContext: false,
+      supportsAgentFork: true,
     });
     expect(names(available.atStart)).toContain("plugin:review");
     expect(names(available.atStart)).not.toContain("provider:review");
@@ -38,6 +39,7 @@ describe("availableCommandsOf", () => {
       commands: [providerCommand("clear"), providerCommand("deploy")],
       pluginCommands: [],
       isDraftContext: true,
+      supportsAgentFork: true,
     });
     expect(names(available.atStart)).toEqual(["provider:deploy"]);
 

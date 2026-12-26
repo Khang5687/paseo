@@ -5,7 +5,7 @@ import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { useAutocomplete } from "./use-autocomplete";
 
-const OPTIONS = ["first", "second", "third"];
+const OPTIONS = [{ id: "first" }, { id: "second" }, { id: "third" }];
 
 function noop() {}
 

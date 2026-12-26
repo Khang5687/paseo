@@ -1,8 +1,23 @@
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
-import { mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  shuffledSubarray,
+} from "fast-check";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 
 import { getCheckoutStatus } from "../../../utils/checkout-git.js";
@@ -140,6 +155,52 @@ beforeEach(async () => {
 
 afterEach(() => {
   rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test("rule: every worktree of a repo I add joins that repo's one project, at the same folder in it", async () => {
+  const folder = constantFrom("packages", "app", "src", "my app");
+  // Worktrees sit next to the repo, inside it, or anywhere else.
+  const roots = ["repo", "repo-fix", "repo/.worktrees/fix", "elsewhere/fix"];
+  let run = 0;
+  await assertProperty(
+    asyncProperty(
+      array(folder, { maxLength: 3 }),
+      shuffledSubarray(roots, { minLength: 1 }),
+      async (inside, added) => {
+        const home = path.join(tmpDir, `run-${(run += 1)}`);
+        const registry = new FileBackedProjectRegistry(path.join(home, "projects.json"), logger);
+        await registry.initialize();
+        const checkoutOf = (cwd: string) =>
+          roots
+            .map((root) => path.join(home, root))
+            .filter((root) => cwd === root || cwd.startsWith(`${root}${path.sep}`))
+            .sort((a, b) => b.length - a.length)[0];
+        const service = createWorkspaceProvisioningService({
+          unarchiveWorkspaceAgents: async () => {},
+          workspaceRegistry,
+          projectRegistry: registry,
+          workspaceGitService: createNoopWorkspaceGitService({
+            getCheckout: async (cwd) => ({
+              cwd,
+              isGit: true,
+              currentBranch: "main",
+              remoteUrl: null,
+              worktreeRoot: checkoutOf(cwd),
+              isPaseoOwnedWorktree: false,
+              mainRepoRoot: path.join(home, "repo"),
+            }),
+          }),
+          isDirectory,
+          logger,
+        });
+        for (const root of added) {
+          await service.findOrCreateProjectForDirectory(path.join(home, root, ...inside));
+        }
+        const projects = (await registry.list()).map(({ rootPath }) => rootPath);
+        expect(projects).toEqual([path.join(home, "repo", ...inside)]);
+      },
+    ),
+  );
 });
 
 test("a workspace created during a base change records the new base", async () => {
@@ -1304,6 +1365,63 @@ test("a directory that goes away while the git read is in flight keeps its place
     kind: "local_checkout",
     branch: "feature/vanishing",
   });
+});
+
+test("a linked worktree outside the repo joins the main checkout's project", async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpDir, "main-")));
+  const worktree = path.join(realpathSync(mkdtempSync(path.join(tmpDir, "wt-"))), "feature");
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, stdio: "ignore" });
+  git(repo, "init", "-b", "main");
+  git(repo, "config", "user.email", "t@example.com");
+  git(repo, "config", "user.name", "T");
+  writeFileSync(path.join(repo, "a.txt"), "a");
+  git(repo, "add", ".");
+  git(repo, "commit", "-m", "init");
+  git(repo, "worktree", "add", "-b", "feature", worktree);
+  const realGit = createWorkspaceProvisioningService({
+    workspaceRegistry,
+    projectRegistry,
+    logger,
+    isDirectory,
+    workspaceGitService: createNoopWorkspaceGitService({
+      getCheckout: async (cwd: string) => {
+        const status = await getCheckoutStatus(cwd, { logger });
+        return checkoutLiteFromGitSnapshot(
+          cwd,
+          status.isGit
+            ? {
+                isGit: true,
+                currentBranch: status.currentBranch,
+                remoteUrl: status.remoteUrl,
+                repoRoot: status.repoRoot,
+                isPaseoOwnedWorktree: status.isPaseoOwnedWorktree,
+                mainRepoRoot: status.mainRepoRoot,
+              }
+            : {
+                isGit: false,
+                currentBranch: null,
+                remoteUrl: null,
+                repoRoot: null,
+                isPaseoOwnedWorktree: false,
+                mainRepoRoot: null,
+              },
+        );
+      },
+    }),
+  });
+
+  const main = await realGit.findOrCreateWorkspaceForDirectory(repo);
+  const linked = await realGit.findOrCreateWorkspaceForDirectory(worktree);
+
+  expect(linked.workspaceId).not.toBe(main.workspaceId);
+  expect(linked.projectId).toBe(main.projectId);
+  expect(await projectRegistry.list()).toHaveLength(1);
+
+  const worktreeFirst = path.join(realpathSync(mkdtempSync(path.join(tmpDir, "wt2-"))), "other");
+  git(repo, "worktree", "add", "-b", "other", worktreeFirst);
+  const other = await realGit.findOrCreateWorkspaceForDirectory(worktreeFirst);
+  expect(other.projectId).toBe(main.projectId);
 });
 
 test("a failed workspace unarchive write keeps agents archived and permits retry", async () => {

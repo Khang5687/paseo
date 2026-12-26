@@ -437,7 +437,7 @@ export async function openDirectory(page: Page, host: { serverId: string; port: 
   await openSettings(page);
   await selectSettingsHost(page, host.serverId);
   await openHostPlugins(page);
-  await expect(browseTab(page)).toHaveAttribute("aria-selected", "true");
+  await expect(browseTab(page)).toHaveAttribute("aria-pressed", "true");
   await expect(listingRow(page)).toContainText(LISTING.description);
 }
 
@@ -455,7 +455,7 @@ export async function installListingFromRow(page: Page) {
 
 /** Installing the first plugin keeps the user on Browse. */
 export async function expectStillBrowsing(page: Page) {
-  await expect(browseTab(page)).toHaveAttribute("aria-selected", "true");
+  await expect(browseTab(page)).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByRole("button", { name: /^Installed · 1/ })).toBeVisible();
 }
 

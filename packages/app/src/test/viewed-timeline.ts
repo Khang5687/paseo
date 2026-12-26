@@ -6,6 +6,7 @@ const NOOP = () => {};
 export const PENDING_VIEWED_TIMELINE: ViewedTimelineOwner = {
   getAgentTimelineStatus: () => "pending",
   getAgentTimelineError: () => null,
+  isVisible: () => false,
   subscribe: () => NOOP,
   replaceVisibleAgentIds: NOOP,
   replaceOpenTabAgentIds: NOOP,

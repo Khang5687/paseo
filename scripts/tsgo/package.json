@@ -1,0 +1,18 @@
+{
+  "name": "@getpaseo/tsgo",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The `tsgo` command: the native TypeScript 7 compiler, beside the TypeScript 5 the builds use",
+  "bin": {
+    "tsgo": "tsgo.mjs"
+  },
+  "type": "module",
+  "optionalDependencies": {
+    "@typescript/typescript-darwin-arm64": "7.1.2",
+    "@typescript/typescript-darwin-x64": "7.1.2",
+    "@typescript/typescript-linux-arm64": "7.1.2",
+    "@typescript/typescript-linux-x64": "7.1.2",
+    "@typescript/typescript-win32-arm64": "7.1.2",
+    "@typescript/typescript-win32-x64": "7.1.2"
+  }
+}

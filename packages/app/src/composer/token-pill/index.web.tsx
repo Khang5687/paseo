@@ -64,7 +64,10 @@ function pillStyle({ appearance, token, selected }: PillStyleInput): CSSProperti
     paddingInline: appearance.paddingX,
     borderRadius: appearance.radius,
     backgroundColor: appearance.background,
-    color: token.kind === "file" ? appearance.fileColor : appearance.commandColor,
+    color:
+      token.kind === "file" || token.kind === "attachment"
+        ? appearance.fileColor
+        : appearance.commandColor,
     // An outline draws over the pill without changing its size.
     outline,
     outlineOffset: -1,

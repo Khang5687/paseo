@@ -1,5 +1,6 @@
 import { useCallback, useMemo, type ReactNode } from "react";
 import { supportsStreamTopOverlay } from "@/agent-stream/top-overlay";
+import { useChangedFileBeside } from "@/changed-file-reader/store";
 import { useComposerTabFullscreen } from "@/composer/editing-session";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import {
@@ -90,6 +91,7 @@ export function WorkspaceCenter({
   const descriptor = useWorkspace(serverId, workspaceId);
   const isMissingWorkspaceDirectory = isWorkspaceDirectoryMissing(descriptor);
   const isExplorerSidebarShowing = useIsExplorerSidebarOpen({ isCompact: isMobile, workspaceKey });
+  const isReadingChangedFile = useChangedFileBeside(workspaceKey) !== null;
   const handleReloadAgent = useReloadAgent(serverId);
 
   const shouldRenderDesktopPaneFallback = screen.layoutMode === "single-pane";
@@ -130,6 +132,7 @@ export function WorkspaceCenter({
         headerVariant={headerVariant}
         isFocused={isFocused}
         fields={headerFields}
+        activeTab={activeTabDescriptor}
         paneTabs={paneTabs}
         liveTerminalIds={liveTerminalIds}
         createTerminalDisabled={isTerminalCreateActive}
@@ -143,6 +146,7 @@ export function WorkspaceCenter({
     [
       isFocused,
       headerFields,
+      activeTabDescriptor,
       liveTerminalIds,
       isTerminalCreateActive,
       explorerControls.compactAction,
@@ -178,7 +182,7 @@ export function WorkspaceCenter({
   const chromeState = resolveCenterColumnChromeState({
     isMobile,
     rendersDesktopSplitContent,
-    isExplorerSidebarShowing,
+    isExplorerSidebarShowing: isExplorerSidebarShowing || isReadingChangedFile,
     desktopFocusModeEnabled,
     compactHeaderFloating: compactHeaderLayout.floating,
   });

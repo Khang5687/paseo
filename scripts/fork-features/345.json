@@ -1,0 +1,10 @@
+{
+  "pr": 345,
+  "title": "feat(app): start voice mode from the new-chat screen",
+  "tests": [
+    "packages/app/src/composer/voice-mode-offer.test.ts",
+    "packages/app/src/voice/voice-started-chats.test.ts",
+    "packages/app/src/composer/draft/create-flow.test.ts",
+    "packages/app/src/timeline/viewed-timeline-sync.test.ts"
+  ]
+}

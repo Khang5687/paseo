@@ -6,18 +6,12 @@ import {
   openFileExplorer,
   openFileFromExplorer,
 } from "../support/helpers/file-explorer";
+import { followMarkdownEditorLink, markdownEditor } from "../support/helpers/markdown-editor";
 
 async function openNestedGuide(page: Page): Promise<void> {
   await openFileExplorer(page);
   await expandFolder(page, "docs");
   await openFileFromExplorer(page, "guide.md");
-}
-
-async function followDetailsLink(page: Page): Promise<void> {
-  await page
-    .getByTestId("markdown-preview-frame")
-    .getByRole("link", { name: "Details", exact: true })
-    .click();
 }
 
 test("Markdown preview resolves a relative link from the document directory", async ({
@@ -37,11 +31,8 @@ test("Markdown preview resolves a relative link from the document directory", as
   await workspace.navigateTo();
 
   await openNestedGuide(page);
-  await followDetailsLink(page);
+  await followMarkdownEditorLink(page, "Details");
 
-  await expect(
-    page
-      .getByTestId("markdown-preview-frame")
-      .getByText("Nested details destination", { exact: true }),
-  ).toBeVisible();
+  await expect(markdownEditor(page)).toContainText("Nested details destination");
+  await expect(page.getByTestId("workspace-tab-file_docs/guide/details.md")).toBeVisible();
 });

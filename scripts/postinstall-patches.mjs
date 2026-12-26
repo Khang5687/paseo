@@ -79,6 +79,8 @@ const patchedPackages = [
   // instead of throwing and printing a full stack trace on the UI thread per tag per event.
   // Remove the Android hunk when the installed Reanimated is >= 4.7.1.
   // The web hunks take a fresh exit snapshot before moving children into the clone (#11459).
+  // The hook/utils hunks compare a style's lists by content, so a view with an unchanged transform
+  // is not written to: each written view is cloned again on every React commit.
   {
     nodeModulesPath: "node_modules/react-native-reanimated",
     patchPrefix: "react-native-reanimated+",
@@ -124,6 +126,8 @@ const patchedPackages = [
   // the portal of a modal that unmounts before its opening animation starts.
   // Uses overflow: "clip" on web so browser/Playwright scrollIntoView cannot scroll the hosting
   // container and shift a bottom sheet's drag handle up over its backdrop.
+  // Leaves the list unlocked while the keyboard or its own length moves the sheet: a locked list
+  // jumps to its top (useScrollable).
   // Dimensions subscription cleanup: https://github.com/gorhom/react-native-bottom-sheet/issues/2734
   // and https://github.com/gorhom/react-native-bottom-sheet/pull/2751. Remove the useAnimatedLayout
   // hunks once an installed release includes the cleanup; retain the other local hunks.
@@ -140,12 +144,30 @@ const patchedPackages = [
     patchPrefix: "react-native-svg+",
     cwd: "packages/app",
   },
+  // Android cold start: backport of
+  // https://github.com/software-mansion/react-native-screens/pull/4637 (4.28.0), so two threads
+  // never create the screen removal listener twice and leave React Native a freed pointer (#8825).
+  // The app's nested 4.26.2 is the copy Android builds; the root copy is newer and has the fix.
+  // Remove when the app's react-native-screens is >= 4.28.0.
+  {
+    nodeModulesPath: "packages/app/node_modules/react-native-screens",
+    patchPrefix: "react-native-screens+",
+    cwd: "packages/app",
+  },
   // Exports the package's context module as lucide-react-native/context so the app imports
   // LucideProvider without loading the barrel that evaluates every icon. Remove when an installed
   // release exports ./context.
   {
     nodeModulesPath: "packages/app/node_modules/lucide-react-native",
     patchPrefix: "lucide-react-native+",
+    cwd: "packages/app",
+  },
+  // The Markdown editor crashed on every file that starts with a `---` properties block: its widget
+  // declares a field over a getter of CodeMirror's WidgetType, and Metro assigns to fields. Remove
+  // when an @openmarkdown-dev/editor release has no `editable` field on PropertiesWidget.
+  {
+    nodeModulesPath: "packages/app/node_modules/@openmarkdown-dev/editor",
+    patchPrefix: "@openmarkdown-dev+editor+",
     cwd: "packages/app",
   },
   // Reconcile ResponderEventPlugin trackedTouchCount and ResponderTouchHistoryStore touchBank with
@@ -175,6 +197,18 @@ const patchedPackages = [
   {
     nodeModulesPath: "node_modules/mermaid",
     patchPrefix: "mermaid+",
+  },
+  // useTranslation subscribed again on every render and copied the i18n instance into every
+  // component. Remove when the app uses react-i18next 18, which fixed both.
+  {
+    nodeModulesPath: "node_modules/react-i18next",
+    patchPrefix: "react-i18next+",
+  },
+  // Browser tests: a run died with "Route is already handled!" when a file's mocks were cleared
+  // while the next file was importing. Backport of vitest-dev/vitest#11083. Remove with vitest 5.
+  {
+    nodeModulesPath: "node_modules/@vitest/browser-playwright",
+    patchPrefix: "@vitest+browser-playwright+",
   },
   // Windows installer: the NSIS check for a running app counted a single matching process as none
   // in Windows PowerShell 5.1, so a silent update installed over the running app and failed

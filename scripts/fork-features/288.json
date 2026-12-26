@@ -1,0 +1,16 @@
+{
+  "pr": 288,
+  "title": "feat(voice): never lose a long talk (pieces, lost-turn recover, kept dictation, live text, alerts)",
+  "tests": [
+    "packages/server/src/server/speech/providers/local/sherpa/sherpa-parakeet-stt.test.ts",
+    "packages/server/src/server/speech/providers/local/worker-client.test.ts",
+    "packages/server/src/server/session/voice/voice-turn-controller.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/session/voice/send-cue.test.ts",
+    "packages/server/src/server/dictation/dictation-stream-manager.test.ts",
+    "packages/cli/src/commands/voice/index.test.ts",
+    "packages/app/src/hooks/use-dictation.test.ts",
+    "packages/app/src/dictation/kept/store.test.ts",
+    "packages/app/src/dictation/dictation-stream-sender.test.ts"
+  ]
+}

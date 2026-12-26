@@ -4,11 +4,14 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet } from "react-native-unistyles";
 import invariant from "tiny-invariant";
+import { useChangedFileReaderStore } from "@/changed-file-reader/store";
 import { useRetainedPanelActive } from "@/components/retained-panel";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { PaneContentToolbar } from "@/components/ui/pane-content-toolbar";
 import { isWeb } from "@/constants/platform";
 import { opensSupportingViewsInWorkspace } from "@/constants/presentation";
+import { CodeNoteSheet } from "@/code-note/sheet";
+import { useCodeNote } from "@/code-note/use-code-note";
 import { DiffDocument, useDiffScrollStateRef } from "@/git/diff-document";
 import { ChangesSurface, DiffLayoutToggle, resolveDiffLayout } from "@/git/diff-pane";
 import { useCommitDiffFiles } from "@/git/use-diff-files";
@@ -89,6 +92,7 @@ export function ChangesPanel() {
   );
   const isTree = target.kind === "changes_tree";
   const isCompact = useIsCompactFormFactor();
+  const readsBeside = useChangedFileReaderStore((state) => state.available);
 
   const handleOpenFile = useCallback(
     (path: string) => openPreferredTarget({ kind: "file", path }, isTree ? "diffs" : "diffFiles"),
@@ -118,6 +122,7 @@ export function ChangesPanel() {
     inlineDiff: preferences.inlineDiff,
     isCompact,
     opensSupportingViewsInWorkspace,
+    readsBeside,
   });
   const testID = isTree ? "changes-tree-panel" : "working-diff-panel";
   const profileId = isTree ? `ChangesTreePanel:${tabId}` : `WorkingDiffPanel:${tabId}`;
@@ -161,6 +166,7 @@ export function CommitDiffPanel() {
     enabled: Boolean(cwd),
   });
   const mode = useMemo(() => ({ kind: "commit" as const }), []);
+  const codeNoteFlow = useCodeNote(workspace);
 
   let body: ReactNode;
   if (!cwd) {
@@ -187,6 +193,7 @@ export function CommitDiffPanel() {
         scrollStateRef={diffScrollStateRef}
         displayPreferences={panelPreferences.displayPreferences}
         mode={mode}
+        codeNote={codeNoteFlow.circle}
       />
     );
   } else {
@@ -208,6 +215,7 @@ export function CommitDiffPanel() {
         </PaneContentToolbar>
       ) : null}
       <View style={styles.body}>{body}</View>
+      <CodeNoteSheet flow={codeNoteFlow} />
     </View>
   );
 }

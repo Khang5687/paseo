@@ -1,0 +1,135 @@
+import type {
+  AgentOpenQuestion,
+  AgentQuestionAnswer,
+  AgentQuestionAnswerFile,
+} from "@getpaseo/protocol/messages";
+import { formatAnswerLine } from "@getpaseo/protocol/question-answer-line";
+import { answersThisWording } from "@getpaseo/protocol/question-version";
+
+/** Files one answer may carry (owner decision Q105). */
+export const MAX_ANSWER_FILES = 100;
+
+/** A finished answer: the pick, or words that are not a draft. Send sends these and no others. */
+export function isQuestionAnswered(answer: AgentQuestionAnswer | undefined): boolean {
+  return Boolean(answer && (answer.pick || (!answer.draft && answer.text.trim().length > 0)));
+}
+
+/** An answer, or words he still has to finish: something on the card that is not sent yet. */
+export function hasUnsentAnswer(answer: AgentQuestionAnswer | undefined): boolean {
+  return Boolean(answer && (answer.pick || answer.text.trim().length > 0));
+}
+
+export type AnswerDraft = Omit<AgentQuestionAnswer, "updatedAt">;
+
+/**
+ * "Go with pick" toggles: tapping it while the pick is lit takes the pick back. Either way typed
+ * words go, since a card answers with the pick or with words, never both. Files stay.
+ */
+export function togglePick(answer: AgentQuestionAnswer | undefined): AnswerDraft {
+  return { pick: !answer?.pick, text: "", files: answer?.files ?? [] };
+}
+
+/**
+ * What "Change" on a folded card saves. A pick is taken back, so the card opens with nothing
+ * lit and nothing is sent for it; typed words stay, to be edited. Null: nothing to save.
+ */
+export function answerAfterChange(answer: AgentQuestionAnswer | undefined): AnswerDraft | null {
+  if (!answer?.pick) return null;
+  return togglePick(answer);
+}
+
+export interface AnswerMessage {
+  text: string;
+  files: AgentQuestionAnswerFile[];
+  /** Questions this message answers; the rest stay open. */
+  questionIds: string[];
+}
+
+/** One message for every answered question, in the order the agent asked them. */
+export function buildAnswerMessage(
+  questions: readonly AgentOpenQuestion[],
+  answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
+): AnswerMessage | null {
+  const lines: string[] = [];
+  const files: AgentQuestionAnswerFile[] = [];
+  const questionIds: string[] = [];
+  for (const question of questions) {
+    const answer = answerFor(question);
+    if (!answer || !isQuestionAnswered(answer)) continue;
+    lines.push(formatAnswerLine(question, answer));
+    files.push(...(answer.files ?? []));
+    questionIds.push(question.id);
+  }
+  if (lines.length === 0) return null;
+  return { text: lines.join("\n"), files, questionIds };
+}
+
+/**
+ * The text Copy answers puts on the clipboard for several chats: each chat's own lines under its
+ * title, in the order given, a blank line between chats. A chat with nothing answered is left
+ * out; null when no chat has an answer. Each chat's lines are the ones Send would send it.
+ */
+export function buildCopyAnswersText(
+  chats: readonly { title: string; messages: readonly (AnswerMessage | null)[] }[],
+): string | null {
+  const blocks: string[] = [];
+  for (const chat of chats) {
+    const lines = chat.messages.flatMap((message) => (message ? [message.text] : []));
+    if (lines.length > 0) blocks.push([chat.title, ...lines].join("\n"));
+  }
+  return blocks.length > 0 ? blocks.join("\n\n") : null;
+}
+
+/** Labels the pill names before it stops listing them. */
+const PILL_LABEL_LIMIT = 3;
+
+/**
+ * What the pill above the composer says: how many questions wait, and which. Once cards hold
+ * answers or words that nobody sent, it leads with how many: a folded card looks done, but the
+ * chat still waits.
+ */
+export function openQuestionsPillText(
+  questions: readonly AgentOpenQuestion[],
+  answerFor: (question: AgentOpenQuestion) => AgentQuestionAnswer | undefined,
+  t: (key: "questions.pill" | "questions.pillNotSent", options: { count: number }) => string,
+): string {
+  const open = t("questions.pill", { count: questions.length });
+  const unsent = questions.filter((question) => hasUnsentAnswer(answerFor(question))).length;
+  if (unsent > 0) return `${t("questions.pillNotSent", { count: unsent })} · ${open}`;
+  const labels = questions.flatMap((question) => question.label ?? []);
+  const tail = labels.length > PILL_LABEL_LIMIT ? " · …" : "";
+  return [open, ...labels.slice(0, PILL_LABEL_LIMIT)].join(" · ") + tail;
+}
+
+/** The newer of this device's answer and the one the host keeps; last write wins. */
+export function resolveAnswer(
+  local: AgentQuestionAnswer | undefined,
+  remote: AgentQuestionAnswer | undefined,
+): AgentQuestionAnswer | undefined {
+  if (!local) return remote;
+  if (!remote) return local;
+  return remote.updatedAt > local.updatedAt ? remote : local;
+}
+
+/**
+ * The answer a card shows. Labels are asked again with new words, so this device's answer to an
+ * older wording never answers the new one: its pick goes, and its words stay as a draft to look
+ * at again. Words he is typing here right now (`typing`) count, so Send takes them without Enter;
+ * a draft left anywhere else waits until he finishes it.
+ */
+export function answerOnCard(
+  question: AgentOpenQuestion,
+  local: AgentQuestionAnswer | undefined,
+  typing: boolean,
+): AgentQuestionAnswer | undefined {
+  const answer = resolveAnswer(local, question.answer);
+  if (!answer || answer !== local) return answer;
+  if (!answersThisWording(question, local)) {
+    // A host too old for versions takes this very answer and hands it back without one.
+    const kept = question.answer?.updatedAt === local.updatedAt ? undefined : question.answer;
+    return kept ?? { ...local, pick: false, draft: true };
+  }
+  if (!typing || !local.draft) return local;
+  const { draft: _draft, ...finished } = local;
+  return finished;
+}

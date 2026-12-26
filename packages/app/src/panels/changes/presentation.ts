@@ -14,7 +14,10 @@ export function resolveChangesPresentation(input: {
   inlineDiff: boolean;
   isCompact: boolean;
   opensSupportingViewsInWorkspace: boolean;
+  /** A file picked in the tree opens beside the chat, so the strip needs no diff of its own. */
+  readsBeside: boolean;
 }): "tree" | "diff" | "combined" {
   if (!input.isTree) return "diff";
-  return supportingViewsBelongInExplorer(input) || input.inlineDiff ? "combined" : "tree";
+  if (input.isCompact || input.inlineDiff) return "combined";
+  return input.opensSupportingViewsInWorkspace || input.readsBeside ? "tree" : "combined";
 }

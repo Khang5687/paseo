@@ -13,6 +13,7 @@ import {
   setNotificationPluginMuted,
   type NotificationEventKey,
 } from "@/components/settings/notifications-model";
+import { AlertsBlockedNotice } from "@/components/settings/alerts-blocked-notice";
 import { Alert } from "@/components/ui/alert";
 import { Switch } from "@/components/ui/switch";
 import { DesktopNotificationsSection } from "@/desktop/components/desktop-notifications-section";
@@ -22,6 +23,7 @@ import { useInstalledPlugins } from "@/plugins/registry";
 import { supportsPushNotifications } from "@/push-notifications";
 import { useHosts } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { SpendWarningSettingsSection } from "@/spend/spend-warning-settings";
 
 const EVENT_KEYS: readonly NotificationEventKey[] = [
   "agentPermission",
@@ -253,6 +255,7 @@ export function NotificationsSection() {
             </View>
           ) : null}
         </SettingsCard>
+        {preferences.enabled ? <AlertsBlockedNotice /> : null}
         {showLegacyHostHint ? (
           <Alert
             size="sm"
@@ -293,6 +296,8 @@ export function NotificationsSection() {
           </SettingsCard>
         </View>
       </SettingsSection>
+
+      <SpendWarningSettingsSection />
 
       <SettingsSection
         title={t("settings.notifications.plugins.title")}

@@ -124,6 +124,18 @@ export function refreshProviderSubagents(
   return request;
 }
 
+/** Subagents the provider runs inside its own process, which end with that process. */
+export function countRunningProviderSubagents(serverId: string, parentAgentId: string): number {
+  const bucket = useProviderSubagentStore
+    .getState()
+    .descriptors.get(parentPrefix(serverId, parentAgentId));
+  let count = 0;
+  for (const descriptor of bucket?.values() ?? []) {
+    if (descriptor.status === "running" && !descriptor.archivedAt) count += 1;
+  }
+  return count;
+}
+
 /**
  * Updates are not replayed across a reconnect, so a child that finished or started while the
  * update feed was down stays stale until its parent is listed again. Call this once the feed has

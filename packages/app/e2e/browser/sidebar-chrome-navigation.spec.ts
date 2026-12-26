@@ -120,12 +120,15 @@ const ALL_INLINE_FOOTER_ACTIONS = [
   "sidebar-plugins",
   "sidebar-help",
   "sidebar-settings",
+  "sidebar-board",
 ];
+// Eight 44pt buttons, Board and the row's padding need 412pt; 200pt holds Board, two others and
+// the caret. Board keeps its place, so Hosts moves behind the caret first.
 const NARROW_TOUCH_FOOTER_LINE = [
   "sidebar-add-project",
-  "sidebar-hosts-trigger",
   "sidebar-footer-overflow",
   "sidebar-settings",
+  "sidebar-board",
 ];
 
 async function showDeveloperToast(page: Page): Promise<void> {
@@ -259,11 +262,12 @@ async function verifyPlacesSteps(
   workspaceId: string,
   placePlugins: Awaited<ReturnType<typeof createPlacePluginsFixture>>,
 ): Promise<void> {
-  await test.step("stock phone hides place cards while More keeps Usage and Schedules", async () => {
+  await test.step("stock phone lists only the More card, and More keeps Usage and Schedules", async () => {
     await page.setViewportSize(PHONE_PLACES);
     await seedStockPlacesSettings(page);
     await openSidebarSettingsScreen(page);
-    await expectPlaceCards(page, []);
+    // Notes, Spend, Agent usage and Saved on this device live in More on a phone.
+    await expectPlaceCards(page, ["more"]);
 
     await openPhoneSidebarControls(page, workspaceId);
     await expect(page.locator('[data-testid="sidebar-phone-logo"]:visible')).toBeVisible();
@@ -274,11 +278,12 @@ async function verifyPlacesSteps(
 
     await page.setViewportSize(DESKTOP_PLACES);
     await openSidebarSettingsScreen(page);
-    await expectPlaceCards(page, ["footer"]);
+    // On desktop the same rows sit above the list, so the Header card lists them.
+    await expectPlaceCards(page, ["header", "footer"]);
 
     // Crossing the width class switches the page with the sidebar, without a reload.
     await page.setViewportSize(PHONE_PLACES);
-    await expectPlaceCards(page, []);
+    await expectPlaceCards(page, ["more"]);
     await clearAppSettings(page);
   });
 
@@ -287,7 +292,7 @@ async function verifyPlacesSteps(
     await gotoPhoneWorkspace(page, workspaceId);
     await approveClientPluginsInUi(page, [PLACES_INBOX_PLUGIN]);
     await openSidebarSettingsScreen(page);
-    await expectPlaceCards(page, ["plugins"]);
+    await expectPlaceCards(page, ["plugins", "more"]);
     await expect(placeCard(page, "plugins").getByTestId(/^sidebar-nav-move-/)).toHaveCount(0);
 
     await openPhoneSidebarControls(page, workspaceId);
@@ -444,10 +449,11 @@ test.describe("Sidebar chrome, help, and settings", () => {
     await test.step("built-in items sit cleanly in top bar and footer", async () => {
       await expect(page.locator('[data-testid="sidebar-schedules"]:visible')).toBeVisible();
       await expect(page.locator('[data-testid="sidebar-nav-drag-strip"]:visible')).toHaveCount(0);
-      await expect(page.locator('[data-testid="sidebar-nav-separator"]:visible')).toHaveCount(0);
+      // Notes, Spend and Agent usage are rows above the list, so the divider below them shows.
+      await expect(page.locator('[data-testid="sidebar-nav-separator"]:visible')).toHaveCount(1);
 
       await openSidebarNavSettings(page);
-      await expect(page.getByTestId("sidebar-nav-section-header")).toHaveCount(0);
+      await expect(page.getByTestId("sidebar-nav-section-header")).toBeVisible();
       await expect(page.getByTestId("sidebar-nav-section-footer")).toBeVisible();
       await leaveSettings(page);
     });
@@ -529,6 +535,33 @@ test.describe("Sidebar chrome, help, and settings", () => {
     });
   });
 
+  test("Notes, Spend and Agent usage are Header items that reorder and hide", async ({ page }) => {
+    await gotoAppShell(page);
+
+    await test.step("the Header section lists Notes, Spend and Agent usage", async () => {
+      await openSidebarNavSettings(page);
+      await expectSidebarNavSettingsOrder(page, ["notes", "spend", "agent-usage"]);
+      await expectSidebarNavSettingsRow(page, { key: "spend", label: "Spend", visible: true });
+    });
+
+    await test.step("moving Spend up lifts it above Notes in the sidebar", async () => {
+      await moveSidebarNavItemUp(page, "spend");
+      await expectSidebarNavSettingsOrder(page, ["spend", "notes", "agent-usage"]);
+      await leaveSettings(page);
+      await expectSidebarOrder(page, ["spend", "notes"]);
+    });
+
+    await test.step("turning Spend off removes it from the sidebar across a reload", async () => {
+      await openSidebarNavSettings(page);
+      await setSidebarNavItemVisible(page, "spend", false);
+      await leaveSettings(page);
+      await expectSidebarItemHidden(page, "spend");
+      await page.reload();
+      await expect(page.locator('[data-testid="sidebar-notes"]:visible')).toBeVisible();
+      await expectSidebarItemHidden(page, "spend");
+    });
+  });
+
   test("ignores retired built-in header keys without rendering empty header chrome", async ({
     page,
   }) => {
@@ -537,6 +570,10 @@ test.describe("Sidebar chrome, help, and settings", () => {
       { key: "history", visible: true },
       { key: "search", visible: false },
       { key: "schedules", visible: false },
+      // Current header items, hidden so the header is empty.
+      { key: "notes", visible: false },
+      { key: "spend", visible: false },
+      { key: "agent-usage", visible: false },
     ]);
     await gotoAppShell(page);
 
@@ -572,7 +609,8 @@ test.describe("Sidebar chrome, help, and settings", () => {
     await expect(addProjectFlow(page)).toBeHidden();
 
     await openSidebarNavSettings(page);
-    await expectFooterSettingsKeys(page, ["usage"]);
+    // Saved on this device is a footer row too.
+    await expectFooterSettingsKeys(page, ["usage", "saved"]);
     await setFooterItemVisible(page, "usage", false);
     await leaveSettings(page);
     await expectFooterIconRow(page, { usageIcon: true });
@@ -596,7 +634,10 @@ test.describe("Sidebar chrome, help, and settings", () => {
     await openCompactSidebar(page);
     await expectCompactSidebarOpen(page);
     await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(1);
-    await expectPinnedUsage(page, ["31% 5h", "54% wk", "7% 5h", "12% wk"]);
+    // On a phone the Usage item is a plain icon in the sidebar's icon row, with no numbers.
+    await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveAccessibleName(
+      "Usage",
+    );
     await openPhoneMoreSheet(page);
     await expect(phoneMoreRow(page, "Usage")).toHaveCount(0);
     await expect(page.locator('[data-testid="sidebar-usage"]:visible')).toHaveCount(1);
@@ -650,7 +691,7 @@ test.describe("Sidebar plugin navigation and views", () => {
         await expect(page.getByTestId("sidebar-nav-section-footer-info")).toHaveAccessibleName(
           "About Footer",
         );
-        await expectFooterSettingsKeys(page, ["usage", syncKey, brokenKey]);
+        await expectFooterSettingsKeys(page, ["usage", "saved", syncKey, brokenKey]);
         await leaveSettings(page);
         await expectFooterOrder(page, ["usage", syncKey]);
         await expectFooterIconRow(page, { usageIcon: false });
@@ -664,7 +705,7 @@ test.describe("Sidebar plugin navigation and views", () => {
 
         await moveFooterItemUp(page, syncKey);
         await setFooterItemVisible(page, "usage", false);
-        await expectFooterSettingsKeys(page, [syncKey, "usage", brokenKey]);
+        await expectFooterSettingsKeys(page, ["usage", syncKey, "saved", brokenKey]);
         await leaveSettings(page);
 
         await expectSidebarOrder(page, [hiddenKey, entryKey]);
@@ -693,7 +734,7 @@ test.describe("Sidebar plugin navigation and views", () => {
         await expectFooterItemHidden(page, "usage");
         await expectFooterIconRow(page, { usageIcon: true });
         await openSidebarNavSettings(page);
-        await expectFooterSettingsKeys(page, [syncKey, "usage", brokenKey]);
+        await expectFooterSettingsKeys(page, ["usage", syncKey, "saved", brokenKey]);
       });
     } finally {
       await cleanup();
@@ -748,6 +789,7 @@ test.describe("Sidebar footer on a touch screen", () => {
       await openFooterOverflow(page);
       await expectFooterOverflowActions(page, [
         "Usage",
+        "Hosts",
         "Schedules",
         "Archived",
         "Plugins",
@@ -779,8 +821,8 @@ test.describe("Sidebar footer on a touch screen", () => {
     });
   });
 
-  test("a wide-enough sidebar keeps all eight actions inline", async ({ page }) => {
-    await seedDockedSidebarWidth(page, 370);
+  test("a wide-enough sidebar keeps all eight actions and Board inline", async ({ page }) => {
+    await seedDockedSidebarWidth(page, 414);
     await gotoAppShell(page);
     await expectFooterActionsInline(page, ALL_INLINE_FOOTER_ACTIONS);
   });
@@ -828,13 +870,14 @@ test.describe("Compact mobile sidebar sheets and help", () => {
         await closeCompactMenuSheet(page);
       });
 
-      await test.step("floating controls expose Search, Settings, More, New workspace and Help diagnostics", async () => {
+      await test.step("floating controls expose Search, Settings, More, Board, New workspace and Help diagnostics", async () => {
         const buttons = phoneFloatingControls(page).getByRole("button");
-        await expect(buttons).toHaveCount(4);
+        await expect(buttons).toHaveCount(5);
         await expect(buttons.nth(0)).toHaveAccessibleName("Search");
         await expect(buttons.nth(1)).toHaveAccessibleName("Settings");
         await expect(buttons.nth(2)).toHaveAccessibleName("More");
-        await expect(buttons.nth(3)).toHaveAccessibleName("New workspace");
+        await expect(buttons.nth(3)).toHaveAccessibleName("Board");
+        await expect(buttons.nth(4)).toHaveAccessibleName("New workspace");
 
         await chooseFromPhoneMore(page, "Help and support");
         await expect(page.getByTestId("sidebar-help-diagnostics")).toBeVisible();
@@ -864,8 +907,10 @@ test.describe("Phone More sheet and Hosts picker on narrow viewports", () => {
       "Archived",
       "Schedules",
       "Plugins",
+      "Spend",
       "Add project",
       "Help and support",
+      "Buttons to show",
     ];
     await expectPhoneMoreRows(page, expectedRows);
     for (const label of expectedRows) {

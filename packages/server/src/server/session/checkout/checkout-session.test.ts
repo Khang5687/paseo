@@ -1,5 +1,5 @@
 import { SessionDelivery } from "../owned-subscriptions/index.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import {
   appendFileSync,
   mkdirSync,
@@ -11,6 +11,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
+import { array, assert as assertProperty, asyncProperty, constantFrom } from "fast-check";
 import { describe, expect, it } from "vitest";
 import pino from "pino";
 import {
@@ -244,6 +246,66 @@ function createGitSnapshot(
     forge: { featuresEnabled: false, pullRequest: null, error: null },
   };
 }
+
+test("rule: Refresh shows my files as they are now, also while an older look at them still runs", async () => {
+  const step = constantFrom("a file changes", "Git is read", "the read ends", "I press Refresh");
+  await assertProperty(
+    asyncProperty(array(step, { minLength: 1, maxLength: 12 }), async (steps) => {
+      let files = 0;
+      let shown = 0;
+      let running: { ended: Promise<void>; end: () => void } | null = null;
+      // The Git service reads a folder once at a time, and a read shows what it saw at its start.
+      const read = (): Promise<void> => {
+        const seen = files;
+        const { promise, resolve } = Promise.withResolvers<void>();
+        const ended = promise.then(() => {
+          shown = seen;
+          running = null;
+          return undefined;
+        });
+        running = { ended, end: resolve };
+        return ended;
+      };
+      const { checkout } = makeCheckoutSession({
+        git: {
+          getSnapshot: async (cwd, options) => {
+            if (running && options?.afterInFlight) await running.ended;
+            await (running?.ended ?? read());
+            return createNoGitWorkspaceRuntimeSnapshot(cwd);
+          },
+        },
+      });
+      const refreshes: Array<Promise<{ pressedAt: number; showed: number }>> = [];
+      const refresh = async () => {
+        const pressedAt = files;
+        await checkout.handleRefreshRequest({
+          type: "checkout.refresh.request",
+          cwd: "/repo",
+          requestId: "refresh",
+        });
+        return { pressedAt, showed: shown };
+      };
+      const act = {
+        "a file changes": () => (files += 1),
+        "Git is read": () => running ?? read(),
+        "the read ends": () => running?.end(),
+        "I press Refresh": () => refreshes.push(refresh()),
+      };
+      for (const name of steps) {
+        act[name]();
+        await waitForImmediate();
+      }
+      // At most the read that runs now and the one a refresh waits for are left.
+      for (let left = 0; left < 3; left += 1) {
+        running?.end();
+        await waitForImmediate();
+      }
+      for (const { pressedAt, showed } of await Promise.all(refreshes)) {
+        expect(showed).toBeGreaterThanOrEqual(pressedAt);
+      }
+    }),
+  );
+});
 
 describe("CheckoutSession", () => {
   describe("status", () => {
@@ -1547,6 +1609,59 @@ describe("CheckoutSession", () => {
           authState: "cli_missing",
         },
       });
+    });
+  });
+
+  describe("stash save", () => {
+    it("rule: leaves an open merge alone, and stashes when none is open", async () => {
+      const cwd = realpathSync(mkdtempSync(join(tmpdir(), "paseo-stash-merge-")));
+      const git = (...args: string[]) =>
+        execFileSync("git", args, { cwd, encoding: "utf8", stdio: "pipe" }).trim();
+      const save = (text: string) => {
+        writeFileSync(join(cwd, "file.txt"), text);
+        git("add", "file.txt");
+      };
+      try {
+        git("init", "-q", "-b", "main");
+        git("config", "user.email", "test@example.com");
+        git("config", "user.name", "Paseo Test");
+        git("config", "commit.gpgsign", "false");
+        save("base\n");
+        git("commit", "-qm", "base");
+        git("checkout", "-qb", "side");
+        save("side\n");
+        git("commit", "-qm", "side");
+        git("checkout", "-q", "main");
+        save("main\n");
+        git("commit", "-qm", "main");
+        expect(spawnSync("git", ["merge", "side"], { cwd }).status).toBe(1);
+        save("an hour of work\n");
+        const { checkout, emitted } = makeCheckoutSession();
+        const stash = (requestId: string) =>
+          checkout.handleStashSaveRequest({ type: "stash_save_request", cwd, requestId });
+
+        await stash("during");
+        expect(git("rev-parse", "MERGE_HEAD")).toBe(git("rev-parse", "side"));
+        expect(readFileSync(join(cwd, "file.txt"), "utf8")).toBe("an hour of work\n");
+        expect(git("stash", "list")).toBe("");
+
+        git("commit", "-qm", "merged");
+        save("later\n");
+        await stash("after");
+        expect(git("stash", "list")).toContain("paseo-auto-stash");
+        expect(emitted).toMatchObject([
+          {
+            payload: {
+              requestId: "during",
+              success: false,
+              error: { message: expect.stringContaining("a merge is still open") },
+            },
+          },
+          { payload: { requestId: "after", success: true, error: null } },
+        ]);
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
+      }
     });
   });
 

@@ -88,6 +88,39 @@ test("a cold worktree diff over existing files is complete at its first revision
   }
 }, 30_000);
 
+test("the file the Changes list shows first is sent first, alone, to every reader", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-first-file-");
+  try {
+    await writeFile(join(fixture.cwd, "AGENTS.md"), "rules\n");
+    await writeFile(join(fixture.cwd, "docs", "0.ts"), "export const value = 999;\n");
+    const open = async () => {
+      const listed: string[] = [];
+      const sent: string[][] = [];
+      const subscription = await fixture.subscriptions.subscribe(fixture.compare, async (frame) => {
+        if (frame.opcode === DiffOpcode.Begin)
+          listed.push(...frame.entries.map((entry) => entry.path));
+        if (frame.opcode === DiffOpcode.Bodies) sent.push(frame.files.map((file) => file.path));
+      });
+      await subscription.start();
+      return { listed, sent, release: subscription.release };
+    };
+    const first = await open();
+    const fromCache = await open();
+    expect(first.sent).toHaveLength(2);
+    expect(first.sent[0]).toEqual(["docs/0.ts"]);
+    expect(first.sent[1]?.at(0)).toBe("src/0.ts");
+    expect(first.sent[1]?.at(-1)).toBe("AGENTS.md");
+    // The list keeps its own order, for a reader that shows it as it comes.
+    expect(first.listed.slice(0, 2)).toEqual(["AGENTS.md", "docs/0.ts"]);
+    expect(fromCache.sent).toEqual(first.sent);
+    expect(fromCache.listed).toEqual(first.listed);
+    await first.release();
+    await fromCache.release();
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
+
 test("a cold diff finishes ahead of a queued background Git burst", async () => {
   const fixture = await createObservedWorktreeDiff("diff-cold-burst-");
   // The suite lifts the start-rate cap; the burst needs the daemon's real one.
@@ -1563,3 +1596,131 @@ test.skipIf(process.platform !== "linux")(
   },
   35000,
 );
+
+test("a first-screen reader gets the list with every change, and lines only for the first screen", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-first-screen-");
+  const frames: DiffFrame[] = [];
+  const long = (lines: number) =>
+    Array.from({ length: lines }, (_, line) => `export const line${line} = ${line};\n`).join("");
+  // Two short files, then one that fills the screen: src/0.ts, src/1.ts, src/2.ts.
+  await writeFile(join(fixture.cwd, "src", "2.ts"), long(60));
+  await mkdir(join(fixture.cwd, "aaa"));
+  const sentPaths = () =>
+    frames.flatMap((frame) =>
+      frame.opcode === DiffOpcode.Bodies ? frame.files.map((file) => file.path) : [],
+    );
+  const revisionAfter = async (path: string, value: number | string) => {
+    frames.length = 0;
+    const text = typeof value === "string" ? value : `export const value = ${value};\n`;
+    await writeFile(join(fixture.cwd, path), text);
+    await expect
+      .poll(() => frames.some((frame) => frame.opcode === DiffOpcode.End), { timeout: 10_000 })
+      .toBe(true);
+    const begin = frames.find((frame) => frame.opcode === DiffOpcode.Begin);
+    return {
+      listed: begin?.opcode === DiffOpcode.Begin ? begin.entries.length : 0,
+      sent: sentPaths(),
+    };
+  };
+  try {
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, firstScreenOnly: true },
+      async (frame) => {
+        frames.push(frame);
+      },
+    );
+    await subscription.start();
+    expect(sentPaths()).toEqual(["src/0.ts", "src/1.ts", "src/2.ts"]);
+    expect(await revisionAfter("src/30.ts", 900)).toEqual({ listed: 11, sent: [] });
+    expect(await revisionAfter("src/1.ts", 900)).toEqual({ listed: 11, sent: ["src/1.ts"] });
+    // A file in front fills the screen. The ones behind it were sent, so they stay current.
+    expect(await revisionAfter("docs/0.ts", long(60))).toEqual({ listed: 12, sent: ["docs/0.ts"] });
+    expect(await revisionAfter("src/1.ts", 901)).toEqual({ listed: 12, sent: ["src/1.ts"] });
+    // Too long to send ahead.
+    expect(await revisionAfter("aaa/0.ts", long(600))).toEqual({ listed: 13, sent: [] });
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
+
+test("a full reader gets every file while another reads only the first screen", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-both-readers-");
+  const sent = { firstScreen: new Set<string>(), full: new Set<string>() };
+  const read = async (reader: keyof typeof sent) => {
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, ...(reader === "firstScreen" ? { firstScreenOnly: true } : {}) },
+      async (frame) => {
+        if (frame.opcode !== DiffOpcode.Bodies) return;
+        for (const file of frame.files) sent[reader].add(file.path);
+      },
+    );
+    await subscription.start();
+  };
+  try {
+    // Fills the screen, so the files behind it are not sent ahead.
+    const long = Array.from({ length: 60 }, (_, line) => `export const line${line} = ${line};\n`);
+    await writeFile(join(fixture.cwd, "src", "2.ts"), long.join(""));
+    await read("firstScreen");
+    await read("full");
+    expect([...sent.firstScreen]).toEqual(["src/0.ts", "src/1.ts", "src/2.ts"]);
+    expect(sent.full.size).toBe(10);
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
+
+test("nothing behind a file too long to send ahead goes to a first-screen reader", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-long-in-front-");
+  const listed: string[] = [];
+  const sent: string[] = [];
+  const long = Array.from({ length: 501 }, (_, line) => `export const line${line} = ${line};\n`);
+  await mkdir(join(fixture.cwd, "aaa"));
+  await writeFile(join(fixture.cwd, "aaa", "0.ts"), long.join(""));
+  try {
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, firstScreenOnly: true },
+      async (frame) => {
+        if (frame.opcode === DiffOpcode.Begin) listed.push(...frame.entries.map((it) => it.path));
+        if (frame.opcode === DiffOpcode.Bodies) sent.push(...frame.files.map((it) => it.path));
+      },
+    );
+    await subscription.start();
+    expect(listed).toHaveLength(11);
+    expect(sent).toEqual([]);
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);
+
+test("a second first-screen reader is told of lines for the files it gets, and no others", async () => {
+  const fixture = await createObservedWorktreeDiff("diff-second-reader-");
+  const long = Array.from({ length: 60 }, (_, line) => `export const line${line} = ${line};\n`);
+  await writeFile(join(fixture.cwd, "src", "2.ts"), long.join(""));
+  const read = async () => {
+    const got = { listed: 0, announced: [] as string[], sent: [] as string[], ended: false };
+    const subscription = await fixture.subscriptions.subscribe(
+      { ...fixture.compare, firstScreenOnly: true },
+      async (frame) => {
+        if (frame.opcode === DiffOpcode.Begin) {
+          got.listed = frame.entries.length;
+          got.announced = frame.entries.filter((it) => it.body).map((it) => it.path);
+        }
+        if (frame.opcode === DiffOpcode.Bodies) got.sent.push(...frame.files.map((it) => it.path));
+        if (frame.opcode === DiffOpcode.End) got.ended = true;
+      },
+    );
+    await subscription.start();
+    return got;
+  };
+  try {
+    const first = await read();
+    const second = await read();
+    const onScreen = ["src/0.ts", "src/1.ts", "src/2.ts"];
+    expect(first).toEqual({ listed: 10, announced: onScreen, sent: onScreen, ended: true });
+    expect(second).toEqual(first);
+    // The second one was answered from what the first one read.
+    expect(fixture.subscriptions.getMetrics().computations).toBe(1);
+  } finally {
+    await fixture.close();
+  }
+}, 30_000);

@@ -3,32 +3,26 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useInsertionEffect,
   useMemo,
   useRef,
-  useState,
   useSyncExternalStore,
 } from "react";
-import { View, Text } from "react-native";
+import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
-import { useTranslation } from "react-i18next";
-import { PaneFind, findShortcutPlatform, isFindShortcut, type PaneFindHandle } from "@/pane-find";
-import { Button } from "@/components/ui/button";
-import { usePaneFocus } from "@/panels/pane-context";
 import { useRetainedPanelActive } from "@/components/retained-panel";
-import { hasActiveOverlay } from "@/keyboard";
-import { isImeComposingKeyboardEvent } from "@/utils/keyboard-ime";
-import { getHostRuntimeStore } from "@/runtime/host-runtime";
-import { planTimelinePromptJump } from "@/timeline/timeline-sync-plan";
-import { ChatFindModel, type ChatFindFailure } from "./model";
+import { fadingHighlightRule, installHighlightRules } from "@/styles/highlight-marks.web";
+import { ChatFindBar, useChatFindRequests } from "./bar";
+import { createHostFindOperations } from "./host-operations";
+import { ChatFindModel } from "./model";
+import { ChatFindOpenProvider } from "./open.web";
+import { useChatFindShortcut } from "./shortcut";
 import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps, ChatFindExpansionProps } from "./types";
+import { useLandedMatch } from "./landing.web";
 
 const SelectedMessage = createContext<string | null>(null);
-const FAILURE_TEXT: Record<ChatFindFailure, string> = {
-  connection: "paneFind.connectionFailure",
-  historyChanged: "paneFind.historyChangedFailure",
-  reveal: "paneFind.revealFailure",
-};
+const Search = createContext<((query: string) => void) | null>(null);
 const WIDGET_DATASET = { chatFindWidget: "true" };
 const ROOT_STYLE = {
   display: "flex",
@@ -37,7 +31,7 @@ const ROOT_STYLE = {
   position: "relative",
   outline: "none",
 } as const;
-let nextHighlightId = 0;
+const HIGHLIGHT_NAME = "paseo-chat-find-match";
 
 /**
  * The message chat find has landed on, for surfaces that must keep it addressable:
@@ -48,8 +42,17 @@ export function useChatFindSelectedMessageId(): string | null {
   return useContext(SelectedMessage);
 }
 
+/**
+ * Opens chat find on a query, for a jump to text whose message is not loaded: the host search
+ * locates it in the whole history and find loads and reveals it.
+ */
+export function useChatFindSearch(): ((query: string) => void) | null {
+  return useContext(Search);
+}
+
+// Web marks a landed match with a CSS highlight, so no message draws a mark itself.
 export function ChatFindExpansion({ messageId, children }: ChatFindExpansionProps) {
-  return children(useChatFindSelectedMessageId() === messageId);
+  return children(useChatFindSelectedMessageId() === messageId, null);
 }
 
 export function ChatFind({
@@ -61,98 +64,69 @@ export function ChatFind({
   viewportRef,
   revealLoadedMessage,
   visibleMessageIds,
+  onLeaveForMatch,
   children,
 }: ChatFindProps) {
-  const { t } = useTranslation();
-  const widget = useRef<PaneFindHandle>(null);
   const root = useRef<HTMLDivElement>(null);
-  const bindings = useRef({ viewportRef, revealLoadedMessage, visibleMessageIds });
-  bindings.current = { viewportRef, revealLoadedMessage, visibleMessageIds };
-  const [highlightName] = useState(() => `paseo-chat-find-${++nextHighlightId}`);
-  const { isInteractive } = usePaneFocus();
+  const latest = { viewportRef, revealLoadedMessage, visibleMessageIds, onLeaveForMatch };
+  const bindings = useRef(latest);
+  bindings.current = latest;
+  useInsertionEffect(() => {
+    installHighlightRules(HIGHLIGHT_NAME, fadingHighlightRule(HIGHLIGHT_NAME, styles.highlight));
+  }, []);
   const active = useRetainedPanelActive();
   const model = useMemo(
     () =>
       new ChatFindModel({
-        search(query, cursor) {
-          const client = getHostRuntimeStore().getClient(serverId);
-          if (!client) return Promise.reject(new Error("Host disconnected"));
-          return client.searchAgentTimeline({ agentId, query, cursor });
-        },
-        load(targetEpoch, seq) {
-          return getHostRuntimeStore().fetchAgentTimeline(
-            serverId,
-            agentId,
-            planTimelinePromptJump({ epoch: targetEpoch, seq }),
-          );
-        },
+        ...createHostFindOperations(serverId, agentId),
         ...createFindViewport({
           getBindings: () => bindings.current,
           getRoot: () => root.current,
-          highlightName,
+          highlightName: HIGHLIGHT_NAME,
         }),
+        leaveForMatch: () => bindings.current.onLeaveForMatch(),
       }),
-    [agentId, serverId, highlightName],
+    [agentId, serverId],
   );
   const state = useSyncExternalStore(model.subscribe, model.getSnapshot, model.getSnapshot);
+  const search = useCallback(
+    (query: string) => {
+      model.open();
+      model.setQuery(query);
+    },
+    [model],
+  );
   useEffect(() => {
     model.updateHistory(epoch, items, rewindSeq);
   }, [model, epoch, items, rewindSeq]);
   useEffect(() => () => model.close(), [model]);
+  const widget = useChatFindRequests({ model, serverId, agentId, active });
+  useChatFindShortcut({ model, widget, active });
+  useLandedMatch({ model, state, serverId, agentId, active, root });
   useEffect(() => {
     if (!active) model.close();
   }, [active, model]);
-  useEffect(() => {
-    if (!active || !isInteractive) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || hasActiveOverlay() || isImeComposingKeyboardEvent(event))
-        return;
-      if (isFindShortcut(event, findShortcutPlatform())) {
-        event.preventDefault();
-        model.open();
-        widget.current?.focus();
-      }
-    };
-    // React Native TextInput stops bubbling key events, including from the composer.
-    document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
-  }, [active, isInteractive, model]);
   const close = useCallback(() => {
     model.close();
     viewportRef.current?.focus?.();
   }, [model, viewportRef]);
-  let status = "";
-  if (state.phase === "searching") status = t("paneFind.searching");
-  else if (state.phase === "loading") status = t("paneFind.loading");
-  else if (state.phase === "error") status = t("paneFind.failed");
-  else if (state.query.trim())
-    status = state.count
-      ? t("paneFind.position", { current: state.occurrence + 1, total: state.count })
-      : t("paneFind.noMatches");
   return (
     <div ref={root} tabIndex={-1} style={ROOT_STYLE}>
-      <style>{`::highlight(${highlightName}) { background-color: ${styles.highlight.backgroundColor}; color: ${styles.highlight.color}; }`}</style>
-      <SelectedMessage.Provider value={state.selectedItemId}>{children}</SelectedMessage.Provider>
+      <Search.Provider value={search}>
+        <SelectedMessage.Provider value={state.selectedItemId}>
+          <ChatFindOpenProvider value={state.open}>{children}</ChatFindOpenProvider>
+        </SelectedMessage.Provider>
+      </Search.Provider>
       {state.open && (
         <View style={styles.overlay} dataSet={WIDGET_DATASET}>
-          <PaneFind
-            ref={widget}
-            query={state.query}
-            status={status}
-            canNavigate={state.phase === "ready" && state.count > 0}
-            onQueryChange={model.setQuery}
+          <ChatFindBar
+            model={model}
+            state={state}
+            widget={widget}
             onNext={model.next}
             onPrevious={model.previous}
             onClose={close}
           />
-          {state.failure && (
-            <View style={styles.error}>
-              <Text style={styles.errorText}>{t(FAILURE_TEXT[state.failure])}</Text>
-              <Button size="sm" variant="ghost" onPress={model.retry}>
-                {t("paneFind.retry")}
-              </Button>
-            </View>
-          )}
         </View>
       )}
     </div>
@@ -166,12 +140,5 @@ const styles = StyleSheet.create((theme) => ({
     zIndex: 10,
     maxWidth: "100%",
   },
-  error: {
-    flexDirection: "row",
-    alignItems: "center",
-    padding: theme.spacing[2],
-    backgroundColor: theme.colors.surface1,
-  },
-  errorText: { color: theme.colors.foreground, fontSize: theme.fontSize.sm, flex: 1 },
   highlight: { backgroundColor: theme.colors.statusWarning, color: theme.colors.surface0 },
 }));

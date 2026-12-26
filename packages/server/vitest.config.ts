@@ -1,10 +1,12 @@
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { propertyTests } from "../../vitest.property-tests";
 
 const isWindows = process.platform === "win32";
 const ciMaxWorkers = isWindows ? 2 : "100%";
 
 export default defineConfig({
+  plugins: [propertyTests()],
   resolve: {
     alias: {
       "@server": path.resolve(__dirname, "./src"),
@@ -20,6 +22,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     setupFiles: [path.resolve(__dirname, "./src/test-utils/vitest-setup.ts")],
+    globalSetup: [path.resolve(__dirname, "./src/test-utils/vitest-temp-root.ts")],
     pool: "forks",
     fileParallelism: false,
     // On 4-CPU CI runners: non-Windows uses 100% of cores; Windows caps at 2 fork workers

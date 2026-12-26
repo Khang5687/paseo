@@ -87,9 +87,7 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     pendingPermissions: agent.pendingPermissions,
     persistence: agent.persistence,
     ...(agent.runtimeInfo ? { runtimeInfo: agent.runtimeInfo } : {}),
-    ...(agent.usageScopeKey ? { usageScopeKey: agent.usageScopeKey } : {}),
-    ...(agent.lastUsage ? { lastUsage: agent.lastUsage } : {}),
-    ...(agent.sessionMetrics ? { sessionMetrics: agent.sessionMetrics } : {}),
+    ...projectUsage(agent),
     ...(agent.lastError ? { lastError: agent.lastError } : {}),
     title: agent.title,
     labels: agent.labels,
@@ -97,8 +95,50 @@ export function projectAgentSnapshot(agent: Agent): AgentSnapshotPayload {
     requiresAttention: agent.requiresAttention ?? false,
     attentionReason: agent.attentionReason ?? null,
     attentionTimestamp: agent.attentionTimestamp?.toISOString() ?? null,
+    awaitingAnswer: agent.awaitingAnswer,
     archivedAt: agent.archivedAt?.toISOString() ?? null,
+    ...(agent.pausedAt ? { pausedAt: agent.pausedAt } : {}),
+    ...(agent.compactingSince !== undefined ? { compactingSince: agent.compactingSince } : {}),
+    ...(agent.pausedBy ? { pausedBy: agent.pausedBy } : {}),
+    ...projectHiddenChat(agent),
+    ...projectReplyLists(agent),
     ...(agent.background ? { background: true } : {}),
+  };
+}
+
+/** Hidden from agents, and the drafts hidden chats left for the owner (docs/hidden-chats.md). */
+export function projectHiddenChat(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "hiddenFromAgents" | "ownerDrafts"> {
+  return {
+    ...(agent.hiddenFromAgents ? { hiddenFromAgents: true } : {}),
+    ...(agent.ownerDrafts?.length ? { ownerDrafts: agent.ownerDrafts } : {}),
+  };
+}
+
+/** What the daemon reads out of the agent's replies and its to-do list. */
+export function projectReplyLists(
+  agent: Agent,
+): Pick<
+  AgentSnapshotPayload,
+  "openQuestions" | "elsewhereQuestions" | "ownerTodos" | "runResults" | "todoProgress"
+> {
+  return {
+    ...(agent.openQuestions?.length ? { openQuestions: agent.openQuestions } : {}),
+    ...(agent.elsewhereQuestions?.length ? { elsewhereQuestions: agent.elsewhereQuestions } : {}),
+    ...(agent.ownerTodos?.length ? { ownerTodos: agent.ownerTodos } : {}),
+    ...(agent.runResults?.length ? { runResults: agent.runResults } : {}),
+    ...(agent.todoProgress ? { todoProgress: agent.todoProgress } : {}),
+  };
+}
+
+function projectUsage(
+  agent: Agent,
+): Pick<AgentSnapshotPayload, "usageScopeKey" | "lastUsage" | "sessionMetrics"> {
+  return {
+    ...(agent.usageScopeKey ? { usageScopeKey: agent.usageScopeKey } : {}),
+    ...(agent.lastUsage ? { lastUsage: agent.lastUsage } : {}),
+    ...(agent.sessionMetrics ? { sessionMetrics: agent.sessionMetrics } : {}),
   };
 }
 
@@ -151,10 +191,30 @@ export function normalizeAgentSnapshot(snapshot: AgentSnapshotPayload, serverId:
     requiresAttention: snapshot.requiresAttention ?? false,
     attentionReason: snapshot.attentionReason ?? null,
     attentionTimestamp,
+    awaitingAnswer: snapshot.awaitingAnswer,
     archivedAt,
     background: snapshot.background === true,
     parentAgentId,
     labels: snapshot.labels,
     metadata: snapshot.metadata,
+    // COMPAT(openQuestions): absent on daemons before ❓ question tracking.
+    openQuestions: snapshot.openQuestions,
+    // COMPAT(elsewhereQuestions): fork; absent on older daemons.
+    elsewhereQuestions: snapshot.elsewhereQuestions,
+    // COMPAT(ownerTodos): fork; absent on daemons without `features.ownerTodos`.
+    ownerTodos: snapshot.ownerTodos,
+    // COMPAT(runResultChips): fork; absent on daemons without `features.runResultChips`.
+    runResults: snapshot.runResults,
+    // COMPAT(todoProgress): fork; absent on upstream daemons.
+    todoProgress: snapshot.todoProgress,
+    // COMPAT(spend): fork; absent on daemons without `features.spend`.
+    pausedAt: snapshot.pausedAt,
+    // COMPAT(compactingSince): added in v0.23.0, absent on older daemons.
+    compactingSince: snapshot.compactingSince,
+    // COMPAT(chatHold): fork; absent on daemons without `features.chatHold`.
+    pausedBy: snapshot.pausedBy,
+    // COMPAT(hiddenChats): fork; absent on daemons without `features.hiddenChats`.
+    hiddenFromAgents: snapshot.hiddenFromAgents === true,
+    ownerDrafts: snapshot.ownerDrafts,
   };
 }

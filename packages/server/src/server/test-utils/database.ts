@@ -55,6 +55,7 @@ export function interceptDatabase(
       return result;
     },
     read: (fn) => database.read((sql) => fn(observe(sql, hooks.onQuery))),
+    flush: () => database.flush(),
     close: () => database.close(),
   };
 }

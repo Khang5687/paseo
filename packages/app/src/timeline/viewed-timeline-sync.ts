@@ -16,9 +16,11 @@ import {
 import { useCreateFlowStore } from "@/stores/create-flow-store";
 import type { AgentSnapshotPayload, SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import {
+  getHostConfirmedClientMessageIds,
   getSendingClientMessageIds,
   hasActiveMessageSubmission,
 } from "@/composer/submission/model";
+import { findTimelineSendCopyNotes, warnSendCopyNotes } from "@/timeline/send-copy-diagnostics";
 import { hiddenTimelineRetentionLimit } from "@/constants/resource-budget";
 import {
   getInitDeferred,
@@ -297,6 +299,11 @@ export interface TimelineResponseApplyOptions {
    * caller immediately supersedes it with a fresh tail fetch.
    */
   discardOnOverflow?: boolean;
+  /**
+   * The page was kept for a while. Live rows may have updated what it holds, so it is `"stale"`
+   * once anything was added to the chat after it was served.
+   */
+  readAhead?: boolean;
 }
 
 export type TimelineResponsePayload = Extract<
@@ -433,6 +440,8 @@ function applyAuthoritativeTimelineResponse(input: {
   const activeInitDeferred = getInitDeferred(initKey);
   const currentCursor =
     timeline.status === "synced" ? (timeline.range ?? undefined) : input.cachedCursor;
+  const submissions = session?.messageSubmissions.get(agentId);
+  const sendingClientMessageIds = getSendingClientMessageIds(submissions);
   const result = processTimelineResponse({
     openTurnId: streamingTurnId(session, agentId),
     payload,
@@ -442,7 +451,8 @@ function applyAuthoritativeTimelineResponse(input: {
     isInitializing: session?.initializingAgents.get(agentId) === true,
     hasActiveInitDeferred: Boolean(activeInitDeferred),
     initRequestDirection: activeInitDeferred?.requestDirection ?? "tail",
-    sendingClientMessageIds: getSendingClientMessageIds(session?.messageSubmissions.get(agentId)),
+    sendingClientMessageIds,
+    hostConfirmedClientMessageIds: getHostConfirmedClientMessageIds(submissions),
   });
 
   if (result.error) {
@@ -450,6 +460,17 @@ function applyAuthoritativeTimelineResponse(input: {
     if (result.initResolution === "reject") rejectInitDeferred(initKey, new Error(result.error));
     return { changed: false };
   }
+  warnSendCopyNotes(
+    findTimelineSendCopyNotes({
+      agentId,
+      path: payload.reset ? `${payload.direction}-reset` : payload.direction,
+      sendingClientMessageIds,
+      acknowledgedClientMessageIds: result.acknowledgedClientMessageIds,
+      tail: result.tail,
+      head: result.head,
+      previousCursor: currentCursor,
+    }),
+  );
 
   const synchronized = isTimelineResumeSnapshotAuthoritative({
     direction: payload.direction,
@@ -518,6 +539,7 @@ export interface ViewedTimelineSyncPorts {
   isArchived(agentId: string): boolean;
   /** Whether the transcript is still needed while hidden: a mounted view or an unsent message. */
   isInUse(agentId: string): boolean;
+  liveScope: TimelineLiveScope;
   /** How many hidden chats that nothing is using keep their transcript. */
   hiddenTimelineLimit: number;
   /**
@@ -583,6 +605,8 @@ export type ViewedTimelineStatus =
 
 export interface ViewedTimelineUiBridge {
   replaceVisibleAgentIds(sourceId: string, agentIds: string[]): void;
+  /** Whether any viewer shows the chat now. Listeners hear when that changes. */
+  isVisible(agentId: string): boolean;
   subscribe(listener: () => void): () => void;
   getAgentTimelineStatus(agentId: string): ViewedTimelineStatus;
   getAgentTimelineError(agentId: string): string | null;
@@ -620,6 +644,7 @@ export type ViewedTimelineOwnerPorts = Omit<
   | "prepare"
   | "isArchived"
   | "isInUse"
+  | "liveScope"
   | "hiddenTimelineLimit"
   | "residentAgentIds"
   | "onMembershipPublished"
@@ -688,6 +713,7 @@ export function createViewedTimelineOwner(input: {
   serverId: string;
   replica: TimelineReplica;
   replaceDemandedAgentIds: (agentIds: string[]) => void;
+  liveScope: TimelineLiveScope;
   applyTurnLiveness: (agentId: string, transitions: readonly TurnLivenessTransition[]) => void;
   ports: ViewedTimelineOwnerPorts;
 }): ViewedTimelineOwner {
@@ -698,6 +724,7 @@ export function createViewedTimelineOwner(input: {
   const initialSession = useSessionStore.getState().sessions[input.serverId];
   const sync = createViewedTimelineSync({
     ...input.ports,
+    liveScope: input.liveScope,
     isArchived,
     isInUse: (agentId) => {
       const session = useSessionStore.getState().sessions[input.serverId];
@@ -748,7 +775,6 @@ export function createViewedTimelineOwner(input: {
   const streamQueue = createSessionAgentStreamReducerQueue({
     serverId: input.serverId,
     setAgentStreamState: (...args) => useSessionStore.getState().setAgentStreamState(...args),
-    setAgentTimelineCursor: (...args) => useSessionStore.getState().setAgentTimelineCursor(...args),
     recoverTimelineGap: (agentId, cursor) => sync.recoverGap(agentId, cursor),
     onCommitted: (agentId) => input.replica.timelineUpdated(agentId),
   });
@@ -781,6 +807,16 @@ export function createViewedTimelineOwner(input: {
       // A read that answers after its chat was released must not bring it back.
       if (!sync.isResident(receivedPayload.agentId)) return "discarded";
       if (retirements.servedBefore(receivedPayload)) return "stale";
+      if (options?.readAhead) {
+        const session = useSessionStore.getState().sessions[input.serverId];
+        const loaded = session?.agentTimelineCursor.get(receivedPayload.agentId);
+        if (
+          loaded?.epoch !== receivedPayload.epoch ||
+          loaded.endSeq > receivedPayload.window.maxSeq
+        ) {
+          return "stale";
+        }
+      }
       retirements.notePage(receivedPayload);
       // An overflowing resume after-page is immediately superseded by fetchLatestTail.
       // Signaling "overflow" keeps the cached timeline stable until the authoritative tail lands.
@@ -942,6 +978,30 @@ function sameAgentIds(left: string[], right: string[]): boolean {
   return left.length === right.length && left.every((agentId, index) => agentId === right[index]);
 }
 
+/**
+ * Which chats hold a live timeline subscription.
+ *
+ * - `opened` (desktop and browser): every chat this session opened that still has a tab, so
+ *   switching tabs never waits on a catch-up.
+ * - `visible` (phones and tablets): only the chats on screen, and none while the app is not
+ *   active. Each live update costs decryption, parsing and a store commit, which a phone pays in
+ *   battery for chats nobody is looking at. A chat that leaves the set keeps its transcript up to
+ *   `hiddenTimelineLimit` and catches up from its cursor when it is shown again.
+ */
+export type TimelineLiveScope = "opened" | "visible";
+
+export function resolveLiveTimelineAgentIds(input: {
+  scope: TimelineLiveScope;
+  active: boolean;
+  openedAgentIds: string[];
+  visibleAgentIds: string[];
+}): string[] {
+  if (input.scope === "opened") {
+    return normalizeAgentIds([...input.openedAgentIds, ...input.visibleAgentIds]);
+  }
+  return input.active ? normalizeAgentIds(input.visibleAgentIds) : [];
+}
+
 export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): ViewedTimelineMembership {
   const sources = new Map<string, string[]>();
   const catchUps = new Map<string, CatchUpState>();
@@ -986,8 +1046,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   let freshnessCheckOwed = false;
   // Chats this session has opened. Visibility is the only way in, so an agent is never
   // subscribed — and never resumed on the daemon — until the user actually opens it.
-  // Membership then survives hiding, workspace switches, backgrounding and reconnect;
-  // only closing the tab or ending the session takes it out.
+  // Under the `opened` scope, membership then survives hiding, workspace switches,
+  // backgrounding and reconnect; only closing the tab or ending the session takes it out.
   let openedAgentIds: string[] = [];
   // Every chat that still has its transcript, least recently shown first. A closed tab stays
   // here: its transcript is in memory until this order releases it.
@@ -1475,7 +1535,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
 
   const commitDesiredMembership = (
     nextDesired: string[],
-    options: { resetCatchUpStatus?: boolean } = {},
+    // A chat released because the app went inactive still owes its catch-up on return.
+    options: { resetCatchUpStatus?: boolean; inactive?: boolean } = {},
   ) => {
     let statusChanged = false;
     if (options.resetCatchUpStatus) {
@@ -1518,7 +1579,7 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     desired = nextDesired;
     ports.replaceDemandedAgentIds(desired);
     membershipGeneration += 1;
-    for (const agentId of released) ports.onCatchUpEnded(agentId);
+    if (!options.inactive) for (const agentId of released) ports.onCatchUpEnded(agentId);
     notifyListeners();
     void reconcileMembership();
   };
@@ -1540,15 +1601,24 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   const isResident = (agentId: string) =>
     isVisible(agentId) || (!evicted.has(agentId) && !ports.isArchived(agentId));
 
-  const publishVisibleMembership = () => {
+  const publishVisibleMembership = (commit: { inactive?: boolean } = {}) => {
     const visible = visibleAgentIds();
     endHiddenResidencies(visible);
     openedAgentIds = openedAgentIds.filter(isResident);
-    commitDesiredMembership(normalizeAgentIds([...openedAgentIds, ...visible]));
+    commitDesiredMembership(
+      resolveLiveTimelineAgentIds({
+        scope: ports.liveScope,
+        active,
+        openedAgentIds,
+        visibleAgentIds: visible,
+      }),
+      commit,
+    );
     ports.onMembershipPublished();
   };
 
   return {
+    isVisible,
     isResident,
     shownAgentIds: () => [...shownOrder],
     archiveChanged() {
@@ -1593,11 +1663,18 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         }
       }
       startAcknowledgedCatchUps();
+      const visible = visibleAgentIds();
+      if (
+        visible.length !== previouslyVisible.size ||
+        visible.some((agentId) => !previouslyVisible.has(agentId))
+      ) {
+        notifyListeners();
+      }
     },
     setActive(nextActive) {
       if (active === nextActive) return;
       active = nextActive;
-      publishVisibleMembership();
+      publishVisibleMembership({ inactive: !active });
       if (!active) {
         startAcknowledgedCatchUps();
         return;

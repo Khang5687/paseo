@@ -1,11 +1,28 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { setImmediate as waitForImmediate } from "node:timers/promises";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constant,
+  constantFrom,
+  integer,
+  oneof,
+  record,
+} from "fast-check";
 import { expect, test, vi } from "vitest";
 
+import { createTempDir } from "../../test-utils/temp-dir.js";
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { AgentManager } from "./agent-manager.js";
-import { AgentNotFoundError, ensureAgentLoaded, loadAgentHistory } from "./agent-loading.js";
+import {
+  AgentNotFoundError,
+  ensureAgentLoaded,
+  loadAgentHistory,
+  readHistoryInBackground,
+} from "./agent-loading.js";
 import { startAgentRun } from "./agent-prompt.js";
 import {
   TestAgentStorage as AgentStorage,
@@ -22,6 +39,113 @@ import type {
 } from "./agent-sdk-types.js";
 import { createTestAgentClient, createTestAgentClients } from "../test-utils/fake-agent-client.js";
 import { createDaemonTestContext } from "../test-utils/daemon-test-context.js";
+import { createTestAgentMessages } from "../test-utils/agent-messages.js";
+
+type CheckAnswer = "yes" | "no" | "error" | "late" | "lost";
+
+/** A provider whose availability check gives the listed answers, then "yes". */
+function createFaultyCheckClient() {
+  let answers: CheckAnswer[] = [];
+  const started: string[] = [];
+  const base = createTestAgentClient("codex", {
+    onStartTurn: (prompt) => started.push(JSON.stringify(prompt)),
+  });
+  const client: AgentClient = {
+    provider: base.provider,
+    capabilities: base.capabilities,
+    createSession: (...args) => base.createSession(...args),
+    resumeSession: (...args) => base.resumeSession(...args),
+    fetchCatalog: (options) => base.fetchCatalog(options),
+    isAvailable: async () => {
+      const answer = answers.shift() ?? "yes";
+      if (answer === "error") throw new Error("check failed");
+      // The process launcher answers after the deadline, or never.
+      if (answer === "late" || answer === "lost") {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        if (answer === "late") setTimeout(resolve, 60);
+        await promise;
+      }
+      return answer !== "no";
+    },
+  };
+  return {
+    client,
+    started: (text: string) => started.some((prompt) => prompt.includes(text)),
+    setAnswers(next: readonly CheckAnswer[]) {
+      answers = [...next];
+    },
+  };
+}
+
+/** Wakes two sleeping agents, one by message and one directly, and creates a third meanwhile. */
+async function wakeAndCreateWith(answers: readonly CheckAnswer[]): Promise<void> {
+  const root = await mkdtemp(path.join(tmpdir(), "agent-loading-check-faults-"));
+  const logger = createTestLogger();
+  const provider = createFaultyCheckClient();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const manager = new AgentManager({
+    clients: { codex: provider.client },
+    registry: storage,
+    logger,
+    rescueTimeouts: { providerCheckMs: 30 },
+  });
+  const deps = { agentManager: manager, agentStorage: storage, logger };
+  const messages = createTestAgentMessages(deps);
+  const create = () =>
+    manager.createAgent({ provider: "codex", cwd: root }, undefined, { workspaceId: undefined });
+  const [messaged, loaded] = [(await create()).id, (await create()).id];
+  const send = (text: string, activeTurnBehavior: "steer" | "interrupt") =>
+    messages.enqueue({
+      recipientId: messaged,
+      messageId: text,
+      text,
+      source: { kind: "agent-message", agentId: "sender" },
+      activeTurnBehavior,
+    });
+  try {
+    await manager.closeAgent(messaged);
+    await manager.closeAgent(loaded);
+    manager.invalidateProviderAvailability("codex");
+    provider.setAnswers(answers);
+
+    // A start that never ends fails here, on the test's own timeout.
+    const [starts] = await Promise.all([
+      Promise.allSettled([ensureAgentLoaded(loaded, deps), create()]),
+      send("first steer", "steer"),
+      send("then interrupt", "interrupt"),
+    ]);
+    for (const start of starts) {
+      if (start.status === "fulfilled") {
+        expect(manager.getAgent(start.value.id)).not.toBeNull();
+      } else {
+        expect(String(start.reason)).toMatch(/not available|did not answer/);
+      }
+    }
+
+    provider.setAnswers([]);
+    manager.invalidateProviderAvailability("codex");
+    await expect(ensureAgentLoaded(loaded, deps)).resolves.toMatchObject({ id: loaded });
+    await send("next message", "steer");
+    await expect
+      .poll(() => ["first steer", "then interrupt", "next message"].map(provider.started), {
+        timeout: 10_000,
+      })
+      .toEqual([true, true, true]);
+  } finally {
+    await messages.close();
+    for (const agent of manager.listAgents()) await manager.closeAgent(agent.id);
+    await manager.flush();
+    await storage.flush();
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+test("whatever the availability check does, a wake-up and a create end, and the next message works", async () => {
+  const answer = constantFrom<CheckAnswer>("yes", "no", "error", "late", "lost");
+  await assertProperty(asyncProperty(array(answer, { maxLength: 8 }), wakeAndCreateWith), {
+    numRuns: 25,
+  });
+}, 60_000);
 
 test("loads archived records for history and active records with the interactive default", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "agent-loading-purpose-"));
@@ -470,6 +594,8 @@ test.each([
       );
       const ctx = await createDaemonTestContext({
         paseoHomeRoot: root,
+        // The background search reader would open the chat first, before the client listens.
+        messageSearchBackfill: false,
         agentClients: createTestAgentClients({
           historyEvents: [
             {
@@ -492,12 +618,14 @@ test.each([
             direction: "tail",
             limit: 50,
           });
-          await ctx.client.fetchAgents();
           expect(page.entries.map(({ item }) => item)).toEqual(
             persistence
               ? [expect.objectContaining({ type: "user_message", text: "saved question" })]
               : [],
           );
+          // The daemon sends an agent's updates in order but behind the page it answers with, so
+          // wait for the last one. A busy status would have come before it.
+          await vi.waitFor(() => expect(statuses).toContain("idle"), { timeout: 10_000 });
           expect([...statuses]).toEqual(["idle"]);
         } finally {
           stop();
@@ -656,9 +784,9 @@ test.each(["mode", "thinking", "rewind"])(
         expect(resumedLaunches[0]?.thinkingOptionId).toBe("high");
       }
       expect(manager.getAgent(agentId)?.currentModeId).toBe("full");
-      const resumedSession = runtime
-        .allSessions()
-        .find((session) => session.state.sessionFile === sessionFile);
+      // Found by launch: a rewound session has moved on to the file its branch made.
+      const resumedSession =
+        runtime.allSessions()[runtime.recordedLaunches.indexOf(resumedLaunches[0])];
       expect(resumedSession).toBeDefined();
       if (!resumedSession) throw new Error("Expected resumed OMP session");
       // The run reads its timeline before the provider starts the turn.
@@ -684,6 +812,182 @@ test.each(["mode", "thinking", "rewind"])(
     }
   },
   30000,
+);
+
+test("rule: a background read never closes a chat anyone else opened, and closes one nobody did", async () => {
+  const root = await createTempDir("agent-loading-background-rule-");
+  const logger = createTestLogger();
+  const storage = new AgentStorage(path.join(root, "agents"), logger);
+  const baseClient = createTestAgentClients().codex;
+  if (!baseClient) throw new Error("expected Codex test client");
+  // Each time a chat's process starts, it waits for this.
+  let starting: { begun: () => void; go: Promise<void> } | null = null;
+  const client: AgentClient = {
+    provider: baseClient.provider,
+    capabilities: baseClient.capabilities,
+    createSession: async (config, launchContext) =>
+      await baseClient.createSession(config, launchContext),
+    resumeSession: async (handle, overrides, launchContext) => {
+      starting?.begun();
+      await starting?.go;
+      return await baseClient.resumeSession(handle, overrides, launchContext);
+    },
+    fetchCatalog: async (options) => await baseClient.fetchCatalog(options),
+    isAvailable: async () => await baseClient.isAvailable(),
+  };
+  const agentId = "00000000-0000-4000-8000-000000000703";
+  const startDaemon = () =>
+    new AgentManager({ clients: { codex: client }, registry: storage, logger });
+  const first = startDaemon();
+  await first.createAgent({ provider: "codex", cwd: root }, agentId, { workspaceId: "wks-a" });
+  await first.closeAgent(agentId);
+  await first.flush();
+
+  const opening = oneof(
+    record({ how: constant("read the timeline" as const), when: constantFrom("before", "during") }),
+    record({ how: constant("load" as const), when: constantFrom("before", "during", "after") }),
+    // It only shows when nothing else opens the chat too, so it comes up often.
+    {
+      weight: 3,
+      arbitrary: record({ how: constant("load" as const), when: constant("still opening") }),
+    },
+  );
+  await assertProperty(
+    asyncProperty(
+      array(opening, { maxLength: 3 }),
+      integer({ min: 1, max: 3 }),
+      integer({ min: 0, max: 3 }),
+      async (openings, readCount, ticks) => {
+        // A restarted daemon holds no history, so reading the chat starts its process.
+        const agentManager = startDaemon();
+        const deps = { agentManager, agentStorage: storage, logger };
+        const open = (when: string) =>
+          openings
+            .filter((candidate) => candidate.when === when)
+            .map(({ how }) =>
+              how === "load" ? ensureAgentLoaded(agentId, deps) : loadAgentHistory(agentId, deps),
+            );
+        await Promise.all(open("before"));
+
+        let go = () => {};
+        const begun = new Promise<void>((resolve) => {
+          starting = { begun: resolve, go: new Promise((release) => (go = release)) };
+        });
+        const early = open("still opening");
+        if (early.length > 0 && !agentManager.getAgent(agentId)) await begun;
+        const reads = Array.from({ length: readCount }, () =>
+          readHistoryInBackground(agentId, { ...deps, purpose: "history" }),
+        );
+        if (!agentManager.getAgent(agentId)) await begun;
+        const during = open("during");
+        go();
+        for (let tick = 0; tick < ticks; tick += 1) await waitForImmediate();
+        await Promise.all([...early, ...reads, ...during, ...open("after")]);
+
+        const isOpen = agentManager.getAgent(agentId) !== null;
+        starting = null;
+        if (isOpen) await agentManager.closeAgent(agentId);
+        await agentManager.flush();
+        expect(isOpen).toBe(openings.length > 0);
+      },
+    ),
+  );
+  await storage.flush();
+});
+
+test.each([
+  ["a timeline read", loadAgentHistory],
+  ["a load", ensureAgentLoaded],
+] as const)(
+  "a background history read leaves open a chat the owner opens meanwhile (%s)",
+  async (_open, openChat) => {
+    const root = await mkdtemp(path.join(tmpdir(), "agent-loading-background-read-"));
+    const logger = createTestLogger();
+    const storage = new AgentStorage(path.join(root, "agents"), logger);
+    const baseClient = createTestAgentClients().codex;
+    if (!baseClient) {
+      throw new Error("expected Codex test client");
+    }
+    let holdResume: { started: () => void; release: Promise<void> } | null = null;
+    const client: AgentClient = {
+      provider: baseClient.provider,
+      capabilities: baseClient.capabilities,
+      createSession: async (config: AgentSessionConfig, launchContext?: AgentLaunchContext) =>
+        await baseClient.createSession(config, launchContext),
+      resumeSession: async (
+        handle: AgentPersistenceHandle,
+        overrides?: Partial<AgentSessionConfig>,
+        launchContext?: AgentLaunchContext,
+      ) => {
+        const hold = holdResume;
+        if (hold) {
+          hold.started();
+          await hold.release;
+        }
+        return await baseClient.resumeSession(handle, overrides, launchContext);
+      },
+      fetchCatalog: async (options) => await baseClient.fetchCatalog(options),
+      isAvailable: async () => await baseClient.isAvailable(),
+    };
+    const aloneId = "00000000-0000-4000-8000-000000000701";
+    const openedId = "00000000-0000-4000-8000-000000000702";
+    const managers: AgentManager[] = [];
+    function startDaemon(): AgentManager {
+      const manager = new AgentManager({ clients: { codex: client }, registry: storage, logger });
+      managers.push(manager);
+      return manager;
+    }
+
+    try {
+      const first = startDaemon();
+      for (const agentId of [aloneId, openedId]) {
+        await first.createAgent({ provider: "codex", cwd: root }, agentId, {
+          workspaceId: "workspace-a",
+        });
+        await first.closeAgent(agentId);
+      }
+      await first.flush();
+      await storage.flush();
+
+      // A restarted daemon has none of these chats' history, so reading one loads its runtime.
+      const manager = startDaemon();
+      const deps = { agentManager: manager, agentStorage: storage, logger };
+
+      // Nobody else asks for the chat: the read closes the runtime it loaded.
+      await readHistoryInBackground(aloneId, { ...deps, purpose: "history" });
+      expect(manager.getAgent(aloneId)).toBeNull();
+      expect(await manager.hasStoredHistory(aloneId)).toBe(true);
+
+      // The owner opens the chat while the read still holds it.
+      let started!: () => void;
+      const resumeStarted = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let release!: () => void;
+      holdResume = {
+        started,
+        release: new Promise<void>((resolve) => {
+          release = resolve;
+        }),
+      };
+      const read = readHistoryInBackground(openedId, { ...deps, purpose: "history" });
+      await resumeStarted;
+      const opened = openChat(openedId, deps);
+      release();
+      await Promise.all([read, opened]);
+
+      expect(manager.getAgent(openedId)).toMatchObject({ id: openedId });
+    } finally {
+      for (const manager of managers) {
+        for (const agentId of [aloneId, openedId]) {
+          await manager.closeAgent(agentId).catch(() => undefined);
+        }
+        await manager.flush().catch(() => undefined);
+      }
+      await storage.flush().catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  },
 );
 
 test("two AgentManager instances loading the same agentId concurrently do not share pending initializations", async () => {

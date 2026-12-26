@@ -1,0 +1,10 @@
+{
+  "pr": 341,
+  "title": "fix(app): keep ONNX Runtime classes in minified Android builds",
+  "tests": [
+    "scripts/fork-android-r8.test.mjs",
+    "packages/app/src/voice/wake-word/wake-word-controller.test.ts",
+    "packages/app/src/voice/voice-runtime.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts"
+  ]
+}

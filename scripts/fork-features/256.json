@@ -1,0 +1,5 @@
+{
+  "pr": 256,
+  "title": "fix(fork): drop Expo's stale typed route list before fork-check typecheck",
+  "tests": ["scripts/fork-lib.test.mjs"]
+}

@@ -1,11 +1,30 @@
+import {
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  nat,
+  record,
+} from "fast-check";
 import { describe, expect, it, vi } from "vitest";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import {
+  DaemonConnectionError,
+  type FileUploadInput,
+} from "@getpaseo/client/internal/daemon-client";
+import { queryClient } from "@/data/query-client";
+import { DEFAULT_CLIENT_SETTINGS } from "@/hooks/use-settings";
+import { APP_SETTINGS_QUERY_KEY } from "@/hooks/use-settings/storage";
+import { readUploadSourceBytes, uploadSourceFromBytes } from "@/attachments/upload-source";
+import { FILE_UPLOAD_LIMIT_CHOICES } from "@/attachments/upload-limit";
 import { createAgentQueueModel } from "@/agent-queue/model";
 import { createLocalFileAttachmentStore } from "@/attachments/local-file-attachment-store";
 import { queuedItem, startAgentQueueDaemon } from "@/test/agent-queue-daemon";
 import { garbageCollectAttachments, persistAttachmentFromBytes } from "@/attachments/service";
 import { __setAttachmentStoreForTests } from "@/attachments/store";
 import { createTestAttachmentFileSystem } from "@/attachments/test-attachment-file-system";
-import { FileUploadTooLargeError, RELAY_UPLOAD_MAX_BYTES } from "@/attachments/upload-limit";
+import type { OutboxEntry, OutboxSendResult } from "@/composer/outbox/model";
 import type {
   AgentAttachment,
   ForgeSearchItem,
@@ -38,6 +57,9 @@ import {
   openComposerAttachment,
   pickAndPersistImages,
   removeComposerAttachmentAtIndex,
+  appendNoteList,
+  replaceComposerImage,
+  appendMarkedPhoto,
   toggleForgeAttachment,
   toggleForgeAttachmentFromPicker,
   type MessageSubmissionWriter,
@@ -45,6 +67,7 @@ import {
   type ComposerCancelClient,
   type ComposerSendClient,
 } from "./actions";
+import { findMessageDelivery, type DeliveryCheckClient } from "@/composer/submission/delivery";
 
 const imageMetadata: AttachmentMetadata = {
   id: "img-1",
@@ -201,14 +224,13 @@ function createFakeSendClient(
   } = {},
 ): ComposerSendClient & {
   calls: FakeSendCall[];
-  uploadCalls: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }>;
+  uploadCalls: FileUploadInput[];
 } {
   const calls: FakeSendCall[] = [];
-  const uploadCalls: Array<{ fileName: string; mimeType: string; bytes: Uint8Array }> = [];
+  const uploadCalls: FileUploadInput[] = [];
   return {
     calls,
     uploadCalls,
-    isRelayed: false,
     getLastServerInfoMessage: () => ({
       features: { uploadedImageAttachments: options.uploadedImageAttachments ?? true },
     }),
@@ -229,7 +251,7 @@ function createFakeSendClient(
           id: `upload_${uploadCalls.length}`,
           fileName: input.fileName,
           mimeType: input.mimeType,
-          size: input.bytes.byteLength,
+          size: input.source?.size ?? input.bytes?.byteLength ?? 0,
           path: `/home/user/.paseo/uploads/upload_${uploadCalls.length}/${input.fileName}`,
         },
         error: null,
@@ -322,6 +344,95 @@ const passthroughUploadImages = async (
     path: `/home/user/.paseo/uploads/upload_${image.id}/${image.fileName ?? `${image.id}.png`}`,
     role: "image",
   }));
+
+/** What a host does with a message, and how much of the chat is around it by the time it is asked. */
+const lostSends = record({
+  how: constantFrom("ran it", "queued it", "never got it"),
+  givesItsOwnId: boolean(),
+  earlier: nat(12),
+  /** Rows the chat added after the app last read it and before the message arrived. */
+  between: nat(12),
+  later: nat(12),
+  pageSize: integer({ min: 1, max: 6 }),
+  whileWorking: boolean(),
+});
+
+it("rule: a message whose answer was lost comes back to him only when the host never got it", async () => {
+  let runs = 0;
+  await assertProperty(
+    asyncProperty(lostSends, async (lost) => {
+      const { how, givesItsOwnId, earlier, between, later, pageSize, whileWorking } = lost;
+      runs += 1;
+      const agentId = `agent-${runs}`;
+      const history: { messageId: string; clientMessageId?: string }[] = [];
+      const addRows = (name: string, count: number) => {
+        for (let index = 0; index < count; index += 1)
+          history.push({ messageId: `${name}-${index}` });
+      };
+      addRows("before", earlier);
+      const queued = new Set<string>();
+      const host: DeliveryCheckClient = {
+        queueHolds: async (_agentId, messageId) => queued.has(messageId),
+        fetchAgentTimeline: async (_agentId, options) => {
+          const from = options.cursor?.seq ?? 0;
+          const rows = history.slice(from, from + pageSize);
+          const end = from + rows.length;
+          return {
+            entries: rows.map((ids, index) => ({
+              provider: "claude",
+              item: Object.assign({ type: "user_message" as const, text: ids.messageId }, ids),
+              timestamp: "2026-12-12T00:00:00.000Z",
+              seqStart: from + index + 1,
+              seqEnd: from + index + 1,
+              sourceSeqRanges: [],
+              collapsed: [],
+            })),
+            hasNewer: end < history.length,
+            endCursor: { epoch: "e1", seq: end },
+          };
+        },
+      };
+      const client = createFakeSendClient({
+        rejection: Object.assign(new Error("Transport closed"), { outcome: "unknown" as const }),
+        beforeRejection: ({ options }) => {
+          const id = options.messageId!;
+          addRows("between", between);
+          if (how === "ran it")
+            history.push(
+              givesItsOwnId ? { messageId: "host-1", clientMessageId: id } : { messageId: id },
+            );
+          if (how === "queued it") queued.add(id);
+          addRows("after", later);
+        },
+      });
+      const message = {
+        client,
+        agentId,
+        text: "Fix the login",
+        attachments: [],
+        checkDelivery: (clientMessageId: string) =>
+          findMessageDelivery(host, {
+            agentId,
+            clientMessageId,
+            since: { epoch: "e1", seq: earlier },
+          }),
+      };
+      const sent = whileWorking
+        ? enqueueComposerAgentMessage(message)
+        : dispatchComposerAgentMessage({
+            ...message,
+            uploadImages: passthroughUploadImages,
+            submission: createFakeStream(),
+          });
+      const outcome = await sent.then(
+        () => "sent",
+        () => "comes back",
+      );
+      expect(outcome).toBe(how === "never got it" ? "comes back" : "sent");
+      expect(client.calls).toHaveLength(1);
+    }),
+  );
+});
 
 describe("cancelComposerAgent", () => {
   function baseInput(): {
@@ -502,6 +613,40 @@ describe("dispatchComposerAgentMessage", () => {
     expect(client.calls[0]?.options.activeTurnBehavior).toBe("steer");
   });
 
+  it("sends a dictated message to the agent in the spoken-input tag", async () => {
+    const client = createFakeSendClient();
+
+    await dispatchComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "fix the login bug",
+      spoken: true,
+      attachments: [],
+      uploadImages: async () => [],
+      submission: createFakeStream(),
+    });
+
+    expect(client.calls[0]?.text).toBe(wrapSpokenInput("fix the login bug", "dictation"));
+  });
+
+  it("shows a message with no words as the run results the host will add to it", async () => {
+    const client = createFakeSendClient();
+    const stream = createFakeStream();
+    const runResults = [{ label: "C7", exitCode: 0, lines: ["ok"] }];
+    const send = { client, agentId: "agent", attachments: [], runResults };
+
+    await dispatchComposerAgentMessage({ ...send, text: "", submission: stream });
+    await enqueueComposerAgentMessage({ ...send, text: "" });
+    await dispatchComposerAgentMessage({ ...send, text: "see this", submission: stream });
+
+    expect(client.calls.map((call) => call.text)).toEqual(["", "", "see this"]);
+    const shown = [...(stream.tail.get("agent") ?? []), ...(stream.head.get("agent") ?? [])];
+    expect(shown.flatMap((row) => (row.kind === "user_message" ? [row.text] : []))).toEqual([
+      "ran C7, exit 0, last 1 line:\n```text\nok\n```",
+      "see this",
+    ]);
+  });
+
   it("never stamps a client-guessed turnId on optimistic user messages", async () => {
     const steerClient = createFakeSendClient();
     const steerStream = createFakeStream();
@@ -642,6 +787,237 @@ describe("dispatchComposerAgentMessage", () => {
     ).rejects.toBe(transportError);
   });
 
+  describe("when the send loses its answer after the message left", () => {
+    const lostAnswer = () =>
+      Object.assign(new Error("Transport closed"), { outcome: "unknown" as const });
+    const sentTexts = (stream: FakeStream) =>
+      [...(stream.tail.get("agent") ?? []), ...(stream.head.get("agent") ?? [])].flatMap((item) =>
+        item.kind === "user_message" ? [item.text] : [],
+      );
+
+    it("keeps a message the host ran instead of handing it back to be sent again", async () => {
+      const client = createFakeSendClient({ rejection: lostAnswer() });
+      const stream = createFakeStream();
+      const checked: string[] = [];
+
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "run once",
+        attachments: [],
+        uploadImages: passthroughUploadImages,
+        submission: stream,
+        checkDelivery: async (clientMessageId) => {
+          checked.push(clientMessageId);
+          return "delivered";
+        },
+      });
+
+      expect(checked).toEqual([client.calls[0]!.options.messageId]);
+      expect(sentTexts(stream)).toEqual(["run once"]);
+    });
+
+    it("leaves a message the host queued to the queue", async () => {
+      const client = createFakeSendClient({ rejection: lostAnswer() });
+      const stream = createFakeStream();
+
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "queued behind the turn",
+        attachments: [],
+        uploadImages: passthroughUploadImages,
+        submission: stream,
+        checkDelivery: async () => "queued",
+      });
+
+      expect(sentTexts(stream)).toEqual([]);
+    });
+
+    it("fails the send when the host never got the message", async () => {
+      const error = lostAnswer();
+      const client = createFakeSendClient({ rejection: error });
+      const stream = createFakeStream();
+
+      await expect(
+        dispatchComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "never arrived",
+          attachments: [],
+          uploadImages: passthroughUploadImages,
+          submission: stream,
+          checkDelivery: async () => "missing",
+        }),
+      ).rejects.toBe(error);
+      expect(sentTexts(stream)).toEqual([]);
+    });
+
+    // A host that runs a message id once and answers a repeat with the first try's outcome.
+    const sendTo = (
+      host: ComposerSendClient & { calls: FakeSendCall[] },
+      answers: Array<"ok" | "queued" | Error>,
+    ): ComposerSendClient => ({
+      ...host,
+      sendAgentMessage: async (agentId, text, options) => {
+        host.calls.push({ agentId, text, options });
+        const answer = answers.shift() ?? "ok";
+        if (answer instanceof Error) throw answer;
+        return answer === "queued" ? { deliveryStatus: "queued" } : undefined;
+      },
+    });
+    const send = (
+      client: ComposerSendClient,
+      stream: FakeStream,
+      overrides: {
+        agentId?: string;
+        resendClient?: () => ComposerSendClient | null;
+        checkDelivery?: (id: string) => Promise<"missing" | "delivered">;
+      } = {},
+    ) =>
+      dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "look at this",
+        attachments: [],
+        uploadImages: passthroughUploadImages,
+        submission: stream,
+        checkDelivery: async () => "missing",
+        resendClient: () => client,
+        ...overrides,
+      });
+
+    it("sends a message the host does not show again under the same id", async () => {
+      const host = createFakeSendClient();
+      const stream = createFakeStream();
+
+      await send(sendTo(host, [lostAnswer(), "ok"]), stream);
+
+      expect(host.calls).toHaveLength(2);
+      expect(host.calls[1]).toEqual(host.calls[0]);
+      expect(sentTexts(stream)).toEqual(["look at this"]);
+    });
+
+    it("fails with the host's own reason instead of the lost connection", async () => {
+      const reason = new Error("OMP did not start within 20 seconds, so nothing was sent to it");
+      const stream = createFakeStream();
+
+      await expect(
+        send(sendTo(createFakeSendClient(), [lostAnswer(), reason]), stream),
+      ).rejects.toBe(reason);
+      expect(sentTexts(stream)).toEqual([]);
+    });
+
+    it("keeps the first outcome when the repeat never leaves, and stops after three sends", async () => {
+      const first = lostAnswer();
+      const host = createFakeSendClient();
+      const notConnected = () =>
+        new DaemonConnectionError("Transport closed", "DAEMON_CONNECTION_LOST");
+
+      await expect(
+        send(sendTo(host, [first, notConnected(), notConnected(), "ok"]), createFakeStream()),
+      ).rejects.toBe(first);
+      expect(host.calls).toHaveLength(3);
+    });
+
+    it("does not repeat a send to a host that would run it twice", async () => {
+      const first = lostAnswer();
+      const host = createFakeSendClient();
+
+      await expect(
+        send(sendTo(host, [first, "ok"]), createFakeStream(), { resendClient: () => null }),
+      ).rejects.toBe(first);
+      expect(host.calls).toHaveLength(1);
+    });
+
+    it("asks about the earlier send when the user retries an unconfirmed message", async () => {
+      const host = createFakeSendClient();
+      const client = sendTo(host, [lostAnswer(), "ok", "ok"]);
+      const stream = createFakeStream();
+      let delivery: "missing" | "delivered" = "missing";
+      const asked: string[] = [];
+      const options = {
+        agentId: "agent-retry",
+        resendClient: () => null,
+        checkDelivery: async (id: string) => {
+          asked.push(id);
+          return delivery;
+        },
+      };
+      await expect(send(client, stream, options)).rejects.toThrow("Transport closed");
+
+      delivery = "delivered";
+      await send(client, stream, options);
+      expect(host.calls).toHaveLength(1);
+      expect(asked).toEqual([host.calls[0]!.options.messageId, host.calls[0]!.options.messageId]);
+
+      // The same words sent later on purpose are a new message.
+      await send(client, stream, options);
+      expect(host.calls).toHaveLength(2);
+    });
+
+    it("sends the user's retry when the host never got the earlier message", async () => {
+      const host = createFakeSendClient();
+      const client = sendTo(host, [lostAnswer(), "ok"]);
+      const options = { agentId: "agent-lost", resendClient: () => null };
+      await expect(send(client, createFakeStream(), options)).rejects.toThrow("Transport closed");
+      await send(client, createFakeStream(), options);
+      expect(host.calls).toHaveLength(2);
+    });
+
+    it("does not ask the host about a send it refused", async () => {
+      const refusal = new Error("Agent not found");
+      const client = createFakeSendClient({ rejection: refusal });
+      let asked = false;
+      const checkDelivery = async () => {
+        asked = true;
+        return "delivered" as const;
+      };
+
+      await expect(
+        dispatchComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "refused",
+          attachments: [],
+          uploadImages: passthroughUploadImages,
+          submission: createFakeStream(),
+          checkDelivery,
+        }),
+      ).rejects.toBe(refusal);
+      expect(asked).toBe(false);
+    });
+
+    it("counts a queued message the host took as queued", async () => {
+      const client = createFakeSendClient({ rejection: lostAnswer() });
+
+      await expect(
+        enqueueComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "queue me",
+          attachments: [],
+          checkDelivery: async () => "queued",
+        }),
+      ).resolves.toEqual(expect.any(String));
+    });
+
+    it("fails a queued message the host never got", async () => {
+      const error = lostAnswer();
+      const client = createFakeSendClient({ rejection: error });
+
+      await expect(
+        enqueueComposerAgentMessage({
+          client,
+          agentId: "agent",
+          text: "queue me",
+          attachments: [],
+          checkDelivery: async () => "missing",
+        }),
+      ).rejects.toBe(error);
+    });
+  });
+
   it("sends text + uploaded images + structured attachments without inlining base64 and appends user_message to the tail when head is empty", async () => {
     const client = createFakeSendClient();
     const stream = createFakeStream();
@@ -699,6 +1075,115 @@ describe("dispatchComposerAgentMessage", () => {
     expect(userMessage.id).toBe(call.options.messageId);
     expect(userMessage.clientMessageId).toBe(call.options.messageId);
     expect(userMessage.messageId).toBeUndefined();
+  });
+
+  describe("with the phone's to-send list", () => {
+    function outbox(delivery: OutboxSendResult = "delivered") {
+      const entries: OutboxEntry[] = [];
+      return {
+        entries,
+        serverId: "host",
+        since: { epoch: "e1", seq: 7 },
+        send: async (entry: OutboxEntry) => {
+          entries.push(entry);
+          return delivery;
+        },
+      };
+    }
+
+    it("hands a message with photos to the list under the id its timeline row uses", async () => {
+      const client = createFakeSendClient();
+      const stream = createFakeStream();
+      const list = outbox();
+      const image = { ...imageWithId("img-3"), sendOriginal: true };
+
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "two photos",
+        spoken: true,
+        attachments: [
+          { kind: "image", metadata: image },
+          { kind: "github_pr", item: prItem },
+        ],
+        submission: stream,
+        outbox: list,
+      });
+
+      expect(client.calls).toHaveLength(0);
+      expect(client.uploadCalls).toHaveLength(0);
+      expect(list.entries).toHaveLength(1);
+      const [entry] = list.entries;
+      const row = stream.tail.get("agent")?.[0] as Extract<StreamItem, { kind: "user_message" }>;
+      expect(entry).toMatchObject({
+        id: row.clientMessageId,
+        serverId: "host",
+        agentId: "agent",
+        text: "two photos",
+        spoken: true,
+        since: { epoch: "e1", seq: 7 },
+        uploads: [],
+        sendStarted: false,
+        failure: null,
+      });
+      // "Send original size" only changes inline pictures; the stored entry drops it.
+      expect(entry!.attachments).toEqual([
+        { kind: "image", metadata: imageWithId("img-3") },
+        { kind: "github_pr", item: prItem },
+      ]);
+      // Delivered: the optimistic row stays.
+      expect(stream.tail.get("agent")).toHaveLength(1);
+    });
+
+    it("hands a message without photos to the list too, also with no client yet", async () => {
+      const list = outbox();
+      const stream = createFakeStream();
+
+      const sent = await dispatchComposerAgentMessage({
+        client: null,
+        agentId: "agent",
+        text: "no photos",
+        attachments: [],
+        submission: stream,
+        outbox: list,
+      });
+
+      expect(sent).toBe("sent");
+      expect(list.entries[0]).toMatchObject({ text: "no photos", attachments: [] });
+      expect(stream.tail.get("agent")).toHaveLength(1);
+    });
+
+    it("sends what the list cannot store directly", async () => {
+      const list = outbox();
+      const client = createFakeSendClient();
+      await dispatchComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "this button",
+        attachments: [browserElementWorkspaceAttachment()],
+        submission: createFakeStream(),
+        outbox: list,
+      });
+
+      expect(list.entries).toHaveLength(0);
+      expect(client.calls).toHaveLength(1);
+    });
+
+    it("queues a message with photos through the list with the queue behavior", async () => {
+      const client = createFakeSendClient();
+      const list = outbox("queued");
+
+      await enqueueComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "  later  ",
+        attachments: [{ kind: "image", metadata: imageWithId("img-5") }],
+        outbox: list,
+      });
+
+      expect(client.calls).toHaveLength(0);
+      expect(list.entries[0]).toMatchObject({ text: "later", activeTurnBehavior: "queue" });
+    });
   });
 
   it("can send legacy GitHub attachment payloads for old daemons", async () => {
@@ -868,6 +1353,7 @@ describe("enqueueComposerAgentMessage", () => {
         mimeType: "image/png",
       });
       const client = createFakeSendClient();
+      const uploadedBytes: number[][] = [];
 
       await enqueueComposerAgentMessage({
         client: {
@@ -877,6 +1363,14 @@ describe("enqueueComposerAgentMessage", () => {
               // Draft has already been cleared before the queue action runs.
               await garbageCollectAttachments({ referencedIds: new Set() });
             }
+            // Uploads read their bytes lazily, so read them while the upload runs.
+            uploadedBytes.push(
+              Array.from(
+                input.source
+                  ? await readUploadSourceBytes(input.source)
+                  : new Uint8Array(input.bytes ?? new Uint8Array()),
+              ),
+            );
             return await client.uploadFile(input);
           },
         },
@@ -888,7 +1382,7 @@ describe("enqueueComposerAgentMessage", () => {
         ],
       });
 
-      expect(client.uploadCalls.map(({ bytes }) => Array.from(bytes))).toEqual([[1], [2]]);
+      expect(uploadedBytes).toEqual([[1], [2]]);
       expect(client.calls[0]?.options).toMatchObject({
         activeTurnBehavior: "queue",
         attachments: [{ role: "image" }, { role: "image" }],
@@ -920,6 +1414,7 @@ describe("enqueueComposerAgentMessage", () => {
         options: {
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
+          attachmentRefs: [{ attachmentIndex: 1, label: "Image #1" }],
           attachments: [
             review.attachment,
             expect.objectContaining({
@@ -933,10 +1428,31 @@ describe("enqueueComposerAgentMessage", () => {
     ]);
   });
 
+  it("queues a dictated message in the spoken-input tag", async () => {
+    const client = createFakeSendClient();
+
+    await enqueueComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "  run the tests  ",
+      spoken: true,
+      attachments: [],
+    });
+
+    expect(client.calls.map((call) => call.text)).toEqual([
+      wrapSpokenInput("run the tests", "dictation"),
+    ]);
+  });
+
   it("sends nothing for an empty message with no attachments", async () => {
     const client = createFakeSendClient();
 
-    await enqueueComposerAgentMessage({ client, agentId: "agent", text: "  ", attachments: [] });
+    await enqueueComposerAgentMessage({
+      client,
+      agentId: "agent",
+      text: "  ",
+      attachments: [],
+    });
 
     expect(client.calls).toEqual([]);
   });
@@ -956,7 +1472,8 @@ describe("enqueueComposerAgentMessage", () => {
       },
       agentId: "agent",
       text: "do Z",
-      attachments: [],
+      attachments: [{ kind: "image", metadata: imageWithId("img-switch") }],
+      uploadImages: passthroughUploadImages,
       stagedProviderSwitch: {
         provider: "codex",
         model: "gpt-5.4",
@@ -970,7 +1487,11 @@ describe("enqueueComposerAgentMessage", () => {
     };
     await enqueueComposerAgentMessage(input);
     // Nothing to send leaves the switch with the composer.
-    await enqueueComposerAgentMessage({ ...input, text: " " });
+    await enqueueComposerAgentMessage({
+      ...input,
+      text: " ",
+      attachments: [],
+    });
 
     expect(queuedSwitches).toBe(1);
     expect(client.calls).toEqual([]);
@@ -986,7 +1507,8 @@ describe("enqueueComposerAgentMessage", () => {
           text: "do Z",
           messageId: expect.any(String),
           activeTurnBehavior: "queue",
-          attachments: [],
+          attachments: [expect.objectContaining({ id: "upload_img-switch", role: "image" })],
+          attachmentRefs: [{ attachmentIndex: 0, label: "Image #1" }],
         },
       },
     ]);
@@ -997,7 +1519,12 @@ describe("enqueueComposerAgentMessage", () => {
     const client = createFakeSendClient({ rejection });
 
     await expect(
-      enqueueComposerAgentMessage({ client, agentId: "agent", text: "hello", attachments: [] }),
+      enqueueComposerAgentMessage({
+        client,
+        agentId: "agent",
+        text: "hello",
+        attachments: [],
+      }),
     ).rejects.toBe(rejection);
   });
 
@@ -1224,8 +1751,8 @@ describe("attachments restored from a queued message", () => {
     const urls: string[] = [];
     openComposerAttachment({
       attachment: restoredIssue,
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: () => false,
       openExternalUrl: (url) => urls.push(url),
@@ -1262,14 +1789,122 @@ describe("removeComposerAttachmentAtIndex", () => {
   });
 });
 
+describe("appendNoteList", () => {
+  it("puts the list on its own paragraph after the draft text", () => {
+    expect(appendNoteList("Fix these  \n", { list: "1: Bigger\n2:", heading: null })).toBe(
+      "Fix these\n\n1: Bigger\n2:",
+    );
+  });
+
+  it("names the photo when the draft has several", () => {
+    expect(appendNoteList("", { list: "1: Remove", heading: "Photo 2" })).toBe(
+      "Photo 2\n1: Remove",
+    );
+  });
+
+  it("leaves the draft alone when the photo has no pins", () => {
+    expect(appendNoteList("Hello", { list: "", heading: "Photo 1" })).toBe("Hello");
+  });
+});
+
+describe("replaceComposerImage", () => {
+  it("swaps the edited photo into the original's place and leaves the others alone", () => {
+    const first = imageWithId("img-first");
+    const original = imageWithId("img-original");
+    const last = imageWithId("img-last");
+    const edited = imageWithId("img-edited");
+    const attachments = [
+      { kind: "image", metadata: first },
+      { kind: "github_issue", item: issueItem },
+      { kind: "image", metadata: original },
+      { kind: "image", metadata: last },
+    ] satisfies UserComposerAttachment[];
+
+    const next = replaceComposerImage({
+      attachments,
+      originalId: original.id,
+      edited,
+      closeUps: [],
+    });
+
+    expect(next).toEqual([
+      { kind: "image", metadata: first },
+      { kind: "github_issue", item: issueItem },
+      { kind: "image", metadata: edited },
+      { kind: "image", metadata: last },
+    ]);
+  });
+
+  it("adds close-ups at the end so earlier Image #n tokens keep their pictures", () => {
+    const original = imageWithId("img-original");
+    const last = imageWithId("img-last");
+    const edited = imageWithId("img-edited");
+    const closeUp1 = imageWithId("img-close-1");
+    const closeUp2 = imageWithId("img-close-2");
+    const attachments = [
+      { kind: "image", metadata: original },
+      { kind: "image", metadata: last },
+    ] satisfies UserComposerAttachment[];
+
+    const next = replaceComposerImage({
+      attachments,
+      originalId: original.id,
+      edited,
+      closeUps: [closeUp1, closeUp2],
+    });
+
+    expect(next).toEqual([
+      { kind: "image", metadata: edited },
+      { kind: "image", metadata: last },
+      { kind: "image", metadata: closeUp1 },
+      { kind: "image", metadata: closeUp2 },
+    ]);
+  });
+
+  it("changes nothing when the original photo has left the draft", () => {
+    const kept = imageWithId("img-kept");
+    const attachments = [{ kind: "image", metadata: kept }] satisfies UserComposerAttachment[];
+
+    expect(
+      replaceComposerImage({
+        attachments,
+        originalId: "img-gone",
+        edited: imageWithId("img-edited"),
+        closeUps: [imageWithId("img-close")],
+      }),
+    ).toEqual(attachments);
+  });
+});
+
+describe("appendMarkedPhoto", () => {
+  it("adds an agent's marked picture after what the draft holds, close-ups after it", () => {
+    const kept = imageWithId("img-kept");
+    const marked = imageWithId("img-marked");
+    const closeUp = imageWithId("img-close");
+    const attachments = [
+      { kind: "image", metadata: kept },
+      { kind: "github_issue", item: issueItem },
+    ] satisfies UserComposerAttachment[];
+
+    const next = appendMarkedPhoto({ attachments, photo: marked, closeUps: [closeUp] });
+
+    expect(next.photoIndex).toBe(2);
+    expect(next.attachments).toEqual([
+      ...attachments,
+      { kind: "image", metadata: marked },
+      { kind: "image", metadata: closeUp },
+    ]);
+  });
+});
+
 describe("openComposerAttachment", () => {
-  it("opens the lightbox for image attachments", () => {
+  it("hands image attachments to the image opener", () => {
     const image = imageWithId("img-body");
     const lightboxCalls: AttachmentMetadata[] = [];
     const externalUrlCalls: string[] = [];
     openComposerAttachment({
       attachment: { kind: "image", metadata: image },
-      setLightboxMetadata: (metadata) => {
+      openImage: (metadata) => {
         lightboxCalls.push(metadata);
       },
       openWorkspaceAttachment: () => false,
@@ -1286,8 +1921,8 @@ describe("openComposerAttachment", () => {
     const workspaceCalls: ComposerAttachment[] = [];
     openComposerAttachment({
       attachment: review,
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: ({ attachment }) => {
         workspaceCalls.push(attachment);
@@ -1304,8 +1939,8 @@ describe("openComposerAttachment", () => {
     const externalUrlCalls: string[] = [];
     openComposerAttachment({
       attachment: { kind: "github_issue", item: issueItem },
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: () => false,
       openExternalUrl: (url) => {
@@ -1333,8 +1968,8 @@ describe("openComposerAttachment", () => {
           resourceType: "issue",
         },
       },
-      setLightboxMetadata: () => {
-        throw new Error("unexpected lightbox call");
+      openImage: () => {
+        throw new Error("unexpected image open");
       },
       openWorkspaceAttachment: () => false,
       openExternalUrl: (url) => {
@@ -1425,29 +2060,30 @@ describe("findForgeItemByOption / isAttachmentSelectedForForgeItem", () => {
 });
 
 describe("file upload preparation", () => {
-  it("waits for file bytes and daemon acknowledgement before returning the attachment", async () => {
-    let resolveRead!: (bytes: Uint8Array) => void;
-    const read = new Promise<Uint8Array>((resolve) => {
-      resolveRead = resolve;
-    });
+  it("hands the file's source to the upload and waits for daemon acknowledgement", async () => {
     let acknowledge!: (result: Awaited<ReturnType<ComposerSendClient["uploadFile"]>>) => void;
     const response = new Promise<Awaited<ReturnType<ComposerSendClient["uploadFile"]>>>(
       (resolve) => {
         acknowledge = resolve;
       },
     );
-    const sent: string[] = [];
+    const sent: Array<{ fileName: string; bytes: Uint8Array | null }> = [];
     const upload = uploadFileAttachments({
       client: {
-        isRelayed: false,
         uploadFile: async (file) => {
-          sent.push(file.fileName);
-          expect(file.bytes).toEqual(new Uint8Array([1, 2]));
+          sent.push({
+            fileName: file.fileName,
+            bytes: file.source ? await readUploadSourceBytes(file.source) : null,
+          });
           return response;
         },
       },
       files: [
-        { fileName: "sample.bin", mimeType: "application/octet-stream", readBytes: () => read },
+        {
+          fileName: "sample.bin",
+          mimeType: "application/octet-stream",
+          openSource: async () => uploadSourceFromBytes(new Uint8Array([1, 2])),
+        },
       ],
     });
     let completed = false;
@@ -1455,10 +2091,9 @@ describe("file upload preparation", () => {
       completed = true;
       return undefined;
     });
-    expect(sent).toEqual([]);
-    resolveRead(new Uint8Array([1, 2]));
-    await Promise.resolve();
-    expect(sent).toEqual(["sample.bin"]);
+    await vi.waitFor(() =>
+      expect(sent).toEqual([{ fileName: "sample.bin", bytes: new Uint8Array([1, 2]) }]),
+    );
     expect(completed).toBe(false);
     const file = {
       type: "uploaded_file" as const,
@@ -1468,7 +2103,7 @@ describe("file upload preparation", () => {
       size: 2,
       path: "/uploads/sample.bin",
     };
-    acknowledge({ requestId: "req-1", file, error: null });
+    acknowledge({ file, error: null });
     await expect(upload).resolves.toEqual([{ kind: "file", attachment: file }]);
   });
 
@@ -1479,7 +2114,6 @@ describe("file upload preparation", () => {
       await expect(
         uploadFileAttachments({
           client: {
-            isRelayed: true,
             uploadFile: async () => {
               sends++;
               throw new Error("unexpected send");
@@ -1489,48 +2123,69 @@ describe("file upload preparation", () => {
             {
               fileName: "valid.bin",
               mimeType: "application/octet-stream",
-              readBytes: async () => new Uint8Array([1]),
+              openSource: async () => uploadSourceFromBytes(new Uint8Array([1])),
             },
             {
               fileName: "missing.bin",
               mimeType: "application/octet-stream",
-              readBytes: async () => {
-                if (failure === "oversized") return new Uint8Array(RELAY_UPLOAD_MAX_BYTES + 1);
+              openSource: async () => {
+                if (failure === "oversized") return sizedSource(10 * 1024 * 1024 * 1024 + 1);
                 throw new Error("read failed");
               },
             },
           ],
         }),
-      ).rejects.toThrow(failure === "unreadable" ? "read failed" : FileUploadTooLargeError);
+      ).rejects.toThrow(failure === "unreadable" ? "read failed" : "too large");
       expect(sends).toBe(0);
     },
   );
 
-  it("uploads a file over the relay limit when the client is not relayed", async () => {
-    const client = createFakeSendClient();
-
-    const uploaded = await uploadFileAttachments({
-      client,
-      files: [
-        {
-          fileName: "large.bin",
-          mimeType: "application/octet-stream",
-          readBytes: async () => new Uint8Array(RELAY_UPLOAD_MAX_BYTES + 1),
-        },
-      ],
-    });
-
-    expect(uploaded).toEqual([
-      {
-        kind: "file",
-        attachment: expect.objectContaining({
-          fileName: "large.bin",
-          size: RELAY_UPLOAD_MAX_BYTES + 1,
-        }),
-      },
-    ]);
-    expect(client.uploadCalls.map((call) => call.bytes.byteLength)).toEqual([
-      RELAY_UPLOAD_MAX_BYTES + 1,
-    ]);
+  it("refuses files over the limit chosen in Settings and sends files at it", async () => {
+    const MIB = 1024 * 1024;
+    const cases = [
+      { limit: 50 * MIB, size: 50 * MIB + 1, error: "big.bin is too large (max 50 MB)" },
+      { limit: 50 * MIB, size: 50 * MIB, error: null },
+      { limit: 500 * MIB, size: 300 * MIB, error: null },
+      { limit: 10 * 1024 * MIB, size: 10 * 1024 * MIB + 1, error: "(max 10 GB)" },
+    ];
+    try {
+      for (const { limit, size, error } of cases) {
+        expect(FILE_UPLOAD_LIMIT_CHOICES).toContain(limit);
+        queryClient.setQueryData(APP_SETTINGS_QUERY_KEY, {
+          ...DEFAULT_CLIENT_SETTINGS,
+          fileUploadLimitBytes: limit,
+        });
+        const client = createFakeSendClient();
+        const upload = uploadFileAttachments({
+          client,
+          files: [
+            {
+              fileName: "big.bin",
+              mimeType: "application/octet-stream",
+              openSource: async () => sizedSource(size),
+            },
+          ],
+        });
+        if (error) {
+          await expect(upload).rejects.toThrow(error);
+          expect(client.uploadCalls).toEqual([]);
+        } else {
+          await expect(upload).resolves.toHaveLength(1);
+          expect(client.uploadCalls.map((call) => call.source?.size)).toEqual([size]);
+        }
+      }
+    } finally {
+      queryClient.removeQueries({ queryKey: APP_SETTINGS_QUERY_KEY });
+    }
   });
 });
+
+/** A file of `size` bytes that is never read: limits are decided on size alone. */
+function sizedSource(size: number) {
+  return {
+    size,
+    read: async (): Promise<Uint8Array> => {
+      throw new Error("the limit check must not read the file");
+    },
+  };
+}

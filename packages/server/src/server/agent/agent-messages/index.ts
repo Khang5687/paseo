@@ -8,7 +8,10 @@ export {
   prepareAuthoredMessage,
   projectAgentMessages,
   formatSystemNotificationPrompt,
+  queuedMessageSender,
+  withRelaySender,
   type AgentPromptSource,
+  type MessageStamp,
 } from "./envelope.js";
 export {
   AgentMessageWithdrawnError,
@@ -19,6 +22,7 @@ export {
   type AgentMessageReceipt,
   type AgentMessageRemovalReason,
   type ProjectedAgentMessageReceipt,
+  type NotStartedReport,
   type RecipientClosureReason,
   type RecipientStartupStatus,
 } from "./delivery.js";

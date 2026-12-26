@@ -6,6 +6,7 @@ import {
   type NotificationPreferences,
 } from "@getpaseo/protocol/notification-preferences";
 import type { QueryClient } from "@tanstack/react-query";
+import { DEFAULT_COMFORT_SETTINGS, type ComfortSettings } from "@/appearance/comfort/settings";
 import type { DesktopSettings } from "@/desktop/settings/desktop-settings";
 import type { AppLanguage } from "@/i18n/locales";
 import type { SidebarNavPreference } from "@/sidebar-nav";
@@ -23,6 +24,7 @@ import {
   isChecksHiddenByLegacyRowItem,
   type SidebarRowItems,
 } from "@/components/sidebar/display-preferences/row-items";
+import { getIsElectronMac, isNative } from "@/constants/platform";
 import {
   initialContentFontSize,
   initialUiBaseFontSize,
@@ -31,10 +33,17 @@ import {
 } from "@/constants/presentation";
 import { pluginThemeSnapshotSchema, type PluginThemeSnapshot } from "@/plugins/themes/palette";
 import {
+  DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
+  isFileUploadLimitChoice,
+} from "@/attachments/upload-limit";
+import {
   DEFAULT_CONTENT_MAX_WIDTH,
+  DEFAULT_DOT_COLORS,
+  DOT_COLOR_NAMES,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
+  type DotColors,
   type ThemePreference,
 } from "@/styles/theme";
 import { z } from "zod";
@@ -66,6 +75,13 @@ export const DEFAULT_THEME_PREFERENCE = "auto" satisfies ThemePreference;
 export const DEFAULT_TERMINAL_SCROLLBACK_LINES = 10_000;
 export const MIN_TERMINAL_SCROLLBACK_LINES = 0;
 export const MAX_TERMINAL_SCROLLBACK_LINES = 1_000_000;
+/** Saved copies of chat files are bounded by these app-local limits. */
+export const OFFLINE_FILE_LIMITS = {
+  retentionDays: { default: 30, min: 1, max: 365 },
+  maxTotalMb: { default: 2048, min: 10, max: 10_000 },
+  // Only for files saved automatically. A file saved on purpose may be PINNED_FILE_MAX_MB.
+  maxFileMb: { default: 10, min: 1, max: 64 },
+} as const;
 export function defaultUiBaseFontSize(native: boolean): number {
   return resolvePresentationCapabilities({ isNative: native, isWeb: !native })
     .initialUiBaseFontSize;
@@ -100,7 +116,10 @@ export interface AppSettings {
   /** The last applied contributed theme, painted until its host's plugins load. */
   pluginThemeSnapshot: PluginThemeSnapshot | null;
   language: AppLanguage;
+  /** What Send does while the agent is running. */
   sendBehavior: SendBehavior;
+  /** What the alternate send (Mod+Enter, long-press on Send) does while the agent is running. */
+  alternateSendBehavior: SendBehavior;
   serviceUrlBehavior: ServiceUrlBehavior;
   terminalScrollbackLines: number;
   uiFontFamily: string; // "" = platform default UI stack
@@ -111,6 +130,8 @@ export interface AppSettings {
   /** Numbers preserve widths saved before presets were introduced. */
   contentWidth: ContentWidth;
   syntaxTheme: SyntaxThemeId; // default "one"
+  /** The colour of each kind of status dot (Settings > Appearance > Dot colours), per device. */
+  dotColors: DotColors;
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
@@ -121,6 +142,11 @@ export interface AppSettings {
   sidebarNavItems: SidebarNavPreference[];
   /** Sidebar footer items in display order; empty means the default order, all visible. */
   sidebarFooterItems: SidebarNavPreference[];
+  /**
+   * Fork: how the wide sidebar draws its shortcuts (Notes, Spend, plugin items): one row of icons
+   * or a full row each. The phone keeps its own icon row and More sheet whatever this says.
+   */
+  sidebarShortcutsStyle: SidebarShortcutsStyle;
   /** How usage reads and which windows the sidebar summary shows. */
   usage: UsagePreferences;
   autoExpandReasoning: boolean;
@@ -132,8 +158,80 @@ export interface AppSettings {
   /** Desktop-only preferences for implicit opens into the ordinary side pane. */
   openInSidePane: OpenInSidePanePreferences;
   pullRequestOpenLocation: PullRequestOpenLocation;
+  /** Save files mentioned in opened chats so they open while the host is offline. */
+  offlineFilesAutoSave: boolean;
+  /** Automatic saves wait for Wi-Fi or ethernet. */
+  offlineFilesWifiOnly: boolean;
+  offlineFilesRetentionDays: number;
+  offlineFilesMaxTotalMb: number;
+  offlineFilesMaxFileMb: number;
+  /**
+   * Fork builds only (docs/fork-updates.md): download a new fork build in the background. Off,
+   * nothing downloads until the owner taps Download now, Try again, or Restart.
+   */
+  forkUpdatesAutoDownload: boolean;
+  /**
+   * Download asks where to save each file (native Save dialog on desktop, share sheet on iOS,
+   * folder picker on Android). Off saves to Downloads › Paseo, the app's folder in Files, or the
+   * Android folder below. A browser decides for itself and ignores this.
+   */
+  downloadAskWhere: boolean;
+  /** Android: the folder picked the first time a download needs one while asking is off. */
+  downloadFolderUri: string | null;
   notifications: NotificationPreferences;
+  /** Largest file this device uploads to a host; one of `FILE_UPLOAD_LIMIT_CHOICES`. */
+  fileUploadLimitBytes: number;
+  /**
+   * A message with photos is saved on the device first, retried after a lost connection, and
+   * kept sending after the app leaves the screen (docs/send-in-background.md). Off: sent once.
+   */
+  sendPhotosInBackground: boolean;
+  /**
+   * Fork builds (docs/usage-page.md): count which screens and buttons this device uses, as fixed
+   * names, in the usage store the Agent usage page reads. Never any text.
+   */
+  recordTaps: boolean;
+  /**
+   * Fork builds (docs/control-board.md): this device opens on the control board and keeps its
+   * screen awake while the board is open. For an iPad that stays on the desk.
+   */
+  startInBoard: boolean;
+  /** Fork builds (docs/control-board.md): what the control board does by itself on this device. */
+  controlBoard: ControlBoardSettings;
+  /** The Comfort switch and its parts, for this device. */
+  comfort: ComfortSettings;
 }
+
+export type SidebarShortcutsStyle = "icons" | "list";
+
+export type ControlBoardVolume = "low" | "medium" | "high";
+export type ControlBoardGraphics = "auto" | "high" | "medium" | "low" | "off";
+
+export interface ControlBoardSettings {
+  /** The chime for a new ask and the key click's sound. */
+  sound: boolean;
+  /** A short tick (and a buzz where the device can) on every key. */
+  keyClick: boolean;
+  volume: ControlBoardVolume;
+  /** How long a new ask washes the board before it settles to a breathing edge. */
+  settleMs: 180_000 | 20_000;
+  /** The street (docs/control-board.md, "The street"): Auto finds what this device can draw. */
+  graphics: ControlBoardGraphics;
+  /** The street's camera glides to whoever just asked or finished. */
+  movingCamera: boolean;
+  /** Keep the street's page loaded and drawn off the board, so the board opens on it at once. */
+  sceneWarm: boolean;
+}
+
+export const DEFAULT_CONTROL_BOARD_SETTINGS: ControlBoardSettings = {
+  sound: true,
+  keyClick: true,
+  volume: "medium",
+  settleMs: 180_000,
+  graphics: "auto",
+  movingCamera: true,
+  sceneWarm: true,
+};
 
 export type AppSettingsUpdate =
   | Partial<AppSettings>
@@ -166,6 +264,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   pluginThemeSnapshot: null,
   language: "system",
   sendBehavior: "steer",
+  alternateSendBehavior: "queue",
   serviceUrlBehavior: "ask",
   terminalScrollbackLines: DEFAULT_TERMINAL_SCROLLBACK_LINES,
   uiFontFamily: "",
@@ -175,6 +274,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   contentWidth: "default",
   syntaxTheme: "one",
+  dotColors: DEFAULT_DOT_COLORS,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
@@ -182,6 +282,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   sidebarPluginRowBadgeItems: {},
   sidebarNavItems: [],
   sidebarFooterItems: [],
+  sidebarShortcutsStyle: "icons",
   usage: DEFAULT_USAGE_PREFERENCES,
   autoExpandReasoning: false,
   chatDisplay: "collapseTurns",
@@ -191,7 +292,21 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   filePanelAssociations: {},
   openInSidePane: DEFAULT_OPEN_IN_SIDE_PANE_PREFERENCES,
   pullRequestOpenLocation: "explorer",
+  offlineFilesAutoSave: isNative,
+  offlineFilesWifiOnly: true,
+  offlineFilesRetentionDays: OFFLINE_FILE_LIMITS.retentionDays.default,
+  offlineFilesMaxTotalMb: OFFLINE_FILE_LIMITS.maxTotalMb.default,
+  offlineFilesMaxFileMb: OFFLINE_FILE_LIMITS.maxFileMb.default,
+  forkUpdatesAutoDownload: false,
+  downloadAskWhere: true,
+  downloadFolderUri: null,
   notifications: DEFAULT_NOTIFICATION_PREFERENCES,
+  fileUploadLimitBytes: DEFAULT_FILE_UPLOAD_LIMIT_BYTES,
+  sendPhotosInBackground: true,
+  recordTaps: true,
+  startInBoard: false,
+  controlBoard: DEFAULT_CONTROL_BOARD_SETTINGS,
+  comfort: DEFAULT_COMFORT_SETTINGS,
 };
 
 export const DEFAULT_APP_SETTINGS: Settings = {
@@ -205,6 +320,11 @@ function clampedNumber(min: number, max: number) {
     .unknown()
     .transform((value) => parseClampedFontSize(value, { min, max }))
     .pipe(z.number());
+}
+
+function offlineFileLimit(key: keyof typeof OFFLINE_FILE_LIMITS) {
+  const limit = OFFLINE_FILE_LIMITS[key];
+  return clampedNumber(limit.min, limit.max).catch(limit.default);
 }
 
 function sanitizedFontFamily() {
@@ -242,15 +362,30 @@ const DEFAULT_STORED_APP_SETTINGS = {
   needsWrite: false,
 } satisfies StoredAppSettingsFallback;
 
+// A colour name this build does not know falls back to that row's default, not the whole map.
+const dotColorName = (kind: keyof DotColors) =>
+  z.enum(DOT_COLOR_NAMES).catch(DEFAULT_DOT_COLORS[kind]);
+const DotColorsSchema = z.object({
+  asksYou: dotColorName("asksYou"),
+  command: dotColorName("command"),
+  working: dotColorName("working"),
+  waiting: dotColorName("waiting"),
+  done: dotColorName("done"),
+  failed: dotColorName("failed"),
+  newChat: dotColorName("newChat"),
+}) satisfies z.ZodType<DotColors>;
+
 const StoredAppSettingsSchema = z
   .looseObject({
     theme: ThemePreferenceSchema.catch(DEFAULT_THEME_PREFERENCE),
     pluginThemeId: z.string().nullable().catch(null),
     pluginThemeSnapshot: pluginThemeSnapshotSchema.nullable().catch(null),
     language: z
-      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"])
+      .enum(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-CN"])
       .catch("system"),
     sendBehavior: z.enum(["interrupt", "steer", "queue"]).catch("steer"),
+    // COMPAT(alternateSendBehavior): derived for settings saved before v0.14, remove after 2027-10-29.
+    alternateSendBehavior: z.enum(["interrupt", "steer", "queue"]).optional().catch("queue"),
     serviceUrlBehavior: z.enum(["ask", "in-app", "external"]).catch("ask"),
     terminalScrollbackLines: clampedNumber(
       MIN_TERMINAL_SCROLLBACK_LINES,
@@ -276,6 +411,10 @@ const StoredAppSettingsSchema = z
     // COMPAT(contentMaxWidth): preserve the previous numeric preference.
     contentMaxWidth: legacyContentMaxWidthSchema.nullish().catch(undefined),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
+    dotColors: DotColorsSchema.optional().catch(undefined),
+    // COMPAT(signatureColor): the Highlight setting before Dot colours became its "Asks you" row;
+    // remove after 2027-06-22.
+    signatureColor: z.enum(["purple", "orange"]).optional().catch(undefined),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
     sidebarRowItems: SidebarRowItemsSchema,
@@ -286,6 +425,7 @@ const StoredAppSettingsSchema = z
     sidebarPluginRowBadgeItems: z.record(z.string(), z.boolean()).catch({}),
     sidebarNavItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
     sidebarFooterItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
+    sidebarShortcutsStyle: z.enum(["icons", "list"]).catch("icons"),
     usage: UsagePreferencesSchema,
     autoExpandReasoning: z.boolean().catch(false),
     chatDisplay: z.enum(["full", "collapseToolCalls", "collapseTurns"]).optional().catch("full"),
@@ -324,22 +464,65 @@ const StoredAppSettingsSchema = z
         legacyPullRequestsInSidePane: undefined,
       }),
     pullRequestOpenLocation: z.enum(["main", "side", "explorer"]).optional(),
+    offlineFilesAutoSave: z.boolean().catch(isNative),
+    offlineFilesWifiOnly: z.boolean().catch(true),
+    offlineFilesRetentionDays: offlineFileLimit("retentionDays"),
+    offlineFilesMaxTotalMb: offlineFileLimit("maxTotalMb"),
+    offlineFilesMaxFileMb: offlineFileLimit("maxFileMb"),
+    forkUpdatesAutoDownload: z.boolean().catch(false),
+    downloadAskWhere: z.boolean().catch(true),
+    downloadFolderUri: z.string().nullable().catch(null),
     notifications: z
       .unknown()
       .transform((value) => normalizeNotificationPreferences(value))
       .catch(DEFAULT_NOTIFICATION_PREFERENCES),
+    fileUploadLimitBytes: z
+      .number()
+      .refine(isFileUploadLimitChoice)
+      .catch(DEFAULT_FILE_UPLOAD_LIMIT_BYTES),
+    sendPhotosInBackground: z.boolean().catch(true),
+    recordTaps: z.boolean().catch(true),
+    startInBoard: z.boolean().catch(false),
+    controlBoard: z
+      .object({
+        sound: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.sound),
+        keyClick: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.keyClick),
+        volume: z.enum(["low", "medium", "high"]).catch(DEFAULT_CONTROL_BOARD_SETTINGS.volume),
+        settleMs: z
+          .union([z.literal(180_000), z.literal(20_000)])
+          .catch(DEFAULT_CONTROL_BOARD_SETTINGS.settleMs),
+        graphics: z
+          .enum(["auto", "high", "medium", "low", "off"])
+          .catch(DEFAULT_CONTROL_BOARD_SETTINGS.graphics),
+        movingCamera: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.movingCamera),
+        sceneWarm: z.boolean().catch(DEFAULT_CONTROL_BOARD_SETTINGS.sceneWarm),
+      })
+      .catch(DEFAULT_CONTROL_BOARD_SETTINGS),
+    comfort: z
+      .object({
+        enabled: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.enabled),
+        biggerButtons: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.biggerButtons),
+        lineSpace: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.lineSpace),
+        softerDark: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.softerDark),
+        warmTint: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.warmTint),
+        lessMotion: z.boolean().catch(DEFAULT_COMFORT_SETTINGS.lessMotion),
+      })
+      .catch(DEFAULT_COMFORT_SETTINGS),
     // COMPAT(explorerSidebarRouting): replaced by source-specific side-pane preferences in v0.6.
     openSupportingTabsInSidePanel: z.boolean().optional().catch(undefined),
     // COMPAT(rendererDesktopSettings): these fields used to share this renderer-owned key.
     manageBuiltInDaemon: z.boolean().optional().catch(undefined),
     releaseChannel: z.enum(["stable", "nightly"]).optional().catch(undefined),
   })
-  .transform(({ contentMaxWidth, ...stored }) => {
+  // oxlint-disable-next-line complexity
+  .transform(({ contentMaxWidth, signatureColor, ...stored }) => {
     const { legacyPullRequestsInSidePane, ...openInSidePane } = stored.openInSidePane;
     const needsWrite =
       contentMaxWidth !== undefined ||
       (stored.uiBaseFontSize === undefined && stored.uiFontSize !== undefined) ||
-      stored.contentFontSize === undefined;
+      stored.contentFontSize === undefined ||
+      stored.alternateSendBehavior === undefined ||
+      signatureColor !== undefined;
     const uiBaseFontSize =
       stored.uiBaseFontSize ??
       (stored.uiFontSize === undefined
@@ -356,7 +539,15 @@ const StoredAppSettingsSchema = z
     const chatDisplay = stored.chatDisplay ?? (groupsToolCalls ? "collapseToolCalls" : "full");
     return {
       ...stored,
+      // COMPAT(alternateSendBehavior): before the setting existed the alternate queued, or sent
+      // now (interrupting) when Send itself queued.
+      alternateSendBehavior:
+        stored.alternateSendBehavior ?? (stored.sendBehavior === "queue" ? "interrupt" : "queue"),
       contentWidth: stored.contentWidth ?? contentMaxWidth ?? "default",
+      dotColors: stored.dotColors ?? {
+        ...DEFAULT_DOT_COLORS,
+        asksYou: signatureColor ?? DEFAULT_DOT_COLORS.asksYou,
+      },
       openInSidePane,
       pullRequestOpenLocation:
         stored.pullRequestOpenLocation ?? (legacyPullRequestsInSidePane ? "side" : "explorer"),
@@ -429,6 +620,7 @@ export async function loadAppSettingsFromStorage(deps: SettingsDeps): Promise<Ap
     const { needsWrite: _needsWrite, ...stored } = read.stored;
     return await migrateAppSettings(read.settings, deps.storage, stored, {
       native: usesMobileContentFontMigration,
+      macDesktop: getIsElectronMac(),
     });
   } catch (error) {
     console.error("[AppSettings] Failed to load settings:", error);

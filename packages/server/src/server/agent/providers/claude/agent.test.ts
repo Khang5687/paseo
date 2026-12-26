@@ -3,6 +3,15 @@ import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
 import { promisify } from "node:util";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record as shape,
+  subarray,
+} from "fast-check";
 import pino from "pino";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { z } from "zod";
@@ -22,6 +31,7 @@ import {
 import type { PaseoToolCatalog } from "../../tools/types.js";
 
 import { createTestLogger } from "../../../../test-utils/test-logger.js";
+import { createTempDir } from "../../../../test-utils/temp-dir.js";
 import * as executableUtils from "../../../../executable-resolution/executable-resolution.js";
 import { buildAgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
 import {
@@ -1819,93 +1829,87 @@ describe("ClaudeAgentSession features", () => {
   });
 
   test("lists Claude controls by model capability", async () => {
-    const client = new ClaudeAgentClient({ logger, resolveVersion: async () => "2.1.284" });
+    const client = new ClaudeAgentClient({
+      logger,
+      resolveVersion: async () => "2.1.284",
+      discoverOutputStyles: async () => [],
+    });
+    const listControlKeys = async (model: string) =>
+      (await client.listControls({ provider: "claude", cwd: process.cwd(), model })).controls.map(
+        (control) => control.key,
+      );
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-4-8",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
+    for (const model of [
+      "claude-opus-4-8",
+      "claude-opus-4-8[1m]",
+      "claude-opus-4-8-20260101",
+      "claude-opus-5",
+    ]) {
+      await expect(listControlKeys(model)).resolves.toEqual([
+        "fast_mode",
+        "ultracode",
+        "output_style",
+      ]);
+    }
+    for (const model of ["openrouter/anthropic/claude-opus-4-8", "claude-sonnet-5"]) {
+      await expect(listControlKeys(model)).resolves.toEqual(["ultracode", "output_style"]);
+    }
+    await expect(listControlKeys("claude-sonnet-4-6")).resolves.toEqual(["output_style"]);
+  });
+
+  test("launches with the selected output style and switches it on the live query", async () => {
+    const { queryFactory, queryMock, launches } = createQueryMock();
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+      discoverOutputStyles: async () => [
+        { name: "ELI5", description: "keep it simple pls", body: "Small words." },
       ],
-      options: {},
+    });
+    const session = await client.createSession({
+      provider: "claude",
+      cwd: process.cwd(),
+      providerOptions: { output_style: "ELI5" },
     });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-4-8[1m]",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
+    await session.startTurn("hello");
+    expect(launches[0]?.options.settings).toMatchObject({ outputStyle: "ELI5" });
+    expect(session.controls.find((control) => control.key === "output_style")).toMatchObject({
+      type: "select",
+      choices: [
+        { value: "default", label: "Default" },
+        { value: "Proactive" },
+        { value: "Concise" },
+        { value: "Explanatory" },
+        { value: "Learning" },
+        { value: "ELI5", description: "keep it simple pls" },
       ],
-      options: {},
     });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-4-8-20260101",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
-      ],
-      options: {},
-    });
+    await session.applyOptions?.({ output_style: "Explanatory" });
+    expect(queryMock.applyFlagSettings).toHaveBeenLastCalledWith({ outputStyle: "Explanatory" });
+    expect(queryFactory).toHaveBeenCalledTimes(1);
+    await expect(session.applyOptions?.({ output_style: "Missing" })).rejects.toThrow(
+      "Claude output style 'Missing' is not available",
+    );
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-opus-5",
-      }),
-    ).resolves.toEqual({
-      controls: [
-        expect.objectContaining({ key: "fast_mode", type: "toggle" }),
-        expect.objectContaining({ key: "ultracode", type: "toggle" }),
-      ],
-      options: {},
-    });
+    await session.close();
+  });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "openrouter/anthropic/claude-opus-4-8",
-      }),
-    ).resolves.toEqual({
-      controls: [expect.objectContaining({ key: "ultracode", type: "toggle" })],
-      options: {},
-    });
+  test("leaves Claude's own output style setting alone when none is selected", async () => {
+    const { queryFactory, launches } = createQueryMock();
+    const session = await new ClaudeAgentClient({
+      logger,
+      queryFactory,
+      resolveBinary: async () => "/test/claude/bin",
+      discoverOutputStyles: async () => [],
+    }).createSession({ provider: "claude", cwd: process.cwd() });
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-sonnet-5",
-      }),
-    ).resolves.toEqual({
-      controls: [expect.objectContaining({ key: "ultracode", type: "toggle" })],
-      options: {},
-    });
+    await session.startTurn("hello");
+    expect(launches[0]?.options.settings).toBeUndefined();
 
-    await expect(
-      client.listControls({
-        provider: "claude",
-        cwd: process.cwd(),
-        model: "claude-sonnet-4-6",
-      }),
-    ).resolves.toEqual({ controls: [], options: {} });
+    await session.close();
   });
 
   test("opens with Fast off on a model that has none, so unrelated options still apply", async () => {
@@ -2075,10 +2079,14 @@ describe("ClaudeAgentSession features", () => {
 
   test("keeps turn identities distinct across resumed session objects", async () => {
     const { queryFactory } = createQueryMock();
+    // Resume looks for the transcript in every folder under the config dir's `projects`;
+    // against a real ~/.claude with many projects that scan outlasts the test timeout.
+    const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-resume-empty-"));
     const client = new ClaudeAgentClient({
       logger,
       queryFactory,
       resolveBinary: async () => "/test/claude/bin",
+      runtimeSettings: { env: { CLAUDE_CONFIG_DIR: emptyConfigDir } },
     });
     const handle = {
       provider: "claude" as const,
@@ -2094,6 +2102,7 @@ describe("ClaudeAgentSession features", () => {
       expect(nextTurn.turnId).not.toBe(firstTurn.turnId);
     } finally {
       await resumed.close();
+      await fs.rm(emptyConfigDir, { recursive: true, force: true });
     }
   });
 
@@ -2444,7 +2453,10 @@ describe("ClaudeAgentSession features", () => {
       });
       const session = await client.createSession({ provider: "claude", cwd: process.cwd(), model });
 
-      expect(session.controls?.map((control) => control.key)).toEqual(["ultracode"]);
+      expect(session.controls?.map((control) => control.key)).toEqual([
+        "ultracode",
+        "output_style",
+      ]);
       await session.setThinkingOption?.("off");
       await session.startTurn("hello");
       expect(launches.at(-1)?.options.thinking).toEqual({ type: "disabled" });
@@ -2817,7 +2829,7 @@ describe("normalizeClaudeAskUserQuestionUpdatedInput", () => {
     });
   });
 
-  test("maps frontend header-keyed answers to Claude question text keys", () => {
+  test("maps frontend header-keyed answers to Claude question text keys and drops answer lists", () => {
     expect(
       normalizeClaudeAskUserQuestionUpdatedInput(
         {
@@ -2830,6 +2842,7 @@ describe("normalizeClaudeAskUserQuestionUpdatedInput", () => {
             },
           ],
           answers: { Provider: "Claude" },
+          answerLists: { Provider: ["Claude"] },
         },
         undefined,
       ),
@@ -4377,43 +4390,53 @@ describe("ClaudeAgentSession context window usage", () => {
       },
     ];
 
-    const nonPersistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-1")]);
-    const nonPersistedClient = new ClaudeAgentClient({
-      logger,
-      queryFactory: nonPersistedQueryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const nonPersistedSession = await nonPersistedClient.createSession(
-      {
-        provider: "claude",
-        cwd: process.cwd(),
-      },
-      undefined,
-      { persistSession: false },
-    );
-    await nonPersistedSession.run("turn");
-    await nonPersistedSession.close();
+    // Closing a persistSession=false session deletes its transcript; keep that away from the
+    // real ~/.claude.
+    const emptyConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-empty-"));
+    const runtimeSettings = { env: { CLAUDE_CONFIG_DIR: emptyConfigDir } };
+    try {
+      const nonPersistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-1")]);
+      const nonPersistedClient = new ClaudeAgentClient({
+        logger,
+        queryFactory: nonPersistedQueryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings,
+      });
+      const nonPersistedSession = await nonPersistedClient.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+        },
+        undefined,
+        { persistSession: false },
+      );
+      await nonPersistedSession.run("turn");
+      await nonPersistedSession.close();
 
-    expect(nonPersistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(false);
+      expect(nonPersistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(false);
 
-    const persistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-2")]);
-    const persistedClient = new ClaudeAgentClient({
-      logger,
-      queryFactory: persistedQueryFactory,
-      resolveBinary: async () => "/test/claude/bin",
-    });
-    const persistedSession = await persistedClient.createSession(
-      {
-        provider: "claude",
-        cwd: process.cwd(),
-      },
-      undefined,
-      { persistSession: true },
-    );
-    await persistedSession.run("turn");
-    await persistedSession.close();
+      const persistedQueryFactory = createQueryFactoryForTurns([createResultTurn("session-2")]);
+      const persistedClient = new ClaudeAgentClient({
+        logger,
+        queryFactory: persistedQueryFactory,
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings,
+      });
+      const persistedSession = await persistedClient.createSession(
+        {
+          provider: "claude",
+          cwd: process.cwd(),
+        },
+        undefined,
+        { persistSession: true },
+      );
+      await persistedSession.run("turn");
+      await persistedSession.close();
 
-    expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
+      expect(persistedQueryFactory.mock.calls[0]?.[0].options.persistSession).toBe(true);
+    } finally {
+      await fs.rm(emptyConfigDir, { recursive: true, force: true });
+    }
   });
 
   test("classifies Claude root-only commands separately from inline skills and hides internal ones", async () => {
@@ -4570,6 +4593,106 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
+  test("rule: closing a throwaway chat deletes its own record and looks in no other project", async () => {
+    const configDir = await createTempDir("paseo-claude-throwaway-");
+    const ownFolder = path.join(configDir, "projects", "-tmp-paseo-test-claude-throwaway");
+    const otherFolders = ["-a-first", "-some-other-project", "-tmp-paseo-test", "-zz"].map((name) =>
+      path.join(configDir, "projects", name),
+    );
+    for (const folder of [ownFolder, ...otherFolders]) await fs.mkdir(folder, { recursive: true });
+    // What Claude does in the next chat.
+    const turns: Array<Array<Record<string, unknown>>> = [];
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory: createQueryFactoryForTurns(turns),
+      resolveBinary: async () => "/test/claude/bin",
+      runtimeSettings: { env: { CLAUDE_CONFIG_DIR: configDir } },
+    });
+    let chats = 0;
+    await assertProperty(
+      // Claude does not always write a record, and other projects can hold one with the same id.
+      asyncProperty(boolean(), subarray(otherFolders), async (wroteOwn, others) => {
+        const sessionId = `session-${(chats += 1)}`;
+        const recordIn = (folder: string) => path.join(folder, `${sessionId}.jsonl`);
+        for (const folder of wroteOwn ? [ownFolder, ...others] : others) {
+          await fs.writeFile(recordIn(folder), "{}\n");
+        }
+        turns[0] = [
+          { type: "system", subtype: "init", session_id: sessionId, permissionMode: "default" },
+          createSuccessResult({ session_id: sessionId }),
+        ];
+        const session = await client.createSession(
+          { provider: "claude", cwd: "/tmp/paseo-test-claude-throwaway" },
+          undefined,
+          { persistSession: false },
+        );
+        await session.run("name this chat");
+        // A close that looks through the projects, which takes seconds on a big folder, fails here.
+        await fs.chmod(path.join(configDir, "projects"), 0o111);
+        try {
+          await session.close();
+        } finally {
+          await fs.chmod(path.join(configDir, "projects"), 0o755);
+        }
+
+        expect(await fs.readdir(ownFolder)).toEqual([]);
+        for (const folder of others) {
+          expect(await fs.readFile(recordIn(folder), "utf-8")).toBe("{}\n");
+        }
+      }),
+    );
+  });
+
+  test("close with persistSession=false never searches other project folders", async () => {
+    const configDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-scan-"));
+    try {
+      const sessionId = "session-elsewhere";
+      // A transcript with this id in another project folder: only a search of every folder
+      // under `projects` finds it, and on a large ~/.claude that search takes many seconds.
+      const otherProjectDir = path.join(configDir, "projects", "-some-other-project");
+      await fs.mkdir(otherProjectDir, { recursive: true });
+      const otherTranscript = path.join(otherProjectDir, `${sessionId}.jsonl`);
+      await fs.writeFile(otherTranscript, '{"type":"summary"}\n', "utf-8");
+
+      const client = new ClaudeAgentClient({
+        logger,
+        queryFactory: createQueryFactoryForTurns([
+          [
+            { type: "system", subtype: "init", session_id: sessionId, permissionMode: "default" },
+            {
+              type: "result",
+              subtype: "success",
+              duration_ms: 10,
+              duration_api_ms: 8,
+              is_error: false,
+              num_turns: 1,
+              result: "done",
+              stop_reason: null,
+              total_cost_usd: 0,
+              usage: {},
+              permission_denials: [],
+              uuid: `${sessionId}-result`,
+              session_id: sessionId,
+            },
+          ],
+        ]),
+        resolveBinary: async () => "/test/claude/bin",
+        runtimeSettings: { env: { CLAUDE_CONFIG_DIR: configDir } },
+      });
+      const session = await client.createSession(
+        { provider: "claude", cwd: "/tmp/paseo-test-claude-scan" },
+        undefined,
+        { persistSession: false },
+      );
+      await session.run("turn");
+      await session.close();
+
+      await expect(fs.readFile(otherTranscript, "utf-8")).resolves.toBe('{"type":"summary"}\n');
+    } finally {
+      await fs.rm(configDir, { recursive: true, force: true });
+    }
+  });
+
   test("preserves the persisted session jsonl on close when persistSession is undefined", async () => {
     const tmpConfigDir = await fs.mkdtemp(path.join(os.tmpdir(), "paseo-claude-persist-"));
     const previousConfigDir = process.env.CLAUDE_CONFIG_DIR;
@@ -4709,6 +4832,90 @@ describe("ClaudeAgentSession context window usage", () => {
         contextWindowMaxTokens: 200_000,
         contextWindowUsedTokens: 175,
       });
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("rule: my message gets its own answer, however much finished background work Claude reports first", async () => {
+    const report = shape({
+      text: constantFrom("", "The build finished."),
+      // Claude can name the message the report answers; it is never the one I just sent.
+      user_message_uuid: constantFrom(undefined, "older-message"),
+      // Zero when Claude only takes note of the work; more when it does something about it.
+      num_turns: constantFrom(0, 1, 3),
+    });
+    const answer = constantFrom("PONG", "Xong rồi 🏁", "a\n\nb", "x".repeat(5_000));
+    // What Claude does in the next chat.
+    const turns: Array<Array<Record<string, unknown>>> = [];
+    const client = new ClaudeAgentClient({
+      logger,
+      queryFactory: createQueryFactoryForTurns(turns),
+      resolveBinary: async () => "/test/claude/bin",
+    });
+    await assertProperty(
+      asyncProperty(array(report, { maxLength: 5 }), answer, async (reports, text) => {
+        const messages: Array<Record<string, unknown>> = [];
+        for (const { text: result, user_message_uuid, num_turns } of reports) {
+          messages.push(
+            createInitMessage(),
+            createSuccessResult({
+              num_turns,
+              result,
+              origin: { kind: "task-notification" },
+              user_message_uuid,
+              uuid: `result-report-${messages.length}`,
+            }),
+          );
+        }
+        turns[0] = [
+          ...messages,
+          createInitMessage(),
+          {
+            type: "assistant",
+            message: { id: "msg-1", role: "assistant", content: [{ type: "text", text }] },
+            parent_tool_use_id: null,
+            uuid: "assistant-1",
+            session_id: "session-1",
+          },
+          createSuccessResult({ uuid: "result-prompt" }),
+        ];
+        const session = await client.createSession({ provider: "claude", cwd: "/tmp" });
+        const result = await session.run("ping");
+        await session.close();
+        expect(result.finalText).toBe(text);
+      }),
+    );
+  });
+
+  test("a queued task notification answered before the prompt does not end the prompt's turn", async () => {
+    // A resumed session with a finished background task: Claude runs the notification turn first.
+    const session = await createSessionForTurns([
+      [
+        createInitMessage(),
+        createSuccessResult({
+          num_turns: 0,
+          result: "",
+          usage: { input_tokens: 0, output_tokens: 0 },
+          origin: { kind: "task-notification" },
+          uuid: "result-notification",
+        }),
+        createInitMessage(),
+        {
+          type: "assistant",
+          message: { id: "msg-1", role: "assistant", content: [{ type: "text", text: "PONG" }] },
+          parent_tool_use_id: null,
+          uuid: "assistant-1",
+          session_id: "session-1",
+        },
+        createSuccessResult({ uuid: "result-prompt" }),
+      ],
+    ]);
+
+    try {
+      const result = await session.run("turn");
+
+      expect(result.finalText).toBe("PONG");
     } finally {
       await session.close();
     }
@@ -5461,6 +5668,142 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
+  function createFailedCompactionStatus(compactError: string): Record<string, unknown> {
+    return {
+      type: "system",
+      subtype: "status",
+      status: null,
+      compact_result: "failed",
+      compact_error: compactError,
+      session_id: "session-1",
+    };
+  }
+
+  function compactionItems(events: AgentStreamEvent[]) {
+    return events.flatMap((event) =>
+      event.type === "timeline" && event.item.type === "compaction"
+        ? [{ status: event.item.status, outcome: event.item.outcome }]
+        : [],
+    );
+  }
+
+  function lastCompactionBeforeTerminal(events: AgentStreamEvent[]): boolean {
+    const lastCompaction = events.findLastIndex(
+      (event) => event.type === "timeline" && event.item.type === "compaction",
+    );
+    const terminal = events.findIndex(
+      (event) =>
+        event.type === "turn_completed" ||
+        event.type === "turn_failed" ||
+        event.type === "turn_canceled",
+    );
+    return lastCompaction >= 0 && terminal > lastCompaction;
+  }
+
+  test("closes the marker as canceled when a message sent during /compact aborts it", async () => {
+    // Recorded from Claude Code (SDK 0.3.326): a message sent while /compact runs is echoed,
+    // the compaction aborts with status null and compact_result "failed", and no
+    // compact_boundary follows.
+    const session = await createSessionForTurns([
+      [
+        createCompactingStatus(),
+        {
+          type: "user",
+          message: {
+            role: "user",
+            content: [{ type: "text", text: "Reply with the single word: ok" }],
+          },
+          uuid: "steer-echo-1",
+          session_id: "session-1",
+        },
+        createFailedCompactionStatus("API Error: Request was aborted."),
+        createInitMessage(),
+        {
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: "Compaction canceled." }] },
+          session_id: "session-1",
+        },
+        createSuccessResult(),
+      ],
+    ]);
+
+    try {
+      const events = await collectStreamEvents(session, "/compact");
+      expect(compactionItems(events)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "canceled" },
+      ]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("a failed compaction closes its marker and keeps the next user message", async () => {
+    const session = await createSessionForTurns([
+      [
+        createCompactingStatus(),
+        createFailedCompactionStatus("API Error: 500 Internal server error"),
+        createSuccessResult(),
+      ],
+      [
+        {
+          type: "user",
+          message: { role: "user", content: "typed in the terminal" },
+          uuid: "terminal-user-1",
+          session_id: "session-1",
+        },
+        createSuccessResult(),
+      ],
+    ]);
+
+    try {
+      const failedTurn = await collectStreamEvents(session, "/compact");
+      expect(compactionItems(failedTurn)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "failed" },
+      ]);
+
+      const nextTurn = await collectStreamEvents(session, "next");
+      expect(nextTurn).toContainEqual(
+        expect.objectContaining({
+          type: "timeline",
+          item: expect.objectContaining({ type: "user_message", text: "typed in the terminal" }),
+        }),
+      );
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("closes the marker as failed when a PreCompact hook blocks /compact", async () => {
+    // Recorded from Claude Code (SDK 0.3.326) with a PreCompact hook that exits 2.
+    const hookError =
+      "Compaction blocked by PreCompact hook: [echo 'compaction blocked by policy' >&2; exit 2]: compaction blocked by policy";
+    const session = await createSessionForTurns([
+      [
+        createCompactingStatus(),
+        createFailedCompactionStatus(`skipped: ${hookError}`),
+        createInitMessage(),
+        {
+          type: "assistant",
+          message: { role: "assistant", content: [{ type: "text", text: hookError }] },
+          session_id: "session-1",
+        },
+        createSuccessResult({ result: hookError }),
+      ],
+    ]);
+
+    try {
+      const events = await collectStreamEvents(session, "/compact");
+      expect(compactionItems(events)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "failed" },
+      ]);
+    } finally {
+      await session.close();
+    }
+  });
+
   test("reports the plan mode Claude enters on its own with EnterPlanMode", async () => {
     // Claude Code announces a mode it switched to itself as a status message
     // carrying the new permissionMode, right after the EnterPlanMode tool call.
@@ -5511,6 +5854,11 @@ describe("ClaudeAgentSession context window usage", () => {
     try {
       const abandonedTurn = await collectStreamEvents(session, "abandoned compaction");
       expect(abandonedTurn.filter(isLoadingCompactionEvent)).toHaveLength(1);
+      expect(compactionItems(abandonedTurn)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "failed" },
+      ]);
+      expect(lastCompactionBeforeTerminal(abandonedTurn)).toBe(true);
 
       const nextTurn = await collectStreamEvents(session, "next compaction");
       expect(nextTurn.filter(isLoadingCompactionEvent)).toHaveLength(1);
@@ -5596,6 +5944,11 @@ describe("ClaudeAgentSession context window usage", () => {
       expect(interruptedTurn).toContainEqual(
         expect.objectContaining({ type: "turn_canceled", provider: "claude" }),
       );
+      expect(compactionItems(interruptedTurn)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "canceled" },
+      ]);
+      expect(lastCompactionBeforeTerminal(interruptedTurn)).toBe(true);
 
       const nextTurn = await collectStreamEvents(session, "next compaction");
       expect(nextTurn.filter(isLoadingCompactionEvent)).toHaveLength(1);
@@ -5604,33 +5957,83 @@ describe("ClaudeAgentSession context window usage", () => {
     }
   });
 
-  test("a compaction abandoned in an autonomous turn does not suppress the next marker", async () => {
-    // Claude starts a turn of its own after the foreground result, which starts compacting and is
-    // then ended by the next foreground turn, never reaching a boundary.
+  // Claude starts a turn of its own after the foreground result, and that turn starts compacting.
+  const autonomousCompaction = [
+    createSuccessResult(),
+    createInitMessage(),
+    createMessageStartEvent(),
+    createCompactingStatus(),
+  ];
+
+  async function observeAutonomousCompaction(session: AgentSession) {
+    const observed: AgentStreamEvent[] = [];
+    const unsubscribe = session.subscribe((event) => {
+      observed.push(event);
+    });
+    await collectStreamEvents(session, "foreground turn");
+    await vi.waitFor(() => {
+      expect(observed.filter(isLoadingCompactionEvent)).toHaveLength(1);
+    });
+    return { observed, unsubscribe };
+  }
+
+  test("a foreground message leaves an autonomous compaction open for its boundary", async () => {
     const session = await createSessionForTurns([
-      [
-        createSuccessResult(),
-        createInitMessage(),
-        createMessageStartEvent(),
-        createCompactingStatus(),
-      ],
+      autonomousCompaction,
+      [createCompactingStatus(), createCompactBoundary(), createSuccessResult()],
+    ]);
+
+    try {
+      const { observed, unsubscribe } = await observeAutonomousCompaction(session);
+      const nextTurn = await collectStreamEvents(session, "while compacting");
+      unsubscribe();
+
+      expect(nextTurn.filter(isLoadingCompactionEvent)).toHaveLength(0);
+      expect(compactionItems(observed)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: undefined },
+      ]);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("an autonomous compaction left open does not suppress the next marker", async () => {
+    // The foreground turn that ended the autonomous one finishes without a boundary.
+    const session = await createSessionForTurns([
+      autonomousCompaction,
+      [createSuccessResult()],
       [createCompactingStatus(), createSuccessResult()],
     ]);
 
     try {
-      const observed: AgentStreamEvent[] = [];
-      const unsubscribe = session.subscribe((event) => {
-        observed.push(event);
-      });
-
-      await collectStreamEvents(session, "foreground turn");
-      await vi.waitFor(() => {
-        expect(observed.filter(isLoadingCompactionEvent)).toHaveLength(1);
-      });
+      const { observed, unsubscribe } = await observeAutonomousCompaction(session);
+      await collectStreamEvents(session, "while compacting");
       unsubscribe();
+      expect(compactionItems(observed)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "failed" },
+      ]);
 
       const nextTurn = await collectStreamEvents(session, "next compaction");
       expect(nextTurn.filter(isLoadingCompactionEvent)).toHaveLength(1);
+    } finally {
+      await session.close();
+    }
+  });
+
+  test("stopping the agent during an autonomous compaction cancels it", async () => {
+    const session = await createSessionForTurns([autonomousCompaction]);
+
+    try {
+      const { observed, unsubscribe } = await observeAutonomousCompaction(session);
+      await session.interrupt();
+      unsubscribe();
+
+      expect(compactionItems(observed)).toEqual([
+        { status: "loading", outcome: undefined },
+        { status: "completed", outcome: "canceled" },
+      ]);
     } finally {
       await session.close();
     }

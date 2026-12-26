@@ -10,24 +10,32 @@ import type { Theme } from "@/styles/theme";
 /** What a badge's icon receives through `uniProps`: its color and its size. */
 export type WorkspaceRowBadgeIconProps = (theme: Theme) => { color: string; size: number };
 
-function toneColor(theme: Theme, tone: WorkspaceRowBadgeTone): string {
+/**
+ * The plugin tones plus `waiting`, the app's own badges that draw the waiting ring. `info` and
+ * `waiting` follow the Working and Waiting on subagents rows of Dot colours.
+ */
+export type WorkspaceRowBadgeViewTone = WorkspaceRowBadgeTone | "waiting";
+
+function toneColor(theme: Theme, tone: WorkspaceRowBadgeViewTone): string {
   if (tone === "success") return theme.colors.statusSuccess;
   if (tone === "warning") return theme.colors.statusWarning;
   if (tone === "danger") return theme.colors.statusDanger;
   if (tone === "info") return theme.colors.statusDotRunning;
+  if (tone === "waiting") return theme.colors.statusDotWaiting;
   return theme.colors.foregroundMuted;
 }
 
-function iconProps(tone: WorkspaceRowBadgeTone): WorkspaceRowBadgeIconProps {
+function iconProps(tone: WorkspaceRowBadgeViewTone): WorkspaceRowBadgeIconProps {
   return (theme) => ({ color: toneColor(theme, tone), size: HOST_BADGE_ICON_SIZE });
 }
 
-const ICON_PROPS: Record<WorkspaceRowBadgeTone, WorkspaceRowBadgeIconProps> = {
+const ICON_PROPS: Record<WorkspaceRowBadgeViewTone, WorkspaceRowBadgeIconProps> = {
   muted: iconProps("muted"),
   success: iconProps("success"),
   warning: iconProps("warning"),
   danger: iconProps("danger"),
   info: iconProps("info"),
+  waiting: iconProps("waiting"),
 };
 
 /**
@@ -46,7 +54,7 @@ export function WorkspaceRowBadgeView({
 }: {
   icon: ((uniProps: WorkspaceRowBadgeIconProps) => ReactNode) | null;
   label: string | null;
-  tone: WorkspaceRowBadgeTone;
+  tone: WorkspaceRowBadgeViewTone;
   accessibilityLabel?: string;
   testID?: string;
 }) {
@@ -63,11 +71,12 @@ export function WorkspaceRowBadgeView({
 }
 
 // Read inside render, never into a module-scope table — see docs/unistyles.md.
-function textToneStyle(tone: WorkspaceRowBadgeTone) {
+function textToneStyle(tone: WorkspaceRowBadgeViewTone) {
   if (tone === "success") return styles.success;
   if (tone === "warning") return styles.warning;
   if (tone === "danger") return styles.danger;
   if (tone === "info") return styles.info;
+  if (tone === "waiting") return styles.waiting;
   return styles.muted;
 }
 
@@ -91,5 +100,6 @@ const styles = StyleSheet.create((theme) => {
     warning: { color: toneColor(theme, "warning") },
     danger: { color: toneColor(theme, "danger") },
     info: { color: toneColor(theme, "info") },
+    waiting: { color: toneColor(theme, "waiting") },
   };
 });

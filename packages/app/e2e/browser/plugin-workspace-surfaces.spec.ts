@@ -17,12 +17,7 @@ import {
   openAgentRoute,
   seedMockAgentWorkspace,
 } from "../support/helpers/mock-agent";
-import {
-  expectPhoneListOrder,
-  expectPhonePluginsFolded,
-  openPhoneMoreSheet,
-  togglePhonePlugins,
-} from "../support/helpers/phone-sidebar";
+import { expectPhoneListOrder, openPhoneMoreSheet } from "../support/helpers/phone-sidebar";
 import { approveClientPluginsInUi } from "../support/helpers/plugin-execution-approval";
 import {
   copyPluginExample,
@@ -75,6 +70,7 @@ import {
   openSidebarNavSettings,
   seedSidebarFooterPreferences,
   seedSidebarNavPreferences,
+  seedSidebarShortcutsStyle,
   setFooterItemVisible,
 } from "../support/helpers/sidebar-nav-settings";
 import { installUsageReportsFixture } from "../support/helpers/usage-reports";
@@ -103,7 +99,7 @@ const REPO_FILES = [
 function paneTab(scope: Locator, title: string): Locator {
   return scope
     .getByTestId("workspace-tabs-row")
-    .getByRole("button", { name: title, exact: true })
+    .getByRole("tab", { name: title, exact: true })
     .filter({ visible: true });
 }
 
@@ -1159,7 +1155,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
           await expect(
             explorer(page)
               .getByTestId("workspace-tabs-row")
-              .getByRole("button", { name: "Decisions", exact: true }),
+              .getByRole("tab", { name: "Decisions", exact: true }),
           ).toHaveCount(1);
           await expect(
             explorer(page).getByText("decision:D1|rev:1|state:initial", { exact: true }),
@@ -1174,7 +1170,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
           await expect(
             explorer(page)
               .getByTestId("workspace-tabs-row")
-              .getByRole("button", { name: "Decisions", exact: true }),
+              .getByRole("tab", { name: "Decisions", exact: true }),
           ).toHaveCount(1);
           await expect(
             explorer(page).getByText("decision:D2|rev:2|state:pinned", { exact: true }),
@@ -1187,7 +1183,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
             mainPanes(page)
               .first()
               .getByTestId("workspace-tabs-row")
-              .getByRole("button", { name: "PR", exact: true }),
+              .getByRole("tab", { name: "PR", exact: true }),
           ).toHaveCount(1);
           await expect(page.getByText("pr:1|comment:a|rev:1", { exact: true })).toBeVisible();
 
@@ -1196,7 +1192,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
             mainPanes(page)
               .first()
               .getByTestId("workspace-tabs-row")
-              .getByRole("button", { name: "PR", exact: true }),
+              .getByRole("tab", { name: "PR", exact: true }),
           ).toHaveCount(2);
           await expect(page.getByText("pr:2|comment:x|rev:1", { exact: true })).toBeVisible();
 
@@ -1205,7 +1201,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
             mainPanes(page)
               .first()
               .getByTestId("workspace-tabs-row")
-              .getByRole("button", { name: "PR", exact: true }),
+              .getByRole("tab", { name: "PR", exact: true }),
           ).toHaveCount(2);
           await expect(page.getByText("pr:1|comment:b|rev:2", { exact: true })).toBeVisible();
           await expect(
@@ -1235,7 +1231,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
           ).toBeVisible();
 
           await explorer(page)
-            .getByRole("button", { name: "Browse workspace files", exact: true })
+            .getByRole("tab", { name: "Browse workspace files", exact: true })
             .click();
 
           await page.setViewportSize(COMPACT);
@@ -1249,7 +1245,7 @@ test("reused Explorer panels, keyed workspace panels, and minWidth panels preser
           await expectMobileExplorerVisible(page);
           await explorer(page)
             .getByTestId("workspace-tabs-row")
-            .getByRole("button", { name: "Wide board", exact: true })
+            .getByRole("tab", { name: "Wide board", exact: true })
             .click();
           await expect(
             explorer(page).getByText("Wide workspace panel content", { exact: true }),
@@ -1692,6 +1688,8 @@ test("sidebar showcase, grouped bot rows, dynamic observations, and phone layout
   try {
     await installUsageReportsFixture(page, { lists: [() => claudeAndCodexReports()] });
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: true }]);
+    // Full rows: trailing buttons show, and bot rows stack, only in the list.
+    await seedSidebarShortcutsStyle(page, "list");
     await page.setViewportSize(WIDE);
     await gotoWorkspace(page, workspace.workspaceId);
     await approveSidebarPluginsInUi(page);
@@ -1729,6 +1727,10 @@ test("sidebar showcase, grouped bot rows, dynamic observations, and phone layout
 
       await expect(sync).toHaveAccessibleName("Sync");
       await expect(visibleTestId(page, "sidebar-usage")).toBeVisible();
+      // Footer rows span the bottom line up to Board, its last icon.
+      const syncBox = (await sync.boundingBox())!;
+      const boardBox = (await visibleTestId(page, "sidebar-board").boundingBox())!;
+      expect(syncBox.x + syncBox.width).toBeCloseTo(boardBox.x + boardBox.width, 0);
       await sync.click();
       const popover = await popoverBox(page);
       const buttonBox = (await sync.boundingBox())!;
@@ -1864,7 +1866,7 @@ test("sidebar showcase, grouped bot rows, dynamic observations, and phone layout
   }
 });
 
-test("phone sidebar lists Plugins, Pinned, Workspaces, folds Plugins, and scrolls nav rows", async ({
+test("phone sidebar lists the icon row, Pinned, then Workspaces with no Plugins group, and scrolls nav rows", async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -1877,38 +1879,32 @@ test("phone sidebar lists Plugins, Pinned, Workspaces, folds Plugins, and scroll
     await page.setViewportSize(COMPACT);
     await openMobileAgentSidebar(page);
 
-    await test.step("list reads Plugins, Pinned, then Workspaces, and Plugins folds across reopen", async () => {
+    await test.step("the plugin header rows are buttons of the icon row that leads the list", async () => {
       await expectPhoneListOrder(page, [
-        "sidebar-plugins-header",
-        "sidebar-plugins",
+        "sidebar-phone-icon-row",
         "sidebar-pinned-section-header",
         "sidebar-workspaces-section-header",
       ]);
-      await togglePhonePlugins(page);
-      await expectPhonePluginsFolded(page, true);
-      await expectPhoneListOrder(page, [
-        "sidebar-plugins-header",
-        "sidebar-pinned-section-header",
-        "sidebar-workspaces-section-header",
-      ]);
-      await closeMobileAgentSidebar(page);
-      await openMobileAgentSidebar(page);
-      await expectPhonePluginsFolded(page, true);
-      await togglePhonePlugins(page);
-      await expectPhonePluginsFolded(page, false);
-      await expect(botRow(page, "status")).toBeVisible();
-      await expect(botRow(page, "bot-1")).toBeInViewport();
+      await expect(page.locator('[data-testid="sidebar-plugins-header"]:visible')).toHaveCount(0);
+      const iconRow = visibleTestId(page, "sidebar-phone-icon-row");
+      for (const row of ["bot-1", "status"]) {
+        await expect(
+          iconRow.getByTestId(`plugin-sidebar-${BOTS_PLUGIN_ID}-bots-${row}`),
+        ).toBeVisible();
+      }
     });
 
     await test.step("on a short phone the nav rows scroll with the workspace list across groupings", async () => {
       await closeMobileAgentSidebar(page);
-      await page.setViewportSize({ width: 390, height: 420 });
+      await workspace.client.setWorkspacePinned(workspace.workspaceId, false);
+      // The icon row is one short line, so only a very short phone pushes the workspace row below.
+      await page.setViewportSize({ width: 390, height: 180 });
       await openMobileAgentSidebar(page);
       const wsRow = visibleTestId(
         page,
         `sidebar-workspace-row-${getServerId()}:${workspace.workspaceId}`,
       );
-      const firstNavRow = visibleTestId(page, "sidebar-plugins-header");
+      const firstNavRow = visibleTestId(page, "sidebar-phone-icon-row");
 
       await scrollPhoneNavToWorkspaces(page, firstNavRow, wsRow);
       await wsRow.click();
@@ -1936,6 +1932,8 @@ test("short desktop sidebar scrolls navigation without moving workspaces", async
   const extraPlugin = await installExtraHeaderPlugin();
   try {
     await seedSidebarFooterPreferences(page, [{ key: "usage", visible: false }]);
+    // Full rows: the shortcuts must outgrow the short sidebar and scroll.
+    await seedSidebarShortcutsStyle(page, "list");
     await seedSidebarNavPreferences(page, [
       { key: `plugin:${extraPlugin.id}:extra`, visible: true },
     ]);
@@ -1972,7 +1970,12 @@ test("restored plugin screen waits for catalog and legacy sidebar routes keep or
   const plugins = await installSidebarPlugins();
   try {
     await page.addInitScript(
-      ({ key, sidebarNavItems }) => localStorage.setItem(key, JSON.stringify({ sidebarNavItems })),
+      ({ key, sidebarNavItems }) =>
+        // Full rows, so the order reads top to bottom.
+        localStorage.setItem(
+          key,
+          JSON.stringify({ sidebarNavItems, sidebarShortcutsStyle: "list" }),
+        ),
       {
         key: APP_SETTINGS_KEY,
         sidebarNavItems: [

@@ -4,11 +4,14 @@ import { createRegistriesRoot } from "@/core-actions/testing";
 import { ViewportProvider } from "@/shell-layout/viewport-provider";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
-import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { DiffState } from "@getpaseo/client";
+import type { ParsedDiffFile, ServerInfoStatusPayload } from "@getpaseo/protocol/messages";
+import { checkoutDiffSnapshot } from "@/git/diff-snapshot";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cdp, page } from "vitest/browser";
 import { DiffDocument } from "@/git/diff-document";
-import { RetainedPanel } from "@/components/retained-panel";
+import { RetainedPanel, RetainedPanelActivity } from "@/components/retained-panel";
+import { FIRST_SCREEN_DELAY_MS } from "@/git/first-screen-ahead";
 import type { ToastApi } from "@/components/toast-host";
 import { ToastApiProvider } from "@/contexts/toast-context";
 import { WorkspaceScreenModelProvider } from "@/workspace/context";
@@ -38,7 +41,9 @@ import {
   parseWorkspaceFileDragPayload,
   WORKSPACE_FILE_DRAG_MIME,
 } from "@/attachments/workspace-file-drag";
+import { HostRuntimeStoreProvider } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
+import { connectHostRuntime, createConnectedHostClient } from "@/test/connected-host";
 import { testPane } from "@/test/pane";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -303,6 +308,29 @@ function TouchReviewOverlayHarness({
 const TEST_WORKSPACE = workspaceRef("srv-1", "ws-1");
 
 describe("inactive DiffDocument unmounting", () => {
+  it("has the code drawn in a closed drawer, and drops it when the drawer cannot open next", async () => {
+    const queryClient = seedWorkingDiffQueryClient();
+    const showClosedDrawer = (opensNext: boolean) =>
+      act(async () => {
+        root?.render(
+          <TestProviders queryClient={queryClient}>
+            <RetainedPanelActivity active={false} opensNext={opensNext}>
+              <RetainedPanel active>
+                <ChangesSurface workspace={TEST_WORKSPACE} cwd="/repo" presentation="diff" />
+              </RetainedPanel>
+            </RetainedPanelActivity>
+          </TestProviders>,
+        );
+      });
+
+    await showClosedDrawer(true);
+    await expect
+      .poll(() => container?.querySelector('[data-testid="diff-file-0"]') !== null)
+      .toBe(true);
+
+    await showClosedDrawer(false);
+    expect(container?.querySelector('[data-testid="diff-file-0"]')).toBeNull();
+  });
   it("unmounts DiffDocument when its RetainedPanel becomes inactive while preserving collapse and review draft state", async () => {
     const queryClient = seedWorkingDiffQueryClient();
     const reviewDraftKey = buildReviewDraftKey({
@@ -564,6 +592,90 @@ describe("inactive DiffDocument unmounting", () => {
     expect(latestState.collapsedFilePaths).toEqual(["src/second.ts"]);
   });
 
+  it("shows the first file, the whole list and the totals while the rest arrives, and follows a jump", async () => {
+    const queryClient = seedWorkingDiffQueryClient();
+    const diffKey = checkoutDiffQueryKey("srv-1", "/repo", "uncommitted", undefined, false);
+    const publish = (state: DiffState) =>
+      act(async () => {
+        queryClient.setQueryData(diffKey, checkoutDiffSnapshot("/repo", state));
+      });
+    const tallFile = (path: string): ParsedDiffFile => ({
+      ...TALL_SAMPLE_FILE,
+      path,
+      additions: 41,
+      deletions: 0,
+    });
+    const files = [tallFile("src/a.ts"), tallFile("src/b.ts"), tallFile("src/c.ts")];
+    const [first, second, third] = files;
+    const loading = (...arrived: ParsedDiffFile[]): DiffState => ({
+      phase: "loading",
+      revision: 1,
+      entries: files.map((file) => ({
+        path: file.path,
+        oldPath: null,
+        change: "modified",
+        content: "text",
+        additions: 41,
+        deletions: 0,
+      })),
+      files: arrived,
+    });
+    await publish(loading(first));
+
+    function Host({ focusPath }: { focusPath?: string }) {
+      const [changesState, setChangesState] = useState<ChangesState>(defaultChangesState);
+      return (
+        <TestProviders queryClient={queryClient}>
+          <ChangesSurface
+            workspace={TEST_WORKSPACE}
+            cwd="/repo"
+            presentation="combined"
+            focusPath={focusPath}
+            focusRequestId={focusPath ? 1 : undefined}
+            state={changesState}
+            onStateChange={setChangesState}
+          />
+        </TestProviders>
+      );
+    }
+    act(() => root?.render(<Host />));
+    for (const index of [0, 1, 2]) {
+      await expect
+        .poll(() => container?.querySelector(`[data-testid="diff-file-${index}"]`) !== null)
+        .toBe(true);
+    }
+    expect(container?.textContent).toContain("+123");
+
+    await act(async () => root?.render(<Host focusPath="src/b.ts" />));
+    const scroller = container!.querySelector<HTMLDivElement>('[data-testid="git-diff-scroll"]')!;
+    const topOf = (index: number) =>
+      Math.round(
+        container!
+          .querySelector<HTMLElement>(`[data-testid="diff-file-${index}"]`)!
+          .getBoundingClientRect().top - scroller.getBoundingClientRect().top,
+      );
+    // The files still to come keep the room they need, so the jump lands at once and stays.
+    await expect.poll(() => topOf(1)).toBe(0);
+    await publish(loading(first, second));
+    await expect.poll(() => topOf(1)).toBe(0);
+
+    // From here the reader is on their own: what arrives later must not move them.
+    act(() => {
+      scroller.scrollTop += 200;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+    const readingTop = scroller.scrollTop;
+    await publish({
+      phase: "ready",
+      revision: 1,
+      resolved: { baseSha: "", headSha: "", mergeBaseSha: "" },
+      diffTooLarge: false,
+      files: [first, second, third],
+    });
+    expect(scroller.scrollTop).toBe(readingTop);
+    expect(container?.textContent).toContain("+123");
+  });
+
   it("starts a review comment on touch tap without emitting a trailing click onto overlays", async () => {
     await page.viewport(390, 844);
     if (!container || !root) {
@@ -626,6 +738,86 @@ describe("inactive DiffDocument unmounting", () => {
     expect(touchLog.startedKeys).toHaveLength(1);
     expect(documentClicks).toBe(0);
     expect(touchLog.overlayClicks).toBe(0);
+  });
+});
+
+describe("what Changes asks the host for", () => {
+  /** What the drawer's query asks for now: nothing, the first screen of files, or every file. */
+  function asksFor(queryClient: QueryClient) {
+    const routes = queryClient
+      .getQueryCache()
+      .findAll({
+        queryKey: checkoutDiffQueryKey("srv-1", "/repo", "uncommitted", undefined, false),
+      })
+      .flatMap((query) => query.observers)
+      .map((observer) => observer.options.meta?.serverData)
+      .filter((route) => (route as { enabled: boolean }).enabled);
+    if (routes.length === 0) return "nothing";
+    return (routes[0] as { firstScreenOnly: boolean }).firstScreenOnly ? "first screen" : "all";
+  }
+
+  async function renderDrawer(features: ServerInfoStatusPayload["features"]) {
+    const queryClient = seedWorkingDiffQueryClient();
+    const store = await connectHostRuntime({
+      serverId: "srv-1",
+      client: createConnectedHostClient({ serverId: "srv-1", features }),
+    });
+    const show = (drawer: { active: boolean; opensNext: boolean }) =>
+      act(async () => {
+        root?.render(
+          <HostRuntimeStoreProvider store={store}>
+            <TestProviders queryClient={queryClient}>
+              <RetainedPanelActivity {...drawer}>
+                <RetainedPanel active>
+                  <ChangesSurface workspace={TEST_WORKSPACE} cwd="/repo" presentation="diff" />
+                </RetainedPanel>
+              </RetainedPanelActivity>
+            </TestProviders>
+          </HostRuntimeStoreProvider>,
+        );
+      });
+    const waitPastDelay = () =>
+      act(() => new Promise<void>((done) => setTimeout(done, FIRST_SCREEN_DELAY_MS + 200)));
+    return {
+      show,
+      waitPastDelay,
+      asks: () => asksFor(queryClient),
+      dispose: () => store.dispose(),
+    };
+  }
+
+  it("asks for the first screen a moment after the drawer closes, and for every file while it is open", async () => {
+    const drawer = await renderDrawer({ diffSubscription: true, diffFirstScreenOnly: true });
+    try {
+      await drawer.show({ active: false, opensNext: true });
+      expect(drawer.asks()).toBe("nothing");
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("first screen");
+
+      await drawer.show({ active: true, opensNext: true });
+      expect(drawer.asks()).toBe("all");
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("all");
+
+      await drawer.show({ active: false, opensNext: false });
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("nothing");
+    } finally {
+      drawer.dispose();
+    }
+  });
+
+  it("asks an older host for nothing until the drawer is open", async () => {
+    const drawer = await renderDrawer({ diffSubscription: true });
+    try {
+      await drawer.show({ active: false, opensNext: true });
+      await drawer.waitPastDelay();
+      expect(drawer.asks()).toBe("nothing");
+      await drawer.show({ active: true, opensNext: true });
+      expect(drawer.asks()).toBe("all");
+    } finally {
+      drawer.dispose();
+    }
   });
 });
 

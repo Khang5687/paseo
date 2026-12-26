@@ -60,6 +60,9 @@ import { TerminalSection } from "@/screens/settings/terminal/terminal-section";
 import { ChatSection } from "@/screens/settings/chat/chat-section";
 import { SidebarNavSection } from "@/screens/settings/sidebar/sidebar-nav-section";
 import { SendingSection } from "@/screens/settings/general/sending-section";
+import { RecordTapsRow } from "@/screens/settings/general/record-taps-row";
+import { StartInBoardRow } from "@/screens/settings/general/start-in-board-row";
+import { FileUploadLimitRow } from "@/screens/settings/general/file-upload-limit-row";
 import {
   useAppSettings,
   useSettings,
@@ -75,8 +78,10 @@ import {
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
 import { WindowChromeRegion, WindowChromeSafeArea } from "@/utils/desktop-window";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import { SettingsLeaveGuardProvider, type SettingsLeaveGuard } from "@/settings-edits";
 import { BackHeader } from "@/components/headers/back-header";
 import { PageLayout } from "@/components/page-layout";
+import { PageFooterProvider } from "@/components/page-layout/footer";
 import { KeyboardShortcutsSection } from "@/screens/settings/keyboard-shortcuts-section";
 import { EditorSection } from "@/screens/settings/editor-section";
 import { FilesSection } from "@/screens/settings/files-section";
@@ -89,6 +94,12 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { DesktopPermissionsSection } from "@/desktop/components/desktop-permissions-section";
 import { NotificationsSection } from "@/components/settings/notifications-section";
+import { SettingsLoading } from "@/screens/settings-loading";
+import {
+  HOST_SECTION_TITLE_KEYS,
+  SECTION_TITLE_KEYS,
+  settingsPageTitleKey,
+} from "@/screens/settings-page-title";
 import { BrowserDataSection } from "@/desktop/browser/settings/browser-data-section";
 import { ExternalAppLinksRow } from "@/desktop/components/external-app-links-row";
 import { getExternalProtocolApprovalsHandle } from "@/external-protocol";
@@ -107,6 +118,7 @@ import { formatNightlyBuildDetails, resolveAppVersion } from "@/utils/app-versio
 import { openChangelog } from "@/changelog";
 import { useAppDiagnosticStore } from "@/diagnostics/store";
 import { settingsStyles } from "@/styles/settings";
+import { ForkUpdateAboutRows } from "@/fork-updates/about-rows";
 import { loadThinkingCue } from "@/voice/thinking-cue";
 import { useVoiceAudioEngineOptional } from "@/contexts/voice-context";
 import {
@@ -180,7 +192,6 @@ import { builtinSidebarNavIcon } from "@/sidebar-nav";
 
 interface SidebarSectionItem {
   id: SettingsSectionSlug;
-  labelKey: string;
   icon: ComponentType<{ size: number; color: string }>;
   desktopOnly?: boolean;
   webOnly?: boolean;
@@ -189,69 +200,65 @@ interface SidebarSectionItem {
   Content?: ComponentType;
 }
 
+// The menu leaves this page out when there is no keyboard, but a link still opens it.
+function ShortcutsPage(): ReactNode {
+  const { t } = useTranslation();
+  if (useHardwareKeyboardPresent()) return <KeyboardShortcutsSection />;
+  return <Text style={styles.pageNote}>{t("settingsHelp.shortcutsNeedKeyboard")}</Text>;
+}
+
 const SIDEBAR_SECTION_ITEMS: SidebarSectionItem[] = [
-  { id: "general", labelKey: "settings.sections.general", icon: Settings },
-  { id: "hosts", labelKey: "settings.sections.hosts", icon: Laptop },
+  { id: "general", icon: Settings },
+  { id: "hosts", icon: Laptop },
   {
     id: "appearance",
-    labelKey: "settings.sections.appearance",
     icon: Palette,
     Content: AppearanceSection,
   },
   {
     id: "sidebar",
-    labelKey: "settings.sections.sidebar",
     icon: PanelLeft,
     Content: SidebarNavSection,
   },
-  { id: "chat", labelKey: "settings.sections.chatAndPanes", icon: MessageSquare },
+  { id: "chat", icon: MessageSquare },
   {
     id: "shortcuts",
-    labelKey: "settings.sections.shortcuts",
     icon: Keyboard,
     hardwareKeyboardOnly: true,
-    Content: KeyboardShortcutsSection,
+    Content: ShortcutsPage,
   },
   {
     id: "notifications",
-    labelKey: "settings.sections.notifications",
     icon: Bell,
   },
-  { id: "about", labelKey: "settings.sections.about", icon: Info },
+  { id: "about", icon: Info },
 ];
 
-function isSectionAvailable(
-  item: SidebarSectionItem,
-  isDesktopApp: boolean,
-  hardwareKeyboardPresent: boolean,
-): boolean {
-  if (item.hardwareKeyboardOnly && !hardwareKeyboardPresent) return false;
+function isSectionAvailable(item: SidebarSectionItem, isDesktopApp: boolean): boolean {
   return (!item.desktopOnly || isDesktopApp) && (!item.webOnly || isWeb);
 }
 
 interface HostSectionItem {
   id: HostSectionSlug;
-  labelKey: string;
   icon: ComponentType<{ size: number; color: string }>;
 }
 
 const HOST_SECTION_ITEMS: HostSectionItem[] = [
-  { id: "providers", labelKey: "settings.hostSections.providers", icon: Boxes },
-  { id: "agent-profiles", labelKey: "settings.hostSections.agentProfiles", icon: Layers },
-  { id: "tools", labelKey: "settings.hostSections.tools", icon: Sparkles },
-  { id: "projects", labelKey: "settings.projects", icon: FolderOpen },
-  { id: "workspaces", labelKey: "settings.hostSections.workspaces", icon: FolderGit2 },
-  { id: "voice", labelKey: "settings.hostSections.voice", icon: Mic },
+  { id: "providers", icon: Boxes },
+  { id: "agent-profiles", icon: Layers },
+  { id: "tools", icon: Sparkles },
+  { id: "projects", icon: FolderOpen },
+  { id: "workspaces", icon: FolderGit2 },
+  { id: "voice", icon: Mic },
   {
     id: "usage",
-    labelKey: "settings.hostSections.usage",
     icon: builtinSidebarNavIcon("usage"),
   },
-  { id: "terminals", labelKey: "settings.hostSections.terminals", icon: SquareTerminal },
-  { id: "plugins", labelKey: "settings.hostSections.plugins", icon: Blocks },
-  { id: "devices", labelKey: "devices.title", icon: Smartphone },
-  { id: "mcp-server", labelKey: "mcpServer.title", icon: Cable },
-  { id: "daemon", labelKey: "settings.hostSections.daemon", icon: Server },
+  { id: "terminals", icon: SquareTerminal },
+  { id: "plugins", icon: Blocks },
+  { id: "devices", icon: Smartphone },
+  { id: "mcp-server", icon: Cable },
+  { id: "daemon", icon: Server },
 ];
 
 function renderHostSettingsContent(view: Extract<SettingsView, { kind: "host" }>): ReactNode {
@@ -378,6 +385,9 @@ function GeneralSection({ settings, handleLanguageChange }: GeneralSectionProps)
           </DropdownMenu>
         </SettingsRow>
         {isNative ? null : <ShowSetupAgainRow />}
+        <FileUploadLimitRow />
+        <RecordTapsRow />
+        <StartInBoardRow />
         <PluginExecutionBypassRow />
         {getExternalProtocolApprovalsHandle() ? <ExternalAppLinksRow /> : null}
       </SettingsCard>
@@ -601,6 +611,7 @@ function AboutSection({
           <SettingsRow label={t("settings.about.appVersion")} hint={appVersionHint}>
             <Text style={styles.aboutValue}>{appVersionText}</Text>
           </SettingsRow>
+          <ForkUpdateAboutRows />
           <WhatsNewRow />
           {isDesktopApp ? <DesktopAppUpdateRow /> : null}
         </SettingsCard>
@@ -1203,8 +1214,10 @@ function SettingsSidebar({
   const hostItems = HOST_SECTION_ITEMS.filter(
     (item) => item.id !== "mcp-server" || supportsMcpServer,
   );
-  const items = SIDEBAR_SECTION_ITEMS.filter((item) =>
-    isSectionAvailable(item, isDesktopApp, hardwareKeyboardPresent),
+  const items = SIDEBAR_SECTION_ITEMS.filter(
+    (item) =>
+      isSectionAvailable(item, isDesktopApp) &&
+      (!item.hardwareKeyboardOnly || hardwareKeyboardPresent),
   );
   const insets = useSafeAreaInsets();
   const isCompact = useIsCompactFormFactor();
@@ -1244,7 +1257,7 @@ function SettingsSidebar({
           <SidebarSectionButton
             key={item.id}
             itemId={item.id}
-            label={t(item.labelKey)}
+            label={t(SECTION_TITLE_KEYS[item.id])}
             icon={item.icon}
             isSelected={selectedSectionId === item.id}
             onSelect={onSelectSection}
@@ -1265,7 +1278,7 @@ function SettingsSidebar({
             <SidebarHostSectionButton
               key={item.id}
               itemId={item.id}
-              label={t(item.labelKey)}
+              label={t(HOST_SECTION_TITLE_KEYS[item.id])}
               icon={item.icon}
               isSelected={selectedHostSection === item.id}
               onSelect={onSelectHostSection}
@@ -1339,10 +1352,8 @@ function SettingsSidebar({
   );
 }
 
-interface SettingsBeforeLeaveGuard {
-  isDirty: () => boolean;
-  confirmDiscard: () => Promise<boolean>;
-  subscribeDirty?: (listener: () => void) => () => void;
+interface SettingsBeforeLeaveGuard extends Omit<SettingsLeaveGuard, "subscribeDirty"> {
+  subscribeDirty?: SettingsLeaveGuard["subscribeDirty"];
 }
 
 /**
@@ -1428,13 +1439,14 @@ function SettingsDetailPane({
 }: {
   view: SettingsView;
   isCompactLayout: boolean;
-  detailTitle: string | undefined;
+  detailTitle: string;
   detailActions: React.ReactNode;
   onBack: () => void;
   onRegisterBeforeLeave: (guard: SettingsBeforeLeaveGuard | null) => void;
   content: React.ReactNode;
 }) {
   const isStandaloneAgentProfilesView = view.kind === "host" && view.section === "agent-profiles";
+  const [footer, setFooter] = useState<ReactNode>(null);
   const pageTitle =
     !isCompactLayout &&
     (view.kind === "project" || view.kind === "provider" || view.kind === "clientHost")
@@ -1461,8 +1473,11 @@ function SettingsDetailPane({
             actions={detailActions}
             titleTestID={isCompactLayout ? undefined : "settings-detail-header-title"}
             testID={isCompactLayout ? undefined : "settings-detail-scroll-body"}
+            footer={footer}
           >
-            {content}
+            <SettingsLeaveGuardProvider register={onRegisterBeforeLeave}>
+              <PageFooterProvider show={setFooter}>{content}</PageFooterProvider>
+            </SettingsLeaveGuardProvider>
           </PageLayout>
         )}
       </View>
@@ -1487,7 +1502,6 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
   const [isPlaybackTestRunning, setIsPlaybackTestRunning] = useState(false);
   const [playbackTestResult, setPlaybackTestResult] = useState<string | null>(null);
   const isDesktopApp = isElectronRuntime();
-  const hardwareKeyboardPresent = useHardwareKeyboardPresent();
   const appVersion = resolveAppVersion();
   const appVersionText = formatVersionWithPrefix(appVersion);
   const nightlyBuildDetails = formatNightlyBuildDetails();
@@ -1674,24 +1688,7 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
     guardNavigation(() => returnFromSettings({ kind: "root" }, { canOpenSidebar }));
   }, [guardNavigation, isCompactLayout, sortedHosts.length]);
 
-  const detailTitle = ((): string | undefined => {
-    if (view.kind === "host") {
-      const item = HOST_SECTION_ITEMS.find((s) => s.id === view.section);
-      return item ? t(item.labelKey) : undefined;
-    }
-    if (view.kind === "section") {
-      const item = SIDEBAR_SECTION_ITEMS.find((s) => s.id === view.section);
-      return item ? t(item.labelKey) : undefined;
-    }
-    if (view.kind === "clientHost") {
-      return t("settings.sections.hosts");
-    }
-    if (view.kind === "project") {
-      return t("settings.projects");
-    }
-    if (view.kind === "provider") return t("settings.hostSections.providers");
-    return undefined;
-  })();
+  const detailTitle = t(settingsPageTitleKey(view));
 
   const devicesServerId = view.kind === "host" && view.section === "devices" ? view.serverId : null;
   const detailActions = useMemo(() => {
@@ -1744,7 +1741,7 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
     }
     if (view.kind === "section") {
       const item = SIDEBAR_SECTION_ITEMS.find((candidate) => candidate.id === view.section);
-      if (!item || !isSectionAvailable(item, isDesktopApp, hardwareKeyboardPresent)) return null;
+      if (!item || !isSectionAvailable(item, isDesktopApp)) return null;
       switch (view.section) {
         case "general":
           return (
@@ -1798,8 +1795,8 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
 
   if (settingsLoading) {
     return (
-      <View style={styles.loadingContainer} onLayout={onContentLayout}>
-        <Text style={styles.loadingText}>{t("settings.loading")}</Text>
+      <View style={styles.container} onLayout={onContentLayout}>
+        <SettingsLoading view={view} />
       </View>
     );
   }
@@ -1867,19 +1864,13 @@ export default function SettingsScreen({ view, onContentLayout }: SettingsScreen
 // ---------------------------------------------------------------------------
 
 const styles = StyleSheet.create((theme) => ({
-  loadingContainer: {
-    flex: 1,
-    backgroundColor: theme.colors.surface0,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  loadingText: {
-    color: theme.colors.foreground,
+  pageNote: {
+    color: theme.colors.foregroundMuted,
     fontSize: theme.fontSize.base,
   },
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   scrollView: {
     flex: 1,
@@ -1960,7 +1951,7 @@ const sidebarStyles = StyleSheet.create((theme) => ({
     flexShrink: 1,
     borderRightWidth: 1,
     borderRightColor: theme.colors.border,
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: theme.colors.canvasSidebar,
   },
   scrollBody: {
     flex: 1,

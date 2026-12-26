@@ -7,6 +7,7 @@ describe("plugin host navigation", () => {
   function setup(electron = true) {
     const destinations: unknown[] = [];
     const browsers: string[] = [];
+    const drafts: { serverId: string; text: string }[] = [];
     const focusedHosts: string[] = [];
     const workspaces = new Set(["selected:one", "remote:two"]);
     const navigation = createPluginHostNavigation("selected", {
@@ -30,8 +31,12 @@ describe("plugin host navigation", () => {
         browsers.push(initialUrl);
         return { browserId: `browser-${browsers.length}` };
       },
+      createDraft: (input) => {
+        drafts.push(input);
+        return `draft-${drafts.length}`;
+      },
     });
-    return { navigation, destinations, browsers, workspaces, focusedHosts };
+    return { navigation, destinations, browsers, drafts, workspaces, focusedHosts };
   }
 
   it("focuses the destination host and clears filters that could hide its workspace", () => {
@@ -169,6 +174,7 @@ describe("plugin host navigation", () => {
       openAgent: unavailable,
       openWorkspace: unavailable,
       createBrowser: unavailable,
+      createDraft: unavailable,
       focusHost: (serverId) => focusedHosts.push(serverId),
     });
     expect(() => navigation.openAgent({ agentId: "missing", focusHost: true })).toThrow(
@@ -223,5 +229,49 @@ describe("plugin host navigation", () => {
       "workspaceId",
     );
     expect(browsers).toEqual([]);
+  });
+
+  it("opens a labelled draft with its text on the selected or explicit host", () => {
+    const { navigation, destinations, drafts } = setup(false);
+    navigation.openAgentDraft!({
+      workspaceId: "one",
+      text: "Fix the login page",
+      labels: { project: "home", task: "HOME-7" },
+    });
+    navigation.openAgentDraft!({ workspaceId: "two", serverId: "remote" });
+    expect(drafts).toEqual([
+      { serverId: "selected", text: "Fix the login page" },
+      { serverId: "remote", text: "" },
+    ]);
+    expect(destinations).toEqual([
+      {
+        serverId: "selected",
+        workspaceId: "one",
+        target: { kind: "draft", draftId: "draft-1", labels: { project: "home", task: "HOME-7" } },
+      },
+      { serverId: "remote", workspaceId: "two", target: { kind: "draft", draftId: "draft-2" } },
+    ]);
+  });
+
+  it("refuses a draft for an unknown workspace or bad labels before writing any text", () => {
+    const { navigation, destinations, drafts } = setup();
+    expect(() => navigation.openAgentDraft!({ workspaceId: "missing", text: "x" })).toThrow(
+      "Workspace is unavailable",
+    );
+    expect(() => navigation.openAgentDraft!({ workspaceId: " ", text: "x" })).toThrow(
+      "workspaceId",
+    );
+    expect(() =>
+      navigation.openAgentDraft!({ workspaceId: "one", text: "x", labels: { " ": "home" } }),
+    ).toThrow("Labels");
+    expect(() =>
+      navigation.openAgentDraft!({
+        workspaceId: "one",
+        text: "x",
+        labels: { task: 7 as unknown as string },
+      }),
+    ).toThrow("Labels");
+    expect(drafts).toEqual([]);
+    expect(destinations).toEqual([]);
   });
 });

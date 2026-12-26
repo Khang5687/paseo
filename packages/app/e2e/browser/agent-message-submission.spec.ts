@@ -12,20 +12,20 @@ import {
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
 import {
   attachImageFromMenu,
-  expectComposerText,
-  expectComposerEditable,
-  expectAttachmentPill,
-  expectComposerVisible,
   cancelAgent,
   composerLocator,
   configureComposerInterruptSend,
+  expectAttachmentPill,
+  expectComposerEditable,
+  expectComposerText,
+  expectComposerVisible,
   expectQueuedMessageButton,
+  exposeComposerToPage,
   fillComposerDraft,
   holdSendButton,
   sendDraftToQueue,
   startRunningMockAgent,
   submitMessage,
-  exposeComposerToPage,
 } from "../support/helpers/composer";
 import {
   openAgentRoute,
@@ -323,10 +323,11 @@ async function retryRestoredSubmission(page: Page, prompt: string): Promise<void
 }
 
 async function expectRejectedPromptBeforeError(page: Page, prompt: string, errorMessage: string) {
-  const messages = page.getByTestId("user-message").or(page.getByTestId("assistant-message"));
+  const messages = page.getByTestId("user-message").or(page.getByTestId("turn-failure"));
   await expect(messages).toHaveCount(2);
   await expect(messages.nth(0)).toContainText(prompt);
-  await expect(messages.nth(1)).toContainText(`[System Error] ${errorMessage}`);
+  await expect(messages.nth(1)).toContainText(`The agent stopped: ${errorMessage}`);
+  await expect(page.getByTestId("assistant-message")).toHaveCount(0);
 }
 
 async function configureSteerInSettings(page: Page): Promise<void> {
@@ -404,12 +405,6 @@ async function replaySteeredSleepTurnInBrowser(
 async function queueMessage(page: Page, prompt: string): Promise<void> {
   await fillComposerDraft(page, prompt);
   await sendDraftToQueue(page);
-}
-
-async function expectFailedSubmissionRestored(page: Page, prompt: string): Promise<void> {
-  await expectComposerText(page, prompt);
-  await expectComposerEditable(page);
-  await expect(page.getByTestId("user-message").filter({ hasText: prompt })).toHaveCount(0);
 }
 
 async function expectInterruptedTurnOrderAfterReconnect(
@@ -1231,7 +1226,9 @@ test.describe("Agent message submission", () => {
     await retryRestoredSubmission(page, prompt);
   });
 
-  test("keeps a follow-up draft after the earlier send is rejected", async ({ page }, testInfo) => {
+  test("a rejected send comes back above the follow-up he is typing", async ({
+    page,
+  }, testInfo) => {
     const gate = await gateNextAgentMessage(page);
     const agent = await seedMockAgentWorkspace({
       repoPrefix: `pending-rejection-${testInfo.workerIndex}-`,
@@ -1249,7 +1246,7 @@ test.describe("Agent message submission", () => {
       await expect(
         page.getByRole("alert").filter({ hasText: "Requested mock prompt rejection" }),
       ).toBeVisible();
-      await expectComposerText(page, "Keep this follow-up.");
+      await expectComposerText(page, "Send this first.\n\nKeep this follow-up.");
     } finally {
       await agent.cleanup();
     }
@@ -1415,7 +1412,9 @@ test.describe("Agent message submission", () => {
     await replaySteeredSleepTurnInBrowser(page, testInfo, "codex");
   });
 
-  test("restores the draft when queueing loses the connection", async ({ page }, testInfo) => {
+  test("repeats a queued message that loses the connection until the host has it", async ({
+    page,
+  }, testInfo) => {
     test.setTimeout(120_000);
     const gate = await gateNextAgentMessage(page);
     const agent = await startRunningMockAgent(page, {
@@ -1423,34 +1422,59 @@ test.describe("Agent message submission", () => {
       model: "one-minute-stream",
       prompt: "Keep the agent running while a message queues.",
     });
-    const prompt = "Keep this draft if queueing fails.";
+    const prompt = "Queue this however often the link drops.";
     try {
       await fillComposerDraft(page, prompt);
       await sendDraftToQueue(page);
-      await gate.waitForRequest();
+      const first = await gate.waitForRequest();
+      expect(first.messageId).toBeTruthy();
       await gate.disconnect();
-      await expectFailedSubmissionRestored(page, prompt);
+      // The host does not have it, so the app sends it again under the same id.
+      for (const count of [2, 3, 4]) {
+        const repeat = await gate.waitForRequest(count);
+        expect(repeat).toMatchObject({ text: prompt, messageId: first.messageId });
+        await gate.disconnect();
+      }
+      await gate.waitForRequest(5);
+      gate.accept(4);
+      await expectQueuedMessageButton(page);
+      await expectComposerText(page, "");
+      expect(gate.requestCount()).toBe(5);
     } finally {
       await agent.cleanup();
     }
   });
 
-  test("does not accept a failed submission from an unrelated running turn", async ({
+  test("does not accept a photo send from an unrelated running turn and resends it after a lost connection", async ({
     page,
     unrelatedRunningScenario,
   }) => {
-    const prompt = "Restore this unsent prompt.";
+    const { gate, agent } = unrelatedRunningScenario;
+    const prompt = "Resend this prompt after the drop.";
     await submitMessageThatWillBeRejected(page, prompt);
-    await unrelatedRunningScenario.gate.waitForRequest();
-    await unrelatedRunningScenario.agent.client.sendAgentMessage(
-      unrelatedRunningScenario.agent.agentId,
-      "Start an unrelated turn.",
-    );
+    await gate.waitForRequest();
+    // The sending line is a polite status, so screen readers do not cry "alert" on each count.
+    const progress = page.getByTestId("composer-send-progress");
+    await expect(progress).toHaveText("Sending 1 photo…");
+    await expect(progress).toHaveAttribute("role", "status");
+    await expect(page.getByTestId("message-input-root").getByRole("alert")).toHaveCount(0);
+    await agent.client.sendAgentMessage(agent.agentId, "Start an unrelated turn.");
     await expect(
       page.getByTestId("user-message").filter({ hasText: "Start an unrelated turn." }),
     ).toBeVisible();
-    await unrelatedRunningScenario.gate.disconnect();
-    await expectFailedSubmissionRestored(page, prompt);
+    await gate.disconnect();
+    // A message with photos stays on the to-send list after a lost connection: it is sent
+    // again instead of coming back to the composer.
+    const resent = await gate.waitForRequest(2);
+    expect(resent.text).toBe(prompt);
+    await expectComposerText(page, "");
+    await expect(page.getByTestId("composer-error")).toHaveCount(0);
+    const sent = page.getByTestId("user-message").filter({ hasText: prompt });
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toHaveAttribute("aria-busy", "true");
+    gate.accept(1);
+    await expect(sent).toHaveCount(1);
+    await expect(sent).toHaveAttribute("aria-busy", "false");
   });
 
   test("keeps a submitted prompt before its response when canonical history arrives", async ({

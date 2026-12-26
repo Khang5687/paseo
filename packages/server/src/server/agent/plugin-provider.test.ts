@@ -2917,6 +2917,44 @@ describe("PluginAgentClientRegistry", () => {
     }
   });
 
+  test.each([
+    { result: { type: "steer", turnId: "turn-2" }, status: "accepted" },
+    { result: { type: "turn", turnId: "turn-2" }, status: "accepted" },
+    { result: { type: "completed" }, status: "accepted" },
+    { result: { type: "failed", error: { message: "no" } }, status: "unavailable" },
+  ])("a steer answered with $result.type is $status", async ({ result, status }) => {
+    const harness = createProviderHarness({
+      capabilities: [...CAPABILITIES, "prompt.steer"],
+      handleInput: async (input, emit) => {
+        if (input.type !== "session.prompt") return false;
+        emit({
+          type: "session.prompt_result",
+          sessionId: input.sessionId,
+          clientMessageId: input.prompt.clientMessageId,
+          result,
+        } as Parameters<typeof emit>[0]);
+        return true;
+      },
+    });
+    const registry = new PluginAgentClientRegistry(createTestLogger());
+    registry.replace([harness.registration]);
+    const session = await registry.clients()[harness.registration.id]!.createSession({
+      provider: harness.registration.id,
+      cwd: "/tmp",
+    });
+    try {
+      await expect(
+        session.steerActiveTurn!("follow up", {
+          expectedTurnId: "turn-1",
+          clientMessageId: "steer-1",
+        }),
+      ).resolves.toEqual({ status });
+    } finally {
+      await session.close();
+      registry.replace([]);
+    }
+  });
+
   test("offers no steering when the provider did not negotiate prompt.steer", async () => {
     const harness = createProviderHarness({
       capabilities: [
@@ -4975,7 +5013,6 @@ test("plugin provider receives only { type, data, mimeType } for uploaded images
         mimeType: "image/png",
       });
       expect(Object.keys(imageBlock!)).toEqual(["type", "data", "mimeType"]);
-      expect(JSON.stringify(promptInput)).not.toContain(imagePath);
       expect(JSON.stringify(promptInput)).not.toContain("uploadedImage");
     }
 

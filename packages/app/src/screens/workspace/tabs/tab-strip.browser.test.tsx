@@ -13,6 +13,15 @@ import {
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { PortalProvider } from "@gorhom/portal";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  integer,
+  nat,
+} from "fast-check";
 import React, { act } from "react";
 import { createRoot } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
@@ -29,6 +38,15 @@ import {
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
+const screenKind = vi.hoisted(() => ({ isTouch: false }));
+vi.mock("@/hooks/hover-reveal", async (importActual) => {
+  const actual = await importActual<typeof import("@/hooks/hover-reveal")>();
+  return {
+    ...actual,
+    useRevealsWithoutHover: () => actual.useRevealsWithoutHover() || screenKind.isTouch,
+  };
+});
+
 // The strip reads no data; the shortcut hints on its buttons need the app keybindings.
 const queryClient = new QueryClient();
 
@@ -39,6 +57,7 @@ container.style.width = "600px";
 document.body.appendChild(container);
 const root = createRoot(container);
 afterEach(async () => {
+  screenKind.isTouch = false;
   container.style.width = "600px";
   await act(async () => root.render(null));
 });
@@ -85,6 +104,102 @@ function isCloseShown(id: string): boolean {
     button.contains(document.elementFromPoint(x + width / 2, y + height / 2))
   );
 }
+
+const NAME_WORDS = ["Food", "scan:", "wrong", "weights", "of", "Vietnamese", "dishes"];
+/** The widest a tab gets for a long name. */
+const LONG_NAME_WIDTH = 280;
+/** The room the row keeps round its tabs and the New tab button. */
+const ROW_SPARE = 24;
+
+/** How the tabs stand in a pane of this width when every one carries this name. */
+async function readTabs(name: string, count: number, availableWidth: number) {
+  const ids = Array.from({ length: count }, (_, index) => `t${index}`);
+  await renderStrip(ids, {
+    resolvePresentation: createTestTabPresentationResolver(
+      Object.fromEntries(ids.map((id) => [id, name])),
+    ),
+    availableWidth,
+  });
+  const tab = chip(ids[0]).element();
+  const label = [...tab.querySelectorAll<HTMLElement>("*")].find(
+    (element) => element.children.length === 0 && element.textContent === name,
+  );
+  if (!label) throw new Error("The tab has no name");
+  return {
+    isCut: label.scrollWidth > label.clientWidth,
+    /** The room between the name and the close button; below zero they lie on each other. */
+    beforeClose:
+      closeButton(ids[0]).element().getBoundingClientRect().left -
+      label.getBoundingClientRect().right,
+    width: tab.getBoundingClientRect().width,
+    room:
+      page.getByTestId("workspace-tabs-row").element().getBoundingClientRect().right -
+      page.getByTestId("workspace-new-tab-button").element().getBoundingClientRect().right,
+  };
+}
+
+it("rule: a tab's name is cut only when the bar has no room left or the name is very long", async () => {
+  await assertProperty(
+    asyncProperty(
+      array(constantFrom(...NAME_WORDS), { minLength: 1, maxLength: 9 }),
+      integer({ min: 1, max: 6 }),
+      integer({ min: 320, max: 1400 }),
+      boolean(),
+      async (words, count, availableWidth, isTouch) => {
+        screenKind.isTouch = isTouch;
+        const { isCut, width, room, beforeClose } = await readTabs(
+          words.join(" "),
+          count,
+          availableWidth,
+        );
+        // On a touch screen the close button always shows, so the name must end before it.
+        if (isTouch) expect(beforeClose).toBeGreaterThanOrEqual(0);
+        if (isCut && width < LONG_NAME_WIDTH - 1) {
+          expect(room).toBeLessThan(ROW_SPARE + count);
+        }
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("rule: a screen reader finds the tabs in one list with the open one marked, and Space opens one", async () => {
+  await assertProperty(
+    asyncProperty(
+      integer({ min: 1, max: 6 }),
+      nat(5),
+      nat(5),
+      integer({ min: 320, max: 1400 }),
+      async (count, openAt, pickedAt, availableWidth) => {
+        const ids = Array.from({ length: count }, (_, index) => `t${index}`);
+        const [open, picked] = [ids[openAt % count]!, ids[pickedAt % count]!];
+        const onSelect = vi.fn();
+        await renderStrip(ids, {
+          tabs: ids.map((id) => createTestTabStripItem(id, id === open)),
+          availableWidth,
+          onSelect,
+        });
+        const lists = [...container.querySelectorAll('[role="tablist"]')];
+        expect(lists).toHaveLength(1);
+        const tabs = [...lists[0]!.querySelectorAll<HTMLElement>('[role="tab"]')];
+        expect(tabs.map((tab) => tab.dataset.testid)).toEqual(
+          ids.map((id) => `workspace-tab-${id}`),
+        );
+        expect(tabs.map((tab) => tab.getAttribute("aria-selected"))).toEqual(
+          ids.map((id) => String(id === open)),
+        );
+        act(() => (chip(picked).element() as HTMLElement).focus());
+        await userEvent.keyboard("[Space]");
+        expect(onSelect.mock.calls).toEqual([[picked]]);
+      },
+    ),
+    { numRuns: 25 },
+  );
+}, 60_000);
+
+it("shows the whole name of one tab in an empty bar", async () => {
+  expect((await readTabs("Food scan: wrong weights", 1, 700)).isCut).toBe(false);
+});
 
 describe("TabStrip", () => {
   it("draws the tabs it is given and reports selection and close by tab id", async () => {
@@ -138,7 +253,7 @@ describe("TabStrip", () => {
     expect(rendered.sort()).toEqual(["b", "c"]);
   });
 
-  it("caps long titles at 160px, shrinks mixed titles within a fitting pane, and scrolls below the minimum fit boundary", async () => {
+  it("caps long titles at their share of the row, shrinks mixed titles within a fitting pane, and scrolls below the minimum fit boundary", async () => {
     const resolvePresentation = createTestTabPresentationResolver({
       short: "Hi",
       longA: "Performance Lead workspace switching blank frame investigation",
@@ -149,7 +264,7 @@ describe("TabStrip", () => {
     const scroll = () => page.getByTestId("workspace-tabs-scroll").element();
     const addButton = () => page.getByTestId("workspace-new-tab-button").element();
 
-    // 1. Wide pane: short chip stays near its natural width (>= 64, < 160), long chips cap at 160,
+    // 1. Wide pane: short chip stays near its natural width (>= 64, < 160), long chips cap at 280,
     // and the inline add button fits inside the row with zero horizontal overflow.
     await renderStrip(ids, { resolvePresentation, availableWidth: 600 });
     const wideShort = chip("short").element().getBoundingClientRect().width;
@@ -157,9 +272,9 @@ describe("TabStrip", () => {
     const wideLongB = chip("longB").element().getBoundingClientRect().width;
     expect(wideShort).toBeGreaterThanOrEqual(63.5);
     expect(wideShort).toBeLessThan(120);
-    expect(wideLongA).toBeLessThanOrEqual(160.5);
+    expect(wideLongA).toBeLessThanOrEqual(280.5);
     expect(wideLongA).toBeGreaterThanOrEqual(155);
-    expect(wideLongB).toBeLessThanOrEqual(160.5);
+    expect(wideLongB).toBeLessThanOrEqual(280.5);
     expect(addButton().getBoundingClientRect().right).toBeLessThanOrEqual(
       row().getBoundingClientRect().right + 1,
     );

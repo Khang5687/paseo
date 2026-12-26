@@ -185,6 +185,26 @@ describe("findExecutable", () => {
     });
   });
 
+  test("joins a running lookup, but not one that is old enough to be stuck", async () => {
+    const key = JSON.stringify(["test-stuck-lookup"]);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      const stuck = Promise.withResolvers<string | null>();
+      const first = getCachedOrInFlightExecutable(key, "stuck-cmd", () => stuck.promise);
+      now += 14_000;
+      const joined = getCachedOrInFlightExecutable(key, "stuck-cmd", async () => "/fresh");
+      now += 1_000;
+      await expect(
+        getCachedOrInFlightExecutable(key, "stuck-cmd", async () => "/fresh"),
+      ).resolves.toBe("/fresh");
+      stuck.resolve("/late");
+      await expect(Promise.all([first, joined])).resolves.toEqual(["/late", "/late"]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("Windows resolution accepts async exists checks and skips WinGet scan when PATH matches", async () => {
     const probeExecutable = vi.fn(async () => true);
     const exists = vi.fn(async (candidate: string) => candidate === "C:\\tools\\codex.exe");

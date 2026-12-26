@@ -5,6 +5,8 @@ import type { ProcessEnvRecord } from "../server/paseo-env.js";
 export const POSITIVE_EXECUTABLE_CACHE_TTL_MS = 30_000;
 export const NEGATIVE_EXECUTABLE_CACHE_TTL_MS = 15_000;
 const MAX_EXECUTABLE_CACHE_ENTRIES = 256;
+/** A lookup older than this may be stuck, so a new caller starts its own instead of joining it. */
+const MAX_JOINABLE_LOOKUP_AGE_MS = 15_000;
 
 interface ExecutableCacheEntry {
   name: string;
@@ -14,6 +16,7 @@ interface ExecutableCacheEntry {
 
 interface InFlightExecutableLookup {
   name: string;
+  startedAtMs: number;
   promise: Promise<string | null>;
 }
 
@@ -153,7 +156,7 @@ export async function getCachedOrInFlightExecutable(
   }
 
   const existingInFlight = executableResolutionInFlight.get(cacheKey);
-  if (existingInFlight) {
+  if (existingInFlight && nowMs - existingInFlight.startedAtMs < MAX_JOINABLE_LOOKUP_AGE_MS) {
     return existingInFlight.promise;
   }
 
@@ -177,6 +180,10 @@ export async function getCachedOrInFlightExecutable(
       }
     });
 
-  executableResolutionInFlight.set(cacheKey, { name: trimmedName, promise: lookup });
+  executableResolutionInFlight.set(cacheKey, {
+    name: trimmedName,
+    startedAtMs: Date.now(),
+    promise: lookup,
+  });
   return lookup;
 }

@@ -130,13 +130,21 @@ export type AccessSessionEvictTarget =
   | { kind: "session"; sessionId: string };
 
 export interface AccessCallerContext {
+  /** The account the caller acts with: what it may do to its own account rests on this. */
   accountId?: string;
+  /**
+   * Whose name goes on what a caller without `accountId` does. A session through a connected host
+   * is its link's account, but manages no account as that account.
+   */
+  actorAccountId?: string;
   permissions: readonly DaemonPermission[];
   provenDevice?: ProvenDeviceIdentity;
   /** Absent means a plain TCP client. The daemon always sets it for a live session. */
   transport?: AccessTransport;
   /** The caller's live session, so policy changes can leave it connected. */
   sessionId?: string;
+  /** Set when the caller came through a connected host. */
+  via?: { serverId?: string; openedBy?: string };
 }
 
 /** Who is making a change, for code that records one rather than checking permission to. */
@@ -1450,9 +1458,10 @@ export class AccessService {
 
 function callerIdentityOf(caller: AccessCallerContext): AccessCallerIdentity {
   return {
-    accountId: caller.accountId,
+    accountId: caller.accountId ?? caller.actorAccountId,
     provenDevice: caller.provenDevice,
     transport: caller.transport,
     sessionId: caller.sessionId,
+    via: caller.via,
   };
 }

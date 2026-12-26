@@ -1,0 +1,6 @@
+{
+  "pr": 629,
+  "title": "test(app): the delayed status test drops updates only after the app got the last one",
+  "tests": [],
+  "e2e": ["packages/app/e2e/browser/workspace-setup-and-status.spec.ts"]
+}

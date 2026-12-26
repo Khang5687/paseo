@@ -1,0 +1,13 @@
+{
+  "pr": 454,
+  "title": "perf(scripts): fewer whole phone apps, and faster ones",
+  "tests": [
+    "scripts/fork-native-key.test.mjs",
+    "scripts/fork-modules.test.mjs",
+    "scripts/fork-kept.test.mjs",
+    "scripts/fork-heavy.test.mjs",
+    "scripts/fork-ios-again.test.mjs",
+    "scripts/fork-artifacts.test.mjs",
+    "scripts/fork-js-bundle.test.mjs"
+  ]
+}

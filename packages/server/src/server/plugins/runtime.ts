@@ -113,7 +113,7 @@ import {
 } from "./runtime-subscription.js";
 import { PluginSessionSocket } from "./session-socket.js";
 import { InternalPluginChild } from "./internal-child.js";
-import { evaluateBundle } from "./bundle-evaluator.js";
+import { evaluateBuiltinBundle } from "./bundle-evaluator.js";
 import {
   PluginNotificationDispatcher,
   type PluginNotificationDelivery,
@@ -149,7 +149,11 @@ export interface PluginScopedSessionIdentity {
   permissionCeiling?: readonly DaemonPermission[];
   scope?: import("@getpaseo/protocol/session-scope").SessionScope;
   parentSessionId?: string;
+  /** The session of the link the caller came over, which can end while the plugin still works. */
+  viaSessionId?: string | null;
   transport?: AccessTransport;
+  /** The connected host the caller came through, kept for what the plugin does in its name. */
+  via?: PluginCallOrigin["via"];
 }
 
 export interface PluginRpcCaller {
@@ -629,7 +633,7 @@ export class PluginRuntime {
       name: manifest.name ?? input.id,
       pluginDirectory: directory,
       requirements: manifest.requirements,
-      child: new InternalPluginChild(evaluateBundle(bundles.serverBundle)),
+      child: new InternalPluginChild(evaluateBuiltinBundle(bundles.serverBundle)),
       bundle: "",
       clientBundle: bundles.clientBundle ?? "",
     });

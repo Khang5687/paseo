@@ -46,11 +46,33 @@ export function queuedRow(page: Page, text: string): Locator {
   return queuedRows(page).filter({ hasText: text });
 }
 
+/**
+ * A track longer than three rows, or any on a short screen, starts collapsed; this shows every row.
+ * The open state is the track's own, so a layout switch that remounts the track collapses it again.
+ */
+export async function showAllQueuedRows(page: Page): Promise<void> {
+  const toggle = page.getByTestId("composer-queue-collapse-toggle");
+  await expect(toggle).toHaveText(/^Show( \d+ more| less)?$/);
+  if ((await toggle.textContent()) === "Show less") return;
+  await toggle.click();
+  await expect(toggle).toHaveText("Show less");
+}
+
 export async function queueMessage(page: Page, text: string): Promise<void> {
   await fillComposerDraft(page, text);
   await sendDraftToQueue(page);
   await expect(queuedRow(page, text)).toBeVisible();
   await expectComposerText(page, "");
+}
+
+/**
+ * A queued row shows before the host has the message, with its buttons off. Wait for the host
+ * before another client queues, or that client's messages can land ahead of this one.
+ */
+export async function expectHostHasQueued(page: Page, text: string): Promise<void> {
+  await expect(
+    queuedRow(page, text).getByRole("button", { name: "Edit queued message", exact: true }),
+  ).toBeEnabled();
 }
 
 export async function editQueuedMessage(page: Page, text: string): Promise<void> {

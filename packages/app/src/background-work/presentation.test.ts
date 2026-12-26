@@ -1,5 +1,47 @@
+import { array, assert as assertProperty, constantFrom, date, property } from "fast-check";
 import { expect, test } from "vitest";
-import { backgroundWorkCount, backgroundWorkText, listedBackgroundWork } from "./presentation";
+import {
+  backgroundWorkCount,
+  backgroundWorkText,
+  formatWaitingLabel,
+  listedBackgroundWork,
+  tallyBackgroundWork,
+} from "./presentation";
+
+test("rule: a pull request the chat only watches is listed, and never counts as running", () => {
+  const day = date({
+    min: new Date("2026-01-01"),
+    max: new Date("2027-01-01"),
+    noInvalidDate: true,
+  });
+  assertProperty(
+    property(
+      array(constantFrom("shell", "watch"), { maxLength: 6 }),
+      array(day, { maxLength: 3 }),
+      (work, heartbeats) => {
+        const shells = work.filter((kind) => kind === "shell").length;
+        const watches = work.length - shells;
+        const runs = heartbeats.map((at) => at.toISOString()).toSorted();
+
+        const items = [
+          ...work.map((kind) => ({ kind, ...(kind === "watch" ? { idle: true } : {}) })),
+          ...runs.map((nextRunAt) => ({ kind: "heartbeat", nextRunAt, idle: true })),
+        ];
+        const listed = listedBackgroundWork(items);
+        const expected = { running: shells, scheduled: 0, idle: watches, nextRunAt: null };
+        const summary = {
+          count: items.length,
+          ...(shells === items.length ? {} : { runningCount: shells }),
+          ...(runs.length > 0 ? { heartbeatCount: runs.length, nextRunAt: runs[0] } : {}),
+        };
+        expect(tallyBackgroundWork(listed, summary)).toEqual(expected);
+        expect(listed).toHaveLength(work.length);
+        // The same before the list has come.
+        expect(tallyBackgroundWork(null, summary)).toEqual(expected);
+      },
+    ),
+  );
+});
 
 test("shows descriptions and commands once, with useful fallbacks", () => {
   expect(
@@ -17,6 +59,71 @@ test("shows descriptions and commands once, with useful fallbacks", () => {
     title: "Shell",
     command: null,
   });
+});
+
+test("a waiting label names the job, cuts long commands, and never reads as a bare word", () => {
+  expect(formatWaitingLabel("fork build")).toBe("Waiting: fork build");
+  expect(formatWaitingLabel("")).toBe("Waiting: background job");
+  expect(formatWaitingLabel("for i in $(seq 1 1200); do echo", 12)).toBe("Waiting: for i in $(…");
+  expect(formatWaitingLabel("npm test", 12)).toBe("Waiting: npm test");
+});
+
+test("a heartbeat waits for its time instead of counting as running work", () => {
+  const shell = {};
+  const weekly = { nextRunAt: "2026-06-06T09:00:00.000Z" };
+  const hourly = { nextRunAt: "2026-06-01T11:00:00.000Z" };
+  expect(tallyBackgroundWork([weekly], { count: 1, runningCount: 0 })).toEqual({
+    running: 0,
+    scheduled: 1,
+    idle: 0,
+    nextRunAt: weekly.nextRunAt,
+  });
+  expect(tallyBackgroundWork([shell, weekly, hourly], { count: 3, runningCount: 1 })).toEqual({
+    running: 1,
+    scheduled: 2,
+    idle: 0,
+    nextRunAt: hourly.nextRunAt,
+  });
+});
+
+test("before the list loads, the agent summary decides what spins", () => {
+  expect(
+    tallyBackgroundWork(null, { count: 1, runningCount: 0, nextRunAt: "2026-06-06T09:00:00.000Z" }),
+  ).toEqual({ running: 0, scheduled: 1, idle: 0, nextRunAt: "2026-06-06T09:00:00.000Z" });
+  expect(tallyBackgroundWork(null, { count: 2 })).toEqual({
+    running: 2,
+    scheduled: 0,
+    idle: 0,
+    nextRunAt: null,
+  });
+  expect(tallyBackgroundWork(null, { count: 2, runningCount: 0 })).toEqual({
+    running: 0,
+    scheduled: 0,
+    idle: 2,
+    nextRunAt: null,
+  });
+});
+
+test("a watch is listed but never counts as running", () => {
+  const watch = { idle: true };
+  expect(tallyBackgroundWork([watch, watch], { count: 2, runningCount: 0 })).toEqual({
+    running: 0,
+    scheduled: 0,
+    idle: 2,
+    nextRunAt: null,
+  });
+  expect(tallyBackgroundWork([{}, watch], { count: 2, runningCount: 1 }).running).toBe(1);
+});
+
+test("before the list loads, heartbeats the summary names stay out of the tally", () => {
+  expect(
+    tallyBackgroundWork(null, {
+      count: 3,
+      runningCount: 1,
+      heartbeatCount: 1,
+      nextRunAt: "2026-06-06T09:00:00.000Z",
+    }),
+  ).toEqual({ running: 1, scheduled: 0, idle: 1, nextRunAt: null });
 });
 
 const heartbeat = { kind: "heartbeat" };

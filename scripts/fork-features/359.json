@@ -1,0 +1,6 @@
+{
+  "pr": 359,
+  "title": "fork-remote-daemon: build under the release's mise pin",
+  "untested": "host-side shell build step; checked by hand with a scratch release dir under a clean login shell, with and without mise",
+  "tests": []
+}

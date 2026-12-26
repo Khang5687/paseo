@@ -1157,6 +1157,7 @@ describe("mobile workspace switch", () => {
     });
 
     let rev = 1;
+    const built = new Set<string>();
     const command = createWorkspaceSwitchCommand({
       isCompactNative: () => compactNative,
       getController: () => controller,
@@ -1168,6 +1169,7 @@ describe("mobile workspace switch", () => {
         events.push(`close r=${rev}`);
       },
       workspaceExists: ({ serverId, workspaceId }) => existing.has(`${serverId}:${workspaceId}`),
+      isWorkspaceBuilt: ({ serverId, workspaceId }) => built.has(`${serverId}:${workspaceId}`),
       navigateToWorkspace: ({ serverId, workspaceId }) =>
         events.push(`direct ${serverId}:${workspaceId}`),
     });
@@ -1198,6 +1200,13 @@ describe("mobile workspace switch", () => {
       "navigate host-b:ws-1",
     ]);
     controller.cancel();
+    events.length = 0;
+
+    // Still built -> shown at the tap, with no cover and no wait for the slide.
+    built.add("host-b:ws-1");
+    command.openWorkspace({ serverId: "host-b", workspaceId: "ws-1" });
+    expect(events).toEqual(["dismiss-kb", "direct host-b:ws-1", "close r=5"]);
+    expect(controller.getSnapshot()).toBeNull();
     events.length = 0;
 
     // Non-compact / web -> direct fallback.

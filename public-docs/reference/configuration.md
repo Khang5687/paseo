@@ -77,7 +77,7 @@ Stored at `$PASEO_HOME/config.json` (`~/.paseo/config.json` by default). The dae
 | ---------------------------------------- | ------------------------------------------------------------------------ | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | `agents.providers`                       | `Record<string, ProviderOverride>`                                       | —                   | Built-in provider overrides and custom provider definitions. See [Custom providers](/docs/providers/custom).                              |
 | `agents.idleRuntimeCleanup`              | `boolean`                                                                | `true`              | Release resumable idle agent runtimes after one hour of inactivity.                                                                       |
-| `agents.resumeOnStartup`                 | `boolean`                                                                | `false`             | Automatically resume interrupted agents when the daemon starts.                                                                           |
+| `agents.resumeOnStartup`                 | `boolean`                                                                | `true`              | Automatically resume interrupted agents when the daemon starts.                                                                           |
 | `agents.resumePrompt`                    | `string`                                                                 | `"Resume working."` | Prompt sent to agents resumed by `agents.resumeOnStartup`.                                                                                |
 | `agents.catalogRefreshTimeoutMs`         | `number`                                                                 | Provider default    | Positive integer timeout (ms, max `2147483647`) for refreshing provider model catalogs.                                                   |
 | `agents.metadataGeneration.providers`    | `Array<{ provider: string, model?: string, thinkingOptionId?: string }>` | `[]` (Automatic)    | Ordered list of models for generating workspace titles, branch names, commit messages, and PR text. Empty or omitted uses Automatic mode. |
@@ -214,6 +214,7 @@ Active under foreground `paseo daemon run`, Docker, and direct supervisor launch
 | `PASEO_HOSTNAMES`                    | Appends comma-separated entries to `daemon.hostnames` (`true` allows any host). Replaces deprecated `PASEO_ALLOWED_HOSTS`. |
 | `PASEO_CORS_ORIGINS`                 | Appends comma-separated origins to `daemon.cors.allowedOrigins`.                                                           |
 | `PASEO_TRUSTED_PROXIES`              | Overrides `daemon.trustedProxies` (`true`, `false`, or comma-separated proxy list).                                        |
+| `PASEO_PRIVATE_ENV`                  | Comma-separated names of variables only the daemon reads. Agents, terminals, scripts, and plugins start without them.      |
 | `PASEO_APP_BASE_URL`                 | Overrides `app.baseUrl`.                                                                                                   |
 | `PASEO_RELAY_ENABLED`                | Overrides `daemon.relay.enabled` (`true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`).                                           |
 | `PASEO_RELAY_ENDPOINT`               | Overrides `daemon.relay.endpoint`.                                                                                         |
@@ -237,32 +238,40 @@ Active under foreground `paseo daemon run`, Docker, and direct supervisor launch
 | `PASEO_LOG_FORMAT`                   | Legacy console log format override.                                                                                        |
 | `MCP_DEBUG`                          | Set to `1` to enable verbose internal MCP debug logging.                                                                   |
 
+`PASEO_PRIVATE_ENV` is for keys only. A listed variable such as `PASEO_HOME` or a proxy setting stops working for the daemon too. Set the list and the keys in the service that starts the daemon and restart it through that service: a daemon started from an agent or a terminal has neither.
+
 ### Speech and voice {#speech-and-voice}
 
-| Variable                                    | Overrides / behavior                                                                                   |
-| ------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `PASEO_DICTATION_ENABLED`                   | Overrides `features.dictation.enabled`.                                                                |
-| `PASEO_DICTATION_STT_PROVIDER`              | Overrides `features.dictation.stt.provider` (`local` or `openai`).                                     |
-| `PASEO_DICTATION_LOCAL_STT_MODEL`           | Overrides the local dictation STT model ID.                                                            |
-| `PASEO_DICTATION_LANGUAGE`                  | Overrides dictation STT language (also fallback for voice STT language).                               |
-| `PASEO_VOICE_MODE_ENABLED`                  | Overrides `features.voiceMode.enabled`.                                                                |
-| `PASEO_VOICE_LLM_PROVIDER`                  | Overrides `features.voiceMode.llm.provider`.                                                           |
-| `PASEO_VOICE_STT_PROVIDER`                  | Overrides `features.voiceMode.stt.provider` (`local` or `openai`).                                     |
-| `PASEO_VOICE_TTS_PROVIDER`                  | Overrides `features.voiceMode.tts.provider` (`local` or `openai`).                                     |
-| `PASEO_VOICE_TURN_DETECTION_PROVIDER`       | Overrides `features.voiceMode.turnDetection.provider` (`local` or `openai`).                           |
-| `PASEO_VOICE_LOCAL_STT_MODEL`               | Overrides the local voice-mode STT model ID.                                                           |
-| `PASEO_VOICE_LOCAL_TTS_MODEL`               | Overrides the local voice-mode TTS model ID.                                                           |
-| `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`          | Overrides `features.voiceMode.tts.speakerId` for local TTS.                                            |
-| `PASEO_VOICE_LOCAL_TTS_SPEED`               | Overrides `features.voiceMode.tts.speed` for local TTS.                                                |
-| `PASEO_VOICE_LANGUAGE`                      | Overrides voice-mode STT language.                                                                     |
-| `PASEO_LOCAL_MODELS_DIR`                    | Overrides `providers.local.modelsDir`.                                                                 |
-| `STT_MODEL`                                 | Overrides OpenAI STT model ID.                                                                         |
-| `STT_CONFIDENCE_THRESHOLD`                  | Overrides OpenAI STT confidence threshold.                                                             |
-| `TTS_MODEL`                                 | Overrides OpenAI TTS model ID (default `"tts-1"`).                                                     |
-| `TTS_VOICE`                                 | Overrides OpenAI TTS voice (default `"alloy"`).                                                        |
-| `OPENAI_API_KEY`, `OPENAI_BASE_URL`         | Fallback OpenAI API key and base URL when neither site config nor endpoint-specific variables are set. |
-| `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL` | Fallback OpenAI STT API key and base URL when not saved in `config.json`.                              |
-| `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL` | Fallback OpenAI TTS API key and base URL when not saved in `config.json`.                              |
+| Variable                                    | Overrides / behavior                                                                                              |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `PASEO_DICTATION_ENABLED`                   | Overrides `features.dictation.enabled`.                                                                           |
+| `PASEO_DICTATION_STT_PROVIDER`              | Overrides `features.dictation.stt.provider` (`local`, `openai`, `elevenlabs`, or `voice` to follow voice mode).   |
+| `PASEO_DICTATION_LOCAL_STT_MODEL`           | Overrides the local dictation STT model ID.                                                                       |
+| `PASEO_DICTATION_LANGUAGE`                  | Overrides dictation STT language (also fallback for voice STT language).                                          |
+| `PASEO_VOICE_MODE_ENABLED`                  | Overrides `features.voiceMode.enabled`.                                                                           |
+| `PASEO_VOICE_LLM_PROVIDER`                  | Overrides `features.voiceMode.llm.provider`.                                                                      |
+| `PASEO_VOICE_STT_PROVIDER`                  | Overrides `features.voiceMode.stt.provider` (`local`, `openai`, or `elevenlabs`).                                 |
+| `PASEO_VOICE_TTS_PROVIDER`                  | Overrides `features.voiceMode.tts.provider` (`local`, `openai`, `elevenlabs`, or `mistral`).                      |
+| `PASEO_VOICE_TURN_DETECTION_PROVIDER`       | Overrides `features.voiceMode.turnDetection.provider` (`local` or `openai`).                                      |
+| `PASEO_VOICE_LOCAL_STT_MODEL`               | Overrides the local voice-mode STT model ID.                                                                      |
+| `PASEO_VOICE_LOCAL_TTS_MODEL`               | Overrides the local voice-mode TTS model ID.                                                                      |
+| `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`          | Overrides `features.voiceMode.tts.speakerId` for local TTS.                                                       |
+| `PASEO_VOICE_LOCAL_TTS_SPEED`               | Overrides `features.voiceMode.tts.speed` for local TTS.                                                           |
+| `PASEO_VOICE_LOCAL_TTS_THREADS`             | Overrides `features.voiceMode.tts.numThreads` for local TTS.                                                      |
+| `PASEO_VOICE_TRACE_DIR`                     | Directory the voice trace is written to (default `~/.local/state/paseo/voice-trace`).                             |
+| `PASEO_VOICE_LANGUAGE`                      | Overrides voice-mode STT language.                                                                                |
+| `PASEO_LOCAL_MODELS_DIR`                    | Overrides `providers.local.modelsDir`.                                                                            |
+| `STT_MODEL`                                 | Overrides OpenAI STT model ID.                                                                                    |
+| `STT_CONFIDENCE_THRESHOLD`                  | Overrides OpenAI STT confidence threshold.                                                                        |
+| `TTS_MODEL`                                 | Overrides OpenAI TTS model ID (default `"tts-1"`).                                                                |
+| `TTS_VOICE`                                 | Overrides OpenAI TTS voice (default `"alloy"`).                                                                   |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL`         | Fallback OpenAI API key and base URL when neither site config nor endpoint-specific variables are set.            |
+| `OPENAI_STT_API_KEY`, `OPENAI_STT_BASE_URL` | Fallback OpenAI STT API key and base URL when not saved in `config.json`.                                         |
+| `OPENAI_TTS_API_KEY`, `OPENAI_TTS_BASE_URL` | Fallback OpenAI TTS API key and base URL when not saved in `config.json`.                                         |
+| `ELEVENLABS_API_KEY`, `ELEVENLABS_BASE_URL` | ElevenLabs key and endpoint for the ElevenLabs voice and Scribe listening. Only read from the environment.        |
+| `MISTRAL_VIBE_API_KEY`                      | Mistral key for Voxtral listening and Clean up my words. Only read from the environment.                          |
+| `ELEVENLABS_VOICE_ID`                       | Overrides the ElevenLabs voice on both routes.                                                                    |
+| `OPENROUTER_API_KEY`, `OPENROUTER_BASE_URL` | OpenRouter key and endpoint for the ElevenLabs voice via OpenRouter (not Scribe). Only read from the environment. |
 
 ### Hub CLI {#hub-cli}
 

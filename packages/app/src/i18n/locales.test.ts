@@ -9,8 +9,10 @@ import {
 describe("parseAppLanguage", () => {
   it("accepts system and all supported language locales", () => {
     expect(
-      ["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"].map(parseAppLanguage),
-    ).toEqual(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "zh-CN"]);
+      ["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-CN"].map(
+        parseAppLanguage,
+      ),
+    ).toEqual(["system", "ar", "en", "es", "fr", "ja", "ko", "pt-BR", "ru", "vi", "zh-CN"]);
   });
 
   it("returns null for unknown values", () => {
@@ -29,6 +31,7 @@ describe("parseAppLanguage", () => {
       "ko",
       "pt-BR",
       "ru",
+      "vi",
       "zh-CN",
     ]);
   });
@@ -42,6 +45,7 @@ describe("formatLanguageOptionLabel", () => {
     const portuguese = LANGUAGE_OPTIONS.find((option) => option.value === "pt-BR");
     const spanish = LANGUAGE_OPTIONS.find((option) => option.value === "es");
     const chinese = LANGUAGE_OPTIONS.find((option) => option.value === "zh-CN");
+    const vietnamese = LANGUAGE_OPTIONS.find((option) => option.value === "vi");
 
     expect([
       formatLanguageOptionLabel(arabic!, "en", "System"),
@@ -50,6 +54,7 @@ describe("formatLanguageOptionLabel", () => {
       formatLanguageOptionLabel(portuguese!, "en", "System"),
       formatLanguageOptionLabel(spanish!, "en", "System"),
       formatLanguageOptionLabel(chinese!, "en", "System"),
+      formatLanguageOptionLabel(vietnamese!, "en", "System"),
     ]).toEqual([
       "العربية - Arabic",
       "日本語 - Japanese",
@@ -57,6 +62,7 @@ describe("formatLanguageOptionLabel", () => {
       "Português brasileiro - Brazilian Portuguese",
       "Español - Spanish",
       "简体中文 - Simplified Chinese",
+      "Tiếng Việt - Vietnamese",
     ]);
   });
 
@@ -77,11 +83,13 @@ describe("formatLanguageOptionLabel", () => {
     const japanese = LANGUAGE_OPTIONS.find((option) => option.value === "ja");
     const korean = LANGUAGE_OPTIONS.find((option) => option.value === "ko");
     const portuguese = LANGUAGE_OPTIONS.find((option) => option.value === "pt-BR");
+    const vietnamese = LANGUAGE_OPTIONS.find((option) => option.value === "vi");
 
     expect(formatLanguageOptionLabel(english!, "en", "System")).toBe("English");
     expect(formatLanguageOptionLabel(japanese!, "ja", "システム")).toBe("日本語");
     expect(formatLanguageOptionLabel(korean!, "ko", "시스템")).toBe("한국어");
     expect(formatLanguageOptionLabel(portuguese!, "pt-BR", "Sistema")).toBe("Português brasileiro");
+    expect(formatLanguageOptionLabel(vietnamese!, "vi", "Hệ thống")).toBe("Tiếng Việt");
   });
 
   it("uses the active-language name for System", () => {
@@ -101,6 +109,7 @@ describe("resolveSupportedLocale", () => {
     expect(resolveSupportedLocale("ko", ["en-US"])).toBe("ko");
     expect(resolveSupportedLocale("pt-BR", ["en-US"])).toBe("pt-BR");
     expect(resolveSupportedLocale("ru", ["en-US"])).toBe("ru");
+    expect(resolveSupportedLocale("vi", ["en-US"])).toBe("vi");
     expect(resolveSupportedLocale("zh-CN", ["en-US"])).toBe("zh-CN");
   });
 
@@ -120,6 +129,11 @@ describe("resolveSupportedLocale", () => {
     expect(resolveSupportedLocale("system", ["ko"])).toBe("ko");
     expect(resolveSupportedLocale("system", ["ko-KR"])).toBe("ko");
     expect(resolveSupportedLocale("system", ["ko-KP"])).toBe("ko");
+  });
+
+  it("maps Vietnamese system locales to Vietnamese", () => {
+    expect(resolveSupportedLocale("system", ["vi"])).toBe("vi");
+    expect(resolveSupportedLocale("system", ["vi-VN"])).toBe("vi");
   });
 
   it("does not map non-Brazilian Portuguese system locales to Brazilian Portuguese", () => {

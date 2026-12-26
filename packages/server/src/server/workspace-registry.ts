@@ -47,6 +47,9 @@ const PersistedProjectRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  // When the user snoozed the project, the ISO time it comes back. Past or absent means awake.
+  // Optional (no transform) so records written before snooze, and literal records, still fit.
+  snoozedUntil: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string(),
   archivedAt: z.string().nullable(),
@@ -67,6 +70,9 @@ export const PersistedWorkspaceRecordSchema = z.object({
     .nullable()
     .optional()
     .transform((value) => value ?? null),
+  // The user named the workspace himself, so renaming its chat leaves the title alone. Absent for
+  // a generated title, and on records from before the field existed.
+  titleSetByUser: z.boolean().optional(),
   // The worktree's git branch. Decoupled from displayName/title by construction:
   // displayName holds the human name (title), branch holds the git branch. Only
   // worktree workspaces carry a branch; directory/local_checkout leave it null.

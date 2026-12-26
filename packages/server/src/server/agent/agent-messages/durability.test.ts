@@ -1,14 +1,27 @@
 import { access, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  record,
+  shuffledSubarray,
+} from "fast-check";
 import { expect, onTestFinished, test } from "vitest";
-import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import type { MessageStamp } from "./envelope.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import {
   createDispatchTracker,
   waitForDispatchOrEnqueueFailure,
 } from "../../test-utils/agent-messages.js";
-import { openDaemonDatabase, type DaemonDatabase } from "../../database/index.js";
+import {
+  openDaemonDatabase,
+  type DaemonDatabase,
+  type SchemaModule,
+} from "../../database/index.js";
 import { AgentTurnStartRejectedError } from "../agent-prompt.js";
 import type { AgentPromptInput, AgentTimelineItem } from "../agent-sdk-types.js";
 import {
@@ -31,10 +44,10 @@ async function createHome(): Promise<string> {
 
 const openDatabases: DaemonDatabase[] = [];
 
-function openQueueDatabase(paseoHome: string): DaemonDatabase {
+function openQueueDatabase(paseoHome: string, schema = agentMessageQueueSchema): DaemonDatabase {
   const database = openDaemonDatabase({
     path: join(paseoHome, "paseo.db"),
-    modules: [agentMessageQueueSchema],
+    modules: [schema],
     logger: createTestLogger(),
   });
   openDatabases.push(database);
@@ -109,7 +122,7 @@ function openDaemon(paseoHome: string, options: DaemonOptions = {}) {
     ids: readonly string[];
     behavior: string;
     prompt: AgentPromptInput;
-    authors: ReadonlyMap<string, UserMessageAuthor>;
+    authors: ReadonlyMap<string, MessageStamp>;
   }> = [];
   const dispatchTracker = createDispatchTracker();
   const withdrawn: string[] = [];
@@ -278,6 +291,116 @@ test("people's queued messages keep their authors across a restart, and agents' 
   await second.tick();
   const authors = new Map(second.sent.flatMap((dispatch) => [...dispatch.authors]));
   expect(Object.fromEntries(authors)).toEqual({ "from-owner": owner, "from-alex": alex });
+  await second.delivery.close();
+});
+
+/** The queue's tables as the builds from before `attachment_refs_json` made and read them. */
+const olderQueueSchema: SchemaModule = {
+  ...agentMessageQueueSchema,
+  migrations: agentMessageQueueSchema.migrations.slice(0, 2),
+};
+
+/** A message that names some of its files, as the composer sends it. */
+function messageWithFiles(
+  { fileNames, named }: { fileNames: string[]; named: number[] },
+  index: number,
+) {
+  const attachments = fileNames.map((fileName, file) => ({
+    type: "uploaded_file" as const,
+    id: `upload-${index}-${file}`,
+    fileName,
+    mimeType: "text/plain",
+    size: 12,
+    path: `/uploads/${index}-${file}/${fileName}`,
+  }));
+  const attachmentRefs = named
+    .filter((attachmentIndex) => attachmentIndex < attachments.length)
+    .map((attachmentIndex, place) => ({ label: `File #${place + 1}`, attachmentIndex }));
+  const text = ["Compare", ...attachmentRefs.map(({ label }) => `[${label}]`)].join(" ");
+  return { text, attachments, attachmentRefs };
+}
+
+/** A restart ends the old daemon's database; a property would else hold one open per run. */
+function closeDatabases(): void {
+  for (const database of openDatabases.splice(0)) database.close();
+}
+
+test("rule: a queued message still says which file [File #1] means, however often the daemon restarts", async () => {
+  // He names some of the files, in any order.
+  const message = record({
+    fileNames: array(constantFrom("notes.md", "budget.csv", "plan.txt"), {
+      minLength: 1,
+      maxLength: 4,
+    }),
+    named: shuffledSubarray([0, 1, 2, 3]),
+  });
+  // Going back to a build from before the names were kept, and forward again, loses none.
+  const restart = constantFrom("this build", "an older build");
+  await assertProperty(
+    asyncProperty(
+      boolean(),
+      array(message, { minLength: 1, maxLength: 3 }),
+      array(restart, { minLength: 1, maxLength: 3 }),
+      async (madeByOlderBuild, messages, restarts) => {
+        const home = await createHome();
+        const olderBuild = () => openQueueDatabase(home, olderQueueSchema).close();
+        if (madeByOlderBuild) olderBuild();
+        const queued = messages.map(messageWithFiles);
+
+        let daemon = openDaemon(home, { running: true });
+        for (const [index, content] of queued.entries()) {
+          await queue(daemon.delivery, `m${index}`, { ...content, source: undefined });
+        }
+        for (const build of restarts) {
+          await daemon.delivery.close();
+          closeDatabases();
+          if (build === "an older build") olderBuild();
+          daemon = openDaemon(home, { running: true });
+          await daemon.delivery.start();
+        }
+        await daemon.endTurn();
+        await daemon.tick();
+
+        const sent = daemon.sent
+          .flatMap(({ prompt }) => prompt as Exclude<AgentPromptInput, string>)
+          .map((block) => (block.type === "text" ? block.text : ""))
+          .join("\n");
+        for (const { text, attachments, attachmentRefs } of queued) {
+          expect(sent).toContain(text);
+          for (const { label, attachmentIndex } of attachmentRefs) {
+            expect(sent).toContain(`[${label}]: ${attachments[attachmentIndex].path}`);
+          }
+        }
+        await daemon.delivery.close();
+        closeDatabases();
+      },
+    ),
+  );
+});
+
+test("an owner relay goes out in a prompt of its own and keeps its hidden chat across a restart", async () => {
+  const home = await createHome();
+  const owner = { accountId: "owner", label: "Owner", avatarRevision: null };
+  const typed = { recipientId: "parent", author: owner };
+  const first = openDaemon(home, { running: true });
+  await first.delivery.enqueue({ ...typed, messageId: "before", text: "a" });
+  await queue(first.delivery, "relay", { source: { kind: "owner-relay", agentId: "coach" } });
+  await first.delivery.enqueue({ ...typed, messageId: "after", text: "b" });
+  await first.delivery.close();
+
+  const second = openDaemon(home, { running: true });
+  await second.delivery.start();
+  for (let turn = 0; turn < 3; turn++) {
+    await second.endTurn();
+    await second.tick();
+  }
+  expect(second.ids()).toEqual([["before"], ["relay"], ["after"]]);
+  expect(second.sent.map((dispatch) => Object.fromEntries(dispatch.authors))).toEqual([
+    { before: owner },
+    { relay: { relayedBy: "coach" } },
+    { after: owner },
+  ]);
+  expect(JSON.stringify(second.sent[1]!.prompt)).not.toContain("coach");
   await second.delivery.close();
 });
 

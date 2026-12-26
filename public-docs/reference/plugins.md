@@ -25,6 +25,7 @@ Local plugins are directory sources installed into one Paseo daemon. A plugin ca
 - schema-validated RPC handlers and event streams running beside the daemon;
 - [hooks](#hooks) that change or observe workspace, worktree, and agent operations;
 - [agent providers](/docs/plugins/providers), [usage sources](#usage-sources), and [worktree managers](#worktree-managers);
+- [cards](#composer-cards) pinned above the message box of an agent's tab;
 - normal Paseo operations through the TypeScript SDK.
 
 Plugin code is trusted and unsandboxed. Client surfaces run in the Paseo app. Backend contributions run in a subprocess with access to the daemon machine, including its files, processes, credentials, and network.
@@ -439,6 +440,37 @@ Use the [settings API](#settings-screens) for typed host-scoped persistence acro
 Use `openSettings` and `openScreen` for your own registered contributions, and the
 [workspace layout](#workspace-layout) handle to open panels.
 
+### Chat drafts
+
+`navigation.openAgentDraft({ workspaceId, serverId?, text?, labels? }): void` opens a new chat
+tab in the workspace with `text` in its composer, the same draft the user gets from New agent. No
+agent exists until the user presses Send. The agent Send creates gets `labels`, so your plugin can
+find the chat later with an agent label filter. The user can edit the text, pick a provider, or
+close the tab; closing it creates nothing.
+
+```tsx
+const openAgentDraft = navigation?.openAgentDraft;
+if (!openAgentDraft) return null; // An app older than this API: hide the action.
+
+<Pressable
+  accessibilityRole="button"
+  onPress={() => openAgentDraft({ workspaceId, text: task.title, labels: { task: task.key } })}
+>
+  <Text>Work on this with an agent</Text>
+</Pressable>;
+```
+
+| Option                           | Required | Behavior / default                                                |
+| -------------------------------- | -------- | ----------------------------------------------------------------- |
+| `workspaceId: string`            | Yes      | Workspace already present in the target host's app workspace list |
+| `serverId: string`               | No       | Defaults to the surface or panel's selected host                  |
+| `text: string`                   | No       | Composer text; empty by default                                   |
+| `labels: Record<string, string>` | No       | Labels on the created agent; keys must be non-empty               |
+
+It throws `Workspace is unavailable on the requested host.` for an unknown workspace and
+`Labels must have non-empty keys and string values.` for bad labels, both before anything opens.
+The draft keeps its labels across an app reload.
+
 ### Server runtime
 
 Paseo provides `@getpaseo/plugin`, `@getpaseo/plugin/server`,
@@ -652,6 +684,8 @@ interface UsageSourceRegistration {
   locatorEnvKeys?: readonly string[];
   input: ZodType;
   refresh?: "automatic" | "manual";
+  action?: { label: string; screenId: string };
+  replaces?: { sourceId: string; accountKeyPrefix?: string }[];
   discover(scope: UsageScope): Promise<UsageAccount[]>;
   fetch(input: unknown): Promise<UsageReport>;
 }
@@ -713,6 +747,21 @@ the user to refresh. After that, Paseo shows the last result until the next refr
 not retry a failed fetch. The report carries `refresh: "manual"`, so every client can tell that its
 values change only on request. Discovery still runs on every list, so keep `discover()` free of the
 costly call.
+
+Set `action` to put a button on every card of the source that opens one of your screens, such as a
+page to manage the accounts the cards show: `action: { label: "Manage", screenId: "accounts" }`,
+where `screenId` is a screen you register with `client.addScreen()`. Selecting it closes Usage and
+opens the screen on the card's host. **Requires Paseo 0.22.0**; older versions ignore the field and
+show no button.
+
+Set `replaces` when your source shows cards another source already shows, for example a plugin that
+lists every login of a harness whose built-in source lists only the logins that are on:
+`replaces: [{ sourceId: "omp", accountKeyPrefix: "anthropic." }]`. While your source is registered,
+the host's Usage list leaves out that source's cards whose account `key` starts with
+`accountKeyPrefix` (all of its cards when you omit it) and does not fetch them. Report ids are
+`<sourceId>:<key>`; `paseo usage ls --json` lists them. An agent's own usage is not filtered. When
+your plugin stops or is turned off, the cards come back. **Requires Paseo 0.22.0**; older versions
+ignore the field and show both.
 
 When the vendor says when to ask again, such as a rate limit's `Retry-After`, return
 `{ status: "error", error, retryAt }` with `retryAt` as an ISO time. **Requires Paseo 0.19.0**;
@@ -2469,14 +2518,14 @@ export default function contribute(client: PluginClientContext) {
 
 `PluginScreenProps` contains:
 
-| Field        | Meaning                                                                                                                                                                                                                                                                                                                           |
-| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `theme`      | Typed `PluginTheme` color and font-size tokens for the active Paseo theme.                                                                                                                                                                                                                                                        |
-| `host`       | Selected host `id` and display `label`.                                                                                                                                                                                                                                                                                           |
-| `layout`     | `compact` and the `ios`, `android`, or `web` platform.                                                                                                                                                                                                                                                                            |
-| `params`     | The params the screen was opened with, as string keys and values. `{}` when none.                                                                                                                                                                                                                                                 |
-| `openScreen` | Opens one of this plugin's screens on the screen's host: `{ screenId, params? }`. Unknown screen IDs throw. Requires a Paseo app newer than 0.19.1; set [`requirements.app`](#requirements) or check `typeof openScreen === "function"` on older apps.                                                                            |
-| `navigation` | Optional client navigation. `openAgent({ agentId, serverId? })` and `openWorkspace({ workspaceId, serverId? })` open targets on `serverId`, or on the selected host when omitted. `openBrowser({ url, workspaceId, serverId? })` is available only on Electron; see [links and browsers](#external-links-and-workspace-browsers). |
+| Field        | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`      | Typed `PluginTheme` color and font-size tokens for the active Paseo theme.                                                                                                                                                                                                                                                                                                                                                                              |
+| `host`       | Selected host `id` and display `label`.                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| `layout`     | `compact` and the `ios`, `android`, or `web` platform.                                                                                                                                                                                                                                                                                                                                                                                                  |
+| `params`     | The params the screen was opened with, as string keys and values. `{}` when none.                                                                                                                                                                                                                                                                                                                                                                       |
+| `openScreen` | Opens one of this plugin's screens on the screen's host: `{ screenId, params? }`. Unknown screen IDs throw. Requires a Paseo app newer than 0.19.1; set [`requirements.app`](#requirements) or check `typeof openScreen === "function"` on older apps.                                                                                                                                                                                                  |
+| `navigation` | Optional client navigation. `openAgent({ agentId, serverId? })` and `openWorkspace({ workspaceId, serverId? })` open targets on `serverId`, or on the selected host when omitted. `openAgentDraft({ workspaceId, serverId?, text?, labels? })` opens a new chat draft; see [chat drafts](#chat-drafts). `openBrowser({ url, workspaceId, serverId? })` is available only on Electron; see [links and browsers](#external-links-and-workspace-browsers). |
 
 If `navigation?.supportsFocusHost` is true, pass `focusHost: true` to `openAgent` or `openWorkspace`.
 Paseo selects only the destination host in the workspace sidebar, clears the project and label
@@ -2527,12 +2576,13 @@ of its items, else the first host.
 
 `Component` receives `PluginSidebarItemProps`:
 
-| Field                     | Meaning                                                                                       |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| `theme`, `host`, `layout` | As in `PluginScreenProps`.                                                                    |
-| `currentScreen`           | `{ screenId, params }` of this plugin's screen open on the item's host, or `null`.            |
-| `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown screen IDs throw.        |
-| `openPopover(Content)`    | Opens `Content` anchored to the pressed row on wide layouts and as a bottom sheet on compact. |
+| Field                     | Meaning                                                                                                                                            |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `theme`, `host`, `layout` | As in `PluginScreenProps`.                                                                                                                         |
+| `currentScreen`           | `{ screenId, params }` of this plugin's screen open on the item's host, or `null`.                                                                 |
+| `active`                  | `{ workspace, agent }`: refs of the chat open in the app, on any host. `null` fields when none is open; `agent` is set while a chat tab has focus. |
+| `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown screen IDs throw.                                                             |
+| `openPopover(Content)`    | Opens `Content` anchored to the pressed row on wide layouts and as a bottom sheet on compact.                                                      |
 
 `Content` receives `theme`, `host`, `layout`, `close()`, and `openScreen(input)`. Opening a screen
 closes the popover.
@@ -2546,11 +2596,11 @@ so one layout works identically in desktop popovers and mobile bottom sheets.
 
 Render the item with the sidebar kit from `@getpaseo/plugin/client/ui`:
 
-| Component           | Props and behavior                                                                                                                                                                                                                                                                                 |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SidebarRow`        | Required `onPress`; optional `icon` (any [icon](#icons) form), `label`, `active`, `trailing`, `id`. A full-width row. `trailing` renders beside the row's pressable, so a button in it presses on its own; a press elsewhere in it presses the row. `id` tells rows of one item apart in test IDs. |
-| `SidebarFooterIcon` | Required `icon` (any [icon](#icons) form) and `onPress`; optional `label`, `active`, `badge: { text, tone?, accessibilityLabel? }`. Renders an icon button in the bottom icon line and a menu item when overflowed or in the phone More sheet.                                                     |
-| `SidebarSeparator`  | No props. The sidebar's separator line, between groups of rows.                                                                                                                                                                                                                                    |
+| Component           | Props and behavior                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SidebarRow`        | Required `onPress`; optional `icon` (any [icon](#icons) form), `label`, `active`, `trailing`, `badge`, `id`. A full-width row. `trailing` renders beside the row's pressable, so a button in it presses on its own; a press elsewhere in it presses the row. `badge` is `{ count?, tone: "attention" \| "warning" }`: a red or amber count, or a dot without `count`. It shows after the label, and on the corner of the round button the phone draws for a header row, where `trailing` has no room. `id` tells rows of one item apart in test IDs. |
+| `SidebarFooterIcon` | Required `icon` (any [icon](#icons) form) and `onPress`; optional `label`, `active`, `badge: { text, tone?, accessibilityLabel? }`. Renders an icon button in the bottom icon line and a menu item when overflowed or in the phone More sheet.                                                                                                                                                                                                                                                                                                       |
+| `SidebarSeparator`  | No props. The sidebar's separator line, between groups of rows.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 A popover anchors to the row that was pressed, whether the press landed on the row or on its
 `trailing` content, so a per-row "More" button opens its popover next to its own row.
@@ -2720,6 +2770,85 @@ client.addWorkspaceRowBadgeItem({
 Apps older than this API have no `addWorkspaceRowBadgeItem`; check for it before calling.
 
 See the [workspace row badges example](https://github.com/getpaseo/paseo/tree/main/plugin-examples/workspace-row-badges).
+
+### Needs you items
+
+`addNeedsYouItem({ id, title, icon, useCount, Component })` adds things that wait on the user to
+**Needs you**, the rail button above **All** that lists every chat waiting on the user. The number
+on that button counts the waiting chats plus every item's count.
+
+`useCount` is a React hook. The app calls it with `PluginHostProps` (`theme`, `host`, `layout`) for
+as long as it runs, so keep it to one shared query. Return how many things wait right now; `0` hides
+the item. A plugin installed on several hosts counts once, on the first host's copy. Set
+`everyHost: true` when each host's copy holds things of its own, such as approvals that wait on that
+machine: the item then counts and draws once per host. Apps older than the option ignore it.
+
+`Component` draws the item's row on the Needs you page while the count is above `0`. It receives
+`PluginNeedsYouItemProps`: the host props, `count`, `openScreen` to open one of the plugin's
+screens, and `navigation` to open a chat with `navigation?.openAgent({ agentId })`. `navigation` is
+undefined on older apps.
+
+```tsx
+import type { PluginNeedsYouItemProps } from "@getpaseo/plugin/client";
+import { SidebarRow } from "@getpaseo/plugin/client/ui";
+
+function useLateCount() {
+  const { data } = useLateTasks(); // one shared React Query query
+  return data?.length ?? 0;
+}
+
+function LateTasks({ count, openScreen }: PluginNeedsYouItemProps) {
+  return (
+    <SidebarRow
+      icon="ListChecks"
+      label={`${count} late tasks`}
+      onPress={() => openScreen({ screenId: "tasks" })}
+    />
+  );
+}
+
+client.addNeedsYouItem({
+  id: "late-tasks",
+  title: "Late tasks",
+  icon: "ListChecks",
+  useCount: useLateCount,
+  Component: LateTasks,
+});
+```
+
+Apps older than this API have no `addNeedsYouItem`; check for it before calling.
+
+### Project rail items
+
+`addProjectRailItem({ id, title, icon, screen, useBadge? })` adds a button to the desktop project
+rail, under the projects. It opens the plugin's `screen` (an `addScreen` id) and shows as selected
+while that screen is open. The closed rail shows the icon with `title` as its tooltip; the open rail
+writes `title` beside it. The rail shows only on wide layouts with two or more projects, so phones
+never show these buttons: give the screen another way in, such as a sidebar item.
+
+`useBadge` is a React hook the button calls while it renders, inside the plugin's runtime, so it can
+use the plugin's queries. Return `{ count?, tone: "attention" | "warning" }` for a red or amber
+count on the button's corner (a dot without `count`), or `null` for none. A hook that throws leaves
+the button without a badge. With the plugin on several hosts the rail shows one button, opening the
+screen on the host its screens last used.
+
+```tsx
+function useAccountsBadge(): PluginBadge | null {
+  const low = useLowAccounts();
+  return low.length > 0 ? { count: low.length, tone: "warning" } : null;
+}
+
+client.addScreen({ id: "accounts", title: "Accounts", Component: AccountsScreen });
+client.addProjectRailItem?.({
+  id: "accounts",
+  title: "Accounts",
+  icon: "Gauge",
+  screen: "accounts",
+  useBadge: useAccountsBadge,
+});
+```
+
+Apps older than this API have no `addProjectRailItem`; check for it before calling.
 
 ## Host UI
 
@@ -3189,6 +3318,50 @@ export default function contribute(client: PluginClientContext) {
 }
 ```
 
+## Composer cards {#composer-cards}
+
+`client.addComposerCard({ id, Component })` pins a card above the message box of every agent tab on the plugin's host and returns a cleanup function. It stays in view while the chat scrolls. Use it for something that waits on the user in that chat; use a [chat footer item](#chat-footer-items) for a card that may scroll away.
+
+`Component` receives `PluginComposerCardProps`:
+
+| Field                     | Meaning                                                                         |
+| ------------------------- | ------------------------------------------------------------------------------- |
+| `theme`, `host`, `layout` | As in `PluginScreenProps`.                                                      |
+| `workspaceId`, `agentId`  | The tab's workspace and agent IDs.                                              |
+| `openScreen(input)`       | Opens one of this plugin's screens: `{ screenId, params? }`. Unknown IDs throw. |
+
+All pinned cards together get at most 60% of the space between the header and the bottom edge, or the keyboard while it is open. Taller content is cut off, so give the root `flexShrink: 1, minHeight: 0`, put long content in a `ScrollView` with `style={{ flexGrow: 0, flexShrink: 1 }}`, and keep buttons outside it. The host adds no spacing: supply a bottom margin, and return `null` when there is nothing to show. Cards are hidden while the composer is full screen, and in `<AgentChat />` embeds, drafts, and archived chats.
+
+```tsx
+import type { PluginClientContext, PluginComposerCardProps } from "@getpaseo/plugin/client";
+import { ScrollView } from "@getpaseo/plugin/client/ui";
+import { Pressable, Text, View } from "react-native";
+
+function ReviewCard({ agentId, theme, openScreen }: PluginComposerCardProps) {
+  const text = { color: theme.colors.foreground };
+  return (
+    <View style={{ flexShrink: 1, minHeight: 0, marginBottom: 12, gap: 8 }}>
+      <ScrollView style={{ flexGrow: 0, flexShrink: 1 }}>
+        <Text style={text}>A long plan that waits for a yes.</Text>
+      </ScrollView>
+      <Pressable
+        accessibilityRole="button"
+        onPress={() => openScreen({ screenId: "plan", params: { agentId } })}
+      >
+        <Text style={text}>Open the plan</Text>
+      </Pressable>
+    </View>
+  );
+}
+
+export default function contribute(client: PluginClientContext) {
+  if (!client.addComposerCard) return () => {};
+  return client.addComposerCard({ id: "review", Component: ReviewCard });
+}
+```
+
+Apps older than this API have no `addComposerCard`; check for it before calling.
+
 ## Timeline items
 
 A plugin can replace an agent timeline entry with its own data and React Native renderer. Both
@@ -3407,6 +3580,64 @@ Only one contributed theme is active at a time. Selecting one persists the choic
 
 Themes need a host that supports them. A client released before `addTheme` cannot evaluate that client entry and reports
 `client.addTheme is not a function`. Update the client.
+
+## Contribute a skin
+
+`addSkin` adds a background image to Settings → Appearance → Background. Paseo draws it behind the
+whole app and caps how strongly it shows so text keeps its contrast. A skin is an image plus
+a little metadata:
+
+```ts
+import type { PluginClientContext } from "@getpaseo/plugin/client";
+
+export default function contribute(client: PluginClientContext) {
+  if (typeof client.addSkin !== "function") return () => {};
+  return client.addSkin({
+    id: "aurora",
+    name: "Aurora",
+    version: "1",
+    appearance: "dark",
+    focal: { x: 0.7, y: 0.3 },
+    loadThumbnail: () => client.rpc(thumbnailRpc, {}),
+    loadImage: () => client.rpc(imageRpc, {}),
+  });
+}
+```
+
+| Field           | Meaning                                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `id`            | Lowercase letters, digits, and hyphens. Unique within the plugin. The app lists it as `<pluginId>/skin/<id>`.       |
+| `name`          | Display name, 1–60 characters.                                                                                      |
+| `version`       | Cache key, 1–64 characters. Change it whenever the image changes so devices fetch the new bytes.                    |
+| `appearance`    | `"light"` or `"dark"`: whether the art reads as light or dark. Used for filtering and the default per-theme choice. |
+| `focal`         | `{ x, y }`, each 0–1. The point kept in view when the image is cropped. Defaults to the center.                     |
+| `intensity`     | `{ home, workspace, utility }`, each 0–1. How strongly the art shows in each area. Paseo still enforces contrast.   |
+| `luminance`     | `{ low, high }`, each 0–1: WCAG relative luminance of the darkest and brightest 1% of pixels. Lets more art show.   |
+| `attribution`   | `{ author, license, sourceUrl }`, each at most 200 characters; `sourceUrl` must be `https`.                         |
+| `loadThumbnail` | Optional. Returns `{ base64, mimeType }` for the gallery, ideally about 512×288.                                    |
+| `loadImage`     | Returns `{ base64, mimeType }` for the full image.                                                                  |
+
+Images are PNG, JPEG, or WebP, at most 16 MiB, 16384 px per side, and 50 megapixels. Paseo
+downsizes them for the device (2560 px long side, plus a 640 px thumbnail) before caching, so
+supply the art at the quality you want and let the app shrink it.
+
+Paseo caches the image on the device the first time a user selects the skin. The cached copy keeps
+working offline and when the plugin is disabled; it is fetched again only when `version` changes.
+Contrast is enforced by Paseo: you cannot make text unreadable by choosing bright art, and
+omitting `luminance` simply makes Paseo assume the worst case.
+
+`client.applySkin(id)` makes one of this plugin's registered skins the active background on this
+device. It resolves once the image is cached and applied, and rejects with `Unknown skin: <id>`
+for an id the plugin did not register, or with the loader's error if the image fails to load.
+Call it from a user action, not from setup.
+
+A client released before skins reports `client.addSkin is not a function`. Feature-detect with
+`typeof client.addSkin === "function"` to ship one plugin that works on both. See
+`plugin-examples/skins`.
+
+A settings screen that browses and installs skins can pass `skinCatalog: true` to
+`addSettingsScreen`. Settings → Appearance → Background then links to it with a **Browse**
+button, so people find your catalog where they pick a background.
 
 ## Settings screens
 
@@ -4009,8 +4240,8 @@ writes it back reports only `{ type: "changed" }`. A deleted file that comes bac
 `{ type: "changed" }`.
 
 A write rejects with `PluginFileConflictError` when the file changed on disk after the handle's
-last read or write. Pass `{ force: true }` to write anyway. A write rejects with
-`PluginFileDeletedError` when the file is gone, with or without `force`. The handle's own writes do not notify
+last read or write, and with `PluginFileDeletedError` when the file is gone. Pass `{ force: true }`
+to write anyway, which creates a deleted file again. The handle's own writes do not notify
 its watchers. Paseo owns the URL from `url()`: it stays valid until a URL for a newer version
 resolves or the tab closes. Do not build daemon URLs from `file.path`; local URLs also work when
 the daemon is remote.
@@ -4056,7 +4287,8 @@ A panel that holds unsaved edits reads with `readText()` once, then handles `wat
 4. On `{ type: "changed" }` with nothing unsaved, read again. With unsaved edits, show a conflict
    and let the user reload or overwrite with `{ force: true }`.
 5. On `PluginFileConflictError`, show the same conflict.
-6. On `{ type: "deleted" }` or `PluginFileDeletedError`, tell the user the file is gone.
+6. On `{ type: "deleted" }` or `PluginFileDeletedError`, tell the user the file is gone, and offer to
+   save it again with `{ force: true }`.
 
 Write pending edits before the component unmounts: opening the tab with another panel or closing
 the tab unmounts it. Paseo asks before closing a tab whose panel reports unsaved changes. The
@@ -4067,19 +4299,22 @@ example implements these steps.
 
 A plugin panel is a candidate for every file its selector matches, text or binary. The built-in
 panels require the host's file kind: Markdown, HTML, and **Source** open text files; Image opens
-images. The Markdown and HTML panels each have a Preview and a Source view of the file, switched
-in their toolbar. **Source**, Paseo's editor, is the built-in panel for text files that no other
-built-in panel claims; it is never offered beside another built-in panel. Candidates are ordered:
-the built-in panel that claims the file, then plugin panels in host catalog order, then Source
-when no other built-in claims the file.
+images; Video (`mp4`, `mov`, `webm`, `m4v`), Audio (`mp3`, `m4a`, `wav`, `ogg`, `aac`, `flac`)
+and PDF open binary files with those extensions. Video, Audio and PDF load the whole file before
+they show it, so they skip files over 100 MB, and PDF is not offered on Android, whose WebView
+has no PDF viewer. The Markdown and HTML panels each have a Preview and a Source view of the file,
+switched in their toolbar. **Source**, Paseo's editor, is the built-in panel for text files that
+no other built-in panel claims; it is never offered beside another built-in panel. Candidates are
+ordered: the built-in panel that claims the file, then plugin panels in host catalog order, then
+Source when no other built-in claims the file.
 
 A remembered association selects its panel when that panel is available on the current host.
 Otherwise Paseo opens the first candidate. When a plugin panel is among several candidates and no
 association applies, Paseo asks once per tab open, over the panel it already opened. A file with
 one candidate never asks. With a Markdown plugin installed, the picker offers **Markdown — Paseo**
-and **Rich Markdown — markdown-panel**. A plugin that claims a text extension no built-in panel
-claims competes with Source, so its first open asks; a plugin that alone claims a binary file
-opens without asking.
+and **Rich Markdown — markdown-panel**; a PDF plugin likewise competes with the built-in PDF
+panel. A plugin that claims a text extension no built-in panel claims competes with Source, so its
+first open asks; a plugin that alone claims a binary file opens without asking.
 
 **Don't ask me again** remembers the choice on this device for the extension. When a candidate
 matches an exact filename, the choice applies to that basename instead. An unavailable association
@@ -4089,8 +4324,9 @@ Users choose a panel three ways: the picker on first open, **Open with…** in t
 **Settings → Chat & panes → Files** (shown when a plugin registers a file panel). Open with switches the current tab and wins over the remembered association
 for this tab until it is retargeted; its **Always use** remembers the shown panel. Opening a file
 at a line, from a link or a search result, switches the tab to its built-in panel, which shows the
-line in its Source view. Files with no candidate show **Binary preview unavailable**; binary files
-have no Source panel.
+line in its Source view. Files with no candidate show **Binary preview unavailable** and
+**Download**; a file a built-in panel skips for its size shows **This file is too large to
+display** instead. Binary files have no Source panel.
 
 ### DocumentFrame
 
@@ -5160,7 +5396,7 @@ Inside an RPC or subscription handler, `context` carries `{ paseo, account, orig
 
 - `context.paseo` acts as the calling `account` over the daemon's IPC channel. The daemon enforces the caller's live permissions (intersected with its session ceiling) and stamps the caller's account automatically. Changes to the caller's permissions or revocation take effect immediately, including mid-subscription. It works until the RPC handler returns, or until the subscription is released. Later calls on it, or on a handle you got from it, fail with `Caller-scoped context.paseo cannot be used after its handler returned`.
 - `context.account` is the calling `PluginAccount` (`{ id, service, label, permissions, metadata }`).
-- `context.origin` is the `PluginCallOrigin` (`{ sessionId?, agentId?, scheduleId?, transport? }`).
+- `context.origin` is the `PluginCallOrigin` (`{ sessionId?, agentId?, scheduleId?, transport?, via? }`). `via` is set when the call came through another connected host: `via.serverId` is that host, and `via.openedBy` is who opened the route there (`"owner"`, another account ID, `"plugin:<id>"`, or `"mcp"` for agent tools). The other host reports both; an older one may leave them out.
 
 For background timers, webhooks, or explicitly privileged work, use `server.paseo` on `PluginServerContext`. It authenticates as the plugin's own `plugin:<id>` service account (`service: true`) with owner permissions. Service accounts never stamp human chat message attribution.
 

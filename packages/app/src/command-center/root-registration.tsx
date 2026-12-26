@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import ArrowLeftRight from "lucide-react-native/icons/arrow-left-right";
 import Blocks from "lucide-react-native/icons/blocks";
 import CalendarClock from "lucide-react-native/icons/calendar-clock";
+import Camera from "lucide-react-native/icons/camera";
 import CircleDashed from "lucide-react-native/icons/circle-dashed";
 import Copy from "lucide-react-native/icons/copy";
 import Folder from "lucide-react-native/icons/folder";
@@ -12,13 +13,14 @@ import FolderPlus from "lucide-react-native/icons/folder-plus";
 import Home from "lucide-react-native/icons/house";
 import Import from "lucide-react-native/icons/import";
 import Keyboard from "lucide-react-native/icons/keyboard";
+import NotebookPen from "lucide-react-native/icons/notebook-pen";
 import Palette from "lucide-react-native/icons/palette";
 import PanelLeft from "lucide-react-native/icons/panel-left";
 import Plus from "lucide-react-native/icons/plus";
 import Settings from "lucide-react-native/icons/settings";
 import { withUnistyles } from "react-native-unistyles";
 import { useThemeOptions } from "@/appearance/theme-options";
-import { useIsCompactFormFactor } from "@/constants/layout";
+import { useAgentListOverlays } from "@/shell-layout/provider";
 import { useToast } from "@/contexts/toast-context";
 import { getDesktopHost } from "@/desktop/host";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
@@ -29,10 +31,12 @@ import { useKeyboardShortcutsStore } from "@/stores/keyboard-shortcuts-store";
 import { usePanelStore } from "@/stores/panel-store";
 import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { useGetCurrentRouteLocation } from "@/navigation/route-location";
+import { isPlainCaptureSupported, PLAIN_CAPTURE_ACTION_ID } from "@/plain-capture";
 import { openWorkspaceSwitcherSticky } from "@/workspace-switcher";
 import { clearCommandCenterFocusRestoreElement } from "@/utils/command-center-focus-restore";
 import { copyToClipboard } from "@/utils/copy-to-clipboard";
 import {
+  buildNotesRoute,
   buildNewWorkspaceRoute,
   buildPluginsRoute,
   buildSchedulesRoute,
@@ -50,6 +54,9 @@ const ThemedFolderPlus = withUnistyles(FolderPlus, (theme) => ({
 }));
 const ThemedBlocks = withUnistyles(Blocks, (theme) => ({ color: theme.colors.foregroundMuted }));
 const ThemedCalendarClock = withUnistyles(CalendarClock, (theme) => ({
+  color: theme.colors.foregroundMuted,
+}));
+const ThemedNotebookPen = withUnistyles(NotebookPen, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const ThemedKeyboard = withUnistyles(Keyboard, (theme) => ({
@@ -71,6 +78,7 @@ const ThemedArrowLeftRight = withUnistyles(ArrowLeftRight, (theme) => ({
   color: theme.colors.foregroundMuted,
 }));
 const BrowserHostCopyIcon = getCommandCenterIcon(Copy);
+const PlainCaptureIcon = getCommandCenterIcon(Camera);
 const ThemeIcon = getCommandCenterIcon(Palette);
 
 function PlusIcon({ size }: CommandCenterIconProps) {
@@ -91,6 +99,10 @@ function SchedulesIcon({ size }: CommandCenterIconProps) {
 
 function PluginsIcon({ size }: CommandCenterIconProps) {
   return <ThemedBlocks size={size} strokeWidth={2.2} />;
+}
+
+function NotesIcon({ size }: CommandCenterIconProps) {
+  return <ThemedNotebookPen size={size} strokeWidth={2.2} />;
 }
 
 function KeyboardIcon({ size }: CommandCenterIconProps) {
@@ -133,16 +145,17 @@ export function CommandCenterRootActions() {
   const settingsRoute = useMemo<Href>(() => buildSettingsRoute(), []);
   const homeRoute = useMemo<Href>(() => buildNewWorkspaceRoute(), []);
   const schedulesRoute = useMemo<Href>(() => buildSchedulesRoute(), []);
+  const notesRoute = useMemo<Href>(() => buildNotesRoute(), []);
   const setShortcutsDialogOpen = useKeyboardShortcutsStore((state) => state.setShortcutsDialogOpen);
   // Narrow selector on purpose: a whole-store subscription would re-register every root action
   // each time host filters are reconciled.
   const groupMode = useSidebarViewStore((state) => state.groupMode);
   const setGroupMode = useSidebarViewStore((state) => state.setGroupMode);
-  const isCompact = useIsCompactFormFactor();
+  const listOverlays = useAgentListOverlays();
   const getRouteLocation = useGetCurrentRouteLocation();
   const toggleMobileAgentList = usePanelStore((state) => state.toggleMobileAgentList);
   const toggleDesktopAgentList = usePanelStore((state) => state.toggleDesktopAgentList);
-  const toggleAgentList = isCompact ? toggleMobileAgentList : toggleDesktopAgentList;
+  const toggleAgentList = listOverlays ? toggleMobileAgentList : toggleDesktopAgentList;
   const themeOptions = useThemeOptions();
   const actions = useMemo<CommandCenterContribution[]>(() => {
     const platform = getDisplayPlatform();
@@ -279,10 +292,28 @@ export function CommandCenterRootActions() {
         },
       },
       {
-        id: "settings",
+        id: "notes",
         group: "actions",
         groupRank: 0,
         rank: 6,
+        keywords: ["notes", "note", "reminder", "waiting", "blockers"],
+        visibility: "always",
+        run: () => {
+          clearCommandCenterFocusRestoreElement();
+          router.push(notesRoute);
+        },
+        presentation: {
+          kind: "action",
+          title: t("sidebar.sections.notes"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: NotesIcon,
+        },
+      },
+      {
+        id: "settings",
+        group: "actions",
+        groupRank: 0,
+        rank: 7,
         keywords: ["settings", "preferences", "config", "configuration"],
         visibility: "always",
         run: () => {
@@ -307,7 +338,7 @@ export function CommandCenterRootActions() {
         id: "toggle-left-sidebar",
         group: "actions",
         groupRank: 0,
-        rank: 8,
+        rank: 9,
         keywords: ["toggle", "sidebar", "left", "panel", "workspaces"],
         visibility: "query",
         run: () => {
@@ -350,12 +381,33 @@ export function CommandCenterRootActions() {
       });
     }
 
+    if (isPlainCaptureSupported()) {
+      availableActions.push({
+        id: "plain-capture",
+        group: "actions",
+        groupRank: 0,
+        rank: 9.5,
+        keywords: ["screenshot", "capture", "cleanshot", "plain", "background", "skin"],
+        visibility: "query",
+        run: () => {
+          actionRegistry.dispatch(PLAIN_CAPTURE_ACTION_ID);
+        },
+        presentation: {
+          kind: "action",
+          title: t("settings.shortcuts.help.plainCapture"),
+          sectionTitle: t("shell.commandCenter.actions"),
+          icon: PlainCaptureIcon,
+          shortcutKeys: shortcutKeys(PLAIN_CAPTURE_ACTION_ID),
+        },
+      });
+    }
+
     if (shortcutsAvailable) {
       availableActions.push({
         id: "keyboard-shortcuts",
         group: "actions",
         groupRank: 0,
-        rank: 7,
+        rank: 8,
         keywords: ["keyboard", "shortcuts", "keys", "hotkeys"],
         visibility: "always",
         run: () => setShortcutsDialogOpen(true),
@@ -416,6 +468,7 @@ export function CommandCenterRootActions() {
     bindings,
     openAddProject,
     openImportSession,
+    notesRoute,
     schedulesRoute,
     setGroupMode,
     setShortcutsDialogOpen,

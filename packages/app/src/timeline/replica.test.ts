@@ -138,6 +138,7 @@ function createOwner(
     serverId: SERVER_ID,
     replica,
     replaceDemandedAgentIds: () => undefined,
+    liveScope: "opened",
     applyTurnLiveness,
     ports: {
       afterPaint,
@@ -316,6 +317,7 @@ describe("viewed timeline persistence", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
@@ -1033,6 +1035,32 @@ describe("conversation rewind through the owner", () => {
     owner.dispose();
   });
 
+  it("refuses a page read ahead once the chat has grown, and takes it before that", () => {
+    useSessionStore.getState().initializeSession(SERVER_ID, null);
+    const owner = createOwner({ readTimeline: async () => undefined, commitTimeline: () => {} });
+    loadTheEndOfB(owner);
+    const pageReadAhead = { ...pageServedBeforeTheRewind, mergeWindow: true };
+    owner.applyStreamEvent(AGENT_ID, {
+      event: {
+        type: "timeline",
+        provider: "codex",
+        item: { type: "user_message", text: "C", messageId: "c" },
+      } as AgentStreamEventPayload,
+      seq: 6,
+      epoch: "epoch-1",
+      timestamp: new Date("2026-08-26T10:00:06.000Z"),
+    });
+    owner.flushStreamAgent(AGENT_ID);
+
+    expect(owner.applyTimelineResponse(pageReadAhead, { readAhead: true })).toBe("stale");
+    expect(viewed()).toEqual(["more of B", "C"]);
+
+    const servedNow = { ...pageReadAhead, window: { minSeq: 1, maxSeq: 6, nextSeq: 7 } };
+    expect(owner.applyTimelineResponse(servedNow, { readAhead: true })).toBe("applied");
+    expect(viewed()).toContain("reply A");
+    owner.dispose();
+  });
+
   it("refuses a first page served before a rewind that reached the chat while it loaded", () => {
     useSessionStore.getState().initializeSession(SERVER_ID, null);
     const owner = createOwner({ readTimeline: async () => undefined, commitTimeline: () => {} });
@@ -1540,6 +1568,7 @@ describe("the turn footer changes together with its messages", () => {
       isCancelling: false,
       startedAt: OPEN_TURN.startedAt,
       turnId: "turn-1",
+      isAwaitingMessages: true,
     });
     owner.dispose();
   });
@@ -2008,6 +2037,7 @@ describe("create handoff lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,
@@ -2108,6 +2138,7 @@ function openChat(
   const owner = createViewedTimelineOwner({
     serverId: SERVER_ID,
     replica,
+    liveScope: "opened",
     replaceDemandedAgentIds: () => undefined,
     applyTurnLiveness: () => undefined,
     ports: {
@@ -2868,6 +2899,7 @@ describe("timeline memory lifetime", () => {
       serverId: SERVER_ID,
       replica,
       replaceDemandedAgentIds: () => undefined,
+      liveScope: "opened",
       applyTurnLiveness: () => undefined,
       ports: {
         afterPaint: afterPaintScheduler,

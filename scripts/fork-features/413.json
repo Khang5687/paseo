@@ -1,0 +1,8 @@
+{
+  "pr": 413,
+  "title": "fix(app): the board's Mark up pad keeps an unsent drawing",
+  "tests": [
+    "packages/app/src/markup/session.test.ts",
+    "packages/app/src/composer/photo-editor/model.test.ts"
+  ]
+}

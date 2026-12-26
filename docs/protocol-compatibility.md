@@ -43,6 +43,8 @@ The app checks for the capability and either runs the feature or tells the user 
 
 Existing functionality keeps working across versions. Never gate an established request on a new enhancement: negotiate the optional enhancement at the client boundary and preserve the existing request for older hosts. Whole-turn pagination can require a capability; reading conversation history cannot.
 
+Chat file links search git-ignored files through `directory_suggestions_request.includeIgnored`, gated on `server_info.features.directorySuggestionsIncludeIgnored`. The app sends the field only to hosts that advertise it; on older hosts the link ladder skips the ignored pass and a git-ignored file still misses.
+
 ## Client capability ownership
 
 The client package advertises the protocol behavior it implements. Add each new capability to
@@ -99,8 +101,16 @@ negotiated codec, or chunks whose ENCODED flag changes mid-sequence, fail closed
 There is no total length or chunk count; a future receiver can consume slices
 incrementally. Today the receiver buffers up to the existing 100 MiB logical limit,
 enforces the same limit as a hard decompression cap to block decompression bombs, and
-decodes UTF-8 only after END and decode complete. Transfers cannot interleave.
-Disconnect clears partial state and negotiation.
+decodes UTF-8 only after END and decode complete. Transfers cannot interleave, except with
+[background output](#background-output). Disconnect clears partial state and negotiation.
+
+The daemon caps a frame at `PROGRESS_FRAME_BYTES` on direct and relay sockets. A client learns that
+a link is alive only from a whole frame, and closes it after two silent liveness checks, so one
+large frame on a slow link reads as a dead daemon. The client caps a frame at 128 KiB for the same
+reason: whole frames renew the daemon's lease on a socket. `message_progress` in `hello` lets the
+daemon answer every piece of a message that is not whole yet with a bare header of kind 3. The client
+needs that answer: its ping waits behind the message, and `bufferedAmount` does not count the
+megabytes the kernel, an SSH tunnel or a relay hold (React Native never fills it at all).
 
 Codecs are host-supplied (`DaemonClientConfig.frameCodecs`), not sniffed in client core:
 Node entry points supply `node:zlib` (sync up to 256 KiB: encode when the raw frame is at
@@ -127,6 +137,23 @@ than 16 MiB in its queue. The native transport disables outbound chunking, inclu
 on routed channels, and retains its existing single-frame admission errors.
 Inbound chunking and single-frame compression remain enabled; daemon-to-native responses
 use the daemon's paced writes.
+
+### Background output
+
+`background_output` in `hello` lets the daemon send files, diffs, icons and older history behind
+everything else. `background-output.ts` in the daemon decides which messages those are. They keep
+their order among themselves. Every other frame may overtake them, so a message belongs there only
+when nothing outside the group relies on arriving after it.
+
+Background output travels as chunks with the BACKGROUND flag (`0x08`), reassembled apart from
+ordinary chunks. The client confirms each one with a bare header of kind `2`. The daemon keeps only
+as many unconfirmed as the link carries without queueing (`BackgroundWindow`), which leaves a chat
+frame at most a second or so of bytes to wait for. The receipt is needed because `bufferedAmount`
+does not see the backlog: the kernel, an SSH tunnel and a relay each take megabytes at once.
+
+The lane runs end to end, on a routed channel between the app and the far host. A daemon in between
+forwards its frames as they are. A client without the capability gets one ordered stream. The daemon
+does not advertise a feature for it, because an older daemon never sends the flag.
 
 ## Owned observations
 

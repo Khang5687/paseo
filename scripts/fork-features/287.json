@@ -1,0 +1,10 @@
+{
+  "pr": 287,
+  "title": "feat(server): per-turn voice trace with turn audio and paseo voice trace",
+  "tests": [
+    "packages/server/src/server/session/voice/voice-trace.test.ts",
+    "packages/server/src/server/session/voice/voice-session.test.ts",
+    "packages/server/src/server/session/voice/voice-turn-controller.test.ts",
+    "packages/cli/src/commands/voice/index.test.ts"
+  ]
+}

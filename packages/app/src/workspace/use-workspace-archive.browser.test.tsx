@@ -241,6 +241,7 @@ async function mountArchiveHook(input: {
   agents?: Agent[];
   /** The host checks archives itself and answers inspect with these warnings. */
   hostWarnings?: WorkspaceArchiveWarning[];
+  isHostAway?: boolean;
   /** The host's answers to successive archive requests. Defaults to archived. */
   archiveResponses?: ArchivePayload[];
 }) {
@@ -275,7 +276,7 @@ async function mountArchiveHook(input: {
     error: null,
   }));
   const client = {
-    isConnected: true,
+    isConnected: !input.isHostAway,
     getLastServerInfoMessage: () => null,
     supportsBackgroundWorkspaces: () => false,
     on: () => () => {},
@@ -359,9 +360,28 @@ async function mountArchiveHook(input: {
   };
 }
 
+it("names the host that is away, and asks nothing", async () => {
+  const confirmSpy = vi.spyOn(window, "confirm");
+  const { trigger, inspectWorkspaceArchive, archiveWorkspace } = await mountArchiveHook({
+    workspaceKind: "worktree",
+    hostWarnings: [],
+    isHostAway: true,
+  });
+
+  await act(async () => {
+    trigger();
+  });
+
+  await expect.element(page.getByText("Local is not connected")).toBeVisible();
+  expect(confirmSpy).not.toHaveBeenCalled();
+  expect(inspectWorkspaceArchive).not.toHaveBeenCalled();
+  expect(archiveWorkspace).not.toHaveBeenCalled();
+});
+
 describe("useWorkspaceArchive running-agent confirmations", () => {
-  it("archives an idle local-directory workspace without prompting", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm");
+  // Fork: every archive asks first; with nothing to warn about, the plain archive question.
+  it("asks only the plain archive question for an idle local-directory workspace", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const { trigger, archiveWorkspace, onArchiveStarted } = await mountArchiveHook({
       workspaceKind: "local_checkout",
       agents: [makeAgent({ id: "a-idle", status: "idle" })],
@@ -371,8 +391,9 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
       trigger();
     });
 
-    expect(confirmSpy).not.toHaveBeenCalled();
     await expect.poll(() => archiveWorkspace.mock.calls.length).toBe(1);
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0]?.[0]).toContain("Archive workspace “feature-branch”?");
     expect(onArchiveStarted).toHaveBeenCalledTimes(1);
   });
 
@@ -540,6 +561,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
       useSessionStore.getState().setAgents(SERVER_ID, new Map());
     });
 
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const queryClient = new QueryClient();
     const container = document.createElement("div");
     container.style.cssText =
@@ -555,6 +577,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
             <OverlayTestProviders>
               <WorkspaceHeaderMenuMobile
                 workspace={TARGET_WORKSPACE_REF}
+                activeChat={null}
                 scripts={NOOP_SCRIPTS}
                 showCreateBrowserTab={false}
                 createTerminalDisabled={false}
@@ -570,6 +593,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
                 onCopyWorkspacePath={NOOP}
                 onCopyBranchName={NOOP}
                 onOpenSetupTab={NOOP}
+                onRenameTab={NOOP}
               />
             </OverlayTestProviders>
           </MenuTestProviders>,
@@ -580,7 +604,7 @@ describe("useWorkspaceArchive running-agent confirmations", () => {
       expect(useSessionStore.getState().sessions[SERVER_ID]?.workspaces.get(WORKSPACE_ID)?.id).toBe(
         WORKSPACE_ID,
       );
-      await page.getByTestId("workspace-header-archive-workspace").click();
+      await page.getByTestId("workspace-header-archive").click();
 
       await expect.poll(() => archiveWorkspace.mock.calls.length).toBe(1);
       expect(archiveWorkspace).toHaveBeenCalledWith(WORKSPACE_ID);
@@ -603,8 +627,9 @@ const PLUGIN_WARNING: WorkspaceArchiveWarning = {
 };
 
 describe("useWorkspaceArchive on a host that checks archives", () => {
-  it("archives without asking when the host finds nothing to lose", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm");
+  // Fork: the plain archive question still shows when the host finds nothing to lose.
+  it("asks only the plain archive question when the host finds nothing to lose", async () => {
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const hook = await mountArchiveHook({
       workspaceKind: "worktree",
       isDirty: true,
@@ -623,7 +648,7 @@ describe("useWorkspaceArchive on a host that checks archives", () => {
       checkoutStatusReads: hook.getCheckoutStatus.mock.calls.length,
       archive: hook.archiveWorkspace.mock.calls[0],
     }).toEqual({
-      confirms: 0,
+      confirms: 1,
       inspected: [[[WORKSPACE_ID]]],
       checkoutStatusReads: 0,
       archive: [WORKSPACE_ID],
@@ -688,8 +713,9 @@ describe("useWorkspaceArchive on a host that checks archives", () => {
     });
 
     await expect.poll(() => hook.archiveWorkspace.mock.calls.length).toBe(2);
+    // The first question is the fork's plain archive question; the second lists the warnings.
     expect({
-      message: confirmSpy.mock.calls[0]?.[0],
+      message: confirmSpy.mock.calls[1]?.[0],
       archives: hook.archiveWorkspace.mock.calls,
     }).toEqual({
       message: [
@@ -702,7 +728,8 @@ describe("useWorkspaceArchive on a host that checks archives", () => {
   });
 
   it("keeps the row when the user cancels the warnings from a blocked archive", async () => {
-    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+    // Yes to the fork's plain archive question, no to the warnings.
+    const confirmSpy = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValue(false);
     const hook = await mountArchiveHook({
       workspaceKind: "worktree",
       hostWarnings: [],
@@ -713,7 +740,7 @@ describe("useWorkspaceArchive on a host that checks archives", () => {
       hook.trigger();
     });
 
-    await expect.poll(() => confirmSpy.mock.calls.length).toBe(1);
+    await expect.poll(() => confirmSpy.mock.calls.length).toBe(2);
     expect({
       archives: hook.archiveWorkspace.mock.calls.length,
       listed: hook.isListed(),
@@ -722,6 +749,7 @@ describe("useWorkspaceArchive on a host that checks archives", () => {
   });
 
   it("says on the toast when the host archived but could not remove the directory", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
     const hook = await mountArchiveHook({
       workspaceKind: "worktree",
       hostWarnings: [],

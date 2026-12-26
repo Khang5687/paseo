@@ -1,0 +1,10 @@
+{
+  "pr": 422,
+  "title": "feat(scripts): build the fork's apps in minutes when only JavaScript changed",
+  "tests": [
+    "scripts/fork-js-bundle.test.mjs",
+    "scripts/fork-native-key.test.mjs",
+    "scripts/fork-zip.test.mjs",
+    "scripts/precompress-assets.test.mjs"
+  ]
+}

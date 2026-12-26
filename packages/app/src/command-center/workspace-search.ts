@@ -1,3 +1,5 @@
+import { buildProjectNameHints, formatProjectNameWithHint } from "@/utils/project-display-name";
+import type { ProjectSummary } from "@/utils/projects";
 import { compareMatchClasses, type MatchClass } from "@getpaseo/protocol/search/text-match";
 import {
   compareByRecency,
@@ -250,4 +252,27 @@ export function createWorkspaceRanker(): WorkspaceRanker {
       match.agent ? matchedThrough(match.workspace, match.agent) : match.workspace,
     );
   }
+}
+
+/**
+ * Each project's name on a search row, by view key. Two folders with one name get the same extra
+ * folder name they have in the sidebar, or their chats would look alike here.
+ */
+export function projectLabelsForSearch(
+  projects: readonly Pick<ProjectSummary, "viewKey" | "projectName" | "hosts">[],
+): ReadonlyMap<string, string> {
+  const hints = buildProjectNameHints(
+    projects.map((project) => ({
+      key: project.viewKey,
+      name: project.projectName,
+      path: project.hosts[0]?.repoRoot ?? "",
+      hostLabel: project.hosts[0]?.serverName,
+    })),
+  );
+  return new Map(
+    projects.map((project) => [
+      project.viewKey,
+      formatProjectNameWithHint(project.projectName, hints.get(project.viewKey)),
+    ]),
+  );
 }

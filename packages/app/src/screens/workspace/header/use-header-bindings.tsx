@@ -1,9 +1,12 @@
 // What the full and compact headers both bind from the enclosing workspace.
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore, type ReactNode } from "react";
 import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import { useSpendMenuChat, type SpendMenuChat } from "@/spend/chat-spend-menu-items";
+import { ChatTerminalDrawerToggle } from "@/terminal-drawer/header-toggle";
 import { useWorkspaceScriptActions } from "@/screens/workspace/scripts";
 import type { WorkspaceHeaderWorkspaceActions } from "@/screens/workspace/workspace-header-menu";
 import { WorkspaceHeaderProjectRow } from "@/screens/workspace/workspace-header-project-row";
+import type { WorkspaceTabDescriptor } from "@/screens/workspace/workspace-tabs-types";
 import {
   getWorkspaceDirectory,
   getWorkspaceScripts,
@@ -38,6 +41,7 @@ export function useHeaderMenuActions({
       onCopyWorkspacePath: commands.copy.workspacePath,
       onCopyBranchName: commands.copy.branchName,
       onOpenSetupTab,
+      onRenameTab: dialogs.openRenameTab,
     }),
     [
       currentBranchName,
@@ -51,8 +55,19 @@ export function useHeaderMenuActions({
   );
 }
 
+/** The chat in the focused tab: both header menus act on it, and the project row shows its hidden mark. */
+export function useHeaderActiveChat(
+  activeTab: WorkspaceTabDescriptor | null,
+): SpendMenuChat | null {
+  const { serverId } = useWorkspaceRef();
+  return useSpendMenuChat(serverId, activeTab);
+}
+
 /** The project row under both headers' titles. */
-export function useHeaderProjectRow({ subtitle, isSubtitleDistinct }: WorkspaceHeaderFields) {
+export function useHeaderProjectRow(
+  { subtitle, isSubtitleDistinct }: WorkspaceHeaderFields,
+  activeAgentId: string | null,
+) {
   const { serverId } = useWorkspaceRef();
   return useMemo(
     () => (
@@ -60,9 +75,31 @@ export function useHeaderProjectRow({ subtitle, isSubtitleDistinct }: WorkspaceH
         subtitle={subtitle}
         isSubtitleDistinct={isSubtitleDistinct}
         serverId={serverId}
+        activeAgentId={activeAgentId}
       />
     ),
-    [subtitle, isSubtitleDistinct, serverId],
+    [subtitle, isSubtitleDistinct, serverId, activeAgentId],
+  );
+}
+
+/** The terminal drawer toggle of the focused tab's chat; nothing when the focused tab is not a chat. */
+export function useHeaderChatTerminalToggle(
+  activeTab: WorkspaceTabDescriptor | null,
+  mobile: boolean,
+): ReactNode {
+  const { serverId, workspaceId } = useWorkspaceRef();
+  const agentId = activeTab?.target.kind === "agent" ? activeTab.target.agentId : null;
+  return useMemo(
+    () =>
+      agentId ? (
+        <ChatTerminalDrawerToggle
+          serverId={serverId}
+          workspaceId={workspaceId}
+          agentId={agentId}
+          mobile={mobile}
+        />
+      ) : null,
+    [agentId, mobile, serverId, workspaceId],
   );
 }
 

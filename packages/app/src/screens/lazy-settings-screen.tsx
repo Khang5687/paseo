@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { returnFromSettings } from "@/navigation/settings-navigation";
 import { useSettingsContentPresented } from "@/navigation/settings-presentation";
 import { createLazyPanel } from "@/panels/lazy-panel";
-import { PanelLoading } from "@/panels/panel-loading";
+import { SettingsLoading } from "@/screens/settings-loading";
 import type { SettingsScreenProps } from "@/screens/settings-screen";
 
 export type LazySettingsScreenProps = Pick<SettingsScreenProps, "view">;
@@ -60,10 +60,9 @@ function SettingsRenderError({ error, onRetry }: { error: string; onRetry: () =>
 export function createLazySettingsScreen(
   loadScreen: LoadSettingsScreen = defaultLoadSettingsScreen,
 ) {
-  const LazySettingsBody = createLazyPanel<SettingsScreenProps>(
-    loadScreen,
-    <PanelLoading testID="settings-screen-loading" />,
-  );
+  const LazySettingsBody = createLazyPanel<SettingsScreenProps>(loadScreen, ({ view }) => (
+    <SettingsLoading view={view} />
+  ));
 
   return function LazySettingsScreen(props: LazySettingsScreenProps) {
     // Register native transition listeners + Android Back guard immediately when the route
@@ -97,7 +96,8 @@ export const LazySettingsScreen = createLazySettingsScreen();
 const styles = StyleSheet.create((theme) => ({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    // Fork: a page background, so a background skin shows through it (docs/skins.md).
+    backgroundColor: theme.colors.canvas,
   },
   renderError: {
     flex: 1,

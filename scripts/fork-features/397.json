@@ -1,0 +1,5 @@
+{
+  "pr": 397,
+  "title": "feat(app): lint fails on array methods Hermes lacks",
+  "tests": ["scripts/oxlint/paseo-plugin.test.mjs"]
+}

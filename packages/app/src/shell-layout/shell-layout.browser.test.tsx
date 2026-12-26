@@ -14,6 +14,7 @@ import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { FloatingHeaderLayout } from "@/components/floating-header";
+import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
 import { LeftSidebar, SidebarFooter } from "@/components/left-sidebar";
 import { EditingTextInput } from "@/components/ui/text-input";
 import { SidebarModelProvider } from "@/components/sidebar/workspaces";
@@ -324,11 +325,13 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     });
 
     // At 200px wide on touch (44px controls, 1px right border -> 199px), Frame 1 immediately
-    // renders add-project, hosts, overflow trigger, and settings without waiting for onLayout.
+    // renders add-project, overflow trigger, settings and Board without waiting for onLayout.
+    // Board keeps its slot at the end, so Hosts is the first to move behind the caret.
     expect(container.querySelector('[data-testid="sidebar-add-project"]')).not.toBeNull();
-    expect(container.querySelector('[data-testid="sidebar-hosts-trigger"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="sidebar-footer-overflow"]')).not.toBeNull();
     expect(container.querySelector('[data-testid="sidebar-settings"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-board"]')).not.toBeNull();
+    expect(container.querySelector('[data-testid="sidebar-hosts-trigger"]')).toBeNull();
     expect(container.querySelector('[data-testid="sidebar-usage-icon"]')).toBeNull();
     expect(container.querySelector('[data-testid="sidebar-help"]')).toBeNull();
   });
@@ -453,10 +456,10 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     const host = "exact-fit-host";
     const plugin = "exact-fit-footer";
     const queryClient = new QueryClient();
-    // 269px sidebar = 268px rowWidth, 16px horizontal padding, 0.5px tolerance, 28px controls -> 9 slots:
-    // 7 core actions + 2 plugin footer icons fit inline without an overflow button.
+    // 297px sidebar = 296px rowWidth, 16px horizontal padding, 0.5px tolerance, 28px controls -> 10 slots:
+    // Board, 7 core actions + 2 plugin footer icons fit inline without an overflow button.
     const exactIntent = makeIntent({
-      leadingPreferredWidth: 269,
+      leadingPreferredWidth: 297,
       touchPrimaryPointer: false,
     });
     const bundle = `(function(require) {
@@ -575,10 +578,10 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     const plugin = "sample-footer";
     const queryClient = new QueryClient();
     recordedPluginRoutes.length = 0;
-    // 230px with 28px pointer controls and 8px padding -> 7 slots (6 inline + caret):
-    // all 6 core icons (add-project, hosts, schedules, archived, help, settings) stay inline while plugin icons overflow.
+    // 258px with 28px pointer controls and 8px padding -> 8 slots (Board, 6 inline and the caret):
+    // the core icons stay inline while plugin icons overflow.
     const narrowIntent = makeIntent({
-      leadingPreferredWidth: 230,
+      leadingPreferredWidth: 258,
       touchPrimaryPointer: false,
     });
     const bundle = `(function(require) {
@@ -658,7 +661,7 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
       await expect.element(page.getByText("Overflow popover")).toBeVisible();
 
       // When Help also overflows alongside plugin icons, plugin icons stay before Help in row order.
-      const tighterIntent = makeIntent({ leadingPreferredWidth: 185, touchPrimaryPointer: false });
+      const tighterIntent = makeIntent({ leadingPreferredWidth: 213, touchPrimaryPointer: false });
       await act(async () => {
         root.render(
           <SidebarFooterHarness key="tighter" queryClient={queryClient} intent={tighterIntent} />,
@@ -883,6 +886,42 @@ describe("Phase 2 ShellLayout Frame-1 rendering", () => {
     });
     expect(usePanelStore.getState().mobilePanel.target).toBe("agent");
     expect(usePanelStore.getState().mobilePanel.revision).toBeGreaterThan(openedRevision);
+  });
+
+  it("opens the list over the chat from the menu button on an upright touch tablet", async () => {
+    await setBrowserViewport(820, 1180);
+    const queryClient = new QueryClient();
+    const initialPanelState = usePanelStore.getState();
+    const touchTablet = makeIntent({ touchPrimaryPointer: true });
+    try {
+      act(() => {
+        usePanelStore.getState().openDesktopAgentList();
+        usePanelStore.getState().showMobileAgent();
+      });
+      await act(async () => {
+        root.render(
+          <TabRailProviders queryClient={queryClient}>
+            <ViewportProvider>
+              <ShellLayoutProvider intent={touchTablet} reconcileOverlayStore={false}>
+                <WindowChromeProvider>
+                  <SidebarMenuToggle />
+                </WindowChromeProvider>
+              </ShellLayoutProvider>
+            </ViewportProvider>
+          </TabRailProviders>,
+        );
+      });
+
+      await page.getByRole("button", { name: "Open menu" }).click();
+
+      expect(usePanelStore.getState().mobilePanel.target).toBe("agent-list");
+      expect(usePanelStore.getState().desktop.agentListOpen).toBe(true);
+    } finally {
+      act(() => {
+        usePanelStore.setState(initialPanelState, true);
+      });
+      queryClient.clear();
+    }
   });
 
   it("adds no file panel listeners for agent tabs and keeps Open with on the file tab", async () => {

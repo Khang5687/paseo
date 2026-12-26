@@ -1,5 +1,9 @@
 import type { AgentSlashCommand } from "@/agent-commands";
-import { CLIENT_SLASH_COMMANDS, type ClientSlashCommand } from "@/client-slash-commands";
+import {
+  CLIENT_SLASH_COMMANDS,
+  isClientSlashCommandAvailable,
+  type ClientSlashCommand,
+} from "@/client-slash-commands";
 import type { PluginClientSlashCommand } from "@/plugins/client-slash-commands";
 import { mergeSlashCommandSources } from "@/plugins/client-slash-commands/model";
 import { filterInlineSkillCommandEntries } from "@/utils/agent-command-autocomplete";
@@ -25,12 +29,16 @@ export interface AvailableCommandsInput {
   pluginCommands: readonly PluginClientSlashCommand[];
   /** A draft has no agent to run Paseo's own commands, but their names stay taken. */
   isDraftContext: boolean;
+  /** Fork: whether the host can fork an agent; /fork is offered only when it can. */
+  supportsAgentFork: boolean;
   onPluginCollision?: (command: PluginClientSlashCommand, winner: "built-in" | "plugin") => void;
 }
 
 export function availableCommandsOf(input: AvailableCommandsInput): AvailableCommands {
   const atStart = mergeSlashCommandSources({
-    builtIn: CLIENT_SLASH_COMMANDS,
+    builtIn: CLIENT_SLASH_COMMANDS.filter((command) =>
+      isClientSlashCommandAvailable(command, input),
+    ),
     plugins: input.pluginCommands,
     provider: input.commands,
     onPluginCollision: input.onPluginCollision ?? (() => {}),

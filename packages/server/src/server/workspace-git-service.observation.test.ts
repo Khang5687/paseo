@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import type pino from "pino";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { CheckoutSnapshotFacts, CheckoutStatusGit } from "../utils/checkout-git.js";
-import type { FileObserver } from "./file-observer/index.js";
+import { FileObservationLimitError, type FileObserver } from "./file-observer/index.js";
 import { parseGitConfigSections } from "./git-config-sections.js";
 import { WorkspaceGitServiceImpl } from "./workspace-git-service.js";
 
@@ -56,6 +56,20 @@ function createWatcherHarness(harnessOptions?: { failDirectories?: Set<string> }
   );
 
   return { records, subscribe };
+}
+
+function createGitWithRoot(rootOf: (cwd: string) => string) {
+  return vi.fn(async (args: string[], options: { cwd: string }) => ({
+    stdout: args[0] === "rev-parse" ? `${rootOf(options.cwd)}\n` : "",
+    stderr: "",
+    truncated: false,
+    exitCode: 0,
+    signal: null,
+  }));
+}
+
+function createEdit(directory: string, name: string): WatchEvent {
+  return { path: path.join(directory, name), type: "update" };
 }
 
 function createCheckoutFacts(cwd: string): CheckoutSnapshotFacts {
@@ -226,6 +240,8 @@ function createService(
     logger,
     paseoHome: "/tmp/paseo-home",
     fileObserver,
+    // The default is 0 on Windows.
+    workingTreeWatchIdleMs: 30 * 60_000,
     deps: {
       subscribe: watcher.subscribe,
       // No retry jitter, so recovery deadlines in these tests are exact.
@@ -276,6 +292,8 @@ function createService(
       })),
       readSharedGitConfig: vi.fn(async () => null),
       workspaceFolderExists: vi.fn(async () => true),
+      // At once: a real read does not run on the fake clock of these tests.
+      readFolderIdentity: async () => "same folder",
       ...overrides,
       getCheckoutStatus,
     } as never,
@@ -951,13 +969,238 @@ describe("WorkspaceGitService checkout observation", () => {
     expect(secondListener).toHaveBeenCalledTimes(1);
 
     first.unsubscribe();
-    expect(watcher.records[0]?.unsubscribe).not.toHaveBeenCalled();
     second.unsubscribe();
-    await vi.waitFor(() => {
-      expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
-    });
+    expect(watcher.records[0]?.unsubscribe).not.toHaveBeenCalled();
+    await service.dispose();
+    expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
+  });
 
-    service.dispose();
+  test("an unused working-tree watch serves the next client without walking the tree again, also after a change", async () => {
+    vi.useFakeTimers();
+    const watcher = createWatcherHarness();
+    const getCheckoutStatus = vi.fn(async (cwd: string) => createCheckoutStatus(cwd));
+    const service = createService(watcher, { getCheckoutStatus });
+    try {
+      const first = service.registerWorkspace({ cwd: REPO_CWD }, vi.fn());
+      await vi.waitFor(() =>
+        expect(service.getMetrics()).toMatchObject({
+          workingTreeWatchTargetCount: 1,
+          repositoryTargetCount: 1,
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(1_000);
+      first.unsubscribe();
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(service.getMetrics().workspaceTargetCount).toBe(0);
+
+      const [treeWatch] = getWatcherRecordsForDirectory(watcher, REPO_CWD);
+      const readsWhileUsed = getCheckoutStatus.mock.calls.length;
+      treeWatch?.callback(null, [createEdit(REPO_CWD, "tracked.txt")]);
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(getCheckoutStatus.mock.calls.length).toBe(readsWhileUsed);
+
+      const second = service.registerWorkspace({ cwd: REPO_CWD }, vi.fn());
+      await vi.waitFor(() => expect(service.getMetrics().repositoryTargetCount).toBe(1));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getWatcherSubscribeCallCount(watcher, REPO_CWD)).toBe(1);
+
+      // In use again: past the idle limit it is still attached, and a change is read.
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      expect(treeWatch?.unsubscribe).not.toHaveBeenCalled();
+      const readsBeforeEdit = getCheckoutStatus.mock.calls.length;
+      treeWatch?.callback(null, [createEdit(REPO_CWD, "tracked.txt")]);
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(getCheckoutStatus.mock.calls.length).toBeGreaterThan(readsBeforeEdit);
+      second.unsubscribe();
+    } finally {
+      await service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("an unused working-tree watch closes on an error instead of polling, and the next client attaches a new one", async () => {
+    vi.useFakeTimers();
+    const watcher = createWatcherHarness();
+    const runGitCommand = vi.fn(async (args: string[]) => ({
+      stdout: args[0] === "rev-parse" ? `${REPO_CWD}\n` : "",
+      stderr: "",
+      truncated: false,
+      exitCode: 0,
+      signal: null,
+    }));
+    const service = createService(watcher, { runGitCommand });
+    try {
+      const first = await service.requestWorkingTreeWatch(REPO_CWD, vi.fn());
+      first.unsubscribe();
+      const gitRuns = runGitCommand.mock.calls.length;
+      watcher.records[0]?.callback(new Error("root removed"), []);
+      await vi.advanceTimersByTimeAsync(10 * 60_000);
+      expect(service.getMetrics().workingTreeWatchTargetCount).toBe(0);
+      expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(watcher.subscribe).toHaveBeenCalledTimes(1);
+      expect(runGitCommand).toHaveBeenCalledTimes(gitRuns);
+
+      const listener = vi.fn();
+      await service.requestWorkingTreeWatch(REPO_CWD, listener);
+      expect(watcher.subscribe).toHaveBeenCalledTimes(2);
+      watcher.records[1]?.callback(null, [createEdit(REPO_CWD, "tracked.txt")]);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      await service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("an unused working-tree watch closes once it has followed a thousand changes for nobody", async () => {
+    const watcher = createWatcherHarness();
+    const service = createService(watcher);
+    const burst = (count: number) =>
+      Array.from({ length: count }, (_, index) => createEdit(REPO_CWD, `file-${index}.txt`));
+    try {
+      const first = await service.requestWorkingTreeWatch(REPO_CWD, vi.fn());
+      watcher.records[0]?.callback(null, burst(2_000));
+      first.unsubscribe();
+      watcher.records[0]?.callback(null, burst(1_000));
+      expect(watcher.records[0]?.unsubscribe).not.toHaveBeenCalled();
+      watcher.records[0]?.callback(null, burst(1));
+      expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(service.getMetrics().workingTreeWatchTargetCount).toBe(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  test("an unused watch without an inventory closes when the system drops a burst", async () => {
+    const watcher = createWatcherHarness();
+    watcher.subscribe.mockRejectedValueOnce(new FileObservationLimitError(REPO_CWD, 250_000));
+    const service = createService(watcher);
+    try {
+      (await service.requestWorkingTreeWatch(REPO_CWD, vi.fn())).unsubscribe();
+      watcher.records[0]?.callback(null, [{ path: REPO_CWD, type: "update" }]);
+      expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
+      expect(service.getMetrics().workingTreeWatchTargetCount).toBe(0);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  test("two clients that come back at once to a folder that was swapped share one new watch, and hear it", async () => {
+    let folder = "first folder";
+    const watcher = createWatcherHarness();
+    const service = createService(watcher, {
+      readFolderIdentity: async () => folder,
+    });
+    try {
+      (await service.requestWorkingTreeWatch(REPO_CWD, vi.fn())).unsubscribe();
+      folder = "second folder";
+
+      const listeners = [vi.fn(), vi.fn()];
+      await Promise.all(
+        listeners.map((listener) => service.requestWorkingTreeWatch(REPO_CWD, listener)),
+      );
+
+      expect(watcher.subscribe).toHaveBeenCalledTimes(2);
+      expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
+      watcher.records[1]?.callback(null, [createEdit(REPO_CWD, "a.txt")]);
+      for (const listener of listeners) expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  test("an unused working-tree watch does not run out while a client takes it up", async () => {
+    vi.useFakeTimers();
+    const watcher = createWatcherHarness();
+    const slowRead = createDeferred<string>();
+    const readFolderIdentity = vi.fn(async () => "same folder");
+    const service = createService(watcher, { readFolderIdentity });
+    try {
+      (await service.requestWorkingTreeWatch(REPO_CWD, vi.fn())).unsubscribe();
+      readFolderIdentity.mockReturnValueOnce(slowRead.promise);
+      const listener = vi.fn();
+      const taken = service.requestWorkingTreeWatch(REPO_CWD, listener);
+      await vi.waitFor(() => expect(readFolderIdentity).toHaveBeenCalledTimes(2));
+      vi.advanceTimersByTime(60 * 60_000);
+      slowRead.resolve("same folder");
+      await taken;
+
+      expect(watcher.subscribe).toHaveBeenCalledTimes(1);
+      watcher.records[0]?.callback(null, [createEdit(REPO_CWD, "a.txt")]);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      await service.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  test("unused working-tree watches make room when the system hands out no more", async () => {
+    const watcher = createWatcherHarness();
+    const used = path.resolve("/tmp/paseo-observation-room");
+    const isFull = () =>
+      watcher.records.some((record) => record.unsubscribe.mock.calls.length === 0);
+    const subscribe = vi.fn((async (directory, callback, options) => {
+      if (directory === used && isFull()) {
+        throw Object.assign(new Error("no space left"), { code: "ENOSPC" });
+      }
+      return watcher.subscribe(directory, callback, options);
+    }) satisfies typeof watcher.subscribe);
+    const service = createService(
+      { ...watcher, subscribe },
+      {
+        runGitCommand: createGitWithRoot((cwd) => cwd),
+      },
+    );
+    try {
+      (await service.requestWorkingTreeWatch(REPO_CWD, vi.fn())).unsubscribe();
+      const listener = vi.fn();
+      await service.requestWorkingTreeWatch(used, listener);
+
+      expect(watcher.records[0]?.unsubscribe).toHaveBeenCalledTimes(1);
+      watcher.records[1]?.callback(null, [createEdit(used, "a.txt")]);
+      expect(listener).toHaveBeenCalledTimes(1);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  test("a folder that became a checkout of its own while the watch above it was unused gets its own", async () => {
+    const watcher = createWatcherHarness();
+    const inner = path.join(REPO_CWD, "ignored", "inner");
+    let innerRoot = REPO_CWD;
+    const service = createService(watcher, {
+      runGitCommand: createGitWithRoot((cwd) => (cwd === inner ? innerRoot : cwd)),
+    });
+    try {
+      (await service.requestWorkingTreeWatch(inner, vi.fn())).unsubscribe();
+      innerRoot = inner;
+      const watch = await service.requestWorkingTreeWatch(inner, vi.fn());
+      expect(watch.repoRoot).toBe(inner);
+    } finally {
+      await service.dispose();
+    }
+  });
+
+  test("eight unused working-tree watches stay, and one more drops the one unused for longest", async () => {
+    const watcher = createWatcherHarness();
+    const service = createService(watcher, {
+      runGitCommand: createGitWithRoot((cwd) => cwd),
+    });
+    const checkout = (index: number) => path.resolve(`/tmp/paseo-observation-idle-${index}`);
+    const visit = async (index: number) =>
+      (await service.requestWorkingTreeWatch(checkout(index), vi.fn())).unsubscribe();
+    const closed = () =>
+      watcher.records
+        .filter((record) => record.unsubscribe.mock.calls.length > 0)
+        .map((record) => record.directory);
+    try {
+      for (let index = 0; index < 8; index += 1) await visit(index);
+      await visit(0);
+      expect(closed()).toEqual([]);
+      await visit(8);
+      expect(closed()).toEqual([checkout(1)]);
+    } finally {
+      await service.dispose();
+    }
   });
 
   test("a second workspace client adds no observation or Git work", async () => {
@@ -1000,7 +1243,7 @@ describe("WorkspaceGitService checkout observation", () => {
     service.dispose();
   });
 
-  test("an observer abandoned during async setup is closed", async () => {
+  test("an observer abandoned during async setup is closed with the service", async () => {
     const watcher = createWatcherHarness();
     const openedSubscription = createDeferred<{ unsubscribe: () => Promise<void> }>();
     const unsubscribeWatcher = vi.fn(async () => {});
@@ -1018,11 +1261,10 @@ describe("WorkspaceGitService checkout observation", () => {
     });
 
     await vi.waitFor(() => {
-      expect(unsubscribeWatcher).toHaveBeenCalledTimes(1);
-      expect(service.getMetrics().workingTreeWatchTargetCount).toBe(0);
+      expect(service.getMetrics().workingTreeWatchTargetCount).toBe(1);
     });
-
-    service.dispose();
+    await service.dispose();
+    expect(unsubscribeWatcher).toHaveBeenCalledTimes(1);
   });
 
   test("a tracked edit refreshes summary and notifies worktree consumers without structural or forge work", async () => {

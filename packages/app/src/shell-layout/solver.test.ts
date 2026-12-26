@@ -242,6 +242,39 @@ describe("solveShellLayout", () => {
     expect(after.center.chrome.showsTabRail).toBe(false);
   });
 
+  it("slides the list over the chat on an upright touch tablet and docks it sideways", () => {
+    const solve = (width: number, height: number, overrides: Partial<ShellIntent> = {}) =>
+      solveShellLayout(
+        makeViewport({ width, height }),
+        makeIntent({ touchPrimaryPointer: true, ...overrides }),
+      );
+
+    // iPad mini, Air and Pro 13, upright.
+    for (const [width, height] of [
+      [744, 1133],
+      [820, 1180],
+      [1032, 1376],
+    ]) {
+      const upright = solve(width, height, { activeOverlay: "leading" });
+      expect(upright.canDockSidebars).toBe(true);
+      expect(upright.canDockLeading).toBe(false);
+      expect(upright.leading.placement).toBe("overlay");
+      expect(upright.leading.width).toBe(320);
+      expect(upright.effectiveOverlay).toBe("leading");
+      expect(upright.center.width).toBe(width);
+      expect(upright.center.chrome.headerVariant).toBe("full");
+    }
+    // The smallest iPad and the Air, sideways.
+    for (const [width, height] of [
+      [1080, 810],
+      [1180, 820],
+    ]) {
+      expect(solve(width, height).leading.placement).toBe("dock");
+    }
+    // A mouse window of the same width still docks.
+    expect(solve(820, 1180, { touchPrimaryPointer: false }).leading.placement).toBe("dock");
+  });
+
   it("solves hardware book-fold divisions, vertical bar, and topBand atomically (#8886)", () => {
     const viewport = makeViewport({
       width: 951,

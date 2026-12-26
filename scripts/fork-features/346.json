@@ -1,0 +1,11 @@
+{
+  "pr": 346,
+  "title": "Hide chats from agents",
+  "tests": [
+    "packages/server/src/server/hidden-chats/hidden-chats.test.ts",
+    "packages/server/src/server/hidden-chats/hidden-chats-tools.test.ts",
+    "packages/server/src/server/daemon-e2e/hidden-chats.e2e.test.ts",
+    "packages/server/src/server/agent/agent-subscriptions/agent-subscriptions.test.ts",
+    "packages/app/src/hidden-chats/owner-drafts.test.ts"
+  ]
+}

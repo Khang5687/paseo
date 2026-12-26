@@ -1,0 +1,10 @@
+{
+  "pr": 323,
+  "title": "fix(server): refresh auto-detected project icons when their files change",
+  "tests": [
+    "packages/server/src/server/daemon-e2e/project-icon-refresh.e2e.test.ts",
+    "packages/server/src/server/workspace-reconciliation-observation.test.ts",
+    "packages/server/src/server/session.workspaces.test.ts",
+    "packages/app/src/projects/icon-cache.test.ts"
+  ]
+}

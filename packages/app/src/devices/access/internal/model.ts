@@ -1,8 +1,10 @@
-import type {
-  AccessAccountEntry,
-  AccessCredentialSummary,
-  AccessInvitationSummary,
-  AccessPolicy,
+import {
+  isServiceAccount,
+  type AccessAccountEntry,
+  type AccessAccountSummary,
+  type AccessCredentialSummary,
+  type AccessInvitationSummary,
+  type AccessPolicy,
 } from "@getpaseo/protocol/access";
 import type { DaemonSessionSummary } from "@getpaseo/protocol/daemon-clients";
 import type { DaemonPermission } from "@getpaseo/protocol/daemon-permissions";
@@ -22,13 +24,7 @@ const BUILT_IN_OWNER_ID = "owner";
 
 export interface AccessSnapshot {
   policy: Pick<AccessPolicy, "mode" | "relayRequiresAuth">;
-  currentAccount: {
-    id: string;
-    service: boolean;
-    label: string;
-    avatarRevision: string | null;
-    permissions: readonly DaemonPermission[];
-  };
+  currentAccount: AccessAccountSummary & { permissions: readonly DaemonPermission[] };
   accounts: readonly AccessAccountEntry[];
   /** Only an account manager receives invitations. */
   invitations: readonly AccessInvitationSummary[] | undefined;
@@ -163,7 +159,7 @@ export function buildDevicesScreenModel(input: DevicesScreenInput): DevicesScree
   const { policy, currentAccount, accounts } = context.access;
   const account = buildYourAccount(context);
   const sharedAccounts = accounts
-    .filter((entry) => entry.id !== currentAccount.id && !entry.service)
+    .filter((entry) => entry.id !== currentAccount.id && !isServiceAccount(entry))
     .map((entry) => buildAccountView(entry, roleOfEntry(entry), context));
   const invitations = buildPendingInvitations(context, [account, ...sharedAccounts]);
   const yourAccount: YourAccountView = { ...account, pendingInvitations: invitations.yours };

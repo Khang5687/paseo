@@ -1,0 +1,11 @@
+{
+  "pr": 584,
+  "title": "test: rules for the newer fixes of the daemon",
+  "tests": [
+    "packages/cli/src/commands/permit/permit-response.test.ts",
+    "packages/server/scripts/supervisor.terminal-cleanup.test.ts",
+    "packages/server/src/server/agent/agent-caller-policy.test.ts",
+    "packages/server/src/server/hidden-chats/session-view.test.ts",
+    "packages/server/src/server/session/schedule/schedule-session.test.ts"
+  ]
+}

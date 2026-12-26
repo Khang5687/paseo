@@ -1,3 +1,4 @@
+import type { NetworkState } from "expo-network";
 import type { AppState } from "react-native";
 import type { ActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import type {
@@ -7,10 +8,13 @@ import type {
 } from "@/runtime/daemon-start-service";
 import type { Href } from "expo-router";
 import {
+  buildBoardRoute,
   buildHostRootRoute,
   buildHostWorkspaceRoute,
+  buildNeedsYouRoute,
   buildNewWorkspaceRoute,
 } from "@/utils/host-routes";
+import type { ReopenPage } from "@/navigation/reopen-page";
 
 export interface HostRuntimeBootstrapStore {
   boot: () => Promise<void>;
@@ -101,6 +105,8 @@ interface ResolveStartupRouteBaseInput {
   startupBlocker: StartupBlocker;
   hostRegistryStatus: StartupRegistryStatus;
   hosts: readonly { serverId: string }[];
+  /** A startup host source can still add a host; see `startHostRuntimeBootstrap`. */
+  isWaitingForHost: boolean;
 }
 
 export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseInput {
@@ -109,14 +115,18 @@ export interface ResolveIndexStartupRouteInput extends ResolveStartupRouteBaseIn
   workspaceSelection: ActiveWorkspaceSelection | null;
   workspaceSelectionStatus: WorkspaceSelectionStatus;
   isWorkspaceSelectionLoaded: boolean;
-  /** A startup host source can still add a host; see `startHostRuntimeBootstrap`. */
-  isWaitingForHost: boolean;
   /** Setup may still open over the empty home; see `useIsSetupDecisionPending`. */
   isWaitingForSetup: boolean;
+  /** This device's "Start in board mode" (docs/control-board.md); null while settings load. */
+  startInBoard: boolean | null;
+  /** The page he left the app on a short while ago; "reading" until storage answers. */
+  pageToReopen: ReopenPage | null | "reading";
 }
 
 export interface ResolveHostStartupRouteInput extends ResolveStartupRouteBaseInput {
   route: HostStartupRouteTarget;
+  /** This route already showed its host, so a host that is gone now was removed on this device. */
+  hostWasKnown: boolean;
 }
 
 export type ResolveStartupRouteInput = ResolveIndexStartupRouteInput | ResolveHostStartupRouteInput;
@@ -124,6 +134,8 @@ export type ResolveStartupRouteInput = ResolveIndexStartupRouteInput | ResolveHo
 export type StartupRouteDecision =
   | { kind: "render" }
   | { kind: "splash" }
+  /** The link names a computer this device does not have; the page says so. */
+  | { kind: "unknownHost" }
   | { kind: "redirect"; href: Href };
 
 export type WorkspaceSelectionStatus = "unknown" | "exists" | "missing";
@@ -178,8 +190,19 @@ function resolveReadyIndexStartupRoute(input: ResolveIndexStartupRouteInput): St
     return { kind: "render" };
   }
 
-  if (!input.isWorkspaceSelectionLoaded) {
+  if (
+    !input.isWorkspaceSelectionLoaded ||
+    input.startInBoard === null ||
+    input.pageToReopen === "reading"
+  ) {
     return { kind: "splash" };
+  }
+
+  // The board and Needs you are app-wide routes, not host leaves, so they may open straight
+  // from the root. They need a host to read from; without one, startup goes on as usual.
+  const page = input.startInBoard ? "board" : input.pageToReopen;
+  if (page && input.hosts.length > 0) {
+    return { kind: "redirect", href: page === "board" ? buildBoardRoute() : buildNeedsYouRoute() };
   }
 
   if (
@@ -221,8 +244,15 @@ function resolveReadyHostStartupRoute(input: ResolveHostStartupRouteInput): Star
     return { kind: "render" };
   }
 
+  // A fresh browser has an empty saved registry: the host this link names (often the one serving
+  // the page) arrives from the startup probe after the registry is ready. Keep the route until then.
+  if (input.isWaitingForHost) {
+    return { kind: "render" };
+  }
+
   const fallbackServerId = input.hosts[0]?.serverId ?? null;
   if (fallbackServerId) {
+    if (!input.hostWasKnown) return { kind: "unknownHost" };
     return { kind: "redirect", href: buildNewWorkspaceRoute({ serverId: fallbackServerId }) };
   }
 
@@ -262,5 +292,20 @@ export function bindHostRuntimeAppState(
     store.setAppVisible(state === "active");
   });
   store.setAppVisible(appState.currentState === "active");
+  return () => subscription.remove();
+}
+
+/** Tries the hosts at once when the device is on a network again, or on another one. */
+export function bindHostRuntimeNetwork(
+  store: { networkChanged: () => void },
+  onNetworkState: (listener: (state: NetworkState) => void) => { remove: () => void },
+): () => void {
+  let network: string | null = null;
+  const subscription = onNetworkState(({ isConnected, type }) => {
+    const next = isConnected ? String(type) : null;
+    // Android repeats the state whenever the signal changes a little.
+    if (next !== null && next !== network) store.networkChanged();
+    network = next;
+  });
   return () => subscription.remove();
 }

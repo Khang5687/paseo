@@ -61,6 +61,37 @@ it("returns timeout error when provider times out", async () => {
 });
 ```
 
+## Property tests
+
+A property test states a rule that holds for every input and lets [fast-check](https://fast-check.dev) make up the inputs. Write one when you fix a bug that a certain input or a certain order of events set off: the example test holds the case you saw, the property holds the cases you did not. `packages/server/src/server/agent/providers/omp/agent.history-purpose.test.ts` has both side by side.
+
+```typescript
+import { assert as assertProperty, asyncProperty } from "fast-check";
+
+test("rule: every row of an old chat keeps the time it happened", async () => {
+  await assertProperty(
+    asyncProperty(chat, async (messages) => {
+      expect(await replayedTimes(messages)).toEqual(messages.map((message) => message.time));
+    }),
+  );
+});
+```
+
+- Import by name, as above. Lint refuses `fc.assert`.
+- Put the `expect` inside braces. `(list) => expect(list).toEqual([])` returns the assertion, and fast-check counts any returned value but `true` as a failure.
+- Name the test `rule: <one sentence>`, about what the user sees or what the daemon promises.
+- Take the expected value from the rule. A test that computes it the way the code does passes when both are wrong.
+- Let the generator reach the bug by itself: mix the odd values in with `oneof` and leave `examples:` out. Put the bug back and check that the property fails; a green property that never could fail looks the same as a good one.
+- For a bug about order (a double tap, a late reply, two devices), let `commands` or `scheduler` pick the order, on fake timers.
+
+The inputs are the same on every run: `scripts/property-tests.mjs` fixes the seed and 100 runs, and Vitest sends every `fast-check` import there. Tests outside Vitest (`scripts/*.test.mjs`, Playwright specs) import that file by path. Give a slow property fewer runs with `{ numRuns: 25 }` as the second argument of `assertProperty`; `PROPERTY_RUNS` still wins over it.
+
+A failure prints the smallest input it found as `Counterexample:`, and above it `{ seed, path }`. To run only that input again, pass both as that second argument, and take them out when it is fixed. To look further than the fixed inputs:
+
+```bash
+PROPERTY_SEED=7 PROPERTY_RUNS=1000 npx vitest run <file> -t "rule: "
+```
+
 ## Flaky tests are a bug
 
 Never remove a test because it's flaky. Find the variance source (time, randomness, race condition, shared state, non-deterministic output, environment drift) and fix it.
@@ -203,11 +234,12 @@ Test suites in this repo are heavy. Running them in bulk freezes the machine, es
 - Never re-run a suite another agent already reported green.
 - For full-suite confidence, push to CI and check GitHub Actions.
 - Never run the full Playwright E2E suite locally — defer whole-suite verification to CI. Targeted Playwright specs are allowed when you changed or need to prove that specific flow.
-- App Playwright shares one warmed Metro server per run and gives every Playwright worker its own isolated daemon and `PASEO_HOME`. Spec files run concurrently without exposing one file's projects, agents, terminals, history, or provider configuration to another worker; tests within a file remain together so file-level setup is not repeated.
+- App Playwright shares one warmed Metro server per run and gives every Playwright worker its own isolated daemon and `PASEO_HOME`. Spec files run concurrently without exposing one file's projects, agents, terminals, history, or provider configuration to another worker; tests within a file remain together so file-level setup is not repeated. The specs one worker runs do share its host: a name another spec attached that day comes back as `name-2.ext` ([uploads](architecture.md#uploads)), so a test that reads the name of an attached file gives the file a name no other test uses.
 - Playwright specs that exercise only the daemon import `daemonTest` from the shared fixtures so they do not create a browser context or page.
 - Helpers that create projects or workspaces own those records until cleanup. Their clients remove the daemon project on close, and an automatic fixture fails any test that still leaks a project record. Deleting only the temporary directory is not cleanup. Agent helpers pass the intended `workspaceId` through to agent creation; they never infer ownership from `cwd`.
+- A server vitest run and an app e2e run each point the temp folder at one folder of their own and remove it at the end, so a test that forgets a temp dir does not fill the disk. A spec that needs its daemon to have its own HOME uses `testWithDaemonUserHome` (`e2e/support/daemon-user-home.ts`), never a `mkdtemp` at module level: that runs on every load and nothing removes it.
 - Tests whose subject is daemon-global state, such as an empty history or daemon restart, start a dedicated host explicitly. Filenames and directories describe product behavior, never execution order or isolation mechanics.
-- Global setup accepts Metro as ready only when `/status` returns `packager-status:running`, then fetches the document's scripts so the cold bundle compilation finishes before Playwright's per-test timeout starts. A generic TCP listener is not sufficient readiness evidence. The browser suite uses direct local daemon connections and does not start a relay. Automated Metro launches set `EXPO_UNSTABLE_HEADLESS=1` so Expo does not download the native DevTools shell into temporary test homes; its read-only cache breaks teardown. Browser fixtures and the standalone Electron browser runner share the developer-toast dismissal helper while retaining console logs. A pointer click moves hover away from the tested control and stalls behind app modal backdrops.
+- Global setup accepts Metro as ready only when `/status` returns `packager-status:running`, then fetches the document's scripts so the cold bundle compilation finishes before Playwright's per-test timeout starts. A generic TCP listener is not sufficient readiness evidence. The e2e daemon gets its own fork update feed and usage store paths inside its temporary home, so what the machine has in the real ones never shows in a test. Outside GitHub Actions, e2e Metro runs with `TMPDIR` set to `<tmp>/paseo-e2e-metro`, so it never reads transforms a dev server cached with other env values. The browser suite uses direct local daemon connections and does not start a relay. Automated Metro launches set `EXPO_UNSTABLE_HEADLESS=1` so Expo does not download the native DevTools shell into temporary test homes; its read-only cache breaks teardown. Browser fixtures and the standalone Electron browser runner share the developer-toast dismissal helper while retaining console logs. A pointer click moves hover away from the tested control and stalls behind app modal backdrops.
 - The app Playwright harness boots on Windows as well as POSIX. Spawn Node entrypoints through `process.execPath`, not `npx` or `node_modules/.bin` shims: Node refuses to spawn `.cmd` or `.bat` without `shell: true`, and shell mode concatenates argv without escaping and sends kill signals to `cmd.exe` instead of the real child.
 - Teardown kills the process tree, because a Windows signal reaches only the direct child and leaves forked workers holding the listening port.
 - The `asdf`-backed local Elixir relay stays POSIX-only, so the `relay-deployment` Playwright project is unavailable on Windows.

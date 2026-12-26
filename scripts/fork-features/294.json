@@ -1,0 +1,5 @@
+{
+  "pr": 294,
+  "title": "fix(app): give the phone voice bar two rows so every button fits",
+  "tests": ["packages/app/src/components/realtime-voice-overlay.browser.test.tsx"]
+}

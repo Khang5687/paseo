@@ -41,6 +41,7 @@ import type { ChangeRequestWatches } from "../change-request-watches/index.js";
 import type { ToolHosts } from "../host-operations/index.js";
 import { createAgentMcpServer } from "../mcp-server.js";
 import type { ProviderSnapshotManager } from "../provider-snapshot-manager.js";
+import { TOOL_COMPACTORS } from "./paseo-tool-compaction.js";
 import { createPaseoToolCatalog, type PaseoToolHostDependencies } from "./paseo-tools.js";
 import {
   serializePaseoToolOutputSchema,
@@ -449,9 +450,16 @@ function createConformanceDeps(options?: {
     listActive: async () => [],
     listByWorkspaces: async () => [],
     lastUserMessageAtByWorkspace: async () => new Map(),
+    isHiddenFromAgents: () => false,
+    hasHiddenChats: () => false,
   } satisfies Pick<
     AgentStorage,
-    "get" | "listActive" | "listByWorkspaces" | "lastUserMessageAtByWorkspace"
+    | "get"
+    | "listActive"
+    | "listByWorkspaces"
+    | "lastUserMessageAtByWorkspace"
+    | "isHiddenFromAgents"
+    | "hasHiddenChats"
   > as unknown as AgentStorage;
 
   const providerEntries = [
@@ -780,8 +788,20 @@ const TOOL_INPUTS: Record<string, Record<string, unknown>> = {
   unsubscribe_change_request: { url: "https://github.com/getpaseo/paseo/pull/1" },
 };
 
+// Fork tools whose own tests run them: they need a whole agent, thread or device behind them.
+const TOOLS_TESTED_ELSEWHERE = new Set([
+  "ask_agent",
+  "fork_agent",
+  "search_agents",
+  "send_file_to_device",
+  "unarchive_agent",
+]);
+
 const EXPECTED_TOOL_NAMES = Object.entries(BUILTIN_TOOL_METADATA)
-  .filter(([, meta]) => isToolAllowedInScope(meta.scope, "agent"))
+  .filter(
+    ([name, meta]) =>
+      isToolAllowedInScope(meta.scope, "agent") && !TOOLS_TESTED_ELSEWHERE.has(name),
+  )
   .map(([name]) => name)
   .sort();
 
@@ -832,7 +852,11 @@ describe("Paseo built-in tool output schema conformance", () => {
       expect(tool, `${name} missing from catalog`).toBeDefined();
       expect(tool?.outputSchema, `${name} missing outputSchema`).toBeDefined();
 
-      const result = await catalog.executeTool(name, TOOL_INPUTS[name]);
+      // The schemas describe the full payload; compact results leave fields out.
+      const result = await catalog.executeTool(name, {
+        ...TOOL_INPUTS[name],
+        ...(TOOL_COMPACTORS[name] ? { detail: "full" } : {}),
+      });
       expect(
         result.isError,
         `${name} returned unexpected isError=true (${JSON.stringify(result.structuredContent ?? result.content)})`,

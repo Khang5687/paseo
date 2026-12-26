@@ -38,7 +38,8 @@ export interface IsolatedHostDaemon {
   port: number;
   paseoHome: string;
   getPid(): number | undefined;
-  restart(): Promise<void>;
+  /** `whileStopped` runs between the stop and the start, to change the files in `paseoHome`. */
+  restart(whileStopped?: () => void | Promise<void>): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -78,11 +79,27 @@ async function getAvailablePort(): Promise<number> {
   });
 }
 
-export async function getAvailableHostDaemonPort(): Promise<number> {
+async function getAvailableHostDaemonPort(): Promise<number> {
   const primaryPort = Number(process.env.E2E_DAEMON_PORT ?? 0);
   let port = await getAvailablePort();
   while (port === 6767 || port === 6768 || port === primaryPort) port = await getAvailablePort();
   return port;
+}
+
+/**
+ * Starts a daemon on a free port. The port is released before the daemon binds it, so another
+ * process can take it in between: `start` then fails with EADDRINUSE, and gets a new port.
+ */
+export async function startOnFreePort<T>(start: (port: number) => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await getAvailableHostDaemonPort();
+    try {
+      return await start(port);
+    } catch (error) {
+      const lostPort = error instanceof Error && error.message.includes("EADDRINUSE");
+      if (!lostPort || attempt === 3) throw error;
+    }
+  }
 }
 
 /**
@@ -178,8 +195,6 @@ export async function startIsolatedHostDaemon(
   serverId: string,
   options: IsolatedHostDaemonOptions = {},
 ): Promise<IsolatedHostDaemon> {
-  let port = await getAvailableHostDaemonPort();
-
   const metroPort = process.env.E2E_METRO_PORT;
   if (!metroPort) throw new Error("E2E_METRO_PORT is required to start an isolated host daemon");
 
@@ -236,6 +251,7 @@ export async function startIsolatedHostDaemon(
   const serverDir = publishedPackageRoot
     ? path.join(publishedPackageRoot, "node_modules", "@getpaseo", "server")
     : path.resolve(__dirname, "../../../../server");
+  let port = 0;
   let child: ChildProcess | null = null;
   const stopDaemon = async (): Promise<void> => {
     // The CLI owns graceful shutdown, forced cleanup and detached terminal reaping.
@@ -247,6 +263,12 @@ export async function startIsolatedHostDaemon(
       cwd: serverDir,
       env: {
         ...withDisabledE2ESpeechEnv(process.env),
+        // Fork: without this the daemon reads the build host's real feed
+        // (~/.paseo-fork-build/updates.json) and the sidebar grows an "Update available" card.
+        PASEO_FORK_UPDATES_FEED: path.join(paseoHome, "fork-updates-feed.json"),
+        // Same for the agent usage store: with the real one the More sheet grows an "Agent usage"
+        // row that runners without it do not have, and usage taps land in the owner's file.
+        PASEO_USAGE_DB: path.join(paseoHome, "usage.db"),
         ...options.environment,
         PASEO_HOME: paseoHome,
         PASEO_SERVER_ID: serverId,
@@ -287,27 +309,18 @@ export async function startIsolatedHostDaemon(
     }
   };
 
-  // The reserved port is released before the daemon binds it, so another
-  // process can take it in between. Only the first start picks a new port:
-  // restart() keeps the endpoint the app already knows.
-  const startOnFreePort = async (): Promise<void> => {
-    for (let attempt = 1; ; attempt += 1) {
+  try {
+    // Only the first start picks the port: restart() keeps the endpoint the app already knows.
+    await startOnFreePort(async (freePort) => {
+      port = freePort;
       try {
         await spawnDaemon();
-        return;
       } catch (error) {
-        const lostPort = error instanceof Error && error.message.includes("EADDRINUSE");
-        if (!lostPort || attempt === 3) throw error;
         await stopDaemon();
-        port = await getAvailableHostDaemonPort();
+        throw error;
       }
-    }
-  };
-
-  try {
-    await startOnFreePort();
+    });
   } catch (error) {
-    await stopDaemon();
     if (!options.preserveHome) {
       await rm(paseoHome, { recursive: true, force: true });
     }
@@ -323,9 +336,10 @@ export async function startIsolatedHostDaemon(
     port,
     paseoHome,
     getPid: () => child?.pid,
-    restart: async () => {
+    restart: async (whileStopped) => {
       if (closed) throw new Error(`Cannot restart closed isolated daemon ${serverId}`);
       await stopDaemon();
+      await whileStopped?.();
       await spawnDaemon();
     },
     close: async () => {

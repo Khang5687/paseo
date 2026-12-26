@@ -39,6 +39,8 @@ function ws(
     archiveUnpushedCommitCount: null,
     scripts: [],
     hasRunningScripts: false,
+    nextRunAt: null,
+    waitingOnJob: null,
     workspaceKey: input.workspaceKey,
   };
 }
@@ -64,7 +66,7 @@ describe("buildStatusGroups", () => {
     const groups = buildStatusGroups(workspaces, emptyProjectNames, i18n.t);
 
     expect(groups.map((g) => g.bucket)).toEqual(["needs_input", "running", "done"]);
-    expect(groups[0]?.label).toBe("Needs input");
+    expect(groups[0]?.label).toBe("Needs you");
     expect(groups[1]?.label).toBe("Working");
     expect(groups[2]?.label).toBe("Done");
   });
@@ -309,7 +311,7 @@ describe("buildStatusGroups", () => {
 describe("buildStatusShortcutIndex", () => {
   it("assigns sequential numbers in status visual order", () => {
     const groups: StatusGroup[] = [
-      { bucket: "needs_input", label: "Needs input", rows: [ws({ workspaceKey: "srv:ni" })] },
+      { bucket: "needs_input", label: "Needs you", rows: [ws({ workspaceKey: "srv:ni" })] },
       {
         bucket: "running",
         label: "Working",
@@ -348,9 +350,9 @@ describe("getStatusBucketLabel", () => {
     await i18n.changeLanguage("fr");
     try {
       expect(STATUS_BUCKET_ORDER.map((bucket) => getStatusBucketLabel(bucket, i18n.t))).toEqual([
-        "Attend une réponse",
+        "Vous attend",
         "Échec",
-        "À relire",
+        "Terminé, non ouvert",
         "En cours",
         "En attente",
         "Terminé",

@@ -63,6 +63,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function inParent(agent: ManagedSubagentSnapshot): boolean {
+  return agent.parentAgentId === "parent";
+}
+
 describe("createArchiveFinishedSubagents", () => {
   it("dispatches provider and Paseo finished rows in parallel in one synchronous turn without a progress ticker", async () => {
     const settledFirst = deferred<void>();
@@ -83,15 +87,15 @@ describe("createArchiveFinishedSubagents", () => {
     const archive = createArchiveFinishedSubagents(
       [provider("native"), paseo("first"), paseo("second", "error"), paseo("resumed")],
       {
-        parentAgentId: "parent",
+        isInScope: inParent,
         getManagedSubagent: ({ agentId: id }) => current.get(id),
         archiveManagedSubagentsBatch: (items) => {
           events.push(`paseo-batch:${items.map((item) => item.address.agentId).join(",")}`);
         },
         whenManagedSubagentSettled: ({ agentId: id }) =>
           id === "first" ? settledFirst.promise : settledSecond.promise,
-        archiveProviderSubagents: (ids) => {
-          events.push(`provider-batch:${ids.join(",")}`);
+        archiveProviderSubagents: (rows) => {
+          events.push(`provider-batch:${rows.map((row) => row.id).join(",")}`);
           return providerBatch.promise;
         },
       },
@@ -140,7 +144,7 @@ describe("createArchiveFinishedSubagents", () => {
     let attempt = 0;
 
     const archive = createArchiveFinishedSubagents([paseo("first"), paseo("second")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: (items) => {
         attempt += 1;
@@ -223,7 +227,7 @@ describe("createArchiveFinishedSubagents", () => {
       ["second", managed("second")],
     ]);
     const archive = createArchiveFinishedSubagents([paseo("first"), paseo("second")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: (items) => {
         for (const item of items) {
@@ -257,7 +261,7 @@ describe("createArchiveFinishedSubagents", () => {
   it("clears retry state when the authoritative failed child is running", async () => {
     const current = new Map([["failed", managed("failed")]]);
     const archive = createArchiveFinishedSubagents([paseo("failed")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: (items) => {
         current.set("failed", managed("failed", "running"));
@@ -291,7 +295,7 @@ describe("createArchiveFinishedSubagents", () => {
   it("clears retry state when the authoritative failed child is initializing", async () => {
     const current = new Map([["failed", managed("failed")]]);
     const archive = createArchiveFinishedSubagents([paseo("failed")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: (items) => {
         current.set("failed", managed("failed", "initializing"));
@@ -340,7 +344,7 @@ describe("createArchiveFinishedSubagents", () => {
       const error = new Error("archive failed");
       const current = new Map([["failed", managed("failed")]]);
       const archive = createArchiveFinishedSubagents([paseo("failed")], {
-        parentAgentId: "parent",
+        isInScope: inParent,
         getManagedSubagent: ({ agentId: id }) => current.get(id),
         archiveManagedSubagentsBatch: (items) => {
           updateSnapshot(current);
@@ -377,7 +381,7 @@ describe("createArchiveFinishedSubagents", () => {
     const calls: string[][] = [];
     let attempt = 0;
     const archive = createArchiveFinishedSubagents([paseo("first"), paseo("second")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: (items) => {
         attempt += 1;
@@ -447,7 +451,7 @@ describe("createArchiveFinishedSubagents", () => {
     ]);
     const archived: string[] = [];
     const archive = createArchiveFinishedSubagents(rows, {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: (items) => {
         archived.push(...items.map((item) => item.address.agentId));
@@ -479,15 +483,15 @@ describe("createArchiveFinishedSubagents", () => {
     const errors: unknown[] = [];
     const current = new Map([["managed-ok", managed("managed-ok")]]);
     const archive = createArchiveFinishedSubagents([paseo("managed-ok"), provider("native-fail")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId: id }) => current.get(id),
       archiveManagedSubagentsBatch: () => undefined,
       whenManagedSubagentSettled: async () => undefined,
-      archiveProviderSubagents: async (ids) => ({
+      archiveProviderSubagents: async (rows) => ({
         archivedIds: [],
         skippedIds: [],
         dismissedIds: [],
-        failures: ids.map((id) => ({ id, error: providerError })),
+        failures: rows.map((row) => ({ id: row.id, error: providerError })),
       }),
       reportError: (error) => errors.push(error),
     });
@@ -513,12 +517,13 @@ describe("createArchiveFinishedSubagents", () => {
     const running = provider("running", "running");
     const dismissed: string[][] = [];
     const archive = createArchiveFinishedSubagents([finished, running], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: () => undefined,
       archiveManagedSubagentsBatch: () => undefined,
       whenManagedSubagentSettled: async () => undefined,
-      archiveProviderSubagents: async (ids) => {
-        dismissed.push([...ids]);
+      archiveProviderSubagents: async (rows) => {
+        const ids = rows.map((row) => row.id);
+        dismissed.push(ids);
         return {
           archivedIds: [],
           skippedIds: [],
@@ -539,12 +544,59 @@ describe("createArchiveFinishedSubagents", () => {
 
     expect(dismissed).toEqual([["finished"]]);
   });
+
+  it("archives finished agents at every depth of a thread and skips running and foreign ones", async () => {
+    const threadIds = new Set(["child", "grandchild", "busy-child", "errored-grandchild"]);
+    const current = new Map([
+      ["child", managed("child", "idle", { parentAgentId: "root" })],
+      ["grandchild", managed("grandchild", "idle", { parentAgentId: "child" })],
+      ["busy-child", managed("busy-child", "running", { parentAgentId: "root" })],
+      [
+        "errored-grandchild",
+        managed("errored-grandchild", "error", { parentAgentId: "busy-child" }),
+      ],
+      ["foreign", managed("foreign", "idle", { parentAgentId: "elsewhere" })],
+    ]);
+    const ownedProvider = { ...provider("under-child"), parentAgentId: "child" };
+    const runningProvider = provider("still-going", "running");
+    const archived: string[] = [];
+    const dismissed: string[] = [];
+    const archive = createArchiveFinishedSubagents(
+      [
+        paseo("child"),
+        paseo("grandchild"),
+        paseo("busy-child", "running"),
+        paseo("errored-grandchild", "error"),
+        ownedProvider,
+        runningProvider,
+      ],
+      {
+        isInScope: (agent) => threadIds.has(agent.id),
+        getManagedSubagent: ({ agentId: id }) => current.get(id),
+        archiveManagedSubagentsBatch: (items) => {
+          archived.push(...items.map((item) => item.address.agentId));
+        },
+        whenManagedSubagentSettled: async () => undefined,
+        archiveProviderSubagents: async (rows) => {
+          dismissed.push(...rows.map((row) => `${row.parentAgentId}/${row.id}`));
+          return { archivedIds: [], skippedIds: [], dismissedIds: [], failures: [] };
+        },
+      },
+    );
+
+    // Running rows never count toward the "Archive N finished subagents?" figure.
+    expect(archive.getState().eligibleCount).toBe(4);
+    await archive.archiveFinished();
+
+    expect(archived).toEqual(["child", "grandchild", "errored-grandchild"]);
+    expect(dismissed).toEqual(["child/under-child"]);
+  });
 });
 
 describe("closed managed subagents", () => {
   it("counts a closed child as finished", () => {
     const archive = createArchiveFinishedSubagents([paseo("closed-child", "closed")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: () => undefined,
       archiveManagedSubagentsBatch: () => undefined,
       whenManagedSubagentSettled: async () => undefined,
@@ -568,7 +620,7 @@ describe("closed managed subagents", () => {
     const archive = createArchiveFinishedSubagents(
       [paseo("closed-child", "closed"), paseo("idle-child")],
       {
-        parentAgentId: "parent",
+        isInScope: inParent,
         getManagedSubagent: ({ agentId }) => current.get(agentId),
         archiveManagedSubagentsBatch: (items) => {
           archived.push(...items.map((item) => item.address.agentId));
@@ -597,7 +649,7 @@ describe("closed managed subagents", () => {
   it("still skips a closed child that was resumed and is running by archive time", async () => {
     const current = new Map([["closed-child", managed("closed-child", "running")]]);
     const archive = createArchiveFinishedSubagents([paseo("closed-child", "closed")], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: ({ agentId }) => current.get(agentId),
       archiveManagedSubagentsBatch: () => undefined,
       whenManagedSubagentSettled: async () => undefined,
@@ -622,7 +674,7 @@ describe("closed managed subagents", () => {
   it("still skips a closed child that has live background work", async () => {
     const active = { ...paseo("closed-child", "closed"), backgroundWork: { count: 1 } };
     const archive = createArchiveFinishedSubagents([active], {
-      parentAgentId: "parent",
+      isInScope: inParent,
       getManagedSubagent: () => undefined,
       archiveManagedSubagentsBatch: () => undefined,
       whenManagedSubagentSettled: async () => undefined,
@@ -645,7 +697,7 @@ it("keeps a child that waits on agents it started out of Archive finished, then 
     ["done", managed("done")],
   ]);
   const archive = createArchiveFinishedSubagents([awaiting, paseo("done")], {
-    parentAgentId: "parent",
+    isInScope: inParent,
     getManagedSubagent: ({ agentId }) => current.get(agentId),
     archiveManagedSubagentsBatch: () => undefined,
     whenManagedSubagentSettled: async () => undefined,
@@ -660,7 +712,7 @@ it("keeps a child that waits on agents it started out of Archive finished, then 
   expect(archive.getState().eligibleCount).toBe(1);
 
   const stale = createArchiveFinishedSubagents([paseo("done")], {
-    parentAgentId: "parent",
+    isInScope: inParent,
     getManagedSubagent: () => managed("done", "idle", { waitingOn: 2 }),
     archiveManagedSubagentsBatch: () => undefined,
     whenManagedSubagentSettled: async () => undefined,
@@ -686,7 +738,7 @@ it("excludes live background work and rechecks it before dispatching batch archi
   ]);
   const calls: string[] = [];
   const archive = createArchiveFinishedSubagents([paseo("first"), paseo("later"), active], {
-    parentAgentId: "parent",
+    isInScope: inParent,
     getManagedSubagent: ({ agentId }) => current.get(agentId),
     archiveManagedSubagentsBatch: (items) => {
       calls.push(...items.map((item) => item.address.agentId));

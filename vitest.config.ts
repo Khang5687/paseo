@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { configDefaults, defineConfig } from "vitest/config";
+import { propertyTests } from "./vitest.property-tests";
 
 // React's test APIs require its development build, even in a production shell.
 process.env.NODE_ENV = "test";
@@ -16,6 +17,7 @@ const resolvePackageEntry = (packageName: string) => {
 };
 
 export default defineConfig({
+  plugins: [propertyTests()],
   resolve: {
     extensions: [
       ".web.mjs",

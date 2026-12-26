@@ -1,14 +1,11 @@
 import { replaceEqualDeep } from "@tanstack/react-query";
-import type { CheckoutDiffSnapshot } from "./diff-snapshot";
+import type { ChangedFile, CheckoutDiffSnapshot } from "./diff-snapshot";
 import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
 
 type DiffPayload = CheckoutDiffSnapshot;
 
 /** File identity owns text-model reuse. Never reconstruct the hunk/token graph. */
-export function retainDiffFiles(
-  previous: ParsedDiffFile[],
-  incoming: ParsedDiffFile[],
-): ParsedDiffFile[] {
+export function retainDiffFiles(previous: ChangedFile[], incoming: ChangedFile[]): ChangedFile[] {
   if (previous === incoming) return previous;
   const byPath = new Map(previous.map((file) => [file.path, file]));
   let unchanged = previous.length === incoming.length;
@@ -25,10 +22,7 @@ export function shareCheckoutDiff(previous: unknown, incoming: unknown): DiffPay
   const next = incoming as DiffPayload;
   const old = previous as DiffPayload | undefined;
   if (!old || old === next) return next;
-  // A new subscription announces its entries before the bodies arrive. That is
-  // progress on the first load only: once a diff has settled it stays on screen
-  // until the next revision commits, so an unchanged diff never repaints.
-  if (isLoadingSnapshot(next) && !isLoadingSnapshot(old)) return old;
+  if (keepsShowing(old, next)) return old;
   const files = retainDiffFiles(old.files, next.files);
   const error = replaceEqualDeep(old.error, next.error);
   return files === old.files &&
@@ -41,8 +35,43 @@ export function shareCheckoutDiff(previous: unknown, incoming: unknown): DiffPay
     : { ...next, files, error };
 }
 
+/**
+ * A new subscription announces its entries before the bodies arrive. That is progress on the first
+ * load only: once a diff has settled it stays on screen until the next revision commits, so an
+ * unchanged diff never repaints. A load that starts over (the files changed, the connection came
+ * back) likewise waits until it has every file the old one showed. For a closed panel there is
+ * nothing to repaint, so there what is out of date goes at once: a settled diff, an earlier load
+ * whose files are no longer on the first screen, or an error.
+ */
+function keepsShowing(old: DiffPayload, next: DiffPayload): boolean {
+  if (!isLoadingSnapshot(next)) return false;
+  if (next.isFirstScreenOnly) return !isOutdated(old, next);
+  return !isLoadingSnapshot(old) || wouldHideArrivedFile(old, next);
+}
+
+/** Whether the list, or a file that is here, says something else than what is shown. */
+function isOutdated(shown: DiffPayload, ahead: DiffPayload): boolean {
+  return (
+    shown.error !== null ||
+    shown.files.length !== ahead.files.length ||
+    ahead.files.some((file, index) => {
+      const old = shown.files[index]!;
+      return file.isArriving
+        ? old.path !== file.path ||
+            old.additions !== file.additions ||
+            old.deletions !== file.deletions
+        : !equalFile(old, file);
+    })
+  );
+}
+
 function isLoadingSnapshot(payload: DiffPayload): boolean {
   return payload.entries !== undefined;
+}
+
+function wouldHideArrivedFile(old: DiffPayload, next: DiffPayload): boolean {
+  const shown = new Set(old.files.filter((file) => !file.isArriving).map((file) => file.path));
+  return next.files.some((file) => file.isArriving && shown.has(file.path));
 }
 
 export function shareCommitFileDiff(
@@ -57,10 +86,11 @@ export function shareCommitFileDiff(
     : next;
 }
 
-function equalFile(left: ParsedDiffFile, right: ParsedDiffFile): boolean {
+function equalFile(left: ChangedFile, right: ChangedFile): boolean {
   if (left === right) return true;
   if (
     left.path !== right.path ||
+    left.isArriving !== right.isArriving ||
     left.oldPath !== right.oldPath ||
     left.status !== right.status ||
     left.isNew !== right.isNew ||

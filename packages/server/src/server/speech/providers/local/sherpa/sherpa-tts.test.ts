@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pino from "pino";
 import { engineFiles, getLocalTtsEngine, type LocalTtsModelId } from "./model-catalog.js";
-import { SherpaOnnxTTS } from "./sherpa-tts.js";
+import { defaultTtsThreads, SherpaOnnxTTS } from "./sherpa-tts.js";
 
 const directories: string[] = [];
 afterEach(() => {
@@ -81,6 +81,15 @@ describe("SherpaOnnxTTS", () => {
     expect(Buffer.concat(chunks).length).toBe(8);
   });
 
+  it("speaks at the speed asked for in each call, with the same loaded model", async () => {
+    const { tts, requests } = createTts();
+    (await tts.synthesizeSpeech("fast", { speed: 1.2 })).stream.destroy();
+    (await tts.synthesizeSpeech("normal", { speed: 1 })).stream.destroy();
+    (await tts.synthesizeSpeech("default")).stream.destroy();
+    expect(requests.map((request) => (request as { speed: number }).speed)).toEqual([1.2, 1, 1]);
+    tts.free();
+  });
+
   it("keeps the event loop available and serializes native synthesis", async () => {
     const { pending, wait } = holdNativeSynthesis();
     const { tts, requests } = createTts(undefined, wait);
@@ -150,6 +159,16 @@ describe("SherpaOnnxTTS", () => {
       expect(nativeConfig).not.toHaveProperty("provider");
     },
   );
+
+  it.each([
+    [1, 2],
+    [4, 2],
+    [6, 3],
+    [12, 6],
+    [64, 6],
+  ])("defaults a %i-core host to %i TTS threads", (cores, threads) => {
+    expect(defaultTtsThreads(cores)).toBe(threads);
+  });
 
   it("loads Piper voices through the vits engine", () => {
     const { nativeConfig } = createTts(undefined, undefined, "piper-de-thorsten");

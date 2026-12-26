@@ -1,0 +1,6 @@
+{
+  "pr": 608,
+  "title": "fix(app): a message still goes out after Home on a dead link",
+  "tests": ["packages/app/src/composer/outbox/outbox.test.ts"],
+  "e2e": []
+}

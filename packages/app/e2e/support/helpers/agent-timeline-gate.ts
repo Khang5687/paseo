@@ -39,6 +39,10 @@ export interface RewindCompletionGate {
 
 export interface PromptJumpRequestTracker {
   requests(): Array<{ cursorSeq: number | null; limit: number | null; mergeWindow: boolean }>;
+  /** Keeps back the answers to jumps from now on, until `release`. */
+  hold(): void;
+  release(): void;
+  heldCount(): number;
 }
 
 export async function trackPromptJumpRequests(
@@ -46,6 +50,9 @@ export async function trackPromptJumpRequests(
   agentId: string,
 ): Promise<PromptJumpRequestTracker> {
   const seen: Array<{ cursorSeq: number | null; limit: number | null; mergeWindow: boolean }> = [];
+  const jumpRequestIds = new Set<unknown>();
+  const held: Array<() => void> = [];
+  let isHolding = false;
   await page.routeWebSocket(daemonWsRoutePattern(), (ws) => {
     const server = ws.connectToServer();
     ws.onMessage((message) => {
@@ -57,6 +64,7 @@ export async function trackPromptJumpRequests(
         sessionMessage.mergeWindow === true
       ) {
         const cursor = sessionMessage.cursor as { seq?: unknown } | undefined;
+        jumpRequestIds.add(sessionMessage.requestId);
         seen.push({
           cursorSeq: typeof cursor?.seq === "number" ? cursor.seq : null,
           limit: typeof sessionMessage.limit === "number" ? sessionMessage.limit : null,
@@ -65,10 +73,28 @@ export async function trackPromptJumpRequests(
       }
       server.send(message);
     });
-    server.onMessage((message) => ws.send(message));
+    server.onMessage((message) => {
+      const answer = isHolding ? getSessionMessage(message) : null;
+      if (
+        answer?.type === "fetch_agent_timeline_response" &&
+        jumpRequestIds.has(getPayload(answer)?.requestId)
+      ) {
+        held.push(() => ws.send(message));
+        return;
+      }
+      ws.send(message);
+    });
   });
   return {
     requests: () => [...seen],
+    hold: () => {
+      isHolding = true;
+    },
+    release: () => {
+      isHolding = false;
+      for (const send of held.splice(0)) send();
+    },
+    heldCount: () => held.length,
   };
 }
 

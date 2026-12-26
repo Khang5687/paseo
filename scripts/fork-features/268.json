@@ -1,0 +1,5 @@
+{
+  "pr": 268,
+  "title": "fix(app): read the fork Expo project only for native builds",
+  "tests": ["packages/app/app.config.test.ts"]
+}

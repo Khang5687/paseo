@@ -1,3 +1,4 @@
+import { BACKGROUND_PIECE_BYTES, BackgroundWindow } from "./background-window.js";
 import { HOST_ROUTE_OPCODE, decodeHostRouteFrame } from "./binary-frames/host-route.js";
 import { MAX_WEBSOCKET_MESSAGE_BYTES } from "./websocket-message-limit.js";
 
@@ -23,7 +24,13 @@ const HEADER = 4;
 const FLAG_START = 1;
 const FLAG_END = 2;
 const FLAG_ENCODED = 4;
-const VALID_FLAGS_MASK = FLAG_START | FLAG_END | FLAG_ENCODED;
+/** A piece of bulky output. Other frames may arrive between its pieces; the peer confirms each. */
+const FLAG_BACKGROUND = 8;
+const VALID_FLAGS_MASK = FLAG_START | FLAG_END | FLAG_ENCODED | FLAG_BACKGROUND;
+/** Confirms one background piece. A bare header: pieces are confirmed in the order they arrive. */
+const KIND_RECEIPT = 2;
+/** Says that a piece of a message arrived which is not whole yet. A bare header. */
+const KIND_PROGRESS = 3;
 
 /**
  * Deterministic codec selection: picks the first server-advertised codec ID
@@ -49,14 +56,39 @@ type AssembledFrame =
   | { encoded: false; frame: TransportFrame; wireBytes: number }
   | { encoded: true; kind: 0 | 1; data: Uint8Array; wireBytes: number };
 
+/** A chunked message whose last chunk has not arrived. */
+interface Assembly {
+  data: Uint8Array;
+  size: number;
+  kind: 0 | 1;
+  encoded: boolean;
+}
+
+interface BackgroundItem {
+  frame: TransportFrame;
+  byteLength: number;
+  resolve(): void;
+  reject(error: unknown): void;
+}
+
 /** Connection-scoped ordered framing and optional per-frame compression, above encryption. */
 export class FrameTransport {
   enabled = false;
+  /** The client reads background pieces. Without it a background send is an ordinary one. */
+  background = false;
+  /**
+   * Tell the peer about each piece of a message that is not whole yet. A big message holds the ping
+   * behind it for minutes on a slow link, and its bytes may wait where the peer's socket no longer
+   * counts them, so this is its only proof that the link is alive.
+   */
+  reportsProgress = false;
   codec: FrameCodec | undefined;
-  private assembly: Uint8Array | undefined;
-  private size = 0;
-  private kind: 0 | 1 = 0;
-  private assemblyEncoded = false;
+  private assembly: Assembly | undefined;
+  private backgroundAssembly: Assembly | undefined;
+  private readonly backgroundQueue: BackgroundItem[] = [];
+  private readonly backgroundWindow: BackgroundWindow;
+  private backgroundBytes = 0;
+  private wakeBackground: (() => void) | undefined;
   private closed = false;
   private pending: Promise<void> | undefined;
   private queuedBytes = 0;
@@ -70,13 +102,23 @@ export class FrameTransport {
     private readonly io: {
       frameBytes: number;
       supportsDrain?: boolean;
+      /** Without drain a message is still split up to this size; the socket must hold all of it. */
+      unpacedChunkBytes?: number;
+      /**
+       * Throws when the socket has no room for a whole message now, because a half sent one ends the
+       * connection. It keeps no room: other senders can still fill the socket between two pieces.
+       */
+      assertCapacity?: (bytes: number) => void;
       /** Writes are admitted synchronously in order; promises track only their drain. */
       supportsConcurrentWrites?: boolean;
       minCompressBytes?: number;
       maxMessageBytes?: number;
+      now?: () => number;
       send: (frame: TransportFrame, waitForDrain: boolean) => void | Promise<void>;
       deliver: (frame: TransportFrame) => void;
       onActivity?: () => void;
+      /** The peer has another piece of a message that is not whole yet. */
+      onPieceArrived?: () => void;
       onFailure?: (error: unknown) => void;
       onProtocolError?: (error: FrameTransportProtocolError) => void;
     },
@@ -84,9 +126,13 @@ export class FrameTransport {
     if (io.frameBytes <= HEADER) throw new Error("Invalid transport frame budget");
     this.minCompressBytes = io.minCompressBytes ?? DEFAULT_FRAME_COMPRESSION_MIN_BYTES;
     this.maxMessageBytes = io.maxMessageBytes ?? MAX_WEBSOCKET_MESSAGE_BYTES;
+    this.backgroundWindow = new BackgroundWindow(io.now ?? Date.now);
   }
 
-  /** Bytes waiting behind the active write; physical buffering owns the active frame. */
+  /**
+   * Bytes waiting behind the active write; physical buffering owns the active frame. Background
+   * output is left out: it waits by design, and says nothing about whether the peer keeps up.
+   */
   get queuedByteLength(): number {
     return this.queuedBytes - this.activeBytes;
   }
@@ -94,14 +140,19 @@ export class FrameTransport {
     return this.pending !== undefined;
   }
 
+  /**
+   * `background` output keeps its order among itself, but every other frame may overtake it. It
+   * resolves once its last piece is on the link.
+   */
   send(
     frame: TransportFrame,
-    options: { waitForDrain?: boolean; byteLength?: number } = {},
+    options: { waitForDrain?: boolean; byteLength?: number; background?: boolean } = {},
   ): Promise<void> {
     const byteLength = options.byteLength ?? frameByteLength(frame);
     if (byteLength > this.maxMessageBytes) throw new Error("Logical message too large");
     if (this.closed) throw new Error("Transport closed");
-    const canChunk = this.enabled && this.io.supportsDrain !== false;
+    if (options.background && this.background) return this.queueBackground(frame, byteLength);
+    const canChunk = this.canChunk(byteLength);
     const codec = this.codec;
     const shouldEncode =
       codec !== undefined && byteLength >= this.minCompressBytes && !routesEncodedFrame(frame);
@@ -221,6 +272,88 @@ export class FrameTransport {
     return completion;
   }
 
+  private canChunk(byteLength: number): boolean {
+    if (!this.enabled) return false;
+    return this.io.supportsDrain !== false || byteLength <= (this.io.unpacedChunkBytes ?? 0);
+  }
+
+  private queueBackground(frame: TransportFrame, byteLength: number): Promise<void> {
+    if (this.backgroundBytes + byteLength > this.maxMessageBytes) {
+      const error = new Error("Background output queue exceeded its byte limit");
+      this.fail(error);
+      return Promise.reject(error);
+    }
+    this.backgroundBytes += byteLength;
+    const sent = new Promise<void>((resolve, reject) => {
+      this.backgroundQueue.push({ frame, byteLength, resolve, reject });
+    });
+    if (this.backgroundQueue.length === 1) void this.drainBackground();
+    return sent;
+  }
+
+  private async drainBackground(): Promise<void> {
+    for (let item = this.backgroundQueue[0]; item; item = this.backgroundQueue[0]) {
+      try {
+        await this.sendPieces(item.frame, item.byteLength);
+        item.resolve();
+      } catch (error) {
+        item.reject(error);
+      }
+      this.backgroundQueue.shift();
+      this.backgroundBytes -= item.byteLength;
+    }
+  }
+
+  private async sendPieces(frame: TransportFrame, byteLength: number): Promise<void> {
+    const kind = typeof frame === "string" ? 0 : 1;
+    let bytes = typeof frame === "string" ? new TextEncoder().encode(frame) : frame;
+    let encodedBit = 0;
+    if (this.codec && byteLength >= this.minCompressBytes && !routesEncodedFrame(frame)) {
+      const encoded = await this.codec.encode(bytes);
+      if (encoded.byteLength < bytes.byteLength) {
+        bytes = encoded;
+        encodedBit = FLAG_ENCODED;
+      }
+    }
+    const capacity = Math.min(BACKGROUND_PIECE_BYTES, this.io.frameBytes) - HEADER;
+    for (let offset = 0; offset < bytes.byteLength; offset += capacity) {
+      const end = Math.min(bytes.byteLength, offset + capacity);
+      const wire = new Uint8Array(HEADER + end - offset);
+      wire.set([
+        OPCODE,
+        VERSION,
+        kind,
+        FLAG_BACKGROUND |
+          encodedBit |
+          (offset === 0 ? FLAG_START : 0) |
+          (end === bytes.byteLength ? FLAG_END : 0),
+      ]);
+      wire.set(bytes.subarray(offset, end), HEADER);
+      await this.waitForBackgroundTurn(wire.byteLength);
+      this.backgroundWindow.sent(wire.byteLength);
+      // The peer's receipt paces the next piece, so the write itself is not waited for.
+      const written = this.io.send(wire, true);
+      if (written) void written.catch((error) => this.fail(error));
+    }
+  }
+
+  private async waitForBackgroundTurn(bytes: number): Promise<void> {
+    for (;;) {
+      if (this.closed) throw new Error("Transport closed");
+      if (this.pending) await this.pending;
+      else if (this.backgroundWindow.admits(bytes)) return;
+      else
+        await new Promise<void>((resolve) => {
+          this.wakeBackground = resolve;
+        });
+    }
+  }
+
+  private resumeBackground(): void {
+    this.wakeBackground?.();
+    this.wakeBackground = undefined;
+  }
+
   private sendChunks(bytes: Uint8Array, text: boolean, encoded: boolean): Promise<void> {
     const capacity = this.io.frameBytes - HEADER;
     const encodedBit = encoded ? FLAG_ENCODED : 0;
@@ -237,6 +370,7 @@ export class FrameTransport {
       wire.set(bytes.subarray(offset, end), HEADER);
       return this.io.send(wire, true);
     };
+    this.io.assertCapacity?.(bytes.byteLength);
     const first = writeChunk(0);
     return (async () => {
       await first;
@@ -255,6 +389,8 @@ export class FrameTransport {
       throw this.toProtocolError(error);
     }
     this.io.onActivity?.();
+    if (isBackgroundPiece(frame)) void this.sendNote(KIND_RECEIPT);
+    else if (this.reportsProgress && this.assembly && !assembled) void this.sendNote(KIND_PROGRESS);
     if (assembled === undefined) return;
 
     // Fast path: no async decode pending — preserve zero-overhead synchronous delivery.
@@ -325,6 +461,14 @@ export class FrameTransport {
     });
   }
 
+  private async sendNote(kind: typeof KIND_RECEIPT | typeof KIND_PROGRESS): Promise<void> {
+    try {
+      await this.io.send(new Uint8Array([OPCODE, VERSION, kind, 0]), false);
+    } catch {
+      // A lost link takes the sender with it, and the socket reports its own close.
+    }
+  }
+
   /**
    * Wait until every frame received so far has been delivered. Call it before `close()` to
    * keep frames the peer sent before it went away; `close()` drops frames still decoding.
@@ -382,6 +526,7 @@ export class FrameTransport {
     start: boolean;
     end: boolean;
     encoded: boolean;
+    background: boolean;
   } {
     if (
       frame.length <= HEADER ||
@@ -396,29 +541,33 @@ export class FrameTransport {
     const start = (flags & FLAG_START) !== 0;
     const end = (flags & FLAG_END) !== 0;
     const encoded = (flags & FLAG_ENCODED) !== 0;
+    const background = (flags & FLAG_BACKGROUND) !== 0;
+    if (background && !this.background) throw new Error("Invalid chunk header");
     if (encoded && !this.codec) {
       throw new Error("Encoded frame received without negotiated codec");
     }
     if ((!encoded || !(start && end)) && !this.enabled) {
       throw new Error("Invalid chunk header");
     }
-    if (start === !!this.assembly) throw new Error("Invalid chunk sequence");
-    return { kind, start, end, encoded };
+    const open = background ? this.backgroundAssembly : this.assembly;
+    if (start === (open !== undefined)) throw new Error("Invalid chunk sequence");
+    return { kind, start, end, encoded, background };
   }
 
-  private appendAssemblyChunk(payload: Uint8Array): void {
-    this.size += payload.byteLength;
-    if (this.size > this.maxMessageBytes) throw new Error("Logical message too large");
-    if (this.assembly!.byteLength < this.size) {
+  private appendAssemblyChunk(assembly: Assembly, payload: Uint8Array): void {
+    const filled = assembly.size;
+    assembly.size += payload.byteLength;
+    if (assembly.size > this.maxMessageBytes) throw new Error("Logical message too large");
+    if (assembly.data.byteLength < assembly.size) {
       const capacity = Math.min(
         this.maxMessageBytes,
-        Math.max(this.size, this.assembly!.byteLength * 2, 16384),
+        Math.max(assembly.size, assembly.data.byteLength * 2, 16384),
       );
       const grown = new Uint8Array(capacity);
-      grown.set(this.assembly!.subarray(0, this.size - payload.byteLength));
-      this.assembly = grown;
+      grown.set(assembly.data.subarray(0, filled));
+      assembly.data = grown;
     }
-    this.assembly!.set(payload, this.size - payload.byteLength);
+    assembly.data.set(payload, filled);
   }
 
   private assemble(frame: TransportFrame): AssembledFrame | undefined {
@@ -426,7 +575,8 @@ export class FrameTransport {
       if (this.assembly) throw new Error("Interrupted chunked message");
       return { encoded: false, frame, wireBytes: frameByteLength(frame) };
     }
-    const { kind, start, end, encoded } = this.parseEnvelopeHeader(frame);
+    if (frame.byteLength === HEADER && this.acceptNote(frame[2]!)) return;
+    const { kind, start, end, encoded, background } = this.parseEnvelopeHeader(frame);
     const payload = frame.subarray(HEADER);
 
     // Fast path for a single-frame encoded message: avoid temporary growth buffer copy.
@@ -435,29 +585,37 @@ export class FrameTransport {
       return { encoded: true, kind, data: payload, wireBytes: payload.byteLength };
     }
 
-    if (start) {
-      this.assembly = new Uint8Array(0);
-      this.kind = kind;
-      this.assemblyEncoded = encoded;
-      this.size = 0;
+    const open = background ? this.backgroundAssembly : this.assembly;
+    const assembly = open ?? { data: new Uint8Array(0), size: 0, kind, encoded };
+    if (kind !== assembly.kind) throw new Error("Chunk kind changed");
+    if (encoded !== assembly.encoded) throw new Error("Chunk encoding changed");
+
+    this.appendAssemblyChunk(assembly, payload);
+    const next = end ? undefined : assembly;
+    if (background) this.backgroundAssembly = next;
+    else this.assembly = next;
+    return end ? this.finishAssembly(assembly) : undefined;
+  }
+
+  /** Whether the peer sends this kind of note. That it came is all a progress note says. */
+  private acceptNote(kind: number): boolean {
+    if (kind === KIND_PROGRESS) {
+      if (this.enabled) this.io.onPieceArrived?.();
+      return this.enabled;
     }
-    if (kind !== this.kind) throw new Error("Chunk kind changed");
-    if (encoded !== this.assemblyEncoded) throw new Error("Chunk encoding changed");
+    if (kind !== KIND_RECEIPT || !this.background) return false;
+    if (!this.backgroundWindow.confirm()) throw new Error("Unexpected receipt");
+    this.resumeBackground();
+    return true;
+  }
 
-    this.appendAssemblyChunk(payload);
-    if (!end) return;
-
-    const data = this.assembly!.subarray(0, this.size);
-    const wasEncoded = this.assemblyEncoded;
-    const assembledKind = this.kind;
-    this.assembly = undefined;
-    this.size = 0;
-    this.assemblyEncoded = false;
-    if (wasEncoded) {
-      return { encoded: true, kind: assembledKind, data: data.slice(), wireBytes: data.byteLength };
+  private finishAssembly({ data: buffer, size, kind, encoded }: Assembly): AssembledFrame {
+    const data = buffer.subarray(0, size);
+    if (encoded) {
+      return { encoded: true, kind, data: data.slice(), wireBytes: data.byteLength };
     }
     const decodedFrame: TransportFrame =
-      assembledKind === 0 ? new TextDecoder("utf-8", { fatal: true }).decode(data) : data.slice();
+      kind === 0 ? new TextDecoder("utf-8", { fatal: true }).decode(data) : data.slice();
     return { encoded: false, frame: decodedFrame, wireBytes: data.byteLength };
   }
 
@@ -467,14 +625,24 @@ export class FrameTransport {
     this.io.onFailure?.(error);
   }
 
+  /** Also rejects background output that never got its turn; its receipts stopped coming. */
   close(): void {
     this.closed = true;
     this.enabled = false;
     this.codec = undefined;
     this.assembly = undefined;
-    this.size = 0;
-    this.assemblyEncoded = false;
+    this.backgroundAssembly = undefined;
+    this.resumeBackground();
   }
+}
+
+function isBackgroundPiece(frame: TransportFrame): boolean {
+  return (
+    typeof frame !== "string" &&
+    frame[0] === OPCODE &&
+    frame[2] !== KIND_RECEIPT &&
+    (frame[3]! & FLAG_BACKGROUND) !== 0
+  );
 }
 
 /** A routed host frame whose enclosed frame its origin transport already compressed. */

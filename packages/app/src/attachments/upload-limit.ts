@@ -1,37 +1,26 @@
-import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
-import { i18n } from "@/i18n/i18next";
+const MIB = 1024 * 1024;
+const GIB = 1024 * MIB;
 
-const RELAY_UPLOAD_MAX_MEGABYTES = 50;
+/** The sizes Settings offers for the largest file the app uploads to a host. */
+export const FILE_UPLOAD_LIMIT_CHOICES = [
+  50 * MIB,
+  500 * MIB,
+  1 * GIB,
+  2 * GIB,
+  5 * GIB,
+  10 * GIB,
+] as const;
 
-/** Largest file the app uploads over a relay connection. Other connections have no limit. */
-export const RELAY_UPLOAD_MAX_BYTES = RELAY_UPLOAD_MAX_MEGABYTES * 1024 * 1024;
+export const DEFAULT_FILE_UPLOAD_LIMIT_BYTES = 500 * MIB;
 
-/** The largest file to upload through `client`, or null when its connection sets no limit. */
-export function getUploadMaxBytes(client: Pick<DaemonClient, "isRelayed"> | null): number | null {
-  return client?.isRelayed ? RELAY_UPLOAD_MAX_BYTES : null;
+export function isFileUploadLimitChoice(value: unknown): value is number {
+  return FILE_UPLOAD_LIMIT_CHOICES.some((choice) => choice === value);
 }
 
-export function formatFileTooLargeMessage(fileName: string): string {
-  return i18n.t("composer.errors.relayFileTooLarge", {
-    size: `${RELAY_UPLOAD_MAX_MEGABYTES}MB`,
-    fileName,
-  });
-}
-
-export class FileUploadTooLargeError extends Error {
-  constructor(readonly fileName: string) {
-    super(formatFileTooLargeMessage(fileName));
-    this.name = "FileUploadTooLargeError";
+/** "500 MB", "1 GB": the label Settings and the too-large error show for a limit. */
+export function formatFileUploadLimit(bytes: number): string {
+  if (bytes >= GIB) {
+    return `${Math.round((bytes / GIB) * 10) / 10} GB`;
   }
-}
-
-/** `maxBytes` is null when the connection sets no upload limit. */
-export function assertUploadSize(input: {
-  fileName: string;
-  size: number;
-  maxBytes: number | null;
-}): void {
-  if (input.maxBytes !== null && input.size > input.maxBytes) {
-    throw new FileUploadTooLargeError(input.fileName);
-  }
+  return `${Math.round(bytes / MIB)} MB`;
 }

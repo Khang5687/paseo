@@ -1,0 +1,13 @@
+{
+  "pr": 375,
+  "title": "Control board: answer review, READY, catch-up line, projects",
+  "tests": [
+    "packages/app/src/control-board/model.test.ts",
+    "packages/app/src/control-board/review.test.ts",
+    "packages/app/src/control-board/ready.test.ts",
+    "packages/app/src/control-board/catch-up.test.ts",
+    "packages/app/src/control-board/todos.test.ts",
+    "packages/app/src/control-board/projects.test.ts"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

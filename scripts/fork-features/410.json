@@ -1,0 +1,5 @@
+{
+  "pr": 410,
+  "title": "fix(app): time the board's working chats from their turn",
+  "tests": ["packages/app/src/control-board/model.test.ts"]
+}

@@ -1,0 +1,90 @@
+import { useCallback, useState } from "react";
+import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
+import { useTranslation } from "react-i18next";
+import { acquireUserMessageImage } from "@/attachments/daemon-uploaded-image";
+import { composeRewoundAttachments } from "@/components/rewind/composer-restore";
+import { dispatchComposerAgentMessage } from "@/composer/actions";
+import { resolveComposerAttachmentSubmitFormat } from "@/composer/attachments/submit";
+import { createComposerOutbox } from "@/composer/outbox";
+import {
+  createMessageDeliveryCheck,
+  getResendClient,
+} from "@/composer/submission/host-delivery-check";
+import { createMessageSubmissionWriter } from "@/composer/submission/writer";
+import { useToast } from "@/contexts/toast-context";
+import { hostSupportsFeature } from "@/runtime/host-features";
+import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
+import type { StreamItem, UserMessageItem } from "@/types/stream";
+import { findRetryMessage } from "./retry";
+
+const NO_ITEMS: readonly StreamItem[] = [];
+
+interface RetryTarget {
+  serverId: string;
+  agentId: string;
+  failureId: string;
+}
+
+async function sendAgain(
+  client: DaemonClient,
+  target: RetryTarget,
+  message: UserMessageItem,
+): Promise<void> {
+  const { serverId, agentId } = target;
+  const images = await Promise.all(
+    (message.images ?? []).map((image) => acquireUserMessageImage({ image, client, serverId })),
+  );
+  await dispatchComposerAgentMessage({
+    client,
+    agentId,
+    text: message.text,
+    attachments: composeRewoundAttachments({ ...message, images }),
+    attachmentSubmitFormat: resolveComposerAttachmentSubmitFormat({
+      supportsForgeAttachments: hostSupportsFeature(
+        useSessionStore.getState().sessions[serverId]?.serverInfo,
+        "forgeSearch",
+      ),
+    }),
+    submission: createMessageSubmissionWriter(serverId),
+    outbox: createComposerOutbox(serverId, agentId),
+    checkDelivery: createMessageDeliveryCheck(serverId, agentId),
+    resendClient: () => getResendClient(serverId),
+  });
+}
+
+/** Sends the message a failed turn answered again. `retry` is null when there is none to send. */
+export function useTurnRetry(target: RetryTarget): {
+  retry: (() => void) | null;
+  isSending: boolean;
+} {
+  const { serverId, agentId, failureId } = target;
+  const { t } = useTranslation();
+  const toast = useToast();
+  const [isSending, setIsSending] = useState(false);
+  const message = useSessionStore((state) => {
+    const session = state.sessions[serverId];
+    return findRetryMessage({
+      tail: session?.agentStreamTail.get(agentId) ?? NO_ITEMS,
+      head: session?.agentStreamHead.get(agentId) ?? NO_ITEMS,
+      failureId,
+    });
+  });
+  const retry = useCallback(async () => {
+    if (!message) return;
+    const client = getHostRuntimeStore().getClient(serverId);
+    if (!client) {
+      toast.error(t("agentStream.failure.retryFailed"));
+      return;
+    }
+    setIsSending(true);
+    try {
+      await sendAgain(client, { serverId, agentId, failureId }, message);
+    } catch {
+      toast.error(t("agentStream.failure.retryFailed"));
+    } finally {
+      setIsSending(false);
+    }
+  }, [agentId, failureId, message, serverId, t, toast]);
+  return { retry: message ? retry : null, isSending };
+}

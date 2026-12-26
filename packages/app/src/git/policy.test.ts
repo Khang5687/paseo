@@ -981,7 +981,7 @@ describe("git-actions-policy", () => {
     const action = actions.secondary.find((entry) => entry.id === "pull-and-push");
 
     expect(action?.unavailableMessage).toBe(
-      "Pull and push isn't available while you have local changes so commit or stash them first",
+      "Pull and push isn't available while you have local changes so commit them first",
     );
   });
 

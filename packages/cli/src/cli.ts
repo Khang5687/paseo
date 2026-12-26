@@ -260,6 +260,12 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
     load: async () => (await import("./commands/heartbeat/index.js")).createHeartbeatCommand(),
   },
   {
+    name: "job",
+    args: [],
+    description: "Show a long script as a job on an agent's chat",
+    load: async () => (await import("./commands/job/index.js")).createJobCommand(),
+  },
+  {
     name: "access",
     args: [],
     description: "Manage access control, accounts, devices, and invitations",
@@ -300,6 +306,12 @@ const COMMAND_MANIFEST: readonly CommandManifestEntry[] = [
     args: [],
     description: "Speech commands",
     load: async () => (await import("./commands/speech/index.js")).createSpeechCommand(),
+  },
+  {
+    name: "voice",
+    args: [],
+    description: "Voice mode commands",
+    load: async () => (await import("./commands/voice/index.js")).createVoiceCommand(),
   },
   {
     name: "project",

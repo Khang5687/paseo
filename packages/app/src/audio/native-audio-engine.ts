@@ -3,6 +3,7 @@ import type {
   AudioEngineCallbacks,
   AudioEngineOptions,
   AudioPlaybackSource,
+  CaptureInfo,
 } from "./audio-engine-types";
 
 import { microphonePermissionDenied } from "./audio-engine-types";
@@ -26,6 +27,8 @@ export interface TwoWayAudioModule {
   toggleRecording(value: boolean): boolean | Promise<boolean>;
   /** Rejects when the device cannot be opened; a rejection that is an `AudioCaptureStartError` keeps its reason. */
   startDictation(): boolean | Promise<boolean>;
+  /** Null on iOS, on a binary without it, and while voice capture is not running. */
+  getCaptureInfo?(): CaptureInfo | null;
   releaseAudioSession(): void;
   playPCMData(data: Uint8Array): void;
   getMicrophonePermissionsAsync(): Promise<MicrophonePermission>;
@@ -261,6 +264,10 @@ export function createNativeAudioEngine(
         throw new Error("Microphone capture could not start.");
       }
       refs.captureActive = true;
+    },
+
+    captureInfo() {
+      return refs.captureActive ? (native.getCaptureInfo?.() ?? null) : null;
     },
 
     async stopCapture() {

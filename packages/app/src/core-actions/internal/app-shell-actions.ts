@@ -13,6 +13,9 @@ import {
   navigateToLastWorkspace,
   navigateToWorkspace,
 } from "@/stores/navigation-active-workspace-store";
+import { useAgentListOverlays } from "@/shell-layout/provider";
+import { usePanelStore } from "@/stores/panel-store";
+import { useSidebarViewStore } from "@/stores/sidebar-view-store";
 import { triggerWorkspaceSwitcherCycle } from "@/workspace-switcher";
 import { type AppShell, createAppShellRuns, returnFromSettings } from "./app-shell-runs";
 import { useCoreActionRuns } from "./provider";
@@ -69,6 +72,7 @@ export function useAppShellActions({
   const getRouteLocation = useGetCurrentRouteLocation();
   const router = useRouter();
   const openProjectPicker = useOpenAddProject();
+  const listOverlays = useAgentListOverlays();
   const pendingJumpRef = useRef<PendingWorkspaceJump | null>(null);
 
   useSubscribeRouteLocation(() => {
@@ -127,6 +131,10 @@ export function useAppShellActions({
       void openProjectPicker();
     },
     toggleAgentList,
+    showSidebarProject: (projectViewKey) => {
+      useSidebarViewStore.getState().showOnlyProject(projectViewKey);
+      usePanelStore.getState().openAgentListForLayout({ isCompact: listOverlays });
+    },
     cycleTheme,
     dispatch: (actionId) => actions.dispatch(actionId),
   };

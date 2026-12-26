@@ -1,4 +1,14 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { wrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
+import {
+  array,
+  assert as assertProperty,
+  constantFrom,
+  oneof,
+  property,
+  string,
+  tuple,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { i18n } from "@/i18n/i18next";
 import { presentQueue } from "./view";
@@ -18,7 +28,12 @@ function item(id: string, patch: Partial<PaseoAgentQueueItem> = {}): PaseoAgentQ
 
 function present(
   items: PaseoAgentQueueItem[],
-  options: { held?: boolean; busy?: string[]; titles?: Record<string, string> } = {},
+  options: {
+    held?: boolean;
+    busy?: string[];
+    titles?: Record<string, string>;
+    waitsForCompaction?: boolean;
+  } = {},
 ) {
   return presentQueue(
     {
@@ -31,11 +46,48 @@ function present(
       t: i18n.t,
       agentTitle: (agentId) => options.titles?.[agentId] ?? null,
       providerLabel: (provider) => provider.toUpperCase(),
+      waitsForCompaction: options.waitsForCompaction,
     },
   );
 }
 
+/** What the fork's scripts and agent-home open a message with, as the host gets it. */
+const fromScript = (words: string) =>
+  `<system-agent-home kind="script">\n${words}\n</system-agent-home>`;
+
+const spoken = (words: string) => wrapSpokenInput(words, "dictation");
+
+it("rule: a waiting message shows its words whole, never the tag a script or a voice put on it", () => {
+  const words = oneof(
+    constantFrom("#1 is READY.", "a < b > c", "<b>bold</b>", "Đổi màu 🙂", "one\n\ntwo\n  three"),
+    string({ minLength: 1 }).filter((text) => text.trim() === text && text !== ""),
+  );
+  const sent = tuple(
+    words,
+    constantFrom(fromScript, spoken, (text: string) => text),
+  );
+  const run = property(array(sent, { minLength: 1, maxLength: 4 }), (messages) => {
+    const queue = present(
+      messages.map(([text, wrap], index) => item(`m${index}`, { text: wrap(text) })),
+    );
+    expect(queue.rows.map((row) => row.preview)).toEqual(messages.map(([text]) => text));
+  });
+  assertProperty(run);
+});
+
 describe("presentQueue", () => {
+  it("shows a message's run results by name, not as the text the agent gets", () => {
+    const run = "ran this command, stopped:\n```bash\n/opt/type-login shop --code\n```";
+    const queue = present([
+      item("a", { text: `look at this\n\n${run}` }),
+      item("b", { text: "ran C7, exit 0" }),
+    ]);
+    expect(queue.rows.map((row) => row.preview)).toEqual([
+      "look at this\ntype-login shop · stopped",
+      "C7 · exit 0",
+    ]);
+  });
+
   it("lists a user message with its attachments and lets it be edited", () => {
     const queue = present([
       item("a", {
@@ -79,6 +131,23 @@ describe("presentQueue", () => {
     const [row] = present([item("a", { sender })], { titles: { child: "Reviewer" } }).rows;
 
     expect(row).toMatchObject({ icon: "agent", label: "Sent by Reviewer", canEdit: false });
+  });
+
+  it("says which hidden chat passed a message on, or that one did", () => {
+    const relay = { kind: "agent_message" as const, agentId: "owner", title: "The owner" };
+    const rows = present(
+      [
+        item("a", { sender: { ...relay, ownerRelay: { agentId: "coach" } } }),
+        item("b", { sender: { ...relay, ownerRelay: {} } }),
+      ],
+      { titles: { coach: "Coach" } },
+    ).rows;
+
+    expect(rows.map((row) => row.label)).toEqual([
+      "Sent by your hidden chat Coach",
+      "Sent by a hidden chat",
+    ]);
+    expect(rows.map((row) => row.canEdit)).toEqual([false, false]);
   });
 
   it("falls back to the title the host recorded, then to the agent id", () => {
@@ -152,6 +221,15 @@ describe("presentQueue", () => {
     );
     expect(present([item("a")]).notice).toBeNull();
     expect(present([], { held: true }).notice).toBeNull();
+  });
+
+  it("says that messages wait for the compaction, unless something else holds them", () => {
+    const waiting = { waitsForCompaction: true };
+    expect(present([item("a")], waiting).notice).toBe("Sends when compacting is done");
+    expect(present([], waiting).notice).toBeNull();
+    expect(present([item("a", { held: true })], { ...waiting, held: true }).notice).toBe(
+      "Queue paused until you send a message",
+    );
   });
 
   it("hides only dispatching rows whose ids are in deliveredIds and never hides handed-back queued rows", () => {

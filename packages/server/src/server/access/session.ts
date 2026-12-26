@@ -1,6 +1,8 @@
 import type { Logger } from "pino";
 import type { UserMessageAuthor } from "@getpaseo/protocol/agent-types";
+import { accessAccountKind } from "@getpaseo/protocol/access";
 import type {
+  AccessAccountKind,
   AccessCredentialSummary,
   AccessInvitationRequest,
   AccessPolicy,
@@ -31,6 +33,13 @@ function assertNever(message: never): never {
   throw new Error(`Unhandled access message: ${JSON.stringify(message)}`);
 }
 
+// COMPAT(accessAccountKind): apps before v0.22.4 drop the connection over an account without `kind`.
+function withKind<T extends { id: string; service?: boolean }>(
+  account: T,
+): T & { kind: AccessAccountKind } {
+  return { ...account, kind: accessAccountKind(account) };
+}
+
 export interface AccessPolicyAppliedEvent {
   previousPolicy: AccessPolicy;
   policy: AccessPolicy;
@@ -46,6 +55,8 @@ export interface AccessSessionOptions {
   delivery: SessionDelivery;
   emit: (message: SessionOutboundMessage) => void;
   caller: () => AccessCallerContext;
+  /** Whether the app that sent the current request tells service accounts from people. */
+  knowsServiceAccounts: () => boolean;
   logger: Logger;
   onPolicyApplied?: (event: AccessPolicyAppliedEvent) => Promise<number> | number;
   beforePolicyChange?: (input: {
@@ -78,6 +89,7 @@ export class AccessSession {
   private readonly delivery: SessionDelivery;
   private readonly emit: AccessSessionOptions["emit"];
   private readonly caller: AccessSessionOptions["caller"];
+  private readonly knowsServiceAccounts: AccessSessionOptions["knowsServiceAccounts"];
   private readonly logger: Logger;
   private readonly onPolicyApplied: AccessSessionOptions["onPolicyApplied"];
   private readonly beforePolicyChange: AccessSessionOptions["beforePolicyChange"];
@@ -91,6 +103,7 @@ export class AccessSession {
     this.delivery = options.delivery;
     this.emit = options.emit;
     this.caller = options.caller;
+    this.knowsServiceAccounts = options.knowsServiceAccounts;
     this.logger = options.logger;
     this.onPolicyApplied = options.onPolicyApplied;
     this.beforePolicyChange = options.beforePolicyChange;
@@ -106,7 +119,8 @@ export class AccessSession {
    * accounts the daemon no longer knows.
    */
   promptAuthor(): UserMessageAuthor | undefined {
-    const { accountId } = this.caller();
+    const caller = this.caller();
+    const accountId = caller.accountId ?? caller.actorAccountId;
     if (!accountId) {
       return undefined;
     }
@@ -173,6 +187,7 @@ export class AccessSession {
           payload: {
             requestId: message.requestId,
             ...status,
+            currentAccount: withKind(status.currentAccount),
           },
         });
         return;
@@ -190,7 +205,7 @@ export class AccessSession {
           type: "access.account.update.response",
           payload: {
             requestId,
-            account: updated.account,
+            account: withKind(updated.account),
           },
         });
         return;
@@ -274,7 +289,7 @@ export class AccessSession {
           type: "access.account.upsert_external.response",
           payload: {
             requestId,
-            account: result.account,
+            account: withKind(result.account),
           },
         });
         return;
@@ -377,11 +392,20 @@ export class AccessSession {
     });
   }
 
+  private directoryFor(caller: AccessCallerContext, includeServiceAccounts: boolean) {
+    const snapshot = this.accessService.listAccounts(caller);
+    const accounts = includeServiceAccounts
+      ? snapshot.accounts
+      : snapshot.accounts.filter((account) => !account.service);
+    return { ...snapshot, accounts: accounts.map(withKind) };
+  }
+
   private listAccounts(
     message: AccessRequest<"access.accounts.list.request">,
     caller: AccessCallerContext,
   ): void {
-    const snapshot = this.accessService.listAccounts(caller);
+    const includeServiceAccounts = this.knowsServiceAccounts();
+    const snapshot = this.directoryFor(caller, includeServiceAccounts);
     if (!message.observe) {
       this.emit({
         type: "access.accounts.list.response",
@@ -400,7 +424,7 @@ export class AccessSession {
       if (event.kind !== "accounts_changed") {
         return;
       }
-      const nextSnapshot = this.accessService.listAccounts(this.caller());
+      const nextSnapshot = this.directoryFor(this.caller(), includeServiceAccounts);
       owner.emit({
         type: "access.accounts.changed",
         payload: {

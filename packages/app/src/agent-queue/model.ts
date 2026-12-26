@@ -7,10 +7,28 @@ import {
   hostRuntimeSyncHost,
   type SyncClient,
 } from "@/sync";
-import { optimisticPromoteAgentQueueItem, optimisticRemoveAgentQueueItem } from "./overlays";
+import {
+  optimisticClearAgentQueue,
+  optimisticMoveAgentQueueItem,
+  optimisticPromoteAgentQueueItem,
+  optimisticRemoveAgentQueueItem,
+  optimisticSetAgentQueuePaused,
+} from "./overlays";
 
 type AgentQueueClient = SyncClient &
-  Pick<DaemonClient, "withdrawAgentQueueItem" | "promoteAgentQueueItem">;
+  Pick<
+    DaemonClient,
+    | "withdrawAgentQueueItem"
+    | "promoteAgentQueueItem"
+    | "moveAgentQueueItem"
+    | "clearAgentQueue"
+    | "setAgentQueuePaused"
+  >;
+
+interface QueueContent {
+  held: boolean;
+  items: PaseoAgentQueueItem[];
+}
 
 export interface AgentQueueSnapshot {
   status: SyncStatus;
@@ -30,11 +48,17 @@ export function createAgentQueueModel({
   agentId,
   initialActive,
   host = hostRuntimeSyncHost(serverId),
+  lastSeen = null,
+  onSeen,
 }: {
   serverId: string;
   agentId: string;
   initialActive?: boolean;
   host?: HostSyncConnection<AgentQueueClient>;
+  /** Shown as `stale` until the host answers, so the rows are there when the chat is drawn. */
+  lastSeen?: QueueContent | null;
+  /** Told every queue the host sends. */
+  onSeen?: (queue: QueueContent) => void;
 }) {
   const store = createHostSyncStore({
     host,
@@ -52,13 +76,14 @@ export function createAgentQueueModel({
   const getSnapshot = (): AgentQueueSnapshot => {
     const source = store.getSnapshot();
     if (view?.source !== source || view.busy !== busy) {
+      const stand = source.status === "loading" && !source.data ? lastSeen : null;
       view = {
         source,
         busy,
         snapshot: {
-          status: source.status,
-          held: source.data?.meta.held ?? false,
-          items: source.data?.items ?? [],
+          status: stand ? "stale" : source.status,
+          held: source.data?.meta.held ?? stand?.held ?? false,
+          items: source.data?.items ?? stand?.items ?? [],
           busy: mergeSets(busy, source.pending),
         },
       };
@@ -68,6 +93,11 @@ export function createAgentQueueModel({
   const changed = () => {
     view = null;
     for (const listener of listeners) listener();
+  };
+
+  const reportSeen = () => {
+    const { status, data } = store.getSnapshot();
+    if (status === "ready" && data) onSeen?.({ held: data.meta.held, items: [...data.items] });
   };
 
   const connected = (): AgentQueueClient => {
@@ -101,7 +131,10 @@ export function createAgentQueueModel({
     getSnapshot,
     subscribe(listener: () => void) {
       listeners.add(listener);
-      const unsubscribe = store.subscribe(listener);
+      const unsubscribe = store.subscribe(() => {
+        reportSeen();
+        listener();
+      });
       return () => {
         listeners.delete(listener);
         unsubscribe();
@@ -109,7 +142,10 @@ export function createAgentQueueModel({
     },
     setActive: store.setActive,
     retry: store.retry,
-    withdraw: (messageId: string, options?: { optimistic?: boolean }) =>
+    withdraw: (
+      messageId: string,
+      options?: { optimistic?: boolean; restoreRunResults?: boolean },
+    ) =>
       command(messageId, async (client) => {
         if (options?.optimistic) {
           const overlay = optimisticRemoveAgentQueueItem(client, agentId, messageId);
@@ -123,7 +159,9 @@ export function createAgentQueueModel({
             throw error;
           }
         }
-        const result = await client.withdrawAgentQueueItem(agentId, messageId);
+        const result = await client.withdrawAgentQueueItem(agentId, messageId, {
+          restoreRunResults: options?.restoreRunResults,
+        });
         // The host confirmed the removal. Hide the row now so it is not pressable again
         // between this answer and the next update.
         if (result.withdrawn) optimisticRemoveAgentQueueItem(client, agentId, messageId).commit();
@@ -148,6 +186,52 @@ export function createAgentQueueModel({
           throw error;
         }
       }),
+    /** Fork: puts the row at `toIndex` of the queue. */
+    move: (messageId: string, toIndex: number) =>
+      command(messageId, async (client) => {
+        const overlay = optimisticMoveAgentQueueItem(client, agentId, messageId, toIndex);
+        try {
+          const result = await client.moveAgentQueueItem(agentId, messageId, toIndex);
+          if (result.done) overlay.commit();
+          else overlay.rollback();
+          return result;
+        } catch (error) {
+          overlay.rollback();
+          throw error;
+        }
+      }),
+    /** Fork: drops every row a dispatch does not have yet. Returns how many the host removed. */
+    clear: async (): Promise<number> => {
+      const client = connected();
+      const ids = new Set(
+        getSnapshot()
+          .items.filter((item) => item.state !== "dispatching")
+          .map((item) => item.id),
+      );
+      const overlay = optimisticClearAgentQueue(client, agentId, ids);
+      try {
+        const removed = await client.clearAgentQueue(agentId);
+        overlay.commit();
+        return removed;
+      } catch (error) {
+        overlay.rollback();
+        throw error;
+      }
+    },
+    /** Fork: pauses or resumes the queue. Returns whether the host has it paused now. */
+    setPaused: async (paused: boolean): Promise<boolean> => {
+      const client = connected();
+      const overlay = optimisticSetAgentQueuePaused(client, agentId, paused);
+      try {
+        const result = await client.setAgentQueuePaused(agentId, paused);
+        if (result === paused) overlay.commit();
+        else overlay.rollback();
+        return result;
+      } catch (error) {
+        overlay.rollback();
+        throw error;
+      }
+    },
   };
 }
 

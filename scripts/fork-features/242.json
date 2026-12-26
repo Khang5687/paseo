@@ -1,0 +1,9 @@
+{
+  "pr": 242,
+  "title": "fix(app): PR watches are listed as watching, never counted as running work",
+  "tests": [
+    "packages/server/src/server/agent/background-work/index.test.ts",
+    "packages/app/src/background-work/presentation.test.ts",
+    "packages/app/src/background-work/track.browser.test.tsx"
+  ]
+}

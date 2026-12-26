@@ -1,0 +1,8 @@
+{
+  "pr": 336,
+  "title": "fix(app): phone update leftovers from #333",
+  "tests": [
+    "packages/app/src/fork-updates/store.test.ts",
+    "packages/app/src/fork-updates/about-rows.browser.test.tsx"
+  ]
+}

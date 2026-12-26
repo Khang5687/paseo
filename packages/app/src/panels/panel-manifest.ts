@@ -162,6 +162,16 @@ const manifests = {
       toParams: ({ parentAgentId, subagentId }) => ({ parentAgentId, subagentId }),
     }),
   },
+  btw: {
+    kind: "btw",
+    supportedHosts: ["main", "explorer"],
+    showCloseButton: true,
+    singleton: false,
+    oneTabPerInstance: true,
+    compactSheet: { openAsTab: false },
+    resourceKey: (target) => target.agentId,
+    public: null,
+  },
   terminal: {
     kind: "terminal",
     supportedHosts: ["main", "explorer"],

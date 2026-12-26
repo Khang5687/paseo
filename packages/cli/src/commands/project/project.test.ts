@@ -1,8 +1,11 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { ProjectRemoveBlockedError } from "@getpaseo/client/internal/daemon-client-core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { resolveProjectPath, runCreateCommand } from "./create.js";
 import { formatProjectRemoveBlockedMessage, runDeleteCommand } from "./delete.js";
+import { resolveProjectForDirectory, runIconCommand } from "./icon.js";
 import { createProjectCommand } from "./index.js";
 import { runLsCommand } from "./ls.js";
 import { resolveProjectName, runRenameCommand } from "./rename.js";
@@ -20,6 +23,11 @@ const renameProject = vi.fn(async (_projectId: string, name: string | null) => (
   customName: name,
 }));
 const removeProject = vi.fn(async () => ({ removedWorkspaceIds: ["workspace-1"] }));
+const setProjectIcon = vi.fn(async () => undefined);
+const fetchWorkspaces = vi.fn(async () => ({
+  entries: [] as Array<{ projectId: string | null; workspaceDirectory?: string }>,
+  pageInfo: { nextCursor: null },
+}));
 const close = vi.fn(async () => undefined);
 
 vi.mock("../../utils/client.js", () => ({
@@ -29,6 +37,8 @@ vi.mock("../../utils/client.js", () => ({
     listProjects,
     renameProject,
     removeProject,
+    setProjectIcon,
+    fetchWorkspaces,
     close,
   })),
 }));
@@ -43,8 +53,103 @@ describe("project commands", () => {
       "create",
       "ls",
       "rename",
+      "icon",
       "delete",
     ]);
+  });
+
+  it("finds a directory's project by the deepest project root or workspace that holds it", () => {
+    const directories = [
+      { directory: "/repo", projectId: "outer" },
+      { directory: "/repo/.worktrees/feature", projectId: "worktree" },
+      { directory: "/repository", projectId: "lookalike" },
+    ];
+    expect(resolveProjectForDirectory("/repo/src", directories)).toBe("outer");
+    expect(resolveProjectForDirectory("/repo/.worktrees/feature/src", directories)).toBe(
+      "worktree",
+    );
+    expect(resolveProjectForDirectory("/repo", directories)).toBe("outer");
+    expect(resolveProjectForDirectory("/elsewhere", directories)).toBeNull();
+  });
+
+  it("uploads a picture to the project of the given directory", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "paseo-project-icon-"));
+    try {
+      const picture = path.join(dir, "icon.png");
+      await writeFile(picture, Buffer.from([1, 2, 3]));
+      fetchWorkspaces.mockResolvedValueOnce({
+        entries: [{ projectId: "project-2", workspaceDirectory: path.join(dir, "wt") }],
+        pageInfo: { nextCursor: null },
+      });
+
+      const result = await runIconCommand(
+        picture,
+        {
+          daemonTarget: { kind: "instance", home: "/tmp/project-test" },
+          cwd: path.join(dir, "wt", "src"),
+        },
+        {} as never,
+      );
+
+      expect(setProjectIcon).toHaveBeenCalledWith("project-2", {
+        type: "upload",
+        data: Buffer.from([1, 2, 3]).toString("base64"),
+      });
+      expect(result.data).toEqual({ projectId: "project-2", icon: "custom" });
+      expect(close).toHaveBeenCalled();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("goes back to the automatic icon for an explicit project", async () => {
+    const result = await runIconCommand(
+      undefined,
+      {
+        daemonTarget: { kind: "instance", home: "/tmp/project-test" },
+        automatic: true,
+        project: "project-1",
+      },
+      {} as never,
+    );
+    expect(setProjectIcon).toHaveBeenCalledWith("project-1", { type: "automatic" });
+    expect(result.data).toEqual({ projectId: "project-1", icon: "automatic" });
+  });
+
+  it("rejects a picture with --automatic, and no picture without it", async () => {
+    const options = { daemonTarget: { kind: "instance" as const, home: "/tmp/project-test" } };
+    await expect(
+      runIconCommand("icon.png", { ...options, automatic: true }, {} as never),
+    ).rejects.toMatchObject({ code: "INVALID_OPTIONS" });
+    await expect(runIconCommand(undefined, options, {} as never)).rejects.toMatchObject({
+      code: "MISSING_PICTURE",
+    });
+    expect(setProjectIcon).not.toHaveBeenCalled();
+  });
+
+  it("needs --cwd or --project when targeting another daemon", async () => {
+    await expect(
+      runIconCommand(
+        undefined,
+        { daemonTarget: { kind: "endpoint", host: "omen:6767" } as never, automatic: true },
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ code: "MISSING_PROJECT" });
+    expect(setProjectIcon).not.toHaveBeenCalled();
+  });
+
+  it("says when no project holds the directory", async () => {
+    await expect(
+      runIconCommand(
+        undefined,
+        {
+          daemonTarget: { kind: "instance", home: "/tmp/project-test" },
+          automatic: true,
+          cwd: "/nowhere/at/all",
+        },
+        {} as never,
+      ),
+    ).rejects.toMatchObject({ code: "PROJECT_NOT_FOUND" });
   });
 
   it("creates a project from an absolute directory path", async () => {

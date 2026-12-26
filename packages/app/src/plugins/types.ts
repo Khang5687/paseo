@@ -7,6 +7,7 @@ import type {
   PluginCleanup,
   PluginThemeContribution as SDKPluginThemeContribution,
 } from "@getpaseo/plugin";
+import type { PluginSkinContribution } from "@getpaseo/plugin/client";
 import type {
   PluginAgentPanelParams,
   PluginAgentPanelProps,
@@ -22,9 +23,12 @@ import type {
   PluginSidebarViewContribution,
   PluginSidebarItemContribution as SDKPluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution as SDKPluginWorkspaceRowBadgeItemContribution,
+  PluginNeedsYouItemContribution as SDKPluginNeedsYouItemContribution,
+  PluginProjectRailItemContribution as SDKPluginProjectRailItemContribution,
   PluginScreenContribution as SDKPluginScreenContribution,
   PluginSettingsScreenContribution as SDKPluginSettingsScreenContribution,
   PluginChatFooterItemContribution,
+  PluginComposerCardContribution,
   PluginTimelineRendererContribution,
   PluginTimelineTransformerContribution,
   PluginNotificationOpenHandler,
@@ -52,6 +56,8 @@ type PluginSidebarItemContribution = SDKPluginSidebarItemContribution<PluginText
 };
 type PluginWorkspaceRowBadgeItemContribution =
   SDKPluginWorkspaceRowBadgeItemContribution<PluginText>;
+type PluginNeedsYouItemContribution = SDKPluginNeedsYouItemContribution<PluginText>;
+export type PluginProjectRailItemContribution = SDKPluginProjectRailItemContribution<PluginText>;
 type PluginScreenContribution = SDKPluginScreenContribution<PluginText>;
 type PluginSettingsScreenContribution = SDKPluginSettingsScreenContribution<PluginText>;
 export type PluginWorkspacePanelContribution =
@@ -107,6 +113,9 @@ export interface EvaluatedPlugin {
   /** `addSidebarItem` registrations, so `/plugin/<id>/sidebar/<item>` routes keep resolving. */
   legacySidebarItems: PluginSidebarContribution[];
   workspaceRowBadgeItems: PluginWorkspaceRowBadgeItemContribution[];
+  /** Optional so placeholder installations and fixtures without the field stay valid. */
+  needsYouItems?: PluginNeedsYouItemContribution[];
+  projectRailItems: PluginProjectRailItemContribution[];
   filePanels: PluginFilePanelContribution[];
   composerItems: PluginComposerItemContribution[];
   composerPillItems: PluginComposerPillItemContribution[];
@@ -118,7 +127,10 @@ export interface EvaluatedPlugin {
   clientSlashCommands: PluginClientSlashCommandContribution[];
   attachmentSources: PluginAttachmentSourceContribution[];
   themes: PluginThemeContribution[];
+  skins: PluginSkinContribution[];
   chatFooterItems: PluginChatFooterItemContribution[];
+  /** Optional so placeholder installations and fixtures without the field stay valid. */
+  composerCards?: PluginComposerCardContribution[];
   timelineTransformers: PluginTimelineTransformerContribution[];
   timelineRenderers: PluginTimelineRendererContribution[];
   notificationOpenHandlers: PluginNotificationOpenHandler[];
@@ -153,6 +165,7 @@ export type {
   PluginSidebarContribution,
   PluginSidebarItemContribution,
   PluginWorkspaceRowBadgeItemContribution,
+  PluginNeedsYouItemContribution,
   PluginScreenContribution,
   PluginSettingsScreenContribution,
   PluginThemeContribution,

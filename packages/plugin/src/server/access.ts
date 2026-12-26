@@ -41,6 +41,18 @@ export type PluginAccessRequirement =
   | { readonly kind: "authenticated_account" }
   | { readonly kind: "scope" };
 
+/** The connected host a call came through, on this daemon's side of the link. */
+export interface PluginCallRoute {
+  /** The daemon that forwarded the call. Missing when it does not say. */
+  readonly serverId?: string;
+  /**
+   * Who opened the route on that daemon, in its own words: `"owner"` for its owner, another
+   * account ID for another person, `"plugin:<id>"` for a plugin, and `"mcp"` for agent tools.
+   * Missing when it does not say.
+   */
+  readonly openedBy?: string;
+}
+
 /** Where a plugin RPC call, subscription, or hook originated. */
 export interface PluginCallOrigin {
   readonly sessionId?: string;
@@ -48,6 +60,8 @@ export interface PluginCallOrigin {
   readonly scheduleId?: string;
   readonly transport?: "local_ipc" | "direct" | "relay" | "hub" | "plugin";
   readonly sessionMetadata?: Readonly<Record<string, JsonValue>>;
+  /** Set when the call came through another connected host. Then `transport` is the link's. */
+  readonly via?: PluginCallRoute;
 }
 
 /** Transport-agnostic classification of an inbound connection presented to access authenticators. */

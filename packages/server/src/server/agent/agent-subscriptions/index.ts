@@ -2,12 +2,14 @@ import { setTimeout as pause } from "node:timers/promises";
 import type { Logger } from "pino";
 import type { AgentSnapshotPayload } from "@getpaseo/protocol/messages";
 import { getParentAddressFromLabels } from "@getpaseo/protocol/agent-labels";
+import { getErrorMessage } from "@getpaseo/protocol/error-utils";
 
 type AgentStatus = AgentSnapshotPayload["status"];
-import type {
-  AgentMessageDelivery,
-  AgentPromptSource,
-  RecipientClosureReason,
+import {
+  queuedMessageSender,
+  type AgentMessageDelivery,
+  type AgentPromptSource,
+  type RecipientClosureReason,
 } from "../agent-messages/index.js";
 import {
   type AgentObservation,
@@ -130,6 +132,19 @@ export interface AgentClosedInput {
   hasQueuedMessageFrom?: (subscriberAgentId: string) => boolean;
 }
 
+/**
+ * A target just hidden from agents (docs/hidden-chats.md). Subscribers that can no longer see it
+ * hear what an archive would tell them, and their subscriptions end; showing it replays nothing.
+ */
+export interface AgentHiddenInput {
+  agentId: string;
+  title?: string | null;
+  /** True when target had active turn, waitingOn > 0, pending wakeup, pending permissions, or queued prompts. */
+  wasActive: boolean;
+  /** True when `subscriberAgentId` still sees the target (a hidden chat of the same family). */
+  sees(subscriberAgentId: string): boolean;
+}
+
 export interface QueuedMessageDroppedInput {
   recipientId: string;
   title?: string | null;
@@ -137,6 +152,14 @@ export interface QueuedMessageDroppedInput {
   reason: RecipientClosureReason;
   source: AgentPromptSource | null;
   actorAgentId?: string;
+}
+
+export interface QueuedMessageNotStartedInput {
+  recipientId: string;
+  messageId: string;
+  source: AgentPromptSource | null;
+  /** Why the recipient could not start. Absent while it is still starting. */
+  error?: unknown;
 }
 
 export interface AgentSubscriptionsDependencies extends SubscriptionObservation {
@@ -179,8 +202,12 @@ export interface AgentSubscriptions {
   beginAgentArchive(targetAgentId: string): () => void;
   /** Handles terminal local target archive or delete according to self/idle/active rules. */
   onAgentClosed(input: AgentClosedInput): Promise<void>;
+  /** Ends the subscriptions of agents that can no longer see a target hidden from agents. */
+  onAgentHidden(input: AgentHiddenInput): Promise<void>;
   /** Delivers `#13284` delivery-failure receipt when a queued `send_agent_prompt` is dropped by archive/delete. */
   onQueuedMessageDropped(input: QueuedMessageDroppedInput): Promise<void>;
+  /** Tells the sender of a `send_agent_prompt` that its message has started no turn. */
+  onQueuedMessageNotStarted(input: QueuedMessageNotStartedInput): Promise<void>;
 }
 
 interface Watch {
@@ -618,6 +645,58 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
     tasks.add(watch.task);
     void watch.task.then(() => tasks.delete(watch.task!));
     return watch;
+  }
+
+  /** Stops removed incoming subscriptions of a closed target and tells subscribers per the closure rules. */
+  async function endIncomingSubscriptions(
+    incoming: readonly AgentSubscription[],
+    input: AgentClosedInput,
+  ): Promise<void> {
+    const reason: SubscriptionNotificationReason =
+      input.reason === "deleted" ? "was deleted" : "was archived";
+    const title = input.title?.trim() || input.agentId;
+
+    for (const record of incoming) {
+      const watch = watches.get(
+        edgeKey(record.subscriberAgentId, record.targetAgentId, record.targetServerId),
+      );
+      if (watch) stopWatch(watch);
+
+      // Rule 1: Self-initiated archive/delete -> silent.
+      if (input.actorAgentId && record.subscriberAgentId === input.actorAgentId) {
+        continue;
+      }
+      // Rule 2: Already-idle target -> silent.
+      if (!input.wasActive) {
+        continue;
+      }
+      // Avoid duplicating when this subscriber has a queued prompt on the target
+      // (which independently emits the #13284 delivery-failure receipt).
+      if (input.hasQueuedMessageFrom?.(record.subscriberAgentId)) {
+        continue;
+      }
+      if (!(await deps.callerIsActive(record.subscriberAgentId))) {
+        continue;
+      }
+      // Rule 3: Active/waiting/queued target archived/deleted by someone else -> notify `closed`.
+      try {
+        await deliverNotification({
+          subscriberAgentId: record.subscriberAgentId,
+          targetAgentId: input.agentId,
+          targetServerId: null,
+          title,
+          reason,
+          lastAssistantMessage: null,
+          messageId: `${record.id}:closed:${input.reason}`,
+          awaitDispatch: false,
+        });
+      } catch (error) {
+        deps.logger.warn(
+          { err: error, subscriptionId: record.id, targetAgentId: input.agentId },
+          "Failed to deliver closed subscription notification",
+        );
+      }
+    }
   }
 
   async function removeSubscriptionAndStop(watch: Watch): Promise<void> {
@@ -1362,59 +1441,35 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
 
         // 2. Remove all incoming subscriptions targeting this agent and apply closure notification rules.
         const incoming = await deps.store.removeByTarget(input.agentId, null);
-        const reason: SubscriptionNotificationReason =
-          input.reason === "deleted" ? "was deleted" : "was archived";
-        const title = input.title?.trim() || input.agentId;
+        await endIncomingSubscriptions(incoming, input);
+      }),
 
-        for (const record of incoming) {
-          const watch = watches.get(
-            edgeKey(record.subscriberAgentId, record.targetAgentId, record.targetServerId),
-          );
-          if (watch) stopWatch(watch);
-
-          // Rule 1: Self-initiated archive/delete -> silent.
-          if (input.actorAgentId && record.subscriberAgentId === input.actorAgentId) {
-            continue;
-          }
-          // Rule 2: Already-idle target -> silent.
-          if (!input.wasActive) {
-            continue;
-          }
-          // Avoid duplicating when this subscriber has a queued prompt on the target
-          // (which independently emits the #13284 delivery-failure receipt).
-          if (input.hasQueuedMessageFrom?.(record.subscriberAgentId)) {
-            continue;
-          }
-          if (!(await deps.callerIsActive(record.subscriberAgentId))) {
-            continue;
-          }
-          // Rule 3: Active/waiting/queued target archived/deleted by someone else -> notify `closed`.
-          try {
-            await deliverNotification({
-              subscriberAgentId: record.subscriberAgentId,
-              targetAgentId: input.agentId,
-              targetServerId: null,
-              title,
-              reason,
-              lastAssistantMessage: null,
-              messageId: `${record.id}:closed:${input.reason}`,
-              awaitDispatch: false,
-            });
-          } catch (error) {
-            deps.logger.warn(
-              { err: error, subscriptionId: record.id, targetAgentId: input.agentId },
-              "Failed to deliver closed subscription notification",
-            );
-          }
+    onAgentHidden: (input) =>
+      serialize(async () => {
+        if (closed) return;
+        // Fork (docs/hidden-chats.md): a subscriber that loses sight of the target is told what an
+        // archive would tell it, with no word about hiding.
+        const ended: AgentSubscription[] = [];
+        for (const record of await deps.store.listByTarget(input.agentId, null)) {
+          if (input.sees(record.subscriberAgentId)) continue;
+          await deps.store.remove(record.id);
+          ended.push(record);
         }
+        await endIncomingSubscriptions(ended, {
+          agentId: input.agentId,
+          reason: "archived",
+          title: input.title,
+          wasActive: input.wasActive,
+        });
       }),
 
     async onQueuedMessageDropped(input) {
       if (closed) return;
-      if (input.source?.kind !== "agent-message") return;
-      if (input.source.serverId && input.source.serverId !== deps.serverId) return;
-      if (input.actorAgentId && input.source.agentId === input.actorAgentId) return;
-      if (!(await deps.callerIsActive(input.source.agentId))) return;
+      const sender = queuedMessageSender(input.source);
+      if (!sender) return;
+      if (sender.serverId && sender.serverId !== deps.serverId) return;
+      if (input.actorAgentId && sender.agentId === input.actorAgentId) return;
+      if (!(await deps.callerIsActive(sender.agentId))) return;
       const reason: SubscriptionNotificationReason =
         input.reason === "deleted" ? "was deleted" : "was archived";
       const resolvedTitle =
@@ -1422,7 +1477,7 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         (await deps.getLocalTargetInfo(input.recipientId))?.title?.trim() ||
         input.recipientId;
       await deliverNotification({
-        subscriberAgentId: input.source.agentId,
+        subscriberAgentId: sender.agentId,
         targetAgentId: input.recipientId,
         targetServerId: null,
         title: resolvedTitle,
@@ -1430,6 +1485,26 @@ export function createAgentSubscriptions(deps: AgentSubscriptionsDependencies): 
         lastAssistantMessage: null,
         undeliveredMessageId: input.messageId,
         messageId: `undelivered:${input.recipientId}:${input.messageId}`,
+        awaitDispatch: false,
+      });
+    },
+
+    async onQueuedMessageNotStarted(input) {
+      if (closed) return;
+      const sender = queuedMessageSender(input.source);
+      if (!sender || (sender.serverId && sender.serverId !== deps.serverId)) return;
+      if (!(await deps.callerIsActive(sender.agentId))) return;
+      const target = await deps.getLocalTargetInfo(input.recipientId);
+      await deliverNotification({
+        subscriberAgentId: sender.agentId,
+        targetAgentId: input.recipientId,
+        targetServerId: null,
+        title: target?.title?.trim() || input.recipientId,
+        reason: "has not started",
+        lastAssistantMessage: null,
+        error: input.error === undefined ? null : getErrorMessage(input.error),
+        undeliveredMessageId: input.messageId,
+        messageId: `not-started:${input.recipientId}:${input.messageId}`,
         awaitDispatch: false,
       });
     },

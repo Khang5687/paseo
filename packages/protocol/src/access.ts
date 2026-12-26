@@ -34,10 +34,33 @@ export const AccessPolicySchema = z.object({
 });
 export type AccessPolicy = z.infer<typeof AccessPolicySchema>;
 
+// COMPAT(accessAccountKind): hosts and apps before v0.22.4 know `kind` and not `service`. A host sends
+// both, and an app reads either (`isServiceAccount`): a missing required field drops the connection.
+// Added in v0.22.4. After 2027-06-24 remove `kind` and make `service` required.
+export const AccessAccountKindSchema = z.enum(["owner", "user", "service"]);
+export type AccessAccountKind = z.infer<typeof AccessAccountKindSchema>;
+
+export function accessAccountKind(account: { id: string; service?: boolean }): AccessAccountKind {
+  if (account.id === "owner") return "owner";
+  return account.service ? "service" : "user";
+}
+
+/** Software rather than a person, from a host of either age. */
+export function isServiceAccount(account: {
+  service?: boolean;
+  kind?: AccessAccountKind;
+}): boolean {
+  return account.service ?? account.kind === "service";
+}
+
 export const AccessAccountSummarySchema = z.object({
   id: z.string(),
-  /** Software rather than a person. What an account may do comes only from its permissions. */
-  service: z.boolean(),
+  /**
+   * Software rather than a person; read it with `isServiceAccount`. What an account may do comes
+   * only from its permissions.
+   */
+  service: z.boolean().optional(),
+  kind: AccessAccountKindSchema.optional(),
   label: z.string(),
   avatarRevision: z.string().nullable(),
 });

@@ -13,6 +13,9 @@ function createMemoryStore(): AttachmentStore {
   >();
   return {
     storageType: "web-indexeddb",
+    async openWriter() {
+      throw new Error("not used");
+    },
     async save(input) {
       const id = input.id ?? "saved";
       const bytes = input.source.kind === "bytes" ? input.source.bytes : new Uint8Array();

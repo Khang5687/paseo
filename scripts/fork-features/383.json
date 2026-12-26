@@ -1,0 +1,8 @@
+{
+  "pr": 383,
+  "title": "Control board: Board shows once on the desktop (no rail key)",
+  "tests": [
+    "packages/app/src/components/sidebar/phone/internal/floating-controls.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/control-board.spec.ts"]
+}

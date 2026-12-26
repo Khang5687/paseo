@@ -1,6 +1,8 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { View, type LayoutChangeEvent } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
+import { ArchivedChatScreen } from "@/archived-chat/screen";
+import { isSameArchivedChat, keepArchivedChat } from "@/archived-chat/which-chat";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { isWeb } from "@/constants/platform";
 import {
@@ -12,7 +14,10 @@ import {
 } from "@/mobile-panels/switch-cover";
 import { SheetPaneHostProvider } from "@/screens/workspace/sheet-pane";
 import type { GatedWorkspaceRouteState } from "@/screens/workspace/workspace-route-state";
-import { renderWorkspaceRouteGate } from "@/screens/workspace/workspace-route-state-views";
+import {
+  renderWorkspaceRouteGate,
+  WorkspaceLoading,
+} from "@/screens/workspace/workspace-route-state-views";
 import { useWorkspaceRef } from "@/workspace/context";
 import type { WorkspaceGateState } from "./use-workspace-gate";
 
@@ -81,7 +86,7 @@ export function WorkspaceGate({
   switchDestination,
   children,
 }: WorkspaceGateProps) {
-  const { serverId, key: workspaceKey } = useWorkspaceRef();
+  const { key: workspaceKey } = useWorkspaceRef();
   const { cover, isHoldingHandoff, isPaneRouteFocused } = gate;
   // What the content's sheets need from this workspace.
   const sheetPaneHost = useMemo(
@@ -111,24 +116,57 @@ export function WorkspaceGate({
       {cover ? (
         <View key={`cover:${workspaceKey}`} style={styles.overlay}>
           <SwitchDestinationProvider value={switchDestination}>
-            <View style={styles.gateScreen}>
-              <View style={styles.gateRow}>
-                <View style={styles.gateColumn}>
-                  <MenuHeader />
-                  <View style={styles.gateContent}>
-                    {renderWorkspaceRouteGate({
-                      serverId,
-                      state: cover,
-                      isRouteFocused: isFocused,
-                      actions: gate.actions,
-                    })}
-                  </View>
-                </View>
-              </View>
-            </View>
+            <WorkspaceCover gate={gate} cover={cover} isFocused={isFocused} />
           </SwitchDestinationProvider>
         </View>
       ) : null}
+    </View>
+  );
+}
+
+/** What stands over the workspace: the archived chat to read, else the page that says why. */
+function WorkspaceCover({
+  gate,
+  cover,
+  isFocused,
+}: {
+  gate: WorkspaceGateState;
+  cover: GatedWorkspaceRouteState;
+  isFocused: boolean;
+}) {
+  const { serverId } = useWorkspaceRef();
+  const [lastChoice, setLastChoice] = useState(gate.archivedChat);
+  const choice = keepArchivedChat(lastChoice, gate.archivedChat, cover);
+  if (choice.kind === "chat" && !isSameArchivedChat(lastChoice, choice)) setLastChoice(choice);
+  if (choice.kind === "chat") {
+    return (
+      <ArchivedChatScreen
+        chat={choice.chat}
+        state={choice.state}
+        isFocused={isFocused}
+        onUnarchive={gate.actions.onUnarchiveWorkspace}
+      />
+    );
+  }
+  return (
+    <View style={styles.gateScreen}>
+      <View style={styles.gateRow}>
+        <View style={styles.gateColumn}>
+          <MenuHeader />
+          <View style={styles.gateContent}>
+            {choice.kind === "looking" ? (
+              <WorkspaceLoading waitingFor="workspace" />
+            ) : (
+              renderWorkspaceRouteGate({
+                serverId,
+                state: cover,
+                isRouteFocused: isFocused,
+                actions: gate.actions,
+              })
+            )}
+          </View>
+        </View>
+      </View>
     </View>
   );
 }
@@ -160,7 +198,7 @@ const styles = StyleSheet.create((theme) => ({
   },
   gateScreen: {
     flex: 1,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
   },
   gateRow: {
     zIndex: 0,

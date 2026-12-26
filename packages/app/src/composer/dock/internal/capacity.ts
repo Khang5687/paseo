@@ -12,6 +12,8 @@ interface ComposerGeometry {
 export interface ComposerCapacity {
   keyboardReserve: number;
   capacity: number;
+  /** The room right now, without the reserve a closed keyboard leaves behind. */
+  available: number;
 }
 
 export function resolveComposerCapacity(input: ComposerGeometry): number {
@@ -76,6 +78,7 @@ export function updateComposerCapacity(
   return {
     keyboardReserve,
     capacity: resolveComposerCapacity({ ...input, keyboardShift: keyboardReserve }),
+    available: resolveComposerCapacity(input),
   };
 }
 
@@ -86,5 +89,14 @@ export function resolveInlineComposerCapacity(
 ): number | undefined {
   "worklet";
   if (capacity === undefined) return undefined;
-  return compact ? capacity * 0.6 : capacity;
+  // 80% matches the most a user can drag the message box open (composer/input/state.ts).
+  return compact ? capacity * 0.8 : capacity;
+}
+
+/** A pinned card may take this much of the room, so the chat above it stays readable. */
+const PINNED_CARD_SHARE = 0.6;
+
+export function resolvePinnedCardCapacity(available: number | undefined): number | undefined {
+  "worklet";
+  return available === undefined ? undefined : available * PINNED_CARD_SHARE;
 }

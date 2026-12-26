@@ -4,9 +4,16 @@ import type { ToastApi } from "@/components/toast-host";
 import { useToast } from "@/contexts/toast-api-context";
 import { queryClient } from "@/data/query-client";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
+import { useSessionStore } from "@/stores/session-store";
 import { confirmDialog } from "@/utils/confirm-dialog";
+import type { WorkspaceTabTarget } from "@/workspace-tabs/model";
+import { recordTap } from "@/usage-store/taps";
 import { showAgentArchivedToast } from "./internal/agent-archived-toast";
-import { createWorkspaceTabClose, type BulkCloseScope } from "./internal/command";
+import {
+  createWorkspaceTabClose,
+  doesTabCloseArchiveChat,
+  type BulkCloseScope,
+} from "./internal/command";
 
 export type { BulkCloseScope };
 
@@ -24,10 +31,14 @@ const workspaceTabClose = createWorkspaceTabClose({
     else console.warn("[workspaceTabClose]", message);
   },
   getClient: (serverId) => getHostRuntimeStore().getClient(serverId),
-  setAgentArchiveDesired: (serverId, agentId, desired, options) =>
-    getHostRuntimeStore().setAgentArchiveDesired(serverId, agentId, desired, options),
-  setAgentArchiveDesiredBatch: (items, options) =>
-    getHostRuntimeStore().setAgentArchiveDesiredBatch(items, options),
+  setAgentArchiveDesired: (serverId, agentId, desired, options) => {
+    if (desired === "archived") recordTap("archive_chat");
+    return getHostRuntimeStore().setAgentArchiveDesired(serverId, agentId, desired, options);
+  },
+  setAgentArchiveDesiredBatch: (items, options) => {
+    for (const item of items) if (item.desired === "archived") recordTap("archive_chat");
+    return getHostRuntimeStore().setAgentArchiveDesiredBatch(items, options);
+  },
   isAgentArchiving: (serverId, agentId) =>
     getHostRuntimeStore().isAgentArchiving(serverId, agentId),
   showAgentArchivedToast: (input) =>
@@ -43,6 +54,11 @@ export const closeWorkspaceTab = workspaceTabClose.closeTab;
 export const closeWorkspaceTabs = workspaceTabClose.closeTabs;
 export const closeWorkspacePane = workspaceTabClose.closePane;
 export const reopenClosedWorkspaceTab = workspaceTabClose.reopenClosedTab;
+
+/** Whether closing this tab archives its chat, for the menu that offers it. */
+export function useTabCloseArchivesChat(serverId: string, target: WorkspaceTabTarget): boolean {
+  return useSessionStore((state) => doesTabCloseArchiveChat(state.sessions, serverId, target));
+}
 
 /** Tabs whose close is waiting on the user or the daemon. */
 export function useClosingWorkspaceTabIds(workspaceKey: string | null): ReadonlySet<string> {

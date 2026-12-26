@@ -1,7 +1,7 @@
 import type { DaemonPermission } from "@getpaseo/protocol/daemon-permissions";
 import type { JsonValue } from "@getpaseo/protocol/agent-types";
 import type { PluginAccount, PluginCallOrigin, PluginHookEvents } from "@getpaseo/plugin/server";
-import type { AccessChangeEvent, AccessService } from "../access/index.js";
+import type { AccessCallerIdentity, AccessChangeEvent, AccessService } from "../access/index.js";
 import { EMPTY_PLUGIN_ORIGIN, SYSTEM_PLUGIN_ACCOUNT } from "../authorization/index.js";
 
 /** Derived directly from `@getpaseo/plugin/server` so daemon audit payloads never drift. */
@@ -131,14 +131,12 @@ export function mapAccessChangeToAuditHook(event: AccessChangeEvent):
 }
 
 function originFromActor(
-  actor:
-    | { sessionId?: string; transport?: "local_ipc" | "direct" | "relay" | "plugin" }
-    | undefined,
+  actor: Pick<AccessCallerIdentity, "sessionId" | "transport" | "via"> | undefined,
 ): PluginCallOrigin {
   if (!actor) return EMPTY_PLUGIN_ORIGIN;
-  const origin: { sessionId?: string; transport?: "local_ipc" | "direct" | "relay" | "plugin" } =
-    {};
-  if (actor.sessionId !== undefined) origin.sessionId = actor.sessionId;
-  if (actor.transport !== undefined) origin.transport = actor.transport;
-  return origin;
+  return {
+    ...(actor.sessionId !== undefined ? { sessionId: actor.sessionId } : {}),
+    ...(actor.transport !== undefined ? { transport: actor.transport } : {}),
+    ...(actor.via !== undefined ? { via: actor.via } : {}),
+  };
 }

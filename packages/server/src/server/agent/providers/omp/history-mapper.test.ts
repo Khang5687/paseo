@@ -3,9 +3,22 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  dictionary,
+  jsonValue,
+  oneof,
+  option,
+  record,
+  string,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { isolatePaseoHome } from "../../../../test-utils/isolated-paseo-home.js";
+import { createTempDir } from "../../../../test-utils/temp-dir.js";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import { streamOmpCoreHistory, type OmpCapturedUserMessageEntry } from "./message-history.js";
 import type { OmpAgentMessage } from "./rpc-types.js";
@@ -30,6 +43,64 @@ async function collectHistory(
   }
   return events;
 }
+
+// Records OMP keeps for itself between the messages. OMP adds kinds over time, so some are made up.
+const metadataRecord = record({
+  type: oneof(
+    constantFrom("session", "session_init", "title", "title_change", "system", "system_prompt"),
+    constantFrom("model_change", "mode_change", "thinking_level_change", "service_tier_change"),
+    constantFrom("model_usage", "credential_pin", "label", "custom", "ttsr_injection"),
+    constantFrom("reset_boundary", "branch_summary", "tool_execution", "tool_execution_start"),
+    constantFrom("new_kind_2027"),
+  ),
+  data: dictionary(string(), jsonValue()),
+  // A kind Paseo knows stays hidden with text in it too; one it does not know is shown then.
+  content: option(constantFrom("You are a coding agent.", "Đổi chế độ")),
+}).map(({ type, data, content }) =>
+  content === null || type === "new_kind_2027" ? { type, data } : { type, data, content },
+);
+const spokenRecord = record({
+  type: constantFrom("message"),
+  role: constantFrom("user", "assistant"),
+  // Blank text has no row.
+  text: oneof(constantFrom("ok", "Đã xong 🏁", "a\n\nb"), string({ minLength: 1 })).filter(
+    (text) => text.trim() !== "",
+  ),
+});
+
+test("rule: an old chat shows what was said and nothing of OMP's own records", async () => {
+  const directory = await createTempDir("paseo-omp-records-");
+  const sessionFile = join(directory, "session.jsonl");
+  await assertProperty(
+    asyncProperty(
+      array(oneof(metadataRecord, spokenRecord), { maxLength: 12 }),
+      async (records) => {
+        const entries = records.map((item, index) => ({
+          id: `entry-${index}`,
+          parentId: index === 0 ? null : `entry-${index - 1}`,
+          ...("role" in item
+            ? {
+                type: item.type,
+                message: { role: item.role, content: [{ type: "text", text: item.text }] },
+              }
+            : item),
+        }));
+        await writeFile(sessionFile, entries.map((entry) => JSON.stringify(entry)).join("\n"));
+        const rows: unknown[] = [];
+        for await (const event of streamOmpHistory({ sessionFile, provider: "omp" })) {
+          if (event.type === "timeline") rows.push(event.item);
+        }
+        expect(rows).toEqual(
+          records.flatMap((item) =>
+            "role" in item
+              ? [expect.objectContaining({ type: `${item.role}_message`, text: item.text })]
+              : [],
+          ),
+        );
+      },
+    ),
+  );
+});
 
 describe("OMP history mapper", () => {
   test("renders visible custom messages as completed tools with their type and content", async () => {
@@ -445,7 +516,7 @@ describe("OMP history mapper", () => {
     });
   });
 
-  test("hides persisted developer reminders and shows other developer messages", async () => {
+  test("hides persisted developer reminders and OMP's own prompts, shows other developer messages", async () => {
     const dir = mkdtempSync(join(tmpdir(), "omp-developer-history-"));
     const sessionFile = join(dir, "session.jsonl");
     writeFileSync(
@@ -468,9 +539,22 @@ describe("OMP history mapper", () => {
           },
         },
         {
+          // The directive OMP's `resume` adds after Paseo restarts a crashed process.
+          type: "message",
+          id: "resume",
+          parentId: "reminder",
+          message: {
+            role: "developer",
+            attribution: "agent",
+            synthetic: true,
+            userInitiated: true,
+            content: [{ type: "text", text: "<system-notice>\nContinue.\n</system-notice>" }],
+          },
+        },
+        {
           type: "message",
           id: "other",
-          parentId: "reminder",
+          parentId: "resume",
           message: {
             role: "developer",
             content: [{ type: "text", text: "External instruction" }],
@@ -1035,18 +1119,6 @@ describe("OMP history mapper", () => {
         callId: "omp-custom-1",
         name: "custom-message",
         status: "completed",
-        detail: {
-          type: "plain_text",
-          text: "[future_control] Unsupported history record",
-        },
-        metadata: { synthetic: true, customType: "custom-message" },
-        error: null,
-      },
-      {
-        type: "tool_call",
-        callId: "omp-custom-2",
-        name: "custom-message",
-        status: "completed",
         detail: { type: "plain_text", text: "[developer] developer note" },
         metadata: { synthetic: true, customType: "custom-message" },
         error: null,
@@ -1132,6 +1204,71 @@ describe("OMP history mapper", () => {
       { type: "assistant_message", text: "After.", messageId: "resp-2" },
     ]);
     expect(events[1]).toMatchObject({ type: "timeline", timestamp: "2026-10-05T04:31:19.537Z" });
+  });
+
+  test("skips OMP metadata entries and keeps the compaction row after a credential pin", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "omp-metadata-history-"));
+    const sessionFile = join(dir, "session.jsonl");
+    const entries: Record<string, unknown>[] = [
+      { type: "session", id: "root" },
+      { type: "message", id: "user-1", message: { role: "user", content: "Summarise" } },
+      {
+        type: "message",
+        id: "answer-1",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "Before." }],
+          responseId: "resp-1",
+        },
+      },
+      { type: "credential_pin", id: "pin-1", provider: "anthropic", hash: "601be4aa" },
+      { type: "service_tier_change", id: "tier-1", serviceTier: null },
+      { type: "mode_change", id: "mode-1", mode: "plan", data: { planFilePath: "/tmp/plan.md" } },
+      { type: "label", id: "label-1", targetId: "user-1", label: "bookmark" },
+      { type: "model_usage", id: "usage-1", purpose: "cache-warm", provider: "anthropic" },
+      { type: "branch_summary", id: "branch-1", fromId: "answer-1", summary: "Abandoned branch" },
+      { type: "reset_boundary", id: "reset-1" },
+      { type: "compaction", id: "compaction-1", summary: "Summary", tokensBefore: 77611 },
+      { type: "credential_pin", id: "pin-2", provider: "anthropic", hash: "601be4aa" },
+      { type: "future_record", id: "future-1", content: "future conversation text" },
+      {
+        type: "message",
+        id: "answer-2",
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "After." }],
+          responseId: "resp-2",
+        },
+      },
+    ];
+    writeFileSync(
+      sessionFile,
+      entries
+        .map((entry, index) =>
+          JSON.stringify({ ...entry, parentId: index ? entries[index - 1]!.id : null }),
+        )
+        .join("\n"),
+    );
+
+    const events: AgentStreamEvent[] = [];
+    for await (const event of streamOmpHistory({ sessionFile, provider: "omp" })) {
+      events.push(event);
+    }
+    expect(events.filter((event) => event.type === "timeline").map((event) => event.item)).toEqual([
+      { type: "user_message", text: "Summarise", messageId: "user-1" },
+      { type: "assistant_message", text: "Before.", messageId: "resp-1" },
+      { type: "compaction", status: "completed", preTokens: 77611 },
+      {
+        type: "tool_call",
+        callId: "omp-custom-1",
+        name: "custom-message",
+        status: "completed",
+        detail: { type: "plain_text", text: "[future_record] future conversation text" },
+        metadata: { synthetic: true, customType: "custom-message" },
+        error: null,
+      },
+      { type: "assistant_message", text: "After.", messageId: "resp-2" },
+    ]);
   });
 
   // repro: getpaseo/paseo#6854 — OMP writes credential_pin between messages for OAuth account affinity

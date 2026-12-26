@@ -1,6 +1,9 @@
 import type pino from "pino";
+import type { ScheduleTarget } from "@getpaseo/protocol/schedule/types";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
-import type { ScheduleService } from "../../schedule/service.js";
+import { ScheduleNotFoundError, type ScheduleService } from "../../schedule/service.js";
+import { summarizeSchedule } from "../../schedule/summary.js";
+import type { SocketAgentView } from "../../hidden-chats/session-view.js";
 import { toScheduleScopeTarget, type ScheduleScopeTarget } from "../session-scope-guard.js";
 
 export interface ScheduleSessionHost {
@@ -10,18 +13,46 @@ export interface ScheduleSessionHost {
 export interface ScheduleSessionOptions {
   host: ScheduleSessionHost;
   scheduleService: ScheduleService;
+  /** What this socket may see (docs/hidden-chats.md). */
+  view: Pick<SocketAgentView, "hides" | "isAgentFacing">;
+  findAgent(agentId: string): Promise<{ ok: true } | { ok: false; error: string }>;
   logger: pino.Logger;
 }
 
 export class ScheduleSession {
   private readonly host: ScheduleSessionHost;
   private readonly scheduleService: ScheduleService;
+  private readonly view: ScheduleSessionOptions["view"];
+  private readonly findAgent: ScheduleSessionOptions["findAgent"];
   private readonly logger: pino.Logger;
 
   constructor(options: ScheduleSessionOptions) {
     this.host = options.host;
     this.scheduleService = options.scheduleService;
+    this.view = options.view;
+    this.findAgent = options.findAgent;
     this.logger = options.logger;
+  }
+
+  /**
+   * An agent-facing socket schedules prompts only for a chat it can find. An unknown id is refused
+   * too: if it were accepted, the refusal alone would say that a hidden chat exists.
+   */
+  private async requireTarget(target: ScheduleTarget): Promise<void> {
+    if (target.type !== "agent" || !this.view.isAgentFacing()) return;
+    const found = await this.findAgent(target.agentId);
+    if (!found.ok) throw new Error(found.error);
+  }
+
+  private isOutOfSight(schedule: { target: ScheduleTarget }): boolean {
+    return schedule.target.type === "agent" && this.view.hides(schedule.target.agentId);
+  }
+
+  /** To an agent-facing socket, a schedule that prompts a hidden chat is not there. */
+  private async requireSchedule(id: string): Promise<void> {
+    if (!this.view.isAgentFacing()) return;
+    if (this.isOutOfSight(await this.scheduleService.inspect(id)))
+      throw new ScheduleNotFoundError(id);
   }
 
   async inspectScheduleTarget(scheduleId: string): Promise<ScheduleScopeTarget | undefined> {
@@ -31,16 +62,6 @@ export class ScheduleSession {
     } catch {
       return undefined;
     }
-  }
-
-  private toScheduleSummary(
-    schedule: Awaited<ReturnType<ScheduleService["inspect"]>>,
-  ): Extract<
-    SessionOutboundMessage,
-    { type: "schedule/list/response" }
-  >["payload"]["schedules"][number] {
-    const { runs: _runs, ...summary } = schedule;
-    return summary;
   }
 
   private emitScheduleRpcError(
@@ -82,6 +103,7 @@ export class ScheduleSession {
         request.target.type === "self"
           ? { type: "agent" as const, agentId: request.target.agentId }
           : request.target;
+      await this.requireTarget(target);
       const schedule = await this.scheduleService.create({
         prompt: request.prompt,
         name: request.name,
@@ -95,7 +117,7 @@ export class ScheduleSession {
         type: "schedule/create/response",
         payload: {
           requestId: request.requestId,
-          schedule: this.toScheduleSummary(schedule),
+          schedule: summarizeSchedule(schedule),
           error: null,
         },
       });
@@ -108,12 +130,14 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/list" }>,
   ): Promise<void> {
     try {
-      const schedules = await this.scheduleService.list();
+      const schedules = (await this.scheduleService.list()).filter(
+        (schedule) => !this.isOutOfSight(schedule),
+      );
       this.host.emit({
         type: "schedule/list/response",
         payload: {
           requestId: request.requestId,
-          schedules: schedules.map((schedule) => this.toScheduleSummary(schedule)),
+          schedules: schedules.map((schedule) => summarizeSchedule(schedule)),
           error: null,
         },
       });
@@ -126,6 +150,7 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/inspect" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       const schedule = await this.scheduleService.inspect(request.scheduleId);
       this.host.emit({
         type: "schedule/inspect/response",
@@ -144,6 +169,7 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/logs" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       const runs = await this.scheduleService.logs(request.scheduleId);
       this.host.emit({
         type: "schedule/logs/response",
@@ -162,12 +188,13 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/pause" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       const schedule = await this.scheduleService.pause(request.scheduleId);
       this.host.emit({
         type: "schedule/pause/response",
         payload: {
           requestId: request.requestId,
-          schedule: this.toScheduleSummary(schedule),
+          schedule: summarizeSchedule(schedule),
           error: null,
         },
       });
@@ -180,12 +207,13 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/resume" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       const schedule = await this.scheduleService.resume(request.scheduleId);
       this.host.emit({
         type: "schedule/resume/response",
         payload: {
           requestId: request.requestId,
-          schedule: this.toScheduleSummary(schedule),
+          schedule: summarizeSchedule(schedule),
           error: null,
         },
       });
@@ -198,6 +226,7 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/delete" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       await this.scheduleService.delete(request.scheduleId);
       this.host.emit({
         type: "schedule/delete/response",
@@ -216,6 +245,7 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/run-once" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       const schedule = await this.scheduleService.runOnce(request.scheduleId);
       this.host.emit({
         type: "schedule/run-once/response",
@@ -234,6 +264,7 @@ export class ScheduleSession {
     request: Extract<SessionInboundMessage, { type: "schedule/update" }>,
   ): Promise<void> {
     try {
+      await this.requireSchedule(request.scheduleId);
       const schedule = await this.scheduleService.update({
         id: request.scheduleId,
         ...(request.name !== undefined ? { name: request.name } : {}),

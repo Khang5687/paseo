@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, constantFrom, property } from "fast-check";
 import React, { Profiler, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { UnistylesRuntime } from "react-native-unistyles";
@@ -31,6 +32,85 @@ afterEach(() => {
 
 const INHERITED_STYLE = { color: "#111111", fontFamily: "monospace", fontSize: 12 };
 const TEXT_STYLE = { backgroundColor: "#f4f4f5", padding: 12, borderRadius: 8 };
+const RUN_CONTROL = { onPress: () => {}, available: true };
+
+function isTextNodeError(args: unknown[]): boolean {
+  return args.some((arg) => String(arg).includes("Unexpected text node"));
+}
+
+const codeLine = constantFrom(
+  "",
+  "  ",
+  "npm ci",
+  "const a = 1;",
+  '{" "}',
+  "# ghi chú",
+  "<b>&amp;</b>",
+);
+
+it("rule: a code block draws on a phone, whatever is in it and with or without a Run button", () => {
+  const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    assertProperty(
+      property(
+        array(codeLine, { maxLength: 4 }),
+        constantFrom("bash", "ts", "md", "", null, undefined),
+        constantFrom(undefined, RUN_CONTROL, { ...RUN_CONTROL, available: false }),
+        (lines, language, run) => {
+          act(() => root.render(null));
+          errorSpy.mockClear();
+          act(() =>
+            root.render(
+              <ToastProvider>
+                <HighlightedCodeBlock
+                  code={lines.join("\n")}
+                  language={language}
+                  inheritedStyles={INHERITED_STYLE}
+                  textStyle={TEXT_STYLE}
+                  run={run}
+                />
+              </ToastProvider>,
+            ),
+          );
+          // Text outside a Text: the web only complains, a phone does not draw the chat at all.
+          expect(errorSpy.mock.calls.filter(isTextNodeError)).toEqual([]);
+        },
+      ),
+    );
+  } finally {
+    errorSpy.mockRestore();
+  }
+});
+
+describe("HighlightedCodeBlock layout children", () => {
+  it("renders no bare text node inside its container View, with or without a run control", () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      act(() =>
+        root.render(
+          <ToastProvider>
+            <HighlightedCodeBlock
+              code="echo plain"
+              language="bash"
+              inheritedStyles={INHERITED_STYLE}
+              textStyle={TEXT_STYLE}
+            />
+            <HighlightedCodeBlock
+              code="echo runnable"
+              language="bash"
+              inheritedStyles={INHERITED_STYLE}
+              textStyle={TEXT_STYLE}
+              run={RUN_CONTROL}
+            />
+          </ToastProvider>,
+        ),
+      );
+      expect(errorSpy.mock.calls.filter(isTextNodeError)).toEqual([]);
+    } finally {
+      errorSpy.mockRestore();
+    }
+  });
+});
 
 describe("HighlightedCodeBlock lazy engine", () => {
   it("renders plain code before the real engine resolves, re-renders only highlighted blocks once, and highlights subsequent blocks synchronously", async () => {

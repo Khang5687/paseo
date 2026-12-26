@@ -1,9 +1,19 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  constantFrom,
+  oneof,
+  option,
+  record,
+} from "fast-check";
 import type { AgentAttentionEvent } from "./agent/agent-manager.js";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
   DEFAULT_NOTIFICATION_PREFERENCES,
+  shouldDeliverNotification,
   type NotificationKind,
 } from "@getpaseo/protocol/notification-preferences";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
@@ -55,12 +65,14 @@ vi.mock("./session.js", () => ({
   },
 }));
 
+import type { SpendWarningEvent } from "./spend/tracker.js";
 import { createTestServerResources } from "./test-utils/session-stubs.js";
 import { VoiceAssistantWebSocketServer } from "./websocket-server.js";
 
 interface WebSocketServerInternals {
   sessions: Map<unknown, unknown>;
   broadcastAgentAttention(params: AgentAttentionEvent): Promise<void>;
+  broadcastSpendWarning(event: SpendWarningEvent): Promise<void>;
 }
 
 function createLogger() {
@@ -95,6 +107,7 @@ class RecordingPushNotificationSender implements PushNotificationSender {
 function createServer(
   agentManagerOverrides?: Record<string, unknown>,
   customPushSender?: PushNotificationSender,
+  storedTitle: string | null = null,
 ) {
   const pushNotifications = new RecordingPushNotificationSender();
   const sender = customPushSender ?? pushNotifications;
@@ -104,8 +117,14 @@ function createServer(
     setQueuedFollowUpHook: vi.fn(),
     releasePendingTurnClaim: vi.fn(),
     setAgentAttentionCallback: vi.fn(),
-    getAgent: vi.fn(() => ({ workspaceId: WORKSPACE_ID, pendingPermissions: new Map() })),
+    getAgent: vi.fn(() => ({
+      workspaceId: WORKSPACE_ID,
+      pendingPermissions: new Map(),
+      config: { title: null },
+      lastUserMessageAt: new Date(),
+    })),
     getLastAssistantMessage: vi.fn(async () => null),
+    whenRepliesSettled: vi.fn(async () => {}),
     getMetricsSnapshot: vi.fn(() => ({
       total: 0,
       byLifecycle: {},
@@ -127,7 +146,10 @@ function createServer(
     createStub<pino.Logger>(createLogger()),
     "srv-test",
     createStub<AgentManager>(agentManager),
-    createStub<AgentStorage>({ onRecordChange: () => () => {} }),
+    createStub<AgentStorage>({
+      get: vi.fn(async () => ({ title: storedTitle })),
+      onRecordChange: () => () => {},
+    }),
     createStub<DownloadTokenStore>({}),
     "/tmp/paseo-test",
     createStub<DaemonConfigStore>(daemonConfigStore),
@@ -272,6 +294,23 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
 
     expect(unsubscribed.send).not.toHaveBeenCalled();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  it.each([
+    ["Pause it for a plain chat", {}, undefined, ["spend_warning"]],
+    ["Put on hold for a main agent", { role: "main" }, undefined, ["spend_warning_main"]],
+    ["nothing for a chat on hold", { role: "main" }, "agent-1", []],
+  ])("the spend warning offers %s", async (_name, labels, pausedBy, categories) => {
+    const { server, pushNotifications } = createServer({ getAgent: () => ({ labels, pausedBy }) });
+    await asInternals<WebSocketServerInternals>(server).broadcastSpendWarning({
+      agentId: "agent-1",
+      workspaceId: undefined,
+      title: "Chat",
+      spentUsd: 6,
+      windowMinutes: 60,
+      perTurnUsd: null,
+    });
+    expect(pushNotifications.sent.map((push) => push.categoryId)).toEqual(categories);
   });
 
   it("does not emit agent_attention_required when session suppresses the agent workspace", async () => {
@@ -485,6 +524,142 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
       rmSync(home, { recursive: true, force: true });
     }
   });
+  it("does not alert a question another chat has open", async () => {
+    const reply = "Passing it on.\n\n❓ **Q12** - **Strip icons**: round or square?";
+    const { server, pushNotifications } = createServer({
+      getAgent: vi.fn(() => ({
+        workspaceId: WORKSPACE_ID,
+        pendingPermissions: new Map(),
+        config: { title: null },
+        lastUserMessageAt: new Date(),
+        elsewhereQuestions: [
+          {
+            label: "Q12",
+            line: "❓ **Q12** - **Strip icons**: round or square?",
+            agentId: "agent-2",
+            title: "Sidebar chat",
+            waiting: { id: "Q12", label: "Q12" },
+          },
+        ],
+      })),
+      getLastAssistantMessage: vi.fn(async () => reply),
+    });
+
+    await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      finishedTurnId: "turn-1",
+      attentionTimestamp: new Date(),
+    });
+
+    expect(pushNotifications.sent.map((payload) => payload.title)).toEqual(["Agent finished"]);
+    expect(pushNotifications.sent[0].data.question).toBeUndefined();
+  });
+
+  it("alerts a question in the reply as a question, under the needs-input switch", async () => {
+    const reply = [
+      "Built it.",
+      "",
+      "❓ **Q12** - **Strip `icons`**: round or square?",
+      "",
+      "➡️ square",
+      "",
+      "❓ **Q13** - **Port**: 6767?",
+    ].join("\n");
+    const { server, pushNotifications } = createServer(
+      { getLastAssistantMessage: vi.fn(async () => reply) },
+      undefined,
+      "Sidebar chat",
+    );
+
+    await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+      agentId: "agent-1",
+      provider: "claude",
+      reason: "finished",
+      finishedTurnId: "turn-1",
+      attentionTimestamp: new Date(),
+    });
+
+    expect(pushNotifications.sentWithKind).toEqual([
+      {
+        payload: {
+          title: "Sidebar chat asks: Strip icons",
+          body: "round or square?",
+          data: {
+            serverId: "srv-test",
+            workspaceId: WORKSPACE_ID,
+            agentId: "agent-1",
+            reason: "finished",
+            question: true,
+          },
+        },
+        kind: { kind: "agent", reason: "finished", question: true },
+      },
+    ]);
+  });
+
+  it("rule: a reply that asks him something is announced as a question, with the chat and what it asks", async () => {
+    const question = record({
+      title: constantFrom("Strip icons", "Which port?", "Đổi màu nhé", "Same as Q9", "🙂 or 🙃"),
+      body: constantFrom("round or square?", "6767 stays.", "Bạn chọn đi", "one\ntwo"),
+      pick: option(constantFrom("square", "yes, now")),
+      label: constantFrom("", "**Q12** - ", "**Q7** - "),
+    });
+    const prose = constantFrom("Built it.", "What now?", "🏁 done", "- one\n- two", "Q3: later");
+    const part = oneof(
+      prose.map((text) => ({ text, asks: null })),
+      question.map((asks) => {
+        const pick = asks.pick === null ? "" : `\n\n➡️ ${asks.pick}`;
+        return { text: `❓ ${asks.label}**${asks.title}**: ${asks.body}${pick}`, asks };
+      }),
+    );
+    const chat = option(constantFrom("Sidebar chat", "Đơn hàng", "Fix #365"));
+    const onlyFor = (event: "agentPermission" | "agentFinished") => ({
+      ...DEFAULT_NOTIFICATION_PREFERENCES,
+      events: {
+        ...DEFAULT_NOTIFICATION_PREFERENCES.events,
+        agentPermission: false,
+        agentFinished: false,
+        [event]: true,
+      },
+    });
+
+    interface Part {
+      text: string;
+      asks: { title: string; body: string } | null;
+    }
+    const announcesTheReply = async (parts: readonly Part[], title: string | null) => {
+      const reply = parts.map(({ text }) => text).join("\n\n---\n\n");
+      const { server, pushNotifications } = createServer(
+        { getLastAssistantMessage: async () => reply },
+        undefined,
+        title,
+      );
+      await asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+        agentId: "agent-1",
+        provider: "claude",
+        reason: "finished",
+        finishedTurnId: "turn-1",
+        attentionTimestamp: new Date(),
+      });
+      const [{ payload, kind }] = pushNotifications.sentWithKind;
+      const asked = parts.find(({ asks }) => asks !== null)?.asks;
+      if (asked) {
+        expect(payload.title).toBe(`${title ?? "Agent"} asks: ${asked.title}`);
+        expect(payload.body).toBe(asked.body.replace("\n", " "));
+      } else {
+        expect(payload.title).toBe("Agent finished");
+      }
+      // He may want only what needs him, or only what is done.
+      expect(shouldDeliverNotification(onlyFor("agentPermission"), kind!)).toBe(!!asked);
+      expect(shouldDeliverNotification(onlyFor("agentFinished"), kind!)).toBe(!asked);
+    };
+    await assertProperty(
+      asyncProperty(array(part, { minLength: 1, maxLength: 5 }), chat, announcesTheReply),
+    );
+  });
+
   it("notifies once while an agent's finish stays unread", async () => {
     const { server, pushNotifications } = createServer();
     const broadcast = (attentionTimestamp: Date) =>
@@ -534,6 +709,97 @@ describe("VoiceAssistantWebSocketServer notification payloads", () => {
     await broadcast();
     await broadcast();
     expect(pushNotifications.sent).toHaveLength(1);
+  });
+
+  describe("error notifications", () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const USAGE_LIMIT = "You have hit your ChatGPT usage limit (plus plan). Try again in ~45 min.";
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    function createErroredAgentServer(lastUserMessageAt: Date | null) {
+      return createServer(
+        {
+          getAgent: vi.fn(() => ({
+            workspaceId: WORKSPACE_ID,
+            pendingPermissions: new Map(),
+            config: { title: "Old config title" },
+            lastError: USAGE_LIMIT,
+            lastUserMessageAt,
+          })),
+        },
+        undefined,
+        "Wenan chat",
+      );
+    }
+
+    const broadcastError = (server: VoiceAssistantWebSocketServer) =>
+      asInternals<WebSocketServerInternals>(server).broadcastAgentAttention({
+        agentId: "agent-1",
+        provider: "omp",
+        reason: "error",
+        attentionTimestamp: new Date(),
+      });
+
+    it("names the chat and a short reason in the push", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 11, 10, 17, 15));
+      const { server, pushNotifications } = createErroredAgentServer(
+        new Date(Date.now() - 23 * HOUR_MS),
+      );
+
+      await broadcastError(server);
+
+      expect(pushNotifications.sent).toEqual([
+        {
+          title: "Agent needs attention",
+          body: "Wenan chat: ChatGPT usage limit, back at 18:00",
+          data: {
+            serverId: "srv-test",
+            workspaceId: WORKSPACE_ID,
+            agentId: "agent-1",
+            reason: "error",
+          },
+        },
+      ]);
+    });
+
+    it.each([
+      ["the user last wrote over a day ago", new Date(Date.now() - 25 * HOUR_MS)],
+      ["the user never wrote to the chat", null],
+    ])("stays quiet when %s, and still marks the chat", async (_case, lastUserMessageAt) => {
+      const { server, pushNotifications } = createErroredAgentServer(lastUserMessageAt);
+      const ws = connectClient(server, {
+        deviceType: "web",
+        appVisible: true,
+        focusedAgentId: null,
+        lastActivityAt: new Date(),
+      });
+
+      await broadcastError(server);
+
+      expect(pushNotifications.sent).toEqual([]);
+      const attention = readAttentionRequiredMessage(ws);
+      expect(attention.reason).toBe("error");
+      expect(attention.shouldNotify).toBe(false);
+    });
+
+    it("gives the present desktop client the alert for a chat the user wrote to today", async () => {
+      const { server, pushNotifications } = createErroredAgentServer(new Date());
+      const ws = connectClient(server, {
+        deviceType: "web",
+        appVisible: true,
+        focusedAgentId: null,
+        lastActivityAt: new Date(),
+      });
+
+      await broadcastError(server);
+
+      expect(readAttentionRequiredMessage(ws).shouldNotify).toBe(true);
+      expect(pushNotifications.sent).toEqual([]);
+    });
   });
 
   it("bounds notifiedUnreadFinishAt and clears entries when an agent is evicted", async () => {

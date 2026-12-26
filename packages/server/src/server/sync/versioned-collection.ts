@@ -60,6 +60,10 @@ export class VersionedCollection<T> {
     return this.nextSeq;
   }
 
+  idOf(value: T): string {
+    return this.getId(value);
+  }
+
   sequenceFor(id: string): number | null {
     return this.valuesById.get(id)?.seq ?? this.tombstonesById.get(id) ?? null;
   }

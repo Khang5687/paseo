@@ -29,6 +29,7 @@ import {
   expectComposerOnScreen,
   expectDeliveredImage,
   expectDeliveredOnce,
+  expectHostHasQueued,
   openSecondClient,
   queueMessage,
   queuePausedNotice,
@@ -39,6 +40,7 @@ import {
   scrollQueueFrom,
   seedAgentWithOpenTurn,
   sendQueuedMessageNow,
+  showAllQueuedRows,
 } from "../support/helpers/composer-queue";
 import {
   installDaemonWebSocketGate,
@@ -365,6 +367,9 @@ async function expectCompactCommentSheet(page: Page) {
   await expect(page.getByTestId("review-comment-sheet")).toBeVisible();
   await expect(page.getByText("README.md · +2", { exact: true })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Review comment" })).toBeInViewport({ ratio: 1 });
+  // The box fills the sheet's body, not only the three lines a multi-line field starts with.
+  const commentBox = await page.getByTestId("review-comment-input-container").boundingBox();
+  expect(commentBox?.height).toBeGreaterThan(150);
   for (const action of ["Save", "Cancel"]) {
     await expect(
       page.getByRole("button", { name: `${action} review comment`, exact: true }),
@@ -400,8 +405,16 @@ async function expectFeedbackFocused(page: Page) {
 
 async function closeAgentTab(page: Page, agentId: string) {
   await page.getByTestId(`workspace-tab-agent_${agentId}`).click({ button: "right" });
+  // Closing an agent tab archives the agent, so the app asks first. The browser confirm blocks
+  // the page, so answer it from the listener before the click can settle.
+  let confirmMessage = "";
+  page.once("dialog", (dialog) => {
+    confirmMessage = dialog.message();
+    void dialog.accept();
+  });
   await page.getByTestId(`workspace-tab-context-agent_${agentId}-close`).click();
   await expect(page.getByTestId(`workspace-tab-agent_${agentId}`)).toHaveCount(0);
+  expect(confirmMessage).toContain("You can bring it back from Archived with Unarchive.");
 }
 
 async function expectFeedbackUnavailable(page: Page) {
@@ -569,6 +582,16 @@ async function trackScrollOffset(track: Locator): Promise<number> {
   return track.evaluate((node) => node.scrollLeft);
 }
 
+/** True when nothing inside the pill is cut off or overflows it, so its label shows whole. */
+async function pillFitsItsContent(pill: Locator): Promise<boolean> {
+  return pill.evaluate((node) =>
+    [node, ...node.querySelectorAll("*")].every(
+      (element) =>
+        !(element instanceof HTMLElement) || element.scrollWidth <= element.clientWidth + 1,
+    ),
+  );
+}
+
 test.describe("Composer controls and shortcuts", () => {
   test.describe.configure({ timeout: 120_000 });
 
@@ -665,6 +688,9 @@ test.describe("Touch composer control folding and new-chat disc", () => {
     });
     try {
       await openAgentRoute(page, session);
+      // On an upright tablet the chat list slides over the chat, so only an open Explorer leaves
+      // the chat too narrow for separate controls.
+      await ensureExplorerSidebar(page);
       const thinking = page.getByTestId("agent-thinking-selector").filter({ visible: true });
       const thinkingMenu = page.getByTestId("combobox-desktop-container");
 
@@ -831,6 +857,37 @@ test.describe("Composer queue", () => {
     }
   });
 
+  test("Enter after Edit puts a queued prompt back in the queue instead of steering", async ({
+    page,
+  }) => {
+    const prompt = "Wait for the build.";
+    const revised = "Wait for the build, then run the tests.";
+    // The default send behavior steers: Enter on a fresh draft would join the running turn.
+    const agent = await seedAgentWithOpenTurn({
+      repoPrefix: "queue-edit-enter-",
+      title: "Queue edit Enter",
+    });
+    try {
+      await openAgentRoute(page, agent);
+      await expectComposerVisible(page);
+      await queueMessage(page, prompt);
+
+      await editQueuedMessage(page, prompt);
+      await expectComposerText(page, prompt);
+      await fillComposerDraft(page, revised);
+      await composerLocator(page).press("Enter");
+
+      await expect(queuedRow(page, revised)).toBeVisible();
+      await expectComposerText(page, "");
+
+      await agent.finishTurn();
+      await expectDeliveredOnce(page, revised);
+      await expect(queuedRows(page)).toHaveCount(0);
+    } finally {
+      await agent.cleanup();
+    }
+  });
+
   test("Stop pauses the queue until the user sends a row", async ({ page }) => {
     const prompt = "Run after I say so.";
     const agent = await seedAgentWithOpenTurn({ repoPrefix: "queue-held-", title: "Queue held" });
@@ -919,6 +976,8 @@ test.describe("Composer queue", () => {
         });
 
         await test.step("Send now on one client updates the other", async () => {
+          // The rows ignore a press while they slide into the place of one that left.
+          await page.waitForTimeout(700);
           await sendQueuedMessageNow(page, urgent);
           await expectDeliveredOnce(second.page, urgent);
           await expect(
@@ -979,15 +1038,17 @@ test.describe("Composer queue", () => {
 
       await test.step("switching away from a retained tab and back catches up on host-queued rows", async () => {
         await queueMessage(page, initial);
-        await page.getByRole("button", { name: senderTitle, exact: true }).click();
+        await expectHostHasQueued(page, initial);
+        await page.getByRole("tab", { name: senderTitle, exact: true }).click();
         await queueThroughHost(agent, [hidden]);
-        await page.getByRole("button", { name: "Queue first", exact: true }).click();
+        await page.getByRole("tab", { name: "Queue first", exact: true }).click();
         await expect(queuedRows(page)).toContainText([initial, hidden]);
       });
 
       await test.step("a long queue scrolls without pushing the composer off screen", async () => {
         const beforeCount = await queuedRows(page).count();
         await queueThroughHost(agent, texts);
+        await showAllQueuedRows(page);
         await expect(queuedRows(page)).toHaveCount(beforeCount + texts.length);
 
         for (const viewport of [
@@ -996,8 +1057,9 @@ test.describe("Composer queue", () => {
           { width: 390, height: 500 },
         ]) {
           await page.setViewportSize(viewport);
-          await expect(queuedRow(page, initial)).toBeVisible();
           await expectComposerOnScreen(page);
+          await showAllQueuedRows(page);
+          await expect(queuedRow(page, initial)).toBeVisible();
 
           await scrollQueueFrom(page, initial, 5000);
           await expect(queuedRow(page, last)).toBeInViewport({ ratio: 0.99 });
@@ -1012,14 +1074,16 @@ test.describe("Composer queue", () => {
         await attachComposerTestImage(page);
         await expectAttachmentPill(page, "composer-image-attachment-pill");
         await queueMessage(page, withImage);
+        await expectHostHasQueued(page, withImage);
 
         await page.setViewportSize({ width: 390, height: 500 });
         await editQueuedMessage(page, withImage);
         await expectComposerText(page, withImage);
         await expectAttachmentPill(page, "composer-image-attachment-pill");
         await expect(composerLocator(page)).toBeInViewport({ ratio: 1 });
+        // While a queued prompt is being edited, the send button puts it back in the queue.
         await expect(
-          page.getByRole("button", { name: "Send and steer", exact: true }),
+          page.getByRole("button", { name: "Queue message", exact: true }),
         ).toBeInViewport({ ratio: 1 });
         await expect(queuedRow(page, last)).toBeInViewport();
       });
@@ -1062,9 +1126,7 @@ test.describe("Composer queue", () => {
 
       await sendQueuedMessageNow(page, scrolledPrompt);
       await expectDeliveredOnce(page, scrolledPrompt);
-      await expect(
-        page.getByTestId("user-message").filter({ hasText: scrolledPrompt }),
-      ).toBeInViewport();
+      // The reply pushes the message up as it streams, so the scroll position proves the landing.
       await expect(page.getByTestId("scroll-to-bottom-button")).toHaveCount(0);
       await expectNearBottom(page);
       await cancelAgent(page);
@@ -1212,6 +1274,8 @@ test.describe("Composer diff stat and review feedback", () => {
           mimeType: "text/plain",
           buffer: Buffer.from("Unrelated draft attachment"),
         });
+        // The upload has to end first: the draft gets no reference once its composer is gone.
+        await expectComposerText(page, "Keep this thought [File #1] ");
         await selectDiffTab(page);
         await showCompactLayout(page);
         await addSavedReview(page, "Please simplify this.");
@@ -1224,7 +1288,7 @@ test.describe("Composer diff stat and review feedback", () => {
 
         await showWideLayout(page);
         await selectAgentTab(page, workspace.agentId);
-        await expectComposerText(page, "Keep this thought");
+        await expectComposerText(page, "Keep this thought [File #1] ");
         await expect(page.getByText("unrelated.txt", { exact: true })).toBeVisible();
         await expect(page.getByTestId("composer-review-attachment-pill")).toHaveCount(0);
       });
@@ -1479,16 +1543,22 @@ test.describe("Touch composer tracks", () => {
       await expect(tasks).toBeVisible();
       await expect(subagents).toBeVisible();
       await expect(changes).toBeVisible();
+      const pills = [tasks, subagents, changes];
+      for (const pill of pills) expect(await pillFitsItsContent(pill)).toBe(true);
       await page.setViewportSize({ width: 200, height: 844 });
+      // The compact layout mounts a new composer, so check only after it replaces the wide one.
+      // Its status line scrolls the pills instead of squeezing their labels.
       await expectWorkspaceHeaderVisible(page);
-      await expect(tasks).toBeVisible();
-      await expect(subagents).toBeVisible();
-      await expect(changes).toBeVisible();
+      await expect(page.getByTestId("composer-status-line")).toBeVisible();
+      for (const pill of pills) await expect.poll(() => pillFitsItsContent(pill)).toBe(true);
       const track = page.getByTestId("composer-track-scroll");
       await swipeComposerTracks(page, "left");
       await expect.poll(() => trackScrollOffset(track)).toBeGreaterThan(0);
-      await swipeComposerTracks(page, "right");
-      await expect.poll(() => trackScrollOffset(track)).toBeLessThanOrEqual(1);
+      // In the phone's status line the track can scroll further than one swipe across it.
+      await expect(async () => {
+        await swipeComposerTracks(page, "right");
+        expect(await trackScrollOffset(track)).toBeLessThanOrEqual(1);
+      }).toPass({ timeout: 10_000 });
       await swipeComposerTracks(page, "left");
       await expect.poll(() => trackScrollOffset(track)).toBeGreaterThan(0);
       const sidebarSearch = page.getByTestId("sidebar-search");
@@ -1500,7 +1570,12 @@ test.describe("Touch composer tracks", () => {
       await waitForSettledPosition(sidebarSearch);
       await swipeTouchHorizontal(page, { startX: 180, endX: 10, y: 400, steps: 8 });
       await expect(sidebarSearch).not.toBeInViewport();
-      await expect(changes).toBeInViewport();
+      // The status line leaves the track a narrow window here, so the changes pill may still be
+      // scrolled out of it.
+      await expect(async () => {
+        await swipeComposerTracks(page, "left");
+        await expect(changes).toBeInViewport({ timeout: 1_000 });
+      }).toPass({ timeout: 10_000 });
       await changes.click();
       await expect(
         page.getByTestId("changes-header").filter({ visible: true }).first(),

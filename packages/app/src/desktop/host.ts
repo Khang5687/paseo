@@ -56,11 +56,41 @@ export interface DesktopDialogBridge {
   open?: (options?: DesktopDialogOpenOptions) => Promise<string | string[] | null>;
 }
 
+export interface DesktopSaveFileInput {
+  fileName: string;
+  /** The file's bytes. */
+  bytes?: Uint8Array;
+  /** Or a file in the app's managed attachment storage, which the shell copies itself. */
+  sourcePath?: string;
+  /** Show the native Save dialog; off writes to Downloads › Paseo. */
+  ask: boolean;
+}
+
+export type DesktopSaveFileResult =
+  | { status: "saved"; path: string; folderLabel: string }
+  | { status: "cancelled" };
+
+export interface DesktopFilesBridge {
+  save?: (input: DesktopSaveFileInput) => Promise<DesktopSaveFileResult>;
+  /** Shows a file this app saved in the system file manager. */
+  reveal?: (path: string) => Promise<void>;
+}
+
 export interface DesktopNotificationBridge {
   isSupported?: () => Promise<boolean>;
   sendNotification?: (
     payload: string | { title: string; body?: string; data?: Record<string, unknown> },
   ) => Promise<boolean>;
+}
+
+export type DesktopCleanShotOpenResult =
+  | { status: "opened" }
+  | { status: "not-found" }
+  | { status: "failed"; message: string };
+
+export interface DesktopCaptureBridge {
+  /** Opens CleanShot X's area picker (macOS only). */
+  openCleanShot?: () => Promise<DesktopCleanShotOpenResult>;
 }
 
 export interface DesktopOpenerBridge {
@@ -95,8 +125,23 @@ export interface DesktopWebUtilsBridge {
   getPathForFile?: (file: File) => string;
 }
 
+export interface DesktopTerminalContextMenuInput {
+  kind?: "terminal";
+  hasSelection?: boolean;
+  /** Adds an "Add note" item; desktops that predate notes ignore it. */
+  addNoteLabel?: string;
+  /** Echoed in the `terminal-context-menu-action` event so the right terminal handles it. */
+  requestId?: string;
+}
+
+/** Payload of the desktop `terminal-context-menu-action` event. */
+export interface DesktopTerminalContextMenuActionEvent {
+  action: "add-note";
+  requestId?: string;
+}
+
 export interface DesktopMenuBridge {
-  showContextMenu?: (input?: { kind?: "terminal"; hasSelection?: boolean }) => Promise<void>;
+  showContextMenu?: (input?: DesktopTerminalContextMenuInput) => Promise<void>;
   setCapturingShortcut?: (capturing: boolean) => Promise<void>;
   /** Answers an Edit menu command: whether an editor in the page took it. */
   reportEditCommand?: (requestId: string, handled: boolean) => Promise<void>;
@@ -120,6 +165,8 @@ export interface DesktopWindowBridge {
     handler: (event: TEvent) => void,
   ) => Promise<() => void> | (() => void);
   setBadgeCount?: (count?: number) => Promise<void>;
+  /** Fires with `{ focused }` when the OS window loses or gets focus. */
+  onFocusChanged?: (handler: (event: unknown) => void) => () => void;
   onDragDropEvent?: <TEvent = unknown>(
     handler: (event: TEvent) => void,
   ) => Promise<() => void> | (() => void);
@@ -273,7 +320,9 @@ export interface DesktopHostBridge {
   events?: DesktopEventsBridge;
   window?: DesktopWindowModuleBridge;
   dialog?: DesktopDialogBridge;
+  files?: DesktopFilesBridge;
   notification?: DesktopNotificationBridge;
+  capture?: DesktopCaptureBridge;
   opener?: DesktopOpenerBridge;
   editor?: DesktopEditorBridge;
   webUtils?: DesktopWebUtilsBridge;

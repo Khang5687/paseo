@@ -104,7 +104,9 @@ export function detectTerminalLocalLinks(line: string): TerminalParsedLink[] {
   const results = detectLinksViaSuffix(line);
   insertNonConflicting(results, detectPathsNoSuffix(line, unixLocalLinkClause));
   insertNonConflicting(results, detectPathsNoSuffix(line, winLocalLinkClause));
-  return results;
+  // `user@host:~/repo$ ` names the shell's folder, not a file: `$`, `#` and `%` are path
+  // characters, so the prompt would otherwise link to a file called `repo$` that never exists.
+  return results.filter((link) => link.suffix !== undefined || !/[$#%]$/.test(link.path.text));
 }
 
 function detectLinksViaSuffix(line: string): TerminalParsedLink[] {

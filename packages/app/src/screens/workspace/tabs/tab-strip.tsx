@@ -11,7 +11,13 @@ import React, {
   type ReactElement,
   type ReactNode,
 } from "react";
-import { Pressable, Text, View, type PointerEvent as RNPointerEvent } from "react-native";
+import {
+  Pressable,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type PointerEvent as RNPointerEvent,
+} from "react-native";
 import Columns2 from "lucide-react-native/icons/columns-2";
 import Rows2 from "lucide-react-native/icons/rows-2";
 import Ellipsis from "lucide-react-native/icons/ellipsis";
@@ -35,7 +41,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/component
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { useShortcutKeys } from "@/keyboard";
 import { WORKSPACE_SECONDARY_HEADER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
-import { CONTROL_HEIGHTS, controlHeightForLayout } from "@/components/ui/control-geometry";
+import {
+  CONTROL_HEIGHTS,
+  controlHeightForLayout,
+  TOUCH_TARGET,
+} from "@/components/ui/control-geometry";
+import { useTouchSlop, type TouchSlop } from "@/components/ui/touch-slop";
 import type { ShortcutKey } from "@/utils/format-shortcut";
 import { Shortcut } from "@/components/ui/shortcut";
 import { useWorkspaceTabLayout } from "@/screens/workspace/use-workspace-tab-layout";
@@ -93,6 +104,32 @@ const TAB_MODIFIED_DOT_SIZE = 8;
 const TAB_RAIL_GLYPH_SIZE = paneContentToolbarIconSize(false);
 const TAB_MIN_WIDTH = 64;
 const TAB_MAX_WIDTH = 160;
+/** A name is not cut beside an empty tab bar. */
+const TAB_ROOMY_WIDTH = 280;
+const TAB_TRAILING_WIDTH = 48;
+const TAB_CLOSE_SIZE = 18;
+const TAB_CLOSE_INSET = 4;
+const TAB_CLOSE_TOUCH_WIDTH = { normal: 36, bigger: TOUCH_TARGET };
+/** From this tab width up, the widest close reach leaves the near half of the tab free. */
+const TAB_FULL_CLOSE_REACH_WIDTH = TAB_CLOSE_TOUCH_WIDTH.bigger * 2;
+
+/**
+ * A finger's reach around the close button: the height of the tab row, and as wide as fits while
+ * the near half of a narrow tab still opens the tab.
+ */
+function tabCloseSlop(tabWidth: number): TouchSlop {
+  const vertical = (TOUCH_TARGET - TAB_CLOSE_SIZE) / 2;
+  const edgesFor = (touchWidth: number) => ({
+    top: vertical,
+    bottom: vertical,
+    left: Math.min(touchWidth, tabWidth / 2) - TAB_CLOSE_SIZE - TAB_CLOSE_INSET,
+    right: TAB_CLOSE_INSET,
+  });
+  return {
+    ...edgesFor(TAB_CLOSE_TOUCH_WIDTH.normal),
+    bigger: edgesFor(TAB_CLOSE_TOUCH_WIDTH.bigger),
+  };
+}
 
 const ThemedLoadingSpinner = withUnistyles(LoadingSpinner);
 const ThemedX = withUnistyles(X);
@@ -272,6 +309,18 @@ function WorkspaceExitFocusModeButton({
       </ToolbarButton>
     </View>
   );
+}
+
+// The pane does not take focus on a pointer down or focus on a tab chip, as when the chip was a
+// button: split-layout-pane-focus skips buttons, links and exempt elements, not tabs.
+const TAB_CHIP_DATASET = { paseoPaneFocusExempt: "true" } as const;
+
+interface TabKeyDownEvent {
+  key?: string;
+  repeat?: boolean;
+  target?: unknown;
+  currentTarget?: unknown;
+  preventDefault?: () => void;
 }
 
 export interface TabStripItem {
@@ -487,7 +536,16 @@ function TabChip({
     isFilled,
   });
   const showCloseButton = allowCloseButton && presentation.showCloseButton;
-  const showCloseControl = showCloseButton && (hovered || revealsWithoutHover || isClosingTab);
+  // Without a hover the close button is always there, so the name ends before it instead of
+  // running under its fade.
+  const hasOwnCloseRoom = showCloseButton && revealsWithoutHover;
+  const showCloseControl = showCloseButton && (hovered || hasOwnCloseRoom || isClosingTab);
+  // Capped, so only a tab too narrow for the full reach renders again after its first layout.
+  const [closeReachWidth, setCloseReachWidth] = useState(TAB_FULL_CLOSE_REACH_WIDTH);
+  const handleChipLayout = useCallback(({ nativeEvent }: LayoutChangeEvent) => {
+    setCloseReachWidth(Math.min(nativeEvent.layout.width, TAB_FULL_CLOSE_REACH_WIDTH));
+  }, []);
+  const closeSlop = useTouchSlop(useMemo(() => tabCloseSlop(closeReachWidth), [closeReachWidth]));
   const closeButtonDragBlockers = isWeb
     ? ({
         onPointerDown: (event: { stopPropagation?: () => void }) => {
@@ -502,10 +560,11 @@ function TabChip({
   const tabChipStyle = useCallback(
     () => [
       styles.tab,
+      hasOwnCloseRoom && styles.tabWithCloseRoom,
       isFilled && styles.tabFill(chipBackdrop),
       isWeb && isDragging && ({ cursor: "grabbing" } as object),
     ],
-    [chipBackdrop, isDragging, isFilled],
+    [chipBackdrop, hasOwnCloseRoom, isDragging, isFilled],
   );
 
   const handleTabPointerEnter = useCallback(() => {
@@ -539,6 +598,34 @@ function TabChip({
   }, []);
 
   const tabAccessibilityState = useMemo(() => ({ selected: isActive }), [isActive]);
+  // The chip is a tab, so dnd-kit's button role, its "sortable" description and its pressed state
+  // stay off it. Its focus stop and the instructions it points at for keyboard reordering stay.
+  const dragAttributes = useMemo(() => {
+    const {
+      role: _role,
+      "aria-roledescription": _roleDescription,
+      "aria-pressed": _pressed,
+      ...attributes
+    } = dragHandleProps?.attributes ?? {};
+    return attributes;
+  }, [dragHandleProps?.attributes]);
+  // react-native-web presses a Pressable on Space only for role="button", so the tab handles Space
+  // itself to keep the press it had as a button. dnd-kit's own key handler still runs first.
+  const dragListeners = dragHandleProps?.listeners;
+  const tabListeners = useMemo(() => {
+    if (!isWeb) return dragListeners;
+    const dragKeyDown = dragListeners?.onKeyDown;
+    return {
+      ...dragListeners,
+      onKeyDown: (event: TabKeyDownEvent) => {
+        if (typeof dragKeyDown === "function") dragKeyDown(event);
+        if (event.target !== event.currentTarget) return;
+        if (event.key !== " " && event.key !== "Spacebar") return;
+        event.preventDefault?.();
+        if (!event.repeat) handleSelect();
+      },
+    };
+  }, [dragListeners, handleSelect]);
   const testIdentity =
     tab.target.kind === "new_tab" ? tab.tabId : buildDeterministicWorkspaceTabId(tab.target);
   const tabLabelSkeletonStyle = styles.tabLabelSkeleton;
@@ -553,18 +640,20 @@ function TabChip({
       style={styles.tabHoverFrame}
       onPointerEnter={handleTabPointerEnter}
       onPointerLeave={handleTabPointerLeave}
+      onLayout={revealsWithoutHover ? handleChipLayout : undefined}
     >
       <ContextMenu key={tab.key}>
         <Tooltip delayDuration={400} enabledOnDesktop enabledOnMobile={false}>
           <TooltipTrigger asChild triggerRefProp="triggerRef">
             <ContextMenuTrigger
-              {...(dragHandleProps?.attributes as object | undefined)}
-              {...(dragHandleProps?.listeners as object | undefined)}
+              {...dragAttributes}
+              {...(tabListeners as object | undefined)}
+              dataSet={TAB_CHIP_DATASET}
               testID={`workspace-tab-${testIdentity}`}
               triggerRef={dragHandleProps?.setActivatorNodeRef as unknown as undefined}
               style={tabChipStyle}
               onPress={handleSelect}
-              accessibilityRole="button"
+              accessibilityRole="tab"
               accessibilityLabel={name}
               accessibilityState={tabAccessibilityState}
               aria-selected={isActive}
@@ -598,7 +687,7 @@ function TabChip({
               showCloseControl ? styles.tabTrailingOverlayShown : styles.tabTrailingOverlayHidden,
             ]}
           >
-            <TrailingActionScrim backdrop={chipBackdrop} />
+            <TabNameFade backdrop={chipBackdrop} hidden={hasOwnCloseRoom} />
             <Pressable
               {...(closeButtonDragBlockers as object | undefined)}
               testID={getCloseButtonTestId(tab)}
@@ -607,23 +696,20 @@ function TabChip({
               disabled={isClosingTab}
               onPressIn={handleCloseButtonPressIn}
               onPress={handleCloseButtonPress}
+              hitSlop={closeSlop.hitSlop}
               style={styles.tabCloseButton}
             >
               {({ hovered: closeHovered, pressed }) => {
                 const highlighted = closeHovered || pressed;
-                if (isClosingTab) {
-                  return (
-                    <ThemedLoadingSpinner
+                const Icon = isClosingTab ? ThemedLoadingSpinner : ThemedX;
+                return (
+                  <>
+                    <Icon
                       size={12}
                       uniProps={highlighted ? foregroundColorMapping : mutedColorMapping}
                     />
-                  );
-                }
-                return (
-                  <ThemedX
-                    size={12}
-                    uniProps={highlighted ? foregroundColorMapping : mutedColorMapping}
-                  />
+                    {closeSlop.area}
+                  </>
                 );
               }}
             </Pressable>
@@ -632,6 +718,16 @@ function TabChip({
 
         {renderMenu(tab, { index, tabCount, dismissHover })}
       </ContextMenu>
+    </View>
+  );
+}
+
+/** Fades a tab's name into the chip under a close button that lies over it. */
+function TabNameFade({ backdrop, hidden }: { backdrop: SurfaceBackdrop; hidden: boolean }) {
+  if (hidden) return null;
+  return (
+    <View style={styles.tabTrailingScrim} pointerEvents="none">
+      <TrailingActionScrim backdrop={backdrop} />
     </View>
   );
 }
@@ -654,6 +750,7 @@ function buildWorkspaceTabLayoutMetrics(input: {
     tabGap: TAB_CHIP_GAP,
     minTabWidth: TAB_MIN_WIDTH,
     maxTabWidth: TAB_MAX_WIDTH,
+    roomyTabWidth: TAB_ROOMY_WIDTH,
   };
 }
 
@@ -850,16 +947,21 @@ export function TabStrip({
   }, [clearPointer]);
 
   const tabItems = (
-    <SortableInlineList
-      data={tabs}
-      keyExtractor={tabKeyExtractor}
-      externalDndContext={externalDndContext}
-      activeId={activeDragKey}
-      getItemData={getTabDragData}
-      itemStyle={sortableItemStyle}
-      onItemLayout={tabsScroll.onItemLayout}
-      renderItem={renderTab}
-    />
+    <View
+      accessibilityRole="tablist"
+      style={[styles.tabsList, allowShrink && styles.tabsListFitContent]}
+    >
+      <SortableInlineList
+        data={tabs}
+        keyExtractor={tabKeyExtractor}
+        externalDndContext={externalDndContext}
+        activeId={activeDragKey}
+        getItemData={getTabDragData}
+        itemStyle={sortableItemStyle}
+        onItemLayout={tabsScroll.onItemLayout}
+        renderItem={renderTab}
+      />
+    </View>
   );
 
   const row = (
@@ -986,13 +1088,13 @@ const styles = StyleSheet.create((theme) => ({
     height: WORKSPACE_SECONDARY_HEADER_HEIGHT,
     borderBottomWidth: 1,
     borderBottomColor: theme.colors.border,
-    backgroundColor: theme.colors.surface0,
+    backgroundColor: theme.colors.canvas,
     flexDirection: "row",
     alignItems: "center",
     overflow: "visible",
   },
   tabsContainerSidebar: {
-    backgroundColor: theme.colors.surfaceSidebar,
+    backgroundColor: theme.colors.canvasSidebar,
   },
   tabsScroll: {
     minWidth: 0,
@@ -1015,7 +1117,18 @@ const styles = StyleSheet.create((theme) => ({
   tabsContent: {
     flexDirection: "row",
     alignItems: "center",
-    paddingHorizontal: TAB_ROW_PADDING_HORIZONTAL,
+    paddingRight: TAB_ROW_PADDING_HORIZONTAL,
+  },
+  // Tab positions are measured from this box and scrolled to in the row, so the row's left padding
+  // belongs inside it.
+  tabsList: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: TAB_ROW_PADDING_HORIZONTAL,
+  },
+  tabsListFitContent: {
+    flexShrink: 1,
+    minWidth: 0,
   },
   exitFocusModeSlot: {
     alignSelf: "stretch",
@@ -1047,11 +1160,14 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[1],
     // Neither the chip nor its wrappers may set `flexGrow`. React Native's Yoga lets a growing child
-    // fill a content-sized parent up to its `maxWidth`, which makes every short tab TAB_MAX_WIDTH
+    // fill a content-sized parent up to its `maxWidth`, which makes every short tab as wide as the widest
     // wide. The minimum sits here so the painted pill reaches it, not only the slot around it.
     flexShrink: 1,
     minWidth: TAB_MIN_WIDTH,
     userSelect: "none",
+  },
+  tabWithCloseRoom: {
+    paddingRight: TAB_CLOSE_SIZE + TAB_CLOSE_INSET * 2,
   },
   tabFill: (backdrop: SurfaceBackdrop) => ({
     backgroundColor: theme.colors[backdrop],
@@ -1128,12 +1244,21 @@ const styles = StyleSheet.create((theme) => ({
     top: 0,
     right: 0,
     bottom: 0,
-    width: 48,
-    borderTopRightRadius: theme.borderRadius.md,
-    borderBottomRightRadius: theme.borderRadius.md,
+    width: TAB_TRAILING_WIDTH,
     alignItems: "center",
     justifyContent: "center",
     zIndex: 2,
+  },
+  // Only the fade is clipped to the chip's corners, so the close button's touch area can reach
+  // past the chip.
+  tabTrailingScrim: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    borderTopRightRadius: theme.borderRadius.md,
+    borderBottomRightRadius: theme.borderRadius.md,
     overflow: "hidden",
   },
   tabTrailingOverlayShown: {
@@ -1144,9 +1269,9 @@ const styles = StyleSheet.create((theme) => ({
   },
   tabCloseButton: {
     position: "absolute",
-    right: 4,
-    width: 18,
-    height: 18,
+    right: TAB_CLOSE_INSET,
+    width: TAB_CLOSE_SIZE,
+    height: TAB_CLOSE_SIZE,
     borderRadius: theme.borderRadius.sm,
     alignItems: "center",
     justifyContent: "center",

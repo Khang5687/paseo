@@ -37,9 +37,14 @@ export function useWorkspaceRef(): WorkspaceRef {
   return workspace;
 }
 
+/** The enclosing workspace screen's model, or null where a panel shows outside one (the board). */
+export function useWorkspaceScreenModelIfAny(): WorkspaceScreenModel | null {
+  return useContext(WorkspaceScreenModelContext);
+}
+
 /** Returns the enclosing workspace screen's model. Throws outside a workspace screen. */
 export function useWorkspaceScreenModel(): WorkspaceScreenModel {
-  const model = useContext(WorkspaceScreenModelContext);
+  const model = useWorkspaceScreenModelIfAny();
   invariant(model, "WorkspaceScreenModelProvider is required");
   return model;
 }

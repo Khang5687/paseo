@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { QueryClient } from "@tanstack/react-query";
 import { DEFAULT_NOTIFICATION_PREFERENCES } from "@getpaseo/protocol/notification-preferences";
+import { DEFAULT_COMFORT_SETTINGS } from "@/appearance/comfort/settings";
 import {
   APP_SETTINGS_KEY,
   APP_SETTINGS_QUERY_KEY,
@@ -25,7 +26,7 @@ import {
   DEFAULT_SIDEBAR_ROW_ITEMS,
   SIDEBAR_ROW_ITEMS,
 } from "@/components/sidebar/display-preferences/row-items";
-import { DEFAULT_CONTENT_MAX_WIDTH, THEME_OPTIONS } from "@/styles/theme";
+import { DEFAULT_CONTENT_MAX_WIDTH, DEFAULT_DOT_COLORS, THEME_OPTIONS } from "@/styles/theme";
 
 const LEGACY_SETTINGS_KEY = "@paseo:settings";
 
@@ -106,6 +107,7 @@ describe("loadAppSettingsFromStorage", () => {
       theme: "dark",
       contentFontSize: 16,
       sendBehavior: "future-mode",
+      alternateSendBehavior: "future-mode",
       futureSetting: { enabled: true },
       sidebarRowItems: { host: false, futureRowItem: true },
     };
@@ -119,11 +121,59 @@ describe("loadAppSettingsFromStorage", () => {
 
     expect(result.theme).toBe("dark");
     expect(result.sendBehavior).toBe(DEFAULT_CLIENT_SETTINGS.sendBehavior);
+    expect(result.alternateSendBehavior).toBe("queue");
     expect(result.sidebarRowItems.host).toBe(false);
     // Settings saved before the item existed show the count.
     expect(result.sidebarRowItems.waitingCount).toBe(true);
     expect(result.sidebarRowItems.heartbeats).toBe(true);
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "null")).toEqual(stored);
+  });
+
+  it.each([
+    { sendBehavior: "queue", alternateSendBehavior: "interrupt" },
+    { sendBehavior: "steer", alternateSendBehavior: "queue" },
+    { sendBehavior: "interrupt", alternateSendBehavior: "queue" },
+  ] as const)(
+    "keeps the alternate send of settings saved before it was configurable: $sendBehavior",
+    async ({ sendBehavior, alternateSendBehavior }) => {
+      const deps = makeDeps({
+        storage: createInMemoryKeyValueStorage({
+          [APP_SETTINGS_KEY]: JSON.stringify({ contentFontSize: 16, sendBehavior }),
+        }),
+      });
+
+      expect((await loadAppSettingsFromStorage(deps)).alternateSendBehavior).toBe(
+        alternateSendBehavior,
+      );
+      expect(
+        JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "{}").alternateSendBehavior,
+      ).toBe(alternateSendBehavior);
+    },
+  );
+
+  it("defaults a fresh install to steer on Send and queue on the alternate", async () => {
+    const result = await loadAppSettingsFromStorage(makeDeps());
+
+    expect(result.sendBehavior).toBe("steer");
+    expect(result.alternateSendBehavior).toBe("queue");
+  });
+
+  it("keeps the alternate send the user picked independently of the default send", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ contentFontSize: 16, sendBehavior: "queue" }),
+      }),
+    });
+    await loadAppSettingsFromStorage(deps);
+    await saveAppSettings({
+      queryClient: new QueryClient(),
+      updates: { alternateSendBehavior: "steer" },
+      deps,
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+    expect(result.sendBehavior).toBe("queue");
+    expect(result.alternateSendBehavior).toBe("steer");
   });
   it("migrates a stored interrupt to steer and persists it", async () => {
     const deps = makeDeps({
@@ -141,6 +191,92 @@ describe("loadAppSettingsFromStorage", () => {
     expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "{}")).not.toHaveProperty(
       "needsWrite",
     );
+  });
+
+  it("moves the old Highlight colour into the Asks you dot colour and drops the old field", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({ signatureColor: "orange" }),
+      }),
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+
+    expect(result.dotColors).toEqual({ ...DEFAULT_DOT_COLORS, asksYou: "orange" });
+    const stored = JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "{}");
+    expect(stored.dotColors).toEqual({ ...DEFAULT_DOT_COLORS, asksYou: "orange" });
+    expect(stored).not.toHaveProperty("signatureColor");
+  });
+
+  it("keeps saved dot colours over an old Highlight value, and mends an unknown colour", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({
+          signatureColor: "orange",
+          dotColors: { ...DEFAULT_DOT_COLORS, command: "pink", failed: "chartreuse" },
+        }),
+      }),
+    });
+
+    const result = await loadAppSettingsFromStorage(deps);
+
+    expect(result.dotColors).toEqual({ ...DEFAULT_DOT_COLORS, command: "pink" });
+  });
+
+  it("defaults dot colours to teal commands and purple questions", async () => {
+    const result = await loadAppSettingsFromStorage(makeDeps());
+
+    expect(result.dotColors.command).toBe("teal");
+    expect(result.dotColors.asksYou).toBe("purple");
+  });
+
+  it("starts with Comfort off and all of its parts on", async () => {
+    expect((await loadAppSettingsFromStorage(makeDeps())).comfort).toEqual({
+      enabled: false,
+      biggerButtons: true,
+      lineSpace: true,
+      softerDark: true,
+      warmTint: true,
+      lessMotion: true,
+    });
+  });
+
+  it("keeps a part of Comfort off while the switch goes off and on", async () => {
+    const deps = makeDeps();
+    const queryClient = new QueryClient();
+    const save = (change: Partial<typeof DEFAULT_COMFORT_SETTINGS>) =>
+      saveAppSettings({
+        queryClient,
+        deps,
+        updates: (current) => ({ comfort: { ...current.comfort, ...change } }),
+      });
+
+    await save({ enabled: true });
+    await save({ warmTint: false });
+    await save({ enabled: false });
+    await save({ enabled: true });
+
+    expect((await loadAppSettingsFromStorage(deps)).comfort).toEqual({
+      ...DEFAULT_COMFORT_SETTINGS,
+      enabled: true,
+      warmTint: false,
+    });
+  });
+
+  it("mends one unreadable part of Comfort without losing the others", async () => {
+    const deps = makeDeps({
+      storage: createInMemoryKeyValueStorage({
+        [APP_SETTINGS_KEY]: JSON.stringify({
+          comfort: { enabled: true, lineSpace: "wide", lessMotion: false },
+        }),
+      }),
+    });
+
+    expect((await loadAppSettingsFromStorage(deps)).comfort).toEqual({
+      ...DEFAULT_COMFORT_SETTINGS,
+      enabled: true,
+      lessMotion: false,
+    });
   });
 
   it("keeps an explicit services choice over the legacy scripts fallback", async () => {
@@ -489,6 +625,26 @@ describe("loadAppSettingsFromStorage", () => {
     const result = await loadAppSettingsFromStorage(deps);
 
     expect(result.workspaceTitleSource).toBe("title");
+  });
+
+  it("keeps a chosen file upload limit and drops anything off the list back to 500 MB", async () => {
+    const GIB = 1024 * 1024 * 1024;
+    const load = async (stored: unknown) =>
+      (
+        await loadAppSettingsFromStorage(
+          makeDeps({
+            storage: createInMemoryKeyValueStorage({
+              [APP_SETTINGS_KEY]: JSON.stringify({ fileUploadLimitBytes: stored }),
+            }),
+          }),
+        )
+      ).fileUploadLimitBytes;
+
+    expect(await load(undefined)).toBe(500 * 1024 * 1024);
+    expect(await load(10 * GIB)).toBe(10 * GIB);
+    expect(await load(10 * GIB + 1)).toBe(500 * 1024 * 1024);
+    expect(await load(20 * GIB)).toBe(500 * 1024 * 1024);
+    expect(await load("1 GB")).toBe(500 * 1024 * 1024);
   });
 
   it("normalizes terminal scrollback lines from storage", async () => {

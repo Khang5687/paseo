@@ -3,6 +3,23 @@ import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { retainAttachmentForGarbageCollection } from "@/attachments/gc-retention";
 import { i18n } from "@/i18n/i18next";
 
+function describeSendError(error: unknown, failedToSendMessage: string | undefined): string {
+  // A lost connection reads as raw transport text ("Transport closed (code 1005)"), so say it in
+  // plain words. A message that never left (no "unknown" outcome) is not on the host; the text
+  // stays in the box. One that left may have run there, so its delivery is unconfirmed.
+  if (error instanceof DaemonConnectionError && error.code === "DAEMON_CONNECTION_LOST") {
+    return error.outcome === "unknown"
+      ? i18n.t("composer.errors.sendConnectionLost")
+      : i18n.t("composer.errors.notSentHostReconnecting");
+  }
+  // The host's answer to a repeated send whose first try it cannot account for.
+  if (error instanceof Error && error.message === "agent_request_outcome_unknown") {
+    return i18n.t("composer.errors.sendConnectionLost");
+  }
+  if (error instanceof Error) return error.message;
+  return failedToSendMessage ?? i18n.t("composer.errors.failedToSend");
+}
+
 export type AgentInputSubmitResult = "noop" | "queued" | "submitted" | "failed";
 
 function collectManagedAttachmentIds(attachments: readonly unknown[]): string[] {
@@ -52,8 +69,10 @@ export interface AgentInputSubmitActionInput<TAttachment> {
   queueMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
   submitMessage: (input: { message: string; attachments: TAttachment[] }) => Promise<void>;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
-  setUserInput: (text: string) => void;
-  setAttachments: (attachments: TAttachment[]) => void;
+  /** Empties the box: the message is on its way. */
+  clearInput: () => void;
+  /** Hands back a message that was not sent. The box may hold newer words, which stay. */
+  returnToInput: (input: { message: string; attachments: TAttachment[] }) => void;
   getDraftRevision: () => number;
   setSendError: (message: string | null) => void;
   setIsProcessing: (isProcessing: boolean) => void;
@@ -93,8 +112,7 @@ export async function submitAgentInput<TAttachment>(
   try {
     // Clear immediately so the submitted timeline row and composer state stay in sync.
     if (shouldClearOnSubmit) {
-      input.setUserInput("");
-      input.setAttachments([]);
+      input.clearInput();
     }
     const submittedRevision = shouldClearOnSubmit ? input.getDraftRevision() : null;
     input.setSendError(null);
@@ -110,10 +128,7 @@ export async function submitAgentInput<TAttachment>(
       return shouldQueue ? "queued" : "submitted";
     } catch (error) {
       input.onSubmitError?.(error);
-      if (shouldClearOnSubmit && input.getDraftRevision() === submittedRevision) {
-        input.setUserInput(trimmedMessage);
-        input.setAttachments(attachments);
-      }
+      if (shouldClearOnSubmit) input.returnToInput({ message: trimmedMessage, attachments });
       if (!(error instanceof SubmitErrorShownByCaller)) {
         input.setSendError(describeSendError(error, input.failedToSendMessage));
       }
@@ -126,18 +141,8 @@ export async function submitAgentInput<TAttachment>(
     }
   }
 }
-
 /**
  * A rejection whose message the caller already shows through the composer's `error` prop. The
  * composer restores the draft and keeps no copy of the message.
  */
 export class SubmitErrorShownByCaller extends Error {}
-
-function describeSendError(error: unknown, fallback?: string): string {
-  if (error instanceof DaemonConnectionError && error.code === "DAEMON_CONNECTION_LOST") {
-    return i18n.t("composer.errors.sendConnectionLost");
-  }
-  return error instanceof Error
-    ? error.message
-    : (fallback ?? i18n.t("composer.errors.failedToSend"));
-}

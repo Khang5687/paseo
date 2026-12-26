@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
 
@@ -268,6 +269,8 @@ function setupOmpConformanceSessions(
   defaultModel: { provider: string; id: string },
   oldModel: { provider: string; id: string },
 ): () => FakeOmpSession {
+  // OMP writes the file with the first prompt; without it the chat starts over instead of resuming.
+  writeFileSync(path.join(root, "omp-1.jsonl"), "");
   return configureResetModelRuntime(omp, {
     sessionId: "omp-1",
     root,

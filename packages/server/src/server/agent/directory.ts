@@ -30,6 +30,12 @@ import type {
   AgentStorage,
   StoredAgentRecord,
 } from "./agent-storage.js";
+import {
+  OWNER_VIEW,
+  visibleLabels,
+  withVisibleLinks,
+  type AgentView,
+} from "../hidden-chats/agent-view.js";
 
 /**
  * Which background agents a discovery read admits. An agent is effectively background when
@@ -171,9 +177,11 @@ function snapshotPriority(
     | "pendingPermissions"
     | "backgroundWork"
     | "waitingOn"
+    | "pausedBy"
   >,
 ) {
   return getAgentStatusPriority({
+    onHold: Boolean(agent.pausedBy),
     status: agent.status,
     requiresAttention: agent.requiresAttention,
     attentionReason: agent.attentionReason,
@@ -524,8 +532,24 @@ export class AgentDirectory {
       ): AgentSnapshotPayload;
       isProviderVisible(provider: string): boolean;
       registeredProviders(): readonly string[];
+      /**
+       * Fork (docs/hidden-chats.md): set for agent-facing callers. Hidden chats are left out,
+       * and a hidden parent's link is cut before label filters run.
+       */
+      view?: AgentView;
     },
   ) {}
+
+  private get view(): AgentView {
+    return this.deps.view ?? OWNER_VIEW;
+  }
+
+  private projectStored(
+    record: StoredAgentRecord,
+    providers: ReadonlySet<string>,
+  ): AgentSnapshotPayload {
+    return withVisibleLinks(this.deps.projectStored(record, providers), this.view);
+  }
 
   /** Human prompt recency includes archived/unavailable agents without projecting their UI payloads. */
   async workspaceLastUserMessageTimes(
@@ -606,9 +630,9 @@ export class AgentDirectory {
       visibility,
     );
     const matches = (agent: FilterableAgent) =>
-      matchesDirectoryFilter(agent, filter, backgroundWorkspaceIds);
+      matchesDirectoryFilter(agent, filter, backgroundWorkspaceIds, this.view);
     const providers = new Set(this.deps.registeredProviders());
-    const project = (record: StoredAgentRecord) => this.deps.projectStored(record, providers);
+    const project = (record: StoredAgentRecord) => this.projectStored(record, providers);
     const listing = { liveIds, providers, includeUnavailable: filter?.includeUnavailablePersisted };
     const stored = records
       .filter((record) => matches(record) && this.listsStored(record, listing))
@@ -622,7 +646,9 @@ export class AgentDirectory {
     project: (record: StoredAgentRecord) => AgentSnapshotPayload,
   ): Promise<AgentDirectoryCandidate[]> {
     const active = await Promise.all(
-      live.filter(matches).map((agent) => this.deps.projectLive(agent)),
+      live
+        .filter(matches)
+        .map(async (agent) => withVisibleLinks(await this.deps.projectLive(agent), this.view)),
     );
     return active
       .filter((agent) => matches(agent) && this.deps.isProviderVisible(agent.provider))
@@ -640,6 +666,7 @@ export class AgentDirectory {
   ): boolean {
     return (
       !listing.liveIds.has(agent.id) &&
+      !this.view.hides(agent.id) &&
       this.deps.isProviderVisible(agent.provider) &&
       (listing.includeUnavailable || isStoredAgentProviderAvailable(agent, listing.providers))
     );
@@ -671,6 +698,8 @@ export class AgentDirectory {
     const filter = input.filter.archivedOnly
       ? { ...input.filter, includeArchived: true }
       : input.filter;
+    // The database would match a hidden parent's link, which this caller must not see.
+    if (filter.labels && visibleLabels(filter.labels, this.view) !== filter.labels) return;
     const listed = (agent: DirectoryCandidate) =>
       agent.workspaceId !== undefined && matchesListingState(agent.listingState, filter);
     const order = databaseOrder(sort);
@@ -695,14 +724,14 @@ export class AgentDirectory {
       ? live.filter((agent) => agent.workspaceId === filter.workspaceId)
       : live;
     const providers = new Set(this.deps.registeredProviders());
-    const project = (record: StoredAgentRecord) => this.deps.projectStored(record, providers);
+    const project = (record: StoredAgentRecord) => this.projectStored(record, providers);
     const liveBackground = await this.backgroundWorkspaceIds(
       selectedLive,
       filter.includeBackground ?? false,
     );
     const liveListed = await this.liveCandidates(
       selectedLive,
-      (agent) => matchesDirectoryFilter(agent, filter, liveBackground),
+      (agent) => matchesDirectoryFilter(agent, filter, liveBackground, this.view),
       project,
     );
     let pendingLive = liveListed.filter(listed);
@@ -1040,6 +1069,7 @@ export class AgentDirectory {
 }
 
 type FilterableAgent = DiscoverableAgent & {
+  id: string;
   archivedAt?: string | null;
   labels?: Record<string, string>;
 };
@@ -1048,11 +1078,14 @@ function matchesDirectoryFilter(
   agent: FilterableAgent,
   filter: AgentDirectoryFilter | undefined,
   backgroundWorkspaceIds: ReadonlySet<string>,
+  view: AgentView,
 ): boolean {
+  if (view.hides(agent.id)) return false;
+  const labels = agent.labels ? visibleLabels(agent.labels, view) : undefined;
   return (
     (filter?.includeArchived || !agent.archivedAt) &&
     admitsIn(agent, backgroundWorkspaceIds, filter?.includeBackground ?? false) &&
-    Object.entries(filter?.labels ?? {}).every(([key, value]) => agent.labels?.[key] === value)
+    Object.entries(filter?.labels ?? {}).every(([key, value]) => labels?.[key] === value)
   );
 }
 

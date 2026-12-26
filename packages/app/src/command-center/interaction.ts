@@ -44,9 +44,12 @@ interface ResultsInput {
  * pressing Enter while the current query is still loading queues confirmation until that exact
  * query settles, unless cancelled by further typing, arrow keys, scope change, or close.
  */
-export function createCommandCenterInteraction(scrollToOffset: (offset: number) => void) {
+export function createCommandCenterInteraction(
+  scrollToOffset: (offset: number) => void,
+  initialQuery = "",
+) {
   let snapshot: Snapshot = {
-    query: "",
+    query: initialQuery,
     projectedQuery: "",
     activeId: null,
     pointerHoverEnabled: false,

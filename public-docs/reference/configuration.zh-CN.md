@@ -75,7 +75,7 @@ nav: 配置
 | ---------------------------------------- | ------------------------------------------------------------------------ | ------------------- | ------------------------------------------------------------------------------------------ |
 | `agents.providers`                       | `Record<string, ProviderOverride>`                                       | —                   | 内置 Provider 覆盖项与自定义 Provider 定义。见[自定义 Provider](/docs/providers/custom)。  |
 | `agents.idleRuntimeCleanup`              | `boolean`                                                                | `true`              | 在可恢复的 Agent 空闲 1 小时后释放其运行时进程。                                           |
-| `agents.resumeOnStartup`                 | `boolean`                                                                | `false`             | daemon 启动时自动恢复被中断的 Agent。                                                      |
+| `agents.resumeOnStartup`                 | `boolean`                                                                | `true`              | daemon 启动时自动恢复被中断的 Agent。                                                      |
 | `agents.resumePrompt`                    | `string`                                                                 | `"Resume working."` | 由 `agents.resumeOnStartup` 恢复 Agent 时发送的提示词。                                    |
 | `agents.catalogRefreshTimeoutMs`         | `number`                                                                 | Provider 默认值     | 刷新 Provider 模型目录的超时时间（毫秒，正整数，最大 `2147483647`）。                      |
 | `agents.metadataGeneration.providers`    | `Array<{ provider: string, model?: string, thinkingOptionId?: string }>` | `[]`（自动模式）    | 用于生成工作区标题、分支名、提交信息和 PR 文案的模型优先级列表。为空或省略时使用自动模式。 |
@@ -212,6 +212,7 @@ nav: 配置
 | `PASEO_HOSTNAMES`                    | 以逗号分隔的条目追加到 `daemon.hostnames`（`true` 允许任意主机）。替代已弃用的 `PASEO_ALLOWED_HOSTS`。 |
 | `PASEO_CORS_ORIGINS`                 | 以逗号分隔的来源追加到 `daemon.cors.allowedOrigins`。                                                  |
 | `PASEO_TRUSTED_PROXIES`              | 覆盖 `daemon.trustedProxies`（`true`、`false` 或逗号分隔的代理列表）。                                 |
+| `PASEO_PRIVATE_ENV`                  | 以逗号分隔、只供 daemon 读取的变量名。Agent、终端、脚本和插件启动时不会带上它们。                      |
 | `PASEO_APP_BASE_URL`                 | 覆盖 `app.baseUrl`。                                                                                   |
 | `PASEO_RELAY_ENABLED`                | 覆盖 `daemon.relay.enabled`（`true`/`false`/`1`/`0`/`yes`/`no`/`on`/`off`）。                          |
 | `PASEO_RELAY_ENDPOINT`               | 覆盖 `daemon.relay.endpoint`。                                                                         |
@@ -235,32 +236,40 @@ nav: 配置
 | `PASEO_LOG_FORMAT`                   | 旧版控制台日志格式覆盖项。                                                                             |
 | `MCP_DEBUG`                          | 设为 `1` 以启用详细的内部 MCP 调试日志。                                                               |
 
+`PASEO_PRIVATE_ENV` 只用于密钥。如果把 `PASEO_HOME` 或代理设置等变量列进去，daemon 自己也会读不到它们。请在启动 daemon 的服务中设置该列表和密钥，并通过该服务重启：从 Agent 或终端启动的 daemon 两者都没有。
+
 ### 语音与听写 {#speech-and-voice}
 
-| 变量                                        | 覆盖项或行为                                                                  |
-| ------------------------------------------- | ----------------------------------------------------------------------------- |
-| `PASEO_DICTATION_ENABLED`                   | 覆盖 `features.dictation.enabled`。                                           |
-| `PASEO_DICTATION_STT_PROVIDER`              | 覆盖 `features.dictation.stt.provider`（`local` 或 `openai`）。               |
-| `PASEO_DICTATION_LOCAL_STT_MODEL`           | 覆盖本地听写 STT 模型 ID。                                                    |
-| `PASEO_DICTATION_LANGUAGE`                  | 覆盖听写 STT 语言（同时作为语音模式 STT 语言的后备项）。                      |
-| `PASEO_VOICE_MODE_ENABLED`                  | 覆盖 `features.voiceMode.enabled`。                                           |
-| `PASEO_VOICE_LLM_PROVIDER`                  | 覆盖 `features.voiceMode.llm.provider`。                                      |
-| `PASEO_VOICE_STT_PROVIDER`                  | 覆盖 `features.voiceMode.stt.provider`（`local` 或 `openai`）。               |
-| `PASEO_VOICE_TTS_PROVIDER`                  | 覆盖 `features.voiceMode.tts.provider`（`local` 或 `openai`）。               |
-| `PASEO_VOICE_TURN_DETECTION_PROVIDER`       | 覆盖 `features.voiceMode.turnDetection.provider`（`local` 或 `openai`）。     |
-| `PASEO_VOICE_LOCAL_STT_MODEL`               | 覆盖本地语音模式 STT 模型 ID。                                                |
-| `PASEO_VOICE_LOCAL_TTS_MODEL`               | 覆盖本地语音模式 TTS 模型 ID。                                                |
-| `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`          | 覆盖本地 TTS 的 `features.voiceMode.tts.speakerId`。                          |
-| `PASEO_VOICE_LOCAL_TTS_SPEED`               | 覆盖本地 TTS 的 `features.voiceMode.tts.speed`。                              |
-| `PASEO_VOICE_LANGUAGE`                      | 覆盖语音模式 STT 语言。                                                       |
-| `PASEO_LOCAL_MODELS_DIR`                    | 覆盖 `providers.local.modelsDir`。                                            |
-| `STT_MODEL`                                 | 覆盖 OpenAI STT 模型 ID。                                                     |
-| `STT_CONFIDENCE_THRESHOLD`                  | 覆盖 OpenAI STT 置信度阈值。                                                  |
-| `TTS_MODEL`                                 | 覆盖 OpenAI TTS 模型 ID（默认 `"tts-1"`）。                                   |
-| `TTS_VOICE`                                 | 覆盖 OpenAI TTS 声音（默认 `"alloy"`）。                                      |
-| `OPENAI_API_KEY`、`OPENAI_BASE_URL`         | 当站点配置与端点专用变量均未设置时，作为 OpenAI API 密钥和基础 URL 的后备值。 |
-| `OPENAI_STT_API_KEY`、`OPENAI_STT_BASE_URL` | 未在 `config.json` 中保存时，作为 OpenAI STT API 密钥和基础 URL 的后备值。    |
-| `OPENAI_TTS_API_KEY`、`OPENAI_TTS_BASE_URL` | 未在 `config.json` 中保存时，作为 OpenAI TTS API 密钥和基础 URL 的后备值。    |
+| 变量                                        | 覆盖项或行为                                                                                             |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `PASEO_DICTATION_ENABLED`                   | 覆盖 `features.dictation.enabled`。                                                                      |
+| `PASEO_DICTATION_STT_PROVIDER`              | 覆盖 `features.dictation.stt.provider`（`local`、`openai`、`elevenlabs`，或 `voice` 表示跟随语音模式）。 |
+| `PASEO_DICTATION_LOCAL_STT_MODEL`           | 覆盖本地听写 STT 模型 ID。                                                                               |
+| `PASEO_DICTATION_LANGUAGE`                  | 覆盖听写 STT 语言（同时作为语音模式 STT 语言的后备项）。                                                 |
+| `PASEO_VOICE_MODE_ENABLED`                  | 覆盖 `features.voiceMode.enabled`。                                                                      |
+| `PASEO_VOICE_LLM_PROVIDER`                  | 覆盖 `features.voiceMode.llm.provider`。                                                                 |
+| `PASEO_VOICE_STT_PROVIDER`                  | 覆盖 `features.voiceMode.stt.provider`（`local`、`openai` 或 `elevenlabs`）。                            |
+| `PASEO_VOICE_TTS_PROVIDER`                  | 覆盖 `features.voiceMode.tts.provider`（`local`、`openai`、`elevenlabs` 或 `mistral`）。                 |
+| `PASEO_VOICE_TURN_DETECTION_PROVIDER`       | 覆盖 `features.voiceMode.turnDetection.provider`（`local` 或 `openai`）。                                |
+| `PASEO_VOICE_LOCAL_STT_MODEL`               | 覆盖本地语音模式 STT 模型 ID。                                                                           |
+| `PASEO_VOICE_LOCAL_TTS_MODEL`               | 覆盖本地语音模式 TTS 模型 ID。                                                                           |
+| `PASEO_VOICE_LOCAL_TTS_SPEAKER_ID`          | 覆盖本地 TTS 的 `features.voiceMode.tts.speakerId`。                                                     |
+| `PASEO_VOICE_LOCAL_TTS_SPEED`               | 覆盖本地 TTS 的 `features.voiceMode.tts.speed`。                                                         |
+| `PASEO_VOICE_LOCAL_TTS_THREADS`             | 覆盖本地 TTS 的 `features.voiceMode.tts.numThreads`。                                                    |
+| `PASEO_VOICE_TRACE_DIR`                     | 语音追踪的写入目录（默认 `~/.local/state/paseo/voice-trace`）。                                          |
+| `PASEO_VOICE_LANGUAGE`                      | 覆盖语音模式 STT 语言。                                                                                  |
+| `PASEO_LOCAL_MODELS_DIR`                    | 覆盖 `providers.local.modelsDir`。                                                                       |
+| `STT_MODEL`                                 | 覆盖 OpenAI STT 模型 ID。                                                                                |
+| `STT_CONFIDENCE_THRESHOLD`                  | 覆盖 OpenAI STT 置信度阈值。                                                                             |
+| `TTS_MODEL`                                 | 覆盖 OpenAI TTS 模型 ID（默认 `"tts-1"`）。                                                              |
+| `TTS_VOICE`                                 | 覆盖 OpenAI TTS 声音（默认 `"alloy"`）。                                                                 |
+| `OPENAI_API_KEY`、`OPENAI_BASE_URL`         | 当站点配置与端点专用变量均未设置时，作为 OpenAI API 密钥和基础 URL 的后备值。                            |
+| `OPENAI_STT_API_KEY`、`OPENAI_STT_BASE_URL` | 未在 `config.json` 中保存时，作为 OpenAI STT API 密钥和基础 URL 的后备值。                               |
+| `OPENAI_TTS_API_KEY`、`OPENAI_TTS_BASE_URL` | 未在 `config.json` 中保存时，作为 OpenAI TTS API 密钥和基础 URL 的后备值。                               |
+| `ELEVENLABS_API_KEY`、`ELEVENLABS_BASE_URL` | ElevenLabs 语音和 Scribe 收听使用的密钥和端点。只从环境变量读取。                                        |
+| `MISTRAL_VIBE_API_KEY`                      | Voxtral 收听和“整理我的话”使用的 Mistral 密钥。只从环境变量读取。                                        |
+| `ELEVENLABS_VOICE_ID`                       | 在两种路线上覆盖 ElevenLabs 音色。                                                                       |
+| `OPENROUTER_API_KEY`、`OPENROUTER_BASE_URL` | 通过 OpenRouter 使用 ElevenLabs 语音时的密钥和端点（不用于 Scribe）。只从环境变量读取。                  |
 
 ### Hub CLI {#hub-cli}
 

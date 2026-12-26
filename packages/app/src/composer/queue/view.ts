@@ -1,6 +1,23 @@
 import type { PaseoAgentQueueItem } from "@getpaseo/client";
+import { splitTodoRunResults } from "@getpaseo/protocol/owner-todo-commands";
+import { unwrapScriptMessage } from "@getpaseo/protocol/script-message";
+import { unwrapSpokenInput } from "@getpaseo/protocol/voice/spoken-input";
 import type { TFunction } from "i18next";
 import type { AgentQueueSnapshot } from "@/agent-queue";
+import { runTitle } from "@/code-run/run-title";
+
+/** Past this many rows the track shows only the first `COLLAPSED_ROWS` until expanded. */
+const COLLAPSE_PAST_ROWS = 3;
+const COLLAPSED_ROWS = 2;
+
+/**
+ * How many rows show until he asks for all of them. With the keyboard up on a phone, two rows and
+ * the message box leave nothing of the chat he is answering, so there the queue is only its header.
+ */
+export function foldedRowCount(total: number, crowded: boolean): number {
+  if (crowded) return total > 1 ? 0 : total;
+  return total > COLLAPSE_PAST_ROWS ? COLLAPSED_ROWS : total;
+}
 
 export interface QueueRowView {
   id: string;
@@ -28,6 +45,8 @@ interface PresentQueueContext {
   providerLabel: (provider: string) => string;
   /** Accepted message ids already committed to the live timeline (only hides `dispatching` rows). */
   deliveredIds?: ReadonlySet<string>;
+  /** The running compaction is all that holds the queue. */
+  waitsForCompaction?: boolean;
 }
 
 export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueContext): QueueView {
@@ -56,11 +75,16 @@ export function presentQueue(queue: AgentQueueSnapshot, context: PresentQueueCon
       canEdit: item.sender.kind === "user",
       disabled: item.state === "dispatching" || queue.busy.has(item.id),
     })),
-    notice:
-      queue.held && visibleItems.length > 0 && !anyDelivered
-        ? context.t("composer.queue.paused")
-        : null,
+    notice: visibleItems.length > 0 && !anyDelivered ? presentNotice(queue, context) : null,
   };
+}
+
+function presentNotice(
+  { held }: AgentQueueSnapshot,
+  { t, waitsForCompaction }: PresentQueueContext,
+): string | null {
+  if (held) return t("composer.queue.paused");
+  return waitsForCompaction ? t("composer.queue.compacting") : null;
 }
 
 function presentSender(
@@ -69,7 +93,10 @@ function presentSender(
 ): Pick<QueueRowView, "icon" | "label" | "preview"> {
   const { sender } = item;
   if (sender.kind === "user") {
-    return { icon: null, label: null, preview: item.text };
+    const { text, runs } = splitTodoRunResults(item.text);
+    const words = unwrapSpokenInput(text) ?? unwrapScriptMessage(text) ?? text;
+    const preview = [words, ...runs.map((run) => runTitle(run, t))].filter(Boolean).join("\n");
+    return { icon: null, label: null, preview };
   }
   if (sender.kind === "change_request_update") {
     const isMergeRequest = sender.url.includes("/merge_requests/");
@@ -83,6 +110,14 @@ function presentSender(
   // Messages written for agents open with blank lines and markup. Run them together so the
   // two preview lines carry text.
   const preview = item.text.replace(/\s+/g, " ").trim();
+  if (sender.kind === "agent_message" && sender.ownerRelay) {
+    const chat = sender.ownerRelay.agentId ? agentTitle(sender.ownerRelay.agentId) : null;
+    return {
+      icon: "agent",
+      label: chat ? t("hiddenChats.relayedBy", { name: chat }) : t("hiddenChats.relayedByUnknown"),
+      preview,
+    };
+  }
   if (sender.kind === "agent_message") {
     return { icon: "agent", label: t("composer.queue.sentBy", { title }), preview };
   }

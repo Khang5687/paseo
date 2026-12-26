@@ -1,10 +1,22 @@
+import {
+  array,
+  assert as assertProperty,
+  boolean,
+  constantFrom,
+  double,
+  integer,
+  option,
+  property,
+  record,
+} from "fast-check";
 import React, { act, useCallback, useState, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { Pressable, Text, View } from "react-native";
+import { Pressable, Text, View, type ViewStyle } from "react-native";
 import { CoreRegistriesProvider } from "@/core-actions/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RetainedPanelActivity } from "@/components/retained-panel";
 import { MobilePanelsProvider } from "@/mobile-panels/provider";
+import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import {
   ComposerTrackBar,
   ComposerTrackPill,
@@ -39,12 +51,14 @@ function mount(node: ReactNode): HTMLDivElement {
   return container;
 }
 
-afterEach(() => {
+function unmountAll() {
   for (const entry of mounted.splice(0)) {
     act(() => entry.root.unmount());
     entry.container.remove();
   }
-});
+}
+
+afterEach(unmountAll);
 
 function click(element: Element): void {
   act(() => {
@@ -197,6 +211,28 @@ describe("composer track panel", () => {
     expect(select).toHaveBeenCalledTimes(1);
     expect(isPanelOpen()).toBe(false);
   });
+
+  it("titles the popover with the panel title and the pill's own text", () => {
+    mount(
+      <ComposerTrackPill
+        testID="pill"
+        segments={[
+          { bucket: "running", text: "1 working" },
+          { bucket: "failed", text: "2 failed" },
+        ]}
+        panelTitle="Subagents"
+      >
+        <ComposerTrackRow accessibilityLabel="Subagent one" testID="row">
+          <Text>Subagent one</Text>
+        </ComposerTrackRow>
+      </ComposerTrackPill>,
+    );
+
+    expect(row("pill-panel-title")).toBeNull();
+    openPanel();
+
+    expect(row("pill-panel-title")?.textContent).toBe("Subagents · 1 working · 2 failed");
+  });
 });
 
 const BAR_PILL_STYLE = { width: 120, height: 32 };
@@ -238,6 +274,83 @@ function hitTest(x: number, y: number): Element | null {
   return document.elementFromPoint(x, y);
 }
 
+const NEXT_SEGMENTS: ComposerTrackPillSegment[] = [{ bucket: "running", text: "1 working" }];
+
+/** Two pills over a message box as wide as `style` says, on a phone or not. */
+function twoPills(first: ComposerTrackPillSegment, isPhone: boolean, style: ViewStyle) {
+  const segments = [first];
+  return (
+    <CompactViewportContext value={isPhone}>
+      <MobilePanelsProvider>
+        <View style={style}>
+          <ComposerTrackBar>
+            <ComposerTrackPill testID="pill" segments={segments} panelTitle="First">
+              <Text>{first.text}</Text>
+            </ComposerTrackPill>
+            <ComposerTrackPill testID="next" segments={NEXT_SEGMENTS} panelTitle="Next">
+              <Text>1 working</Text>
+            </ComposerTrackPill>
+          </ComposerTrackBar>
+        </View>
+      </MobilePanelsProvider>
+    </CompactViewportContext>
+  );
+}
+
+/** How wide and high the parts of the first pill are, without its label. */
+function sizesBesideLabel() {
+  return [...byTestID("pill-segment-0").children]
+    .filter((_, index) => index !== 1)
+    .map((part) => {
+      const { width, height } = part.getBoundingClientRect();
+      return { width: Math.round(width), height: Math.round(height) };
+    });
+}
+
+const pillWords = array(constantFrom("on hold", "Fork build 412", "đang chờ", "y".repeat(40)), {
+  minLength: 1,
+  maxLength: 12,
+}).map((words) => words.join(" "));
+
+it("rule: a long label never pushes the next pill out of view, and its own mark and bar stay whole", () => {
+  assertProperty(
+    property(
+      integer({ min: 320, max: 1280 }),
+      pillWords,
+      record({
+        bucket: constantFrom("done", "failed", "running", "needs_input"),
+        progress: option(
+          record({ fraction: double({ min: 0, max: 1, noNaN: true }), striped: boolean() }),
+          { nil: undefined },
+        ),
+        suffix: option(constantFrom("+2 more"), { nil: undefined }),
+      }),
+      (width, text, { bucket, progress, suffix }) => {
+        unmountAll();
+        const chat = { position: "relative", width, height: 120 } as const;
+        mount(twoPills({ bucket, text: "a", suffix, progress }, width < 600, chat));
+        const whole = sizesBesideLabel();
+        unmountAll();
+        mount(twoPills({ bucket, text, suffix, progress }, width < 600, chat));
+        const line = byTestID("composer-track-scroll").getBoundingClientRect();
+        const shown = byTestID("pill").getBoundingClientRect();
+        // At least the mark of the next pill and its first letters.
+        expect(byTestID("next").getBoundingClientRect().left).toBeLessThan(line.right - 44);
+        const parts = [...byTestID("pill-segment-0").children];
+        expect(parts).toHaveLength(2 + (suffix ? 1 : 0) + (progress ? 1 : 0));
+        expect(sizesBesideLabel()).toEqual(whole);
+        for (const part of parts) {
+          const { left, right, width: partWidth } = part.getBoundingClientRect();
+          expect(partWidth).toBeGreaterThan(0);
+          expect(left).toBeGreaterThanOrEqual(shown.left);
+          expect(right).toBeLessThanOrEqual(shown.right);
+        }
+      },
+    ),
+    { numRuns: 30 },
+  );
+});
+
 describe("composer track bar", () => {
   // Android's horizontal ScrollView ignores the drag unless the scroller itself can be touched.
   // Browsers scroll either way, so this is the only part of that bug a browser can see.
@@ -256,6 +369,44 @@ describe("composer track bar", () => {
     expect(emptyX).toBeGreaterThan(pillRect.right);
 
     expect(hitTest(emptyX, pillRect.top + pillRect.height / 2)).toBe(transcript);
+  });
+
+  it("caps a pill with a long label, so the next pill stays in view", () => {
+    const reason =
+      "on hold while you work through the account list yourself. The list is in the shared drive under accounts, sorted by region and then by the date each account was opened.";
+    mount(
+      <MobilePanelsProvider>
+        <View style={WIDE_HOST}>
+          <View testID="transcript" style={TRANSCRIPT_STYLE} />
+          <ComposerTrackBar>
+            <ComposerTrackPill
+              testID="pill"
+              segments={[{ bucket: "done", text: `5 on hold · ${reason}` }]}
+              panelTitle="On hold"
+            >
+              <Text testID="full-reason">{reason}</Text>
+            </ComposerTrackPill>
+            <View testID="bar-pill-next" style={BAR_PILL_STYLE} />
+          </ComposerTrackBar>
+        </View>
+      </MobilePanelsProvider>,
+    );
+
+    const pillRect = pill().getBoundingClientRect();
+    expect(pillRect.width).toBeLessThanOrEqual(320);
+    const labelText = Array.from(byTestID("pill-segment-0").querySelectorAll("*")).find(
+      (element) => element.textContent?.startsWith("5 on hold") && element.children.length === 0,
+    );
+    if (!(labelText instanceof HTMLElement)) throw new Error("pill label did not render");
+    expect(getComputedStyle(labelText).textOverflow).toBe("ellipsis");
+    expect(labelText.scrollWidth).toBeGreaterThan(labelText.clientWidth);
+
+    const next = byTestID("bar-pill-next").getBoundingClientRect();
+    expect(next.left).toBeLessThan(byTestID("composer-track-scroll").getBoundingClientRect().right);
+
+    openPanel();
+    expect(isPanelOpen()).toBe(true);
+    expect(row("full-reason")?.textContent).toBe(reason);
   });
 
   it("does not intercept touches on the right edge fade shade", () => {

@@ -1,0 +1,8 @@
+{
+  "pr": 259,
+  "title": "feat(fork): download and test the Mac update in the background",
+  "tests": [
+    "packages/desktop/src/features/fork-update.test.ts",
+    "packages/app/src/fork-updates/model.test.ts"
+  ]
+}

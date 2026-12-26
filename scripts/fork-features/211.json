@@ -1,0 +1,5 @@
+{
+  "pr": 211,
+  "title": "fix(fork): cross-build the Mac app with the .icns icon",
+  "tests": ["scripts/fork-mac-signing.test.mjs"]
+}

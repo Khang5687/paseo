@@ -106,7 +106,16 @@ export class OmpUsagePoller {
     this.publishUsage(stats, turnId);
   }
 
-  async refresh(): Promise<void> {
+  /**
+   * Reads usage once outside the turn poll: after a manual compact (an active turn keeps
+   * polling), or when a resumed session first gets a subscriber. A turn that starts meanwhile
+   * owns usage reporting, so its result wins. Resolves with the context size it read.
+   */
+  async refresh(): Promise<number | undefined> {
+    if (this.closed) {
+      return;
+    }
+    const refreshGeneration = this.generation;
     let stats: OmpSessionStats;
     try {
       stats = await this.options.readStats();
@@ -114,7 +123,11 @@ export class OmpUsagePoller {
       if (!this.closed) this.options.onPollError(error);
       return;
     }
-    if (!this.closed) this.publishUsage(stats);
+    if (this.closed || this.generation !== refreshGeneration) {
+      return;
+    }
+    this.publishUsage(stats);
+    return stats.contextUsage?.tokens ?? undefined;
   }
 
   close(): void {

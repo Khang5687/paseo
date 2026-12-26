@@ -1,5 +1,7 @@
 export type {
   UsageSourceRegistration,
+  UsageSourceAction,
+  UsageSourceReplacement,
   UsageReport,
   UsageWindow,
   UsageBalance,
@@ -25,6 +27,7 @@ export type {
   PluginAgentMessageBeforeRequest,
   PluginAgentPermissionDecision,
   PluginCallOrigin,
+  PluginCallRoute,
   SessionScope,
 } from "./access.js";
 export type {

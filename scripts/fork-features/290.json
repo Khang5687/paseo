@@ -1,0 +1,5 @@
+{
+  "pr": 290,
+  "title": "fix(fork): follow upstream's build:desktop split into build:package",
+  "tests": ["scripts/fork-update-checkout.test.mjs"]
+}

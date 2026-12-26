@@ -5,9 +5,17 @@ import type {
 } from "@getpaseo/protocol/agent-types";
 import type { ScheduleSummary } from "@getpaseo/protocol/schedule/types";
 import type { FormPreferences } from "@/create-agent-preferences/preferences";
+import {
+  assert as assertProperty,
+  constantFrom,
+  integer,
+  oneof,
+  property,
+  shuffledSubarray,
+} from "fast-check";
 import { describe, expect, it } from "vitest";
 import { buildProjectOptionId, type ScheduleProjectTarget } from "./schedule-project-targets";
-import { openScheduleForm, type ScheduleFormSnapshot } from "./schedule-form-model";
+import { MAX_RUNS_ERROR, openScheduleForm, type ScheduleFormSnapshot } from "./schedule-form-model";
 
 type TestSchedule = ScheduleSummary & { serverId: string; serverName: string };
 
@@ -185,6 +193,118 @@ function openWithHosts(snapshot: ScheduleFormSnapshot) {
 function applyPreferences(form: ReturnType<typeof open>, preferences: FormPreferences) {
   form.applyPreferences(preferences);
 }
+
+const STEPS = ["prompt", "project", "model"] as const;
+const anyMaxRuns = oneof(
+  integer({ min: -5, max: 500 }).map(String),
+  constantFrom("", "  ", " 7 ", "2.5", "abc", "1e3", "٣", "99999999999999999999"),
+);
+
+it("rule: Create is ready, or the form says what is still missing", () => {
+  assertProperty(
+    property(shuffledSubarray([...STEPS]), anyMaxRuns, (steps, maxRuns) => {
+      const form = open({
+        mode: "create",
+        defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+      });
+      const isPicked = { prompt: false, project: false, model: false };
+      form.setMaxRuns(maxRuns);
+      for (const step of steps) {
+        isPicked[step] = true;
+        if (step === "prompt") form.setPrompt("Run on a selected project.");
+        if (step === "project") {
+          form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+          form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+          // Another project can have other models, so he picks one again.
+          isPicked.model = false;
+        }
+        // The list of models comes with the project.
+        if (step === "model") {
+          if (isPicked.project) form.setModel("mock", "model-a");
+          else isPicked.model = false;
+        }
+        const { canSubmit, submitBlocker, maxRunsError } = form.getState();
+        const isWholeNumber = maxRuns.trim() === "" || /^[1-9]\d{0,14}$/.test(maxRuns.trim());
+        expect(submitBlocker).toBe(STEPS.find((name) => !isPicked[name]) ?? null);
+        expect(maxRunsError).toBe(isWholeNumber ? null : MAX_RUNS_ERROR);
+        expect(canSubmit).toBe(submitBlocker === null && maxRunsError === null);
+      }
+    }),
+  );
+});
+
+/** Where he came from: a chat on one of the two hosts, one on a host that is gone, or no chat. */
+const STARTS = {
+  "chat on host a": { serverId: "host-a", cwd: "/repo/a", provider: "mock", model: "model-a" },
+  "chat on host b": {
+    serverId: "host-b",
+    cwd: "/repo/b",
+    provider: "mock",
+    model: "model-b",
+    thinkingOptionId: "low",
+  },
+  "project without an agent": { serverId: "host-a", cwd: "/repo/a" },
+  "chat on a host that is gone": { serverId: "host-c", cwd: "/repo/c", provider: "mock" },
+  "no chat": null,
+};
+const LAST_MODEL_B: FormPreferences = {
+  provider: "mock",
+  isolation: "worktree",
+  providerPreferences: { mock: { model: "model-b" } },
+};
+const MODELS_OF = { "host-a": HOST_A_MODELS, "host-b": HOST_B_MODELS };
+const CWD_OF = { "host-a": "/repo/a", "host-b": "/repo/b" };
+
+it("rule: a new schedule opens with the project and model of the chat he came from", () => {
+  assertProperty(
+    property(
+      constantFrom(...Object.values(STARTS)),
+      constantFrom<FormPreferences>({}, LAST_MODEL_B),
+      constantFrom("before", "after"),
+      constantFrom(null, "host-a" as const, "host-b" as const),
+      (start, preferences, projectsArrive, otherProject) => {
+        const form = open({
+          mode: "create",
+          defaults: {
+            serverId: null,
+            start,
+            projectTargets: projectsArrive === "before" ? PROJECT_TARGETS : [],
+            preferences,
+          },
+        });
+        expect(form.getState().isolation).toBe(preferences.isolation ?? "local");
+        form.setPrompt("Look at the tests.");
+        form.applyProjectTargets(PROJECT_TARGETS);
+        const isOpen = start !== null && start.serverId !== "host-c";
+        expect(form.getState().workingDir).toBe(isOpen ? start.cwd : "");
+        if (!isOpen) expect(form.getState().selectedServerId).toBeNull();
+
+        if (otherProject) {
+          const key = otherProject === "host-a" ? "project-a" : "project-b";
+          form.setProject(buildProjectOptionId(otherProject, key), { label: key });
+        }
+        const serverId = otherProject ?? (isOpen ? (start.serverId as "host-a" | "host-b") : null);
+        if (!serverId) return;
+        form.applyProviderSnapshot(serverId, providerSnapshot(MODELS_OF[serverId]));
+        // His saved choices can arrive again at any time.
+        form.applyPreferences({ ...preferences });
+        const state = form.getState();
+        expect(state.workingDir).toBe(CWD_OF[serverId]);
+        expect(state.isolation).toBe(preferences.isolation ?? "local");
+        if (isOpen && start.serverId === serverId && "model" in start) {
+          expect(state).toMatchObject({ selectedModel: start.model, canSubmit: true });
+          if ("thinkingOptionId" in start) {
+            expect(state.selectedThinkingOptionId).toBe(start.thinkingOptionId);
+          }
+        } else {
+          // As before: the model he took last, or the first one there is, or none.
+          const last = preferences.provider ? MODELS_OF[serverId][0]!.id : "";
+          expect(state.selectedModel).toBe(last);
+        }
+      },
+    ),
+  );
+});
 
 describe("schedule form model", () => {
   it("keeps Ultra Code available in the schedule effort picker", () => {
@@ -720,6 +840,67 @@ describe("schedule form model", () => {
         },
       ],
     });
+  });
+
+  it("tells same-name projects apart by their folders", () => {
+    const form = open({
+      mode: "create",
+      defaults: {
+        serverId: "host-a",
+        projectTargets: [
+          target({ serverId: "host-a", projectKey: "a", projectName: "repo1", cwd: "/x/a/repo1" }),
+          target({ serverId: "host-a", projectKey: "b", projectName: "repo1", cwd: "/x/b/repo1" }),
+          target({ serverId: "host-a", projectKey: "c", projectName: "repo2", cwd: "/x/c/repo2" }),
+        ],
+        preferences: {},
+      },
+    });
+
+    expect(form.getState().projectOptions.map((option) => option.label)).toEqual([
+      "repo1 · a",
+      "repo1 · b",
+      "repo2",
+    ]);
+  });
+
+  it("blocks submit while Max runs is not a whole number above 0", () => {
+    const form = open({
+      mode: "create",
+      defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+    });
+    form.setPrompt("Run on a selected project.");
+    form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+    form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+    form.setModel("mock", "model-a");
+    expect(form.getState()).toMatchObject({ maxRunsError: null, canSubmit: true });
+
+    for (const raw of ["-5", "0", "abc", "2.5"]) {
+      form.setMaxRuns(raw);
+      expect(form.getState()).toMatchObject({ maxRunsError: MAX_RUNS_ERROR, canSubmit: false });
+    }
+
+    form.setMaxRuns("3");
+    expect(form.getState()).toMatchObject({ maxRunsError: null, canSubmit: true });
+    form.setMaxRuns("");
+    expect(form.getState()).toMatchObject({ maxRunsError: null, canSubmit: true });
+  });
+
+  it("names the first thing a new schedule still needs", () => {
+    const form = open({
+      mode: "create",
+      defaults: { serverId: "host-a", projectTargets: PROJECT_TARGETS, preferences: {} },
+    });
+    expect(form.getState()).toMatchObject({ submitBlocker: "prompt", canSubmit: false });
+
+    form.setPrompt("Run on a selected project.");
+    expect(form.getState()).toMatchObject({ submitBlocker: "project", canSubmit: false });
+
+    form.setProject(buildProjectOptionId("host-a", "project-a"), { label: "Project A" });
+    form.applyProviderSnapshot("host-a", providerSnapshot(HOST_A_MODELS));
+    expect(form.getState()).toMatchObject({ submitBlocker: "model", canSubmit: false });
+
+    form.setModel("mock", "model-a");
+    expect(form.getState()).toMatchObject({ submitBlocker: null, canSubmit: true });
   });
 
   it("hydrates an edited schedule's project label when its host targets arrive", () => {

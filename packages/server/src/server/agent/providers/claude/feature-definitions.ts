@@ -1,4 +1,5 @@
 import type { AgentOptionControl, AgentOptionToggleControl } from "../../agent-sdk-types.js";
+import { buildOutputStyleControl, type OutputStyle } from "../../output-styles.js";
 import type { ClaudeModelCapabilities } from "./models.js";
 
 export const CLAUDE_FAST_MODE_CONTROL: AgentOptionToggleControl = {
@@ -20,6 +21,7 @@ const CLAUDE_ULTRACODE_CONTROL: AgentOptionToggleControl = {
 
 export function buildClaudeControls(
   capabilities: Pick<ClaudeModelCapabilities, "supportsFastMode" | "supportsUltracode">,
+  outputStyles: readonly OutputStyle[],
   independentUltracode: boolean,
 ): AgentOptionControl[] {
   return [
@@ -27,5 +29,6 @@ export function buildClaudeControls(
     ...(independentUltracode && capabilities.supportsUltracode
       ? [{ ...CLAUDE_ULTRACODE_CONTROL }]
       : []),
+    buildOutputStyleControl({ styles: outputStyles }),
   ];
 }

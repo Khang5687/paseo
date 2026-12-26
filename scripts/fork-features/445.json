@@ -1,0 +1,5 @@
+{
+  "pr": 445,
+  "title": "perf(app): remember the answers of plain translations",
+  "tests": ["packages/app/src/i18n/plain-translations.test.ts"]
+}

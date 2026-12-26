@@ -8,7 +8,14 @@ import {
   waitForGitCommandMetricsIdle,
 } from "../utils/run-git-command.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -772,6 +779,53 @@ test("Git event identity retains a symlink's literal target before canonicalizin
     expect(accept(path.join(spelling, "ignored", "deleted.txt"))).toBe(false);
   }
 });
+
+test.skipIf(process.platform !== "linux").each([
+  { way: "deleted and made again", isMoved: false },
+  { way: "moved away and made again", isMoved: true },
+])(
+  "a folder that was $way while its watch was unused is watched, not the one that is gone",
+  async ({ isMoved }) => {
+    const root = createTempDirSync("workspace-git-remade-");
+    const cwd = path.join(root, "repo");
+    const makeRepo = (source: string) => {
+      mkdirSync(path.join(cwd, source), { recursive: true });
+      execFileSync("git", ["init", "-b", "main"], { cwd, stdio: "pipe" });
+    };
+    makeRepo("old");
+    const service = new WorkspaceGitServiceImpl({
+      logger: pino({ enabled: false }),
+      paseoHome: path.join(root, "home"),
+    });
+    cleanup.push(async () => {
+      await service.dispose();
+      await removeTempDir(root);
+    });
+    const first = await service.requestWorkingTreeWatch(cwd, () => {});
+    first.unsubscribe();
+    expect(service.getMetrics().workingTreeWatchTargetCount).toBe(1);
+
+    if (isMoved) renameSync(cwd, path.join(root, "elsewhere"));
+    else await removeTempDir(cwd);
+    // The old watch has heard what it will hear of this.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    makeRepo("new");
+    await new Promise((resolve) => setTimeout(resolve, 500));
+
+    const listener = vi.fn();
+    const second = await service.requestWorkingTreeWatch(cwd, listener);
+    await expect
+      .poll(
+        () => {
+          writeFileSync(path.join(cwd, "new", "file.txt"), `${Date.now()}`);
+          return listener.mock.calls.length;
+        },
+        { timeout: 10_000, interval: 200 },
+      )
+      .toBeGreaterThan(0);
+    second.unsubscribe();
+  },
+);
 
 test.skipIf(process.platform !== "linux")(
   "missing folders stop degraded Git polling and explicit refreshes, then recover",

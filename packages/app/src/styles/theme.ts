@@ -114,6 +114,52 @@ export const baseColors = {
   },
 } as const;
 
+// The eight colours a dot can take (Settings > Appearance > Dot colours), one value per scheme.
+// Green, red, amber and blue are the status dot band below, so a default dot looks exactly as it
+// did before the setting. Purple is the old signature purple on both schemes. Orange is 600 on
+// both: 500 is 2.8:1 on white, 600 keeps 3.5:1 on light and 4.9:1 on dark, and it is the value
+// the old Highlight "Orange" choice painted. Teal and pink are Tailwind 600 (light) and 400 (dark).
+export const DOT_COLOR_SWATCHES = {
+  purple: { light: baseColors.purple[500], dark: baseColors.purple[500] },
+  pink: { light: "#db2777", dark: "#f472b6" },
+  red: { light: "#f12e2f", dark: "#f7796d" },
+  orange: { light: baseColors.orange[600], dark: baseColors.orange[600] },
+  amber: { light: "#b37824", dark: "#db932e" },
+  green: { light: "#299f51", dark: "#35c264" },
+  teal: { light: "#0d9488", dark: "#2dd4bf" },
+  blue: { light: "#268ae0", dark: "#5caaf6" },
+} as const;
+export type DotColorName = keyof typeof DOT_COLOR_SWATCHES;
+export const DOT_COLOR_NAMES = Object.keys(DOT_COLOR_SWATCHES) as DotColorName[];
+
+// One row per kind of dot in Settings > Appearance > Dot colours (owner decisions Q604, Q605).
+// Each kind paints one theme token, so components keep reading tokens and never the setting:
+//   asksYou -> signature (questions, permissions, the Needs you count; was the Highlight setting)
+//   command -> statusDotCommand (a C-number command waits on you)
+//   working -> statusDotRunning, waiting -> statusDotWaiting (waits on subagents or jobs)
+//   done -> statusDotSuccess (done, not read), failed -> statusDotDanger
+//   newChat -> statusDotNewChat (a new main chat you have not opened)
+export const DOT_COLOR_KINDS = [
+  "asksYou",
+  "command",
+  "working",
+  "waiting",
+  "done",
+  "failed",
+  "newChat",
+] as const;
+export type DotColorKind = (typeof DOT_COLOR_KINDS)[number];
+export type DotColors = Record<DotColorKind, DotColorName>;
+export const DEFAULT_DOT_COLORS: DotColors = {
+  asksYou: "purple",
+  command: "teal",
+  working: "blue",
+  waiting: "blue",
+  done: "green",
+  failed: "red",
+  newChat: "purple",
+};
+
 // Diff colors — the +/- inside a diff view, where the color *is* the signal and has to
 // survive being scanned line by line, so it stays saturated. Light uses muted tones, dark
 // uses the brighter palette values.
@@ -180,6 +226,9 @@ function statusTints(colors: typeof lightStatusColors, alphaHex: string) {
 const lightStatusTints = statusTints(lightStatusColors, "1f"); // 12%
 const darkStatusTints = statusTints(darkStatusColors, "29"); // 16%
 
+/** Dark violet letters on `signature`; `signatureInk` is this, or darker where it needs to be. */
+export const SIGNATURE_INK = "#170d33";
+
 // Status *dot* colors — the small filled discs on a sidebar row, and the glyphs that stand in
 // for them. Same four hues and the same generation rule as the status colors above, but its
 // own band, because a dot is doing a different job than a check icon or a host badge.
@@ -208,20 +257,34 @@ const darkStatusTints = statusTints(darkStatusColors, "29"); // 16%
 // at hue 250, clear of
 // identity-colors' blue at 256.6 so a blue host badge and a working dot on the same row do not
 // read as related.
+//
+// The Dot colours setting repaints every token below but statusDotWarning (`applyAppearance`);
+// these are the defaults it starts from (`DEFAULT_DOT_COLORS`). Host connection dots read the
+// success and danger tokens too, so they follow the Done and Failed rows.
 const lightStatusDotColors = {
   // L=0.62, chroma 90% of gamut max
-  statusDotSuccess: "#299f51",
-  statusDotDanger: "#f12e2f",
+  statusDotSuccess: DOT_COLOR_SWATCHES.green.light as string,
+  statusDotDanger: DOT_COLOR_SWATCHES.red.light as string,
   statusDotWarning: "#b37824",
-  statusDotRunning: "#268ae0",
+  statusDotRunning: DOT_COLOR_SWATCHES.blue.light as string,
+  statusDotWaiting: DOT_COLOR_SWATCHES.blue.light as string,
+  statusDotCommand: DOT_COLOR_SWATCHES.teal.light as string,
+  statusDotNewChat: DOT_COLOR_SWATCHES.purple.light as string,
+  signature: DOT_COLOR_SWATCHES.purple.light as string,
+  signatureInk: SIGNATURE_INK as string,
 };
 
 const darkStatusDotColors = {
   // L=0.72, chroma 90% of gamut max
-  statusDotSuccess: "#35c264",
-  statusDotDanger: "#f7796d",
+  statusDotSuccess: DOT_COLOR_SWATCHES.green.dark as string,
+  statusDotDanger: DOT_COLOR_SWATCHES.red.dark as string,
   statusDotWarning: "#db932e",
-  statusDotRunning: "#5caaf6",
+  statusDotRunning: DOT_COLOR_SWATCHES.blue.dark as string,
+  statusDotWaiting: DOT_COLOR_SWATCHES.blue.dark as string,
+  statusDotCommand: DOT_COLOR_SWATCHES.teal.dark as string,
+  statusDotNewChat: DOT_COLOR_SWATCHES.purple.dark as string,
+  signature: DOT_COLOR_SWATCHES.purple.dark as string,
+  signatureInk: SIGNATURE_INK as string,
 };
 
 export interface LightThemeConfig {
@@ -301,6 +364,12 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     foregroundSidebarSelected: tint.foregroundSidebarSelected ?? tint.foregroundExtraMuted,
     treeGuide: deriveTreeGuide(tint.surfaceSidebar, tint.foreground, "light"),
     surfaceWorkspace: tint.surface0,
+    // Page backgrounds only (see docs/skins.md). An active skin turns them transparent and the
+    // backdrop dims its art to a contrast-safe opacity instead, so nested page backgrounds never
+    // stack. Never append alpha to them or use them as text/ring/fill colors.
+    canvas: tint.surface0,
+    canvasSidebar: tint.surfaceSidebar,
+    canvasWorkspace: tint.surface0,
     surfaceSegmentThumb: tint.surface0,
     borderSegmentThumb: "transparent",
     interactionHighlight: "rgba(0, 0, 0, 0.06)",
@@ -447,6 +516,12 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     foregroundSidebarSelected: tint.foregroundSidebarSelected ?? tint.foregroundExtraMuted,
     treeGuide: deriveTreeGuide(tint.surfaceSidebar, foreground, "dark"),
     surfaceWorkspace: tint.surface1,
+    // Page backgrounds only (see docs/skins.md). An active skin turns them transparent and the
+    // backdrop dims its art to a contrast-safe opacity instead, so nested page backgrounds never
+    // stack. Never append alpha to them or use them as text/ring/fill colors.
+    canvas: tint.surface0,
+    canvasSidebar: tint.surfaceSidebar,
+    canvasWorkspace: tint.surface1,
     surfaceSegmentThumb: tint.surface3,
     borderSegmentThumb: "rgba(255, 255, 255, 0.08)",
     interactionHighlight: "rgba(255, 255, 255, 0.08)",
@@ -637,6 +712,11 @@ export const LINE_HEIGHT = {
   diff: 22,
 } as const;
 
+/** Line height of chat text as a multiple of its font size. Code keeps `lineHeight.diff`. */
+export const CONTENT_LINE_RATIO = 1.4;
+/** The same with the Comfort switch's line space on. */
+export const COMFORT_CONTENT_LINE_RATIO = 1.6;
+
 export const ICON_SIZE = {
   xs: 12,
   sm: 14,
@@ -710,7 +790,7 @@ export function themeContentMaxWidth(
     : (width ?? "100%");
 }
 
-// `fontSize`, `fontFamily`, `lineHeight`, and `contentMaxWidth` are deliberately widened to plain
+// `fontSize`, `fontFamily`, the line heights, and `contentMaxWidth` are deliberately widened to plain
 // `number`/`string` (not narrowed by `as const`) so the appearance updater can patch
 // them at runtime via `UnistylesRuntime.updateTheme`. The remaining tokens keep their
 // literal types.
@@ -719,6 +799,9 @@ interface CommonTheme {
   fontSize: Record<keyof typeof FONT_SIZE, number>;
   fontFamily: { ui: string; mono: string };
   lineHeight: Record<keyof typeof LINE_HEIGHT, number>;
+  contentLineRatio: number;
+  /** The Comfort switch's bigger buttons; the sizes are in `components/ui/control-geometry.ts`. */
+  biggerButtons: boolean;
   contentMaxWidth: ReturnType<typeof themeContentMaxWidth>;
   iconSize: typeof ICON_SIZE;
   fontWeight: typeof FONT_WEIGHT;
@@ -732,6 +815,8 @@ const commonTheme: CommonTheme = {
   fontSize: FONT_SIZE,
   fontFamily: { ui: DEFAULT_UI_FONT_STACK, mono: DEFAULT_MONO_FONT_STACK },
   lineHeight: LINE_HEIGHT,
+  contentLineRatio: CONTENT_LINE_RATIO,
+  biggerButtons: false,
   contentMaxWidth: themeContentMaxWidth(DEFAULT_CONTENT_MAX_WIDTH),
   iconSize: ICON_SIZE,
   fontWeight: FONT_WEIGHT,

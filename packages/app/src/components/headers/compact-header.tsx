@@ -6,8 +6,15 @@ import ArrowLeft from "lucide-react-native/icons/arrow-left";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { TitlebarDragSurface } from "@/components/desktop/titlebar-drag-surface";
+import { DownloadStrip } from "@/components/download-bar";
 import { HeaderToggleButton } from "@/components/headers/header-toggle-button";
 import { SidebarMenuToggle } from "@/components/headers/sidebar-menu-toggle";
+import {
+  TitleActionButton,
+  TitleActionLine,
+  type TitleAction,
+} from "@/components/headers/title-action";
+import { TOUCH_TARGET } from "@/components/ui/control-geometry";
 import {
   IconButtonChromeProvider,
   iconButtonChromeGlyphSize,
@@ -37,6 +44,8 @@ interface CompactHeaderProps {
   titleTestID?: string;
   /** A line under the title. */
   subtitle?: ReactNode;
+  /** Runs from anywhere on the title and subtitle. */
+  titleAction?: TitleAction | null;
   /** Show a placeholder instead of the title while it loads. */
   loading?: boolean;
   /** Icon actions inherit the island chrome through the shared button primitives. */
@@ -60,6 +69,7 @@ export function CompactHeader({
   title,
   titleTestID,
   subtitle,
+  titleAction = null,
   loading = false,
   actions,
   testID,
@@ -80,7 +90,7 @@ export function CompactHeader({
     [usesTitlebarHeight, insets.top, insets.left, insets.right],
   );
 
-  return (
+  const header = (
     <IconButtonChromeProvider value="header-island">
       <TitlebarDragSurface style={styles.chromeContainer}>
         <WindowChromeSafeArea placement="inline">
@@ -96,12 +106,13 @@ export function CompactHeader({
               <View style={styles.island}>
                 {navigation === "menu" ? <SidebarMenuToggle /> : <BackButton onBack={onBack} />}
               </View>
-              <View style={styles.titleGroup}>
+              <View style={[styles.titleGroup, titleAction && styles.titleGroupTarget]}>
                 <CompactHeaderTitle
                   loading={loading}
                   title={title}
                   titleTestID={titleTestID}
                   subtitle={subtitle}
+                  titleAction={titleAction}
                 />
               </View>
               {actions ? <View style={styles.actionsIsland}>{actions}</View> : null}
@@ -111,6 +122,14 @@ export function CompactHeader({
       </TitlebarDragSurface>
     </IconButtonChromeProvider>
   );
+
+  // The download strip is its own row under the header: it pushes the screen down.
+  return (
+    <>
+      {header}
+      <DownloadStrip />
+    </>
+  );
 }
 
 function CompactHeaderTitle({
@@ -118,24 +137,29 @@ function CompactHeaderTitle({
   title,
   titleTestID,
   subtitle,
+  titleAction,
 }: Pick<CompactHeaderProps, "title" | "titleTestID" | "subtitle"> & {
   loading: boolean;
+  titleAction: TitleAction | null;
 }) {
   if (loading) {
     return <View style={styles.titleSkeleton} />;
   }
   return (
     <>
-      {title ? (
-        <Text
-          style={subtitle ? styles.title : styles.singleLineTitle}
-          numberOfLines={1}
-          testID={titleTestID}
-        >
-          {title}
-        </Text>
-      ) : null}
+      <TitleActionLine action={titleAction}>
+        {title ? (
+          <Text
+            style={subtitle ? styles.title : styles.singleLineTitle}
+            numberOfLines={1}
+            testID={titleTestID}
+          >
+            {title}
+          </Text>
+        ) : null}
+      </TitleActionLine>
       {subtitle}
+      {titleAction ? <TitleActionButton action={titleAction} /> : null}
     </>
   );
 }
@@ -191,6 +215,10 @@ const styles = StyleSheet.create((theme) => ({
     minWidth: 0,
     // Both title lines receive the remaining width; text alignment does not size the slot.
     alignItems: "stretch",
+  },
+  titleGroupTarget: {
+    minHeight: TOUCH_TARGET,
+    justifyContent: "center",
   },
   island: {
     flexDirection: "row",

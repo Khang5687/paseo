@@ -1,6 +1,10 @@
 import { z } from "zod";
 import type { AgentProvider, JsonValue } from "./agent-types.js";
+import { McpServerConfigSchema } from "./mcp-server-config.js";
 import { AgentProviderSchema } from "./provider-manifest.js";
+
+// Agent-level MCP servers use this name for Paseo's own server.
+const RESERVED_MCP_SERVER_NAME = "paseo";
 
 // WebSocket payloads and config files have already crossed JSON serialization. Keeping this as
 // unknown avoids zod-aot's recursive z.json() object-codegen regression.
@@ -38,6 +42,15 @@ export const ProviderPaseoToolsPolicySchema = z.object({
   enabled: z.boolean().optional(),
   disabledTools: z.array(z.string()).optional(),
 });
+
+/**
+ * Feature values a new agent starts with when its create request names none. Used per provider
+ * and daemon-wide; a provider's map wins over the daemon-wide one.
+ */
+export const ProviderFeatureDefaultsSchema = z.record(
+  z.string(),
+  z.union([z.boolean(), z.string()]),
+);
 
 const ProviderProfileThinkingOptionSchema = z.object({
   id: z.string(),
@@ -209,9 +222,15 @@ export const ProviderOverrideSchema = z.object({
   params: z.record(z.string(), z.unknown()).optional(),
   models: z.array(ProviderProfileModelSchema).optional(),
   additionalModels: z.array(ProviderProfileModelSchema).optional(),
+  // Model IDs hidden from model lists and refused for new selections; absent means none.
+  disabledModels: z.array(z.string().min(1)).optional(),
   shownModels: z.array(z.string()).optional(),
   disallowedTools: z.array(z.string()).optional(),
   paseoTools: ProviderPaseoToolsPolicySchema.optional(),
+  featureDefaults: ProviderFeatureDefaultsSchema.optional(),
+  // MCP servers every agent launched with this provider gets. An alias inherits its base's
+  // servers; its own entry wins on a name clash, and an agent's own server wins over both.
+  mcpServers: z.record(z.string(), McpServerConfigSchema).optional(),
   enabled: z.boolean().optional(),
   order: z.number().optional(),
   /** Non-secret values for the fields the base provider declares. Secrets never live here. */
@@ -255,6 +274,14 @@ export const ProviderOverridesSchema = z
           message: `Provider "${providerId}" extending "acp" must declare command.`,
         });
       }
+
+      if (provider.mcpServers?.[RESERVED_MCP_SERVER_NAME]) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [providerId, "mcpServers", RESERVED_MCP_SERVER_NAME],
+          message: `MCP server name "${RESERVED_MCP_SERVER_NAME}" is reserved for Paseo.`,
+        });
+      }
     }
   });
 
@@ -282,6 +309,7 @@ export type ProviderInstanceSettingsSnapshot = z.infer<
   typeof ProviderInstanceSettingsSnapshotSchema
 >;
 export type ProviderOverride = z.infer<typeof ProviderOverrideSchema>;
+export type ProviderFeatureDefaults = z.infer<typeof ProviderFeatureDefaultsSchema>;
 export type ProviderOverrides = z.infer<typeof ProviderOverridesSchema>;
 export type AgentProviderRuntimeSettingsMap = Partial<
   Record<AgentProvider, ProviderRuntimeSettings>

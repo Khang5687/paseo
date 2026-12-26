@@ -1,4 +1,5 @@
-import type { ParsedDiffFile } from "@getpaseo/protocol/messages";
+import type { CodeCircle } from "@/code-note/model";
+import type { ChangedFile } from "@/git/diff-snapshot";
 import type { InlineReviewActions } from "@/review";
 import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 import type { DiffHorizontalOffsets } from "./horizontal-offsets";
@@ -20,7 +21,9 @@ export interface DiffScrollState {
 }
 
 interface DiffDocumentBaseProps {
-  files: ParsedDiffFile[];
+  files: ChangedFile[];
+  /** For a surface that names its one file in a header of its own. */
+  hideFileHeaders?: boolean;
   /** Scrollable space kept below the last line so a floating control never traps content. */
   contentInsetBottom?: number;
   /** Preserves vertical and per-file horizontal scroll offsets across panel unmount/remount cycles. */
@@ -31,6 +34,8 @@ interface DiffDocumentBaseProps {
     codeFontSize: number;
     monoFontFamily: string;
   };
+  /** Circling lines (Pencil, or a finger held on a line number) picks them for a note. Native only. */
+  codeNote?: CodeCircle;
 }
 
 export interface WorkingDiffWorkspaceFileDragScope {
@@ -168,7 +173,7 @@ export interface DiffStatusRow {
 export type DiffRow = DiffLineRow | DiffStatusRow;
 
 export interface DiffFileSection {
-  file: ParsedDiffFile;
+  file: ChangedFile;
   fileIndex: number;
   path: string;
   top: number;
@@ -201,8 +206,22 @@ export interface TextMeasurer {
   measureWidth?(graphemes: readonly string[]): number;
 }
 
+/** The words that stand in for the lines of a file that has none to show. */
+export interface DiffStatusLabels {
+  arriving: string;
+  binary: string;
+  picture: string;
+  tooLarge: string;
+  /** Followed by the old path. */
+  movedFrom: string;
+  emptyAdded: string;
+  emptyDeleted: string;
+  noLines: string;
+}
+
 export interface BuildDiffDocumentModelInput {
-  files: readonly ParsedDiffFile[];
+  files: readonly ChangedFile[];
+  hideFileHeaders?: boolean;
   collapsedFilePaths: ReadonlySet<string>;
   layout: "unified" | "split";
   wrapLines: boolean;
@@ -211,7 +230,7 @@ export interface BuildDiffDocumentModelInput {
   measureText: TextMeasurer;
   palette: DiffPalette;
   reviewActions?: InlineReviewActions;
-  labels: { binary: string; tooLarge: string };
+  labels: DiffStatusLabels;
   materializationWindow?: { top: number; height: number };
   /** Also measure the anchored row so relayout can restore its exact fragment. */
   materializationAnchor?: DiffScrollAnchor | null;

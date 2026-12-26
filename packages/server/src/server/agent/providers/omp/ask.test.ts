@@ -1,3 +1,16 @@
+import {
+  array,
+  assert as assertProperty,
+  asyncProperty,
+  boolean,
+  constantFrom,
+  oneof,
+  option,
+  record,
+  string,
+  subarray,
+  uniqueArray,
+} from "fast-check";
 import { describe, expect, test } from "vitest";
 
 import { OmpHarness } from "./test-utils/omp-harness.js";
@@ -26,6 +39,131 @@ function startAsk(omp: OmpHarness, multi: boolean): void {
 function select(omp: OmpHarness, id: string, title: string, options: string[]): void {
   omp.emit({ type: "extension_ui_request", id, method: "select", title, options });
 }
+
+const OTHER = "Other (type your own)";
+const DONE = "✔ Done selecting";
+// Labels and typed answers hold commas, and some start with another label.
+const answerText = oneof(
+  constantFrom("Red", "Red, warm", "Blue", "Blue, but darker", "a,b", "Đỏ, xanh", "Red, Blue"),
+  // Neither the app nor OMP keeps spaces around an answer.
+  string({ minLength: 1 }).map((text) => `${text.trim()}.`),
+);
+
+interface OmpChoice {
+  title: string;
+  labels: string[];
+  multi: boolean;
+  checked: string[];
+  /** A form keeps asking after a typed answer; the older ask ends there. */
+  form: boolean;
+}
+
+/** The question OMP shows after the taps so far, and the rows under it. */
+function ompPrompt(choice: OmpChoice, count: number, picks: number) {
+  const done = choice.multi && (choice.form || picks > 0) ? [DONE] : [];
+  return {
+    title: choice.multi && count > 0 ? `(${count} selected) ${choice.title}` : choice.title,
+    rows: [...choice.labels, OTHER, ...done],
+  };
+}
+
+/** What Paseo answered OMP's prompt with, or null when it cancelled. */
+function answerTo(omp: OmpHarness, id: string): string | null {
+  const response = omp.extensionUiResponses().find((sent) => sent.id === id)?.response;
+  return response && "value" in response ? response.value : null;
+}
+
+/**
+ * OMP's side of one choice: a prompt per tap until it has its answer, which stays null when the
+ * choice is cancelled. `card` is the question the owner saw.
+ */
+async function askChoice(
+  omp: OmpHarness,
+  choice: OmpChoice,
+  answers: string[],
+): Promise<{ card: unknown; answer: { picked: string[]; typed: string | null } | null }> {
+  let card: unknown;
+  const picked = new Set(choice.checked);
+  let typed: string | null = null;
+  for (let step = 0; step < 50; step += 1) {
+    const id = `${choice.title}-${step}`;
+    const prompt = ompPrompt(choice, picked.size + (typed === null ? 0 : 1), picked.size);
+    select(omp, id, prompt.title, prompt.rows);
+    if (step === 0) {
+      card = omp.pendingPermissions()[0]?.input?.questions?.[0];
+      await omp.respondToPermission(id, {
+        behavior: "allow",
+        updatedInput: {
+          answers: { Response: answers.join(", ") },
+          answerLists: { Response: answers },
+        },
+      });
+    }
+    const row = answerTo(omp, id);
+    if (row === null) return { card, answer: null };
+    if (row === DONE) return { card, answer: { picked: [...picked].toSorted(), typed } };
+    if (row !== OTHER) {
+      if (!picked.delete(row)) picked.add(row);
+      if (!choice.multi) return { card, answer: { picked: [row], typed: null } };
+      continue;
+    }
+    omp.emit({
+      type: "extension_ui_request",
+      id: `${id}-text`,
+      method: "editor",
+      title: choice.title,
+    });
+    typed = answerTo(omp, `${id}-text`);
+    if (!choice.multi) return { card, answer: { picked: [], typed } };
+    if (!choice.form) return { card, answer: { picked: [...picked].toSorted(), typed } };
+  }
+  throw new Error("OMP never got its answer");
+}
+
+test("rule: OMP gets the options I tick and the text I type, commas and all", async () => {
+  const question = record({
+    labels: uniqueArray(answerText, { minLength: 1, maxLength: 5 }),
+    multi: boolean(),
+  }).chain(({ labels, multi }) =>
+    record({
+      labels: constantFrom(labels),
+      multi: constantFrom(multi),
+      ticked: subarray(labels, multi ? {} : { maxLength: 1 }),
+      // Often what trips a splitter: an option's own words, a comma, and more.
+      typed: option(
+        oneof(
+          answerText,
+          constantFrom(...labels).map((label) => `${label}, warm`),
+        ),
+      ),
+    }),
+  );
+  await assertProperty(
+    asyncProperty(question, async ({ labels, multi, ticked, typed }) => {
+      // Text that equals an option is that option, and a single choice holds one answer.
+      const text = typed !== null && !labels.includes(typed) ? typed : null;
+      const picked = !multi && text !== null ? [] : ticked;
+      // The card cannot be sent empty.
+      if (picked.length === 0 && text === null) return;
+      const omp = new OmpHarness();
+      await omp.start();
+      omp.emit({
+        type: "tool_execution_start",
+        toolCallId: "ask-1",
+        toolName: "ask",
+        args: {
+          questions: [
+            { id: "q", question: "Which?", multi, options: labels.map((label) => ({ label })) },
+          ],
+        },
+      });
+      const answers = text === null ? picked : [...picked, text];
+      const choice = { title: "Which?", labels, multi, checked: [], form: false };
+      const { answer: received } = await askChoice(omp, choice, answers);
+      expect(received).toEqual({ picked: picked.toSorted(), typed: text });
+    }),
+  );
+});
 
 describe("OMP ask RPC UI", () => {
   test("recognizes ask arguments from the assistant message before the UI request", async () => {
@@ -160,6 +298,39 @@ describe("OMP ask RPC UI", () => {
       { id: "select-1", response: { value: "Red" } },
       { id: "select-2", response: { value: "Other (type your own)" } },
       { id: "editor-1", response: { value: "Violet" } },
+    ]);
+  });
+
+  test("keeps an Other answer that starts with an option label apart from the choices", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    startAsk(omp, true);
+    select(omp, "select-1", "Which colors?", ["Red", "Blue", "Other (type your own)"]);
+    await omp.respondToPermission("select-1", {
+      behavior: "allow",
+      updatedInput: {
+        answers: { Response: "Red, Blue, but darker" },
+        answerLists: { Response: ["Red", "Blue, but darker"] },
+      },
+    });
+    select(omp, "select-2", "(1 selected) Which colors?", [
+      "Red",
+      "Blue",
+      "✓ Done selecting",
+      "Other (type your own)",
+    ]);
+    omp.emit({
+      type: "extension_ui_request",
+      id: "editor-1",
+      method: "editor",
+      title: "(1 selected) Which colors?",
+    });
+
+    expect(omp.pendingPermissions()).toHaveLength(0);
+    expect(omp.extensionUiResponses()).toEqual([
+      { id: "select-1", response: { value: "Red" } },
+      { id: "select-2", response: { value: "Other (type your own)" } },
+      { id: "editor-1", response: { value: "Blue, but darker" } },
     ]);
   });
 
@@ -305,6 +476,250 @@ describe("OMP ask RPC UI", () => {
         type: "tool_call",
         name: "ask",
         status: "failed",
+      }),
+    );
+  });
+});
+
+// Recorded from OMP 18.18.6 `--mode rpc-ui`: the assistant message, then the
+// first prompt, then tool_execution_start; one prompt per field after that.
+const FORM = `<form>
+  <p>Sessions live in memory &amp; are lost on restart.</p>
+  <fieldset>
+    <legend>Session store</legend>
+    <label><input type="radio" name="store" value="sqlite" checked> SQLite: one file</label>
+    <label><input type="radio" name="store" value="redis"> Redis: shared</label>
+  </fieldset>
+  <fieldset>
+    <legend>Extras</legend>
+    <label><input type="checkbox" name="extras" value="a" checked> Alpha</label>
+    <label><input type="checkbox" name="extras" value="b"> Beta</label>
+  </fieldset>
+  <label>Region <select name="region"><option value="us">US</option><option value="eu" selected>EU</option></select></label>
+  <label>Lifetime (days) <input type="number" name="ttl" value="30" min="1"></label>
+</form>`;
+const STORE_ROWS = ["SQLite: one file", "Redis: shared", "Other (type your own)"];
+const EXTRAS_ROWS = ["Alpha", "Beta", "Other (type your own)", "✔ Done selecting"];
+
+function startFormAsk(omp: OmpHarness): void {
+  const args = { html: FORM };
+  omp.emit({
+    type: "message_end",
+    message: {
+      role: "assistant",
+      content: [{ type: "toolCall", id: "ask-html", name: "ask", arguments: args }],
+    },
+  });
+  select(omp, "store", "Session store", STORE_ROWS);
+  omp.emit({ type: "tool_execution_start", toolCallId: "ask-html", toolName: "ask", args });
+}
+
+async function answer(omp: OmpHarness, id: string, response: string): Promise<void> {
+  await omp.respondToPermission(id, {
+    behavior: "allow",
+    updatedInput: { answers: { Response: response } },
+  });
+}
+
+function escapeHtml(text: string): string {
+  return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;");
+}
+
+test("rule: each choice of an OMP form is a card that marks what is picked already, and OMP ends with my picks", async () => {
+  const word = constantFrom("Alpha", "Beta & co", "Gamma <3", "Đỏ", "🚀 Ship", "a, b");
+  const kind = record({
+    labels: uniqueArray(word, { minLength: 1 }),
+    multi: boolean(),
+    dropdown: boolean(),
+  });
+  const field = kind.chain(({ labels, multi, dropdown }) =>
+    record({
+      labels: constantFrom(labels),
+      multi: constantFrom(multi),
+      dropdown: constantFrom(dropdown),
+      checked: subarray(labels, multi ? {} : { maxLength: 1 }),
+      mine: subarray(labels, multi ? {} : { minLength: 1, maxLength: 1 }),
+    }),
+  );
+  await assertProperty(
+    asyncProperty(array(field, { minLength: 1, maxLength: 3 }), async (fields) => {
+      const controls: string[] = [];
+      for (const [index, { labels, multi, dropdown, checked }] of fields.entries()) {
+        if (dropdown) {
+          const options = labels.map(
+            (label) =>
+              `<option${checked.includes(label) ? " selected" : ""}>${escapeHtml(label)}</option>`,
+          );
+          controls.push(
+            `<label>Field ${index} <select name="f${index}"${multi ? " multiple" : ""}>${options.join("")}</select></label>`,
+          );
+          continue;
+        }
+        controls.push(`<fieldset><legend>Field ${index}</legend>`);
+        for (const label of labels) {
+          const mark = checked.includes(label) ? " checked" : "";
+          const value = escapeHtml(label);
+          const type = multi ? "checkbox" : "radio";
+          controls.push(
+            `<label><input type="${type}" name="f${index}" value="${value}"${mark}> ${value}</label>`,
+          );
+        }
+        controls.push("</fieldset>");
+      }
+      const html = `<form><p>Sessions are lost on restart.</p>${controls.join("")}</form>`;
+      const omp = new OmpHarness();
+      await omp.start();
+      omp.emit({
+        type: "tool_execution_start",
+        toolCallId: "ask-form",
+        toolName: "ask",
+        args: { html },
+      });
+      for (const [index, { labels, multi, checked, mine }] of fields.entries()) {
+        const choice = { title: `Field ${index}`, labels, multi, checked, form: true };
+        const { card, answer: received } = await askChoice(omp, choice, mine);
+        expect(card).toEqual(
+          expect.objectContaining({
+            question: index === 0 ? "Sessions are lost on restart.\n\nField 0" : `Field ${index}`,
+            multiSelect: multi,
+            options: labels.map((label) =>
+              checked.includes(label) ? { label, description: "Recommended" } : { label },
+            ),
+          }),
+        );
+        expect(received).toEqual({ picked: mine.toSorted(), typed: null });
+      }
+    }),
+  );
+});
+
+describe("OMP ask RPC UI for an HTML form", () => {
+  test("shows each choice field as a card and replays toggles, Other and Done", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    startFormAsk(omp);
+
+    expect(omp.pendingPermissions()[0]).toMatchObject({
+      kind: "question",
+      title: "Session store",
+      input: {
+        questions: [
+          {
+            question: "Sessions live in memory & are lost on restart.\n\nSession store",
+            options: [
+              { label: "SQLite: one file", description: "Recommended" },
+              { label: "Redis: shared" },
+            ],
+            multiSelect: false,
+            allowOther: true,
+          },
+        ],
+      },
+    });
+    await answer(omp, "store", "Postgres");
+    omp.emit({
+      type: "extension_ui_request",
+      id: "store-text",
+      method: "input",
+      title: "Session store",
+    });
+
+    // Alpha is preselected, so OMP's first Extras prompt already counts it.
+    select(omp, "extras", "(1 selected) Extras", EXTRAS_ROWS);
+    expect(omp.pendingPermissions()[0]?.input?.questions?.[0]).toMatchObject({
+      question: "Extras",
+      options: [{ label: "Alpha", description: "Recommended" }, { label: "Beta" }],
+      multiSelect: true,
+      allowOther: true,
+    });
+    await answer(omp, "extras", "Beta, Gamma");
+    select(omp, "extras-2", "Extras", EXTRAS_ROWS);
+    select(omp, "extras-3", "(1 selected) Extras", EXTRAS_ROWS);
+    omp.emit({ type: "extension_ui_request", id: "extras-text", method: "input", title: "Extras" });
+    select(omp, "extras-4", "(2 selected) Extras", EXTRAS_ROWS);
+
+    select(omp, "region", "Region", ["US", "EU"]);
+    expect(omp.pendingPermissions()[0]?.input?.questions?.[0]).toMatchObject({
+      question: "Region",
+      options: [{ label: "US" }, { label: "EU", description: "Recommended" }],
+      multiSelect: false,
+    });
+    expect(omp.pendingPermissions()[0]?.input?.questions?.[0]).not.toHaveProperty("allowOther");
+    await answer(omp, "region", "US");
+
+    omp.emit({
+      type: "extension_ui_request",
+      id: "ttl",
+      method: "editor",
+      title: "Lifetime (days)",
+      prefill: "30",
+    });
+    expect(omp.pendingPermissions()[0]?.input?.questions?.[0]).toMatchObject({
+      question: "Lifetime (days)",
+      placeholder: "30",
+      allowEmpty: true,
+    });
+    await answer(omp, "ttl", "");
+
+    expect(omp.pendingPermissions()).toHaveLength(0);
+    expect(omp.extensionUiResponses()).toEqual([
+      { id: "store", response: { value: "Other (type your own)" } },
+      { id: "store-text", response: { value: "Postgres" } },
+      { id: "extras", response: { value: "Alpha" } },
+      { id: "extras-2", response: { value: "Beta" } },
+      { id: "extras-3", response: { value: "Other (type your own)" } },
+      { id: "extras-text", response: { value: "Gamma" } },
+      { id: "extras-4", response: { value: "✔ Done selecting" } },
+      { id: "region", response: { value: "US" } },
+      { id: "ttl", response: { value: "30" } },
+    ]);
+  });
+
+  test("keeps preselected checkboxes the user leaves checked", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    startFormAsk(omp);
+    await answer(omp, "store", "Redis: shared");
+    select(omp, "extras", "(1 selected) Extras", EXTRAS_ROWS);
+    await answer(omp, "extras", "Alpha");
+
+    expect(omp.extensionUiResponses()).toEqual([
+      { id: "store", response: { value: "Redis: shared" } },
+      { id: "extras", response: { value: "✔ Done selecting" } },
+    ]);
+    expect(omp.pendingPermissions()).toHaveLength(0);
+  });
+
+  test("shows the form's answers on the finished ask", async () => {
+    const omp = new OmpHarness();
+    await omp.start();
+    startFormAsk(omp);
+    await answer(omp, "store", "Redis: shared");
+    omp.emit({
+      type: "tool_execution_end",
+      toolCallId: "ask-html",
+      toolName: "ask",
+      result: {
+        content: [{ type: "text", text: 'User answers:\n{"store": "redis"}' }],
+        details: {
+          answers: [
+            { name: "store", question: "Session store", answer: "Redis: shared" },
+            { name: "extras", question: "Extras", answer: "Alpha, Other: Gamma" },
+          ],
+        },
+      },
+      isError: false,
+    });
+
+    expect(omp.timeline()).toContainEqual(
+      expect.objectContaining({
+        type: "tool_call",
+        name: "ask",
+        detail: {
+          type: "plain_text",
+          label: "Session store",
+          text: "Session store\nRedis: shared\n\nExtras\nAlpha, Other: Gamma",
+        },
       }),
     );
   });

@@ -49,6 +49,7 @@ const timelineOwner: ViewedTimelineOwner = {
   replaceVisibleAgentIds: (key, agentIds) => {
     visibleTimelines[key] = agentIds;
   },
+  isVisible: () => false,
   subscribe: () => () => {},
   getAgentTimelineStatus: () => "ready",
   getAgentTimelineError: () => null,

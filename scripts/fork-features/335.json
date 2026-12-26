@@ -1,0 +1,8 @@
+{
+  "pr": 335,
+  "title": "feat(app): edit a draft photo before sending",
+  "tests": [
+    "packages/app/src/composer/photo-editor/model.test.ts",
+    "packages/app/src/composer/actions.test.ts"
+  ]
+}

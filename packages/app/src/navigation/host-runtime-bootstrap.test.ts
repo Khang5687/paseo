@@ -1,3 +1,4 @@
+import { array, assert as assertProperty, property, string } from "fast-check";
 import { describe, expect, it } from "vitest";
 import {
   resolveStartupBlocker,
@@ -6,6 +7,7 @@ import {
   resolveStartupRoute,
   startHostRuntimeBootstrap,
   bindHostRuntimeAppState,
+  bindHostRuntimeNetwork,
 } from "./host-runtime-bootstrap";
 import type { DaemonStartResult, StartDaemonIfEnabledInput } from "@/runtime/daemon-start-service";
 
@@ -191,12 +193,16 @@ describe("resolveStartupRoute", () => {
     isWorkspaceSelectionLoaded: true,
     isWaitingForHost: true,
     isWaitingForSetup: false,
+    startInBoard: false,
+    pageToReopen: null,
   };
   const baseHostInput = {
     route: { kind: "host" as const, serverId: "server-saved" },
     startupBlocker: { kind: "none" as const },
     hostRegistryStatus: "ready" as const,
     hosts: [],
+    isWaitingForHost: false,
+    hostWasKnown: false,
   };
 
   it("renders non-index routes instead of making an index startup decision", () => {
@@ -216,6 +222,73 @@ describe("resolveStartupRoute", () => {
         isWorkspaceSelectionLoaded: false,
       }),
     ).toEqual({ kind: "splash" });
+  });
+
+  it("opens the board when this device starts in board mode and has a host", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        hosts: [{ serverId: "server-1" }],
+        workspaceSelection: { serverId: "server-1", workspaceId: "workspace-a" },
+        workspaceSelectionStatus: "exists",
+        startInBoard: true,
+      }),
+    ).toEqual({ kind: "redirect", href: "/board" });
+  });
+
+  it("opens the page he just left instead of the last chat, once there is a host", () => {
+    const input = {
+      ...baseIndexInput,
+      hosts: [{ serverId: "server-1" }],
+      workspaceSelection: { serverId: "server-1", workspaceId: "workspace-a" },
+      workspaceSelectionStatus: "exists" as const,
+    };
+    expect(resolveStartupRoute({ ...input, pageToReopen: "needs-you" })).toEqual({
+      kind: "redirect",
+      href: "/needs-you",
+    });
+    expect(resolveStartupRoute({ ...input, pageToReopen: "board" })).toEqual({
+      kind: "redirect",
+      href: "/board",
+    });
+    expect(resolveStartupRoute({ ...input, pageToReopen: "reading" })).toEqual({ kind: "splash" });
+    expect(
+      resolveStartupRoute({ ...input, pageToReopen: "needs-you", startInBoard: true }),
+    ).toEqual({ kind: "redirect", href: "/board" });
+    expect(
+      resolveStartupRoute({ ...input, hosts: [], isWaitingForHost: false, pageToReopen: "board" }),
+    ).toEqual({ kind: "redirect", href: "/welcome" });
+  });
+
+  it("leaves a link to a chat alone when he left the app on Needs you", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        route: { kind: "index", pathname: "/h/server-1/workspace/workspace-a" },
+        hosts: [{ serverId: "server-1" }],
+        pageToReopen: "needs-you",
+      }),
+    ).toEqual({ kind: "render" });
+  });
+
+  it("waits for settings before choosing between the board and the last chat", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        hosts: [{ serverId: "server-1" }],
+        startInBoard: null,
+      }),
+    ).toEqual({ kind: "splash" });
+  });
+
+  it("skips the board while no host is saved", () => {
+    expect(
+      resolveStartupRoute({
+        ...baseIndexInput,
+        isWaitingForHost: false,
+        startInBoard: true,
+      }),
+    ).toEqual({ kind: "redirect", href: "/welcome" });
   });
 
   it("keeps startup on the splash while the host registry is loading", () => {
@@ -375,6 +448,7 @@ describe("resolveStartupRoute", () => {
         ...baseHostInput,
         route: { kind: "host", serverId: "server-removed" },
         hosts: [{ serverId: "server-next" }],
+        hostWasKnown: true,
       }),
     ).toEqual({ kind: "redirect", href: "/new?serverId=server-next" });
   });
@@ -387,6 +461,49 @@ describe("resolveStartupRoute", () => {
       }),
     ).toEqual({ kind: "redirect", href: "/welcome" });
   });
+
+  it("keeps a host link mounted while a startup probe can still add its host", () => {
+    // A fresh browser: the saved registry is empty and the serving host is still being probed.
+    expect(
+      resolveStartupRoute({
+        ...baseHostInput,
+        isWaitingForHost: true,
+      }),
+    ).toEqual({ kind: "render" });
+  });
+});
+
+const serverIds = string({ minLength: 1, maxLength: 12 }).map((id) => `srv_${id}`);
+
+it("rule: a link to a chat on a computer this device does not have says so, not New chat", () => {
+  assertProperty(
+    property(serverIds, array(serverIds, { minLength: 1, maxLength: 4 }), (linked, saved) => {
+      const hosts = saved.filter((id) => id !== linked).map((serverId) => ({ serverId }));
+      if (hosts.length === 0) hosts.push({ serverId: "srv" });
+      const decision = resolveStartupRoute({
+        route: { kind: "host", serverId: linked },
+        startupBlocker: { kind: "none" },
+        hostRegistryStatus: "ready",
+        hosts,
+        isWaitingForHost: false,
+        hostWasKnown: false,
+      });
+      expect(decision).toEqual({ kind: "unknownHost" });
+    }),
+  );
+});
+
+it("says a link to srv_nope goes to a computer that is not here", () => {
+  expect(
+    resolveStartupRoute({
+      route: { kind: "host", serverId: "srv_nope" },
+      startupBlocker: { kind: "none" },
+      hostRegistryStatus: "ready",
+      hosts: [{ serverId: "srv_omen" }],
+      isWaitingForHost: false,
+      hostWasKnown: false,
+    }),
+  ).toEqual({ kind: "unknownHost" });
 });
 
 describe("resolveHostIndexRoute", () => {
@@ -472,4 +589,27 @@ describe("host runtime app lifecycle", () => {
       expect(subscribed).toBe(false);
     },
   );
+});
+
+it("tries the hosts when the device joins a network, not on every report of the same one", () => {
+  type Listener = Parameters<Parameters<typeof bindHostRuntimeNetwork>[1]>[0];
+  let report: Listener = () => {};
+  let tries = 0;
+  const unbind = bindHostRuntimeNetwork({ networkChanged: () => (tries += 1) }, (listener) => {
+    report = listener;
+    return { remove: () => (report = () => {}) };
+  });
+  const after = (state: { isConnected: boolean; type: string }) => {
+    report(state as Parameters<Listener>[0]);
+    return tries;
+  };
+
+  expect(after({ isConnected: false, type: "NONE" })).toBe(0);
+  expect(after({ isConnected: true, type: "WIFI" })).toBe(1);
+  expect(after({ isConnected: true, type: "WIFI" })).toBe(1);
+  expect(after({ isConnected: true, type: "CELLULAR" })).toBe(2);
+  expect(after({ isConnected: false, type: "NONE" })).toBe(2);
+  expect(after({ isConnected: true, type: "CELLULAR" })).toBe(3);
+  unbind();
+  expect(after({ isConnected: true, type: "WIFI" })).toBe(3);
 });

@@ -82,6 +82,9 @@ function routeTaps(source: NotificationOpenSource) {
     openAgent: (target) => opened.push(target),
     openRoute: (route) => opened.push(route),
     openTerminal: (target) => opened.push(target),
+    resolveNote: async () => null,
+    openNote: () => false,
+    openSentFile: async () => {},
     whenReadyToNavigate: async () => {},
   }).start();
   return { opened, acknowledged };

@@ -1,0 +1,5 @@
+{
+  "pr": 514,
+  "title": "fix(app): a waiting command does not repeat its reason after a condition",
+  "tests": ["packages/app/src/needs-you/command-steps.test.ts"]
+}

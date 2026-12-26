@@ -10,8 +10,13 @@ import type {
   SetAgentArchiveDesiredBatchItem,
   SetAgentArchiveDesiredOptions,
 } from "@/runtime/agent-archive-reconciler";
+import { buildArchiveConfirmDialog, describeStoppedWork } from "@/utils/archive-confirm";
+import { getCurrentAgentArchiveImpact } from "@/workspace/archive-impact";
 import { i18n } from "@/i18n/i18next";
-import { getWorkspacePanelAttributes } from "@/panels/panel-instance-attributes";
+import {
+  getWorkspacePanelAttributes,
+  type SavePendingChanges,
+} from "@/panels/panel-instance-attributes";
 import { panelResourceKey, panelSupportsHost } from "@/panels/panel-manifest";
 import {
   buildHostTerminalsQueryKey,
@@ -40,7 +45,7 @@ import {
   buildBulkCloseConfirmationMessage,
   classifyBulkClosableTabs,
   closeBulkWorkspaceTabs,
-  type BulkCloseConfirmationLabels,
+  describeUnsavedTabs,
 } from "./bulk";
 import {
   createClosedWorkspaceTabsStore,
@@ -78,6 +83,9 @@ export type BulkCloseScope = "left" | "right" | "others";
 
 export type ClosingWorkspaceTabs = Readonly<Record<string, ReadonlySet<string> | undefined>>;
 
+/** How long a close waits for unsaved work to be written before it asks what to do with it. */
+const SAVE_BEFORE_CLOSE_TIMEOUT_MS = 3_000;
+
 const BULK_CLOSE_PROMPTS = {
   left: {
     titleKey: "workspace.tabs.confirmations.closeTabsLeftTitle",
@@ -97,32 +105,38 @@ const BULK_CLOSE_PROMPTS = {
   },
 } as const;
 
-const BULK_CLOSE_LABELS: BulkCloseConfirmationLabels = {
-  all: (counts) => i18n.t("workspace.tabs.confirmations.bulk.all", counts),
-  agentsAndTerminals: (counts) =>
-    i18n.t("workspace.tabs.confirmations.bulk.agentsAndTerminals", counts),
-  terminalsAndTabs: (counts) =>
-    i18n.t("workspace.tabs.confirmations.bulk.terminalsAndTabs", counts),
-  agentsAndTabs: (counts) => i18n.t("workspace.tabs.confirmations.bulk.agentsAndTabs", counts),
-  terminals: (counts) => i18n.t("workspace.tabs.confirmations.bulk.terminals", counts),
-  tabs: (counts) => i18n.t("workspace.tabs.confirmations.bulk.tabs", counts),
-  agents: (counts) => i18n.t("workspace.tabs.confirmations.bulk.agents", counts),
-};
+type Sessions = ReturnType<typeof useSessionStore.getState>["sessions"];
 
-function getAgent(serverId: string, agentId: string): Agent | null {
-  const session = useSessionStore.getState().sessions[serverId];
+function getAgent(
+  serverId: string,
+  agentId: string,
+  sessions: Sessions = useSessionStore.getState().sessions,
+): Agent | null {
+  const session = sessions[serverId];
   return session?.agents?.get(agentId) ?? session?.agentDetails?.get(agentId) ?? null;
 }
 
-function getAgentClosePolicy(serverId: string, agentId: string) {
-  const agent = getAgent(serverId, agentId);
+function getAgentClosePolicy(serverId: string, agentId: string, sessions?: Sessions) {
+  const agent = getAgent(serverId, agentId, sessions);
   const parentAgent = agent?.parentAgentId
-    ? (getAgent(serverId, agent.parentAgentId) ?? undefined)
+    ? (getAgent(serverId, agent.parentAgentId, sessions) ?? undefined)
     : undefined;
   return {
     agent,
     policy: resolveCloseAgentTabPolicy(agent, parentAgent),
   };
+}
+
+/** Whether closing this tab archives its chat; every other tab only leaves the screen. */
+export function doesTabCloseArchiveChat(
+  sessions: Sessions,
+  serverId: string,
+  target: WorkspaceTabTarget,
+): boolean {
+  return (
+    target.kind === "agent" &&
+    getAgentClosePolicy(serverId, target.agentId, sessions).policy.kind === "archive-on-close"
+  );
 }
 
 function isMissingAgentRecordError(error: unknown, message: string): boolean {
@@ -506,13 +520,38 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     }
   }
 
+  /**
+   * Writes what a tab has not saved yet. Resolves true when nothing in the tab is lost by closing
+   * it, and answers at once when there is nothing to write.
+   */
+  function saveBeforeClosing(workspaceKey: string, tabId: string): boolean | Promise<boolean> {
+    const { modified, savePendingChanges } = getWorkspacePanelAttributes(workspaceKey, tabId);
+    if (!modified) return true;
+    return savePendingChanges ? saveOrGiveUp(savePendingChanges) : false;
+  }
+
+  /** A host that does not answer counts as unsaved, so the tab asks instead of hanging. */
+  async function saveOrGiveUp(savePendingChanges: SavePendingChanges): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const givenUp = new Promise<boolean>((resolve) => {
+      timer = setTimeout(() => resolve(false), SAVE_BEFORE_CLOSE_TIMEOUT_MS);
+    });
+    try {
+      return await Promise.race([savePendingChanges(), givenUp]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async function confirmDiscardChanges(
     workspaceKey: string,
     tabId: string,
     draftModified = false,
   ): Promise<boolean> {
+    const saving = saveBeforeClosing(workspaceKey, tabId);
+    const saved = typeof saving === "boolean" ? saving : await saving;
+    if (saved && !draftModified) return true;
     const attributes = getWorkspacePanelAttributes(workspaceKey, tabId);
-    if (!attributes.modified && !draftModified) return true;
     const resumePendingSave = attributes.suspendPendingSave?.();
     const confirmed = await ports.confirm({
       title: i18n.t("workspace.tabs.confirmations.unsavedTitle"),
@@ -583,17 +622,18 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
     const { workspaceKey, serverId, tabId, agentId } = input;
     const { agent, policy: closePolicy } = getAgentClosePolicy(serverId, agentId);
 
-    if (agent?.status === "running" && closePolicy.kind === "archive-on-close") {
-      const confirmed = await ports.confirm({
-        title: i18n.t("workspace.tabs.confirmations.archiveRunningAgentTitle"),
-        message: i18n.t("workspace.tabs.confirmations.archiveRunningAgentMessage"),
-        confirmLabel: i18n.t("workspace.tabs.confirmations.archive"),
-        cancelLabel: i18n.t("workspace.tabs.confirmations.cancel"),
-        destructive: true,
-      });
-      if (!confirmed) {
-        return false;
-      }
+    if (
+      closePolicy.kind === "archive-on-close" &&
+      !agent?.archivedAt &&
+      !(await ports.confirm(
+        buildArchiveConfirmDialog({
+          subject: "agent",
+          name: agent?.title,
+          stops: getCurrentAgentArchiveImpact({ serverId, agentIds: [agentId] }),
+        }),
+      ))
+    ) {
+      return false;
     }
 
     const { tabState, ...position } = captureTabSnapshot(workspaceKey, tabId);
@@ -714,18 +754,23 @@ export function createWorkspaceTabClose(ports: WorkspaceTabClosePorts) {
         ? "layout-only"
         : "archive",
     );
+    const saved = await Promise.all(
+      tabsToClose.map((tab) => saveBeforeClosing(workspaceKey, tab.tabId)),
+    );
     const modifiedCount = tabsToClose.filter(
-      (tab) =>
-        isDraftModified(serverId, tab.target) ||
-        getWorkspacePanelAttributes(workspaceKey, tab.tabId).modified,
+      (tab, index) => isDraftModified(serverId, tab.target) || !saved[index],
     ).length;
-    const message = buildBulkCloseConfirmationMessage(groups, BULK_CLOSE_LABELS);
+    const stops = getCurrentAgentArchiveImpact({
+      serverId,
+      agentIds: groups.archiveAgentTabs.map((tab) => tab.agentId),
+      closingTabAgentIds: new Set(groups.layoutOnlyAgentTabs.map((tab) => tab.agentId)),
+    });
+    const message = [buildBulkCloseConfirmationMessage(groups), ...describeStoppedWork(stops)].join(
+      "\n",
+    );
     const confirmed = await ports.confirm({
       title: i18n.t(titleKey),
-      message:
-        modifiedCount > 0
-          ? `${message}\n\n${i18n.t("workspace.tabs.confirmations.bulkUnsaved", { count: modifiedCount })}`
-          : message,
+      message: modifiedCount > 0 ? `${message}\n\n${describeUnsavedTabs(modifiedCount)}` : message,
       confirmLabel: i18n.t("workspace.tabs.confirmations.close"),
       cancelLabel: i18n.t("workspace.tabs.confirmations.cancel"),
       destructive: true,

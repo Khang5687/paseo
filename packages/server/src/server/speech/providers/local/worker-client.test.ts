@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { fork, type ChildProcess, type ForkOptions } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import pino from "pino";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   forkLocalSpeechWorker,
@@ -264,6 +264,42 @@ describe("LocalSpeechWorkerClient", () => {
     await expect(transcriptPromise).resolves.toEqual([
       { segmentId: "seg-1", transcript: "hello", isFinal: true },
     ]);
+  });
+
+  it("keeps the STT session alive when a busy worker answers session requests late", async () => {
+    vi.useFakeTimers();
+    try {
+      const { client, workers } = createClient();
+      const provider = new WorkerBackedSpeechToTextProvider(client, "voiceStt");
+      const session = provider.createSession({ logger: pino({ level: "silent" }) });
+      const errors: unknown[] = [];
+      const transcripts: unknown[] = [];
+      (session as EventEmitter).on("error", (error) => errors.push(error));
+      (session as EventEmitter).on("transcript", (payload) => transcripts.push(payload));
+
+      const connect = session.connect();
+      const createRequest = workers[0].sent[0];
+      workers[0].respond(createRequest, { requiredSampleRate: 16000 });
+      await connect;
+
+      // A long decode holds the worker: the append and commit get no answer past the timeout.
+      session.appendPcm16(Buffer.from([1, 2, 3, 4]));
+      session.commit();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(errors).toEqual([]);
+
+      // The worker gets to them in order and the text still arrives.
+      workers[0].emitWorkerMessage({
+        type: "session.transcript",
+        sessionId: createRequest.sessionId,
+        payload: { segmentId: "seg-1", transcript: "still here", isFinal: true },
+      });
+      expect(transcripts).toEqual([
+        { segmentId: "seg-1", transcript: "still here", isFinal: true },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not surface real IPC backpressure when replaying native-sized dictation frames", async () => {

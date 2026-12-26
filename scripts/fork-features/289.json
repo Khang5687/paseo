@@ -1,0 +1,5 @@
+{
+  "pr": 289,
+  "title": "fix(fork): run the local daemon switch as a user service, not a scope",
+  "tests": ["scripts/fork-remote-daemon.test.mjs"]
+}

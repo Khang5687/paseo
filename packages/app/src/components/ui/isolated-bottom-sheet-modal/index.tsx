@@ -14,6 +14,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { useStableEvent } from "@/hooks/use-stable-event";
 import { useDismissibleOverlay } from "@/components/ui/overlay-dismissal";
 import type { ElementRef, ReactNode } from "react";
 import { systemBackPress } from "./back-press";
@@ -74,10 +75,12 @@ type IsolatedBottomSheetModalProps = Omit<
    */
   children?: ReactNode;
   /**
-   * False makes the backdrop inert and nothing else: the owner also turns off
-   * `enablePanDownToClose` and consumes Back. Default true.
+   * False keeps the sheet up when the backdrop is pressed and nothing else: the owner also turns
+   * off `enablePanDownToClose` and consumes Back. Default true.
    */
   backdropDismissible?: boolean;
+  /** Hears a press on a backdrop that does not dismiss the sheet, such as to ask before closing. */
+  onBackdropPress?: () => void;
   presentation?: "push" | "replace";
   /**
    * `none` keeps the sheet in the app-wide stack but never moves it: it appears in place and
@@ -142,6 +145,7 @@ export const IsolatedBottomSheetModal = forwardRef<
     contextBridge,
     backdropOpacity,
     backdropDismissible = true,
+    onBackdropPress,
     enableDismissOnClose = true,
     onClosed,
     waitFor,
@@ -169,15 +173,26 @@ export const IsolatedBottomSheetModal = forwardRef<
       ],
     };
   }, [contentDragGesture, waitFor, simultaneousHandlers]);
+  // Gorhom draws the backdrop as a component: a new function here is a new backdrop, and a tap under
+  // way on the old one is lost.
+  const handleBackdropPress = useStableEvent(() => onBackdropPress?.());
+  const hearsBackdropPress = onBackdropPress !== undefined;
   const renderBackdrop = useCallback(
     (backdropProps: BottomSheetBackdropProps) => (
       <SheetBackdrop
         {...backdropProps}
         opacity={backdropOpacity}
         pressBehavior={backdropPressBehavior(backdropDismissible, enableDismissOnClose)}
+        onInertPress={hearsBackdropPress ? handleBackdropPress : undefined}
       />
     ),
-    [backdropOpacity, backdropDismissible, enableDismissOnClose],
+    [
+      backdropOpacity,
+      backdropDismissible,
+      enableDismissOnClose,
+      handleBackdropPress,
+      hearsBackdropPress,
+    ],
   );
   const modal = (
     <GorhomBottomSheetModal

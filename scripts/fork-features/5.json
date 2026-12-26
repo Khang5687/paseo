@@ -1,0 +1,5 @@
+{
+  "pr": 5,
+  "title": "fix(fork): fork-update builds an app that opens",
+  "tests": ["scripts/fork-update-checkout.test.mjs"]
+}

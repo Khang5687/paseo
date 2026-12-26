@@ -3,8 +3,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setImmediate as waitForImmediate } from "node:timers/promises";
 import pino from "pino";
+import { vi } from "vitest";
 
 import type {
+  AgentCreateSessionOptions,
   AgentPersistenceHandle,
   AgentPermissionResponse,
   AgentSessionConfig,
@@ -12,6 +14,7 @@ import type {
   AgentTimelineItem,
 } from "../../../agent-sdk-types.js";
 import type { PaseoToolCatalog } from "../../../tools/types.js";
+import type { OutputStyle } from "../../../output-styles.js";
 import {
   OmpAgentClient,
   OmpAgentSession,
@@ -23,9 +26,10 @@ import type {
   OmpAgentMessage,
   OmpRpcSlashCommand,
   OmpRuntimeEvent,
+  OmpSessionState,
   OmpSessionStats,
 } from "../rpc-types.js";
-import { FakeOmp, type FakeOmpBackgroundJob } from "./fake-omp.js";
+import { FakeOmp, type FakeOmpBackgroundJob, type FakeOmpSession } from "./fake-omp.js";
 
 const CWD = "/tmp/paseo-omp-agent-test";
 
@@ -78,21 +82,29 @@ export class OmpHarness {
       usagePollScheduler?: OmpUsagePollScheduler;
       providerIdleDeadlineMs?: number;
       runtimeEnv?: Record<string, string>;
+      /** Custom output styles; the real user's Claude config dir is never read. */
+      outputStyles?: OutputStyle[];
     } = {},
   ) {
+    const logger = pino({ level: "silent" });
     this.client = new OmpAgentClient({
-      logger: pino({ level: "silent" }),
+      logger,
       runtimeSettings: { env: options.runtimeEnv },
       runtime: this.omp,
       providerIdleScheduler: options.providerIdleScheduler,
       noTurnScheduler: options.noTurnScheduler,
       usagePollScheduler: options.usagePollScheduler,
       providerIdleDeadlineMs: options.providerIdleDeadlineMs,
+      discoverOutputStyles: async () => options.outputStyles ?? [],
     });
   }
 
   queueCommands(commands: OmpRpcSlashCommand[]): void {
     this.omp.queueCommands(commands);
+  }
+
+  queueSessionSetup(setup: (session: FakeOmpSession) => void): void {
+    this.omp.queueSessionSetup(setup);
   }
 
   failEventSubscription(error: Error): void {
@@ -117,10 +129,12 @@ export class OmpHarness {
     config: Partial<AgentSessionConfig> = {},
     paseoTools?: PaseoToolCatalog,
     env?: Record<string, string>,
+    options?: AgentCreateSessionOptions,
   ): Promise<void> {
     const session = await this.client.createSession(
       { provider: "omp", cwd: CWD, ...config },
       paseoTools || env ? { paseoTools, env } : undefined,
+      options,
     );
     if (!(session instanceof OmpAgentSession)) {
       throw new Error("OMP client returned a non-OMP session");
@@ -188,16 +202,27 @@ export class OmpHarness {
     return events;
   }
 
-  async compact(statsAfter: OmpSessionStats, error?: Error): Promise<AgentStreamEvent[]> {
-    const handler = this.requireSession().tryHandleOutOfBand("/compact");
-    if (!handler) throw new Error("OMP session did not handle /compact out-of-band");
+  /** Runs a `/compact …` turn to its end; `onPrompt` plays OMP's side once Paseo sends a prompt. */
+  async runCompactTurn(
+    text: string,
+    onPrompt?: (runtime: FakeOmpSession) => void,
+  ): Promise<{ events: AgentStreamEvent[]; prompts: string[] }> {
     const runtime = this.omp.latestSession();
-    const sessionEventCount = this.events.length;
-    const emitted: AgentStreamEvent[] = [];
-    runtime.stats = statsAfter;
-    runtime.compactError = error ?? null;
-    await handler.run({ emit: (event) => emitted.push(event) });
-    return [...emitted, ...this.events.slice(sessionEventCount)];
+    const promptSent = runtime.nextPrompt();
+    const { turnId } = await this.requireSession().startTurn(text);
+    if (onPrompt) {
+      await promptSent;
+      onPrompt(runtime);
+    }
+    await vi.waitFor(() => {
+      if (!this.turnLifecycle().some((event) => event.turnId === turnId)) {
+        throw new Error(`The ${text} turn has not ended`);
+      }
+    });
+    return {
+      events: this.events.filter((event) => "turnId" in event && event.turnId === turnId),
+      prompts: runtime.prompts.map((prompt) => prompt.message),
+    };
   }
 
   async runPrompt(
@@ -219,7 +244,6 @@ export class OmpHarness {
     runtime.finishTurn();
     return await run;
   }
-
   async runPromptWithCustomMessage(
     input: string,
     customMessage: Extract<OmpAgentMessage, { role: "custom" }>,
@@ -314,6 +338,33 @@ export class OmpHarness {
     return { completion };
   }
 
+  /**
+   * The run ends while a background job still runs: OMP is idle, the job will
+   * wake it later, and the end is non-terminal with `awaitingAsyncWork`.
+   */
+  async startPromptAwaitingAsyncWork(
+    input: string,
+    output: string,
+  ): Promise<{ completion: Promise<unknown> }> {
+    const session = this.requireSession();
+    const promptStarted = this.omp.latestSession().nextPrompt();
+    const completion = session.run(input);
+    await promptStarted;
+    const runtime = this.omp.latestSession();
+    runtime.beginTurn();
+    runtime.acceptPrompt(input, "user-1");
+    runtime.streamAssistantText(output);
+    runtime.state = {
+      ...runtime.state,
+      isStreaming: false,
+      isCompacting: false,
+      hasPendingAsyncWork: true,
+      isSettled: false,
+    };
+    runtime.finishTurn(undefined, { isTerminal: false, awaitingAsyncWork: true });
+    return { completion };
+  }
+
   async startAcceptedPrompt(input: string): Promise<{ outcome: Promise<string> }> {
     const session = this.requireSession();
     const promptStarted = this.omp.latestSession().nextPrompt();
@@ -348,7 +399,11 @@ export class OmpHarness {
     return this.omp.latestSession().waitForStateRequests(count);
   }
 
-  reportProviderState(state: { isStreaming: boolean; isCompacting: boolean }): void {
+  reportProviderState(
+    state: Partial<
+      Pick<OmpSessionState, "isStreaming" | "isCompacting" | "isSettled" | "hasPendingAsyncWork">
+    >,
+  ): void {
     const runtime = this.omp.latestSession();
     runtime.state = { ...runtime.state, ...state };
   }
@@ -528,6 +583,17 @@ export class OmpHarness {
     return this.events.map((event) => event.type);
   }
 
+  turnLifecycle(): Array<{ type: AgentStreamEvent["type"]; turnId: string | undefined }> {
+    return this.events.flatMap((event) =>
+      event.type === "turn_started" ||
+      event.type === "turn_completed" ||
+      event.type === "turn_failed" ||
+      event.type === "turn_canceled"
+        ? [{ type: event.type, turnId: event.turnId }]
+        : [],
+    );
+  }
+
   acceptFastOnNextRuntime(): void {
     this.omp.queueSessionSetup((runtime) => {
       runtime.fastModeResult = { enabled: true, active: true };
@@ -566,6 +632,39 @@ export class OmpHarness {
     this.omp.latestSession().emit(event);
   }
 
+  async runOutOfBandCommand(input: string): Promise<AgentStreamEvent[]> {
+    const handler = this.requireSession().tryHandleOutOfBand(input);
+    if (!handler) throw new Error(`OMP session did not handle ${input} out of band`);
+    const events: AgentStreamEvent[] = [];
+    await handler.run({ emit: (event) => events.push(event) });
+    return events;
+  }
+
+  configureCompact(options: {
+    error?: Error;
+    tokensBefore?: number;
+    statsAfter?: OmpSessionStats;
+    hold?: boolean;
+  }): void {
+    const runtime = this.omp.latestSession();
+    runtime.compactError = options.error ?? null;
+    runtime.compactTokensBefore = options.tokensBefore ?? null;
+    runtime.holdsCompact = options.hold ?? false;
+    if (options.statsAfter) runtime.stats = options.statsAfter;
+  }
+
+  compactRequests() {
+    return this.omp.latestSession().compactRequests;
+  }
+
+  configureGoal(options: { error?: Error }): void {
+    this.omp.latestSession().goalError = options.error ?? null;
+  }
+
+  goalRequests() {
+    return this.omp.latestSession().goalRequests;
+  }
+
   pendingPermissions() {
     return this.requireSession().getPendingPermissions();
   }
@@ -598,6 +697,10 @@ export class OmpHarness {
     return this.omp.recordedLaunches;
   }
 
+  runtimeSystemPrompts() {
+    return this.omp.recordedSystemPrompts;
+  }
+
   runtimeSessions() {
     return this.omp.allSessions();
   }
@@ -625,12 +728,21 @@ export class OmpHarness {
     return this.events.flatMap((event) => (event.type === "background_work" ? [event.items] : []));
   }
 
-  processExit(error: string): void {
-    this.omp.latestSession().emit({ type: "process_exit", error });
+  processExit(
+    error: string,
+    exit: { code?: number | null; signal?: string | null; stopTimedOut?: boolean } = {},
+  ): void {
+    this.omp.latestSession().emit({ type: "process_exit", error, ...exit });
   }
 
   failNextStart(error: Error): void {
     this.omp.failNextStart(error);
+  }
+
+  failNextResume(error: Error): void {
+    this.omp.queueSessionSetup((runtime) => {
+      runtime.resumeError = error;
+    });
   }
 
   turnFailures(): string[] {

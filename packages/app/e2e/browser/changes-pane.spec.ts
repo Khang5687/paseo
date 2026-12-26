@@ -6,11 +6,7 @@ import { type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute, buildSettingsSectionRoute } from "../../src/utils/host-routes";
 import { test, expect } from "../support/fixtures";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
-import {
-  createWsFrameAssembler,
-  parseWsJsonFrame,
-  sendWsFrames,
-} from "../support/helpers/ws-frames";
+import { createWsFrameAssembler, parseWsJsonFrame } from "../support/helpers/ws-frames";
 import { getServerId } from "../support/helpers/server-id";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { createTempGitRepo, resolveTempRoot } from "../support/helpers/workspace";
@@ -277,17 +273,13 @@ test.afterEach(async () => {
   }
 });
 
-test("Changes without a comparison base explains how to view pending changes", async ({ page }) => {
+test("Changes without a comparison base shows the pending changes", async ({ page }) => {
   const workspace = await createWorkspaceWithManyTinyDiffs(2, "dev");
   // A sole branch such as dev is the repository default. With several custom branches, no
   // remote and a detached HEAD, nothing says which branch to compare against.
   execFileSync("git", ["branch", "release"], { cwd: workspace.repoPath });
   execFileSync("git", ["checkout", "--detach"], { cwd: workspace.repoPath, stdio: "ignore" });
   await openWorkspaceChangesTree(page, workspace);
-  await expect(
-    page.getByText("Comparison base is unavailable. Select Uncommitted to view pending changes."),
-  ).toBeVisible();
-  await selectChangesComparison(page, "Uncommitted");
   await expect(changesTree(page).getByText("file-0000.ts", { exact: true })).toBeVisible();
 });
 async function openWorkspaceChangesTree(page: Page, workspace: DirtyWorkspace): Promise<void> {
@@ -297,7 +289,7 @@ async function openWorkspaceChangesTree(page: Page, workspace: DirtyWorkspace): 
   await openChangesTreePanel(page);
 }
 
-test("streamed Changes shows the tree before completion and applies a one-file refresh", async ({
+test("streamed Changes shows the files before completion and applies a one-file refresh", async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -305,7 +297,7 @@ test("streamed Changes shows the tree before completion and applies a one-file r
   await addOversizedSibling(workspace);
   const stream = await holdDiffCompletion(page);
   await openWorkspaceChangesSurface(page, workspace, 90_000);
-  await expectAnnouncedTreeAndLoader(page);
+  await expectFilesBeforeCompletion(page, stream);
   stream.finish();
   await expect.poll(() => stream.completed, { timeout: 60_000 }).toBeGreaterThan(0);
   await expect(page.getByRole("progressbar", { name: "Loading..." })).toHaveCount(0);
@@ -374,9 +366,8 @@ async function holdDiffCompletion(page: Page) {
     const assembleServer = createWsFrameAssembler();
     browserSocket.onMessage((message) => serverSocket.send(message));
     serverSocket.onMessage((raw) => {
-      const assembled = assembleServer(raw);
-      if (!assembled) return;
-      const binary = assembled.binary;
+      // The host sends a large diff in pieces and waits for a receipt, so pieces pass at once.
+      const binary = assembleServer(raw)?.binary;
       if (binary && binary[0] >= DiffOpcode.Begin && binary[0] <= DiffOpcode.End) {
         const frame = decodeDiffFrame(binary);
         if (frame.opcode === DiffOpcode.Begin) bodyCounts.set(frame.slot, 0);
@@ -388,10 +379,10 @@ async function holdDiffCompletion(page: Page) {
         }
       }
       if (holding && binary && binary[0] === DiffOpcode.End) {
-        completions.push(() => sendWsFrames(browserSocket, assembled.frames));
+        completions.push(() => browserSocket.send(raw));
         return;
       }
-      sendWsFrames(browserSocket, assembled.frames);
+      browserSocket.send(raw);
     });
   });
   return {
@@ -418,9 +409,15 @@ async function expectWorkingDiffLoaded(page: Page, timeout: number): Promise<voi
   const panel = page.getByTestId("working-diff-panel").filter({ visible: true });
   await expect(panel.getByTestId("diff-file-0")).toBeAttached({ timeout });
 }
-async function expectAnnouncedTreeAndLoader(page: Page): Promise<void> {
+async function expectFilesBeforeCompletion(
+  page: Page,
+  stream: Awaited<ReturnType<typeof holdDiffCompletion>>,
+): Promise<void> {
   await expect(changesTree(page).first()).toBeVisible();
-  await expect(page.getByRole("progressbar", { name: "Loading..." }).first()).toBeVisible();
+  await expect.poll(() => stream.held, { timeout: 60_000 }).toBeGreaterThan(0);
+  const panel = page.getByTestId("working-diff-panel").filter({ visible: true });
+  await expect(panel.getByTestId("diff-file-0")).toHaveAccessibleName("src/file-0000.ts, +90, -1");
+  await expect(page.getByRole("progressbar", { name: "Loading..." })).toHaveCount(0);
 }
 
 test("clean committed checkout opens All changes, switches comparisons, and links empty Uncommitted back to Committed", async ({
@@ -2168,8 +2165,9 @@ function remoteBranchHead(workspace: RemoteWorkspace, branch: string): string | 
 }
 
 // The branch line of `git status -sb`, such as "## main...origin/main [ahead 1, behind 2]".
+// Without the optional lock, or polling it can hold index.lock just when the app's pull needs it.
 function trackingStatus(workspace: RemoteWorkspace): string {
-  const status = execFileSync("git", ["status", "-sb"], {
+  const status = execFileSync("git", ["--no-optional-locks", "status", "-sb"], {
     cwd: workspace.repoPath,
     encoding: "utf8",
   });
@@ -2602,7 +2600,7 @@ async function openSelectionWorkspaceChanges(page: Page, workspace: DirtyWorkspa
 async function openChangesInVisibleExplorer(page: Page): Promise<void> {
   const explorer = page.getByTestId("workspace-explorer-sidebar");
   await expect(explorer).toBeVisible({ timeout: 30_000 });
-  const changesTab = explorer.getByRole("button", { name: /Working tree diff/i }).first();
+  const changesTab = explorer.getByRole("tab", { name: /Working tree diff/i }).first();
   await changesTab.click();
   const changedFile = explorer
     .locator('[data-testid^="diff-tree-file-"][data-testid$="-toggle"]')

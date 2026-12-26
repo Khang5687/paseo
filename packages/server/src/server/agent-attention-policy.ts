@@ -2,6 +2,10 @@ import type { AgentAttentionReason } from "@getpaseo/protocol/agent-attention-no
 
 export const PRESENCE_THRESHOLD_MS = 180_000;
 
+// An error alerts only on a chat the user wrote to within this window. Cleanup jobs and other
+// agents wake old chats, and their errors (a spent usage limit, say) are not the user's problem.
+export const ERROR_ALERT_USER_MESSAGE_WINDOW_MS = 24 * 60 * 60 * 1000;
+
 export interface ClientPresenceState {
   appVisible: boolean;
   lastActivityAtMs: number | null;
@@ -25,6 +29,8 @@ interface ComputeNotificationPlanInput {
   focusTarget: AttentionFocusTarget | null;
   // Whether a push notification is allowed when no client is present.
   pushEligible: boolean;
+  // No push and no in-app alert at all; the attention itself still reaches every client.
+  quiet?: boolean;
   nowMs: number;
 }
 
@@ -46,7 +52,11 @@ export function computeNotificationPlan({
   focusTarget,
   pushEligible,
   nowMs,
+  quiet = false,
 }: ComputeNotificationPlanInput): NotificationPlan {
+  if (quiet) {
+    return { inAppRecipientIndex: null, shouldPush: false, suppressedByFocus: false };
+  }
   let mostRecentPresentIndex: number | null = null;
   let mostRecentPresentAtMs = Number.NEGATIVE_INFINITY;
 
@@ -83,4 +93,16 @@ export function computeNotificationPlan({
 
 export function isPushEligibleAttentionReason(_reason: AgentAttentionReason): boolean {
   return true;
+}
+
+// Messages from other agents, schedules and change-request updates are recorded as tool calls,
+// not user messages, so lastUserMessageAt counts the user's own words only.
+export function isQuietAgentError(input: {
+  reason: AgentAttentionReason;
+  lastUserMessageAt: Date | null;
+  nowMs: number;
+}): boolean {
+  if (input.reason !== "error") return false;
+  if (input.lastUserMessageAt === null) return true;
+  return input.nowMs - input.lastUserMessageAt.getTime() > ERROR_ALERT_USER_MESSAGE_WINDOW_MS;
 }

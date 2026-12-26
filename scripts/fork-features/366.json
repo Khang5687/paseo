@@ -1,0 +1,6 @@
+{
+  "pr": 366,
+  "title": "Keep the chat still when a Run card's password box opens on Android",
+  "untested": "Android native scroll view; covered by the paseo-scroll instrumentation test FocusedInputMountTest (connectedDebugAndroidTest on an emulator), which fork-check does not run",
+  "tests": []
+}

@@ -1,0 +1,6 @@
+{
+  "pr": 339,
+  "title": "fix(app): read the photo sending line as a polite status, not an alert",
+  "tests": ["packages/app/src/components/ui/alert.browser.test.tsx"],
+  "e2e": ["packages/app/e2e/browser/agent-message-submission.spec.ts"]
+}

@@ -1,7 +1,9 @@
 import { useRouter, type Href } from "expo-router";
 import { useCallback, useMemo } from "react";
+import { chooseArchivedChat, type ArchivedChatChoice } from "@/archived-chat/which-chat";
 import { useArchivedWorkspace, type ArchivedWorkspaceLookup } from "@/archived-workspaces";
 import { supportsDesktopPaneSplits, useIsCompactFormFactor } from "@/constants/layout";
+import { useFirstScreenAwaitsHost } from "@/native-splash";
 import { getHostRuntimeStore, useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
 import {
   canSyncVisibleAgents,
@@ -69,6 +71,8 @@ export interface WorkspaceGateState extends WorkspaceGateCover {
   paneFocusSuspended: boolean;
   /** Agents whose timelines are on screen. The post-unarchive reveal waits for them. */
   visibleAgentIds: readonly string[];
+  /** The archived chat to read in place of the covered workspace. */
+  archivedChat: ArchivedChatChoice;
   actions: WorkspaceRouteStateActions;
 }
 
@@ -127,6 +131,8 @@ function shouldInspectWorkspaceRecovery(input: {
   archive: ArchivedWorkspaceLookup;
 }): boolean {
   if (!input.hasHydratedWorkspaces || input.workspace !== null) return false;
+  // Asked beside the archive lookup, not after it: the notice needs both answers.
+  if (input.archive.pending) return true;
   // A lookup the host failed leaves the question open, and inspection can ask it again.
   if (input.archive.workspace !== null || input.archive.failed) return true;
   return input.pendingOpenTarget?.kind === "agent";
@@ -193,6 +199,10 @@ export function useWorkspaceGate(
     isLookingUpArchive: archive.pending,
   });
 
+  useFirstScreenAwaitsHost(
+    isRouteFocused && (routeState.kind === "loading" || !hasHydratedWorkspaces),
+  );
+
   const visibleAgentIds = useVisibleWorkspaceAgentIds({
     workspaceKey,
     layoutTabs,
@@ -233,11 +243,13 @@ export function useWorkspaceGate(
     router.replace(buildHostRootRoute(serverId) as Href);
   }, [serverId, router]);
 
+  const cover = coverWorkspace({
+    routeState: handoff.displayedRouteState,
+    isHoldingHandoff: handoff.isHoldingHandoff,
+  });
   return {
-    ...coverWorkspace({
-      routeState: handoff.displayedRouteState,
-      isHoldingHandoff: handoff.isHoldingHandoff,
-    }),
+    ...cover,
+    archivedChat: chooseArchivedChat({ cover: cover.cover, pendingOpenTarget, archive }),
     isPaneRouteFocused: handoff.isPaneRouteFocused,
     paneFocusSuspended: handoff.effectivePaneFocusSuspended,
     visibleAgentIds,

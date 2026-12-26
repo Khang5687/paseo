@@ -654,6 +654,70 @@ test("code outside rich-text imports only its entry point", () => {
   expectRichTextAllowed("@/rich-texture/thing", "packages/app/src/composer/probe.tsx");
 });
 
+test("repository config rejects toSorted only in code that reaches Hermes", () => {
+  const config = readFileSync(path.join(repoRoot, ".oxlintrc.json"), "utf8").replace(
+    '"./scripts/oxlint/paseo-plugin.mjs"',
+    JSON.stringify(pluginPath),
+  );
+  const source = "export const order = (items) => items.toSorted();\n";
+  for (const filename of [
+    "packages/app/src/composer/probe.ts",
+    "packages/client/src/probe.ts",
+    "packages/protocol/src/probe.ts",
+    "packages/plugin/src/client/probe.ts",
+  ]) {
+    const result = lintWithConfig(source, config, filename);
+    assert.equal(result.failed, true, filename);
+    assert.match(result.output, /no-hermes-missing-array-method/);
+  }
+  for (const filename of [
+    "packages/app/src/composer/probe.web.ts",
+    "packages/app/src/composer/probe.electron.tsx",
+    "packages/app/src/composer/probe.test.ts",
+    "packages/app/e2e/support/probe.ts",
+    "packages/plugin/src/server/probe.ts",
+    "packages/server/src/probe.ts",
+    "packages/cli/src/probe.ts",
+  ]) {
+    const result = lintWithConfig(source, config, filename);
+    assert.doesNotMatch(result.output, /no-hermes-missing-array-method/, filename);
+  }
+  // Present in Hermes, so allowed.
+  const present = lintWithConfig(
+    "export const swap = (items) => items.toReversed().with(0, 1).findLast(Boolean);\n",
+    config,
+    "packages/app/src/composer/probe.ts",
+  );
+  assert.doesNotMatch(present.output, /no-hermes-missing-array-method/);
+});
+
+test("repository config rejects absoluteFillObject only in code that reaches the phone", () => {
+  const config = readFileSync(path.join(repoRoot, ".oxlintrc.json"), "utf8").replace(
+    '"./scripts/oxlint/paseo-plugin.mjs"',
+    JSON.stringify(pluginPath),
+  );
+  const source = (name) =>
+    'import { StyleSheet } from "react-native-unistyles";\n' +
+    `export const styles = StyleSheet.create({ cover: { ...StyleSheet.${name}, opacity: 1 } });\n`;
+  for (const filename of [
+    "packages/app/src/composer/probe.tsx",
+    "packages/app/src/composer/probe.native.tsx",
+    "packages/plugin/src/client/probe.tsx",
+  ]) {
+    const dropped = lintWithConfig(source("absoluteFillObject"), config, filename);
+    assert.equal(dropped.failed, true, filename);
+    assert.match(dropped.output, /no-react-native-dropped-style/);
+    const present = lintWithConfig(source("absoluteFill"), config, filename);
+    assert.doesNotMatch(present.output, /no-react-native-dropped-style/, filename);
+  }
+  const web = lintWithConfig(
+    source("absoluteFillObject"),
+    config,
+    "packages/app/src/composer/probe.web.tsx",
+  );
+  assert.doesNotMatch(web.output, /no-react-native-dropped-style/);
+});
+
 test("repository config enforces rich-text-boundary across packages/app/src", () => {
   const config = readFileSync(path.join(repoRoot, ".oxlintrc.json"), "utf8").replace(
     '"./scripts/oxlint/paseo-plugin.mjs"',

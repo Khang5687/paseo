@@ -3,6 +3,8 @@ import { createFindViewport } from "./viewport.web";
 import type { ChatFindProps } from "./types";
 import type { StreamViewportHandle } from "../strategy";
 
+const NEEDLE = { text: "needle", anyAccent: false };
+
 interface Capture {
   occurrence?: { signal: AbortSignal; targetTop(): number | null };
 }
@@ -54,11 +56,28 @@ it("counts occurrences across every block row of the message", async () => {
   const capture: Capture = {};
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     2,
     new AbortController().signal,
   );
   expect(found).toEqual({ occurrence: 2, count: 3 });
+});
+
+it("asks for a message that is not mounted before the next frame", () => {
+  const asked: string[] = [];
+  const search = new AbortController();
+  const reveal = createFindViewport({
+    getBindings: () => ({
+      viewportRef: { current: null },
+      revealLoadedMessage: (messageId) => asked.push(messageId) > 0,
+      visibleMessageIds: new Set<string>(),
+    }),
+    getRoot: () => null,
+    highlightName: "paseo-chat-find-test",
+  }).reveal("message-1", NEEDLE, 0, search.signal);
+  expect(asked).toEqual(["message-1"]);
+  search.abort();
+  return expect(reveal).rejects.toThrow("Search cancelled");
 });
 
 // The settle loop asks for the target position every frame while the viewport moves,
@@ -69,7 +88,7 @@ it("keeps the chosen occurrence when an earlier row unmounts mid-scroll", async 
   const capture: Capture = {};
   const found = await viewport(root, capture).reveal(
     "message-1",
-    "needle",
+    NEEDLE,
     2,
     new AbortController().signal,
   );
@@ -108,7 +127,7 @@ it("waits for an asynchronous renderer before counting its matches", async () =>
   content.setAttribute("aria-busy", "true");
   let settled = false;
   const reveal = viewport(root, {})
-    .reveal("message-1", "needle", 0, new AbortController().signal)
+    .reveal("message-1", NEEDLE, 0, new AbortController().signal)
     .then((result) => {
       settled = true;
       return result;
