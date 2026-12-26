@@ -1,4 +1,4 @@
-import { useId, useMemo, type ReactNode } from "react";
+import { useEffect, useId, useMemo, type ReactNode } from "react";
 import { Pressable, StyleSheet, type StyleProp, type ViewStyle } from "react-native";
 import { GestureDetector, type GestureType } from "react-native-gesture-handler";
 import Animated, { useAnimatedStyle } from "react-native-reanimated";
@@ -7,6 +7,7 @@ import { useLeadingRegionLayout } from "@/shell-layout/provider";
 import { useViewportSnapshot } from "@/shell-layout/viewport-context";
 import { useWindowChromeCorners, WindowChromeRootRegion } from "@/utils/desktop-window";
 import { usePanelStore, type MobilePanelView } from "@/stores/panel-store";
+import { installClosingOverlayRule } from "./closing-overlay-rule";
 import { isMobilePanelOverlayInteractive } from "./model";
 import { PanelMotionView, usePanelMotionStyles } from "./position-driver";
 import { useIsMobilePanelActive, useMobilePanelsRuntime } from "./provider";
@@ -44,6 +45,7 @@ export function MobilePanelOverlay({
 
   const motionStyles = usePanelMotionStyles(positionDriver, { isLeft, width, docked });
   const { dockedShared } = motionStyles;
+  useEffect(installClosingOverlayRule, []);
 
   // Pointer ownership follows the UI-thread motionTarget, so a close swipe or tap lands as soon as
   // a panel starts opening and passes through as soon as it starts closing, without waiting for

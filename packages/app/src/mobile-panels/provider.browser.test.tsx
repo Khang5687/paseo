@@ -40,6 +40,7 @@ import {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const FILL = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 } as const;
+const ROW = { height: 100 } as const;
 const SIDEBAR_CONTENT_STYLE = { flex: 1, backgroundColor: "#222" } as const;
 const COMPACT_INTENT: ShellIntent = {
   chromeEnabled: true,
@@ -341,6 +342,71 @@ it("accepts an immediate second swipe in both directions before the first swipe 
   } finally {
     rafGate.restore();
     await cdp().send("Emulation.setTouchEmulationEnabled", { enabled: false });
+    await act(async () => root.unmount());
+    host.remove();
+    usePanelStore.setState(initial, true);
+  }
+});
+
+it("lets no button of a sidebar that slides away take a tap", async () => {
+  const initial = usePanelStore.getState();
+  const host = document.createElement("div");
+  host.style.cssText = "position: fixed; inset: 0; width: 390px; height: 800px";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  let settled = usePanelStore.getState().mobilePanel;
+
+  function Surface() {
+    const { gesture } = useCloseAgentListGesture(true);
+    settled = useSettledMobilePanel();
+    return (
+      <View style={FILL}>
+        <View style={FILL} testID="page" />
+        <MobilePanelOverlay panel="agent-list" presentation="overlay" closeGesture={gesture}>
+          <View style={SIDEBAR_CONTENT_STYLE} testID="sidebar-pane">
+            <View pointerEvents="auto" style={ROW}>
+              <View style={ROW} testID="own-auto" />
+            </View>
+            <View pointerEvents="box-none" style={ROW}>
+              <View style={ROW} testID="box-none" />
+            </View>
+          </View>
+        </MobilePanelOverlay>
+      </View>
+    );
+  }
+  /** What a tap on each of the two rows would hit. */
+  const hits = () =>
+    [50, 150].map((y) => document.elementFromPoint(150, y)?.getAttribute("data-testid"));
+  const rafGate = createAnimationFrameGate();
+
+  try {
+    await page.viewport(390, 800);
+    await expect.poll(() => Dimensions.get("window").width).toBe(390);
+    usePanelStore.setState({ mobilePanel: { target: "agent-list", revision: 0 } });
+    await act(async () => {
+      root.render(
+        <GestureHandlerRootView style={FILL}>
+          <ViewportProvider>
+            <ShellLayoutProvider intent={COMPACT_INTENT} reconcileOverlayStore={false}>
+              <MobilePanelsProvider>
+                <Surface />
+              </MobilePanelsProvider>
+            </ShellLayoutProvider>
+          </ViewportProvider>
+        </GestureHandlerRootView>,
+      );
+    });
+    await expect.poll(() => settled.target).toBe("agent-list");
+    expect(hits()).toEqual(["own-auto", "box-none"]);
+
+    // The slide stands still at its start, so both rows are still under the finger.
+    rafGate.pause();
+    await act(async () => usePanelStore.getState().showMobileAgent());
+    await expect.poll(hits).toEqual(["page", "page"]);
+    expect(visiblePanelWidth(host, "agent-list")).toBeGreaterThan(300);
+  } finally {
+    rafGate.restore();
     await act(async () => root.unmount());
     host.remove();
     usePanelStore.setState(initial, true);
