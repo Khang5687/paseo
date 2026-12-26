@@ -51,9 +51,10 @@ export function createReopenPage(storage: ReopenPageStorage) {
     async read(): Promise<void> {
       const saved = await storage.read().catch(() => null);
       // What this run already knows is newer.
-      store.setState((state) =>
-        state.isRead ? state : { isRead: true, left: parseLeftPage(saved) },
-      );
+      if (store.getState().isRead) return;
+      store.setState({ isRead: true, left: parseLeftPage(saved) });
+      // Used up at once: a page that crashes the app while it draws opens once, not on every start.
+      if (saved !== null) void storage.clear().catch(() => {});
     },
 
     /** The app goes out of sight with this on screen. */
@@ -68,10 +69,10 @@ export function createReopenPage(storage: ReopenPageStorage) {
       void storage.write(JSON.stringify(left)).catch(() => {});
     },
 
-    /** A place opened: what he left is used up. A page that crashes the app opens once, not on
-     * every start. */
+    /** A place opened: what he left is used up, also when storage has yet to say what it was. */
     forget(): void {
-      if (!store.getState().left) return;
+      const { isRead, left } = store.getState();
+      if (isRead && !left) return;
       store.setState({ isRead: true, left: null });
       void storage.clear().catch(() => {});
     },

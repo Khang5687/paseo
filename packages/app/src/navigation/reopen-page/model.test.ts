@@ -31,6 +31,7 @@ function createPhone() {
     },
   };
   return {
+    storage,
     setSaved: (value: string) => {
       saved = value;
     },
@@ -90,7 +91,28 @@ it("opens Needs you after 29 minutes and the last chat after 30", async () => {
   const { app } = await phone.start(0);
   app.leave(NEEDS_YOU, 0);
   expect((await phone.start(29 * MINUTE)).page).toBe("needs-you");
+  app.leave(NEEDS_YOU, 0);
   expect((await phone.start(30 * MINUTE)).page).toBeNull();
+});
+
+it("uses the page up when a link opens a chat before storage answers", async () => {
+  const phone = createPhone();
+  const { app } = await phone.start(0);
+  app.leave(NEEDS_YOU, 0);
+  const next = createReopenPage(phone.storage);
+  const reading = next.read();
+  next.forget();
+  await reading;
+  expect(pageToReopen(next.store.getState(), MINUTE)).toBeNull();
+  expect((await phone.start(MINUTE)).page).toBeNull();
+});
+
+it("opens a page once when it crashes the app before it is on screen", async () => {
+  const phone = createPhone();
+  const { app } = await phone.start(0);
+  app.leave(NEEDS_YOU, 0);
+  expect((await phone.start(MINUTE)).page).toBe("needs-you");
+  expect((await phone.start(MINUTE)).page).toBeNull();
 });
 
 it("knows the page at once when the app never stopped, as after Android's Back", async () => {

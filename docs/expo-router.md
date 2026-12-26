@@ -51,9 +51,9 @@ A start goes back to Needs you or the board when the app went out of sight on it
 less than 30 minutes ago (`src/navigation/reopen-page/`). The last chat does not
 know about these pages, so they are saved apart, when the app goes to the
 background. Only the `/` start reads it: a link opens its own route, and a
-tapped notification opens its chat on top. Opening any place uses it up, so a
-page that crashes the app is not opened on every start. "Start in board mode"
-comes first.
+tapped notification opens its chat on top. That read uses it up, and so does
+opening any place, so a page that crashes the app opens once. "Start in board
+mode" comes first.
 
 ## Dead links
 
@@ -87,7 +87,8 @@ The flow provider and sheet host stay outside appearance keys so open drafts sur
 
 When Android shut the app behind your back, a tapped link reaches the new process as a second intent,
 and React Native's `getInitialURL` names the first one. `+native-intent` asks `expo-linking` for the
-latest link at the first start of a process (`src/navigation/start-link.ts`).
+latest link at the first start of a process (`src/navigation/start-link.ts`), and so does
+`onLinkOpened`.
 
 A connection link opened on native names no route. `+native-intent` keeps the router away
 from it: routing it would replace the app, and the pairing in progress, with the
