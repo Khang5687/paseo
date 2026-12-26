@@ -1,4 +1,4 @@
-import type { PluginNeedsYouItemProps } from "@getpaseo/plugin/client";
+import type { PluginHostProps, PluginNeedsYouItemProps } from "@getpaseo/plugin/client";
 import { createPaseoApi } from "@getpaseo/client";
 import { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { PluginTranslationRuntime } from "@getpaseo/plugin/client/host";
@@ -65,7 +65,7 @@ function copyOn(serverId: string, everyHost: boolean): InstalledPlugin {
         title: "Sends",
         icon: "Blocks",
         everyHost,
-        useCount: ({ host }) => waitingByHost[host.id] ?? 0,
+        useCount: ({ host }: PluginHostProps) => waitingByHost[host.id] ?? 0,
         Component: Item,
       },
     ],
