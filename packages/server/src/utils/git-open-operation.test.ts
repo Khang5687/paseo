@@ -214,6 +214,63 @@ it.each(["false", "true"])(
   },
 );
 
+describe("rule: a squash into base that stops at a conflict leaves the base as it was", () => {
+  const squash = () => mergeToBase(repo, { baseRef: "main", mode: "squash" });
+  const mine = () => readFileSync(join(mainWorktree, "mine.txt"), "utf8");
+
+  beforeEach(() => {
+    commit(repo, "new.txt", "from the branch\n");
+    commit(mainWorktree, "mine.txt", "committed\n");
+    commit(mainWorktree, "staged.txt", "committed\n");
+  });
+
+  it("with changes of his own in other files", async () => {
+    writeFileSync(join(mainWorktree, "mine.txt"), "changed\n");
+    writeFileSync(join(mainWorktree, "untracked.txt"), "mine\n");
+    const before = everything(mainWorktree);
+    await expect(squash()).rejects.toThrow("Merge conflict");
+    expect(everything(mainWorktree)).toEqual(before);
+    expect(mine()).toBe("changed\n");
+  });
+
+  it("with changes that git put aside itself", async () => {
+    git(repo, "config", "merge.autostash", "true");
+    writeFileSync(join(mainWorktree, "mine.txt"), "changed\n");
+    writeFileSync(join(mainWorktree, "staged.txt"), "staged\n");
+    git(mainWorktree, "add", "staged.txt");
+    const before = everything(mainWorktree);
+    await expect(squash()).rejects.toThrow("Merge conflict");
+    expect(everything(mainWorktree)).toEqual(before);
+    expect(mine()).toBe("changed\n");
+  });
+
+  it("in the checkout of the branch itself, which goes back to the branch", async () => {
+    git(repo, "worktree", "remove", mainWorktree);
+    const before = everything(repo);
+    await expect(squash()).rejects.toThrow("Merge conflict");
+    expect(everything(repo)).toEqual(before);
+  });
+
+  it("with a squash of his own open there, before and after he solved it", async () => {
+    stop(mainWorktree, ["merge", "--squash", "side"]);
+    for (const isSolved of [false, true]) {
+      if (isSolved) solve(mainWorktree);
+      const before = everything(mainWorktree);
+      await expect(squash()).rejects.toThrow();
+      expect(everything(mainWorktree)).toEqual(before);
+    }
+  });
+
+  it("with staged changes of his own and a branch with conflict in its name", async () => {
+    git(repo, "branch", "-m", "conflict");
+    writeFileSync(join(mainWorktree, "staged.txt"), "staged\n");
+    git(mainWorktree, "add", "staged.txt");
+    const before = everything(mainWorktree);
+    await expect(squash()).rejects.toThrow();
+    expect(everything(mainWorktree)).toEqual(before);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("while an action runs", () => {
   /** A script for git to call, which first runs `command` as someone else would, in `repo`. */
   function meanwhile(path: string, command: string, then: string): string {

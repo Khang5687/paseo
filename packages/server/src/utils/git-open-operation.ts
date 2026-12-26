@@ -98,6 +98,31 @@ export async function cancelOwnGitOperation(
   }
 }
 
+/**
+ * Takes back a squash that stopped at a conflict. Git starts one only when nothing is staged, so all
+ * that is staged now came from the squash, and changes in other files stay as they are.
+ */
+export async function cancelConflictedSquash({
+  cwd,
+  runGit,
+}: Omit<GitCheckout, "gitDir">): Promise<void> {
+  try {
+    // `merge --abort` knows no squash. With merge.autostash git put the user's own changes aside,
+    // and the reset moves them to the stash.
+    const autostash = await runGit(["rev-parse", "--verify", "--quiet", "MERGE_AUTOSTASH"], {
+      cwd,
+      envOverlay: { GIT_OPTIONAL_LOCKS: "0" },
+      acceptExitCodes: [0, 1],
+    });
+    await runGit(["reset", "--merge"], { cwd, timeout: 120_000 });
+    if (autostash.exitCode === 0) {
+      await runGit(["stash", "pop", "--index"], { cwd, timeout: 120_000 });
+    }
+  } catch {
+    // The conflict that stopped the squash says more than this error.
+  }
+}
+
 /** The commits the last fetch in this checkout got for merging. */
 export async function readFetchedCommits(gitDir: string): Promise<string[]> {
   const lines = await readLines(join(gitDir, "FETCH_HEAD"));
