@@ -47,6 +47,14 @@ state.
 This split is deliberate. The host layout must mount first so native local
 dynamic params exist before any nested workspace leaf is selected.
 
+A start goes back to Needs you or the board when the app went out of sight on it
+less than 30 minutes ago (`src/navigation/reopen-page/`). The last chat does not
+know about these pages, so they are saved apart, when the app goes to the
+background. Only the `/` start reads it: a link opens its own route, and a
+tapped notification opens its chat on top. Opening any place uses it up, so a
+page that crashes the app is not opened on every start. "Start in board mode"
+comes first.
+
 ## Dead links
 
 A link that leads nowhere says so on its own page (`src/navigation/dead-link-view.tsx`), with a
