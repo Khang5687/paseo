@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# Draws a lab picture behind the app, whatever is picked in Settings. Run at the repo's root.
+# Draws a lab picture behind the app, whatever is picked in Settings, and fills the pill row past
+# its width. Run at the repo's root.
 set -euo pipefail
 f=packages/app/src/skins/active.ts
-sed -i '0,/^import /s//import { useLabSkin } from ".\/lab-skin";\nimport /' "$f"
-sed -i 's/^  if (id === null) return { state: "off", id, error: null, metadata: null, images: null };/  const lab = useLabSkin();\n  if (lab) return lab;\n&/' "$f"
+perl -0pi -e 's/^import /import { useLabSkin } from ".\/lab-skin";\nimport /m; s/^  if \(id === null\) return \{ state: "off"/  const lab = useLabSkin();\n  if (lab) return lab;\n$&/m' "$f"
+perl -pi -e 's/\{children\}<\/ComposerPillRowContext>/{children}{children}{children}<\/ComposerPillRowContext>/' packages/app/src/composer/tracks.tsx
 grep -n -i "lab" "$f"
+grep -n "{children}{children}" packages/app/src/composer/tracks.tsx

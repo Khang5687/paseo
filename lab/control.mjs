@@ -137,7 +137,27 @@ async function pictures(variant) {
           shell(`input tap ${px(x + 60)} ${px(y + 24)}`);
           await sleep(2500);
           picture(name("keyboard"));
+          // Drawn again with the keyboard up, so the fade sits where the header is now.
+          swipe(150, 200, 600);
+          await sleep(1000);
           back();
+          await sleep(1500);
+          picture(name("after-keyboard"));
+          shell(`input tap ${px(x + 60)} ${px(y + 24)}`);
+          await sleep(2000);
+          keys("hello");
+          await sleep(1000);
+          const typed = keyboardIsUp();
+          await tap("^Fullscreen$", "accessibilityLabel");
+          await sleep(2000);
+          const full = keyboardIsUp();
+          picture(name("fullscreen"));
+          await tap("^Exit fullscreen$", "accessibilityLabel");
+          await sleep(2000);
+          say("KEYBOARD", name("focus"), { typed, full, left: keyboardIsUp() });
+          picture(name("fullscreen-left"));
+          shell("input keyevent --longpress 67 67 67 67 67 67");
+          if (keyboardIsUp()) back();
           await sleep(1000);
         }
         await chat(PILLS);
