@@ -38,6 +38,17 @@ On Android a file Paseo cannot show is handed to an app that can. `FileHandOff` 
 
 The app gets a copy in the cache folder with the file's own name (`copySavedFile`), because a Saved copy is named after an internal id. A file that is only on the host is saved here first, without a pin, so it ages out of Saved.
 
+## PDFs on Android
+
+Browsers, Electron and iOS show a PDF with their own viewer. Android's WebView has none, so the app draws the pages itself: `PdfView` in `packages/app/modules/paseo-files`, on Android's `PdfRenderer`. That adds no library and no size to the app. `file-panels/pdf/support.android.ts` tells the panel resolver whether the binary has the view; without it a PDF opens like any file Paseo cannot show.
+
+- The engine allows one open page at a time and is not thread safe. `PdfDocument` owns it on one thread; the view never touches it.
+- A page is drawn once at the width of the view and kept in a 64 MB cache. While zoomed, the part on screen is drawn again sharp 120 ms after the fingers rest, so memory does not grow with the zoom.
+- At zoom 1 a sideways drag belongs to the app's side panels. A vertical drag, two fingers, or any drag while zoomed calls `requestDisallowInterceptTouchEvent`.
+- A PDF with a password, or a broken one, says so and points to another app. There is no text selection, search or links.
+
+Compared and not used: `react-native-pdf` ships its own PDFium per processor and had crashes on phones with 16 KB memory pages; `androidx.pdf` is a beta that needs a Fragment and Android 12 with a Play update.
+
 ## Installing an APK
 
 Install hands the Saved copy to Android's package installer: `ACTION_VIEW` with type `application/vnd.android.package-archive` and `FLAG_GRANT_READ_URI_PERMISSION`, through `expo-intent-launcher` (`downloads/install-package.android.ts`). The URI is the copy's `contentUri` from `expo-file-system`'s FileProvider, which shares the cache folder Saved files live in, so nothing is copied first. The first time, Android asks to allow installs from Paseo and sends the user to Settings; that install request is dropped, so after allowing it the user taps Install again and gets Android's own update screen. The same button is on the offline copy bar of an APK in Saved, which is where that second tap usually happens once the note has closed. A chat link to an APK this device saved after the message opens that Saved copy, so a second tap on the link reaches Install without downloading again; a copy with the same name saved before the message is an older build and does not count ([offline-files.md](offline-files.md#chat-links-open-the-saved-copy)).
