@@ -1943,6 +1943,32 @@ describe("HostRuntimeController", () => {
     await controller.stop();
   });
 
+  it("rule: a host the app never reached is there at once when he asks for it, however long it was away", async () => {
+    useHostRuntimeClock();
+    await assertProperty(
+      asyncProperty(integer({ min: 0, max: 600 }), async (seconds) => {
+        const latencies: Record<string, number | Error> = {
+          "direct:lan:6767": new Error("no network"),
+          "relay:relay.paseo.sh:443": new Error("no network"),
+        };
+        const controller = new HostRuntimeController({
+          host: makeHost(),
+          deps: makeDeps(latencies, []),
+        });
+        await controller.start();
+        await vi.advanceTimersByTimeAsync(seconds * 1000);
+        latencies["relay:relay.paseo.sh:443"] = 20;
+
+        controller.reconnectNow();
+        await vi.advanceTimersByTimeAsync(100);
+
+        expect(controller.getSnapshot().connectionStatus).toBe("online");
+        await controller.stop();
+      }),
+      { numRuns: 25 },
+    );
+  });
+
   it("does not hold the previous socket's RTT against a reconnected active connection", async () => {
     // Replays the recorded foreground recovery: the active client reconnects on its own while an
     // alternate probe is in flight. The recovered socket has no heartbeat RTT yet.

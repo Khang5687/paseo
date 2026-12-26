@@ -1324,7 +1324,11 @@ export class HostRuntimeController {
   reconnectNow(): void {
     if (!this.started || this.suspended) return;
     this.ensureConnected({ verify: true });
-    if (this.snapshot.connectionStatus !== "online") void this.runProbeCycleNow();
+    if (this.snapshot.connectionStatus === "online") return;
+    // Each connection waits up to 30 s between tries. One on its way now is left to finish, and
+    // the next one follows at once.
+    this.connectionLastProbedAt.clear();
+    void this.runProbeCycleNow();
   }
 
   async reconnectVia(originServerId: string): Promise<void> {

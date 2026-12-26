@@ -1,8 +1,19 @@
 # Send in background
 
-A message with photos survives a lost connection and the app leaving the screen. The send is saved on the device before the first upload, retried by itself, and kept running after Home. The user never presses Send twice.
+Every message to a chat is saved on the device first and goes out by itself, through a lost connection, a host that is away, and the app leaving the screen. The user never presses Send twice.
 
-Code: `packages/app/src/composer/outbox/` and the native module `packages/app/modules/paseo-send-keep-alive/`. Settings > Chat & panes > Sending > "Keep sending photos in the background" turns all of it off; off means one inline try, as before.
+Code: `packages/app/src/composer/outbox/` and the native module `packages/app/modules/paseo-send-keep-alive/`. Settings > Chat & panes > Sending > "Keep sending in the background" rules only the last part: with it off, a send pauses while the app is away and goes on when it is back.
+
+## What the user sees
+
+- **Host is there**: as with any send. Photos count up above the composer ("Sending 2 of 4 photos…").
+- **Host is away**: the message is in the chat at once, the composer is free, and the line under the message says "Goes out when omen is back." with Cancel (`outbox/message-wait.tsx`). It waits as long as it takes. Cancel puts the words and photos back in the composer.
+- **It left once and the answer got lost**: the same line without Cancel, because the host may have it.
+- **Real failure** (the host refuses it, a file is over the upload limit): the composer gets the message back with the host's reason and Retry.
+
+Answers sent from the question cards, Needs you, the board and the markup pad are messages, so they follow the same rule. While they wait, their cards are away (`questions/on-the-way.ts`); Cancel brings the cards back with the answers in them. A host that is away still counts such a chat as waiting for the user, so the sidebar dot stays amber until the host has the answer.
+
+With the app closed or asleep nothing goes out. The message goes when the app is open again.
 
 ## Why it was needed
 
@@ -23,11 +34,21 @@ While the to-send list has work, it holds the sockets open (`holdSocketsOpen`); 
 - `uploads` holds the photos already on the host, in order. A retry starts at the next photo. The daemon never prunes uploads (`packages/server/src/server/upload-location.ts`), so saved upload ids stay valid after hours.
 - `sendStarted` is set before `sendAgentMessage`. Once set, a retry first asks the host whether it took the message (`findMessageDelivery`: the agent's queue, then its history after `since`). Hosts from v0.8.0 (`agentRequestReceipts`) also run a message id only once; an older host would run a direct send twice without that question.
 
-Only sends with at least one photo, to a host with `uploadedImageAttachments`, without a staged provider switch or a voice upload override, use the list. Workspace attachments (browser elements, reviews) cannot be stored and keep the old path.
+- `questionIds` names the ❓ questions the message answers.
 
-## Sends without photos
+A send with a staged provider switch, a voice upload override or a workspace attachment (a browser element, a review) cannot be stored and keeps the old path below. So do photos for a host without `uploadedImageAttachments`.
 
-`sendAndConfirm` (`composer/submission/send-and-confirm.ts`) carries every send that does not use the list. When the answer is lost it asks the host the same question once the connection is back. A host that does not show the message may still be working on it: starting an agent process takes up to 20 seconds, and nothing is in the history before that. So the app repeats the send with the same message id. The host makes the repeat wait for the first try and answers with its real outcome, and the composer shows that: the message is in the chat, or the text is back in the box with the host's own reason. Hosts without `agentRequestReceipts` get no repeat.
+## Order
+
+The messages of a chat arrive in the order they were sent (`outbox/order.ts`). On a live connection the next one follows as soon as the one before is on the socket. Messages that waited go one after the other, each after the host's answer to the one before: the host works on several at once, and one with photos takes longer than the words behind it. An interrupting send behind a waiting message becomes a steer, so it does not cut off the turn that message started.
+
+## When it tries again
+
+The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtime/host-runtime.ts`) skips it: on Send with the host away, when the device joins a network or changes to another one (`bindHostRuntimeNetwork`), and on a tap on the Reconnecting pill. It does nothing for sockets the app itself closed in the background.
+
+## Sends that cannot be stored
+
+`sendAndConfirm` (`composer/submission/send-and-confirm.ts`) carries them. With the host away they fail at once and the composer keeps the words. When the answer is lost it asks the host whether it took the message once the connection is back. A host that does not show the message may still be working on it: starting an agent process takes up to 20 seconds, and nothing is in the history before that. So the app repeats the send with the same message id. The host makes the repeat wait for the first try and answers with its real outcome. Hosts without `agentRequestReceipts` get no repeat.
 
 "Paseo could not confirm that your message was sent" is left for a host that stays away for 5 minutes or cannot account for the message itself. Retry then uses a new message id, so the app first asks the host about the earlier one.
 
@@ -39,17 +60,15 @@ The to-send list does not carry these. `answerPermission` (`agent-stream/permiss
 
 After a wait `deliverPermissionAnswer` asks the host first whether the request is still open. When it ended in the meantime (another device answered, the daemon restarted), nothing is sent and a toast says so, since the card is gone by then. A refusal gets the same look, because another device can answer in between. When the answer left once and its reply got lost, the app cannot tell whose answer ended the request, so the toast says the answer may not have arrived.
 
-## Retries and real failures
+## Retries and restarts
 
-`deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host to come back for up to 5 minutes with the app on screen; background time does not count (`waitForConnectedClient` in `composer/submission/host-delivery-check.ts`). A host refusing an upload, a file over the upload limit, or 5 minutes offline is a real failure: the composer gets its message back with one Retry.
+`deliverOutboxEntry` (`composer/outbox/deliver.ts`) retries a transient error: a `DaemonConnectionError` or a transport/socket/connection message. It waits for the host with no limit; only Cancel ends the wait.
 
-While the list sends, the composer shows "Sending 2 of 4 photos…" (`composer-send-progress`) instead of an error.
-
-A send cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). It does not re-add the optimistic row; the progress line and the host's echo show it. If it then fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. Its photos stay out of attachment GC while the entry exists (`collectOutboxAttachmentIds`).
+A message cut off by the app being killed resumes at the next launch (`startSendOutbox` in `packages/app/index.ts`). A row lives in memory only, so the chat shows its waiting messages again once it is loaded (`showLeftMessages`). If a send nobody waits for fails for real, the entry keeps its `failure`; that chat's composer, once idle, puts the text and photos back above what the box holds, with the error and Retry. Its photos stay out of attachment GC while the entry exists (`collectOutboxAttachmentIds`).
 
 ## Keeping the process alive
 
-- **Android**: `PaseoSendService`, a foreground service of type `shortService`, runs while the list sends. It shows "Sending 4 photos to <chat>" and runs the headless JS task `PaseoSendInBackground`, which resolves when the list is empty. The headless task is what keeps JS timers running: `JavaTimerManager` pauses timers on host pause unless a headless task is active. `shortService` needs no extra permission and no Play Console declaration; Android allows about 3 minutes, then the service stops and an unfinished send resumes when the app is back. Android 12+ delays a foreground notice by about 10 s, so a short send shows nothing. The service starts at Send while the app is on screen; Android refuses to start one from the background, which is fine.
+- **Android**: `PaseoSendService`, a foreground service of type `shortService`, runs while photos upload or a message waits for its host, at most 5 minutes of waiting. It shows "Sending 4 photos to <chat>" or, for words, "Sending a message to <chat>", and runs the headless JS task `PaseoSendInBackground`, which resolves when the list is empty. The headless task is what keeps JS timers running: `JavaTimerManager` pauses timers on host pause unless a headless task is active. `shortService` needs no extra permission and no Play Console declaration; Android allows about 3 minutes, then the service stops and an unfinished send resumes when the app is back. Android 12+ delays a foreground notice by about 10 s, so a short send shows nothing. The service starts at Send while the app is on screen; Android refuses to start one from the background, which is fine.
 - **iOS**: `beginBackgroundTask`, about 30 s of grace. A longer send resumes when the app is back.
 - **Web and desktop**: nothing; a hidden window keeps running.
 
@@ -63,10 +82,9 @@ Android emulator or phone, fork APK, paired with a dev daemon (`PASEO_NODE_ENV=d
 4. Within a second press Home. About 10 s later the notice "Sending 4 photos to <chat>" appears in the shade.
 5. Stay away 100 s; the host gets the message while the app is in the background (`timeline_rows` in the dev home's `paseo.db`). Open the app: the message is in the chat once, with 4 photos, no error, and the notice is gone.
 6. Drop the proxy's sockets mid-send, or `am force-stop` the app mid-send and open it again: the send goes on, each photo is stored once on the host, the message arrives once.
-7. Settings > Chat & panes > Sending, turn off "Keep sending photos in the background", repeat steps 3 to 5: nothing uploads while away, and the app comes back with "Transport closed (code 1006)". Away only 30 s, the old path finished late without an error in our run, so stay away long enough.
-
-The 5-minute offline limit is covered by the unit tests, not by this route.
+7. Settings > Chat & panes > Sending, turn off "Keep sending in the background", repeat steps 3 to 5: nothing uploads while away, and the send goes on when the app is back.
+8. Turn flight mode on, send three messages, cancel the second, turn flight mode off: the other two arrive in order within a few seconds.
 
 A sent message whose local copy meets the host's row the wrong way logs a `[send-copy]` warning (ids, seqs, epoch and load path, no text): on the phone read it with `adb logcat | grep send-copy`, on web in the browser console. `live_row_unmatched` means the live row for the send matched no local copy, `host_row_missed_live` that a history page settled a copy whose row the cursor had already passed, `dropped_without_host_row` that a page dropped the copy because the host's row lies outside it (`packages/app/src/timeline/send-copy-diagnostics.ts`).
 
-Unit tests: `packages/app/src/composer/outbox/deliver.test.ts` (resume after a drop, no double send, offline limit, real failures), the to-send list cases in `packages/app/src/composer/actions.test.ts`, and the socket hold in `packages/app/src/runtime/host-runtime.test.ts`.
+Tests: `packages/app/src/composer/outbox/outbox.test.ts` (random sends, drops and cancels: each message arrives once and in order, or came back to him), `deliver.test.ts` beside it (resume after a drop, no double send, real failures), the to-send list cases in `packages/app/src/composer/actions.test.ts`, the socket hold and `reconnectNow` in `packages/app/src/runtime/host-runtime.test.ts`, and `packages/app/e2e/browser/messages-offline.spec.ts` (order, Cancel, app closed, question answers).
