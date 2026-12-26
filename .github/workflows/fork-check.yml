@@ -1,190 +1,98 @@
-# Throwaway lab branch: times the app on a quiet machine. Never merged.
+# Throwaway lab branch: test apps for the Note 8 and a dry run of the whole sitting on an emulator. Never merged.
 name: Fork Check
 run-name: App lab ${{ inputs.build }}
 on:
   workflow_dispatch:
     inputs:
-      sha:
-        description: "name=commit pairs, the first is the base"
-        required: true
-        type: string
       build:
         required: true
         type: string
-      rounds:
-        required: false
-        default: "3"
+      variants:
+        description: '[{"name":"main","sha":"..."}]'
+        required: true
         type: string
-      sizes:
-        required: false
-        default: '["phone","ipad"]'
-        type: string
-      only:
+      from:
+        description: "take the apps of this run, build nothing"
         required: false
         default: ""
         type: string
-      extra:
+      host:
+        description: "the commit the test host runs; empty: only build"
         required: false
         default: ""
         type: string
-      export:
-        required: false
-        default: ""
-        type: string
-      test:
-        description: "app test files to run on the commit instead of the timing"
-        required: false
-        default: ""
-        type: string
-      native:
-        description: "anything: measure the Android app on an emulator instead"
+      plan:
         required: false
         default: ""
         type: string
 permissions:
   contents: read
+  actions: read
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
-  test:
-    if: inputs.test != ''
+  apk:
+    if: inputs.from == ''
+    name: apk ${{ matrix.v.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        v: ${{ fromJSON(inputs.variants) }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.sha }}
+          path: labsrc
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.v.sha }}
+          path: app
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - id: keys
-        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+      - run: bash "$GITHUB_WORKSPACE/labsrc/lab/note8/phone-apk.sh" "${{ matrix.v.name }}"
+        working-directory: app
+      - uses: actions/upload-artifact@v4
         with:
-          path: |
-            node_modules
-            packages/*/node_modules
-          key: fork-check-modules-${{ steps.keys.outputs.install }}
-      - run: NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
-      - working-directory: packages/app
-        env:
-          TEST: ${{ inputs.test }}
-          EXTRA: ${{ inputs.extra }}
-        run: |
-          npx playwright install chromium
-          mkdir -p /tmp/out
-          npx vitest run $TEST $EXTRA 2>&1 | tee /tmp/out/table.md
-          exit "${PIPESTATUS[0]}"
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: test
+          name: apk-${{ matrix.v.name }}
           path: /tmp/out
           retention-days: 7
-  native:
-    if: inputs.native != ''
+  dry:
+    if: inputs.host != ''
     runs-on: ubuntu-24.04
-    timeout-minutes: 240
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          path: labsrc
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.host }}
+          path: app
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - id: keys
-        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
+      - uses: actions/download-artifact@v4
         with:
-          path: |
-            node_modules
-            packages/*/node_modules
-          key: fork-check-modules-${{ steps.keys.outputs.install }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: /tmp/metro-cache
-          key: fork-check-metro-${{ github.run_id }}
-          restore-keys: fork-check-metro-
-      - run: cp -r lab /tmp/lab && cp packages/app/scripts/seed-app-speed.mjs /tmp/lab/
-      - id: apk
-        uses: actions/cache/restore@v4
-        with:
-          path: /tmp/apk
-          key: speed-lab-apk-${{ contains(inputs.build, 'boot') && format('{0} {1}', hashFiles('lab/native/boot/*', 'lab/native/blank/*'), inputs.sha) || contains(inputs.build, 'own') && inputs.sha || (contains(inputs.build, 'snap') && '5' || '4') }}
-      - if: steps.apk.outputs.cache-hit != 'true'
-        run: bash /tmp/lab/native/apk.sh
-        env:
-          VARIANTS: ${{ inputs.sha }}
-          LABEL: ${{ inputs.build }}
-      - if: steps.apk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /tmp/apk
-          key: speed-lab-apk-${{ contains(inputs.build, 'boot') && format('{0} {1}', hashFiles('lab/native/boot/*', 'lab/native/blank/*'), inputs.sha) || contains(inputs.build, 'own') && inputs.sha || (contains(inputs.build, 'snap') && '5' || '4') }}
-      - run: bash /tmp/lab/native/bundle.sh
-        env:
-          VARIANTS: ${{ inputs.sha }}
-          LABEL: ${{ inputs.build }}
+          path: /tmp/note8/apk
+          pattern: apk-*
+          merge-multiple: true
+          run-id: ${{ inputs.from }}
+          github-token: ${{ github.token }}
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - run: bash /tmp/lab/native/run.sh
+      - run: npm ci --no-audit --no-fund && NODE_OPTIONS="--import $PWD/scripts/tsc-no-check.mjs" node scripts/fork-prepare.mjs
+        working-directory: app
+      - run: bash "$GITHUB_WORKSPACE/labsrc/lab/note8/dry.sh"
+        working-directory: app
         env:
-          VARIANTS: ${{ inputs.sha }}
-          LABEL: ${{ inputs.build }}
-          ROUNDS: ${{ inputs.rounds }}
+          PLAN: ${{ inputs.plan }}
       - if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native
-          path: /tmp/out
-          retention-days: 14
-  lab:
-    if: inputs.test == '' && inputs.native == ''
-    name: ${{ matrix.size }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    strategy:
-      fail-fast: false
-      matrix:
-        size: ${{ fromJSON(inputs.sizes) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-      - id: keys
-        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        with:
-          path: |
-            node_modules
-            packages/*/node_modules
-          key: fork-check-modules-${{ steps.keys.outputs.install }}
-      - uses: actions/cache/restore@v4
-        with:
-          path: /tmp/metro-cache
-          key: fork-check-metro-${{ github.run_id }}
-          restore-keys: fork-check-metro-
-      - run: cp -r lab /tmp/lab && cp packages/app/scripts/*-app-speed.mjs /tmp/lab/
-      - run: bash /tmp/lab/build.sh
-        env:
-          VARIANTS: ${{ inputs.sha }}
-          EXPORT: ${{ inputs.export }}
-          EXTRA: ${{ inputs.extra }}
-      - run: bash /tmp/lab/run.sh
-        env:
-          VARIANTS: ${{ inputs.sha }}
-          SIZE: ${{ matrix.size }}
-          ROUNDS: ${{ inputs.rounds }}
-          ONLY: ${{ inputs.only }}
-          EXTRA: ${{ inputs.extra }}
-      - if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: lab-${{ matrix.size }}
-          path: /tmp/out
-          retention-days: 14
+          name: dry
+          path: /tmp/note8/out
+          retention-days: 7
