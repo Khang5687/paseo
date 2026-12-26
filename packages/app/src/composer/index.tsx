@@ -230,7 +230,7 @@ import { ComposerPermissionNote } from "@/composer/permission-note";
 import { returnToPlaceInQueue } from "@/composer/queue/actions";
 import { ComposerQueueTrack } from "@/composer/queue/track";
 import { isCompacting, selectCompactingAgent } from "@/agent-stream/compaction/model";
-import { ComposerInputCap } from "@/composer/dock";
+import { ComposerCardCap, ComposerInputCap } from "@/composer/dock";
 import { useHostFeature, useHostFeatureAvailability } from "@/runtime/host-features";
 import { useWorkspaceAttachmentsForScopes } from "@/attachments/workspace-attachments-store";
 import { droppedItemsToSelectedFiles } from "@/composer/attachments/drop";
@@ -700,6 +700,8 @@ interface ComposerBaseProps {
   editingSession?: ComposerEditingSession;
   /** Quiet controls drawn just above the input, inside the composer's width (hidden in fullscreen). */
   topAccessory?: React.ReactNode;
+  /** Pinned above everything else in the composer's column, with a bounded height (hidden in fullscreen). */
+  pinnedCards?: React.ReactNode;
   /** Caller-owned submission error rendered in the composer's shared error slot. */
   error?: ComposerError | null;
   /**
@@ -1027,6 +1029,7 @@ function ComposerContentImpl({
   submitLabel,
   placeholder,
   topAccessory,
+  pinnedCards,
   onStartVoiceChat,
   isStartVoiceChatDisabled = false,
 }: ComposerContentProps) {
@@ -2984,6 +2987,11 @@ function ComposerContentImpl({
           dataSet={isFullscreen ? undefined : CHAT_COLUMN_RAIL_DATASET}
           onLayout={handleDockLayout}
         >
+          {isFullscreen || !pinnedCards ? null : (
+            <View style={styles.pinnedCards}>
+              <ComposerCardCap>{pinnedCards}</ComposerCardCap>
+            </View>
+          )}
           <View style={inputAreaContentStyle}>
             {isFullscreen ? null : topAccessory}
             {!isFullscreen && hasAgent && queueAvailability !== false ? (
@@ -3083,6 +3091,12 @@ const styles = StyleSheet.create((theme: Theme) => ({
   },
   inputLocked: {
     opacity: 0.6,
+  },
+  pinnedCards: {
+    flexShrink: 1000,
+    minHeight: 0,
+    width: "100%",
+    maxWidth: theme.contentMaxWidth,
   },
   inputAreaFullscreen: {
     flex: 1,

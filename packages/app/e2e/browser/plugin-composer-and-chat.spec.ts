@@ -28,6 +28,7 @@ import {
   verifyChatFooterItemsJourney,
   verifyNullChatFooterKeepsEmptyMessage,
 } from "../support/helpers/plugin-chat-footer";
+import { verifyComposerCardJourney } from "../support/helpers/plugin-composer-card";
 import {
   withComposerControlsExample,
   withPickerComposerItem,
@@ -1594,4 +1595,11 @@ test("multi-plugin addChatFooterItem scrolls, preserves anchoring, isolates erro
   test.setTimeout(180_000);
   await page.setViewportSize({ width: 1100, height: 900 });
   await verifyChatFooterItemsJourney(page);
+});
+
+test("a pinned composer card stays above the message box, scrolls inside its cap, and leaves no gap", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await verifyComposerCardJourney(page);
 });

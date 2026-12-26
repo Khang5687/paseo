@@ -130,6 +130,7 @@ import {
 import { WorkspaceDraftComposer } from "@/composer/draft/workspace-tab";
 import { type DraftConversation, useDraftTimeline } from "@/composer/draft/timeline";
 import { AgentTracks } from "@/panels/agent-tracks";
+import { PluginComposerCards } from "@/plugins";
 import { AgentStatusLine } from "@/composer/last-seen/agent-status-line";
 import { OverlayDismissalScope } from "@/components/ui/overlay-dismissal";
 import { ParentAgentCallout, useParentAgentId } from "@/subagents/parent";
@@ -2344,6 +2345,7 @@ interface AgentComposerSurfaceProps {
   placeholder?: string;
   /** Sits on the composer's top edge: the phone's composer status line. */
   topAccessory?: ReactNode;
+  pinnedCards?: ReactNode;
 }
 
 function AgentComposer({
@@ -2366,6 +2368,7 @@ function AgentComposer({
   inputMode,
   placeholder,
   topAccessory,
+  pinnedCards,
 }: AgentComposerProps & AgentComposerSurfaceProps) {
   const isRewinding = useIsRewinding(serverId, agentId);
   const isCompactFormFactor = useIsCompactFormFactor();
@@ -2408,6 +2411,7 @@ function AgentComposer({
         placeholder={placeholder}
         isCompactLayout={isCompactComposerLayout}
         topAccessory={topAccessory}
+        pinnedCards={pinnedCards}
       />
     </View>
   );
@@ -2503,6 +2507,17 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
     ],
   );
 
+  const pinnedCards = useMemo(
+    () => (
+      <PluginComposerCards
+        serverId={serverId}
+        workspaceId={workspace.workspaceId}
+        agentId={agentId}
+      />
+    ),
+    [agentId, serverId, workspace.workspaceId],
+  );
+
   return (
     <AgentComposer
       {...props}
@@ -2511,6 +2526,7 @@ function PaneAgentComposer(props: AgentComposerProps & { topAccessory: ReactNode
       attachmentScopeKeys={attachmentScopeKeys}
       onOpenWorkspaceAttachment={handleOpenWorkspaceAttachment}
       autoFocus
+      pinnedCards={pinnedCards}
     />
   );
 }

@@ -28,6 +28,7 @@ import type {
   PluginScreenContribution as SDKPluginScreenContribution,
   PluginSettingsScreenContribution as SDKPluginSettingsScreenContribution,
   PluginChatFooterItemContribution,
+  PluginComposerCardContribution,
   PluginTimelineRendererContribution,
   PluginTimelineTransformerContribution,
   PluginNotificationOpenHandler,
@@ -128,6 +129,8 @@ export interface EvaluatedPlugin {
   themes: PluginThemeContribution[];
   skins: PluginSkinContribution[];
   chatFooterItems: PluginChatFooterItemContribution[];
+  /** Optional so placeholder installations and fixtures without the field stay valid. */
+  composerCards?: PluginComposerCardContribution[];
   timelineTransformers: PluginTimelineTransformerContribution[];
   timelineRenderers: PluginTimelineRendererContribution[];
   notificationOpenHandlers: PluginNotificationOpenHandler[];

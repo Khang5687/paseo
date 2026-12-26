@@ -14,7 +14,7 @@ import {
 import { View } from "react-native";
 import { StyleSheet } from "react-native-unistyles";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
-import { resolveInlineComposerCapacity } from "./internal/capacity";
+import { resolveInlineComposerCapacity, resolvePinnedCardCapacity } from "./internal/capacity";
 import { useFullscreenSlotFrame } from "./internal/fullscreen";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HEADER_INNER_HEIGHT } from "@/constants/layout";
@@ -123,11 +123,26 @@ export function ComposerInputCap({
   );
 }
 
+/** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
+export function ComposerCardCap({ children }: { children: ReactNode }) {
+  const viewportHeight = useContext(ViewportHeightContext);
+  const cap = useMemo(
+    () =>
+      viewportHeight === undefined
+        ? undefined
+        : inlineUnistylesStyle({ maxHeight: resolvePinnedCardCapacity(viewportHeight) }),
+    [viewportHeight],
+  );
+  return <View style={[styles.cardCap, cap]}>{children}</View>;
+}
+
 const styles = StyleSheet.create((theme) => ({
   surface: { flex: 1, overflow: "hidden" },
   content: { flex: 1, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1, paddingBottom: theme.spacing[4] },
   inputCap: { width: "100%", flexShrink: 1 },
+  // Gives way long before the message box does when both want more than the slot has.
+  cardCap: { width: "100%", flexShrink: 1000, minHeight: 0, overflow: "hidden" },
   fullscreenFill: { flex: 1, minHeight: 0, width: "100%" },
   // Fixed, not absolute: a touch pan that starts inside an overflow-hidden ancestor
   // never reaches the zoomed visual viewport, while a fixed box chains to the viewport

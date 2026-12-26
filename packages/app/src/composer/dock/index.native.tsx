@@ -28,6 +28,7 @@ import { useKeyboardShift } from "@/keyboard/shift";
 import {
   resolveCenteredClearance,
   resolveInlineComposerCapacity,
+  resolvePinnedCardCapacity,
   updateComposerCapacity,
   type ComposerCapacity,
 } from "./internal/capacity";
@@ -154,6 +155,26 @@ function ConstrainedComposerInputCap({
       {children}
     </Animated.View>
   );
+}
+
+/** Bounds what is pinned above the message box, so its own scroller works and its buttons stay in view. */
+export function ComposerCardCap({ children }: { children: ReactNode }) {
+  const sizing = useContext(ViewportSizing);
+  if (!sizing) return <View style={dockStyles.cardCap}>{children}</View>;
+  return <ConstrainedComposerCardCap sizing={sizing}>{children}</ConstrainedComposerCardCap>;
+}
+
+function ConstrainedComposerCardCap({
+  sizing,
+  children,
+}: {
+  sizing: SharedValue<ComposerCapacity | undefined>;
+  children: ReactNode;
+}) {
+  const constraint = useAnimatedStyle(() => ({
+    maxHeight: resolvePinnedCardCapacity(sizing.value?.available),
+  }));
+  return <Animated.View style={[dockStyles.cardCap, constraint]}>{children}</Animated.View>;
 }
 
 /**
@@ -348,6 +369,8 @@ const dockStyles = StyleSheet.create({
   surface: { flex: 1 },
   content: { flex: 1, justifyContent: "flex-end" },
   composer: { width: "100%", flexShrink: 1 },
+  // Gives way long before the message box does when both want more than the slot has.
+  cardCap: { width: "100%", flexShrink: 1000, minHeight: 0, overflow: "hidden" },
   // Yoga applies minHeight after maxHeight, so this fills the viewport over the
   // inline cap that ComposerViewportContent keeps animating.
   fullscreenSurface: { flex: 1, minHeight: "100%" },

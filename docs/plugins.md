@@ -1056,6 +1056,20 @@ The overflow sheet's content portals to the app root, away from the composer. Pa
 `useComposerSheetBridge()` as the sheet's `contextBridge`, or `useComposer()` returns nothing and
 the sheet draws no plugin rows.
 
+## Contribute composer cards
+
+The [public reference](../public-docs/reference/plugins.md#composer-cards) owns the author API. The
+host lives in `packages/app/src/plugins/composer-cards/`; `PaneAgentComposer` passes it to the
+composer as `pinnedCards`, so an `<AgentChat />` embed never draws one and a card that embeds a
+chat cannot nest itself.
+
+`ComposerCardCap` (`packages/app/src/composer/dock/`) bounds the height. On native it follows the
+live keyboard, not the reserve a closed keyboard leaves in `ComposerCapacity.capacity`: a card has
+to grow back when the keyboard closes. The cap and its wrapper shrink a thousand times faster than
+the message box, so when both want more room than the slot has, the card scrolls and the box keeps
+its size. No spacing comes from the host, because a card that returns `null` still leaves the
+wrapper behind.
+
 ## Open a chat draft
 
 `navigation.openAgentDraft` (`plugins/host-navigation-model.ts`) opens the same draft tab as New
