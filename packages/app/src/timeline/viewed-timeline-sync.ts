@@ -1564,7 +1564,9 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     requested.every(
       (agentId) =>
         !pendingCatchUps.has(agentId) &&
-        (timelines[agentId] === "current" || catchUps.get(agentId)?.status === "complete"),
+        (agentId in timelines
+          ? timelines[agentId] === "current"
+          : catchUps.get(agentId)?.status === "complete"),
     );
 
   const takeHeldAnswers = () => {

@@ -1856,7 +1856,6 @@ describe("the turn footer changes together with its messages", () => {
     },
   );
 
-  // The last message held here is from 10:00:00.
   it("a row that comes while the answer waits for the chat to be on screen is drawn after it", async () => {
     const chat = createCheckedChat("Half", { waitsForScreen: true });
     agentIsRunning();
