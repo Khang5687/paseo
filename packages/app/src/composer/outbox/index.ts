@@ -1,3 +1,4 @@
+import { AppState } from "react-native";
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import { readAttachmentBytes } from "@/attachments/service";
 import { getFileUploadLimitBytes } from "@/attachments/upload-limit-setting";
@@ -38,6 +39,7 @@ const running = new Map<string, RunningSend>();
 const takePlace = createSendOrder();
 const idleWaiters = new Set<() => void>();
 let releaseSockets: (() => void) | null = null;
+let isAppAway = false;
 
 function connectedClient(serverId: string): OutboxClient | null {
   const client = getHostRuntimeStore().getClient(serverId);
@@ -286,11 +288,17 @@ function whenOutboxIdle(): Promise<void> {
   return new Promise((resolve) => idleWaiters.add(resolve));
 }
 
-/** Photos take time, and so may a host's return. Words on a live connection take neither. */
+/**
+ * Photos take time, and so may a host's return. Words on their way take neither, unless the app
+ * leaves the screen first: their link may be dead without a word yet, and by the time that shows,
+ * Android no longer lets an app off the screen start its service.
+ */
 function listKeptAlive(): OutboxEntry[] {
   return [...running.values()]
     .filter((send) => !send.isResting)
-    .filter((send) => send.restTimer !== undefined || countOutboxPhotos(send.entry) > 0)
+    .filter(
+      (send) => isAppAway || send.restTimer !== undefined || countOutboxPhotos(send.entry) > 0,
+    )
     .map((send) => send.entry);
 }
 
@@ -329,5 +337,9 @@ async function keepAlive(): Promise<void> {
 /** Starts the to-send list at app launch: the Android service's task, then what was left. */
 export function startSendOutbox(): void {
   registerSendKeepAliveTask(whenOutboxIdle);
+  AppState.addEventListener("change", (state) => {
+    isAppAway = state === "background";
+    refreshKeepAlive();
+  });
   takeOverSavedEntries(resumeSend);
 }

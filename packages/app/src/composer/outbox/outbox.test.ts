@@ -8,12 +8,13 @@ import {
   oneof,
   record as recordOf,
 } from "fast-check";
+import { AppState, type AppStateStatus } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { dispatchComposerAgentMessage, enqueueComposerAgentMessage } from "@/composer/actions";
 import { createMessageSubmissionWriter } from "@/composer/submission/writer";
 import { selectAgentTimelineTurnPresentation, useSessionStore } from "@/stores/session-store";
-import { cancelOutboxMessage, createComposerOutbox } from "./index";
+import { cancelOutboxMessage, createComposerOutbox, startSendOutbox } from "./index";
 import { selectMessageWait, useOutboxStore } from "./store";
 
 const serverId = "host";
@@ -37,6 +38,18 @@ vi.mock("@/runtime/host-runtime", () => ({
     },
     holdSocketsOpen: () => () => {},
   }),
+}));
+
+/** Android's side: a service starts only while the app is on the screen, or just left it. */
+const android = vi.hoisted(() => ({ mayStart: true, isServiceRunning: false }));
+vi.mock("./keep-alive", () => ({
+  registerSendKeepAliveTask: () => {},
+  startSendKeepAlive: () => {
+    android.isServiceRunning ||= android.mayStart;
+  },
+  stopSendKeepAlive: () => {
+    android.isServiceRunning = false;
+  },
 }));
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -246,6 +259,33 @@ it("shows what he sends before the host answered this run of the app", async () 
   host.setConnected(true);
   await vi.advanceTimersByTimeAsync(1000);
   expect(host.taken).toEqual(["words", "for the queue"]);
+});
+
+it("keeps the phone's app going when he leaves it with a message on its way into a dead link", async () => {
+  let changeAppState = (_state: AppStateStatus) => {};
+  const listen = vi.spyOn(AppState, "addEventListener").mockImplementation((_type, listener) => {
+    changeAppState = listener;
+    return { remove: () => {} };
+  });
+  startSendOutbox();
+  listen.mockRestore();
+  const host = new Host(20);
+  void send("words");
+  await vi.advanceTimersByTimeAsync(5);
+  // Words on a live link need no service.
+  expect(android.isServiceRunning).toBe(false);
+
+  changeAppState("background");
+  await vi.advanceTimersByTimeAsync(5);
+  android.mayStart = false;
+  host.setConnected(false);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(android.isServiceRunning).toBe(true);
+
+  host.setConnected(true);
+  await vi.advanceTimersByTimeAsync(1000);
+  expect(host.taken).toEqual(["words"]);
+  expect(android.isServiceRunning).toBe(false);
 });
 
 it("offers no Cancel once the message may have arrived", async () => {
