@@ -16,7 +16,39 @@ permissions:
 env:
   ONNXRUNTIME_NODE_INSTALL: skip
 jobs:
+  types:
+    if: startsWith(inputs.build, 't')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - id: keys
+        run: node scripts/fork-prepare.mjs --keys >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        with:
+          path: |
+            node_modules
+            packages/*/node_modules
+          key: fork-check-modules-${{ steps.keys.outputs.install }}
+      - run: |
+          bad=0
+          for variant in $VARIANTS; do
+            echo "== $variant"
+            git checkout -q -f "${variant#*=}"
+            node scripts/fork-prepare.mjs > /tmp/prepare.log 2>&1 || tail -40 /tmp/prepare.log
+            npm run typecheck --workspace=@getpaseo/app 2>&1 | tail -60
+            [ "${PIPESTATUS[0]}" = 0 ] || bad=1
+          done
+          exit $bad
+        env:
+          VARIANTS: ${{ inputs.sha }}
   phone:
+    if: ${{ !startsWith(inputs.build, 't') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
