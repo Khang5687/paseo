@@ -16,7 +16,7 @@ import {
 import { APP_BUBBLES, APP_ICONS } from "./app-icons";
 import { Attachments, type OpenFile } from "./attachments";
 import { forgetEdits, setChange, setDraft, useChanges, useDraft, type Changes } from "./card-memory";
-import { Bubble, Buttons, BusyButton, Link, Problem, RemovedBubble } from "./review-parts";
+import { Bubble, BubbleList, Buttons, BusyButton, Link, Problem, RemovedBubble } from "./review-parts";
 import { makeStyles, type CardStyles } from "./styles";
 import { ageText, appName, chatName, clockText, lineText, markOf, plural, problemText, unclearName } from "./wording";
 
@@ -68,7 +68,7 @@ export function SendCardView({ card, now, theme, compact, openFile, onFold }: Se
       {typing ? (
         <View style={styles.editor}>
           {alone ? null : (
-            <Text style={styles.small}>{`Message ${card.messages.findIndex((m) => m === typingIn) + 1} of ${card.messages.length}`}</Text>
+            <Text style={styles.which}>{`Message ${card.messages.findIndex((m) => m === typingIn) + 1} of ${card.messages.length}`}</Text>
           )}
           <TextInput
             accessibilityLabel="Message text"
@@ -205,8 +205,11 @@ function Head({
   const several = card.messages.length > 1;
   const what = several ? ` · ${card.messages.length} messages` : files > 0 ? ` · ${plural(files, "file")}` : "";
   // A queued one is asked at its planned time; both would not fit on a phone.
+  // Neither does "asked" next to the number of messages.
   const when =
-    card.plannedAt === null ? `asked ${ageText(card.askedAt, now)}` : `planned for ${clockText(card.plannedAt, now)}`;
+    card.plannedAt === null
+      ? `${several ? "" : "asked "}${ageText(card.askedAt, now)}`
+      : `planned ${several ? "" : "for "}${clockText(card.plannedAt, now)}`;
   return (
     <View style={styles.head}>
       <AppIcon card={card} size={32} styles={styles} />
@@ -258,13 +261,8 @@ function Body({
       styles={styles}
     />
   );
-  return (
-    <ScrollView
-      nestedScrollEnabled
-      style={styles.body}
-      contentContainerStyle={alone ? styles.bodyContent : [styles.bodyContent, styles.several]}
-      testID="send-card-body"
-    >
+  const content = (
+    <>
       <Problem text={problemText(card)} styles={styles} />
       {card.kind === "allow" ? (
         <Text style={styles.note}>
@@ -291,6 +289,12 @@ function Body({
           <Text style={styles.small}>{`Asked: ${clockText(card.askedAt, now)}`}</Text>
         </View>
       ) : null}
+    </>
+  );
+  if (!alone) return <BubbleList styles={styles}>{content}</BubbleList>;
+  return (
+    <ScrollView nestedScrollEnabled style={styles.body} contentContainerStyle={styles.bodyContent} testID="send-card-body">
+      {content}
     </ScrollView>
   );
 }

@@ -68,8 +68,8 @@ export function lineText(card: SendCard, now: number): string {
     case "sending":
       return `Sending to ${to}`;
     case "failed":
+      if (card.messages.some(isPartly)) return `Only part went out to ${to}`;
       if (out > 0) return `${out} of ${count} messages went out to ${to}`;
-      if (isPartly(card)) return `Only part went out to ${to}`;
       return count > 1 ? `${count} messages to ${to} did not go out` : `Message to ${to} did not go out`;
     case "missed":
       if (!card.maybeOut) return `Not sent to ${to}`;
@@ -85,24 +85,26 @@ export function lineText(card: SendCard, now: number): string {
 export function problemText(card: SendCard): string | null {
   const reason = card.error ? ` ${sentence(card.error)}` : "";
   const count = card.messages.length;
-  if (card.state === "unknown") {
+  if (card.state === "unknown" && (count === 1 || card.messages.some(isUnclear))) {
     const it = count > 1 ? `${capital(unclearName(card))} of ${count}` : "It";
     return `${it} may have gone out. Look in ${appName(card)} before you send it again.${reason}`;
   }
   if (card.state === "missed" && card.maybeOut) return `It may have gone out. Look in ${appName(card)}.${reason}`;
-  if (card.state !== "failed" && card.state !== "missed") return null;
+  if (card.state !== "failed" && card.state !== "missed" && card.state !== "unknown") return null;
   const [only] = card.messages;
   if (only && count === 1 && only.partsSent > 0) {
     return `${only.partsSent} of ${plural(only.parts, "message")} went out, then it stopped.${reason}`;
   }
-  if (count > 1 && (sentCount(card) > 0 || isPartly(card))) {
+  const partly = card.messages.findIndex(isPartly);
+  if (partly >= 0) return `Message ${partly + 1} of ${count} went out only in part.${reason}`;
+  if (sentCount(card) > 0) {
     return `${sentCount(card)} of ${count} messages went out, then it stopped.${reason}`;
   }
   return `Not sent.${reason}`;
 }
 
+const isPartly = (m: CardMessage): boolean => m.state !== "sent" && m.partsSent > 0;
 export const sentCount = (card: SendCard): number => card.messages.filter((m) => m.state === "sent").length;
-const isPartly = (card: SendCard): boolean => card.messages.some((m) => m.state !== "sent" && m.partsSent > 0);
 
 /** "message 2": the bubble nobody can be sure of. */
 export function unclearName(card: SendCard): string {

@@ -1,6 +1,6 @@
 // The look of a card that holds words for the owner to check. Nothing here knows about chats or apps.
-import { Icon } from "@getpaseo/plugin/client/ui";
-import type { ReactNode } from "react";
+import { Icon, ScrollView } from "@getpaseo/plugin/client/ui";
+import { useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { CardStyles } from "./styles";
 
@@ -87,6 +87,46 @@ export function Problem({ text, styles }: { text: string | null; styles: CardSty
         {text}
       </Text>
     </View>
+  );
+}
+
+/** Less than this hidden is only the space under the last line. */
+const HIDDEN_ENOUGH = 24;
+
+/** Several bubbles, in the room there is. Says so when some are out of sight, or he would send what he never saw. */
+export function BubbleList({ children, styles }: { children: ReactNode; styles: CardStyles }) {
+  const list = useRef<ComponentRef<typeof ScrollView>>(null);
+  const [room, setRoom] = useState(0);
+  const [length, setLength] = useState(0);
+  const [at, setAt] = useState(0);
+  const more = room > 0 && length - room - at > HIDDEN_ENOUGH;
+  return (
+    <>
+      <ScrollView
+        ref={list}
+        nestedScrollEnabled
+        onContentSizeChange={(_width, height) => setLength(height)}
+        onLayout={(event) => setRoom(event.nativeEvent.layout.height)}
+        onScroll={(event) => setAt(event.nativeEvent.contentOffset.y)}
+        scrollEventThrottle={64}
+        style={styles.body}
+        contentContainerStyle={[styles.bodyContent, styles.several]}
+        testID="send-card-body"
+      >
+        {children}
+      </ScrollView>
+      {more ? (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => list.current?.scrollTo({ y: at + room * 0.8, animated: true })}
+          style={styles.more}
+          testID="send-card-more"
+        >
+          <Icon name="ChevronDown" size={15} color={styles.muted.color} />
+          <Text style={styles.linkText}>More below</Text>
+        </Pressable>
+      ) : null}
+    </>
   );
 }
 
