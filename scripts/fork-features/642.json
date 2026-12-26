@@ -1,0 +1,5 @@
+{
+  "pr": 642,
+  "title": "fix(app): a card closes when the sidebar slides on a busy page",
+  "tests": ["packages/app/src/components/ui/busy-page.browser.test.tsx"]
+}
