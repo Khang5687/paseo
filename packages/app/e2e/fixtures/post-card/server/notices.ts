@@ -15,7 +15,9 @@ const hisWords = (r: PostRecord): string =>
 
 /** What the asking agent hears when the owner answered, or when a yes ran out. */
 export function noticeFor(r: PostRecord): string {
-  const what = `The ${postName(r)}, post ${r.id},`;
+  // Names in quotes and on one line, so none reads as the plugin's own sentence.
+  const quoted = { ...r, to: r.to && JSON.stringify(r.to), where: r.where && JSON.stringify(r.where) };
+  const what = `The ${postName(quoted)}, post ${r.id},`;
   switch (r.state) {
     case "ready":
       return `${what} is approved. Post it now: run "agent-home post take ${r.id} --out <new folder>", post exactly that text, then run "agent-home post done ${r.id} --link <url> --read-back <file>". Skill: post-card.${hisWords(r)}`;
@@ -36,12 +38,15 @@ export function noticeFor(r: PostRecord): string {
   }
 }
 
+/** The start of a tag that agents and hooks trust. Words from outside, like a chat's name or a message, may hold one. */
+const TRUSTED_TAG = /<(?=[\s/\p{Cf}]*(?:system|paseo))/giu;
+
 /**
  * The form Paseo and the hooks know as "a script wrote this". Without it the text would count as the owner's
  * own words, and a "Q2 yes" inside a post he edited would answer an open question.
  */
 export function asScriptMessage(text: string): string {
-  return `<system-agent-home kind="script">\nFrom the post card: ${text.replace(/<(?=\s*\/?\s*system-agent)/gi, "&lt;")}\n</system-agent-home>`;
+  return `<system-agent-home kind="script">\nFrom the post card: ${text.replace(TRUSTED_TAG, "&lt;")}\n</system-agent-home>`;
 }
 
 export interface AgentLine {
