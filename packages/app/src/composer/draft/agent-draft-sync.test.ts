@@ -6,9 +6,11 @@ import {
   constantFrom,
   integer,
   oneof,
+  option,
   record as recordOf,
   string,
 } from "fast-check";
+import { DaemonConnectionError } from "@getpaseo/client/internal/daemon-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AgentDraft,
@@ -18,6 +20,7 @@ import type {
 import type { DraftInput } from "@/stores/draft-store";
 import {
   AgentDraftSyncController,
+  createDraftBase,
   DRAFT_PUSH_INTERVAL_MS,
   DRAFT_TYPING_GUARD_MS,
   type AgentDraftSyncClient,
@@ -43,7 +46,7 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
         synced: initial.synced,
       }
     : null;
-  let shared: string | null = null;
+  let base = createDraftBase();
   const listeners = new Set<() => void>();
   const shown: string[] = [];
   const notify = () => {
@@ -74,9 +77,8 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
       write(input, false);
       shown.push(input.text);
     },
-    readShared: () => shared,
-    saveShared: (contentKey) => {
-      shared = contentKey;
+    get base() {
+      return base;
     },
     markSynced: (version) => {
       if (record && record.version === version) record = { ...record, synced: true };
@@ -86,6 +88,7 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
 
   const pushes: SetInput[] = [];
   let isOffline = false;
+  let losesReplies = false;
   let serverDraft: AgentDraft | null = null;
   let observer: {
     snapshot(response: { state: AgentDraftState | null }): void;
@@ -102,7 +105,7 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
       release: async () => {},
     }),
     setAgentDraft: async (input) => {
-      if (isOffline) throw new Error("Transport not connected");
+      if (isOffline) throw new DaemonConnectionError("Transport not connected");
       pushes.push(input);
       const stale = serverDraft !== null && input.baseRevision !== serverDraft.revision;
       if (serverDraft && stale && input.updatedAt < serverDraft.updatedAt) {
@@ -115,6 +118,11 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
         updatedAt: input.updatedAt,
         updatedBy: "mac",
       };
+      if (losesReplies) {
+        throw new DaemonConnectionError("Disconnected", "DAEMON_CONNECTION_LOST", {
+          outcome: "unknown",
+        });
+      }
       return { accepted: true, state: { draft: serverDraft, history: [] } };
     },
     restoreAgentDraft: async () => ({ state: null }),
@@ -141,13 +149,17 @@ function createHarness(initial: { text: string; synced: boolean } | null) {
     createController,
     /** The app was closed: only the draft itself is kept. */
     forgetShared: () => {
-      shared = null;
+      base = createDraftBase();
     },
     goOffline: () => {
       isOffline = true;
     },
+    loseReplies: () => {
+      losesReplies = true;
+    },
     goOnline: () => {
       isOffline = false;
+      losesReplies = false;
     },
     serverText: () => serverDraft?.text ?? "",
     pushes,
@@ -313,11 +325,18 @@ const anyWords = oneof(
   string({ minLength: 1, maxLength: 40 }).filter((text) => text.trim() === text),
 );
 
+function wordsOf(text: string): string[] {
+  return text.split(/\s+/).filter(Boolean);
+}
+
 it("rule: words typed with no signal stay in the box, before the words of the other device", async () => {
   await assertProperty(
     asyncProperty(
       recordOf({
         before: oneof(constant(""), anyWords),
+        // Words that reached the host while the answer was lost with the signal.
+        unanswered: option(anyWords, { nil: null }),
+        sendsFirst: boolean(),
         mine: anyWords,
         addsToBefore: boolean(),
         other: oneof(
@@ -329,19 +348,27 @@ it("rule: words typed with no signal stay in the box, before the words of the ot
         otherClock: integer({ min: -600_000, max: 600_000 }),
         away: constantFrom("in the chat", "off the screen", "app closed"),
       }),
-      async ({ before, mine, addsToBefore, other, otherClock, away }) => {
+      async ({ before, unanswered, sendsFirst, mine, addsToBefore, other, otherClock, away }) => {
         const harness = createHarness(null);
         let { controller } = harness;
         controller.start();
         harness.snapshot();
         if (before) harness.type(before);
         await vi.advanceTimersByTimeAsync(DRAFT_TYPING_GUARD_MS);
+        if (unanswered) {
+          harness.loseReplies();
+          harness.type(unanswered);
+          await vi.advanceTimersByTimeAsync(DRAFT_PUSH_INTERVAL_MS);
+        }
 
-        const typed = addsToBefore ? before + mine : mine;
-        if (away !== "in the chat") controller.stop();
         harness.goOffline();
-        if (typed !== before) harness.type(typed);
+        if (sendsFirst) harness.send();
         await vi.advanceTimersByTimeAsync(DRAFT_TYPING_GUARD_MS);
+        const start = harness.text();
+        const typed = addsToBefore ? start + mine : mine;
+        if (typed !== start) harness.type(typed);
+        await vi.advanceTimersByTimeAsync(DRAFT_TYPING_GUARD_MS);
+        if (away !== "in the chat") controller.stop();
         const theirs = other.kind === "writes" ? other.text : "";
         if (other.kind !== "nothing") {
           harness.setServerDraft(remoteDraft(theirs, 50, Date.now() + otherClock));
@@ -356,14 +383,13 @@ it("rule: words typed with no signal stay in the box, before the words of the ot
         await vi.advanceTimersByTimeAsync(2 * DRAFT_TYPING_GUARD_MS);
 
         const box = harness.text();
-        if (typed !== before) expect(box).toContain(typed);
+        if (typed !== start) expect(box).toContain(typed);
         // Both, each once, his own first. Closed apps no longer know what the host had before.
-        const bothAreNew = typed !== before && theirs !== "" && theirs !== before;
-        if (bothAreNew && away !== "app closed") {
-          const holdsOther = typed.includes(theirs);
-          const isHeld = theirs.includes(typed);
-          const both = isHeld ? theirs : `${typed}\n\n${theirs}`;
-          expect(box).toBe(holdsOther ? typed : both);
+        const isNew = theirs !== "" && theirs !== before && theirs !== unanswered;
+        if (typed !== start && isNew && away !== "app closed") {
+          expect([typed, theirs, `${typed}\n\n${theirs}`]).toContain(box);
+          expect(wordsOf(box)).toEqual(expect.arrayContaining(wordsOf(theirs)));
+          if (typed.split("\n").includes(theirs)) expect(box).toBe(typed);
         }
         if (other.kind === "nothing") expect(box).toBe(typed);
         expect(harness.serverText()).toBe(box);

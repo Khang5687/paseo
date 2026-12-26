@@ -1,6 +1,9 @@
 {
   "pr": 591,
   "title": "fix(app): words typed offline stay in the box when another device wrote there too",
-  "tests": ["packages/app/src/composer/draft/agent-draft-sync.test.ts"],
+  "tests": [
+    "packages/app/src/composer/draft/agent-draft-sync.test.ts",
+    "packages/app/src/composer/draft/agent-draft-sync.two-devices.test.ts"
+  ],
   "e2e": ["packages/app/e2e/browser/draft-offline-two-devices.spec.ts"]
 }

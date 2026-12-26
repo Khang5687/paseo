@@ -9,6 +9,8 @@ import { useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useDraftStore } from "@/stores/draft-store";
 import {
   AgentDraftSyncController,
+  createDraftBase,
+  type DraftBase,
   type AgentDraftSyncLocal,
   type AgentDraftSyncMedia,
 } from "@/composer/draft/agent-draft-sync";
@@ -27,7 +29,15 @@ const draftSyncMedia: AgentDraftSyncMedia = {
 };
 
 // Per draft, for as long as the app is open: the sync stops each time the app leaves the screen.
-const sharedDrafts = new Map<string, string>();
+const draftBases = new Map<string, DraftBase>();
+
+function draftBaseOf(draftKey: string): DraftBase {
+  const known = draftBases.get(draftKey);
+  if (known) return known;
+  const base = createDraftBase();
+  draftBases.set(draftKey, base);
+  return base;
+}
 
 export function createDraftStoreLocal(
   draftKey: string,
@@ -61,10 +71,7 @@ export function createDraftStoreLocal(
       store.getState().saveDraftInput({ draftKey, draft: input });
       showRemoteText(input.text);
     },
-    readShared: () => sharedDrafts.get(draftKey) ?? null,
-    saveShared: (contentKey) => {
-      sharedDrafts.set(draftKey, contentKey);
-    },
+    base: draftBaseOf(draftKey),
     markSynced: (version) => store.getState().markDraftSynced({ draftKey, version }),
     setImageUploadId: (imageId, uploadId) => {
       const current = store.getState().getDraftInput(draftKey);
