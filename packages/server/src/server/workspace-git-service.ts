@@ -774,6 +774,20 @@ interface WorkspaceGitServiceOptions {
   workingTreeWatchIdleMs?: number;
 }
 
+/**
+ * A watch hangs on the folder it was attached to. When that folder is deleted, moved away or
+ * swapped, the watch stays quiet and reports nothing, so whoever takes up an unused watch compares
+ * the folder at its path. Inode numbers are used again, hence the time of birth.
+ */
+async function readFolderIdentity(path: string): Promise<string | null> {
+  try {
+    const { dev, ino, birthtimeNs } = await stat(path, { bigint: true });
+    return `${dev}:${ino}:${birthtimeNs}`;
+  } catch {
+    return null;
+  }
+}
+
 class WorkspaceGitServiceDisposedError extends Error {
   constructor() {
     super("WorkspaceGitService is disposed");
@@ -965,6 +979,8 @@ interface WorkingTreeWatchTarget {
   fallbackPollQuietTickCount: number;
   recovery: WatchRecoveryState;
   listeners: Set<() => void>;
+  /** The folder the watch was attached to; see `readFolderIdentity`. */
+  folderIdentity: string | null;
   /** Set while the watch is kept without a workspace or listener. */
   idle: { timer: NodeJS.Timeout; changeCount: number } | null;
   closed: boolean;
@@ -2060,7 +2076,18 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     return entry;
   }
 
-  private ensureWorkingTreeWatchTarget(
+  private async ensureWorkingTreeWatchTarget(
+    cwd: string,
+    options?: { knownRepoRoot?: string | null },
+  ): Promise<WorkingTreeWatchTarget> {
+    const target = await this.findOrCreateWorkingTreeWatchTarget(cwd, options);
+    if (!target.idle) return target;
+    const isSameFolder = (await readFolderIdentity(target.watchPath)) === target.folderIdentity;
+    if (!isSameFolder && target.idle) this.discardWorkingTreeWatchTarget(target);
+    return target.closed ? this.findOrCreateWorkingTreeWatchTarget(cwd, options) : target;
+  }
+
+  private findOrCreateWorkingTreeWatchTarget(
     cwd: string,
     options?: { knownRepoRoot?: string | null },
   ): Promise<WorkingTreeWatchTarget> {
@@ -2623,6 +2650,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
         setupKey: `working-tree:${paths.identity}`,
       },
       listeners: new Set(),
+      folderIdentity: null,
       idle: null,
       closed: false,
     };
@@ -2799,6 +2827,8 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       }
     };
     try {
+      // Before the watch: a folder that is swapped in between then reads as another one.
+      target.folderIdentity = await readFolderIdentity(target.watchPath);
       const admitted = await this.subscribeWhenAdmitted(
         { target, admit: options?.admit },
         target.watchPath,

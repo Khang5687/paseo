@@ -8,7 +8,14 @@ import {
   waitForGitCommandMetricsIdle,
 } from "../utils/run-git-command.js";
 import { createWorkspaceRuntimeStore } from "./workspace-runtime-store/index.js";
-import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -773,9 +780,12 @@ test("Git event identity retains a symlink's literal target before canonicalizin
   }
 });
 
-test.skipIf(process.platform !== "linux")(
-  "a folder made again while its watch was unused is watched, not the one that is gone",
-  async () => {
+test.skipIf(process.platform !== "linux").each([
+  { way: "deleted and made again", isMoved: false },
+  { way: "moved away and made again", isMoved: true },
+])(
+  "a folder that was $way while its watch was unused is watched, not the one that is gone",
+  async ({ isMoved }) => {
     const root = createTempDirSync("workspace-git-remade-");
     const cwd = path.join(root, "repo");
     const makeRepo = (source: string) => {
@@ -795,8 +805,12 @@ test.skipIf(process.platform !== "linux")(
     first.unsubscribe();
     expect(service.getMetrics().workingTreeWatchTargetCount).toBe(1);
 
-    await removeTempDir(cwd);
+    if (isMoved) renameSync(cwd, path.join(root, "elsewhere"));
+    else await removeTempDir(cwd);
+    // The old watch has heard what it will hear of this.
+    await new Promise((resolve) => setTimeout(resolve, 500));
     makeRepo("new");
+    await new Promise((resolve) => setTimeout(resolve, 500));
 
     const listener = vi.fn();
     const second = await service.requestWorkingTreeWatch(cwd, listener);
