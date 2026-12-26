@@ -86,6 +86,7 @@ function routeTaps(source: NotificationOpenSource) {
     openNote: () => false,
     openSentFile: async () => {},
     whenReadyToNavigate: async () => {},
+    callHost: () => {},
   }).start();
   return { opened, acknowledged };
 }

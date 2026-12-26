@@ -179,3 +179,6 @@ Existing foreign pins belong to the reconciliation fix in
 [#6900](https://github.com/getpaseo/paseo/issues/6900). Desktop main-process window
 selection is tracked separately in
 [#6875](https://github.com/getpaseo/paseo/issues/6875).
+
+On Android a notification that needs the owner can have its chat built before the
+tap: [ready-at-push.md](ready-at-push.md).

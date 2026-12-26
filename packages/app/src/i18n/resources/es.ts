@@ -4594,6 +4594,11 @@ export const es: TranslationResources = {
         description: "Enviar alertas push genéricas sin texto de mensajes ni comandos",
         info: "Las notificaciones push móviles pasan sin cifrar por los servidores de Expo y Google o Apple. Activa esto para mantener el código, los prompts, las rutas y los detalles de plugins en tu dispositivo.",
       },
+      readyAtPush: {
+        label: "Preparar el chat cuando llega una notificación",
+        description:
+          "Para una pregunta, un permiso o un fallo, con la app cerrada, como máximo una vez cada 10 minutos. Así el chat se abre más rápido.",
+      },
       events: {
         title: "Eventos",
         agentPermission: {

@@ -1,5 +1,6 @@
 import { useGlobalSearchParams, usePathname } from "expo-router";
 import { useEffect } from "react";
+import { readyAtPush } from "@/ready-at-push";
 import { useActiveWorkspaceSelection } from "@/stores/navigation-active-workspace-store";
 import { buildBoardRoute, buildNeedsYouRoute, buildProjectPageRoute } from "@/utils/host-routes";
 import { recordVisit, type VisitPlace } from "./model";
@@ -24,7 +25,7 @@ export function VisitHistoryHost(): null {
     else if (viewKey) place = { kind: "project", viewKey };
     else if (isBoard) place = { kind: "board" };
     else if (isNeedsYou) place = { kind: "needs-you" };
-    useVisitStore.setState((visits) => recordVisit(visits, place));
+    readyAtPush.whenSeen(() => useVisitStore.setState((visits) => recordVisit(visits, place)));
   }, [isBoard, isNeedsYou, serverId, viewKey, workspaceId]);
 
   return null;
