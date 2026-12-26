@@ -19,7 +19,6 @@ import { bySizing, TOUCH_TARGET } from "@/components/ui/control-geometry";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { useToast } from "@/contexts/toast-context";
 import { useHostRuntimeClient } from "@/runtime/host-runtime";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { revealChatDrawerTerminal } from "@/terminal-drawer/reveal";
 import { recordTap } from "@/usage-store/taps";
 import { commandSteps, leadsWithOwnJob, todoSentence, type CommandStep } from "./command-steps";
@@ -114,7 +113,7 @@ export function OwnerTodoRowView({
   const { serverId, workspaceId, agentId } = row;
 
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({ serverId, workspaceId });
+    openChatFromCard({ serverId, workspaceId });
   }, [serverId, workspaceId]);
 
   const handleDone = useCallback(() => {
@@ -363,10 +362,10 @@ export function useTodoRunScope(row: OwnerTodoRow): CodeRunScope {
       openTerminal: (input) => {
         // A run in the chat's own workspace lives in its terminal drawer: open the chat on it.
         if (revealChatDrawerTerminal({ ...input, agentId })) {
-          navigateToWorkspace({ serverId: input.serverId, workspaceId: input.workspaceId });
+          openChatFromCard({ serverId: input.serverId, workspaceId: input.workspaceId });
           return;
         }
-        navigateToWorkspace({
+        openChatFromCard({
           serverId: input.serverId,
           workspaceId: input.workspaceId,
           target: { kind: "terminal", terminalId: input.terminalId },

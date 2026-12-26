@@ -7,8 +7,9 @@ import { BackToPageButton } from "@/components/headers/back-to-page-button";
 import { useAndroidBack } from "@/components/picture-stage";
 import { controlIconSize } from "@/components/ui/control-geometry";
 import { goBack } from "@/navigation/visit-history/go";
-import { cameFromNeedsYou } from "@/navigation/visit-history/model";
+import { isRightAfterNeedsYou } from "@/navigation/visit-history/model";
 import { useVisitStore } from "@/navigation/visit-history/store";
+import { useNeedsYouLeftFor } from "./open";
 import type { Theme } from "@/styles/theme";
 
 const ThemedInbox = withUnistyles(Inbox);
@@ -20,8 +21,15 @@ interface OpenedChat {
   workspaceId: string;
 }
 
+/** Needs you opened this chat, and he has been nowhere else since. */
 export function useCameFromNeedsYou({ serverId, workspaceId }: OpenedChat): boolean {
-  return useVisitStore((visits) => cameFromNeedsYou(visits, { serverId, workspaceId }));
+  const pageLeftForIt = useNeedsYouLeftFor(
+    (state) => state.leftFor === `${serverId}:${workspaceId}`,
+  );
+  const isPlaceBefore = useVisitStore((visits) =>
+    isRightAfterNeedsYou(visits, { serverId, workspaceId }),
+  );
+  return pageLeftForIt && isPlaceBefore;
 }
 
 /**

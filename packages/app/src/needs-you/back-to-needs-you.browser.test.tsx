@@ -7,6 +7,7 @@ import { NO_VISITS, recordVisit, type VisitPlace } from "@/navigation/visit-hist
 import { useVisitStore } from "@/navigation/visit-history/store";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { BackToNeedsYouButton, BackToNeedsYouPress } from "./back-to-needs-you";
+import { useNeedsYouLeftFor } from "./open";
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -82,9 +83,14 @@ afterEach(() => {
   root = null;
   container.remove();
   leaveBoardFor(null);
+  useNeedsYouLeftFor.setState({ leftFor: null });
 });
 
+const cardOpened = (ref: typeof CHAT) =>
+  act(() => useNeedsYouLeftFor.setState({ leftFor: `${ref.serverId}:${ref.workspaceId}` }));
+
 it("goes back to Needs you by the header's key, and by Android's Back", () => {
+  cardOpened(CHAT);
   openThrough(NEEDS_YOU, chat(CHAT));
   expect(shownKeys()).toEqual(["workspace-back-to-needs-you"]);
   act(() => container.querySelector<HTMLElement>("[data-testid]")?.click());
@@ -96,6 +102,7 @@ it("goes back to Needs you by the header's key, and by Android's Back", () => {
 });
 
 it("offers no way back in a chat that something else opened", () => {
+  cardOpened(CHAT);
   openThrough(NEEDS_YOU, chat(OTHER), chat(CHAT));
   expect(shownKeys()).toEqual([]);
   expect(pressAndroidBack()).toBe(false);
@@ -107,6 +114,7 @@ it("shows one way back when the board opened the chat earlier", () => {
   leaveBoardFor("srv:ws");
   openThrough({ kind: "board" }, chat(CHAT));
   expect(shownKeys()).toEqual(["workspace-back-to-board"]);
+  cardOpened(CHAT);
   openThrough({ kind: "board" }, chat(CHAT), NEEDS_YOU, chat(CHAT));
   expect(shownKeys()).toEqual(["workspace-back-to-needs-you"]);
 });

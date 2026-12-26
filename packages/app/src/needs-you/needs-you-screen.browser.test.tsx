@@ -1,9 +1,11 @@
 import React, { useCallback, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
+import { NO_VISITS } from "@/navigation/visit-history/model";
+import { useVisitStore } from "@/navigation/visit-history/store";
 import { CompactViewportContext } from "@/shell-layout/viewport-context";
 import { NeedsYouScreen } from "./needs-you-screen";
-import { getNeedsYouScroll, openNeedsYou } from "./open";
+import { getNeedsYouScroll, openNeedsYou, useNeedsYouLeftFor } from "./open";
 
 const CHATS = 10;
 
@@ -131,7 +133,15 @@ it.each([true, false])("comes back to where he left it, on a phone: %s", async (
   list.scrollTop = 1400;
   await vi.waitFor(() => expect(getNeedsYouScroll()).toBe(1400));
 
+  // Shown again, it forgets which chat it opened, so that chat does not lead back here for ever.
+  useNeedsYouLeftFor.setState({ leftFor: "srv:ws" });
   expect((await show()).scrollTop).toBe(1400);
+  expect(useNeedsYouLeftFor.getState().leftFor).toBeNull();
+  // On the page itself the button does nothing, so the place stays the one he sees.
+  useVisitStore.setState({ current: { kind: "needs-you" } });
+  openNeedsYou();
+  expect(getNeedsYouScroll()).toBe(1400);
+  useVisitStore.setState(NO_VISITS);
   // The button on the project strip starts it at the top again.
   openNeedsYou();
   expect((await show()).scrollTop).toBe(0);

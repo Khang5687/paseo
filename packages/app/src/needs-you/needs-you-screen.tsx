@@ -14,10 +14,14 @@ import { isWeb } from "@/constants/platform";
 import { PressHighlight } from "@/components/ui/press-highlight";
 import { MenuHeader } from "@/components/headers/menu-header";
 import { PluginNeedsYouItems, usePluginNeedsYouCount } from "@/plugins/needs-you-items";
-import { navigateToWorkspace } from "@/stores/navigation-active-workspace-store";
 import { ChatListNotice, NeedsYouChatSection, NeedsYouFooter } from "./chat-cards";
 import { chatLabel, type HeldQuestionsChat } from "./model";
-import { getNeedsYouScroll, rememberNeedsYouScroll } from "./open";
+import {
+  getNeedsYouScroll,
+  openChatFromCard,
+  rememberNeedsYouScroll,
+  useForgetNeedsYouLeftFor,
+} from "./open";
 import { OwnerTodosSection } from "./owner-todos";
 import { countAnswers, useAnswerFor } from "./send-every-chat";
 import { useAnswerableChats, useHeldQuestionChats, useOwnerTodos } from "./use-needs-you";
@@ -47,6 +51,7 @@ function NeedsYouScreenContent(): ReactElement {
   const answerFor = useAnswerFor();
   const isCompact = useIsCompactFormFactor();
   const scroll = useKeptScroll();
+  useForgetNeedsYouLeftFor();
   // Back where he left it further down, he sees the chats there: they are all needed at once.
   const isAtTop = scroll.contentOffset.y === 0;
   const shown = useFirstPage(chats.length, isCompact && isAtTop ? PHONE_FIRST_PAGE : chats.length);
@@ -95,7 +100,8 @@ function useKeptScroll() {
     if (isWeb && contentOffset.y > 0) ref.current?.scrollTo({ ...contentOffset, animated: false });
   }, [contentOffset]);
   const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    rememberNeedsYouScroll(event.nativeEvent.contentOffset.y);
+    // The web reports the end of a scroll 100 ms later; a list that is gone by then says 0.
+    if (ref.current) rememberNeedsYouScroll(event.nativeEvent.contentOffset.y);
   }, []);
   return { ref, contentOffset, onScroll, scrollEventThrottle: 32 };
 }
@@ -120,7 +126,7 @@ function HeldQuestionLine({ chat }: { chat: HeldQuestionsChat }): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
   const handleOpen = useCallback(() => {
-    navigateToWorkspace({ serverId: chat.serverId, workspaceId: chat.workspaceId });
+    openChatFromCard({ serverId: chat.serverId, workspaceId: chat.workspaceId });
   }, [chat.serverId, chat.workspaceId]);
   const values = { chat: chatLabel(chat), count: chat.count };
   // A phone has no room for the reason; the chat's own pill says it.

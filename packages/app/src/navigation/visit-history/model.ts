@@ -82,8 +82,8 @@ export function forwardIndex(visits: Visits, isOpen: IsPlaceOpen): number | null
   return openIndexes(visits, 1, isOpen, 1)[0] ?? null;
 }
 
-/** Whether Needs you opened this chat: he is in it, and the place before it is Needs you. */
-export function cameFromNeedsYou(
+/** He is in this chat, and the place before it is Needs you, so Back goes there. */
+export function isRightAfterNeedsYou(
   { places, index }: Visits,
   chat: { serverId: string; workspaceId: string },
 ): boolean {
