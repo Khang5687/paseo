@@ -1,0 +1,11 @@
+{
+  "pr": 590,
+  "title": "fix(app): an answer to a permission or plan goes out when the host is back",
+  "tests": [
+    "packages/app/src/agent-stream/permission-box.browser.test.tsx",
+    "packages/app/src/agent-stream/permission-delivery.test.ts",
+    "packages/app/src/components/markdown/occurrence-surfaces.browser.test.tsx",
+    "packages/app/src/components/question-form-card.browser.test.tsx"
+  ],
+  "e2e": ["packages/app/e2e/browser/permission-answer-offline.spec.ts"]
+}
