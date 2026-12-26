@@ -1640,9 +1640,12 @@ export class HostRuntimeController {
     };
 
     // A round waits for its slowest try, so a dead address must not make the tries longer while
-    // another one fails for a different reason and may be back at any moment.
+    // another one fails for a different reason and may be back at any moment. A route fails at once
+    // while its own host is away, and a refused address is not tried, so those two say nothing.
     const timeouts = Math.min(
-      ...this.host.connections.map(({ id }) => this.connectionTimeouts.get(id) ?? 0),
+      ...this.host.connections
+        .filter(({ id, type }) => type !== "routed" && !this.refusedConnectionIds.has(id))
+        .map(({ id }) => this.connectionTimeouts.get(id) ?? 0),
     );
     await new Promise<void>((resolve) => {
       const settleProbe = (): void => {

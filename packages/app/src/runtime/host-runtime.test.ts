@@ -2013,6 +2013,19 @@ describe("HostRuntimeController", () => {
     );
   });
 
+  it("reaches a slow address beside a route whose own host is away", async () => {
+    useHostRuntimeClock();
+    const route: HostConnection = { id: "route", type: "routed", originServerId: "srv_other" };
+    const { controller } = startWithSignIn([liveAddress, route], async (id) => {
+      if (id === "route") throw new Error("not connected");
+      await new Promise<void>((resolve) => setTimeout(resolve, 9000));
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    expect(controller.getSnapshot().connectionStatus).toBe("online");
+    await controller.stop();
+  });
+
   it("rule: a dead address does not keep the app longer from a host that started again", async () => {
     useHostRuntimeClock();
     const msUntilOnline = async (startedAfterMs: number, triesGrow: boolean) => {
