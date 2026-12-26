@@ -3804,7 +3804,7 @@ export const ja: TranslationResources = {
       directoryMissing: "ワークスペースディレクトリが見つかりません。",
       loading: "ファイルを読み込み中...",
       noPreview: "プレビューが利用できません",
-      binaryPreviewUnavailable: "バイナリプレビューが利用できません",
+      binaryPreviewUnavailable: "Paseo ではこの種類のファイルを表示できません",
       tooLargeToDisplay: "このファイルは大きすぎて表示できません",
       documentUnsupported: "{{type}} ファイルはこのデバイスでは表示できません",
       failedToLoad: "ファイルの読み込みに失敗しました",

@@ -3914,7 +3914,7 @@ export const ar: TranslationResources = {
       directoryMissing: "لم يتم العثور على دليل Workspace.",
       loading: "جارٍ تحميل الملف...",
       noPreview: "لا تتوفر معاينة",
-      binaryPreviewUnavailable: "المعاينة الثنائية غير متاحة",
+      binaryPreviewUnavailable: "لا يستطيع Paseo عرض هذا النوع من الملفات",
       tooLargeToDisplay: "هذا الملف كبير جدًا بحيث لا يمكن عرضه",
       documentUnsupported: "لا يمكن عرض ملفات {{type}} على هذا الجهاز",
       failedToLoad: "فشل تحميل الملف",

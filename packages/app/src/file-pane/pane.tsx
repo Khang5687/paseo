@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
 import { Text, View } from "react-native";
-import Download from "lucide-react-native/icons/download";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
@@ -11,20 +10,19 @@ import { FilePanelLoading } from "@/file-panels/loading";
 import { FilePanelPicker, useFilePanelChoice } from "@/file-panels";
 import { FilePanelView } from "@/file-panels/view";
 import { resolveFilePreviewReadTarget } from "@/file-explorer/preview-target";
-import { FileHandOff } from "@/downloads/file-hand-off";
+import { FileCard } from "./file-card";
 import { canOpenWith } from "@/downloads/open-with";
 import { useFileDownload } from "@/hooks/use-file-download";
-import { SendToButton } from "@/send-to/send-to-button";
 import { useAppActivelyVisible } from "@/hooks/use-app-visible";
 import { useAppSettings } from "@/hooks/use-settings";
 import { useHostCopy } from "@/offline-files/host-copy";
-import { useDeviceCopy } from "@/offline-files/use-device-copy";
+import { fetchDeviceCopy } from "@/offline-files/device-copy";
+import { useDownloadSaved } from "@/offline-files/use-download-saved";
 import { useOfflineFiles, type OfflineFile } from "@/offline-files/store";
 import { useHostRuntimeConnectionStatus, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
 import { getComponentMountKey } from "@/panels/panel-instance-attributes";
 import { saysNoSuchFile } from "@/utils/error-messages";
 import { buildAbsoluteExplorerPath } from "@/utils/explorer-paths";
-import { formatFileSize } from "@/utils/format-file-size";
 import { OfflineCopyBar } from "@/offline-files/copy-bar";
 import type { WorkspaceFileLocation } from "@/workspace/file-open";
 
@@ -88,7 +86,11 @@ export function FilePane({
     offlineCopy,
   });
   const snapshot = useFileHandleSnapshot(handle);
-  const getDeviceCopy = useDeviceCopy({ serverId, path: absolutePath, entry: offlineCopy });
+  const getDeviceCopy = useCallback(
+    async () => offlineCopy ?? (await fetchDeviceCopy(serverId, absolutePath)),
+    [absolutePath, offlineCopy, serverId],
+  );
+  const handleSavedDownload = useDownloadSaved(offlineCopy);
   const targetKey = target ? `${target.cwd}:${target.path}` : null;
   const { panel, oversized, choice } = useFilePanelChoice({
     serverId,
@@ -146,19 +148,15 @@ export function FilePane({
     );
   } else if (!panel) {
     body = (
-      <>
-        <Text style={styles.mutedText}>
-          {oversized
-            ? t("panels.file.tooLargeToDisplay")
-            : t("panels.file.binaryPreviewUnavailable")}
-        </Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
-        <FileHandOff fileName={fileNameOf(path)} getFile={getDeviceCopy} />
-        <Button variant="outline" leftIcon={Download} onPress={handleDownload}>
-          {t("workspace.fileActions.download")}
-        </Button>
-        <SendToButton serverId={serverId} absolutePath={absolutePath} />
-      </>
+      <FileCard
+        serverId={serverId}
+        path={absolutePath}
+        fileName={fileNameOf(path)}
+        size={snapshot.size}
+        oversized={oversized}
+        getFile={getDeviceCopy}
+        onDownload={offlineCopy ? handleSavedDownload : handleDownload}
+      />
     );
   } else {
     const panelMountKey = panel.builtin
@@ -252,6 +250,7 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
   });
   const params = useMemo(() => ({ path: entry.path }), [entry.path]);
   const getEntry = useCallback(() => Promise.resolve(entry), [entry]);
+  const download = useDownloadSaved(entry);
 
   const handsOff = canOpenWith && snapshot.status === "ready" && !panel;
   let body;
@@ -270,9 +269,14 @@ export function SavedFilePane({ entry }: { entry: OfflineFile }) {
   } else if (!panel) {
     body = (
       <View style={styles.centerState}>
-        <Text style={styles.mutedText}>{t("panels.file.binaryPreviewUnavailable")}</Text>
-        <Text style={styles.mutedText}>{formatFileSize(snapshot.size)}</Text>
-        <FileHandOff fileName={fileNameOf(entry.path)} getFile={getEntry} />
+        <FileCard
+          serverId={entry.serverId}
+          path={entry.path}
+          fileName={fileNameOf(entry.path)}
+          size={snapshot.size}
+          getFile={getEntry}
+          onDownload={canOpenWith ? download : undefined}
+        />
       </View>
     );
   } else {

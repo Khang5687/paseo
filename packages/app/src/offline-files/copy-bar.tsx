@@ -2,6 +2,7 @@ import { useCallback } from "react";
 import { Text, View } from "react-native";
 import Download from "lucide-react-native/icons/download";
 import ExternalLink from "lucide-react-native/icons/external-link";
+import PackageOpen from "lucide-react-native/icons/package-open";
 import Share2 from "lucide-react-native/icons/share-2";
 import { StyleSheet } from "react-native-unistyles";
 import { useTranslation } from "react-i18next";
@@ -13,6 +14,7 @@ import { shareSavedFile } from "@/downloads/share-saved-file";
 import { toErrorMessage } from "@/utils/error-messages";
 import { formatTimeAgo } from "@/utils/time";
 import type { OfflineFile } from "./store";
+import { useDownloadSaved } from "./use-download-saved";
 
 /**
  * Says the file is a saved copy and how old it is, and hands it to other apps. An APK on an
@@ -43,6 +45,7 @@ export function OfflineCopyBar({
       toast.error(toErrorMessage(error));
     }
   }, [entry, toast]);
+  const download = useDownloadSaved(entry);
   const install = useCallback(async () => {
     try {
       await installSavedPackage(entry);
@@ -72,12 +75,22 @@ export function OfflineCopyBar({
             <Button
               variant="ghost"
               size="sm"
-              leftIcon={Download}
+              leftIcon={PackageOpen}
               onPress={install}
               testID="offline-file-install"
             >
               {t("downloads.install")}
             </Button>
+          ) : null}
+          {canOpenWith ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              leftIcon={Download}
+              onPress={download}
+              accessibilityLabel={t("workspace.fileActions.download")}
+              testID="offline-file-download"
+            />
           ) : null}
           <Button
             variant="ghost"

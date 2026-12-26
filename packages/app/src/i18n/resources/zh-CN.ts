@@ -3734,7 +3734,7 @@ export const zhCN: TranslationResources = {
       directoryMissing: "未找到工作区目录。",
       loading: "正在加载文件...",
       noPreview: "没有可用预览",
-      binaryPreviewUnavailable: "二进制预览不可用",
+      binaryPreviewUnavailable: "Paseo 无法显示此类文件",
       tooLargeToDisplay: "此文件过大，无法显示",
       documentUnsupported: "无法在此设备上显示 {{type}} 文件",
       failedToLoad: "加载文件失败",

@@ -120,6 +120,15 @@ interface DownloadState {
     fetchFile?: typeof fetch;
   }) => Promise<void>;
 
+  /** Puts a copy this device already has where a Download goes; the host is not asked. */
+  deliverSaved: (params: {
+    file: OfflineFile;
+    fileName: string;
+    destination: SavePreferences;
+    saveFile?: typeof saveFile;
+    readSaved?: typeof readSavedContent;
+  }) => Promise<void>;
+
   updateProgress: (id: string, progress: DownloadProgress) => void;
   completeDownload: (id: string, outcome?: SaveOutcome) => void;
   failDownload: (id: string, message: string) => void;
@@ -268,6 +277,30 @@ export const useDownloadStore = create<DownloadState>()((set, get) => ({
     } catch (error) {
       const message = error instanceof Error ? error.message : i18n.t("downloads.failed");
       get().failDownload(id, message);
+    }
+  },
+
+  deliverSaved: async ({
+    file,
+    fileName,
+    destination,
+    saveFile: save = saveFile,
+    readSaved = readSavedContent,
+  }) => {
+    const id = addDownloadEntry({ serverId: file.serverId, scopeId: file.serverId, fileName });
+    try {
+      get().completeDownload(
+        id,
+        await save({
+          content: await readSaved(file, fileName),
+          fileName,
+          mimeType: file.mimeType,
+          byteLength: file.size,
+          preferences: destination,
+        }),
+      );
+    } catch (error) {
+      get().failDownload(id, error instanceof Error ? error.message : i18n.t("downloads.failed"));
     }
   },
 

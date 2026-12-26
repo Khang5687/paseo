@@ -3805,7 +3805,7 @@ export const vi: TranslationResources = {
       directoryMissing: "Không tìm thấy thư mục workspace.",
       loading: "Đang tải tệp...",
       noPreview: "Không có bản xem trước",
-      binaryPreviewUnavailable: "Không xem trước được tệp nhị phân",
+      binaryPreviewUnavailable: "Paseo không hiển thị được loại tệp này",
       tooLargeToDisplay: "Tệp này quá lớn để hiển thị",
       documentUnsupported: "Không thể hiển thị tệp {{type}} trên thiết bị này",
       failedToLoad: "Không tải được tệp",

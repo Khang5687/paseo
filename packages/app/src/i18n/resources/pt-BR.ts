@@ -3816,7 +3816,7 @@ export const ptBR: TranslationResources = {
       directoryMissing: "Diretório do workspace não encontrado.",
       loading: "Carregando arquivo...",
       noPreview: "Nenhuma prévia disponível",
-      binaryPreviewUnavailable: "Prévia binária indisponível",
+      binaryPreviewUnavailable: "O Paseo não consegue mostrar este tipo de arquivo",
       tooLargeToDisplay: "Este arquivo é grande demais para exibir",
       documentUnsupported: "Arquivos {{type}} não podem ser exibidos neste dispositivo",
       failedToLoad: "Falha ao carregar arquivo",
