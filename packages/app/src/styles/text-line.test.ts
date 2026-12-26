@@ -13,7 +13,7 @@ it("rule: at any Interface size a row's line holds its letters whole, and the st
       integer({ min: MIN_UI_BASE_FONT_SIZE, max: MAX_UI_BASE_FONT_SIZE }),
       // The text size a computer and a phone start with.
       constantFrom(14, 15),
-      // The lines the app gives its `base` and `sm` text.
+      // The lines the app gives its names. Keys and numbers, which have no tails, get 14.
       constantFrom(
         { text: "base", line: 18 },
         { text: "base", line: 20 },

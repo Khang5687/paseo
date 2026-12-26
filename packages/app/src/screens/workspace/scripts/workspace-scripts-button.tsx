@@ -807,7 +807,7 @@ const styles = StyleSheet.create((theme) => ({
   hostLabel: {
     flexShrink: 1,
     fontSize: theme.fontSize.sm,
-    lineHeight: textLine(theme, 14),
+    lineHeight: textLine(theme, 16),
     color: theme.colors.foregroundMuted,
   },
   hostLabelActive: {

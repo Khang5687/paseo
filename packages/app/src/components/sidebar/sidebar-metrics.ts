@@ -150,7 +150,8 @@ export function sidebarMetrics(baseFontSize: number, defaultFontSize = initialUi
     textLine,
     lead,
     tail,
-    metaLine: px(SIDEBAR_ROW_META_LINE),
+    // Rounded up as `textLine` is, which the host badge and the labels on this line use.
+    metaLine: Math.ceil(SIDEBAR_ROW_META_LINE * scale),
     groupFontSize: px(13),
     compactPadding: px(SPACING[1]),
     groupPadding: px(SPACING[3.5]),

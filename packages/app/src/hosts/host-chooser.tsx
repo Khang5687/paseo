@@ -435,12 +435,12 @@ const styles = StyleSheet.create((theme) => ({
   rowTrailing: {
     flexDirection: "row",
     alignItems: "center",
-    height: 20,
+    height: textLine(theme, 20),
     flexShrink: 0,
   },
   rowIconSlot: {
     width: 16,
-    height: 20,
+    height: textLine(theme, 20),
     alignItems: "center",
     justifyContent: "center",
     flexShrink: 0,
