@@ -288,14 +288,14 @@ export function bindHostRuntimeAppState(
 
 /** Tries the hosts at once when the device is on a network again, or on another one. */
 export function bindHostRuntimeNetwork(
-  store: { reconnectNow: () => void },
+  store: { networkChanged: () => void },
   onNetworkState: (listener: (state: NetworkState) => void) => { remove: () => void },
 ): () => void {
   let network: string | null = null;
   const subscription = onNetworkState(({ isConnected, type }) => {
     const next = isConnected ? String(type) : null;
     // Android repeats the state whenever the signal changes a little.
-    if (next !== null && next !== network) store.reconnectNow();
+    if (next !== null && next !== network) store.networkChanged();
     network = next;
   });
   return () => subscription.remove();

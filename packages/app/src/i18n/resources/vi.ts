@@ -15,6 +15,7 @@ export const vi: TranslationResources = {
     noEnded: "Không có lịch chạy nào đã kết thúc",
     loadFailed: "Không tải được lịch chạy",
     connecting: "Vẫn đang kết nối",
+    hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu lịch chạy ở đó.",
     docs: "Xem tài liệu",
     new: "Lịch chạy mới",
     edit: "Sửa lịch chạy",
@@ -4189,6 +4190,7 @@ export const vi: TranslationResources = {
     screen: {
       title: "Ghi chú",
       loadError: "{{host}}: Không tải được ghi chú",
+      hostsAway: "Chưa kết nối: {{hosts}}. Có thể thiếu ghi chú ở đó.",
       unsupportedHosts_one: "{{hosts}} cần cập nhật để hiện ghi chú",
       unsupportedHosts_other: "{{hosts}} cần cập nhật để hiện ghi chú",
       filters: {

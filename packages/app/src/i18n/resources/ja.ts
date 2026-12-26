@@ -15,6 +15,7 @@ export const ja: TranslationResources = {
     noEnded: "終了したスケジュールはありません",
     loadFailed: "スケジュールを読み込めませんでした",
     connecting: "接続中",
+    hostsAway: "未接続：{{hosts}}。そのスケジュールは表示されていない可能性があります。",
     docs: "ドキュメントを見る",
     new: "新規スケジュール",
     edit: "スケジュールを編集",
@@ -4193,6 +4194,7 @@ export const ja: TranslationResources = {
     screen: {
       title: "メモ",
       loadError: "{{host}}: メモを読み込めませんでした",
+      hostsAway: "未接続：{{hosts}}。そのメモは表示されていない可能性があります。",
       unsupportedHosts_one: "{{hosts}} でメモを表示するには更新が必要です",
       unsupportedHosts_other: "{{hosts}} でメモを表示するには更新が必要です",
       filters: {

@@ -559,7 +559,7 @@ it("tries the hosts when the device joins a network, not on every report of the 
   type Listener = Parameters<Parameters<typeof bindHostRuntimeNetwork>[1]>[0];
   let report: Listener = () => {};
   let tries = 0;
-  const unbind = bindHostRuntimeNetwork({ reconnectNow: () => (tries += 1) }, (listener) => {
+  const unbind = bindHostRuntimeNetwork({ networkChanged: () => (tries += 1) }, (listener) => {
     report = listener;
     return { remove: () => (report = () => {}) };
   });

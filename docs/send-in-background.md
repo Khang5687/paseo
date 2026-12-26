@@ -45,7 +45,7 @@ The messages of a chat arrive in the order they were sent (`outbox/order.ts`). O
 
 ## When it tries again
 
-The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtime/host-runtime.ts`) skips it: on Send with the host away, when the device joins a network or changes to another one (`bindHostRuntimeNetwork`), and on a tap on the Reconnecting pill. It does nothing for sockets the app itself closed in the background.
+The client's own backoff grows to 30 s. `reconnectNow` (`packages/app/src/runtime/host-runtime.ts`) skips it: on Send with the host away and on a tap on the Reconnecting pill. A device that joins a network or changes to another one (`bindHostRuntimeNetwork`) also drops the tries on their way (`networkChanged`), because the new network carries nothing of them. It does nothing for sockets the app itself closed in the background.
 
 ## Sends that cannot be stored
 

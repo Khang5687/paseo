@@ -3,6 +3,7 @@ import type { AggregateLoadState, AggregatedSchedule } from "@/schedules/aggrega
 export type SchedulesScreenBodyState =
   | { kind: "loading" }
   | { kind: "load-error" }
+  | { kind: "away" }
   | { kind: "empty" }
   | { kind: "content" };
 
@@ -13,8 +14,11 @@ export function resolveSchedulesScreenBodyState(input: {
   if (input.showLoadError) {
     return { kind: "load-error" };
   }
-  if (input.loadState.status === "connecting" || input.loadState.status === "loading") {
+  if (input.loadState.status === "loading") {
     return { kind: "loading" };
+  }
+  if (input.loadState.status === "away") {
+    return { kind: "away" };
   }
   if (input.loadState.data.length === 0) {
     return { kind: "empty" };

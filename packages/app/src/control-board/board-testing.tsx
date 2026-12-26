@@ -30,6 +30,7 @@ import {
 } from "@/stores/session-store";
 import type { DotColorName } from "@/styles/theme";
 import { createConnectedHostClient } from "@/test/connected-host";
+import { markHostListLoaded } from "@/test/seed-hosts";
 import { seedSessionHostClient, seedSessionWorkspaces } from "@/test/seed-session";
 import type { PendingPermission } from "@/types/shared";
 import { BoardScreen } from "./board-screen";
@@ -255,6 +256,7 @@ const FEATURES = { ownerTodos: true, ownerTodoCommands: true, ownerTodoSkip: tru
 
 /** An online host that holds nothing itself. */
 async function connectHost(): Promise<void> {
+  markHostListLoaded();
   if (getHostRuntimeStore().getClient(BOARD_HOST)) return;
   await seedSessionHostClient(
     BOARD_HOST,

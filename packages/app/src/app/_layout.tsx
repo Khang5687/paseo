@@ -17,6 +17,7 @@ import {
 import { RegionSlot } from "@/shell-layout/region-slot";
 import type { ShellIntent } from "@/shell-layout/types";
 import { AddHostProvider, AddHostFlowHost, useOpenAddHost } from "@/hosts/add-host";
+import { watchDroppedHosts } from "@/hosts/dropped-hosts";
 import { onLinkOpened } from "@/hosts/opened-links";
 import { isImportableConnectionLink } from "@/components/direct-connection-host";
 import { HostRefusalSheetHost } from "@/hosts/host-refusal-sheet";
@@ -336,6 +337,7 @@ function HostRuntimeBootstrapProvider({ children }: { children: ReactNode }) {
       unbindNetwork();
     };
   }, []);
+  useEffect(watchDroppedHosts, []);
 
   const [isWaitingForHost, setIsWaitingForHost] = useState(true);
   useEffect(() => {

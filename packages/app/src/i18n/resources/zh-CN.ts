@@ -15,6 +15,7 @@ export const zhCN: TranslationResources = {
     noEnded: "没有已结束的计划任务",
     loadFailed: "无法加载计划任务",
     connecting: "正在连接",
+    hostsAway: "未连接：{{hosts}}。那里的计划任务可能没有显示。",
     docs: "查看文档",
     new: "新建计划任务",
     edit: "编辑计划任务",
@@ -4119,6 +4120,7 @@ export const zhCN: TranslationResources = {
     screen: {
       title: "笔记",
       loadError: "{{host}}：无法加载笔记",
+      hostsAway: "未连接：{{hosts}}。那里的笔记可能没有显示。",
       unsupportedHosts_one: "{{hosts}} 需要更新才能显示笔记",
       unsupportedHosts_other: "{{hosts}} 需要更新才能显示笔记",
       filters: {

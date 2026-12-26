@@ -9,6 +9,7 @@ import { useFetchQuery } from "@/data/query";
 import { getHostRuntimeStore, useHostRuntimeClient } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
 import { useAnswerField } from "./answer-typing";
+import { useIdleWords } from "./away-line";
 import { BOARD } from "./board-colors";
 import { Key } from "./keycap";
 import { openChatOnBoard } from "./open";
@@ -114,6 +115,7 @@ export function ReadyView({
   onClose: (() => void) | null;
 }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords("board.readyNone");
   const shown = useMemo(() => filterReady(chats, filter), [chats, filter]);
   const labelOf = (serverId: string) => hostLabels.get(serverId) ?? serverId;
   const rows = (
@@ -124,7 +126,7 @@ export function ReadyView({
       {shown.map((chat) => (
         <ReadyRow key={chat.key} chat={chat} hostLabel={labelOf(chat.serverId)} />
       ))}
-      {shown.length > 0 || reply ? null : <Text style={styles.none}>{t("board.readyNone")}</Text>}
+      {shown.length > 0 || reply || idle === null ? null : <Text style={styles.none}>{idle}</Text>}
     </>
   );
   return (

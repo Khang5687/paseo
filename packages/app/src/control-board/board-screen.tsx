@@ -52,6 +52,7 @@ import {
   CardWithBoxes,
   useTypingInLittleRoom,
 } from "./answer-typing";
+import { BoardAwayLine, useIdleWords } from "./away-line";
 import { BOARD } from "./board-colors";
 import { useBoardSend } from "./board-send";
 import type { CatchUpCounts, CatchUpKind } from "./catch-up";
@@ -593,6 +594,10 @@ function BoardContent(): ReactElement {
     keyboard: { below: number; covered: number },
   ) => (
     <BoardPage scrollRef={scrollRef} contentStyle={contentStyle} {...keyboard}>
+      <BoardAwayLine
+        numberOfLines={phone ? 2 : 1}
+        style={phone ? styles.awayPhone : styles.awayLow}
+      />
       <LeftReplies replies={leftReplies} />
       {big}
       {counts}
@@ -1558,10 +1563,12 @@ function RailBlock({
 }: {
   title: string;
   count: number;
-  empty: string;
+  /** Null while nobody knows whether it is empty; the box is left out then. */
+  empty: string | null;
   children: ReactElement[];
   testID: string;
-}): ReactElement {
+}): ReactElement | null {
+  if (children.length === 0 && empty === null) return null;
   const rows = children.length > 0 ? children : <Text style={styles.none}>{empty}</Text>;
   return (
     <Panel style={styles.block} testID={testID}>
@@ -1584,13 +1591,9 @@ function NextUpBlock({
   hostLabels: ReadonlyMap<string, string>;
 }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords("board.nothingElse");
   return (
-    <RailBlock
-      title={t("board.nextUp")}
-      count={chats.length}
-      empty={t("board.nothingElse")}
-      testID="board-next-up"
-    >
+    <RailBlock title={t("board.nextUp")} count={chats.length} empty={idle} testID="board-next-up">
       {chats.map((chat) => (
         <NextUpRow
           key={chat.key}
@@ -1718,11 +1721,12 @@ function RunningBlock({
   hostLabels: ReadonlyMap<string, string>;
 }): ReactElement {
   const { t } = useTranslation();
+  const idle = useIdleWords("board.nothingRunning");
   return (
     <RailBlock
       title={t("board.runningNow")}
       count={chats.length}
-      empty={t("board.nothingRunning")}
+      empty={idle}
       testID="board-running"
     >
       {chats.map((chat) => (
@@ -1804,6 +1808,13 @@ const styles = StyleSheet.create((theme) => ({
     gap: 12,
     paddingTop: 12,
     paddingHorizontal: 10,
+  },
+  awayPhone: {
+    paddingHorizontal: 6,
+  },
+  // One line, close to the question: this window has no height to give.
+  awayLow: {
+    marginBottom: -8,
   },
   lowContent: {
     gap: 12,

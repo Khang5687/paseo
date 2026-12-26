@@ -14,6 +14,7 @@ export const en = {
     noEnded: "No ended schedules",
     loadFailed: "Unable to load schedules",
     connecting: "Still connecting",
+    hostsAway: "Not connected: {{hosts}}. Schedules there may be missing here.",
     docs: "See docs",
     new: "New schedule",
     edit: "Edit schedule",
@@ -4179,6 +4180,7 @@ export const en = {
     screen: {
       title: "Notes",
       loadError: "{{host}}: Could not load notes",
+      hostsAway: "Not connected: {{hosts}}. Notes there may be missing here.",
       unsupportedHosts_one: "{{hosts}} needs an update to show notes",
       unsupportedHosts_other: "{{hosts}} need an update to show notes",
       filters: {
