@@ -220,6 +220,8 @@ class PdfView(context: Context, appContext: AppContext) : ExpoView(context, appC
   override fun onDraw(canvas: Canvas) {
     super.onDraw(canvas)
     if (pages.isEmpty() || width == 0) return
+    // React Native's containers let a child draw outside its box: over the header, here.
+    canvas.clipRect(0, 0, width, height)
     val visible = visiblePages()
     for (index in visible) {
       val top = tops[index] * zoom - offsetY + marginTop()
