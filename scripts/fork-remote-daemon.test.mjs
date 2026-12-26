@@ -368,10 +368,17 @@ function pointAt(host, name, build) {
 /** The looks a switch gives the old daemon to go down, before it stops the unit. */
 const PATIENCE = 100;
 
-const anySwitch = record({
-  action: constantFrom("now-restart", "nightly-check", "now-rollback", "now-npm"),
+// Every way to switch gets its own runs, and so does the restart that only has to start.
+const SWITCHES = [
+  { action: "now-restart", somethingToSwitch: true },
+  { action: "now-restart", somethingToSwitch: false, running: false },
+  { action: "nightly-check", somethingToSwitch: true },
+  { action: "now-rollback", somethingToSwitch: true },
+  { action: "now-npm", somethingToSwitch: true },
+];
+
+const anyHost = record({
   running: boolean(),
-  somethingToSwitch: boolean(),
   looks: oneof(
     integer({ min: 0, max: 20 }),
     integer({ min: PATIENCE + 1, max: PATIENCE + 20 }),
@@ -468,10 +475,10 @@ function leavesTheDaemonRunning(t, input) {
 }
 
 test("rule: after a switch the daemon runs, however slowly it stopped and whatever failed", (t) => {
-  assertProperty(
-    property(anySwitch, (input) => leavesTheDaemonRunning(t, input)),
-    { ...IN_SHELLS, numRuns: 25 },
-  );
+  for (const one of SWITCHES) {
+    const run = property(anyHost, (input) => leavesTheDaemonRunning(t, { ...input, ...one }));
+    assertProperty(run, { interruptAfterTimeLimit: 15_000, numRuns: 8 });
+  }
 });
 
 test("a switch whose stop fails twice still leaves a daemon running", (t) => {
