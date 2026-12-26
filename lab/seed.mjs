@@ -46,7 +46,34 @@ writeFileSync(
 );
 execFileSync("zip", ["-q", "-X", "-r", `${dir}/letter to Ken #1.docx`, "."], { cwd: parts });
 writeFileSync(`${dir}/model.xyz`, randomBytes(5000));
-const OPENS = ["letter to Ken #1.docx", "model.xyz"];
+/** A plain PDF: big words to see the page, small ones to see how sharp a zoom is. */
+function pdf(pages) {
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "", "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"];
+  const kids = [];
+  for (let page = 1; page <= pages; page += 1) {
+    const small = Array.from({ length: 60 }, (_, row) =>
+      `1 0 0 1 60 ${640 - row * 9.5} Tm (Row ${row + 1} of page ${page}: the quick brown fox jumps over the lazy dog, 0123456789.) Tj`);
+    const text = `BT /F1 40 Tf 1 0 0 1 60 740 Tm (Page ${page} of ${pages}) Tj /F1 7 Tf ${small.join(" ")} ET`;
+    objects.push(`<< /Length ${text.length} >>\nstream\n${text}\nendstream`);
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents ${objects.length} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`);
+    kids.push(`${objects.length} 0 R`);
+  }
+  objects[1] = `<< /Type /Pages /Count ${pages} /Kids [${kids.join(" ")}] >>`;
+  let out = "%PDF-1.4\n";
+  const at = objects.map((body, index) => {
+    const start = out.length;
+    out += `${index + 1} 0 obj\n${body}\nendobj\n`;
+    return start;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += at.map((start) => `${String(start).padStart(10, "0")} 00000 n \n`).join("");
+  return `${out}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+}
+writeFileSync(`${dir}/one-page.pdf`, pdf(1));
+writeFileSync(`${dir}/hundred-pages.pdf`, pdf(100));
+writeFileSync(`${dir}/broken.pdf`, randomBytes(3000));
+const OPENS = ["one-page.pdf", "hundred-pages.pdf", "broken.pdf", "letter to Ken #1.docx", "model.xyz"];
 const git = (...rest) =>
   execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t.t", ...rest]);
 git("init", "-q", "-b", "main");

@@ -321,12 +321,68 @@ async function straight(variant, link) {
   await ask("skin", { skin: "off" });
 }
 
+/** PDFs inside the app: pages, scroll, zoom, a broken one. */
+async function pdfs(variant, link) {
+  const at = (step) => `${variant}-${link}-pdf-${step}`;
+  const place = async () =>
+    (await ask("texts")).map((text) => text.words).filter((words) => /^\d+ \/ \d+$/.test(words)).join();
+  const middle = "540 1200";
+  const doubleTap = () => shell(`input tap ${middle} & sleep 0.08; input tap ${middle}; wait`);
+  const swipe = (from, to, ms) => shell(`input swipe ${from} ${to} ${ms}`);
+  await ask("settings", { updates: { uiBaseFontSize: 15, contentFontSize: 15 } });
+  await ask("skin", { skin: "bright" });
+  for (const name of ["one-page.pdf", "hundred-pages.pdf", "broken.pdf"]) {
+    try {
+      await openFromChat(name);
+      await sleep(2500);
+      picture(at(`${name}-1-open`));
+      console.log(at(name), "open", await place());
+      if (name === "broken.pdf") {
+        console.log(at(name), JSON.stringify((await ask("texts")).map((text) => text.words)).slice(0, 500));
+        continue;
+      }
+      doubleTap();
+      await sleep(1500);
+      picture(at(`${name}-2-zoomed`));
+      swipe("800 1200", "300 1200", 300);
+      await sleep(1500);
+      picture(at(`${name}-3-zoomed-side`));
+      doubleTap();
+      await sleep(1500);
+      picture(at(`${name}-4-back`));
+      if (name !== "hundred-pages.pdf") continue;
+      shell("dumpsys gfxinfo sh.paseo.debug reset");
+      for (let left = 6; left > 0; left -= 1) swipe("540 1900", "540 500", 120);
+      await sleep(3000);
+      picture(at(`${name}-5-flung`));
+      console.log(at(name), "after flings", await place());
+      console.log(shell("dumpsys gfxinfo sh.paseo.debug | grep -E 'Total frames|Janky frames:|50th|95th|99th' | head -5"));
+      for (let left = 40; left > 0 && (await place()) !== "100 / 100"; left -= 1) swipe("540 2000", "540 300", 60);
+      await sleep(2500);
+      picture(at(`${name}-6-end`));
+      console.log(at(name), "at the end", await place());
+      console.log(shell("dumpsys meminfo sh.paseo.debug | grep -E 'TOTAL PSS|Graphics:|Native Heap:' | head -3"));
+    } catch (error) {
+      failed = true;
+      console.log(at(name), "FAILED", error.message);
+      picture(at(`${name}-failed`));
+      await launch();
+      await ask("skin", { skin: "bright" });
+    }
+  }
+  await ask("skin", { skin: "off" });
+}
+
 let failed = false;
 const PLACES = { download: ["Download", "Paseo"], documents: ["Documents", "Work"] };
 for (const variant of variants) {
   for (const link of ["direct", "relay"]) {
     try {
       await fresh(variant, link);
+      if (LAB.startsWith("p")) {
+        await pdfs(variant, link);
+        continue;
+      }
       if (LAB.startsWith("s")) {
         await straight(variant, link);
         continue;
