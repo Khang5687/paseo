@@ -1,10 +1,12 @@
 import { Directory, File as FSFile, FileMode, Paths } from "expo-file-system";
+import { getInfoAsync } from "expo-file-system/legacy";
 import { Platform } from "react-native";
 import { i18n } from "@/i18n/i18next";
 import { androidTypeOf } from "./android-type";
 import { discardDownloadTargetFile, resolveDownloadTargetFile } from "./cache-file";
 import { sanitizeDownloadFileName, uniqueFileName } from "./file-names";
 import { pickDirectory } from "./folder";
+import { folderWriteProblem } from "./problem";
 import { shareFileUri } from "./share-file";
 import type { SaveOutcome, SaveRequest } from "./types";
 import { writeWhole } from "./write-whole";
@@ -93,6 +95,14 @@ function directoryIsUsable(directory: Directory): boolean {
   }
 }
 
+function newDocument(directory: Directory, name: string): FSFile {
+  try {
+    return directory.createFile(name, androidTypeOf(name));
+  } catch (error) {
+    throw folderWriteProblem(error);
+  }
+}
+
 async function writeIntoFolder(
   directory: Directory,
   file: FSFile,
@@ -100,8 +110,13 @@ async function writeIntoFolder(
 ): Promise<SaveOutcome> {
   // The folder numbers the name itself when it is taken.
   const name = sanitizeDownloadFileName(fileName);
-  const target = directory.createFile(name, androidTypeOf(name));
-  await writeWhole({ size: file.size, open: () => file.open(FileMode.ReadOnly) }, target);
+  const target = newDocument(directory, name);
+  await writeWhole(
+    { size: file.size, open: () => file.open(FileMode.ReadOnly) },
+    target,
+    // Any small native call does; its answer comes from another thread, also in the background.
+    () => getInfoAsync(file.uri),
+  );
   return {
     kind: "saved",
     where: directory.name,

@@ -30,7 +30,7 @@ import { toErrorMessage } from "@/utils/error-messages";
 import { buildSavedFileRoute } from "@/utils/host-routes";
 
 const AUTO_DISMISS_DELAY = 3000;
-// Long enough to reach Open, Install or "Show in folder".
+// Long enough to reach Open, Install or "Show in folder", or to read why a download failed.
 const ACTION_DISMISS_DELAY = 8000;
 
 const ThemedCheck = withUnistyles(Check);
@@ -76,15 +76,17 @@ export function DownloadBar() {
   const download = useActiveDownload();
   const dismissDownload = useDownloadStore((state) => state.dismissDownload);
 
-  const hasActions = Boolean(download?.saved || download?.revealPath || download?.openWith);
+  const staysLonger = Boolean(
+    download?.saved || download?.revealPath || download?.openWith || download?.status === "error",
+  );
   useEffect(() => {
     if (!download || download.status === "downloading") return;
     const timeout = setTimeout(
       () => dismissDownload(download.id),
-      hasActions ? ACTION_DISMISS_DELAY : AUTO_DISMISS_DELAY,
+      staysLonger ? ACTION_DISMISS_DELAY : AUTO_DISMISS_DELAY,
     );
     return () => clearTimeout(timeout);
-  }, [download, dismissDownload, hasActions]);
+  }, [download, dismissDownload, staysLonger]);
 
   // A centered box, so it leaves the sidebar alone.
   const containerStyle = useMemo(
@@ -276,13 +278,17 @@ function DownloadNoteRow({
       testID="download-note"
       accessibilityRole="alert"
     >
-      <View style={styles.row}>
+      <View style={download.status === "error" ? styles.errorRow : styles.row}>
         {download.status === "error" ? (
           <ThemedXCircle size={14} uniProps={errorIcon} />
         ) : (
           <ThemedCheck size={14} uniProps={successIcon} />
         )}
-        <Text style={styles.noteText} numberOfLines={1} testID="download-note-text">
+        <Text
+          style={styles.noteText}
+          numberOfLines={download.status === "error" ? 3 : 1}
+          testID="download-note-text"
+        >
           {getNoteText(download, t)}
         </Text>
         {opensElsewhere ? (
@@ -351,6 +357,15 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
     minHeight: 32,
+    paddingLeft: theme.spacing[4],
+    paddingRight: theme.spacing[2],
+  },
+  errorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+    minHeight: 32,
+    paddingVertical: theme.spacing[1],
     paddingLeft: theme.spacing[4],
     paddingRight: theme.spacing[2],
   },
