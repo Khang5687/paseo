@@ -6,12 +6,12 @@ import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
 } from "@getpaseo/protocol/agent-types";
-import equal from "fast-deep-equal";
 import type { ToastApi } from "@/components/toast-host";
 import { useToast } from "@/contexts/toast-api-context";
 import { i18n } from "@/i18n/i18next";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { deliverPermissionAnswer, type PermissionAnswerClient } from "./permission-delivery";
+import { isSameRequest } from "./same-request";
 
 /**
  * His answer to a pending request, until the host took it. It lives here and not in the card, so
@@ -48,11 +48,6 @@ const LOOK_AGAIN_MS = 2_000;
 
 function keyOf({ serverId, agentId, request }: PermissionTarget): string {
   return JSON.stringify([serverId, agentId, request.id]);
-}
-
-/** An agent can ask again under the same id, with another command. */
-function isSameRequest(a: AgentPermissionRequest, b: AgentPermissionRequest): boolean {
-  return a.id === b.id && a.title === b.title && equal(a.input, b.input);
 }
 
 function hostLabel(serverId: string): string {

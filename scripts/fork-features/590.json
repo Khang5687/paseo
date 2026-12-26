@@ -4,6 +4,7 @@
   "tests": [
     "packages/app/src/agent-stream/permission-box.browser.test.tsx",
     "packages/app/src/agent-stream/permission-delivery.test.ts",
+    "packages/app/src/agent-stream/same-request.test.ts",
     "packages/app/src/components/markdown/occurrence-surfaces.browser.test.tsx",
     "packages/app/src/components/question-form-card.browser.test.tsx"
   ],
