@@ -301,6 +301,7 @@ class TimelineReplicaOwner implements TimelineReplica {
       items: [...result.tail, ...result.head],
       range: result.cursor ?? null,
       hasOlder: held ? held.hasOlder : result.older === "available",
+      unsettledTurn: selectAgentUnsettledTurn(session, agentId),
     });
   }
 

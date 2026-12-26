@@ -45,20 +45,6 @@ function timeline(agentId: string, text: string) {
   };
 }
 
-it("knows which chats are saved, before and after they reach the store", async () => {
-  const driver = createNodeSqliteDriver();
-  const cache = openCache(driver);
-  cache.commitTimeline(SERVER_ID, "agent-1", timeline("agent-1", "text"));
-
-  expect(await cache.hasTimeline(SERVER_ID, "agent-1")).toBe(true);
-  expect(await cache.hasTimeline(SERVER_ID, "agent-2")).toBe(false);
-  await cache.flush();
-
-  const reopened = openCache(driver);
-  expect(await reopened.hasTimeline(SERVER_ID, "agent-1")).toBe(true);
-  expect(await reopened.hasTimeline(OTHER_SERVER_ID, "agent-1")).toBe(false);
-});
-
 // Built inside a function so the test keeps no reference to the transcript text once committed.
 function commitLargeTimeline(cache: ReplicaCache, serverId: string, marker: string): void {
   cache.commitTimeline(serverId, "agent-1", timeline("agent-1", marker + "x".repeat(1_000_000)));

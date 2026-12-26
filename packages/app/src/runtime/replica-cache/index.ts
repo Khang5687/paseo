@@ -1359,17 +1359,6 @@ export class ReplicaCache {
     return result;
   }
 
-  /** Whether a chat's messages are saved, without reading them. */
-  async hasTimeline(serverId: string, agentId: string): Promise<boolean> {
-    await this.prepareStore();
-    await this.ensureStoredIndex();
-    const key: ReplicaRowKey = { serverId, kind: "timeline", id: agentId };
-    for (const batch of [this.pending, this.inFlightBatch]) {
-      if (batch?.upserts.has(pendingRowKey(key))) return true;
-    }
-    return this.storedRows.get(serverId)?.has(rowKey(key)) === true;
-  }
-
   async readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined> {
     const rows = await this.readRows(serverId, ["timeline"], [agentId]);
     const row = rows[0];
